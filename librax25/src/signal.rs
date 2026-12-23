@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::mem::{self, ManuallyDrop};
-use std::ptr;
+use std::{mem, ptr};
 
 use libc::{c_int, pollfd, sigset_t};
 
@@ -11,7 +10,7 @@ use crate::kernel::{self, Descriptor};
 pub(crate) struct Blocked {
     program: sigset_t,
     deliverable: sigset_t,
-    pending: ManuallyDrop<Descriptor>,
+    pending: Descriptor,
 }
 
 pub(crate) enum Handler {
@@ -24,8 +23,11 @@ impl Blocked {
         let program = mask()?;
         let deliverable = every_but(&program);
         let pending = readable_while_pending(&deliverable)?;
-        set_mask(&every())?;
-        Ok(Self { program, deliverable, pending: ManuallyDrop::new(pending) })
+        if let Err(errno) = set_mask(&every()) {
+            pending.close();
+            return Err(errno);
+        }
+        Ok(Self { program, deliverable, pending })
     }
 
     pub(crate) fn interrupted_before_readable(&self, fd: c_int) -> Result<Option<Handler>, Errno> {
@@ -36,13 +38,9 @@ impl Blocked {
         }
         Ok(None)
     }
-}
 
-impl Drop for Blocked {
-    fn drop(&mut self) {
-        // SAFETY: This is the only place that drops `pending`, and `drop` runs
-        // once. Nothing uses `pending` afterward.
-        unsafe { ManuallyDrop::drop(&mut self.pending) };
+    pub(crate) fn release(self) {
+        self.pending.close();
         let _ = set_mask(&self.program);
     }
 }

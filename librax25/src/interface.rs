@@ -117,8 +117,8 @@ fn interface_ioctl(number: c_ulong, request: &mut ifreq) -> Result<(), Errno> {
     // called with, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFFLAGS` and
     // `SIOCGIFHWADDR`, reads and writes. We have borrowed it mutably, so
     // nothing else uses it during the call.
-    if unsafe { ioctl::interface(socket.raw(), number, (&raw mut *request).cast()) } < 0 {
-        return Err(Errno::last());
-    }
-    Ok(())
+    let answered = unsafe { ioctl::interface(socket.raw(), number, (&raw mut *request).cast()) };
+    let errno = Errno::last();
+    socket.close();
+    if answered < 0 { Err(errno) } else { Ok(()) }
 }

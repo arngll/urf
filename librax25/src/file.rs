@@ -4,10 +4,11 @@ use std::ffi::{CStr, VaList};
 use std::ptr;
 
 use libc::{FILE, c_char, c_int, mode_t, off_t};
-use rax25_wire::{Reply, Request};
+use rax25_wire::{Head, ReplyHead};
 
 use crate::errno::{Errno, returned};
 use crate::kernel::{self, Descriptor};
+use crate::memory;
 use crate::service::{self, OnExec};
 
 const SERVED: [&[u8]; 2] = [b"/proc/net/", b"/proc/sys/net/"];
@@ -130,6 +131,12 @@ pub(crate) fn contents(path: &CStr) -> Result<Vec<u8>, Errno> {
         return Err(Errno::last());
     }
     let file = Descriptor::new(fd);
+    let contents = read_to_end(&file);
+    file.close();
+    contents
+}
+
+fn read_to_end(file: &Descriptor) -> Result<Vec<u8>, Errno> {
     let mut contents = Vec::new();
     let mut buffer = [0; 4096];
     loop {
@@ -216,11 +223,12 @@ unsafe fn served_stream(
 unsafe fn stream_from(file: Descriptor, mode: *const c_char) -> *mut FILE {
     // SAFETY: `file` holds an open descriptor, and the caller of `stream_from`
     // promises that `mode` is a null-terminated string. When `fdopen` succeeds
-    // the stream owns the descriptor, and we give up `file` below without
-    // closing it.
+    // the stream owns the descriptor, and we do not close `file` then.
     let stream = unsafe { libc::fdopen(file.raw(), mode) };
-    if !stream.is_null() {
-        file.into_raw();
+    if stream.is_null() {
+        let errno = Errno::last();
+        file.close();
+        errno.set();
     }
     stream
 }
@@ -251,23 +259,26 @@ unsafe fn serve(path: *const c_char, flags: c_int) -> Served {
         return Served::Kernel;
     }
     // SAFETY: `path` is not null, as we checked above, and the caller of
-    // `serve` promises that it is a null-terminated string. We copy what we
-    // keep of it.
+    // `serve` promises that it is a null-terminated string. We are done with it
+    // before we return.
     let path = unsafe { CStr::from_ptr(path) }.to_bytes();
     let served = SERVED.iter().any(|directory| path.starts_with(directory));
     if !served || flags & libc::O_ACCMODE != libc::O_RDONLY {
         return Served::Kernel;
     }
     let on_exec = if flags & libc::O_CLOEXEC != 0 { OnExec::Close } else { OnExec::Keep };
-    let Ok(answer) = service::ask(&Request::Open { path: path.to_vec() }, on_exec) else {
+    let path = memory::octets(path);
+    // SAFETY: `memory::NONE` has no octets, so nothing is written to it.
+    let asked = unsafe { service::ask(Head::open(), &[path], memory::NONE, on_exec) };
+    let Ok(answer) = asked else {
         return Served::Kernel;
     };
     match (answer.reply, answer.attached) {
-        (Reply::Done { .. }, Some(file)) => Served::File(file),
-        (Reply::Done { .. }, None) => Served::Failed(Errno(libc::EMFILE)),
-        (Reply::Failed { errno: libc::ENOENT }, _) => Served::Kernel,
-        (Reply::Failed { errno }, _) => Served::Failed(Errno(errno)),
-        (Reply::Fill, _) => Served::Failed(Errno(libc::EPROTO)),
+        (ReplyHead::Done { .. }, Some(file)) => Served::File(file),
+        (ReplyHead::Done { .. }, None) => Served::Failed(Errno(libc::EMFILE)),
+        (ReplyHead::Failed { errno: libc::ENOENT }, _) => Served::Kernel,
+        (ReplyHead::Failed { errno }, _) => Served::Failed(Errno(errno)),
+        (ReplyHead::Fill, _) => Served::Failed(Errno(libc::EPROTO)),
     }
 }
 

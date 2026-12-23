@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-use std::mem;
+use std::mem::{self, MaybeUninit};
+use std::ptr;
 
-use libc::{c_int, c_uint, c_ulong, c_void, ifreq, msghdr};
+use libc::{c_int, c_uint, c_ulong, c_void, ifreq, iovec, msghdr};
 use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ, TIOCOUTQ};
-use rax25_wire::{Call, Family, Reply, Request};
+use rax25_wire::{Family, Head};
 
 use crate::errno::{Errno, preserving_errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
-use crate::service::{self, OnExec, Rights, result};
+use crate::service::{self, Answer, OnExec, Rights};
 
 const FAMILIES: [Family; 4] = [Family::Ax25, Family::Netrom, Family::Rose, Family::Packet];
 const PEEKING: c_int =
@@ -72,14 +73,18 @@ pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_voi
 }
 
 unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
-    // SAFETY: The caller of `kernel_change` promises that `argument` addresses
-    // an `ifreq`, and `INTERFACE.copied_in` is the size of one.
-    let given = match unsafe { memory::octets(argument, INTERFACE.copied_in) } {
-        Ok(given) => given,
-        Err(errno) => return returned(Err(errno)),
-    };
-    let mut named = [0u8; size_of::<ifreq>()];
-    named[..libc::IFNAMSIZ].copy_from_slice(&given[..libc::IFNAMSIZ]);
+    if argument.is_null() {
+        return returned(Err(Errno(libc::EFAULT)));
+    }
+    let mut named = MaybeUninit::<ifreq>::zeroed();
+    // SAFETY: `argument` is not null, so the caller of `kernel_change` promises
+    // that it addresses an `ifreq`, which starts with a name of `IFNAMSIZ`
+    // octets. `named` is a local as long as an `ifreq`, so the two do not
+    // overlap. The copy is of plain octets, and those after the name's null
+    // need not be initialized.
+    unsafe {
+        ptr::copy_nonoverlapping(argument.cast::<u8>(), named.as_mut_ptr().cast(), libc::IFNAMSIZ);
+    }
     // SAFETY: `named` is as long as an `ifreq`, which is what `SIOCGIFINDEX`
     // reads and writes, and it is a local that nothing else uses.
     if unsafe { kernel::ioctl(fd, libc::SIOCGIFINDEX, named.as_mut_ptr().cast()) } < 0 {
@@ -141,9 +146,13 @@ unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, E
     // `rights`, with a length that is no greater than the size of `rights`.
     // Both are locals that outlive the call.
     let length = unsafe { kernel::recvmsg(fd, &raw mut message, PEEKING) };
-    drop(rights.attached(&message));
     if length < 0 && Errno::last() != Errno(libc::EAGAIN) {
         return Err(Errno::last());
+    }
+    if length >= 0
+        && let Some(attached) = rights.attached(&message)
+    {
+        attached.close();
     }
     saved_errno.set();
     let frame_length = length.max(0) as c_int;
@@ -168,17 +177,16 @@ unsafe fn send_buffer_space(fd: c_int, argument: *mut c_void) -> Result<c_int, E
 }
 
 unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_int, Errno> {
+    let head = Head::interface(request);
+    let given = memory::given(argument, INTERFACE.copied_in)?;
+    let reply_data = iovec { iov_base: argument, iov_len: INTERFACE.copied_out };
     // SAFETY: The caller of `interface_ours` promises that `argument` addresses
-    // an `ifreq`, and `INTERFACE.copied_in` is the size of one. We copy it at
-    // once and do not keep the slice.
-    let taken = unsafe { memory::octets(argument, INTERFACE.copied_in) }?.to_vec();
-    let asked = Request::Interface { request, argument: taken };
-    let Ok(answer) = service::ask(&asked, OnExec::Close) else {
+    // an `ifreq` that we may write, and `INTERFACE.copied_out` is the size of
+    // one.
+    let Ok(answer) = (unsafe { service::ask(head, &[given], reply_data, OnExec::Close) }) else {
         return Err(Errno(libc::ENODEV));
     };
-    // SAFETY: The caller of `interface_ours` promises that `argument` addresses
-    // an `ifreq`, and `INTERFACE.copied_out` is the size of one.
-    unsafe { copy_out_reply(&answer.reply, INTERFACE, argument) }
+    result_of(&answer, INTERFACE)
 }
 
 unsafe fn ioctl_ours(
@@ -187,31 +195,17 @@ unsafe fn ioctl_ours(
     shape: Shape,
     argument: *mut c_void,
 ) -> Result<c_int, Errno> {
+    let given = memory::given(argument, shape.copied_in)?;
+    let reply_data = iovec { iov_base: argument, iov_len: shape.copied_out };
     // SAFETY: The caller of `ioctl_ours` promises that `argument` is valid for
-    // reads of `shape.copied_in` octets. We copy them at once and do not keep
-    // the slice.
-    let taken = unsafe { memory::octets(argument, shape.copied_in) }?.to_vec();
-    let reply = service::call(fd, Call::Ioctl { request, argument: taken })?;
-    // SAFETY: The caller of `ioctl_ours` promises that `argument` is valid for
-    // writes of `shape.copied_out` octets, which is what `copy_out_reply`
-    // needs.
-    unsafe { copy_out_reply(&reply, shape, argument) }
+    // writes of `shape.copied_out` octets.
+    let answer = unsafe { service::call_into(fd, Head::ioctl(request), &[given], reply_data) }?;
+    result_of(&answer, shape)
 }
 
-unsafe fn copy_out_reply(
-    reply: &Reply,
-    shape: Shape,
-    argument: *mut c_void,
-) -> Result<c_int, Errno> {
-    if let Reply::Done { data, .. } = reply {
-        if data.len() > shape.copied_out {
-            return Err(Errno(libc::EPROTO));
-        }
-        // SAFETY: `data` is no longer than `shape.copied_out`, as we checked
-        // above, and the caller of `copy_out_reply` promises that `argument` is
-        // valid for writes of that many octets. `data` belongs to the reply, so
-        // it does not overlap them.
-        unsafe { memory::write(data, argument) }?;
+fn result_of(answer: &Answer, shape: Shape) -> Result<c_int, Errno> {
+    if answer.data_length > shape.copied_out {
+        return Err(Errno(libc::EPROTO));
     }
-    result(reply)
+    answer.result()
 }

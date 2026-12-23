@@ -151,11 +151,20 @@ program may as well use that.
    cannot be chosen.  A connection per request leaves nothing behind in
    the process for a `fork` to share, or for a program that closes every
    descriptor above 2 to close by accident, and these calls are rare.
-   librax25 asks the kernel for the reply's length before it reads it,
-   which the kernel tells without giving up the message.  A reply of up
-   to 256 octets, as all of today's are, is read into a buffer on the
-   stack, which is small because the call may be running on an alternate
-   signal stack.  Memory is allocated only for a longer one.
+   A program may make many of these calls in a signal handler, so a
+   request allocates no memory and takes no lock.  The octets the
+   program gives go to lsockemud from where they are, and the data in
+   the reply is read into the program's own buffer: librax25 passes
+   their addresses to `sendmsg` and `recvmsg`, with a buffer of its own
+   only for the fixed fields in front of them.  An address the program
+   may not use therefore fails with `EFAULT`, as in the kernel's calls.
+   The one exception is a `sendmsg` with sixteen or more buffers.  Its
+   payload is gathered first, in memory mapped for the call, since the
+   array that names the buffers has to fit on the stack, which may be a
+   small alternate signal stack.  librax25 asks the kernel for the
+   reply's length before it reads it, which the kernel tells without
+   giving up the message, and so knows the length of data that the
+   program's buffer had no room for.
 
 5. **Connected data is the program's bytes and nothing else.**  On a
    connected socket each message is one packet in each direction, with
@@ -225,6 +234,16 @@ program may as well use that.
    own, so both definitions set the lint aside.  All of this holds only
    while librax25 is built with `panic = "unwind"`, the default, since
    a build with `panic = "abort"` does not let an unwinding pass.
+
+   A handler may leave a function by `longjmp` or `siglongjmp`, and Rust
+   allows that too only over frames that hold no value with a
+   destructor.  A signal can arrive at any point in a function, so none
+   of the functions that POSIX lets a handler interrupt and then jump
+   out of, those it calls async-signal-safe, holds such a value
+   anywhere.  Their descriptors are closed, and the signal mask of a
+   blocking `connect` restored, by a call and not by a destructor.  Only
+   the functions of libax25 hold values with destructors, and they are
+   not in POSIX's list.
 
    The signal calls of a blocking `connect` are the exception, and go
    through the C library's own functions: `pthread_sigmask`,
@@ -687,7 +706,10 @@ protocol named no sender.
 The caller sees no control data.  `msg_controllen` is 0, and the flags
 returned never include `MSG_CTRUNC`, and include `MSG_CMSG_CLOEXEC` only
 when the caller asked for it, because both describe the library's own
-room.  `recvmmsg` does the same for each message.
+room.  `recvmmsg` receives the messages one at a time in this way.
+After the first it does not wait for another when the program gave
+`MSG_WAITFORONE`, and it looks at the timeout only after each message,
+as the kernel's did.
 
 `__recvfrom_chk` first compares the length with the size of the buffer,
 as the C library's does, and ends the program through the C library's
@@ -722,9 +744,9 @@ removed the message, and a request lost to a signal would lose the call.
 
 With `MSG_PEEK` the message is still queued, so nothing is given back:
 librax25 closes the copy of the descriptor the peek installed, and the
-receive still fails with `ENOTCONN`.  `recvmmsg` gives back each call it
-received, in order, and returns the messages before the first call, or
-`ENOTCONN` when the first message was one.
+receive still fails with `ENOTCONN`.  `recvmmsg` gives back a call it
+receives and returns the messages before it, or `ENOTCONN` when the
+first message was a call.
 
 `recv` makes the real `recvmsg` with the library's room for one
 descriptor, since the real `recv` would have the kernel discard the
@@ -786,7 +808,7 @@ real `recvmsg`, as decision 8 says, and never reach its `read`.
 The sending functions forward a datagram only when the call names an
 address: `sendto` with an address, and `sendmsg` and `sendmmsg` with a
 `msg_name` of nonzero length, which is the test the kernel used.  The
-payload, gathered from the caller's buffers, goes in the request.  A
+payload, from all of the caller's buffers, goes in the request.  A
 payload that would make the request longer than the 65536 octets
 lsockemud reads as one message fails with `EMSGSIZE`.  Without an
 address each is the real call.  Like the kernel, `sendmmsg` sends
@@ -1821,17 +1843,18 @@ is the same code for each.
   received the request and gone on placing the call, so the socket can
   still connect after that.
 * A handler that leaves by `longjmp` or `siglongjmp` while its signal
-  interrupts a blocking `connect` is not supported.  librax25 runs the
-  handler as the last thing its `connect` does.  By then it has closed
-  the descriptor it watches signals with and both of its connections to
-  lsockemud, and has restored the mask the program called `connect`
-  with.  A jump out of the handler therefore leaves nothing open, and
-  leaves blocked the same signals as a jump out of a handler after the
-  kernel's `connect` did.  lsockemud goes on placing the call, as the
-  kernel did.  The jump still passes over frames of librax25's own, and
-  Rust allows that only over a frame with nothing left to drop, which
-  librax25 does not promise of its frames.  None of libax25, ax25-apps,
-  ax25-tools and FPAC leaves a handler this way.
+  interrupts a request to lsockemud leaves the request's connection
+  open in the program, and the memory mapped for it when it was a
+  `sendmsg` with sixteen or more buffers.  lsockemud may have carried
+  the request out.  The kernel's call left nothing behind.  A jump out
+  of `accept` or a receiving function that is waiting leaves nothing
+  open, because they wait in the real `recvmsg` and not in a request.
+  Nor does a jump out of a blocking `connect`, which runs the handler as
+  the last thing it does.  By then it has closed the descriptor it
+  watches signals with and both of its connections to lsockemud, and has
+  restored the mask the program called it with, so the jump leaves
+  blocked the same signals as a jump out of a handler after the kernel's
+  `connect` did.  lsockemud goes on placing the call, as the kernel did.
 * The timer options of all three protocols accept any number of seconds
   from 1, and `AX25_IDLE`, `NETROM_IDLE` and `ROSE_IDLE` any number of
   minutes, where the kernel's upper limit depended on the rate of its

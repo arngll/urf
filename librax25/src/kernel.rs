@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::{mem, ptr};
+use std::ptr;
 
 use libc::{
     c_char, c_int, c_long, c_uint, c_ulong, c_void, iovec, mmsghdr, mode_t, msghdr, off_t, pollfd,
@@ -29,18 +29,13 @@ impl Descriptor {
     }
 
     pub(crate) fn into_raw(self) -> c_int {
-        let fd = self.0;
-        mem::forget(self);
-        fd
+        self.0
     }
-}
 
-impl Drop for Descriptor {
-    fn drop(&mut self) {
+    pub(crate) fn close(self) {
         // SAFETY: `close` takes no pointer. `self` owns the descriptor, since
         // `new` is given only descriptors that were just made for us or sent to
-        // us, and `into_raw` forgets the `Descriptor` when it gives the number
-        // away.
+        // us, and both `close` and `into_raw` consume the `Descriptor`.
         unsafe { libc::syscall(libc::SYS_close, c_long::from(self.0)) };
     }
 }
@@ -470,4 +465,27 @@ pub(crate) unsafe fn fopen(path: *const c_char, mode: *const c_char) -> *mut lib
     // frames holds a value with a destructor while the call blocks, so the
     // unwinding skips none.
     unsafe { _IO_fopen(path, mode) }
+}
+
+pub(crate) fn map(length: usize) -> Option<*mut u8> {
+    // SAFETY: The null address and the flags ask for new memory at an address
+    // the kernel chooses, so the call changes no memory that is in use.
+    let start = unsafe {
+        libc::syscall(
+            libc::SYS_mmap,
+            ptr::null::<c_void>(),
+            length,
+            c_long::from(libc::PROT_READ | libc::PROT_WRITE),
+            c_long::from(libc::MAP_PRIVATE | libc::MAP_ANONYMOUS),
+            c_long::from(-1),
+            0 as off_t,
+        )
+    };
+    if start == -1 { None } else { Some(ptr::with_exposed_provenance_mut(start as usize)) }
+}
+
+pub(crate) unsafe fn unmap(start: *mut u8, length: usize) {
+    // SAFETY: The caller of `unmap` promises that `map` returned `start` for
+    // `length` octets, and that nothing uses them any more.
+    unsafe { libc::syscall(libc::SYS_munmap, start, length) };
 }

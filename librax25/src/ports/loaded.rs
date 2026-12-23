@@ -2,7 +2,6 @@
 
 use std::ffi::{CStr, CString};
 use std::io;
-use std::os::unix::ffi::OsStringExt;
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -15,7 +14,7 @@ use crate::message::report;
 use crate::{environment, file, interface, memory};
 
 const DIRECTORY: &str = "/etc/ax25";
-const DIRECTORY_VARIABLE: &str = "RAX25_CONFIG_DIRECTORY";
+const DIRECTORY_VARIABLE: &CStr = c"RAX25_CONFIG_DIRECTORY";
 
 pub(super) struct Loaded<P: Protocol> {
     file: &'static str,
@@ -89,7 +88,7 @@ pub(super) fn path_of(file: &str) -> CString {
     static NAMED: OnceLock<Vec<u8>> = OnceLock::new();
     let directory = NAMED.get_or_init(|| {
         environment::variable(DIRECTORY_VARIABLE)
-            .map_or_else(|| DIRECTORY.into(), OsStringExt::into_vec)
+            .map_or_else(|| DIRECTORY.into(), |directory| directory.to_bytes().to_vec())
     });
     let path = [directory, b"/".as_slice(), file.as_bytes()].concat();
     CString::new(path).expect("an environment variable has no null octet in it")

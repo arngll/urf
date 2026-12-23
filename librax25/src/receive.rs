@@ -5,7 +5,7 @@ use std::mem;
 use libc::{
     c_int, c_uint, c_void, iovec, mmsghdr, msghdr, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
-use rax25_wire::{Call, Kind, Monotonic, Reply};
+use rax25_wire::{Head, Kind, Monotonic};
 
 use crate::clock;
 use crate::errno::{Errno, returned};
@@ -19,6 +19,8 @@ use crate::socket::{LONGEST_ADDRESS, copy_out};
 unsafe extern "C" {
     fn __chk_fail() -> !;
 }
+
+const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 
 #[derive(Clone, Copy)]
 struct Receive {
@@ -95,7 +97,7 @@ pub unsafe extern "C" fn recv(
     if received >= 0
         && let Some(attached) = rights.attached(&message)
     {
-        return receive.with_attached(received, &attached);
+        return receive.with_attached(received, attached);
     }
     receive.result(length, received)
 }
@@ -242,12 +244,13 @@ unsafe fn recvmsg_ours(
     message: *mut msghdr,
     flags: c_int,
 ) -> Result<ssize_t, Errno> {
-    // SAFETY: The caller of `recvmsg_ours` promises that `message` is null or a
-    // valid `msghdr` that nothing else uses during the call. `as_mut` checks
-    // for null.
-    let caller = unsafe { message.as_mut() }.ok_or(Errno(libc::EFAULT))?;
+    if message.is_null() {
+        return Err(Errno(libc::EFAULT));
+    }
     let mut rights = Rights::new();
-    let mut ours = with_our_control(caller, &mut rights);
+    // SAFETY: `message` is not null, and the caller of `recvmsg_ours` promises
+    // that it is then a valid `msghdr`, which is what `with_our_control` needs.
+    let mut ours = unsafe { with_our_control(message, &mut rights) };
     let receive = Receive::start(fd, flags);
     // SAFETY: `ours` names the caller's data buffers, which the contract of
     // `recvmsg` makes valid for writes, and `rights`, with a length that is no
@@ -257,21 +260,26 @@ unsafe fn recvmsg_ours(
     if received < 0 {
         return Err(Errno::last());
     }
-    let mut attached = rights.attached(&ours);
-    if kind == Kind::Seqpacket
-        && let Some(call) = attached.take()
-    {
-        receive.give_back(&call);
-        return Err(Errno(libc::ENOTCONN));
-    }
-    if received == 0 {
+    let attached = match rights.attached(&ours) {
+        Some(call) if kind == Kind::Seqpacket => {
+            receive.give_back(call);
+            return Err(Errno(libc::ENOTCONN));
+        }
+        attached => attached,
+    };
+    if received == 0 && attached.is_none() {
         // SAFETY: `ours` has the caller's `msg_iov` and `msg_iovlen`, and the
         // kernel has just accepted them.
         unsafe { receive.empty_message(kind, &ours) }?;
     }
-    // SAFETY: The caller of `recvmsg_ours` promises that `msg_name` is null or
-    // valid for writes of `msg_namelen` octets, and `caller` is its `msghdr`.
-    unsafe { copy_back_to_caller(fd, flags, caller, &ours, attached) }?;
+    // SAFETY: `message` is the caller's `msghdr`, which the caller of
+    // `recvmsg_ours` promises we may write, with a `msg_name` that is null or
+    // valid for writes of `msg_namelen` octets.
+    let copied = unsafe { copy_back_to_caller(fd, flags, message, &ours, attached.as_ref()) };
+    if let Some(attached) = attached {
+        attached.close();
+    }
+    copied?;
     Ok(received)
 }
 
@@ -283,60 +291,64 @@ unsafe fn recvmmsg_ours(
     flags: c_int,
     timeout: *mut timespec,
 ) -> Result<c_int, Errno> {
-    // SAFETY: The caller of `recvmmsg_ours` promises `count` valid `mmsghdr`
-    // structures at `messages`, which nothing else uses during the call, and we
-    // take no more than that.
-    let callers = unsafe { memory::entries(messages, (count as usize).min(kernel::UIO_MAXIOV)) }?;
-    let mut rights: Vec<Rights> = callers.iter().map(|_| Rights::new()).collect();
-    let mut ours: Vec<mmsghdr> = callers
-        .iter()
-        .zip(&mut rights)
-        .map(|(caller, rights)| mmsghdr {
-            msg_hdr: with_our_control(&caller.msg_hdr, rights),
-            msg_len: 0,
-        })
-        .collect();
-    let count = ours.len() as c_uint;
-    let receive = Receive::start(fd, flags);
-    // SAFETY: `count` is the length of `ours`. Each entry names its caller's
-    // data buffers, which the contract of `recvmmsg` makes valid for writes,
-    // and its own element of `rights`, with a length that is no greater than
-    // the element's size. `rights` does not move during the call. `timeout` is
-    // the caller's and is null or valid.
-    let received = unsafe {
-        kernel::recvmmsg(fd, ours.as_mut_ptr(), count, flags | libc::MSG_CMSG_CLOEXEC, timeout)
-    };
-    let Ok(taken) = usize::try_from(received) else { return Err(Errno::last()) };
-    let mut attached: Vec<Option<Descriptor>> = ours
-        .iter()
-        .zip(&rights)
-        .take(taken)
-        .map(|(ours, rights)| rights.attached(&ours.msg_hdr))
-        .collect();
-    let before_calls = match kind {
-        Kind::Seqpacket => receive.give_back_calls(&mut attached),
-        Kind::Dgram | Kind::Raw | Kind::Packet => None,
-    };
-    if before_calls == Some(0) {
-        return Err(Errno(libc::ENOTCONN));
+    if count != 0 && messages.is_null() {
+        return Err(Errno(libc::EFAULT));
     }
-    for (delivered, ((caller, ours), attached)) in
-        callers.iter_mut().zip(&ours).zip(attached).enumerate()
-    {
-        // SAFETY: `ours` has the `msg_iov` and `msg_iovlen` of the caller's
-        // message, and the kernel has just accepted them.
-        if ours.msg_len == 0
-            && let Err(errno) = unsafe { receive.empty_message(kind, &ours.msg_hdr) }
-        {
-            return if delivered == 0 { Err(errno) } else { Ok(delivered as c_int) };
+    // SAFETY: The caller of `recvmmsg_ours` promises that `timeout` is null or
+    // a `timespec`.
+    let deadline = unsafe { deadline_of(timeout) }?;
+    let saved_errno = Errno::last();
+    let mut flags_of_next = flags & !libc::MSG_WAITFORONE;
+    let mut received = 0;
+    for index in 0..(count as usize).min(kernel::UIO_MAXIOV) {
+        // SAFETY: The caller of `recvmmsg_ours` promises `count` valid
+        // `mmsghdr` structures at `messages`, and `index` is less than `count`.
+        let entry = unsafe { messages.add(index) };
+        // SAFETY: `entry` is one of the caller's `mmsghdr` structures, and the
+        // contract of `recvmmsg` makes its `msg_hdr` one that `recvmsg` takes.
+        match unsafe { recvmsg_ours(fd, kind, &raw mut (*entry).msg_hdr, flags_of_next) } {
+            // SAFETY: The caller of `recvmmsg_ours` promises that we may write
+            // the `msg_len` of each of its structures.
+            Ok(length) => unsafe { (*entry).msg_len = length as c_uint },
+            Err(errno) if received == 0 => return Err(errno),
+            Err(_) => break,
         }
-        caller.msg_len = ours.msg_len;
-        // SAFETY: The caller of `recvmmsg_ours` promises that each `msg_name`
-        // is null or valid for writes of its `msg_namelen` octets, and `caller`
-        // is one of its structures.
-        unsafe { copy_back_to_caller(fd, flags, &mut caller.msg_hdr, &ours.msg_hdr, attached) }?;
+        received += 1;
+        if flags & libc::MSG_WAITFORONE != 0 {
+            flags_of_next |= libc::MSG_DONTWAIT;
+        }
+        // SAFETY: `deadline` came from `timeout`, which the caller of
+        // `recvmmsg_ours` promises we may write when it is not null.
+        if unsafe { time_is_up(timeout, deadline) } {
+            break;
+        }
     }
-    Ok(before_calls.map_or(received, |delivered| delivered as c_int))
+    saved_errno.set();
+    Ok(received)
+}
+
+unsafe fn deadline_of(timeout: *const timespec) -> Result<Option<u64>, Errno> {
+    // SAFETY: The caller of `deadline_of` promises that `timeout` is null or a
+    // `timespec`. `as_ref` checks for null.
+    let Some(timeout) = (unsafe { timeout.as_ref() }) else { return Ok(None) };
+    let nanoseconds = u64::try_from(timeout.tv_nsec).map_err(|_| Errno(libc::EINVAL))?;
+    if timeout.tv_sec < 0 || nanoseconds >= NANOSECONDS_PER_SECOND {
+        return Err(Errno(libc::EINVAL));
+    }
+    let wait = Monotonic::from_timespec(timeout.tv_sec, timeout.tv_nsec);
+    Ok(Some(clock::monotonic().nanoseconds.saturating_add(wait.nanoseconds)))
+}
+
+unsafe fn time_is_up(timeout: *mut timespec, deadline: Option<u64>) -> bool {
+    let Some(deadline) = deadline else { return false };
+    let left = deadline.saturating_sub(clock::monotonic().nanoseconds);
+    // SAFETY: There is a deadline, so `timeout` is not null, and the caller of
+    // `time_is_up` promises that we may write it.
+    unsafe {
+        (*timeout).tv_sec = (left / NANOSECONDS_PER_SECOND) as _;
+        (*timeout).tv_nsec = (left % NANOSECONDS_PER_SECOND) as _;
+    }
+    left == 0
 }
 
 impl Receive {
@@ -354,28 +366,24 @@ impl Receive {
         }
     }
 
-    fn with_attached(self, received: ssize_t, attached: &Descriptor) -> ssize_t {
+    fn with_attached(self, received: ssize_t, attached: Descriptor) -> ssize_t {
         match owner::of(self.fd) {
             Owner::Ours(name) if name.kind == Kind::Seqpacket => {
                 self.give_back(attached);
                 returned(Err(Errno(libc::ENOTCONN)))
             }
-            Owner::Ours(_) | Owner::Kernel => received,
+            Owner::Ours(_) | Owner::Kernel => {
+                attached.close();
+                received
+            }
         }
     }
 
-    fn give_back(self, call: &Descriptor) {
+    fn give_back(self, call: Descriptor) {
         if self.flags & libc::MSG_PEEK == 0 {
-            service::give_back(self.fd, call);
+            service::give_back(self.fd, &call);
         }
-    }
-
-    fn give_back_calls(self, attached: &mut Vec<Option<Descriptor>>) -> Option<usize> {
-        let first = attached.iter().position(Option::is_some)?;
-        for call in attached.drain(first..).flatten() {
-            self.give_back(&call);
-        }
-        Some(first)
+        call.close();
     }
 
     unsafe fn empty_message(self, kind: Kind, ours: &msghdr) -> Result<(), Errno> {
@@ -400,20 +408,22 @@ impl Receive {
 unsafe fn requested_length(buffers: *const iovec, count: impl TryInto<usize>) -> usize {
     let Ok(count) = count.try_into() else { return 0 };
     // SAFETY: The caller of `requested_length` promises `count` valid `iovec`
-    // structures at `buffers`. `entries` also needs that nothing else uses them
-    // meanwhile. We only read them, but the contract of the receiving functions
-    // does not stop another thread from reading the same array, so that much we
-    // assume.
-    let Ok(buffers) = (unsafe { memory::entries(buffers.cast_mut(), count) }) else { return 0 };
-    buffers.iter().fold(0, |asked, buffer| asked.saturating_add(buffer.iov_len))
+    // structures at `buffers`.
+    unsafe { memory::total_length(buffers, count) }
 }
 
-fn with_our_control(caller: &msghdr, rights: &mut Rights) -> msghdr {
+unsafe fn with_our_control(caller: *const msghdr, rights: &mut Rights) -> msghdr {
     // SAFETY: `msghdr` holds only integers and raw pointers, and all of them
     // may be zero or null.
     let mut ours: msghdr = unsafe { mem::zeroed() };
-    ours.msg_iov = caller.msg_iov;
-    ours.msg_iovlen = caller.msg_iovlen;
+    // SAFETY: The caller of `with_our_control` promises that `caller` points to
+    // a `msghdr`. We read only two fields that the caller of `recvmsg` must
+    // set, and make no reference to the structure, whose `msg_flags` need not
+    // be initialized.
+    unsafe {
+        ours.msg_iov = (*caller).msg_iov;
+        ours.msg_iovlen = (*caller).msg_iovlen;
+    }
     rights.set_control_for_receiving(&mut ours);
     ours
 }
@@ -421,39 +431,58 @@ fn with_our_control(caller: &msghdr, rights: &mut Rights) -> msghdr {
 unsafe fn copy_back_to_caller(
     fd: c_int,
     flags: c_int,
-    caller: &mut msghdr,
+    caller: *mut msghdr,
     ours: &msghdr,
-    attached: Option<Descriptor>,
+    attached: Option<&Descriptor>,
 ) -> Result<(), Errno> {
     let ours_alone = libc::MSG_CTRUNC | (libc::MSG_CMSG_CLOEXEC & !flags);
-    caller.msg_flags = ours.msg_flags & !ours_alone;
-    caller.msg_controllen = 0;
-    if caller.msg_name.is_null() {
+    // SAFETY: The caller of `copy_back_to_caller` promises that `caller` points
+    // to a `msghdr` that we may write, and that `msg_name` is initialized.
+    let name = unsafe {
+        (*caller).msg_flags = ours.msg_flags & !ours_alone;
+        (*caller).msg_controllen = 0;
+        (*caller).msg_name
+    };
+    if name.is_null() {
         return Ok(());
     }
     let address = match attached {
-        Some(file) => address_in(&file)?,
+        Some(file) => address_in(file)?,
         None => peer(fd),
     };
-    // SAFETY: `msg_name` is not null, as we checked above, so the caller of
-    // `copy_back_to_caller` promises that it is valid for writes of
-    // `msg_namelen` octets. `address` is a `Vec` of our own, so it does not
-    // overlap them.
-    unsafe { copy_out(&address, caller.msg_name, &raw mut caller.msg_namelen) }
+    // SAFETY: `name` is not null, so the caller of `copy_back_to_caller`
+    // promises that it is valid for writes of `msg_namelen` octets. `address`
+    // is an array of our own, so it does not overlap them.
+    unsafe { copy_out(address.octets(), name, &raw mut (*caller).msg_namelen) }
 }
 
-fn address_in(file: &Descriptor) -> Result<Vec<u8>, Errno> {
-    let mut address = vec![0; LONGEST_ADDRESS];
-    let Ok(read) = usize::try_from(kernel::pread(file.raw(), &mut address, 0)) else {
+struct Address {
+    room: [u8; LONGEST_ADDRESS],
+    length: usize,
+}
+
+impl Address {
+    fn octets(&self) -> &[u8] {
+        &self.room[..self.length]
+    }
+}
+
+fn address_in(file: &Descriptor) -> Result<Address, Errno> {
+    let mut room = [0; LONGEST_ADDRESS];
+    let Ok(length) = usize::try_from(kernel::pread(file.raw(), &mut room, 0)) else {
         return Err(Errno::last());
     };
-    address.truncate(read);
-    Ok(address)
+    Ok(Address { room, length })
 }
 
-fn peer(fd: c_int) -> Vec<u8> {
-    match service::call(fd, Call::GetPeerName) {
-        Ok(Reply::Done { data, .. }) => data,
-        Ok(Reply::Failed { .. } | Reply::Fill) | Err(_) => Vec::new(),
-    }
+fn peer(fd: c_int) -> Address {
+    let mut room = [0; LONGEST_ADDRESS];
+    let reply_data = iovec { iov_base: room.as_mut_ptr().cast(), iov_len: room.len() };
+    // SAFETY: `reply_data` is `room`, with its own size. It is a local that
+    // outlives the call.
+    let length = match unsafe { service::call_into(fd, Head::get_peer_name(), &[], reply_data) } {
+        Ok(answer) => answer.data_length.min(LONGEST_ADDRESS),
+        Err(_) => 0,
+    };
+    Address { room, length }
 }
