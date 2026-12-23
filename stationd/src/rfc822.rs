@@ -59,27 +59,29 @@ impl Content {
         Self {
             message_id: message.message_id().map(str::to_owned),
             subject: message.subject().unwrap_or_default().to_string(),
-            body: message.body_text(0).map(|text| text.replace("\r\n", "\n")).unwrap_or_default(),
+            body: message
+                .text_bodies()
+                .map(|text| text.replace("\r\n", "\n"))
+                .collect::<Vec<_>>()
+                .join("\n"),
             attachments: message
-                .attachments()
-                .filter_map(|part| {
-                    let name = part.attachment_name()?.to_string();
-                    let content_type = match part
-                        .content_type()
-                        .and_then(|ct| Some((ct.ctype(), ct.subtype()?)))
-                    {
-                        Some((kind, sub)) => format!("{kind}/{sub}"),
-                        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
-                    };
-                    Some(urf::mail::Attachment::new(
-                        name,
-                        content_type,
-                        part.decoded().into_owned(),
-                    ))
-                })
+                .root()
+                .parts()
+                .filter(|part| part.is_attachment() || part.in_text_body() && !part.is_text())
+                .enumerate()
+                .map(|(index, part)| attachment(index, part))
                 .collect(),
         }
     }
+}
+
+fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf::mail::Attachment {
+    let name = part.attachment_name().map_or_else(|| format!("attachment_{index}"), str::to_owned);
+    let content_type = match part.content_type().and_then(|ct| Some((ct.ctype(), ct.subtype()?))) {
+        Some((kind, sub)) => format!("{kind}/{sub}"),
+        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
+    };
+    urf::mail::Attachment::new(name, content_type, part.decoded().into_owned())
 }
 
 /// The operator that an address names, if its local part is a callsign.
