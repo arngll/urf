@@ -1152,6 +1152,12 @@ share one endpoint.  An interface that has the address of the station's
 own node is configured without an alias, because packetd advertises the
 node's.
 
+A call to an interface's address is refused when no program listens
+there, as the kernel refused it.  While no socket holds the address
+packetd refuses the call itself, because the address is one of the
+station's own and no endpoint is bound to it.  While a socket made for
+an earlier call still holds the address, lsockemud rejects the call.
+
 A socket made for a call that arrived has the interface's address for
 its own, the caller's node for its peer and the caller's user for its
 user, which is how the kernel made it, with the listening socket's

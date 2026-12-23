@@ -598,6 +598,24 @@ async fn an_accepted_netrom_socket_carries_packets_both_ways_and_its_close_disco
 }
 
 #[tokio::test]
+async fn a_call_to_nr0_after_its_listener_closed_is_refused_while_an_accepted_socket_has_its_name()
+{
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    let listener = lsockemud.listening_on_nr0(5).await;
+    recorder.rings_netrom(0, caller());
+    let accepted = accept(&listener).await.attached.unwrap();
+    let mut live = lsockemud.table.live();
+    forgotten(&mut live, listener).await;
+    recorder.rings_netrom(0, caller());
+    let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
+    assert_eq!(rejects, vec![rejected_call(&[b'r', 0, 0, 0, 0, 0, 0, 0, 7])]);
+    assert_eq!(recorder.closes(), Vec::new());
+    forgotten(&mut live, accepted).await;
+    assert_eq!(closes(&recorder).await, vec![released(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
+}
+
+#[tokio::test]
 async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_is_accepted() {
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));
