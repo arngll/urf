@@ -107,7 +107,6 @@ fn emit_events(
     for event in events {
         match event {
             Event::Decoded { framing, payload, corrections } => {
-                emitter.pending_frames.push((framing, heard.modulation, corrections));
                 emitter.emit(framing, payload, corrections, heard);
             }
             Event::Rejected(framing) => {
@@ -327,6 +326,7 @@ impl FrameEmitter {
         if !self.recent.insert(hash) {
             return;
         }
+        self.pending_frames.push((framing, modulation, rs_corrections));
 
         if self.collision_det.record_frame(timestamp_ns, &data) {
             self.shared_telemetry.lock().unwrap().collisions += 1;
