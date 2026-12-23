@@ -661,12 +661,22 @@ fn string_to_nstring(s: &str) -> NString<'static> {
 mod tests {
     use super::*;
     use imap_next::imap_types::fetch::Macro as FetchMacro;
+    use imap_next::{Interrupt, Io, State as _};
+    use urf::auth::Login;
     use urf::types::message;
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
     fn connection(ts: &urf::test_util::TestStation) -> Connection<'_> {
+        connection_as(ts, "W1AW", Login { sysop: false })
+    }
+
+    fn connection_as<'a>(
+        ts: &'a urf::test_util::TestStation,
+        call: &str,
+        login: Login,
+    ) -> Connection<'a> {
         let mut conn = Connection {
             clock: urf::types::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
@@ -675,8 +685,8 @@ mod tests {
             node_id: &ts.my_id,
             messages: &ts.stores.messages,
         };
-        conn.session.authenticate(urf::test_util::who("W1AW"));
-        conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
+        conn.session.authenticate(urf::test_util::who(call), login);
+        conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite);
         conn
     }
 
@@ -696,7 +706,7 @@ mod tests {
     }
 
     fn reselected_flags(conn: &mut Connection<'_>) -> Vec<FlagFetch<'static>> {
-        conn.select("A3".try_into().unwrap(), &Mailbox::Inbox);
+        conn.select("A3".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite);
         selected_flags(conn)
     }
 
@@ -787,6 +797,111 @@ mod tests {
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
         assert_eq!(read_at(&ts, id), Some(NOW));
         assert_eq!(reselected_flags(&mut conn), vec![FlagFetch::Flag(Flag::Seen)]);
+    }
+
+    fn sent(conn: &mut Connection<'_>) -> String {
+        let mut sent = Vec::new();
+        loop {
+            match conn.server.next() {
+                Ok(Event::CommandReceived { command }) => {
+                    conn.mailbox_command(command.tag, command.body);
+                }
+                Ok(_) => {}
+                Err(Interrupt::Io(Io::Output(bytes))) => sent.extend(bytes),
+                Err(Interrupt::Io(Io::NeedMoreInput)) => return String::from_utf8(sent).unwrap(),
+                Err(Interrupt::Error(e)) => panic!("{e}"),
+            }
+        }
+    }
+
+    fn answer(conn: &mut Connection<'_>, command: &str) -> String {
+        sent(conn);
+        conn.server.enqueue_input(format!("{command}\r\n").as_bytes());
+        sent(conn)
+    }
+
+    #[tokio::test]
+    async fn select_answers_that_the_mailbox_is_read_write() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 SELECT INBOX"),
+            "* 1 EXISTS\r\n\
+             * 0 RECENT\r\n\
+             * FLAGS (\\Seen \\Deleted)\r\n\
+             * OK [UIDVALIDITY 1] UIDs valid\r\n\
+             * OK [UIDNEXT 2] Predicted next UID\r\n\
+             * OK [UNSEEN 1] Unseen messages\r\n\
+             * OK [PERMANENTFLAGS (\\Seen \\Deleted)] Permanent flags\r\n\
+             A2 OK [READ-WRITE] SELECT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_opened_with_examine_cannot_be_changed() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 EXAMINE INBOX"),
+            "* 1 EXISTS\r\n\
+             * 0 RECENT\r\n\
+             * FLAGS (\\Seen \\Deleted)\r\n\
+             * OK [UIDVALIDITY 1] UIDs valid\r\n\
+             * OK [UIDNEXT 2] Predicted next UID\r\n\
+             * OK [UNSEEN 1] Unseen messages\r\n\
+             * OK [PERMANENTFLAGS ()] Permanent flags\r\n\
+             A2 OK [READ-ONLY] EXAMINE completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 STORE 1 +FLAGS (\\Seen \\Deleted)"),
+            "A3 NO Mailbox is read-only\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 NO Mailbox is read-only\r\n");
+        assert_eq!(answer(&mut conn, "A5 CLOSE"), "A5 OK CLOSE completed\r\n");
+        let header = ts.stores.messages.get_header(id).unwrap().unwrap();
+        assert_eq!((header.read_at, header.killed), (None, false));
+    }
+
+    fn create_bulletin(ts: &urf::test_util::TestStation) -> message::Id {
+        let new = urf::test_util::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "WX",
+            "Forecast",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.stores.messages.create_message(new, "Sunny").unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_operator_cannot_delete_a_bulletin_another_sent() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_bulletin(&ts);
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        assert_eq!(
+            answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)"),
+            "* 1 FETCH (FLAGS ())\r\n\
+             A3 NO Only its sender, its recipient or the sysop may delete a message\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 OK EXPUNGE completed\r\n");
+        assert!(!ts.stores.messages.get_header(id).unwrap().unwrap().killed);
+    }
+
+    #[tokio::test]
+    async fn the_sysop_deletes_a_bulletin_another_sent() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_bulletin(&ts);
+        let mut conn = connection_as(&ts, "W1AW", Login { sysop: true });
+        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        assert_eq!(
+            answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)"),
+            "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n");
+        assert!(ts.stores.messages.get_header(id).unwrap().unwrap().killed);
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
