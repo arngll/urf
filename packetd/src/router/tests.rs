@@ -816,6 +816,40 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     );
 }
 
+#[test]
+fn a_node_and_its_inp3_neighbor_say_their_90_second_limits_in_units_of_10_ms() {
+    let via = Via { id: id("VK2EEE"), port: port::num(2) };
+    let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
+        config.inp3 = Some(Inp3Config { max_rtt: Duration::from_secs(90), ..Default::default() });
+        routes.push(StaticRoute { inp3: true, ..route_to("VK2EEE") });
+    });
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session, || None);
+    router.start_probe(via);
+    let [ours] = &netrom_frames(&link)[..] else {
+        panic!("one RTT message");
+    };
+    let ours = Frame::parse(ours).expect("a NET/ROM frame");
+    assert_eq!(&ours.info()[79..89], b"$M9000 $N ");
+
+    let mut text =
+        b"L3RTT:        100          0          0          7 RAZOR  LEVEL3_V2.1 BPQ32004 $M9000 $N $H30"
+            .to_vec();
+    text.resize(236, b' ');
+    let theirs = Frame::new(
+        NetworkHeader::new(via.id.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
+        &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
+        &text,
+    );
+    router.on_rtt(via, theirs);
+    let limits: Vec<_> = router
+        .table
+        .neighbors()
+        .filter_map(|n| n.inp3.map(|peer| (n.via, peer.max_hops, peer.max_time)))
+        .collect();
+    assert_eq!(limits, [(via, Some(30), Some(Duration::from_secs(90)))]);
+}
+
 struct Inp3Node {
     router: Router,
     mgmt: crossbeam_channel::Receiver<switch::Command>,

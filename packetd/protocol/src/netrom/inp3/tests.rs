@@ -160,11 +160,16 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
         id: 3,
         alias: alias("NODEA"),
         software: *b"PKTD0001 ",
-        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
+        flags: Flags {
+            inp: true,
+            max_rtt: Some(Duration::from_secs(90)),
+            max_hops: Some(4),
+            ip: None,
+        },
     };
     let bytes = message.encode();
     assert_eq!(bytes.len(), RTT_LEN);
-    let mut expected = b"L3RTT:      12345         17         20          3 NODEA  LEVEL3_V2.1 PKTD0001 $M90 $N $H4".to_vec();
+    let mut expected = b"L3RTT:      12345         17         20          3 NODEA  LEVEL3_V2.1 PKTD0001 $M9000 $N $H4".to_vec();
     expected.resize(RTT_LEN, b' ');
     assert_eq!(bytes.to_vec(), expected);
     assert_eq!(RttMessage::parse(&bytes).unwrap(), message);
@@ -174,7 +179,7 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
 fn an_rtt_message_from_a_left_aligned_sender_is_read_too() {
     let mut text = format!(
         "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
-        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M90 $N $H4 $I4"
+        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M9000 $N $H4 $I4"
     )
     .into_bytes();
     text.resize(RTT_LEN, b' ');
@@ -184,13 +189,39 @@ fn an_rtt_message_from_a_left_aligned_sender_is_read_too() {
     assert_eq!(&message.software, b"BPQ32004 ");
     assert_eq!(
         message.flags,
-        Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: Some("4".into()) }
+        Flags {
+            inp: true,
+            max_rtt: Some(Duration::from_secs(90)),
+            max_hops: Some(4),
+            ip: Some("4".into())
+        }
     );
     assert_eq!(RttMessage::parse(b"L3RTT: garbage"), Err(Error::NotRtt));
     let mut wrong_space = text.clone();
     wrong_space[17] = b'x';
     assert_eq!(RttMessage::parse(&wrong_space), Err(Error::NotRtt));
     assert_eq!(l3rtt(), id("L3RTT"));
+}
+
+#[test]
+fn the_longest_time_a_node_takes_is_said_in_units_of_10_ms() {
+    let read = |text: &str| Flags::parser::<EmptyError>(&mut text.as_bytes());
+    let limit = |max_rtt| Flags { max_rtt: Some(max_rtt), ..Flags::default() };
+    for (text, max_rtt) in [
+        ("$M9000", Duration::from_secs(90)),
+        ("$M1", Duration::from_millis(10)),
+        ("$M0", Duration::ZERO),
+        ("$M60000", Duration::from_secs(600)),
+    ] {
+        assert_eq!(read(text), Ok(limit(max_rtt)));
+        assert_eq!(limit(max_rtt).encode(), text);
+    }
+}
+
+#[test]
+fn a_longest_time_between_two_units_of_10_ms_is_said_as_the_shorter() {
+    let flags = Flags { max_rtt: Some(Duration::from_millis(1509)), ..Flags::default() };
+    assert_eq!(flags.encode(), "$M150");
 }
 
 #[test]
@@ -215,7 +246,12 @@ fn params() -> ProbeParams {
         max_rtt: Duration::from_secs(60),
         alias: alias("NJ7P"),
         software: *b"PKTD0001 ",
-        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
+        flags: Flags {
+            inp: true,
+            max_rtt: Some(Duration::from_secs(90)),
+            max_hops: Some(4),
+            ip: None,
+        },
     }
 }
 
@@ -362,7 +398,12 @@ fn a_neighbors_message_says_what_it_is_and_is_reflected() {
         id: 9,
         alias: alias("RAZOR"),
         software: *b"BPQ32004 ",
-        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
+        flags: Flags {
+            inp: true,
+            max_rtt: Some(Duration::from_secs(90)),
+            max_hops: Some(4),
+            ip: None,
+        },
     };
     probe.request(&theirs);
     assert_eq!(probe.neighbor_srtt(), Some(Duration::from_millis(450)));
@@ -428,7 +469,7 @@ fn a_rip_is_cut_short_at_nine_bytes_and_read_at_ten() {
 fn an_rtt_message_is_read_at_ninety_nine_bytes_and_not_at_ninety_eight() {
     let mut text = format!(
         "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
-        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M90 $N $H4 $I4"
+        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M9000 $N $H4 $I4"
     )
     .into_bytes();
     text.resize(99, b' ');

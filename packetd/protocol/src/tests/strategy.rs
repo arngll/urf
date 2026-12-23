@@ -72,7 +72,7 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
         trimmed_alias(),
         any::<[u8; 9]>(),
         any::<bool>(),
-        prop::option::of(0u32..100_000),
+        prop::option::of(0u64..100_000),
         prop::option::of(any::<u8>()),
     )
         .prop_map(|([sent, srtt, last, id], alias, software, inp, max_rtt, max_hops)| {
@@ -83,7 +83,12 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
                 id,
                 alias,
                 software,
-                flags: Flags { inp, max_rtt, max_hops, ip: None },
+                flags: Flags {
+                    inp,
+                    max_rtt: max_rtt.map(|ticks| Duration::from_millis(10 * ticks)),
+                    max_hops,
+                    ip: None,
+                },
             }
         })
 }
