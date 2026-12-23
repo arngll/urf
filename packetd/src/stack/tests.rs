@@ -13,7 +13,7 @@ use urf::types::netrom::routing::Quality;
 use urf::types::station::testing::id;
 use urf::wire::station::NeighborOptions;
 use urf::wire::{ax25, rose};
-use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
+use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
@@ -632,5 +632,41 @@ fn a_configure_that_moves_the_rose_node_ends_its_links_and_places_them_from_the_
         sent,
         [sent_to_vk2aaa("NJ7P-8", Unnumbered::Sabm), sent_to_vk2aaa("NJ7P-9", Unnumbered::Disc),]
     );
+    on_the_air.stop();
+}
+
+#[test]
+fn a_rose_frame_on_a_link_left_at_the_nodes_old_address_ends_that_link() {
+    let on_the_air = OnTheAir::routed_to_vk2aaa();
+    assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-9", Unnumbered::Sabm));
+    on_the_air.vk2aaa_sends(&vk2aaa_answers(Unnumbered::Dm));
+    let switch = &on_the_air.station.switch;
+    testkit::polled(Duration::from_secs(5), || switch.has_no_links().then_some(()))
+        .expect("the refused link goes");
+    on_the_air.vk2aaa_sends(&Frame::command_u(
+        id("NJ7P-9"),
+        id("VK2AAA"),
+        Unnumbered::Sabm,
+        Poll::Poll,
+    ));
+    assert_eq!(
+        on_the_air.next_sent(),
+        Frame::response_u(id("VK2AAA"), id("NJ7P-9"), Unnumbered::Ua, Final::Final)
+    );
+
+    on_the_air.station.stack.configure(None, rose_node_at("NJ7P-8")).expect("configured");
+    assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-8", Unnumbered::Sabm));
+    let restart = PacketBody::RestartRequest {
+        cause: urf::codec::rose::packet::RestartCause::DteOriginated,
+        diagnostic: 0,
+    };
+    let zero = urf::codec::rose::packet::Lci::ZERO;
+    on_the_air.vk2aaa_sends_rose(0, 0, &Packet { lci: zero, body: restart });
+    let answered = testkit::polled(Duration::from_secs(5), || {
+        let sent = on_the_air.next_sent();
+        (*sent.src_id() == id("NJ7P-9") && !matches!(sent.control(), ControlField::S { .. }))
+            .then_some(sent)
+    });
+    assert_eq!(answered, Some(sent_to_vk2aaa("NJ7P-9", Unnumbered::Disc)));
     on_the_air.stop();
 }

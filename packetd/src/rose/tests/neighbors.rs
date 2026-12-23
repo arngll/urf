@@ -136,3 +136,36 @@ fn a_neighbors_deadlines_are_reported_as_the_time_left() {
     };
     assert_eq!(state.at(now + Duration::from_secs(200)), late);
 }
+
+fn tapped_at(
+    local: &str,
+    remote: &Neighbor,
+    session: Option<crate::session::Session>,
+) -> crate::switch::Tapped {
+    let tapped = remote.tapped(session, &restart_request());
+    let key = crate::switch::LinkKey { local: id(local), ..tapped.key };
+    crate::switch::Tapped { key, ..tapped }
+}
+
+#[test]
+fn rose_takes_no_link_at_an_address_other_than_its_nodes() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (vk2dot, session) = Neighbor::new("VK2DOT");
+    rose.on_tapped(tapped_at("NJ7P-4", &vk2dot, Some(session)));
+    assert!(vk2dot.link.gone());
+    assert_eq!(vk2dot.heard(), vec![]);
+    assert_eq!(state_of(&rose, vk2dot.via), None);
+}
+
+#[test]
+fn a_restart_request_on_a_link_at_another_address_leaves_the_calls_with_the_neighbor_up() {
+    let (mut rose, _l, r) = switching();
+    let _call = place_call(&mut rose);
+    assert_eq!(state_of(&rose, r.via), Some(with_calls(1)));
+    let before = r.heard().len();
+    let (at_the_port, session) = Neighbor::new("N0R");
+    rose.on_tapped(tapped_at("NJ7P-4", &at_the_port, Some(session)));
+    rose.on_tapped(tapped_at("NJ7P-4", &at_the_port, None));
+    assert_eq!((before, r.heard()), (1, vec![]));
+    assert_eq!(state_of(&rose, r.via), Some(with_calls(1)));
+}
