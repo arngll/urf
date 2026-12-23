@@ -1907,6 +1907,45 @@ fn a_relay_whose_counter_went_back_is_the_station_asked_for_a_beacon() {
 }
 
 #[test]
+fn a_beacon_answering_a_station_goes_to_it_sealed_and_its_frames_are_heard_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let n7lem_counter = dir.path().join("n7lem.counter");
+    let to_nj7p = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None);
+
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    for _ in 0..10 {
+        let early = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"early").unwrap();
+        nj7p.route_frame(VHF, &early);
+    }
+    std::fs::remove_file(&n7lem_counter).unwrap();
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    let mac = n7lem.mac(VHF).unwrap();
+    nj7p.route_frame(VHF, &mac.arngll_frame(&to_nj7p, b"stale").unwrap());
+    let asked = nj7p_sends.try_recv().expect("a beacon request");
+
+    n7lem.route_frame(VHF, &asked);
+    let (beacon, says) = mac.beacons().due(Instant::now(), ham("N7LEM")).expect("the answer");
+    assert_eq!((beacon.src(), beacon.dst()), (ham("N7LEM"), ham("NJ7P")));
+    let answer = mac.arngll_frame(&beacon, &says).unwrap();
+    let (sealed, _) = protocol::arngll::FrameInfo::parse(&answer).unwrap();
+    assert_eq!(
+        sealed.security().map(|security| security.key()),
+        Some(protocol::arngll::KeyId::Pair)
+    );
+    nj7p.route_frame(VHF, &answer);
+
+    let mut heard = nj7p.datagrams().subscribe(crate::datagram::Filter {
+        protocols: std::collections::BTreeSet::new(),
+        ports: crate::listener::Ports::Every,
+    });
+    nj7p.route_frame(VHF, &mac.arngll_frame(&to_nj7p, b"found").unwrap());
+    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
+    assert_eq!(datagram.payload, Bytes::from_static(b"found"));
+}
+
+#[test]
 fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let us = ham("NJ7P");
