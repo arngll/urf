@@ -89,7 +89,7 @@ fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
             options: vec![
                 RipOption::Alias(alias("NODEA")),
                 RipOption::Ip("44.1.2.3/24".parse().unwrap()),
-                RipOption::Other { kind: 0x10, data: vec![1, 2, 3, 4, 5, 6, 7, 8] },
+                RipOption::Other(0x10, vec![1, 2, 3, 4, 5, 6, 7, 8]),
             ],
         }],
     };
@@ -107,10 +107,7 @@ fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
     long.extend_from_slice(b"TOOLONG");
     long.push(0);
     let parsed = Rif::parse(&long).unwrap();
-    assert_eq!(
-        parsed.rips[0].options,
-        vec![RipOption::Other { kind: 0, data: b"TOOLONG".to_vec() }]
-    );
+    assert_eq!(parsed.rips[0].options, vec![RipOption::Other(ALIAS_OPTION, b"TOOLONG".to_vec())]);
     assert_eq!(parsed.encode(), long);
 }
 
@@ -346,17 +343,14 @@ fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as
         RipOption::of(0x01, &[44, 1, 2, 3, 24]),
         RipOption::Ip("44.1.2.3/24".parse().unwrap())
     );
-    assert_eq!(
-        RipOption::of(0x01, &[44, 1, 2, 3]),
-        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3] }
-    );
+    assert_eq!(RipOption::of(0x01, &[44, 1, 2, 3]), RipOption::Other(IP_OPTION, vec![44, 1, 2, 3]));
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 24, 0]),
-        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 24, 0] }
+        RipOption::Other(IP_OPTION, vec![44, 1, 2, 3, 24, 0])
     );
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 33]),
-        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 33] }
+        RipOption::Other(IP_OPTION, vec![44, 1, 2, 3, 33])
     );
 }
 
@@ -366,7 +360,7 @@ fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
         rips: vec![Rip {
             node: id("K1A"),
             metric: Metric::new(Duration::from_secs(1), 1),
-            options: vec![RipOption::Other { kind: 0, data: vec![0x80] }],
+            options: vec![RipOption::Other(0, vec![0x80])],
         }],
     };
     assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
@@ -424,7 +418,7 @@ fn ip_and_unknown_options_include_their_length_and_type_octets() {
         options: vec![RipOption::Ip("44.1.2.3/24".parse().unwrap())],
     };
     assert_eq!(rip.encoded_len(), 18);
-    rip.options = vec![RipOption::Other { kind: 10, data: vec![1, 2, 3] }];
+    rip.options = vec![RipOption::Other(10, vec![1, 2, 3])];
     assert_eq!(rip.encoded_len(), 16);
 }
 

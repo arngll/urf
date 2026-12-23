@@ -46,7 +46,7 @@ fn rip_option() -> impl Strategy<Value = RipOption> {
             .prop_filter("an alias or an address reads as itself", |(kind, data)| {
                 !matches!((kind, data.len()), (0, 1..=6) | (1, 5))
             })
-            .prop_map(|(kind, data)| RipOption::Other { kind, data }),
+            .prop_map(|(kind, data)| RipOption::Other(kind, data)),
     ]
 }
 

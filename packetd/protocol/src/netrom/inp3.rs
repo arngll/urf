@@ -157,45 +157,33 @@ impl Metric {
 // RIF and RIP
 // ---------------------------------------------------------------------------
 
-/// The first byte of a RIF.
+/// The signature octet for a Routing Information Frame (RIF).
 pub const RIF_SIGNATURE: u8 = 0xFF;
 
-/// What a RIP says of a node besides the way to it.
+/// Optional node information from a RIP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RipOption {
-    /// Type 0x00: the node's alias.
+    /// Type 0x00: the node's NET/ROM alias.
     Alias(Alias),
-    /// Type 0x01: the node's IP address and the mask of its network.
+    /// Type 0x01: the node's IP network address and network prefix length.
     Ip(Ipv4Net),
-    /// A type this node does not know, kept as received.
-    Other {
-        /// The type byte.
-        kind: u8,
-        /// The value as it came.
-        data: Vec<u8>,
-    },
+    /// An unknown type: a pair consisting of the type tag and uninterpreted data.
+    Other(u8, Vec<u8>),
 }
 
-/// `text` as an alias option carries one: one to six characters,
-/// padded with spaces.
-fn padded(text: &[u8]) -> Option<Alias> {
-    let mut alias = [b' '; 6];
-    alias.get_mut(..text.len()).filter(|_| !text.is_empty())?.copy_from_slice(text);
-    Alias::try_from(alias).ok()
-}
+const OPTION_HDR_LEN: usize = 2;
+const ALIAS_OPTION: u8 = 0x00;
+const IP_OPTION: u8 = 0x01;
+const IP_OPTION_LEN: usize = 5;
 
 impl RipOption {
-    const ALIAS: u8 = 0x00;
-    const IP: u8 = 0x01;
-    const IP_LEN: usize = 5;
-
     /// The option of type `kind` with `data`: as the tables define
     /// it when the value has the shape they say, and as it came
     /// otherwise.
     fn of(kind: u8, data: &[u8]) -> Self {
         match (kind, data) {
-            (Self::ALIAS, text) => Self::alias(text),
-            (Self::IP, &[a, b, c, d, prefix_len]) => {
+            (ALIAS_OPTION, text) => Self::alias(text),
+            (IP_OPTION, &[a, b, c, d, prefix_len]) => {
                 Ipv4Net::new(Ipv4Addr::new(a, b, c, d), prefix_len)
                     .map_or_else(|_| Self::other(kind, data), Self::Ip)
             }
@@ -206,36 +194,41 @@ impl RipOption {
     /// An alias option: the alias, or the bytes as they came when
     /// they are not one.
     fn alias(text: &[u8]) -> Self {
-        padded(text).map_or_else(|| Self::other(Self::ALIAS, text), Self::Alias)
+        match std::str::from_utf8(text).ok().and_then(Alias::new) {
+            Some(alias) => Self::Alias(alias),
+            None => Self::other(ALIAS_OPTION, text),
+        }
     }
 
     /// The option of type `kind` as it came.
     fn other(kind: u8, data: &[u8]) -> Self {
-        Self::Other { kind, data: data.to_vec() }
+        Self::Other(kind, data.to_vec())
     }
 
-    fn value_len(&self) -> usize {
+    fn len(&self) -> usize {
         match self {
             Self::Alias(alias) => alias.trimmed().len(),
-            Self::Ip(_) => Self::IP_LEN,
-            Self::Other { data, .. } => data.len(),
+            Self::Ip(_) => IP_OPTION_LEN,
+            Self::Other(_, data) => data.len(),
         }
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        // The length counts itself and the type.
-        out.push(u8::try_from(self.value_len() + 2).expect("an INP3 option fits its length byte"));
         match self {
             Self::Alias(alias) => {
-                out.push(Self::ALIAS);
-                out.extend_from_slice(alias.trimmed());
+                let alias = alias.trimmed();
+                out.push(u8::try_from(OPTION_HDR_LEN + alias.len()).expect("alias fits"));
+                out.push(ALIAS_OPTION);
+                out.extend_from_slice(alias);
             }
             Self::Ip(network) => {
-                out.push(Self::IP);
+                out.push(u8::try_from(OPTION_HDR_LEN + IP_OPTION_LEN).expect("ip fits"));
+                out.push(IP_OPTION);
                 out.extend_from_slice(&network.addr().octets());
                 out.push(network.prefix_len());
             }
-            Self::Other { kind, data } => {
+            Self::Other(kind, data) => {
+                out.push(u8::try_from(OPTION_HDR_LEN + data.len()).expect("other fits"));
                 out.push(*kind);
                 out.extend_from_slice(data);
             }
@@ -256,7 +249,7 @@ pub struct Rip {
 impl Rip {
     /// How many bytes it takes in a RIF.
     pub fn encoded_len(&self) -> usize {
-        7 + 1 + 2 + self.options.iter().map(|o| 2 + o.value_len()).sum::<usize>() + 1
+        7 + 1 + 2 + self.options.iter().map(|o| OPTION_HDR_LEN + o.len()).sum::<usize>() + 1
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
