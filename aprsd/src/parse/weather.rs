@@ -4,7 +4,8 @@
 //!
 //! Positionless weather format: `_MMDDhhmm` followed by weather fields.
 //! Weather fields can also appear in position report comments.
-//! Field format: `ccc/sssgGGGtTTTrRRRpPPPhHHbBBBBB...`
+//! Field format: `ccc/sssgGGGtTTTrRRRpPPPhHHbBBBBB...`, with the wind as
+//! `cCCCsSSS` in a positionless report.
 
 use crate::error::Error;
 use crate::types::WeatherReport;
@@ -15,25 +16,8 @@ use crate::types::WeatherReport;
 /// optional fields identified by single-letter prefixes.
 pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
     let mut report = WeatherReport::default();
+    let bytes = parse_wind(data, &mut report);
     let mut pos = 0;
-    let bytes = data;
-
-    // First field: wind direction ccc (3 digits) or "..." for no data
-    if bytes.len() >= pos + 3 {
-        report.wind_dir = super::digits(&bytes[pos..pos + 3]).and_then(|v| u16::try_from(v).ok());
-        pos += 3;
-    }
-
-    // Slash separator
-    if pos < bytes.len() && bytes[pos] == b'/' {
-        pos += 1;
-    }
-
-    // Wind speed sss (3 digits)
-    if bytes.len() >= pos + 3 {
-        report.wind_speed = super::digits(&bytes[pos..pos + 3]).and_then(|v| u16::try_from(v).ok());
-        pos += 3;
-    }
 
     // Remaining fields: single-letter prefix + value
     while pos < bytes.len() {
@@ -119,6 +103,18 @@ pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
     }
 
     Ok(report)
+}
+
+fn parse_wind<'a>(data: &'a [u8], report: &mut WeatherReport) -> &'a [u8] {
+    let (direction, speed, rest) = match data {
+        [b'c', d0, d1, d2, b's', s0, s1, s2, rest @ ..]
+        | [d0, d1, d2, b'/', s0, s1, s2, rest @ ..] => ([*d0, *d1, *d2], [*s0, *s1, *s2], rest),
+        _ => return data,
+    };
+    let value = |field: [u8; 3]| super::digits(&field).and_then(|v| u16::try_from(v).ok());
+    report.wind_dir = value(direction);
+    report.wind_speed = value(speed);
+    rest
 }
 
 fn extract_digits(bytes: &[u8], pos: &mut usize, count: usize) -> Option<u32> {

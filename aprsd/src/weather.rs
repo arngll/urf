@@ -37,19 +37,17 @@ pub fn report_of(report: &weather_api::Report) -> WeatherReport {
 /// written as `...`, as the APRS spec requires, and any other missing field
 /// is left out.
 pub fn format_wx_fields(report: &WeatherReport) -> String {
-    let mut out = String::with_capacity(80);
+    let direction = three_digits(report.wind_dir.map(|degrees| degrees.min(360)));
+    let speed = three_digits(report.wind_speed);
+    format!("{direction}/{speed}{}", format_after_wind(report))
+}
 
-    // Wind direction: 3 digits (degrees)
-    match report.wind_dir {
-        Some(d) => out.push_str(&format!("{:03}", d.min(360))),
-        None => out.push_str("..."),
-    }
-    out.push('/');
-    // Wind speed: 3 digits (mph)
-    match report.wind_speed {
-        Some(s) => out.push_str(&format!("{s:03}")),
-        None => out.push_str("..."),
-    }
+fn three_digits(value: Option<u16>) -> String {
+    value.map_or_else(|| "...".to_owned(), |value| format!("{value:03}"))
+}
+
+fn format_after_wind(report: &WeatherReport) -> String {
+    let mut out = String::with_capacity(80);
 
     // Gust: g + 3 digits
     if let Some(g) = report.wind_gust {
@@ -85,7 +83,11 @@ pub fn format_wx_fields(report: &WeatherReport) -> String {
 
     // Humidity: h + 2 digits (00 = 100%)
     if let Some(h) = report.humidity {
-        let hval = if h == 100 { 0 } else { h };
+        let hval = match h {
+            0 => 1,
+            100 => 0,
+            h => h,
+        };
         out.push_str(&format!("h{hval:02}"));
     }
 
@@ -118,10 +120,13 @@ pub fn format_wx_fields(report: &WeatherReport) -> String {
 
 /// Format a positionless weather packet info field.
 ///
-/// Format: `_MMDDhhmm` + weather fields
+/// Format: `_MMDDhhmmcCCCsSSS` + the fields after the wind
 /// where `_` is the APRS data type identifier for positionless weather.
 pub fn format_positionless_wx(report: &WeatherReport, at: jiff::Timestamp) -> String {
-    format!("{}{}", urf::types::time::utc(at, "_%m%d%H%M"), format_wx_fields(report))
+    let time = urf::types::time::utc(at, "_%m%d%H%M");
+    let direction = three_digits(report.wind_dir.map(|degrees| degrees.min(360)));
+    let speed = three_digits(report.wind_speed);
+    format!("{time}c{direction}s{speed}{}", format_after_wind(report))
 }
 
 const WEATHER: Symbol = match Symbol::try_new(b'/', b'_') {
