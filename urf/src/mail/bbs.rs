@@ -19,18 +19,6 @@ use crate::types::user;
 use crate::types::wp;
 use jiff::Timestamp;
 
-/// Why a message could not be sent: the store refused it, or the
-/// forward task is gone.
-#[derive(Debug, thiserror::Error)]
-pub enum SendError {
-    /// The store could not hold it.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The forward task is unreachable, so nothing was stored.
-    #[error(transparent)]
-    Forward(#[from] crate::mail::forward::Error),
-}
-
 #[derive(Clone)]
 pub struct Mail {
     pub messages: message_store::Handle,
@@ -157,7 +145,7 @@ impl Bbs {
         &mut self,
         id: message::Id,
         to: &station::Id,
-    ) -> Result<Taken<SendResult>, SendError> {
+    ) -> Result<Taken<SendResult>, StoreError> {
         let content = match self.read(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
@@ -362,7 +350,7 @@ impl Bbs {
     /// message does not route it to forward partners.  The caller asks
     /// the forward task to do that, through [`forward`](Self::forward);
     /// if it never does, the task finds the message on its own timer.
-    pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
+    pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, StoreError> {
         use crate::mail::delivery::{Accepted, Taking};
         use crate::mail::forward::Rejection;
         let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
@@ -384,8 +372,8 @@ impl Bbs {
             Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(id)),
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
-            Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid).into()),
-            Err(Rejection::Store(e)) => Err(e.into()),
+            Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
+            Err(Rejection::Store(e)) => Err(e),
         }
     }
 
