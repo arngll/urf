@@ -400,6 +400,7 @@ mod tests {
     mod emitter;
     mod ldpc;
     mod quadrants;
+    mod shared;
     mod stereo;
     mod viterbi;
 
@@ -408,6 +409,17 @@ mod tests {
     const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
 
     fn received(
+        modulation: &config::ModulationConfig,
+        framings: &[config::Framing],
+        signal: &[f32],
+        chunk: usize,
+    ) -> Vec<modem_api::Frame> {
+        let stream = StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() };
+        received_from(stream, modulation, framings, signal, chunk)
+    }
+
+    fn received_from(
+        stream: StreamConfig,
         modulation: &config::ModulationConfig,
         framings: &[config::Framing],
         signal: &[f32],
@@ -423,7 +435,7 @@ mod tests {
             "test",
             modulation,
             framings,
-            StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
+            stream,
             &audio_rx,
             frame_tx,
             &Arc::new(Mutex::new(ChannelTelemetry::new())),
