@@ -2,6 +2,7 @@
 
 #include <net/if.h>
 #include <net/if_arp.h>
+#include <netinet/in.h>
 #include <sys/ioctl.h>
 
 #include "programs.h"
@@ -44,6 +45,20 @@ static void flags(int fd, const char *name, short value)
 	CALL(call, ioctl(fd, SIOCSIFFLAGS, &request));
 }
 
+static void address(int fd, const char *name)
+{
+	struct ifreq request;
+	struct sockaddr_in *given = (struct sockaddr_in *)&request.ifr_addr;
+	char call[48];
+
+	memset(&request, 0, sizeof request);
+	snprintf(request.ifr_name, sizeof request.ifr_name, "%s", name);
+	given->sin_family = AF_INET;
+	given->sin_addr.s_addr = htonl(0x2c000001);
+	snprintf(call, sizeof call, "ioctl(SIOCSIFADDR, %s)", name);
+	CALL(call, ioctl(fd, SIOCSIFADDR, &request));
+}
+
 int main(void)
 {
 	int fd;
@@ -52,6 +67,8 @@ int main(void)
 	hardware(fd, "rose0", ARPHRD_ROSE, "\x31\x00\x12\x34\x56", 5);
 	mtu(fd, "rose0", 251);
 	flags(fd, "rose0", IFF_UP | IFF_RUNNING | IFF_NOARP);
+	address(fd, "rose0");
+	address(fd, "lo");
 	flags(fd, "lo", IFF_UP | IFF_LOOPBACK | IFF_RUNNING);
 	mtu(fd, "ax9", 256);
 	return 0;

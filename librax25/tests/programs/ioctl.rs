@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::Path;
+
 use rax25_wire::{Call, Family, Kind, Reply, Request};
 
 use crate::program::{Linking, Program};
@@ -10,6 +12,7 @@ const SIOCGIFFLAGS: u64 = 0x8913;
 const SIOCGIFHWADDR: u64 = 0x8927;
 const SIOCGIFINDEX: u64 = 0x8933;
 const SIOCSIFFLAGS: u64 = 0x8914;
+const SIOCSIFADDR: u64 = 0x8916;
 const SIOCSIFMTU: u64 = 0x8922;
 const SIOCSIFHWADDR: u64 = 0x8924;
 const SIOCAX25GETINFO: u64 = 0x89ed;
@@ -79,16 +82,56 @@ fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_ha
     lsockemud.asked(mtu).alone().reply(&done_with(Vec::new()));
     let flags = interface(SIOCSIFFLAGS, ifreq(b"rose0", &[0xc1, 0x00]));
     lsockemud.asked(flags).alone().reply(&done_with(Vec::new()));
+    let address = interface(SIOCSIFADDR, ifreq(b"rose0", &[2, 0, 0, 0, 44, 0, 0, 1]));
+    lsockemud.asked(address).alone().reply(&Reply::Failed { errno: libc::EPERM });
     let ax9 = interface(SIOCSIFMTU, ifreq(b"ax9", &256i32.to_ne_bytes()));
     lsockemud.asked(ax9).alone().reply(&Reply::Failed { errno: libc::ENODEV });
     let expected = "socket(AF_INET, SOCK_DGRAM, 0): descriptor EDOM\n\
                     ioctl(SIOCSIFHWADDR, rose0): 0 EDOM\n\
                     ioctl(SIOCSIFMTU, rose0): 0 EDOM\n\
                     ioctl(SIOCSIFFLAGS, rose0): 0 EDOM\n\
+                    ioctl(SIOCSIFADDR, rose0): -1 EPERM\n\
+                    ioctl(SIOCSIFADDR, lo): -1 EPERM\n\
                     ioctl(SIOCSIFFLAGS, lo): -1 EPERM\n\
                     ioctl(SIOCSIFMTU, ax9): -1 ENODEV\n";
     assert_eq!(program.output(), expected);
     lsockemud.heard_nothing();
+}
+
+fn ipv6_address(linking: Linking, arguments: &[&Path]) -> String {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("ipv6_address.c", linking);
+    let output = program.start(lsockemud.path(), arguments).output();
+    lsockemud.heard_nothing();
+    output
+}
+
+const REFUSED: &str = "socket(AF_INET6, SOCK_DGRAM, 0): descriptor EDOM\n\
+                       ioctl(SIOCSIFADDR, fd00::1): -1 EPERM\n";
+
+#[test]
+fn without_librax25_the_kernel_refuses_an_unprivileged_siocsifaddr_on_an_ipv6_socket() {
+    assert_eq!(ipv6_address(Linking::NotLinked, &[]), REFUSED);
+}
+
+#[test]
+fn siocsifaddr_on_an_ipv6_socket_is_the_kernels_and_no_more_than_its_in6_ifreq_is_read() {
+    assert_eq!(ipv6_address(Linking::Preloaded, &[]), REFUSED);
+}
+
+const ADDED: &str = "unshare: 0 EDOM\n\
+                     socket(AF_INET6, SOCK_DGRAM, 0): descriptor EDOM\n\
+                     ioctl(SIOCSIFADDR, fd00::1): 0 EDOM\n\
+                     \x20 lo fd000000000000000000000000000001/64\n";
+
+#[test]
+fn without_librax25_siocsifaddr_on_an_ipv6_socket_adds_the_address_in_a_namespace() {
+    assert_eq!(ipv6_address(Linking::NotLinked, &[Path::new("in-a-namespace")]), ADDED);
+}
+
+#[test]
+fn siocsifaddr_on_an_ipv6_socket_adds_the_address_in_a_namespace() {
+    assert_eq!(ipv6_address(Linking::Preloaded, &[Path::new("in-a-namespace")]), ADDED);
 }
 
 #[test]
