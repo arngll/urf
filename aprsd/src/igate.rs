@@ -24,7 +24,7 @@ use urf::types::port;
 use urf::wire::ax25;
 
 /// How recently a station must have been heard on RF to count as local
-/// when a message is gated (40 minutes).
+/// (40 minutes).
 const GATE_TIME_LIMIT: u64 = 40 * 60;
 
 /// Time window for gating position reports after a message was gated (15 minutes).
@@ -100,9 +100,6 @@ pub struct Igate {
     objects: Vec<Beaconed>,
     /// Number of messages gated from IS to RF, for the status beacon.
     pub msg_gate_count: u32,
-    /// Number of packets heard on RF, not counting duplicates, for the
-    /// status beacon.
-    pub loc_heard_count: u32,
     /// When the IGate status beacon is next due.
     next_status: Option<u64>,
     next_weather: Option<u64>,
@@ -139,7 +136,6 @@ impl Igate {
             last_msg_gated: HashMap::new(),
             objects,
             msg_gate_count: 0,
-            loc_heard_count: 0,
             next_status: None,
             next_weather: None,
             position,
@@ -185,11 +181,10 @@ impl Igate {
         };
 
         self.stations.process_packet(source, &payload, Some(port), now);
-        self.loc_heard_count = self.loc_heard_count.saturating_add(1);
 
         // Handle queries
         if let Payload::Query { ref query_type } = payload {
-            let query_actions = self.handle_query(query_type);
+            let query_actions = self.handle_query(query_type, now);
             actions.extend(query_actions);
         }
 
@@ -272,21 +267,19 @@ impl Igate {
             }
 
             // Don't gate if the sender was recently heard on RF
-            let sender_on_rf = self.stations.iter().any(|s| {
-                s.id.eq_ignore_ascii_case(&source)
-                    && s.last_port.is_some()
-                    && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
-            });
+            let sender_on_rf = self
+                .stations
+                .heard_on_rf(now, GATE_TIME_LIMIT)
+                .any(|s| s.id.eq_ignore_ascii_case(&source));
             if sender_on_rf {
                 return actions;
             }
 
             // Gate only if the addressee was recently heard on RF
-            let addr_station = self.stations.iter().find(|s| {
-                s.id.eq_ignore_ascii_case(addressee)
-                    && s.last_port.is_some()
-                    && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
-            });
+            let addr_station = self
+                .stations
+                .heard_on_rf(now, GATE_TIME_LIMIT)
+                .find(|s| s.id.eq_ignore_ascii_case(addressee));
 
             if let Some(stn) = addr_station
                 && let Some(port) = &stn.last_port
@@ -396,7 +389,7 @@ impl Igate {
     /// - `?APRS?` — respond with position beacon.
     /// - `?WX?` — ask the weather server for a report, if one is configured.
     /// - `?IGATE?` — respond with IGate status.
-    pub fn handle_query(&self, query_type: &str) -> Vec<Action> {
+    pub fn handle_query(&self, query_type: &str, now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
         if self.config.rx_only {
@@ -413,12 +406,15 @@ impl Igate {
                 actions.push(Action::AskWeather(WeatherFor::Query));
             }
         } else if query_type.starts_with("IGATE?") {
-            let info =
-                format!("<IGATE,MSG_CNT={},LOC_CNT={}", self.msg_gate_count, self.loc_heard_count,);
-            self.transmit_on_all_ports(&mut actions, info.as_bytes());
+            self.transmit_on_all_ports(&mut actions, self.status(now).as_bytes());
         }
 
         actions
+    }
+
+    fn status(&self, now: u64) -> String {
+        let local = self.stations.heard_on_rf(now, GATE_TIME_LIMIT).count();
+        format!("<IGATE,MSG_CNT={},LOC_CNT={local}", self.msg_gate_count)
     }
 
     pub fn fix(&mut self, fix: crate::gps::Fix) {
@@ -565,9 +561,7 @@ impl Igate {
 
         // IGate status beacon, sent hourly
         if !self.config.rx_only && due(&mut self.next_status, now, STATUS_BEACON_INTERVAL) {
-            let info =
-                format!("<IGATE,MSG_CNT={},LOC_CNT={}", self.msg_gate_count, self.loc_heard_count,);
-            actions.push(Action::SendToIs { line: self.beaconed(&info) });
+            actions.push(Action::SendToIs { line: self.beaconed(&self.status(now)) });
         }
 
         if due(&mut self.next_aging, now, STATION_AGING_INTERVAL) {

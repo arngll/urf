@@ -119,6 +119,12 @@ impl StationDb {
         self.stations.values()
     }
 
+    pub fn heard_on_rf(&self, now: u64, within: u64) -> impl Iterator<Item = &Station> {
+        self.stations.values().filter(move |station| {
+            station.last_port.is_some() && now.saturating_sub(station.last_heard) < within
+        })
+    }
+
     /// Return all stations sorted by last_heard (newest first).
     pub fn all_stations(&self) -> Vec<&Station> {
         let mut stations: Vec<_> = self.stations.values().collect();
