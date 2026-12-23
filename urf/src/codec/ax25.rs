@@ -13,6 +13,8 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
+pub mod xid;
+
 use bitfield_struct::bitfield;
 
 use bytes::Bytes;

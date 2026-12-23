@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, SupervisoryKind, UnnumberedKind};
 use urf_protocol::seq::Seq;
 
+use super::xid::{Classes, HdlcOptions, XidParams};
 use super::{Body, CommandResponse, Frame, Path, Unnumbered, poll_final};
 use crate::codec::station::testing::wire_id;
 use crate::codec::wire::Input;
@@ -86,4 +87,28 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
                 Frame { path, body }
             })
     })
+}
+
+/// XID parameters as a station could send them.  The classes keep
+/// balanced ABM and the HDLC options the extended-address bit, which
+/// is how the parser tells the order of each field's octets.
+pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
+    (
+        any::<u16>(),
+        0u32..(1 << 24),
+        any::<u16>(),
+        any::<u8>(),
+        any::<u32>(),
+        any::<u8>(),
+        any::<bool>(),
+    )
+        .prop_map(|(classes, options, i_field, window, ack, retries, compress)| XidParams {
+            classes: Classes::from_bits_retain(classes) | Classes::ABM,
+            hdlc_options: HdlcOptions::from_bits_retain(options) | HdlcOptions::EXTENDED_ADDRESS,
+            i_field_length_rx: i_field,
+            window_size_rx: window,
+            ack_timer_ms: ack,
+            retries,
+            can_compress: compress,
+        })
 }

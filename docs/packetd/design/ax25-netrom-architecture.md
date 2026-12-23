@@ -1494,6 +1494,14 @@ leaves it out.
 XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 
+They are read and written by `urf::codec::ax25::xid`, beside the frame
+codec, because the monitor shows an XID's parameters outside packetd.
+What an omitted parameter stands for, 6.3.2's default set, belongs to the
+reading and is there too.  The negotiation is packetd's own:
+`protocol`'s `ax25::xid` adds it to `XidParams` with the `Negotiation`
+trait, which makes an offer or an answer from a link's parameters and says
+what two of them settle.
+
 `XidParams` captures the negotiable parameters:
 - Classes of Procedures (PI 0x02): balanced ABM, half duplex
 - HDLC Optional Functions (PI 0x03): REJ, SREJ, the modulus

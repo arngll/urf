@@ -11,7 +11,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use super::srej::Selected;
-use super::xid::Order;
+use super::xid::{Negotiation, Order};
 use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;

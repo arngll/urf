@@ -9,6 +9,7 @@ use super::super::state::{
     Compression, Configured, Effects, Indication, Mod8Window, NegotiatedParams, RejectMode,
     RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
 };
+use super::super::xid::Negotiation;
 use super::*;
 use crate::tests::fixtures::{link_context, local, remote, remote_to_local};
 use crate::timers::TimerChange;

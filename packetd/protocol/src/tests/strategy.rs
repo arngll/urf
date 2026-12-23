@@ -7,7 +7,6 @@
 use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
-use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
 use urf::types::netrom::Alias;
 use urf::types::station::testing;
@@ -19,30 +18,6 @@ pub(crate) const CASES: u32 = 1024;
 /// Either modulus.
 pub(crate) fn modulus() -> impl Strategy<Value = Modulus> {
     prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)]
-}
-
-/// XID parameters as a station could send them.  The classes keep
-/// balanced ABM and the HDLC options the extended-address bit, which
-/// is how the parser tells the order of each field's octets.
-pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
-    (
-        any::<u16>(),
-        0u32..(1 << 24),
-        any::<u16>(),
-        any::<u8>(),
-        any::<u32>(),
-        any::<u8>(),
-        any::<bool>(),
-    )
-        .prop_map(|(classes, options, i_field, window, ack, retries, compress)| XidParams {
-            classes: Classes::from_bits_retain(classes) | Classes::ABM,
-            hdlc_options: HdlcOptions::from_bits_retain(options) | HdlcOptions::EXTENDED_ADDRESS,
-            i_field_length_rx: i_field,
-            window_size_rx: window,
-            ack_timer_ms: ack,
-            retries,
-            can_compress: compress,
-        })
 }
 
 /// One to six letters and digits, space-padded: an alias as INP3

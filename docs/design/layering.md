@@ -92,6 +92,9 @@ so with the same code that packetd uses.  The AX.25 frame codec is in
 `urf::codec` too, as `urf::codec::ax25`, because AX.25 frames are also
 read outside packetd: lsockemud's packet sockets carry them, and
 `timberwolf/testutil`'s `decode` checks that a frame is well formed.
+The parameters that an XID carries are read there as well, in
+`urf::codec::ax25::xid`; what two stations settle by exchanging them is
+packetd's to work out, in `protocol`.
 Only packetd reads and writes ARNGLL's frames, so their codec is in its
 `protocol` crate, with the state machines of the link layer.  A program
 other than packetd may not use `protocol`.

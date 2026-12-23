@@ -22,54 +22,6 @@ fn v22_params() -> XidParams {
 }
 
 #[test]
-fn roundtrip() {
-    let original = v22_params();
-    let encoded = original.encode();
-    let parsed = XidParams::parse(&encoded).unwrap();
-    assert_eq!(parsed, original);
-}
-
-#[test]
-fn parse_header_validation() {
-    assert_eq!(XidParams::parse(&[]), Err(Error::TooShort));
-    assert_eq!(XidParams::parse(&[0x00, 0x80, 0x00, 0x00]), Err(Error::BadFormatIdentifier(0x00)));
-    assert_eq!(XidParams::parse(&[0x82, 0x00, 0x00, 0x00]), Err(Error::BadGroupIdentifier(0x00)));
-}
-
-#[test]
-fn parse_truncated() {
-    // GL says 10 bytes but only 2 follow.
-    assert_eq!(XidParams::parse(&[0x82, 0x80, 0x00, 0x0A, 0x00, 0x00]), Err(Error::Truncated));
-}
-
-#[test]
-fn parse_unknown_parameters_skipped() {
-    let mut data = vec![0x82, 0x80, 0x00, 0x00];
-    // Unknown PI 0xFF with 2 bytes of value.
-    data.extend_from_slice(&[0xFF, 0x02, 0xAA, 0xBB]);
-    // Known PI 0x08 (window size).
-    data.extend_from_slice(&[PI_WINDOW_SIZE_RX, 0x01, 0x05]);
-    // Fix group length.
-    let gl = (data.len() - 4) as u16;
-    data[2..4].copy_from_slice(&gl.to_be_bytes());
-
-    let parsed = XidParams::parse(&data).unwrap();
-    assert_eq!(parsed.window_size_rx, 5);
-}
-
-#[test]
-fn an_item_that_runs_past_the_group_ends_the_reading_and_what_came_before_counts() {
-    let mut data = vec![0x82, 0x80, 0x00, 0x00];
-    data.extend_from_slice(&[PI_WINDOW_SIZE_RX, 0x01, 0x05]);
-    // Retries claims five bytes; one follows.
-    data.extend_from_slice(&[PI_RETRIES, 0x05, 0x09]);
-    let gl = (data.len() - 4) as u16;
-    data[2..4].copy_from_slice(&gl.to_be_bytes());
-    let parsed = XidParams::parse(&data).unwrap();
-    assert_eq!((parsed.window_size_rx, parsed.retries), (5, 10));
-}
-
-#[test]
 fn from_params_mod128() {
     let xid = v22_params();
     assert!(xid.supports_mod128());
@@ -105,17 +57,6 @@ fn negotiate_mod128_requires_both() {
 
     let result = mod128.negotiate(&mod8_only);
     assert_eq!(result.modulus(), Modulus::Mod8);
-}
-
-#[test]
-fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
-    assert_eq!(HdlcOptions::ALWAYS.bits(), 0x0002_A080);
-    assert_eq!(Classes::all().bits(), 0x0021);
-    let odd =
-        XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x42]).unwrap();
-    assert_eq!(odd.hdlc_options.bits(), 0x0042_A886);
-    assert!(odd.hdlc_options.contains(HdlcOptions::ALWAYS | HdlcOptions::MOD128));
-    assert_eq!(odd.encode()[10..13], [0x86, 0xA8, 0x42]);
 }
 
 /// Every bit of the two fields figure 4.5 pins down, checked
@@ -175,7 +116,7 @@ fn the_octets_go_out_lowest_bits_first() {
     let encoded = ours.encode();
     let at = encoded
         .windows(2)
-        .position(|w| w == [PI_HDLC_OPTIONS, 3])
+        .position(|w| w == [0x03, 3])
         .expect("the HDLC optional functions are in there");
     assert_eq!(
         &encoded[at + 2..at + 5],
@@ -183,18 +124,18 @@ fn the_octets_go_out_lowest_bits_first() {
         "extended address and reject first, then FCS, TEST and modulo 128, then sync"
     );
     let classes_at =
-        encoded.windows(2).position(|w| w == [PI_CLASSES, 2]).expect("the classes are in there");
+        encoded.windows(2).position(|w| w == [0x02, 2]).expect("the classes are in there");
     assert_eq!(&encoded[classes_at + 2..classes_at + 4], &[0x21, 0x00]);
 
     // The figure's own example: SREJ/REJ and modulo 128.
-    let figure = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x02])
+    let figure = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, 0x03, 3, 0x86, 0xA8, 0x02])
         .expect("figure 4.6's field");
     assert!(figure.supports_mod128());
     assert_eq!(figure.reject_mode(), RejectMode::Srej);
 
     // LinBPQ reverses the octets.  Read either way, since it sends
     // an XID before its SABM and nothing else makes sense of it.
-    let linbpq = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x22, 0xA4, 0x80])
+    let linbpq = XidParams::parse(&[0x82, 0x80, 0x00, 0x05, 0x03, 3, 0x22, 0xA4, 0x80])
         .expect("what LinBPQ sends");
     assert!(!linbpq.supports_mod128(), "it offers modulo 8");
     assert_eq!(
@@ -226,15 +167,6 @@ fn negotiate_uses_max_timer() {
 }
 
 #[test]
-fn roundtrip_with_compression() {
-    let original = XidParams { can_compress: true, ..v22_params() };
-    let encoded = original.encode();
-    let parsed = XidParams::parse(&encoded).unwrap();
-    assert!(parsed.can_compress);
-    assert_eq!(parsed, original);
-}
-
-#[test]
 fn negotiate_compression_requires_both() {
     let with = XidParams { can_compress: true, ..v22_params() };
     let without = v22_params();
@@ -249,87 +181,16 @@ fn negotiate_compression_requires_both() {
     assert_eq!(with.negotiate(&both).compression, Compression::Agreed);
 }
 
-#[test]
-fn parse_linbpq_compression_pi() {
-    // Hand-craft XID with PI 0x10 (can_compress), length 0.
-    let mut data = vec![0x82, 0x80, 0x00, 0x00];
-    data.extend_from_slice(&[PI_CAN_COMPRESS, 0x00]);
-    // Fix group length.
-    let gl = (data.len() - 4) as u16;
-    data[2..4].copy_from_slice(&gl.to_be_bytes());
-
-    let parsed = XidParams::parse(&data).unwrap();
-    assert!(parsed.can_compress);
-}
-
-/// An XID that names no parameter leaves 6.3.2's v2.2 default set
-/// standing: its answer says the station is v2.2, so selective reject,
-/// modulo 128 and its window of 32 (ukza-831.96.42).
-#[test]
-fn an_empty_group_leaves_the_v2_2_default_set() {
-    assert_eq!(
-        XidParams::parse(&[0x82, 0x80, 0x00, 0x00]),
-        Ok(XidParams {
-            classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128,
-            i_field_length_rx: 256,
-            window_size_rx: 32,
-            ack_timer_ms: 3000,
-            retries: 10,
-            can_compress: false,
-        })
-    );
-}
-
-/// With no window named, the window is the default at the modulus the
-/// XID does name: 4 at modulo 8.
-#[test]
-fn a_modulo_8_xid_that_names_no_window_has_the_window_of_4() {
-    let mod8 = [0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x82, 0xA4, 0x02];
-    assert_eq!(XidParams::parse(&mod8).unwrap().window_size_rx, 4);
-}
-
-/// What JNOS2's `sendxid` (lapb.c) puts in an XID at its defaults:
-/// classes and HDLC functions in the figure's order, then PI 5, 6 and 9
-/// as two-octet numbers, most significant first.  Its PI 6 is its
-/// receive buffer in bits (`Axwindow`, 2048 octets), PI 7 and 8 are
-/// `Maxframe` (1), PI 9 is its T1 (4000 here) and PI 10 is N2 (10).
-const JNOS2_XID: [u8; 34] = [
-    0x82, 0x80, 0x00, 0x1E, //
-    0x02, 0x02, 0x21, 0x00, //
-    0x03, 0x03, 0x82, 0xA8, 0x02, //
-    0x05, 0x02, 0x08, 0x00, //
-    0x06, 0x02, 0x40, 0x00, //
-    0x07, 0x01, 0x01, //
-    0x08, 0x01, 0x01, //
-    0x09, 0x02, 0x0F, 0xA0, //
-    0x0A, 0x01, 0x0A,
-];
-
-/// A numeric field is as many octets as its length says, not four
-/// (figure 4.5's N): JNOS2 sends two, and LinBPQ sends its PI 6 in two
-/// (ukza-831.96.43).
-#[test]
-fn a_jnos2_xid_reads_as_it_was_written() {
-    assert_eq!(
-        XidParams::parse(&JNOS2_XID),
-        Ok(XidParams {
-            classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::REJ | HdlcOptions::MOD128,
-            i_field_length_rx: 2048,
-            window_size_rx: 1,
-            ack_timer_ms: 4000,
-            retries: 10,
-            can_compress: false,
-        })
-    );
-}
-
 /// Against JNOS2 the I field is ours, the smaller, and the window its.
 #[test]
 fn negotiating_with_jnos2_keeps_our_i_field() {
     let ours = XidParams::from_params(&NegotiatedParams::defaults_at(Modulus::Mod128));
-    let theirs = XidParams::parse(&JNOS2_XID).unwrap();
+    let theirs = XidParams {
+        i_field_length_rx: 2048,
+        window_size_rx: 1,
+        ack_timer_ms: 4000,
+        ..v22_params()
+    };
     assert_eq!(
         ours.negotiate(&theirs),
         NegotiatedParams {
@@ -349,7 +210,7 @@ fn negotiating_with_jnos2_keeps_our_i_field() {
 
 /// An XID whose PI 6 is `octets`, in a four-octet field.
 fn receive_limit_of(octets: u32) -> Vec<u8> {
-    let mut data = vec![0x82, 0x80, 0x00, 0x06, PI_I_FIELD_LENGTH_RX, 4];
+    let mut data = vec![0x82, 0x80, 0x00, 0x06, 0x06, 4];
     data.extend_from_slice(&(octets * 8).to_be_bytes());
     data
 }
@@ -368,62 +229,12 @@ fn a_receive_limit_below_256_octets_is_taken_as_256() {
     );
 }
 
-/// LinBPQ writes its classes most significant octet first, 0x00 0x21;
-/// balanced ABM, at one always, says which way round a field is.
-#[test]
-fn classes_read_either_way_round() {
-    let linbpq = [0x82, 0x80, 0x00, 0x04, PI_CLASSES, 2, 0x00, 0x21];
-    assert_eq!(XidParams::parse(&linbpq).unwrap().classes, Classes::ABM | Classes::HALF_DUPLEX);
-}
-
-mod properties {
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::tests::strategy;
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
-
-        #[test]
-        fn xid_parameters_parse_back(params in strategy::xid_params()) {
-            prop_assert_eq!(XidParams::parse(&params.encode()), Ok(params));
-        }
-
-        #[test]
-        fn any_info_parses_or_is_refused(
-            bytes in prop::collection::vec(any::<u8>(), 0..96),
-        ) {
-            let _ = XidParams::parse(&bytes);
-        }
-    }
-}
-
-#[test]
-fn an_hdlc_field_with_no_extended_address_either_way_is_read_forward() {
-    let xid = [0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x00, 0x00, 0x00];
-    assert_eq!(XidParams::parse(&xid).unwrap().hdlc_options, HdlcOptions::empty());
-}
-
-#[test]
-fn a_number_of_no_octets_or_more_than_four_says_nothing() {
-    let none = [0x82, 0x80, 0x00, 0x02, PI_ACK_TIMER, 0];
-    assert_eq!(XidParams::parse(&none).unwrap().ack_timer_ms, 3000);
-    let five = [0x82, 0x80, 0x00, 0x07, PI_ACK_TIMER, 5, 0, 0, 0, 0x27, 0x10];
-    assert_eq!(XidParams::parse(&five).unwrap().ack_timer_ms, 3000);
-}
-
-#[test]
-fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::TooShort), Ok(Error::TooShort));
-}
-
 fn offer_at(modulus: Modulus) -> XidParams {
     XidParams::capabilities(&NegotiatedParams::defaults_at(modulus), modulus == Modulus::Mod128)
 }
 
 fn naming(hdlc: [u8; 3]) -> Vec<u8> {
-    let mut xid = vec![0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3];
+    let mut xid = vec![0x82, 0x80, 0x00, 0x05, 0x03, 3];
     xid.extend_from_slice(&hdlc);
     xid
 }
