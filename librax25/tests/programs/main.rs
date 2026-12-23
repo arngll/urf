@@ -8,6 +8,7 @@ mod chores;
 mod files;
 mod handlers;
 mod ioctl;
+mod monitor;
 mod ports;
 mod socket;
 mod tables;

@@ -283,3 +283,52 @@ fn a_frame_sent_to_an_interface_preloaded_is_sent_raw_by_packetd() {
 fn a_frame_sent_to_an_interface_linked_statically_is_sent_raw_by_packetd() {
     sending(Linking::Static);
 }
+
+const OPENED: &str = "\
+axmon_open: 0 EDOM
+  nfd 1 mask 0x1 alive 1
+  0: open framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+getsockname: 0 EDOM
+  device: \"\"
+axmon_open: 0 EDOM
+  nfd 1 mask 0x1 alive 1
+  0: open framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+getsockname: 0 EDOM
+  device: \"ax0\"
+";
+
+fn heard_and_closed() -> String {
+    format!(
+        "axmon_poll: 1 EDOM\n\
+         \x20 ready 0x1\n\
+         axmon_read: 20 EDOM\n\
+         \x20 frame: {HEADER} 6f 6e 65\n\
+         \x20 device: \"ax0\"\n\
+         axmon_read(no address): -1 E2BIG\n\
+         \x20 nfd 0 mask 0 alive 0\n\
+         \x20 0: closed framed 0 kind 0\n\
+         \x20 1: closed framed 0 kind 0\n\
+         \x20 2: closed framed 0 kind 0\n"
+    )
+}
+
+#[test]
+fn axmon_open_monitors_every_interface_or_the_one_of_the_port_named() {
+    let station = Station::start(None);
+    let directory = tempfile::tempdir().unwrap();
+    let axports = directory.path().join("axports");
+    std::fs::write(&axports, "radio KZ2X-1 9600 256 2 2m\n").unwrap();
+    let program = SOURCES.build("axmon_open.c", Linking::Linked);
+    let mut running = program.start_with_ports(station.lsockemud.path(), &axports);
+    running.printed(OPENED);
+    until(|| station.recorder.watching() == 2);
+    for info in [b"one", b"two"] {
+        station.recorder.observes(heard(info));
+    }
+    let heard = heard_and_closed();
+    assert_eq!(running.output(), format!("{OPENED}{heard}{heard}"));
+}

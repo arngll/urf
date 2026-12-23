@@ -1,0 +1,59 @@
+== every port
+axmon_open: -1 ENXIO
+  nfd 0 mask 0 alive 0
+  0: closed framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+== no name
+axmon_open: -1 ENXIO
+  nfd 0 mask 0 alive 0
+  0: closed framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+== a port without an interface
+axmon_open: -1 ENXIO
+  nfd 0 mask 0 alive 0
+  0: closed framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+== no port
+axmon_open: -1 EINVAL
+  nfd 0 mask 0 alive 0
+  0: closed framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+axmon_open(NULL): -1 EFAULT
+== two sources
+AX.25 packet socket
+AX.25 monitor
+WAMPES monitor
+no source
+axmon_framed: 0
+axmon_poll: 0 EDOM
+  ready 0
+  signaled
+axmon_poll: -1 EINTR
+  ready 0x55
+axmon_poll: 1 EDOM
+  ready 0x2
+axmon_read: 4 EDOM
+  frame: 00 61 62 63
+axmon_read: -1 E2BIG
+axmon_read: -1 EINVAL
+axmon_read: -1 EBADF
+axmon_poll: 1 EDOM
+  ready 0x1
+axmon_read: 0 0
+axmon_retire(0): 1
+  nfd 3 mask 0x2 alive 1
+  0: closed framed 0 kind 0
+  1: open framed 0 kind 1
+  2: closed framed 0 kind 2
+axmon_retire(0): 1
+axmon_retire(3): 1
+  nfd 0 mask 0 alive 0
+  0: closed framed 0 kind 0
+  1: closed framed 0 kind 0
+  2: closed framed 0 kind 0
+axmon_poll: -1 ENOTCONN
+  ready 0x55
