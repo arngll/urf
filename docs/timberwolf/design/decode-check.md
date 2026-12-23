@@ -1,4 +1,4 @@
-# Decode count gate
+# Decode count check
 
 The WA8LMF TNC Test CD exercises 1200-baud AFSK. Tracks 1 and 2 contain
 traffic recordings, track 3 repeats a single packet, track 4 contains
@@ -24,7 +24,7 @@ the report lists it under `improvements`. The JSON report contains no
 wall-clock measurements. Missing inputs, failed builds and decoding
 errors block with exit status 2. The script runs the decoder executable
 that cargo reports for the build it just ran, not a fixed path under
-`target/`, for the reason given in [coverage-gate.md](coverage-gate.md).
+`target/`, for the reason given in [coverage-check.md](coverage-check.md).
 
 The reference contains raw frame bytes decoded by the installed stock
 Dire Wolf `atest`, with `-h -F 0 -0` and the recorded profile for each
@@ -100,11 +100,11 @@ frames, exact, as for AFSK.
 
 | BPSK SNR (dB) | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | noiseless |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| frames | 0 | 0 | 4 | 40 | 86 | 95 | 100 | 100 | 100 | 100 | 100 | 100 |
+| frames | 0 | 0 | 4 | 52 | 95 | 99 | 100 | 100 | 100 | 100 | 100 | 100 |
 
 | QPSK SNR (dB) | 2-3 | 4 | 5 | 6 | 7 | 8 | 9-18 | noiseless |
 |---|---|---|---|---|---|---|---|---|
-| frames | 0 | 2 | 37 | 83 | 98 | 98 | 100 | 100 |
+| frames | 0 | 2 | 48 | 89 | 98 | 100 | 100 | 100 |
 
 The baseline, unique listed frames of 100 per track:
 
