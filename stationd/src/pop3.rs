@@ -645,11 +645,50 @@ mod tests {
             heard,
             "+OK N7LEM ubb POP3 server ready\r\n\
              +OK User K1ABC accepted\r\n\
-             +OK Maildrop has 1 messages (5 octets)\r\n\
+             +OK Maildrop has 1 messages (126 octets)\r\n\
              +OK Message 1 deleted\r\n\
              +OK Goodbye\r\n"
         );
         assert!(station.stores.messages.get_header(id).unwrap().unwrap().killed);
+    }
+
+    #[tokio::test]
+    async fn the_size_of_a_message_is_the_number_of_octets_sent_for_it() {
+        let (station, _id) = a_station_with_one_message_for_k1abc();
+        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server =
+            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
+        let client = async move {
+            far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nLIST 1\r\nRETR 1\r\nQUIT\r\n")
+                .await
+                .unwrap();
+            let mut heard = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+            heard
+        };
+        let (served, heard) = tokio::join!(server, client);
+        served.unwrap();
+        let message = "From: <n7lem@n7lem>\r\n\
+                       To: <k1abc@n7lem>\r\n\
+                       Subject: Test\r\n\
+                       Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+                       Message-ID: <1@n7lem>\r\n\
+                       \r\n\
+                       hello\r\n";
+        assert_eq!(message.len(), 126);
+        assert_eq!(
+            heard,
+            format!(
+                "+OK N7LEM ubb POP3 server ready\r\n\
+                 +OK User K1ABC accepted\r\n\
+                 +OK Maildrop has 1 messages (126 octets)\r\n\
+                 +OK 1 126\r\n\
+                 +OK 126 octets\r\n\
+                 {message}.\r\n\
+                 +OK Goodbye\r\n"
+            )
+        );
     }
 
     #[tokio::test]
