@@ -168,7 +168,7 @@ mod tests {
         let payload = format_header_beacon(&headers);
         assert_eq!(
             String::from_utf8(payload).unwrap(),
-            "42     N    100 M0ABC         G8BPQ  040324 Test msg\r42     !!\r"
+            "42     P    100 M0ABC         G8BPQ  240304 Test msg\r42     !!\r"
         );
     }
 
@@ -181,8 +181,8 @@ mod tests {
         let payload = format_header_beacon(&headers);
         assert_eq!(
             String::from_utf8(payload).unwrap(),
-            "10     N    100 B             A      040324 First\r\
-             20     N    100 D             C      040324 Second\r\
+            "10     P    100 B             A      240304 First\r\
+             20     B    100 D             C      240304 Second\r\
              20     !!\r"
         );
     }
@@ -216,12 +216,13 @@ mod tests {
     }
 
     #[test]
-    fn header_beacon_shows_status_char() {
+    fn a_header_line_has_the_type_of_a_read_message_and_the_first_label_of_its_bbs() {
         let mut hdr = make_header(5, Type::Personal, "A", "B", "Subject");
-        hdr.killed = true;
+        hdr.dst = urf::test_util::station("B", "N7LEM.#NCA.CA.USA.NOAM");
+        hdr.read_at = Some(hdr.created);
         assert_eq!(
             String::from_utf8(format_header_beacon(&[hdr])).unwrap(),
-            "5      K    100 B             A      040324 Subject\r5      !!\r"
+            "5      P    100 B     @N7LEM  A      240304 Subject\r5      !!\r"
         );
     }
     fn recording(
@@ -274,7 +275,7 @@ mod tests {
 
         let fbb = station::Id::parse("FBB").unwrap();
         let mail = station::Id::parse("MAIL").unwrap();
-        let header = "1      N      4 WX            N7LEM  040324 Storm\r1      !!\r";
+        let header = "1      B      4 WX            N7LEM  240304 Storm\r1      !!\r";
         assert_eq!(
             heard.recv().await.unwrap(),
             (urf::types::port::Name::parse("2m").unwrap(), fbb, header.as_bytes().to_vec())
