@@ -111,8 +111,12 @@ fn paclen(length: u32) -> ax25::Setting {
 
 impl Attached<Ax25, v1::ax25::AttachRequest> {
     async fn sets(&mut self, setting: ax25::Setting) {
-        self.writes(AttachRequest::Control(Control::Set(setting.clone())));
-        assert_eq!(self.reads().await, AttachEvent::Response(Said::Option(setting)));
+        self.asks(setting.clone(), setting).await;
+    }
+
+    async fn asks(&mut self, asked: ax25::Setting, in_effect: ax25::Setting) {
+        self.writes(AttachRequest::Control(Control::Set(asked)));
+        assert_eq!(self.reads().await, AttachEvent::Response(Said::Option(in_effect)));
     }
 }
 
@@ -135,6 +139,52 @@ async fn circuit_stat_gives_the_window_and_paclen_set_on_a_live_circuit() {
     let effective = ax25::Effective { paclen: 100, ..narrower.effective.clone() };
     let shorter = ax25::Established { effective, ..narrower };
     assert_eq!(station.status(&client, &up.circuit).await.unwrap().established, shorter);
+}
+
+impl Station {
+    async fn window_goes_from_2_to_the_ports_4(&self, client: &Client, up: &Connected<Ax25>) {
+        let mut attached = self.attach_ax25(client, &up.circuit).await.unwrap();
+        assert_eq!(up.established.effective.window, 2);
+        attached.sets(window(3)).await;
+        attached.asks(window(7), window(4)).await;
+        let status = self.status(client, &up.circuit).await.unwrap();
+        assert_eq!((status.established.effective.window, status.figures.window), (4, 4));
+    }
+}
+
+#[tokio::test]
+async fn a_window_set_on_a_live_circuit_passes_the_one_its_call_was_answered_with() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _listening, ringing) = station.ringing(&client).await;
+    let answered = station.answer_ax25_with(&client, &ringing, vec![window(2)]).await;
+    station.window_goes_from_2_to_the_ports_4(&client, &connected(answered.unwrap())).await;
+}
+
+async fn placed_with(station: &Station, client: &Client, asked: ax25::Setting) -> Connected<Ax25> {
+    let options = Settings::new(vec![ax25::Setting::Version(ax25::Version::V2_0), asked]).unwrap();
+    let dial = ax25::Dial { options, ..to_w1aw() };
+    let mut events = station.dial_ax25(client, "KZ2X-7", dial).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&response(Unnumbered::Ua, "KZ2X-7"));
+    connected(outcome(&mut events).await)
+}
+
+#[tokio::test]
+async fn a_window_set_on_a_live_circuit_passes_the_one_its_call_was_placed_with() {
+    let station = station();
+    let client = station.registered().await;
+    let up = placed_with(&station, &client, window(2)).await;
+    station.window_goes_from_2_to_the_ports_4(&client, &up).await;
+}
+
+#[tokio::test]
+async fn a_call_is_placed_with_no_larger_a_window_than_its_port_gives() {
+    let station = station();
+    let client = station.registered().await;
+    let up = placed_with(&station, &client, window(7)).await;
+    assert_eq!(up.established.effective.window, 4);
 }
 
 #[tokio::test]

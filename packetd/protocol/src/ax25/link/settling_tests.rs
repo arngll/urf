@@ -221,3 +221,71 @@ fn compression_agreed_before_data_crossed_stays_while_the_peer_still_offers_it()
     assert_eq!(effects.transmit, [xid_answer(4, &[])]);
     assert!(!ctx.compression());
 }
+
+fn window(k: u8) -> crate::seq::Window<127> {
+    crate::seq::Window::new(k).unwrap()
+}
+
+#[test]
+fn a_window_asked_for_before_the_link_is_up_is_where_it_starts_and_not_its_limit() {
+    let mut ctx = station(false);
+    Link::Disconnected(Disconnected).hold_at_most(&mut ctx, window(2));
+    let mut link = called(&mut ctx);
+    assert_eq!(link.window(&ctx), 2);
+    for (asked, in_force) in [(3, 3), (4, 4), (1, 1), (100, 4)] {
+        link.hold_at_most(&mut ctx, window(asked));
+        assert_eq!(link.window(&ctx), in_force, "{asked} asked for");
+    }
+}
+
+#[test]
+fn a_window_asked_for_bounds_what_is_sent_and_not_what_is_received_or_offered() {
+    let mut ctx = station(false);
+    Link::Disconnected(Disconnected).hold_at_most(&mut ctx, window(2));
+    let link = called(&mut ctx);
+    let link = (0..4).fold(link, |link, ns| {
+        let (link, effects) = hears(link, &mut ctx, peers_i(ns, 0));
+        assert_eq!(effects.indications, []);
+        link
+    });
+    assert_eq!(numbers(&link), [0, 0, 0, 4, 4]);
+    let (link, effects) = hears(link, &mut ctx, xid_command(7, &[]));
+    assert_eq!(effects.transmit[0], xid_answer(4, &[]));
+    assert_eq!(link.window(&ctx), 2);
+}
+
+#[test]
+fn a_window_asked_for_goes_no_higher_than_the_peers_xid_until_the_link_starts_over() {
+    let mut ctx = station(false);
+    Link::Disconnected(Disconnected).hold_at_most(&mut ctx, window(2));
+    let link = called(&mut ctx);
+    let (mut link, _) = hears(link, &mut ctx, xid_command(3, &[]));
+    assert_eq!(link.window(&ctx), 2);
+    link.hold_at_most(&mut ctx, window(7));
+    assert_eq!(link.window(&ctx), 3);
+
+    link.hold_at_most(&mut ctx, window(2));
+    let (mut link, _) = hears(link, &mut ctx, peers_i(0, 0));
+    let _ = link.take_rx_data(&ctx);
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let (mut link, _) = hears(link, &mut ctx, sabm);
+    assert_eq!(numbers(&link), [0, 0, 0, 0, 0]);
+    assert_eq!(link.window(&ctx), 2, "what was asked for holds on the link started over");
+    link.hold_at_most(&mut ctx, window(7));
+    assert_eq!(link.window(&ctx), 4, "and so does what the port gives");
+}
+
+#[test]
+fn a_link_at_modulo_128_that_negotiated_nothing_sends_no_more_at_once_than_its_port_gives() {
+    let mut ctx = station(false);
+    let dm = || remote_to_local::u_response(Unnumbered::Dm, Final::Final);
+    let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    let (link, _) = hears(link, &mut ctx, dm());
+    let ua = remote_to_local::u_response(Unnumbered::Ua, Final::Final);
+    let (link, _) = hears(link, &mut ctx, ua);
+    let (mut link, _) = hears(link, &mut ctx, dm());
+    assert_eq!(ctx.modulus(), Modulus::Mod128);
+    assert_eq!(link.window(&ctx), 4);
+    link.hold_at_most(&mut ctx, window(100));
+    assert_eq!(link.window(&ctx), 4);
+}
