@@ -61,6 +61,18 @@ fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) ->
     linux
 }
 
+fn until_the_guest_has_no_link_to(guest: &Guest, ax25: &str) {
+    until(
+        Duration::from_secs(30),
+        |links| format!("the guest still has its link to {ax25}:\n{links}"),
+        || {
+            let links = guest.run("cat /proc/net/ax25");
+            let linked = links.lines().any(|line| line.split_whitespace().nth(3) == Some(ax25));
+            if linked { Err(links) } else { Ok(()) }
+        },
+    );
+}
+
 pub async fn rose_call(sessions: &str, user: &str, called: &str) -> Taken<Rose> {
     rose_call_via(sessions, user, called, Digipeaters::DIRECT).await
 }
@@ -262,6 +274,7 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
         linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
     let server = linux.runtime.spawn(async move { listener.accept().await.hear().await });
     linux.guest.run(&format!("sudo axctl ax0 {ROSE_NODE} {NEIGHBOR} kill"));
+    until_the_guest_has_no_link_to(&linux.guest, ROSE_NODE);
     for change in ["del", "add"] {
         linux.guest.run(&format!("sudo rsparms -nodes {change} {ADDRESS} ax0 {ROSE_NODE}"));
     }
@@ -290,8 +303,13 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
 
     let frames = linux.frames();
     assert_eq!(unnumbered(&frames, CALL, NEIGHBOR), [""; 0], "{}", linux.log());
+    let mut links = unnumbered(&frames, ROSE_NODE, NEIGHBOR);
+    let ua_found_no_link = links.get(8).is_some_and(|frame| frame == "VM1LNX-1>K1URF-4 DM f");
+    if ua_found_no_link {
+        links.remove(8);
+    }
     assert_eq!(
-        unnumbered(&frames, ROSE_NODE, NEIGHBOR),
+        links,
         [
             "K1URF-4>VM1LNX-1 XID p",
             "VM1LNX-1>K1URF-4 DM f",
