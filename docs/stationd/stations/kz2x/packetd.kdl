@@ -27,10 +27,10 @@ modem "tw" {
 // AXUDP, where ax25ipd was.  udp0 reaches the other Internet-connected
 // packet stations; udp1 is the loopback the post keeps for testing.
 modem "udp0" {
-    address url "http://127.0.0.1:10093"
+    address unix "/run/axinetd/udp0.sock"
 }
 modem "udp1" {
-    address url "http://127.0.0.1:10094"
+    address unix "/run/axinetd/udp1.sock"
 }
 
 // AXTCP to KW1U: the same AX.25 encapsulation over a stream rather
@@ -38,11 +38,11 @@ modem "udp1" {
 // ordering and retransmission to TCP instead of to AX.25 over a
 // lossy path.  This end connects, as LinBPQ's TCP-Master does:
 //
-//     axinetd --listen 127.0.0.1:10095 --tcp-connect kw1u=<host>:<port>
+//     axinetd --listen /run/axinetd/tcp.sock --tcp-connect kw1u=<host>:<port>
 //
 // The host and port are KW1U's to give; fill them in before running.
 modem "tcp" {
-    address url "http://127.0.0.1:10095"
+    address unix "/run/axinetd/tcp.sock"
 }
 
 port "vhf0" {
