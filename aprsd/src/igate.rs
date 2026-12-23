@@ -15,7 +15,7 @@ use crate::gate;
 use crate::messaging::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{ObjState, Payload};
+use crate::types::{Message, ObjState, Payload};
 use crate::weather;
 use urf::types::aprs::CourseSpeed;
 use urf::types::aprs::{Hop, Path, Tnc2};
@@ -194,33 +194,8 @@ impl Igate {
         }
 
         // Handle messages addressed to us
-        if let Payload::Message(ref msg) = payload
-            && msg.addressee.eq_ignore_ascii_case(&self.config.id)
-        {
-            let msg_actions =
-                self.messages.process_incoming_message(source, &msg.text, msg.msg_no.as_deref());
-            for ma in msg_actions {
-                if let MessageAction::SendAck { addressee, msg_no } = ma {
-                    let ack_info = format!(":{}:ack{}", pad_addressee(&addressee), msg_no);
-                    actions.push(Action::TransmitRf {
-                        port: port.clone(),
-                        via: self.path(),
-                        info: ack_info.into_bytes(),
-                    });
-                }
-            }
-        }
-
-        // Handle ACK/REJ
-        if let Payload::MessageAck { msg_no, .. } = &payload {
-            let msg_actions = self.messages.process_ack(msg_no);
-            for ma in msg_actions {
-                if let MessageAction::Delivered { msg_no } = ma {
-                    actions.push(Action::MessageDelivered { msg_no });
-                }
-            }
-        } else if let Payload::MessageRej { msg_no, .. } = &payload {
-            self.messages.process_rej(msg_no);
+        if self.is_addressee(&payload) {
+            actions.extend(self.process_message(source, &payload, Some(port)));
         }
 
         // Gate RF → IS
@@ -255,6 +230,12 @@ impl Igate {
 
         if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info.as_bytes()) {
             self.stations.process_packet(&source, &payload, None, now);
+            if self.is_addressee(&payload) {
+                if self.dupe.is_duplicate(&source, info.as_bytes(), now) {
+                    return actions;
+                }
+                return self.process_message(&source, &payload, None);
+            }
         }
 
         if self.config.rx_only {
@@ -344,6 +325,61 @@ impl Igate {
         }
 
         actions
+    }
+
+    fn is_addressee(&self, payload: &Payload) -> bool {
+        match payload {
+            Payload::Message(Message { addressee, .. })
+            | Payload::MessageAck { addressee, .. }
+            | Payload::MessageRej { addressee, .. } => {
+                addressee.eq_ignore_ascii_case(&self.config.id)
+            }
+            _ => false,
+        }
+    }
+
+    fn process_message(
+        &mut self,
+        source: &str,
+        payload: &Payload,
+        port: Option<&port::Name>,
+    ) -> Vec<Action> {
+        let message_actions = match payload {
+            Payload::Message(Message { text, msg_no, reply_ack, .. }) => {
+                let mut actions =
+                    self.messages.process_incoming_message(source, text, msg_no.as_deref());
+                if let Some(msg_no) = reply_ack {
+                    actions.extend(self.messages.process_ack(msg_no));
+                }
+                actions
+            }
+            Payload::MessageAck { msg_no, .. } => self.messages.process_ack(msg_no),
+            Payload::MessageRej { msg_no, .. } => self.messages.process_rej(msg_no),
+            _ => Vec::new(),
+        };
+        let mut actions = Vec::new();
+        for action in message_actions {
+            match action {
+                MessageAction::SendAck { addressee, msg_no } if !self.config.rx_only => {
+                    let info = format!(":{}:ack{msg_no}", pad_addressee(&addressee));
+                    actions.push(self.send_back(port, info));
+                }
+                MessageAction::Delivered { msg_no } => {
+                    actions.push(Action::MessageDelivered { msg_no });
+                }
+                _ => {}
+            }
+        }
+        actions
+    }
+
+    fn send_back(&self, port: Option<&port::Name>, info: String) -> Action {
+        match port {
+            Some(port) => {
+                Action::TransmitRf { port: port.clone(), via: self.path(), info: info.into_bytes() }
+            }
+            None => Action::SendToIs { line: self.beaconed(&info) },
+        }
     }
 
     /// Kill an existing APRS object, by transmitting it once as killed and

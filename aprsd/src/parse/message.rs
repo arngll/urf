@@ -9,6 +9,8 @@
 use crate::error::Error;
 use crate::types::{Message, Payload};
 
+const LONGEST_NUMBER: usize = 5;
+
 /// Parse an APRS message payload (after the initial `:` data type byte).
 ///
 /// The payload is `ADDRESSEE:text{msgno`, where ADDRESSEE is 9 characters,
@@ -35,11 +37,11 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
     let text = String::from_utf8_lossy(text_part).to_string();
 
     // Check for ACK/REJ
-    if let Some(rest) = text.strip_prefix("ack") {
-        return Ok(Payload::MessageAck { addressee, msg_no: rest.to_string() });
+    if let Some(msg_no) = answered(&text, "ack") {
+        return Ok(Payload::MessageAck { addressee, msg_no: msg_no.to_string() });
     }
-    if let Some(rest) = text.strip_prefix("rej") {
-        return Ok(Payload::MessageRej { addressee, msg_no: rest.to_string() });
+    if let Some(msg_no) = answered(&text, "rej") {
+        return Ok(Payload::MessageRej { addressee, msg_no: msg_no.to_string() });
     }
 
     // Split text from message number at `{`
@@ -65,6 +67,14 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
     };
 
     Ok(Payload::Message(Message { addressee, text: msg_text, msg_no, reply_ack }))
+}
+
+fn answered<'a>(text: &'a str, answer: &str) -> Option<&'a str> {
+    let after = text.strip_prefix(answer)?.trim_end();
+    let number = after.split_once('}').map_or(after, |(number, _)| number);
+    let is_number = (1..=LONGEST_NUMBER).contains(&number.len())
+        && number.bytes().all(|b| b.is_ascii_alphanumeric());
+    is_number.then_some(number)
 }
 
 #[cfg(test)]
