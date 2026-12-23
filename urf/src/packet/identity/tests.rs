@@ -430,7 +430,7 @@ rose {
 }
 
 #[tokio::test]
-async fn every_rose_route_of_the_file_is_sent_and_one_packetd_has_stays_in_its_place() {
+async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
     let (double, recorder) = Double::recording();
     let address = serve_at(double).await;
     let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
@@ -452,8 +452,58 @@ async fn every_rose_route_of_the_file_is_sent_and_one_packetd_has_stays_in_its_p
     Identity::new(None, Some(&rose), None, &[]).apply(&handle).await.unwrap();
     let sent = |route: &rose::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
-    assert_eq!(recorder.routes_removed(), []);
-    assert_eq!(handle.routes().await.unwrap().rose, [alternate, there, new]);
+    let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
+    assert_eq!(recorder.routes_removed(), [removed]);
+    assert_eq!(handle.routes().await.unwrap().rose, [there, alternate, new]);
+}
+
+#[test]
+fn a_rose_route_out_of_the_files_order_for_its_prefix_is_removed_to_be_added_again() {
+    let [a, b, c] = ["K2ABC-7", "W2XYZ", "N7LEM"].map(|via| route("2080000000", via));
+    let elsewhere = route("3100000000", "W2XYZ");
+    let removed = |there: &[&rose::Route]| {
+        let there: Vec<_> = there.iter().copied().cloned().collect();
+        stale_routes(&there, &[a.clone(), b.clone(), c.clone(), elsewhere.clone()])
+    };
+    let remove = |route: &rose::Route| RouteRemove::Rose(route.clone());
+    assert_eq!(removed(&[&a, &b, &c, &elsewhere]), []);
+    assert_eq!(removed(&[&elsewhere, &a, &b]), []);
+    assert_eq!(removed(&[&b, &a, &c]), [remove(&b), remove(&c)]);
+    assert_eq!(removed(&[&c, &b, &a]), [remove(&c), remove(&b)]);
+    assert_eq!(removed(&[&a, &c]), [remove(&c)]);
+}
+
+const ROUTED: &str = r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    route "2080" via="K2ABC-7" port="vhf"
+}
+"#;
+
+#[tokio::test]
+async fn apply_configures_the_node_once_packetd_has_its_neighbors_and_routes() {
+    let (double, recorder) = Double::recording();
+    let (called, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let address = serve_at(Double { called: Some(called), ..double }).await;
+    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    recorder.neighbors_as(Vec::new());
+    recorder.routes_as(Routes::default());
+    File::parse(ROUTED).unwrap().identity.apply(&handle).await.unwrap();
+    let changes = std::iter::from_fn(|| calls.try_recv().ok())
+        .filter(|call| ["neighbor_add", "route_add", "configure"].contains(call));
+    assert_eq!(changes.collect::<Vec<_>>(), ["neighbor_add", "route_add", "configure"]);
+}
+
+#[tokio::test]
+async fn apply_configures_the_node_though_packetd_refuses_a_neighbor_or_route() {
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let identity = File::parse(ROUTED).unwrap().identity;
+    assert!(identity.apply(&handle).await.is_err());
+    assert_eq!(handle.configuration().await.unwrap().identity, identity.station);
+    assert_eq!(recorder.routes_added(), []);
 }
 
 #[test]

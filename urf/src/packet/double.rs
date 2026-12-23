@@ -1220,6 +1220,7 @@ impl Double {
         answer: fn(&mut Recorded, A) -> Result<T, Status>,
     ) -> Result<Response<T>, Status> {
         let recorder = self.recorder(what)?;
+        self.called(what);
         answer(&mut recorder.recorded(), asked).map(Response::new)
     }
 
@@ -1349,6 +1350,7 @@ impl Station for Double {
         request: Request<v1::ConfigureRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
         let Some(recorder) = &self.recording else { return Err(self.refuses("configure")) };
+        self.called("configure");
         recorder.recorded().identity = request.into_inner().identity;
         Ok(Response::new(v1::ConfigureReply { generation: 1 }))
     }
