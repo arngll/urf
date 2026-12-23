@@ -1170,7 +1170,7 @@ fn hears_nodes(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, &str, 
         destination: id(node),
         alias: Alias::new(alias).expect("an alias"),
         best_neighbor: from.id,
-        quality: Some(quality(q)),
+        quality: Quality::new(q),
     });
     let nodes = Nodes { alias: Alias::BLANK, entries: entries.collect() };
     let policy = PortPolicy { quality: quality(200), normalize: false };
@@ -1536,6 +1536,32 @@ fn a_static_route_is_worth_what_it_was_given_else_its_ports_quality_else_the_nod
 }
 
 #[test]
+fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps_the_last() {
+    let (mut router, small, _large, _frames) = test_router();
+    let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
+    hears_nodes(&mut router, a, &[("W1AW", "BBS", 150)]);
+    hears_nodes(&mut router, b, &[("W1AW", "BBS", 100)]);
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(a), link, || None);
+    let (_, caller) = places(&mut router, calling(id("W1AW"), id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
+    let network = NetworkHeader::new(id("W1AW").into(), id("NJ7P-1").into(), 7);
+    router.on_local(a, &Frame::new(network, &ack, &[2]));
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(caller.figures().through, Some(link_to(a)));
+
+    hears_nodes(&mut router, a, &[("W1AW", "BBS", 0)]);
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(caller.figures().through, Some(link_to(b)));
+
+    hears_nodes(&mut router, b, &[("W1AW", "BBS", 0)]);
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(router.hop(circuit, id("W1AW")), None);
+    assert_eq!(caller.figures().through, Some(link_to(b)));
+}
+
+#[test]
 fn a_session_is_given_the_figures_of_its_circuit() {
     use urf::wire::calls::SequenceNumbers;
 
@@ -1576,6 +1602,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         link: None,
         paclen: None,
         call: None,
+        through: Some(link_to(via)),
     };
     assert_eq!(caller.figures(), window_full);
 

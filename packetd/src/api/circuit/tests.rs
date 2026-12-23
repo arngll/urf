@@ -16,7 +16,9 @@ use urf::wire::{Bounded, Via, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::*;
+use crate::port::loopback_link;
 use crate::session::{Attachment, Clear, Loss, Reset, UP_CAPACITY};
+use crate::switch::LinkKey;
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -670,6 +672,16 @@ async fn a_netrom_circuits_status_has_the_window_in_force_once_its_router_report
     up.link.report_figures(session::Figures { sending, ..session::Figures::default() });
     let narrower = netrom::Established { window: 2, ..over_netrom() };
     assert_eq!(up.status().await.established, narrower);
+}
+
+#[tokio::test]
+async fn a_netrom_circuits_status_has_the_first_neighbor_it_has_now() {
+    let up: Up<Netrom> = up(&over_netrom());
+    let through = Some(LinkKey::between(crate::port::num(1), "W7BBB", "KZ2X"));
+    up.link.report_figures(session::Figures { through, ..session::Figures::default() });
+    let through = ax25::NeighborLinked { neighbor: id("W7BBB"), link: loopback_link() };
+    let rerouted = netrom::Established { through, ..over_netrom() };
+    assert_eq!(up.status().await.established, rerouted);
 }
 
 #[tokio::test]
