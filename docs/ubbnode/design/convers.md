@@ -90,8 +90,10 @@ first name announces the caller, on the channel they are on by then.
 JNOS takes `name` only before a caller has one, and the wire has no
 command for a rename.  Here `name` can be used again, and the change is
 sent as the old name leaving the channel and the new one joining it.
-The caller's channel and every other host learn of the new name that
-way.
+Every other host learns of the new name that way.  The members of the
+caller's channel here are shown `*** W1AW is now hiram.` instead.  They
+are shown nothing when a member changes only their personal data, which
+`/who` gives.
 
 ### Channels
 

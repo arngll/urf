@@ -183,10 +183,21 @@ async fn sign_on(
     Ok((name, format!("CONVERS.  /? for help.\n{shown}")))
 }
 
+type Names = BTreeMap<(String, Node), String>;
+
+fn key(member: &Member) -> (String, Node) {
+    (member.callsign.clone(), member.node.clone())
+}
+
+fn names(members: &[Member]) -> Names {
+    members.iter().map(|member| (key(member), ConversMode::named(member))).collect()
+}
+
 pub(crate) struct ConversMode {
     attached: Attached,
     conference: Conference,
     channel: Channel,
+    names: Names,
     attributes: Attributes,
     greeting: Option<String>,
 }
@@ -208,9 +219,10 @@ impl ConversMode {
         };
         let attributes = Attributes { name, ..Attributes::default() };
         let topic = Topic::Convers(channel);
-        let (attached, _) =
+        let (attached, members) =
             Attached::join(conferences, caller, super::Kind::Convers, &topic, &attributes).await?;
-        Ok(Self { attached, conference, channel, attributes, greeting: Some(greeting) })
+        let (names, greeting) = (names(&members), Some(greeting));
+        Ok(Self { attached, conference, channel, names, attributes, greeting })
     }
 
     fn topic(&self) -> Topic {
@@ -244,7 +256,7 @@ impl ConversMode {
         self.channel = to;
         let (topic, attributes) = (self.topic(), self.attributes.clone());
         let entered = self.attached.enter(&topic, &attributes).await;
-        self.attached.told(entered);
+        self.names = names(&self.attached.told(entered));
         format!("*** Now on channel {to}.\n")
     }
 
@@ -345,6 +357,12 @@ impl ConversMode {
         lines
     }
 
+    fn renamed(&mut self, member: &Member) -> Option<String> {
+        let name = Self::named(member);
+        let was = self.names.insert(key(member), name.clone())?;
+        (was != name).then(|| format!("*** {} is now {name}.\n", member.callsign))
+    }
+
     fn said(&self, from: &Member, text: &str, to: Option<&str>) -> Option<String> {
         match to {
             Some(_) if self.attached.mine(from) => None,
@@ -362,6 +380,7 @@ impl Relay for ConversMode {
     async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error> {
         let (topic, attributes) = (self.topic(), self.attributes.clone());
         let members = self.attached.enter(&topic, &attributes).await?;
+        self.names = names(&members);
         Ok(Some(self.who(&members)))
     }
 
@@ -400,14 +419,16 @@ impl Relay for ConversMode {
         let channel = self.channel;
         match event {
             Event::Arrived { member, .. } if !self.attached.mine(member) => {
-                Some(format!("*** {} has joined channel {channel}.\n", Self::named(member)))
+                let name = Self::named(member);
+                let shown = format!("*** {name} has joined channel {channel}.\n");
+                self.names.insert(key(member), name);
+                Some(shown)
             }
             Event::Departed { member, .. } if !self.attached.mine(member) => {
+                self.names.remove(&key(member));
                 Some(format!("*** {} has left channel {channel}.\n", Self::named(member)))
             }
-            Event::Changed { member, .. } if !self.attached.mine(member) => {
-                Some(format!("*** {} is now {}.\n", member.callsign, Self::named(member)))
-            }
+            Event::Changed { member, .. } if !self.attached.mine(member) => self.renamed(member),
             Event::Said { from, text, to, .. } => self.said(from, text, to.as_deref()),
             Event::TopicSet { by, text, .. } => Some(format!(
                 "*** {} set the topic of channel {channel}: {text}\n",
