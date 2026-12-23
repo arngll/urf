@@ -4,16 +4,20 @@ use std::path::Path;
 
 use crate::program::{Linking, Program};
 
-fn received(call: &str, linking: Linking) -> String {
+fn received(arguments: &[&Path], linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
     let program = Program::build("two_descriptors.c", linking);
-    program.start(&missing, &[Path::new(call)]).output()
+    program.start(&missing, arguments).output()
+}
+
+fn assert_received_with(arguments: &[&Path], expected: &str) {
+    assert_eq!(received(arguments, Linking::NotLinked), expected, "without librax25");
+    assert_eq!(received(arguments, Linking::Preloaded), expected, "with librax25 preloaded");
 }
 
 fn assert_received(call: &str, expected: &str) {
-    assert_eq!(received(call, Linking::NotLinked), expected, "without librax25");
-    assert_eq!(received(call, Linking::Preloaded), expected, "with librax25 preloaded");
+    assert_received_with(&[Path::new(call)], expected);
 }
 
 #[test]
@@ -49,4 +53,13 @@ fn recvmmsg_gives_the_caller_both_descriptors_sent_on_an_ordinary_socket() {
                     \x20 SCM_RIGHTS: 2 descriptors\n\
                     \x20 descriptors gained: 2\n";
     assert_received("recvmmsg", expected);
+}
+
+#[test]
+fn recv_on_an_ordinary_socket_with_so_passpidfd_leaves_no_descriptor_for_the_sender_open() {
+    let expected = "setsockopt(SO_PASSPIDFD): 0 EDOM\n\
+                    send: 1 EDOM\n\
+                    recv: 1 EDOM\n\
+                    \x20 descriptors gained: 0\n";
+    assert_received_with(&[Path::new("recv"), Path::new("pidfd")], expected);
 }

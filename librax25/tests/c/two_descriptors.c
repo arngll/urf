@@ -4,6 +4,10 @@
 
 #define SENT 2
 
+#ifndef SO_PASSPIDFD
+#define SO_PASSPIDFD 76
+#endif
+
 static int count_open(void)
 {
 	int count = 0;
@@ -37,6 +41,15 @@ static void send_two(int fd)
 	control.header.cmsg_len = CMSG_LEN(sizeof descriptors);
 	memcpy(CMSG_DATA(&control.header), descriptors, sizeof descriptors);
 	CALL("sendmsg", sendmsg(fd, &message, 0));
+}
+
+static void send_with_pidfd(int from, int to)
+{
+	int on = 1;
+
+	CALL("setsockopt(SO_PASSPIDFD)",
+	    setsockopt(to, SOL_SOCKET, SO_PASSPIDFD, &on, sizeof on));
+	CALL("send", send(from, "x", 1, 0));
 }
 
 static void show_control(const struct msghdr *message)
@@ -91,9 +104,12 @@ int main(int argc, char **argv)
 	int before;
 	int status;
 
-	if (argc != 2 || socketpair(AF_UNIX, SOCK_STREAM, 0, ends) < 0)
+	if (argc < 2 || socketpair(AF_UNIX, SOCK_STREAM, 0, ends) < 0)
 		return 2;
-	send_two(ends[0]);
+	if (argc == 3 && strcmp(argv[2], "pidfd") == 0)
+		send_with_pidfd(ends[0], ends[1]);
+	else
+		send_two(ends[0]);
 	before = count_open();
 	status = receive(argv[1], ends[1]);
 	printf("  descriptors gained: %d\n", count_open() - before);
