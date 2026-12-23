@@ -2,8 +2,7 @@
 
 //! PTY management for the TNC emulator.
 //!
-//! Portable across Unix platforms (Linux, FreeBSD).  Non-Unix
-//! platforms get a stub returning `Unsupported`.
+//! Portable across Unix platforms (Linux, FreeBSD).
 
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
@@ -21,7 +20,6 @@ pub struct PtyConfig {
 /// `config.symlink_path`, where external software can open it.
 ///
 /// Returns the PTY's master.
-#[cfg(unix)]
 pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -44,15 +42,6 @@ pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
     tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path.display());
 
     Ok(master)
-}
-
-/// Stub for non-Unix platforms.
-#[cfg(not(unix))]
-pub fn open_pty(_config: &PtyConfig) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "PTY emulation requires a Unix platform",
-    ))
 }
 
 #[cfg(test)]
