@@ -16,6 +16,7 @@ bytes.workspace = true
 crc.workspace = true
 bitfield-struct = "0.13"
 flate2 = "1"
+ipnet = "2"
 ocb3 = "0.2"
 winnow.workspace = true
 strum.workspace = true

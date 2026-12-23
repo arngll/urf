@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::netrom::inp3::TargetTime;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::wire::netrom::NeighborSettings;
@@ -189,7 +188,7 @@ async fn a_route_is_told_by_its_hops_and_time_when_inp3_measured_it() {
         neighbor: id("W1AW"),
         port: VHF,
         quality: quality(78),
-        word: router::Word::Inp3 { hops: 2, time: TargetTime::new(150) },
+        word: router::Word::Inp3 { hops: 2, time: Duration::from_millis(1500) },
     };
     let expected = Destination {
         aliases: vec![],

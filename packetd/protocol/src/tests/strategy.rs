@@ -4,10 +4,13 @@
 //! definition of what a valid instance is.  Each strategy builds the
 //! value from its parts rather than through the parser under test.
 
+use std::time::Duration;
+
+use ipnet::Ipv4Net;
 use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
-use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
+use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
 use urf::types::netrom::Alias;
 use urf::types::station::testing;
 use urf_protocol::ax25::Modulus;
@@ -36,7 +39,9 @@ pub(crate) fn trimmed_alias() -> impl Strategy<Value = Alias> {
 fn rip_option() -> impl Strategy<Value = RipOption> {
     prop_oneof![
         trimmed_alias().prop_map(RipOption::Alias),
-        (any::<[u8; 4]>(), any::<u8>()).prop_map(|(address, mask)| RipOption::Ip { address, mask }),
+        (any::<[u8; 4]>(), 0u8..=32).prop_map(|(address, prefix_len)| {
+            RipOption::Ip(Ipv4Net::new(address.into(), prefix_len).expect("a prefix length"))
+        }),
         (any::<u8>(), prop::collection::vec(any::<u8>(), 0..32))
             .prop_filter("an alias or an address reads as itself", |(kind, data)| {
                 !matches!((kind, data.len()), (0, 1..=6) | (1, 5))
@@ -47,11 +52,10 @@ fn rip_option() -> impl Strategy<Value = RipOption> {
 
 /// A routing information packet.
 pub(crate) fn rip() -> impl Strategy<Value = Rip> {
-    (testing::any_id(), any::<u8>(), 0u16..=60_000, prop::collection::vec(rip_option(), 0..4))
+    (testing::any_id(), 0u8..=31, 0u64..=60_000, prop::collection::vec(rip_option(), 0..4))
         .prop_map(|(node, hops, ticks, options)| Rip {
             node,
-            hops,
-            time: TargetTime::new(ticks),
+            metric: Metric::new(Duration::from_millis(10 * ticks), hops),
             options,
         })
 }

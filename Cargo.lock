@@ -4798,6 +4798,7 @@ dependencies = [
  "bytes",
  "crc",
  "flate2",
+ "ipnet",
  "ocb3",
  "proptest",
  "strum",

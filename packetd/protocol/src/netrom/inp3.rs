@@ -1,32 +1,52 @@
 // SPDX-License-Identifier: ISC
 
-//! INP3, the Internode Protocol (DB7KG): NET/ROM routing by measured
-//! time instead of guessed quality.
+//! INP3, the Internode Protocol, version 3, from DB7KG
+//! ---------------------------------------------------
 //!
-//! Two neighbors with a link between them measure it: each sends an
-//! RTT message, a NET/ROM Information frame to `L3RTT` with a text
-//! block in it, and the other reflects it unchanged, so half the round
-//! trip is the link's transport time.  Until the first reflection comes
-//! back the interlink is only being established, and nothing else is
-//! sent on it.  Routes are then told in RIFs, I-frames whose first
-//! byte is 0xFF, each RIP naming a node, the hops to it and the target
-//! time in 10 ms, with optional fields (alias, IP address) that are
-//! kept as received for propagation.  A target time of 600 s is the
-//! horizon: such a route is negative, the node unreachable.
+//! INP3 estimates the quality of NET/ROM routes by tracking a smoothed
+//! measure of the elapsed time taken for successive information exchanges
+//! with a neighbor.
 //!
-//! The wire formats are LinBPQ's (BPQINP3.c), which is what the network
-//! runs: the RTT text is its 236-byte `_RTTMSG` with the four stamps
-//! right-aligned in ten columns, the RIF is `BuildRIF`, and an option's
-//! length byte counts itself.  The RTT message is an Information
-//! frame (opcode 0x05) with circuit 0/0, not the opcode 0x00 family
-//! TheNet uses.
+//! Given two linked neighbors, they exchange a NET/ROM Information
+//! frame addressed to `L3RTT` containing a text block.  The source
+//! sends this to the destination, which in turn reflects it back
+//! unchanged.  The source measures the RTT and incorporates it into
+//! a running average, calculated as 4/5 of the old value plus 1/5
+//! of the new value.  The result is called the Smoothed Round Trip
+//! Time (SRTT).  Link transit time is estimated as half of SRTT, and
+//! is called Smoothed Neighbor Transport Time (SNTT).
 //!
-//! The probe machine is sans-IO with an injected clock: told the time,
-//! it says what to send and when the neighbor is lost.
+//! Until the first such exchange is completed, the link is still being
+//! established, and we do not send routing information over it.  Once
+//! established, routes are passed in Routing Information Frames (RIFs),
+//! which are I-frames marked with a leading 0xFF octet.  A RIF contains
+//! zero or more Routing Information Packets (RIPs), and each RIP includes
+//! a node, the number of hops to that node, its "target time" in multiples
+//! of 10 ms, and possibly optional information (alias, or IPv4 address and
+//! prefix length) about that node.
+//!
+//! When storing routes, we add a neighbor's SNTT to the "target time"
+//! for every route heard from that neighbor.  A node that is more than
+//! 30 hops away, or with a target time of 600 or more seconds, along
+//! some route is unreachable via that route.  When passing routes to
+//! neighbors, we add one to the hop count.
+//!
+//! The wire formats we use match LinBPQ: the RTT text is a 236-byte
+//! `_RTTMSG` with the four time metrics represented as strings of
+//! decimal characters, right-aligned into 10-column fields, separated
+//! by a single space.  Options are preceded by two octets: the first
+//! is the total length of the option, including the length octet itself,
+//! and the second is a type tag.  RTT messages are exchanged in
+//! Information frames (opcode 0x05) with circuit 0/0.  Note that this
+//! differs from TheNet, which uses the opcode 0x00 family.
+//!
+//! The probe machine is injected with a clock: told the time, it says
+//! what to send and when a neighbor is lost.
 
-use std::fmt;
+use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
+use ipnet::Ipv4Net;
 use winnow::combinator::{preceded, repeat, seq, terminated};
 use winnow::error::{EmptyError, FromExternalError, ParserError};
 use winnow::prelude::*;
@@ -44,53 +64,91 @@ use urf::types::netrom::Alias;
 // Target time
 // ---------------------------------------------------------------------------
 
-/// A route's time to a node, in 10 ms, up to the horizon.
+/// The maximum time "horizon" for an INP3 route is 600 seconds, at
+/// which point the route is considered "negative" and its node
+/// unreachable through it.
+const HORIZON: Duration = Duration::from_secs(600);
+const HORIZON_TICKS: u16 = 60_000;
+
+fn of_ticks(ticks: u32) -> Duration {
+    Duration::from_millis(10 * u64::from(ticks))
+}
+
+/// Hops at or beyond which an INP3 route is negative (LinBPQ sends 31).
+const HOPS_NEGATIVE: u8 = 31;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TargetTime(u16);
+pub struct TargetTime(Duration);
 
 impl TargetTime {
-    /// 600 s: nothing slower is sent, and a route this slow is
-    /// negative.
-    pub(crate) const HORIZON: Self = Self(60_000);
-
-    /// A time in 10 ms units, no further than the horizon.
-    pub const fn new(ticks: u16) -> Self {
-        if ticks > 60_000 { Self::HORIZON } else { Self(ticks) }
-    }
-
-    /// From a duration, rounded to 10 ms, no further than the horizon.
-    pub fn from_duration(time: Duration) -> Self {
-        let ticks = time.as_millis() / 10;
-        Self::new(ticks.min(60_000) as u16)
-    }
-
     pub const fn duration(self) -> Duration {
-        Duration::from_millis(10 * self.0 as u64)
-    }
-
-    /// The time in 10 ms units.
-    pub const fn ticks(self) -> u16 {
         self.0
     }
 
+    fn ticks(self) -> u16 {
+        let ticks = self.0.as_millis() / 10;
+        u16::try_from(ticks).expect("a target time is under the horizon")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hops(u8);
+
+impl Hops {
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// A route's time and hops to a node, or unreachable, if the time
+/// reaches the horizon or the hops reach 31.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Metric {
+    Reachable {
+        /// The target time to the node.
+        time: TargetTime,
+        /// Routers on the way to the node; 1 for a node's own entry.
+        hops: Hops,
+    },
     /// At the horizon: the node is not reachable this way.
-    pub const fn is_negative(self) -> bool {
-        self.0 >= 60_000
+    Unreachable,
+}
+
+impl Metric {
+    pub const OWN: Self =
+        Self::Reachable { time: TargetTime(Duration::from_millis(10)), hops: Hops(1) };
+
+    pub fn new(time: Duration, hops: u8) -> Self {
+        if time < HORIZON && hops < HOPS_NEGATIVE {
+            Self::Reachable { time: TargetTime(time), hops: Hops(hops) }
+        } else {
+            Self::Unreachable
+        }
     }
 
     /// This much slower, no further than the horizon.
     #[must_use]
-    pub fn plus(self, ticks: u16) -> Self {
-        Self::new(self.0.saturating_add(ticks))
+    pub fn plus(self, time: Duration) -> Self {
+        match self {
+            Self::Reachable { time: so_far, hops } => {
+                Self::new(so_far.0.saturating_add(time), hops.0)
+            }
+            Self::Unreachable => Self::Unreachable,
+        }
     }
-}
 
-impl fmt::Display for TargetTime {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_negative() {
-            f.write_str("unreachable")
-        } else {
-            write!(f, "{}.{:02}s", self.0 / 100, self.0 % 100)
+    #[must_use]
+    pub fn a_hop_further(self) -> Self {
+        match self {
+            Self::Reachable { time, hops } => Self::new(time.0, hops.0 + 1),
+            Self::Unreachable => Self::Unreachable,
+        }
+    }
+
+    pub const fn target_time(self) -> Duration {
+        match self {
+            Self::Reachable { time, .. } => time.0,
+            Self::Unreachable => HORIZON,
         }
     }
 }
@@ -108,12 +166,7 @@ pub enum RipOption {
     /// Type 0x00: the node's alias.
     Alias(Alias),
     /// Type 0x01: the node's IP address and the mask of its network.
-    Ip {
-        /// The address.
-        address: [u8; 4],
-        /// The mask of its network, as sent.
-        mask: u8,
-    },
+    Ip(Ipv4Net),
     /// A type this node does not know, kept as received.
     Other {
         /// The type byte.
@@ -134,6 +187,7 @@ fn padded(text: &[u8]) -> Option<Alias> {
 impl RipOption {
     const ALIAS: u8 = 0x00;
     const IP: u8 = 0x01;
+    const IP_LEN: usize = 5;
 
     /// The option of type `kind` with `data`: as the tables define
     /// it when the value has the shape they say, and as it came
@@ -141,7 +195,10 @@ impl RipOption {
     fn of(kind: u8, data: &[u8]) -> Self {
         match (kind, data) {
             (Self::ALIAS, text) => Self::alias(text),
-            (Self::IP, &[a, b, c, d, mask]) => Self::Ip { address: [a, b, c, d], mask },
+            (Self::IP, &[a, b, c, d, prefix_len]) => {
+                Ipv4Net::new(Ipv4Addr::new(a, b, c, d), prefix_len)
+                    .map_or_else(|_| Self::other(kind, data), Self::Ip)
+            }
             _ => Self::other(kind, data),
         }
     }
@@ -157,20 +214,32 @@ impl RipOption {
         Self::Other { kind, data: data.to_vec() }
     }
 
+    fn value_len(&self) -> usize {
+        match self {
+            Self::Alias(alias) => alias.trimmed().len(),
+            Self::Ip(_) => Self::IP_LEN,
+            Self::Other { data, .. } => data.len(),
+        }
+    }
+
     fn encode(&self, out: &mut Vec<u8>) {
-        let (kind, data): (u8, Vec<u8>) = match self {
-            Self::Alias(alias) => (Self::ALIAS, alias.trimmed().to_vec()),
-            Self::Ip { address, mask } => {
-                let mut data = address.to_vec();
-                data.push(*mask);
-                (Self::IP, data)
-            }
-            Self::Other { kind, data } => (*kind, data.clone()),
-        };
         // The length counts itself and the type.
-        out.push(u8::try_from(data.len() + 2).expect("an INP3 option fits its length byte"));
-        out.push(kind);
-        out.extend_from_slice(&data);
+        out.push(u8::try_from(self.value_len() + 2).expect("an INP3 option fits its length byte"));
+        match self {
+            Self::Alias(alias) => {
+                out.push(Self::ALIAS);
+                out.extend_from_slice(alias.trimmed());
+            }
+            Self::Ip(network) => {
+                out.push(Self::IP);
+                out.extend_from_slice(&network.addr().octets());
+                out.push(network.prefix_len());
+            }
+            Self::Other { kind, data } => {
+                out.push(*kind);
+                out.extend_from_slice(data);
+            }
+        }
     }
 }
 
@@ -179,11 +248,7 @@ impl RipOption {
 pub struct Rip {
     /// The node.
     pub node: station::Id,
-    /// Routers between the sender and the node; 1 for the sender's
-    /// own entry.
-    pub hops: u8,
-    /// The sender's target time to the node.
-    pub time: TargetTime,
+    pub metric: Metric,
     /// What else the RIP says of the node.
     pub options: Vec<RipOption>,
 }
@@ -191,24 +256,17 @@ pub struct Rip {
 impl Rip {
     /// How many bytes it takes in a RIF.
     pub fn encoded_len(&self) -> usize {
-        7 + 1
-            + 2
-            + self
-                .options
-                .iter()
-                .map(|o| match o {
-                    RipOption::Alias(alias) => 2 + alias.trimmed().len(),
-                    RipOption::Ip { .. } => 2 + 5,
-                    RipOption::Other { data, .. } => 2 + data.len(),
-                })
-                .sum::<usize>()
-            + 1
+        7 + 1 + 2 + self.options.iter().map(|o| 2 + o.value_len()).sum::<usize>() + 1
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&NodeAddress::from(self.node).encode());
-        out.push(self.hops);
-        out.extend_from_slice(&self.time.ticks().to_be_bytes());
+        let (hops, ticks) = match self.metric {
+            Metric::Reachable { time, hops } => (hops.0, time.ticks()),
+            Metric::Unreachable => (HOPS_NEGATIVE, HORIZON_TICKS),
+        };
+        out.push(hops);
+        out.extend_from_slice(&ticks.to_be_bytes());
         for option in &self.options {
             option.encode(out);
         }
@@ -281,7 +339,8 @@ fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
     while let Some(option) = option(input)? {
         options.push(option);
     }
-    Ok(Rip { node, hops, time: TargetTime::new(ticks), options })
+    let metric = Metric::new(of_ticks(u32::from(ticks)), hops);
+    Ok(Rip { node, metric, options })
 }
 
 /// One option of a RIP: a length that counts itself and the type,
@@ -582,8 +641,8 @@ pub enum Measured {
     /// The first: the interlink is established.
     Established,
     /// The transport time moved by more than 100 ms since routes were
-    /// last told of it, by this many 10 ms (LinBPQ's threshold).
-    Changed(i32),
+    /// last told of it (LinBPQ's threshold).
+    Changed,
     /// Nothing worth telling.
     Same,
 }
@@ -647,20 +706,19 @@ impl Probe {
         self.phase
     }
 
-    /// The transport time to the neighbor, in 10 ms; 0 until measured.
-    pub fn transport_time(&self) -> u32 {
-        self.increment
+    /// The transport time to the neighbor; 0 until measured.
+    pub fn transport_time(&self) -> Duration {
+        of_ticks(self.increment)
     }
 
-    /// The smoothed round trip, in 10 ms, once measured.
-    pub fn srtt(&self) -> Option<u32> {
-        self.srtt
+    /// The smoothed round trip, once measured.
+    pub fn srtt(&self) -> Option<Duration> {
+        self.srtt.map(of_ticks)
     }
 
-    /// The neighbor's smoothed round trip to us, in 10 ms, once it
-    /// said.
-    pub fn neighbor_srtt(&self) -> Option<u32> {
-        self.neighbor_srtt
+    /// The neighbor's smoothed round trip to us, once it said.
+    pub fn neighbor_srtt(&self) -> Option<Duration> {
+        self.neighbor_srtt.map(of_ticks)
     }
 
     /// What the neighbor's messages said of it, once one has.
@@ -751,11 +809,9 @@ impl Probe {
             self.told = self.increment;
             return Some(Measured::Established);
         }
-        let change =
-            i32::try_from(i64::from(self.increment) - i64::from(self.told)).unwrap_or(i32::MAX);
-        if change.abs() > 10 {
+        if self.increment.abs_diff(self.told) > 10 {
             self.told = self.increment;
-            Some(Measured::Changed(change))
+            Some(Measured::Changed)
         } else {
             Some(Measured::Same)
         }
@@ -764,7 +820,7 @@ impl Probe {
     /// The neighbor's message: what it says of itself is kept, and
     /// the message is reflected as it came.
     pub fn request(&mut self, message: &RttMessage) {
-        if message.srtt < 60_000 {
+        if message.srtt < u32::from(HORIZON_TICKS) {
             self.neighbor_srtt = Some(message.srtt);
         }
         self.neighbor = Some(About {

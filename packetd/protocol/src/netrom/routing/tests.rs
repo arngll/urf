@@ -132,12 +132,11 @@ fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
 
 #[test]
 fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
-    use crate::netrom::inp3::{Rif, Rip, RipOption, TargetTime};
+    use crate::netrom::inp3::{Metric, Rif, Rip, RipOption};
     let rif = Rif {
         rips: vec![Rip {
             node: id("K1A"),
-            hops: 1,
-            time: TargetTime::new(100),
+            metric: Metric::new(Duration::from_secs(1), 1),
             options: vec![RipOption::Other { kind: 0, data: vec![0x80] }],
         }],
     };
@@ -942,12 +941,25 @@ fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() 
 
 // --- INP3 ---
 
+fn ticks(n: u16) -> Duration {
+    Duration::from_millis(10 * u64::from(n))
+}
+
+fn hops_and_ticks(metric: Metric) -> (u8, u16) {
+    match metric {
+        Metric::Reachable { time, hops } => {
+            (hops.get(), u16::try_from(time.duration().as_millis() / 10).unwrap())
+        }
+        Metric::Unreachable => (31, 60_000),
+    }
+}
+
 fn peer(transport: u16) -> Peer {
-    Peer { transport, max_hops: Some(4), max_time: Some(TargetTime::new(9_000)) }
+    Peer::new(ticks(transport), Some(4), Some(Duration::from_secs(90)))
 }
 
 fn rip(node: &str, hops: u8, time: u16) -> Rip {
-    Rip { node: id(node), hops, time: TargetTime::new(time), options: vec![] }
+    Rip { node: id(node), metric: Metric::new(ticks(time), hops), options: vec![] }
 }
 
 fn rif(rips: Vec<Rip>) -> Rif {
@@ -957,12 +969,23 @@ fn rif(rips: Vec<Rip>) -> Rif {
 fn inp3(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8, u16)> {
     t.destinations
         .get(&id(dst))
-        .map(|d| d.inp3_routes().iter().map(|r| (r.via, r.hops, r.time.ticks())).collect())
+        .map(|d| {
+            d.inp3_routes()
+                .iter()
+                .map(|r| {
+                    let (hops, ticks) = hops_and_ticks(r.metric);
+                    (r.via, hops, ticks)
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn told(rifs: &[Rif]) -> Vec<(station::Id, u8, u16)> {
-    rifs.iter().flat_map(|r| r.rips.iter().map(|p| (p.node, p.hops, p.time.ticks()))).collect()
+    rifs.iter()
+        .flat_map(|r| r.rips.iter().map(|p| (p.node, hops_and_ticks(p.metric))))
+        .map(|(node, (hops, ticks))| (node, hops, ticks))
+        .collect()
 }
 
 #[test]
@@ -1066,7 +1089,7 @@ fn a_negative_rip_takes_the_route_away_and_the_best_waits_to_be_told() {
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
     // The best: at the horizon until told, and not a way there.
     t.heard_rif(a, &rif(vec![rip("W1AW", 31, 100)]));
-    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 31, 60_000)]);
     assert_eq!(t.hop(id("W1AW")), None);
     assert!(matches!(t.route(frame("K1A", "W1AW", 7)), Routed::NoRoute));
     t.forget_negative();
@@ -1084,7 +1107,7 @@ fn a_negative_rip_takes_the_netrom_route_through_that_neighbor_away_too() {
 
     t.heard_rif(a, &rif(vec![rip("W1AW", 31, 60_000)]));
     assert_eq!(t.find("W1AW").unwrap().routes, vec![]);
-    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 31, 60_000)]);
     t.forget_negative();
     assert!(t.find("W1AW").is_none());
 }
@@ -1112,7 +1135,7 @@ fn an_inp3_route_beats_a_netrom_one_and_is_advertised_as_quality() {
     let Some(Hop::Inp3(r)) = t.hop(id("W1AW")) else {
         panic!("INP3 first");
     };
-    assert_eq!((r.via, r.hops, r.time.ticks()), (ip, 2, 200));
+    assert_eq!((r.via, r.metric), (ip, Metric::new(ticks(200), 2)));
     match t.route(frame("K1A", "W1AW", 7)) {
         Routed::Forward { via, .. } => assert_eq!(via, ip),
         other => panic!("{other:?}"),
@@ -1122,10 +1145,9 @@ fn an_inp3_route_beats_a_netrom_one_and_is_advertised_as_quality() {
     let e =
         parse_all(&t.nodes_for(1, 236)).into_iter().find(|e| e.destination == id("W1AW")).unwrap();
     assert_eq!((e.best_neighbor, e.quality), (id("VK3ABC"), Quality::new(244)));
-    assert_eq!(inp3_quality(TargetTime::new(5_000), 3), Quality::new(4));
-    assert_eq!(inp3_quality(TargetTime::new(6_000), 3), None, "254 - 300 is nothing");
-    assert_eq!(inp3_quality(TargetTime::HORIZON, 1), None);
-    assert_eq!(inp3_quality(TargetTime::new(100), 31), None);
+    assert_eq!(inp3_quality(Metric::new(ticks(5_000), 3)), Quality::new(4));
+    assert_eq!(inp3_quality(Metric::new(ticks(6_000), 3)), None, "254 - 300 is nothing");
+    assert_eq!(inp3_quality(Metric::Unreachable), None);
     // Gone at the horizon, NET/ROM's word stands again.
     t.interlink_lost(ip);
     assert!(matches!(t.hop(id("W1AW")), Some(Hop::Netrom(_))));
@@ -1364,11 +1386,7 @@ fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
     let a = via("N0X", 1);
     let b = via("N1X", 1);
     t.interlink(a, peer(10), PORT);
-    t.interlink(
-        b,
-        Peer { transport: 10, max_hops: Some(2), max_time: Some(TargetTime::new(150)) },
-        PORT,
-    );
+    t.interlink(b, Peer::new(ticks(10), Some(2), Some(Duration::from_millis(1500))), PORT);
     t.heard_rif(a, &rif(vec![rip("NEAR", 1, 100), rip("FAR", 2, 100), rip("SLOW", 1, 200)]));
     // NEAR: 2 hops, 110: fine.  FAR: 3 hops: over.  SLOW: 210: over.
     assert_eq!(
@@ -1399,10 +1417,10 @@ fn a_change_in_transport_time_moves_every_route_through_the_neighbor() {
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
     t.heard_rif(b, &rif(vec![rip("W1AW", 1, 105)]));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110), (b, 1, 115)]);
-    t.transport_changed(a, 20);
+    t.transport_changed(a, ticks(30));
     assert_eq!(inp3(&t, "W1AW"), vec![(b, 1, 115), (a, 1, 130)]);
-    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 30);
-    t.transport_changed(a, -25);
+    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport(), ticks(30));
+    t.transport_changed(a, ticks(5));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 105), (b, 1, 115)]);
 }
 
@@ -1416,12 +1434,12 @@ fn routes_move_by_the_transport_change_applied_and_never_to_zero() {
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100), rip("W2AW", 1, 0)]));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
     assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 10)]);
-    t.transport_changed(a, -110);
-    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 1);
+    t.transport_changed(a, Duration::ZERO);
+    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport(), ticks(1));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
     assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 1)]);
     t.interlink(a, peer(0), PORT);
-    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 100)]);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
     assert_eq!(inp3(&t, "W2AW"), vec![(a, 1, 1)]);
 }
 
@@ -1465,7 +1483,7 @@ fn interlink_lost_says_whether_a_best_route_was_lost() {
     assert!(!t.interlink_lost(b));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
     assert!(t.interlink_lost(a));
-    assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+    assert_eq!(inp3(&t, "W1AW"), vec![(a, 31, 60_000)]);
 }
 
 /// The options learned with a node go with it when everything or
@@ -1477,7 +1495,7 @@ fn the_options_learned_with_a_node_go_with_it_only_when_everything_or_what_is_ne
     let b = via("N1X", 1);
     t.interlink(a, peer(10), PORT);
     t.interlink(b, peer(10), PORT);
-    let ip = RipOption::Ip { address: [44, 131, 2, 1], mask: 24 };
+    let ip = RipOption::Ip("44.131.2.1/24".parse().unwrap());
     t.heard_rif(
         a,
         &rif(vec![Rip {
@@ -1567,7 +1585,7 @@ fn an_interlink_made_again_moves_what_it_taught_to_the_new_transport_time() {
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
     t.interlink(a, peer(10), PORT);
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
-    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 10);
+    assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport(), ticks(10));
     // Made again the same: nothing moves.
     t.interlink(a, peer(10), PORT);
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
@@ -1794,8 +1812,7 @@ mod theorems {
     fn any_rif() -> impl Strategy<Value = Rif> {
         let rip = (any_id(), 0u8..6, 1u16..9_500).prop_map(|(node, hops, time)| Rip {
             node,
-            hops,
-            time: TargetTime::new(time),
+            metric: Metric::new(ticks(time), hops),
             options: vec![],
         });
         prop::collection::vec(rip, 0..6).prop_map(|rips| Rif { rips })
@@ -1950,7 +1967,7 @@ fn a_transport_change_for_a_neighbor_with_no_inp3_moves_nothing() {
     let mut t = table();
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
-    t.transport_changed(from, 20);
+    t.transport_changed(from, ticks(20));
     assert_eq!(t.neighbors().next().unwrap().inp3, None);
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 199)]);
 }

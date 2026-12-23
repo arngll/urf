@@ -1,26 +1,33 @@
 // SPDX-License-Identifier: ISC
 
-//! The NET/ROM routing table: who our neighbors are, which nodes are
-//! reachable through them, and at what quality.
+//! The NET/ROM routing table describes the reachable nodes:
+//! * who our immediate neighbors are,
+//! * which nodes are reachable through them,
+//! * a quality metric describing the reliability of the route.
 //!
-//! The table learns from NODES broadcasts.  A neighbor's own quality
-//! is the port's; a route heard from it is worth
-//! `(neighbor * advertised + 128) / 256`, so quality falls with every
-//! hop.  Each destination keeps its three best routes, best first, and
-//! every route ages: a route not refreshed within `obsolescence_init`
-//! broadcast intervals is dropped, and a destination with no routes
-//! left goes unless the router says it is in use.
+//! The table is populated with data from `NODES` broadcasts.
+//! A neighbor's own quality is that of the port we reach it through,
+//! unless configured, and is derated when the link to it is lost.
+//! The quality of a route learned from a neighbor is defined as
+//! `(neighbor * advertised + 128) / 256`, so that quality decays with every
+//! hop.  The three best routes are kept for each destination.
 //!
-//! The arithmetic is LinBPQ's (L3Code.c): 255 heard for an indirect
-//! route is taken as 254 so a minimum quality of 255 admits only a
-//! node's own applications, and where a port normalizes, a route is
-//! rescaled by what the other end thinks of its link to us, learned
-//! from its entry for our own callsign and raised by the best indirect
-//! quality it reports.  A route whose next hop is us is a loop, and is
-//! a withdrawal.  The logic of withdrawal, eviction, locks and derating
-//! is ubpq's.
+//! Routes are dropped with age: if a route is not refreshed within
+//! `obsolescence_init` broadcast intervals, it is dropped.
 //!
-//! A node's applications are callsigns it answers to itself: each is
+//! If removing routes leaves a destination unreachable, it is forgotten
+//! unless the operator locked it or a circuit is up to it.
+//!
+//! The arithmetic for route quality measurement matches LinBPQ's logic:
+//! 255 is the maximum quality allowed, but is used only for a node's own
+//! applications.  Learned routes are capped: an indirect route
+//! advertised with quality 255 is clamped to 254.  Where a port normalizes,
+//! a route is rescaled by what the other end thinks of its link to us,
+//! learned from its entry for our own callsign and raised by the best
+//! indirect quality it reports.  A route whose next hop is us is a loop,
+//! and is a withdrawal.
+//!
+//! A node's applications are IDs it answers to itself: each is
 //! advertised as a destination reached through the node, at the
 //! quality the node chose for it (255 is how LinBPQ says "mine"),
 //! and a frame for one is for this node.
@@ -30,10 +37,11 @@
 //! whose interlink is measured, the receiver adding its own transport
 //! time to what it hears (as LinBPQ from BPQ32003 on and XRouter do).
 //! An INP3 route beats a NET/ROM route to the same node.  A route at
-//! the horizon is negative: kept until the other neighbors have been
-//! told, then dropped.  A route is never told to the neighbor it came
-//! from (LinBPQ's split horizon; the spec allows it in place of poison
-//! reverse), nor to a neighbor whose own limits it exceeds.
+//! the horizon or at 31 hops is negative: kept until the other
+//! neighbors have been told, then dropped.  A route is never told to
+//! the neighbor it came from (LinBPQ's split horizon; the spec allows
+//! it in place of poison reverse), nor to a neighbor whose own limits
+//! it exceeds.
 //!
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
@@ -44,6 +52,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
+use std::time::Duration;
 
 use urf::codec::netrom::frame::Frame;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
@@ -51,14 +60,15 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Obsolescence, Quality};
 use urf::types::station;
 
-use super::inp3::{Rif, Rip, RipOption, TargetTime};
+use super::inp3::{Metric, Rif, Rip, RipOption};
 use aliases::{Aliases, Heard};
 
 /// Routes kept per destination, NET/ROM and INP3 each.
 pub(crate) const ROUTES_PER_DESTINATION: usize = 3;
 
-/// Hops at or beyond which an INP3 route is negative (LinBPQ sends 31).
-pub(crate) const INP3_HOPS_NEGATIVE: u8 = 31;
+const LEAST_TRANSPORT: Duration = Duration::from_millis(10);
+
+const LEAST_CHANGE_TOLD: Duration = Duration::from_millis(30);
 
 // ---------------------------------------------------------------------------
 // Neighbors, routes, destinations
@@ -136,22 +146,22 @@ impl OtherEnd {
 /// What is known of a neighbor over a measured INP3 interlink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peer {
-    /// Our transport time to it, in 10 ms: half the smoothed round
-    /// trip, added to every target time heard from it.
-    pub transport: u16,
+    /// Our transport time to it: half the smoothed round trip, added
+    /// to every target time heard from it.
+    transport: Duration,
     /// The most hops it takes, when it said.
     pub max_hops: Option<u8>,
     /// The slowest route it takes, when it said.
-    pub max_time: Option<TargetTime>,
+    pub max_time: Option<Duration>,
 }
 
 impl Peer {
-    /// The transport time moved by `change` (in 10 ms), kept within 1
-    /// to 60000; returns how far it moved.
-    fn move_transport(&mut self, change: i32) -> i32 {
-        let before = self.transport;
-        self.transport = u16::try_from((i32::from(before) + change).clamp(1, 60_000)).unwrap_or(1);
-        i32::from(self.transport) - i32::from(before)
+    pub fn new(transport: Duration, max_hops: Option<u8>, max_time: Option<Duration>) -> Self {
+        Self { transport: transport.max(LEAST_TRANSPORT), max_hops, max_time }
+    }
+
+    pub fn transport(&self) -> Duration {
+        self.transport
     }
 }
 
@@ -160,28 +170,28 @@ impl Peer {
 pub struct Inp3Route<P> {
     /// The neighbor it goes through.
     pub via: Via<P>,
-    /// Routers between us and the node, this neighbor included.
-    pub hops: u8,
-    /// Our target time: what the neighbor said plus our transport
+    /// Routers between us and the node, this neighbor included, and
+    /// our target time: what the neighbor said plus our transport
     /// time to it.
-    pub time: TargetTime,
+    pub metric: Metric,
 }
 
 impl<P> Inp3Route<P> {
     /// At the horizon: not a way there any more, kept until told.
     pub fn is_negative(&self) -> bool {
-        self.time.is_negative() || self.hops >= INP3_HOPS_NEGATIVE
+        self.metric == Metric::Unreachable
     }
 }
 
 /// The NET/ROM quality an INP3 route is worth, for a NODES broadcast
 /// and for those who think in quality: LinBPQ's inp3_tt2qual.
-pub fn inp3_quality(time: TargetTime, hops: u8) -> Option<Quality> {
-    if time.is_negative() || hops >= INP3_HOPS_NEGATIVE {
+pub fn inp3_quality(metric: Metric) -> Option<Quality> {
+    let Metric::Reachable { time, hops } = metric else {
         return None;
-    }
-    let by_time = 254u16.saturating_sub(time.ticks() / 20);
-    let by_hops = 254u16.saturating_sub(u16::from(hops));
+    };
+    let fifths_of_a_second = u16::try_from(time.duration().as_millis() / 200).unwrap_or(u16::MAX);
+    let by_time = 254u16.saturating_sub(fifths_of_a_second);
+    let by_hops = 254u16.saturating_sub(u16::from(hops.get()));
     Quality::new(u8::try_from(by_time.min(by_hops)).unwrap_or(u8::MAX))
 }
 
@@ -197,8 +207,8 @@ pub enum Hop<P> {
 impl<P: Copy> Hop<P> {
     fn rank(&self) -> impl Ord + use<P> {
         match self {
-            Self::Inp3(r) => (0, r.time.ticks(), r.hops, Reverse(Quality::MIN)),
-            Self::Netrom(r) => (1, 0, 0, Reverse(r.quality)),
+            Self::Inp3(r) => (0, Some(r.metric), Reverse(Quality::MIN)),
+            Self::Netrom(r) => (1, None, Reverse(r.quality)),
         }
     }
 
@@ -244,7 +254,7 @@ pub struct Destination<P> {
     inp3: Vec<Inp3Route<P>>,
     /// The target time the neighbors were last told, for the change
     /// thresholds; none until told.
-    told: BTreeMap<Via<P>, TargetTime>,
+    told: BTreeMap<Via<P>, Duration>,
     /// Learned from a RIF, or newly named, and not yet told to the
     /// other neighbors.
     new: bool,
@@ -338,8 +348,8 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         } else if let Some(slowest) = self
             .inp3
             .iter_mut()
-            .max_by_key(|r| (r.time, r.hops))
-            .filter(|slowest| (route.time, route.hops) < (slowest.time, slowest.hops))
+            .max_by_key(|r| r.metric)
+            .filter(|slowest| route.metric < slowest.metric)
         {
             *slowest = route;
         } else {
@@ -349,7 +359,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     }
 
     fn sort_inp3(&mut self) {
-        self.inp3.sort_by_key(|r| (r.time, r.hops));
+        self.inp3.sort_by_key(|r| r.metric);
     }
 
     /// The route through `via` is gone: the best is kept at the
@@ -358,7 +368,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     fn lose_inp3(&mut self, via: Via<P>) -> bool {
         match self.inp3.iter().position(|r| r.via == via) {
             Some(0) => {
-                self.inp3[0].time = TargetTime::HORIZON;
+                self.inp3[0].metric = Metric::Unreachable;
                 true
             }
             Some(at) => {
@@ -435,7 +445,7 @@ pub struct Inp3Params {
     /// Routes over this many hops are not taken.
     pub max_hops: u8,
     /// Routes slower than this are not taken.
-    pub max_time: TargetTime,
+    pub max_time: Duration,
     /// A route is told as worse when its time is over this percent of
     /// what was last told (LinBPQ 120).
     pub negative_percent: u16,
@@ -448,7 +458,7 @@ impl Default for Inp3Params {
     fn default() -> Self {
         Self {
             max_hops: 4,
-            max_time: TargetTime::new(9_000),
+            max_time: Duration::from_secs(90),
             negative_percent: 120,
             positive_percent: 80,
         }
@@ -763,7 +773,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
         // An alias learned here is learned nowhere else: a
         // RIF that repeats it would find it set and tell no
-        // neighbor of it (ukza-33l).
+        // neighbor of it.
         sender.called(alias, Heard::Nodes { obsolescence: obsolescence_init.get() });
     }
 
@@ -868,7 +878,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     fn way_told(&self, d: &Destination<P>, port: P) -> Option<(Via<P>, Quality)> {
         // An INP3 route is worth what its time and hops say.
         let (via, quality) = match d.hop()? {
-            Hop::Inp3(r) => (r.via, inp3_quality(r.time, r.hops)?),
+            Hop::Inp3(r) => (r.via, inp3_quality(r.metric)?),
             Hop::Netrom(r) => (r.via, r.quality),
         };
         if quality.get() < self.params.min_quality {
@@ -916,33 +926,36 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         // Made again at another transport time, what was learned at
         // the old one moves to the new.
         if let Some(before) = before {
-            self.move_routes_through(via, i32::from(peer.transport) - i32::from(before.transport));
+            self.move_routes_through(via, before.transport, peer.transport);
         }
     }
 
-    /// The transport time to `via` moved by `change` (in 10 ms), kept
-    /// within 1 to 60000: every INP3 route through it moves as far as
-    /// it did (LinBPQ's UpdateTTforRoute).
-    pub fn transport_changed(&mut self, via: Via<P>, change: i32) {
+    /// The transport time to `via` is now `transport`, never under
+    /// 10 ms: every INP3 route through it moves as far as it did
+    /// (LinBPQ's UpdateTTforRoute).
+    pub fn transport_changed(&mut self, via: Via<P>, transport: Duration) {
         let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) else {
             return;
         };
-        let applied = peer.move_transport(change);
-        self.move_routes_through(via, applied);
+        let before = peer.transport;
+        *peer = Peer::new(transport, peer.max_hops, peer.max_time);
+        let after = peer.transport;
+        self.move_routes_through(via, before, after);
     }
 
-    fn move_routes_through(&mut self, via: Via<P>, change: i32) {
-        if change == 0 {
+    fn move_routes_through(&mut self, via: Via<P>, before: Duration, after: Duration) {
+        if before == after {
             return;
         }
         for d in self.destinations.values_mut() {
             let mut moved = false;
-            for r in d.inp3.iter_mut().filter(|r| r.via == via && !r.is_negative()) {
-                let time = i32::from(r.time.ticks()) + change;
-                if time > 0 {
-                    r.time = TargetTime::new(u16::try_from(time.min(60_000)).unwrap_or(u16::MAX));
-                    moved = true;
-                }
+            for r in d.inp3.iter_mut().filter(|r| r.via == via) {
+                let Metric::Reachable { time, hops } = r.metric else {
+                    continue;
+                };
+                let said = time.duration().saturating_sub(before);
+                r.metric = Metric::new(said + after, hops.get());
+                moved = true;
             }
             if moved {
                 d.sort_inp3();
@@ -981,15 +994,18 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if self.is_local(rip.node) {
                 continue;
             }
-            if rip.time.is_negative() || rip.hops >= INP3_HOPS_NEGATIVE {
+            if rip.metric == Metric::Unreachable {
                 if let Some(d) = self.destinations.get_mut(&rip.node) {
                     d.lose_inp3(from);
                     d.withdraw(from);
                 }
                 continue;
             }
-            let time = rip.time.plus(peer.transport);
-            if rip.hops > inp3.max_hops || time > inp3.max_time {
+            let metric = rip.metric.plus(peer.transport);
+            let Metric::Reachable { time, hops } = metric else {
+                continue;
+            };
+            if hops.get() > inp3.max_hops || time.duration() > inp3.max_time {
                 continue;
             }
             let known = self.destinations.contains_key(&rip.node);
@@ -1005,8 +1021,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !rip.options.is_empty() {
                 d.options = rip.options.clone();
             }
-            d.offer_inp3(Inp3Route { via: from, hops: rip.hops, time });
-            if rip.hops == 1 || d.believes(from) {
+            d.offer_inp3(Inp3Route { via: from, metric });
+            if hops.get() == 1 || d.believes(from) {
                 d.called(rip.alias().unwrap_or(Alias::BLANK), Heard::Rif);
             }
         }
@@ -1035,18 +1051,14 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if best.via == to {
                 continue;
             }
-            let negative = best.is_negative();
-            let (hops, time) = if negative {
-                (INP3_HOPS_NEGATIVE, TargetTime::HORIZON)
-            } else {
-                (best.hops + 1, best.time)
-            };
+            let metric = best.metric.a_hop_further();
+            let time = metric.target_time();
             let last = d.told.get(&to).copied();
-            if !wanted(d.new, last, telling, time, inp3) || !within(peer, hops, time, negative) {
+            if !wanted(d.new, last, telling, time, inp3) || !within(peer, metric) {
                 continue;
             }
             d.told.insert(to, time);
-            rips.extend(rips_for(d, telling, hops, time));
+            rips.extend(rips_for(d, telling, metric));
         }
         Rif::framed(rips, paclen)
     }
@@ -1064,15 +1076,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     fn own_rips(&self) -> Vec<Rip> {
         let own = Rip {
             node: self.params.node,
-            hops: 1,
-            time: TargetTime::new(1),
+            metric: Metric::OWN,
             options: alias_option(self.alias()),
         };
         std::iter::once(own)
             .chain(self.names().map(|(node, alias, _)| Rip {
                 node,
-                hops: 1,
-                time: TargetTime::new(1),
+                metric: Metric::OWN,
                 options: alias_option(alias),
             }))
             .collect()
@@ -1088,12 +1098,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             .iter()
             .copied()
             .filter(|&node| node != to && !reached(node) && !ours(node))
-            .map(|node| Rip {
-                node,
-                hops: INP3_HOPS_NEGATIVE,
-                time: TargetTime::HORIZON,
-                options: Vec::new(),
-            })
+            .map(|node| Rip { node, metric: Metric::Unreachable, options: Vec::new() })
             .collect()
     }
 
@@ -1196,9 +1201,9 @@ fn reach<'a, P: Copy + Ord + fmt::Debug>(
 /// was last told.
 fn wanted(
     new: bool,
-    told: Option<TargetTime>,
+    told: Option<Duration>,
     telling: Telling,
-    time: TargetTime,
+    time: Duration,
     inp3: Inp3Params,
 ) -> bool {
     match telling {
@@ -1207,21 +1212,17 @@ fn wanted(
         Telling::Negative { always } => match told {
             None => true,
             Some(told) => {
-                let told = told.ticks();
-                time.ticks() > told
+                time > told
                     && (always
-                        || (time.ticks() - told >= 3
-                            && u32::from(time.ticks()) * 100
-                                >= u32::from(told) * u32::from(inp3.negative_percent)))
+                        || (time - told >= LEAST_CHANGE_TOLD
+                            && time * 100 >= told * u32::from(inp3.negative_percent)))
             }
         },
         Telling::Positive => match told {
             None => true,
             Some(told) => {
-                let told = told.ticks();
-                told.saturating_sub(time.ticks()) >= 3
-                    && u32::from(time.ticks()) * 100
-                        <= u32::from(told) * u32::from(inp3.positive_percent)
+                told.saturating_sub(time) >= LEAST_CHANGE_TOLD
+                    && time * 100 <= told * u32::from(inp3.positive_percent)
             }
         },
     }
@@ -1229,9 +1230,12 @@ fn wanted(
 
 /// Whether a route is within the neighbor's limits; a negative route
 /// always is, since it withdraws rather than offers.
-fn within(peer: Peer, hops: u8, time: TargetTime, negative: bool) -> bool {
-    peer.max_hops.is_none_or(|max| negative || hops <= max)
-        && peer.max_time.is_none_or(|max| negative || time <= max)
+fn within(peer: Peer, metric: Metric) -> bool {
+    let Metric::Reachable { time, hops } = metric else {
+        return true;
+    };
+    peer.max_hops.is_none_or(|max| hops.get() <= max)
+        && peer.max_time.is_none_or(|max| time.duration() <= max)
 }
 
 /// The RIPs for a destination: its alias, and when everything or what
@@ -1239,8 +1243,7 @@ fn within(peer: Peer, hops: u8, time: TargetTime, negative: bool) -> bool {
 fn rips_for<P>(
     d: &Destination<P>,
     telling: Telling,
-    hops: u8,
-    time: TargetTime,
+    metric: Metric,
 ) -> impl Iterator<Item = Rip> + '_ {
     let (named, with_options) = match telling {
         Telling::Everything | Telling::New => (usize::MAX, true),
@@ -1250,7 +1253,7 @@ fn rips_for<P>(
         let learned =
             d.options.iter().filter(|o| with_options && !matches!(o, RipOption::Alias(_)));
         let options = alias_option(alias).into_iter().chain(learned.cloned()).collect();
-        Rip { node: d.id, hops, time, options }
+        Rip { node: d.id, metric, options }
     })
 }
 

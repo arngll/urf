@@ -2405,7 +2405,8 @@ it.
 INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
 `Destination` keeps up to three `Inp3Route`s by `(time, hops)`; a
 `Neighbor` whose interlink is measured has a `Peer` with our
-transport time to it and the limits it stated.  `hop(destination)`
+transport time to it and the limits it stated; `Peer::new` keeps the
+transport time at 10 ms or more.  `hop(destination)`
 is the way there, INP3's word before NET/ROM's, and `route` uses it.
 `interlink(via, peer, port)` makes a neighbor an INP3 one;
 `heard_rif(from, rif)` takes each RIP as a route through `from` with
@@ -2441,15 +2442,22 @@ time, and never more than 254 less the hops).
 INP3 (DB7KG), NET/ROM routing by measured time.  The wire formats are
 LinBPQ's (BPQINP3.c), which is what the network runs.
 
-- **`TargetTime`**: a route's time in 10 ms, at most 60000 (600 s),
-  which is the horizon: such a route is negative, the node
-  unreachable.
+- **`Metric`**: what a RIP says of the way to its node, either
+  `Reachable` with a `TargetTime` and `Hops`, or `Unreachable`.  A RIP
+  carries the time in 10 ms, at most 60000 (600 s), which is the
+  horizon, and the hops in one octet.  A route at the horizon or at 31
+  hops is negative, the node unreachable; the parser decides which a
+  RIP is, and only `inp3.rs` knows the two limits.  A `TargetTime` and
+  a `Hops` are made only by `Metric::new`, so a reachable metric is
+  always under both.  `plus` adds a transport time and `a_hop_further`
+  a hop; either gives `Unreachable` when it reaches its limit.  An
+  unreachable RIP is sent with 31 hops at the horizon.
 - **`Rif` and `Rip`**: a RIF is an I-frame on the interlink whose
   first byte is 0xFF, then RIPs, whole; a RIP is the node's callsign,
   the hops, the target time, options and EOP (0x00).  An option's
-  length byte counts itself and the type; the alias (0x00) and IP
-  address with mask (0x01) are read, anything else is kept as
-  received for propagation.  `Rif::framed` packs RIPs whole into
+  length byte counts itself and the type; the alias (0x00) and IPv4
+  address with prefix length (0x01, an `ipnet::Ipv4Net`) are read,
+  anything else is kept as received for propagation.  `Rif::framed` packs RIPs whole into
   frames no longer than paclen.
 - **`RttMessage`**: LinBPQ's 236-byte `_RTTMSG` text: `L3RTT:`, four
   stamps right-aligned in ten columns (sent, SRTT, last RTT, id, all

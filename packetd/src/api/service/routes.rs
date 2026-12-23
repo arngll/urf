@@ -55,7 +55,7 @@ impl Service {
     pub(super) fn destination(&self, known: &router::Destination) -> Option<routing::Destination> {
         let word = match known.word {
             router::Word::Netrom { obsolescence } => Word::Netrom { obsolescence },
-            router::Word::Inp3 { hops, time } => Word::Inp3 { hops, rtt: time.duration() },
+            router::Word::Inp3 { hops, time } => Word::Inp3 { hops, rtt: time },
         };
         Some(routing::Destination {
             station: known.station,

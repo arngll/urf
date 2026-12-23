@@ -738,13 +738,12 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     router.links.adopt(link_to(b), link, || None);
     let policy = PortPolicy { quality: quality(200), normalize: false };
     for via in [a, b] {
-        let peer = Peer { transport: 10, max_hops: None, max_time: None };
+        let peer = Peer::new(Duration::from_millis(100), None, None);
         router.table.interlink(via, peer, policy);
     }
-    let rip = |node: &str, hops, time| Rip {
+    let rip = |node: &str, hops, ticks: u64| Rip {
         node: id(node),
-        hops,
-        time: TargetTime::new(time),
+        metric: Metric::new(Duration::from_millis(10 * ticks), hops),
         options: vec![],
     };
     let rips = ["W1AW", "NJ7P-5"].map(|node| rip(node, 1, 100)).to_vec();
@@ -810,8 +809,7 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
         vec![Rif {
             rips: vec![protocol::netrom::inp3::Rip {
                 node: call("NJ7P-1"),
-                hops: 1,
-                time: TargetTime::new(1),
+                metric: Metric::OWN,
                 options: vec![],
             }],
         }]

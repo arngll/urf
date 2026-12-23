@@ -44,9 +44,7 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::netrom::inp3::{
-    self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
-};
+use protocol::netrom::inp3::{self, Flags, Measured, Metric, Probe, ProbeParams, Rif, RttMessage};
 use protocol::netrom::routing::{
     Inp3Params, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
 };
@@ -217,7 +215,7 @@ pub(crate) struct Destination {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
     Netrom { obsolescence: Obsolescence },
-    Inp3 { hops: u8, time: TargetTime },
+    Inp3 { hops: u8, time: Duration },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,7 +493,7 @@ impl Router {
             max_destinations: NonZeroUsize::from(config.max_destinations),
             inp3: config.inp3.as_ref().map(|inp3| Inp3Params {
                 max_hops: inp3.max_hops,
-                max_time: TargetTime::from_duration(inp3.max_rtt),
+                max_time: inp3.max_rtt,
                 ..Inp3Params::default()
             }),
         });
@@ -822,15 +820,16 @@ impl Router {
         match probe.reflected(now, message) {
             Some(Measured::Established) => {
                 let peer = peer_of(probe, probe.transport_time());
-                info!(neighbor = %via.id, transport = peer.transport, "INP3: interlink established");
+                info!(neighbor = %via.id, transport = ?peer.transport(), "INP3: interlink established");
                 if let Some(policy) = self.policy(via.port) {
                     self.table.interlink(via, peer, policy);
                 }
                 self.tell_rifs(via, Telling::Everything);
             }
-            Some(Measured::Changed(change)) => {
-                debug!(neighbor = %via.id, change, "INP3: transport time moved");
-                self.table.transport_changed(via, change);
+            Some(Measured::Changed) => {
+                let transport = probe.transport_time();
+                debug!(neighbor = %via.id, ?transport, "INP3: transport time moved");
+                self.table.transport_changed(via, transport);
             }
             Some(Measured::Same) | None => {}
         }
@@ -848,9 +847,9 @@ impl Router {
             probe.request(message);
             if not_yet_inp3 {
                 // Half of what it measured of us, until we have measured it.
-                let provisional = probe.neighbor_srtt().map_or(1, |srtt| srtt / 2);
+                let provisional = probe.neighbor_srtt().map_or(Duration::ZERO, |srtt| srtt / 2);
                 let peer = peer_of(probe, provisional);
-                debug!(neighbor = %via.id, transport = peer.transport, "INP3: neighbor asks; taken as INP3");
+                debug!(neighbor = %via.id, transport = ?peer.transport(), "INP3: neighbor asks; taken as INP3");
                 if let Some(policy) = self.policy(via.port) {
                     self.table.interlink(via, peer, policy);
                 }
@@ -1260,13 +1259,16 @@ impl Router {
                     // An INP3 route is reported at the quality it is
                     // worth, and by its hops and time.
                     let inp3 = d.inp3_routes().iter().filter_map(move |r| {
+                        let Metric::Reachable { time, hops } = r.metric else {
+                            return None;
+                        };
                         Some(Destination {
                             station: d.id,
                             aliases: d.aliases().collect(),
                             neighbor: r.via.id,
                             port: r.via.port,
-                            quality: inp3_quality(r.time, r.hops)?,
-                            word: Word::Inp3 { hops: r.hops, time: r.time },
+                            quality: inp3_quality(r.metric)?,
+                            word: Word::Inp3 { hops: hops.get(), time: time.duration() },
                         })
                     });
                     let netrom = d.routes().iter().map(move |r| Destination {
@@ -1643,17 +1645,13 @@ impl Router {
     }
 }
 
-/// The table's record of an INP3 neighbor: `transport` in 10 ms,
+/// The table's record of an INP3 neighbor: `transport`,
 /// and the limits it stated in its RTT message's flags.
-fn peer_of(probe: &Probe, transport: u32) -> Peer {
-    Peer {
-        transport: transport.clamp(1, 60_000) as u16,
-        max_hops: probe.neighbor().and_then(|a| a.flags.max_hops),
-        max_time: probe
-            .neighbor()
-            .and_then(|a| a.flags.max_rtt)
-            .map(|secs| TargetTime::from_duration(Duration::from_secs(u64::from(secs)))),
-    }
+fn peer_of(probe: &Probe, transport: Duration) -> Peer {
+    let flags = probe.neighbor().map(|about| &about.flags);
+    let max_hops = flags.and_then(|flags| flags.max_hops);
+    let max_rtt = flags.and_then(|flags| flags.max_rtt);
+    Peer::new(transport, max_hops, max_rtt.map(|secs| Duration::from_secs(u64::from(secs))))
 }
 
 fn transport_of(

@@ -10,18 +10,38 @@ fn alias(s: &str) -> Alias {
 // --- target time ---
 
 #[test]
-fn a_target_time_stops_at_the_horizon_and_says_so() {
-    assert_eq!(TargetTime::new(150).ticks(), 150);
-    assert_eq!(TargetTime::new(150).to_string(), "1.50s");
-    assert_eq!(TargetTime::new(150).duration(), Duration::from_millis(1500));
-    assert_eq!(TargetTime::new(60_001), TargetTime::HORIZON);
-    assert!(TargetTime::HORIZON.is_negative());
-    assert!(!TargetTime::new(59_999).is_negative());
-    assert_eq!(TargetTime::HORIZON.to_string(), "unreachable");
-    assert_eq!(TargetTime::from_duration(Duration::from_millis(1234)).ticks(), 123);
-    assert_eq!(TargetTime::from_duration(Duration::from_secs(700)), TargetTime::HORIZON);
-    assert_eq!(TargetTime::new(59_990).plus(20), TargetTime::HORIZON);
-    assert_eq!(TargetTime::new(100).plus(7).ticks(), 107);
+fn a_metric_at_the_horizon_or_31_hops_is_unreachable() {
+    let Metric::Reachable { time, hops } = Metric::new(Duration::from_millis(1500), 3) else {
+        panic!("1.5 s and 3 hops is reachable");
+    };
+    assert_eq!((time.duration(), time.ticks(), hops.get()), (Duration::from_millis(1500), 150, 3));
+    assert_eq!(
+        Metric::new(Duration::from_millis(1234), 3).target_time(),
+        Duration::from_millis(1234)
+    );
+    assert!(matches!(Metric::new(Duration::from_millis(599_990), 30), Metric::Reachable { .. }));
+    assert_eq!(Metric::new(Duration::from_secs(600), 1), Metric::Unreachable);
+    assert_eq!(Metric::new(Duration::from_secs(700), 1), Metric::Unreachable);
+    assert_eq!(Metric::new(Duration::from_secs(1), 31), Metric::Unreachable);
+    assert_eq!(Metric::Unreachable.target_time(), Duration::from_secs(600));
+    assert!(Metric::new(Duration::from_millis(599_990), 30) < Metric::Unreachable);
+    assert!(Metric::new(Duration::from_secs(1), 9) < Metric::new(Duration::from_secs(2), 1));
+    assert!(Metric::new(Duration::from_secs(1), 1) < Metric::new(Duration::from_secs(1), 2));
+}
+
+#[test]
+fn a_metric_made_slower_or_a_hop_further_stops_at_the_horizon_and_31_hops() {
+    let near = Metric::new(of_ticks(100), 1);
+    assert_eq!(near.plus(Duration::from_millis(70)), Metric::new(of_ticks(107), 1));
+    assert_eq!(near.a_hop_further(), Metric::new(of_ticks(100), 2));
+    assert_eq!(
+        Metric::new(of_ticks(59_990), 1).plus(Duration::from_millis(100)),
+        Metric::Unreachable
+    );
+    assert_eq!(Metric::new(of_ticks(100), 30).a_hop_further(), Metric::Unreachable);
+    assert_eq!(Metric::Unreachable.plus(Duration::ZERO), Metric::Unreachable);
+    assert_eq!(Metric::Unreachable.a_hop_further(), Metric::Unreachable);
+    assert_eq!(Metric::OWN, Metric::new(of_ticks(1), 1));
 }
 
 // --- RIF ---
@@ -43,8 +63,7 @@ fn a_rif_is_what_linbpq_builds_and_parses() {
     let rif = Rif {
         rips: vec![Rip {
             node: id("N7LEM"),
-            hops: 1,
-            time: TargetTime::new(150),
+            metric: Metric::new(of_ticks(150), 1),
             options: vec![RipOption::Alias(alias("TEST"))],
         }],
     };
@@ -55,12 +74,11 @@ fn a_rif_is_what_linbpq_builds_and_parses() {
     assert_eq!(rif.rips[0].alias(), Some(alias("TEST")));
 
     // No options: eleven bytes, EOP right after the time.
-    let bare = Rif {
-        rips: vec![Rip { node: id("W1AW"), hops: 3, time: TargetTime::HORIZON, options: vec![] }],
-    };
+    let bare =
+        Rif { rips: vec![Rip { node: id("W1AW"), metric: Metric::Unreachable, options: vec![] }] };
     let bytes = bare.encode();
     assert_eq!(bytes.len(), 1 + 11);
-    assert_eq!(&bytes[8..12], &[3, 0xEA, 0x60, 0x00]);
+    assert_eq!(&bytes[8..12], &[31, 0xEA, 0x60, 0x00]);
     assert_eq!(Rif::parse(&bytes).unwrap(), bare);
     assert_eq!(bare.rips[0].alias(), None);
 }
@@ -70,11 +88,10 @@ fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
     let rif = Rif {
         rips: vec![Rip {
             node: id("N7LEM"),
-            hops: 2,
-            time: TargetTime::new(300),
+            metric: Metric::new(of_ticks(300), 2),
             options: vec![
                 RipOption::Alias(alias("NODEA")),
-                RipOption::Ip { address: [44, 1, 2, 3], mask: 24 },
+                RipOption::Ip("44.1.2.3/24".parse().unwrap()),
                 RipOption::Other { kind: 0x10, data: vec![1, 2, 3, 4, 5, 6, 7, 8] },
             ],
         }],
@@ -125,8 +142,7 @@ fn a_rif_that_is_not_one_says_why() {
 fn rips_are_framed_whole_within_paclen() {
     let rip = |n: usize| Rip {
         node: id(&format!("K{n}AA")),
-        hops: 1,
-        time: TargetTime::new(100),
+        metric: Metric::new(of_ticks(100), 1),
         options: vec![RipOption::Alias(alias("NODE"))],
     };
     // Each is 17 bytes; four fit in 70 with the signature (1 + 68).
@@ -220,8 +236,8 @@ fn the_first_reflection_establishes_the_interlink_and_measures_it() {
     let back = probe.reflected(t0 + Duration::from_millis(300), &first);
     assert_eq!(back, Some(Measured::Established));
     assert_eq!(probe.phase(), Phase::Established);
-    assert_eq!(probe.srtt(), Some(30));
-    assert_eq!(probe.transport_time(), 15);
+    assert_eq!(probe.srtt(), Some(Duration::from_millis(300)));
+    assert_eq!(probe.transport_time(), Duration::from_millis(150));
     assert_eq!(probe.next_deadline(), t0 + Duration::from_secs(60));
 
     // The next goes at the interval, with what was measured.
@@ -232,7 +248,7 @@ fn the_first_reflection_establishes_the_interlink_and_measures_it() {
     assert_eq!(probe.reflected(t0 + Duration::from_secs(61), &first), None);
     // 500 ms: SRTT (30*80 + 50*20)/100 = 34, transport 17: no change worth telling.
     assert_eq!(probe.reflected(t0 + Duration::from_millis(60_500), &second), Some(Measured::Same));
-    assert_eq!(probe.srtt(), Some(34));
+    assert_eq!(probe.srtt(), Some(Duration::from_millis(340)));
 }
 
 #[test]
@@ -241,7 +257,7 @@ fn a_big_change_in_transport_time_is_told_once() {
     let mut probe = Probe::new(params(), t0);
     let m = sent(&probe.tick(t0));
     probe.reflected(t0 + Duration::from_millis(200), &m);
-    assert_eq!(probe.transport_time(), 10);
+    assert_eq!(probe.transport_time(), Duration::from_millis(100));
     let mut at = t0;
     let mut changes = Vec::new();
     for _ in 0..8 {
@@ -250,9 +266,9 @@ fn a_big_change_in_transport_time_is_told_once() {
         // Reflected 5 s later each time: SRTT climbs toward 500.
         changes.push(probe.reflected(at + Duration::from_secs(5), &m));
     }
-    assert!(matches!(changes[0], Some(Measured::Changed(c)) if c > 10));
-    assert!(changes.iter().filter(|c| matches!(c, Some(Measured::Changed(_)))).count() >= 2);
-    assert!(probe.transport_time() > 100);
+    assert_eq!(changes[0], Some(Measured::Changed));
+    assert!(changes.iter().filter(|c| **c == Some(Measured::Changed)).count() >= 2);
+    assert!(probe.transport_time() > Duration::from_secs(1));
 }
 
 #[test]
@@ -267,7 +283,7 @@ fn unanswered_messages_are_sent_again_and_then_the_neighbor_is_lost() {
     assert_eq!(m3.id, 3);
     assert_eq!(probe.tick(t0 + Duration::from_secs(18)), vec![Action::Lost]);
     assert_eq!(probe.phase(), Phase::Lost);
-    assert_eq!(probe.transport_time(), 0);
+    assert_eq!(probe.transport_time(), Duration::ZERO);
     assert_eq!(probe.next_deadline(), t0 + Duration::from_secs(78));
     // Measuring starts again after the interval; a reflection then
     // establishes the interlink anew.
@@ -304,12 +320,12 @@ fn a_neighbors_message_says_what_it_is_and_is_reflected() {
         flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
     };
     probe.request(&theirs);
-    assert_eq!(probe.neighbor_srtt(), Some(45));
+    assert_eq!(probe.neighbor_srtt(), Some(Duration::from_millis(450)));
     assert_eq!(probe.neighbor().unwrap().alias, alias("RAZOR"));
     assert!(probe.neighbor().unwrap().flags.inp);
     // A smoothed round trip at the horizon is not believed.
     probe.request(&RttMessage { srtt: 60_000, ..theirs });
-    assert_eq!(probe.neighbor_srtt(), Some(45));
+    assert_eq!(probe.neighbor_srtt(), Some(Duration::from_millis(450)));
     // Nothing of ours is affected.
     assert_eq!(probe.phase(), Phase::Establishing);
     assert_eq!(RTT_TTL, 2);
@@ -319,7 +335,7 @@ fn a_neighbors_message_says_what_it_is_and_is_reflected() {
 fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as_it_came() {
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 24]),
-        RipOption::Ip { address: [44, 1, 2, 3], mask: 24 }
+        RipOption::Ip("44.1.2.3/24".parse().unwrap())
     );
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3]),
@@ -328,6 +344,10 @@ fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 24, 0]),
         RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 24, 0] }
+    );
+    assert_eq!(
+        RipOption::of(0x01, &[44, 1, 2, 3, 33]),
+        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 33] }
     );
 }
 
@@ -343,8 +363,7 @@ fn a_rip_is_cut_short_at_nine_bytes_and_read_at_ten() {
         Ok(Rif {
             rips: vec![Rip {
                 node: id("N7LEM"),
-                hops: 2,
-                time: TargetTime::new(300),
+                metric: Metric::new(of_ticks(300), 2),
                 options: vec![],
             }],
         })
@@ -380,9 +399,8 @@ fn a_lone_dollar_among_the_flags_is_no_flag() {
 fn ip_and_unknown_options_include_their_length_and_type_octets() {
     let mut rip = Rip {
         node: id("N7LEM"),
-        hops: 1,
-        time: TargetTime::new(150),
-        options: vec![RipOption::Ip { address: [44, 1, 2, 3], mask: 24 }],
+        metric: Metric::new(of_ticks(150), 1),
+        options: vec![RipOption::Ip("44.1.2.3/24".parse().unwrap())],
     };
     assert_eq!(rip.encoded_len(), 18);
     rip.options = vec![RipOption::Other { kind: 10, data: vec![1, 2, 3] }];
@@ -391,7 +409,7 @@ fn ip_and_unknown_options_include_their_length_and_type_octets() {
 
 #[test]
 fn rips_that_exactly_fill_paclen_stay_in_one_nonempty_frame() {
-    let rip = Rip { node: id("N7LEM"), hops: 1, time: TargetTime::new(150), options: vec![] };
+    let rip = Rip { node: id("N7LEM"), metric: Metric::new(of_ticks(150), 1), options: vec![] };
     assert_eq!(Rif::framed(vec![rip.clone()], 12), vec![Rif { rips: vec![rip.clone()] }]);
     assert_eq!(
         Rif::framed(vec![rip.clone(), rip.clone()], 23),
@@ -409,8 +427,8 @@ fn a_round_trip_at_the_maximum_establishes_the_link() {
         Some(Measured::Established)
     );
     assert_eq!(probe.phase(), Phase::Established);
-    assert_eq!(probe.srtt(), Some(6000));
-    assert_eq!(probe.transport_time(), 3000);
+    assert_eq!(probe.srtt(), Some(Duration::from_secs(60)));
+    assert_eq!(probe.transport_time(), Duration::from_secs(30));
 }
 
 #[test]
@@ -422,22 +440,21 @@ fn a_transport_time_change_of_exactly_100_ms_is_not_announced() {
         probe.reflected(t0 + Duration::from_millis(200), &first),
         Some(Measured::Established)
     );
-    assert_eq!(probe.srtt(), Some(20));
-    assert_eq!(probe.transport_time(), 10);
+    assert_eq!(probe.srtt(), Some(Duration::from_millis(200)));
+    assert_eq!(probe.transport_time(), Duration::from_millis(100));
     let second = sent(&probe.tick(t0 + Duration::from_secs(60)));
     assert_eq!(probe.reflected(t0 + Duration::from_millis(61_200), &second), Some(Measured::Same));
-    assert_eq!(probe.srtt(), Some(40));
-    assert_eq!(probe.transport_time(), 20);
+    assert_eq!(probe.srtt(), Some(Duration::from_millis(400)));
+    assert_eq!(probe.transport_time(), Duration::from_millis(200));
 }
 
 #[test]
 fn the_alias_is_found_among_other_options() {
     let rip = Rip {
         node: id("N7LEM"),
-        hops: 1,
-        time: TargetTime::new(150),
+        metric: Metric::new(of_ticks(150), 1),
         options: vec![
-            RipOption::Ip { address: [44, 1, 2, 3], mask: 24 },
+            RipOption::Ip("44.1.2.3/24".parse().unwrap()),
             RipOption::Alias(alias("TEST")),
         ],
     };
