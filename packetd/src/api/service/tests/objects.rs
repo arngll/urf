@@ -260,7 +260,12 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
             station
                 .until("CircuitStat gives what the link has now", async || {
                     let status = station.status(&client, &up.circuit).await.unwrap();
-                    if status.established != now { eprintln!("{:?} {:?}", status.established.effective, status.established.largest_packet); }
+                    if status.established != now {
+                        eprintln!(
+                            "{:?} {:?}",
+                            status.established.effective, status.established.largest_packet
+                        );
+                    }
                     (status.established == now).then_some(())
                 })
                 .await;
