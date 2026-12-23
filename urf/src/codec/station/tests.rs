@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::types::station::testing;
 
 // --- Ssid ---
 
@@ -326,7 +325,7 @@ mod properties {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn a_station_reads_back_as_it_displays(id in testing::any_id()) {
+        fn a_station_reads_back_as_it_displays(id in any::<Id>()) {
             prop_assert_eq!(Id::try_from(id.to_string().as_str()), Ok(id));
         }
 
@@ -373,7 +372,7 @@ mod properties {
     }
 
     fn heard_subfield() -> impl Strategy<Value = [u8; 7]> {
-        (testing::any_callsign(), any::<[bool; 6]>(), any::<[bool; 6]>(), any::<u8>()).prop_map(
+        (any::<Callsign>(), any::<[bool; 6]>(), any::<[bool; 6]>(), any::<u8>()).prop_map(
             |(call, lowercase, stray, ssid_byte)| {
                 let mut bytes = [ssid_byte; 7];
                 for (i, octet) in bytes[..6].iter_mut().enumerate() {

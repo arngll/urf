@@ -7,7 +7,7 @@ use urf_protocol::ax25::{
 };
 
 use super::{Frame, Hop};
-use crate::types::station::testing::any_id;
+use crate::types::station;
 
 pub fn any_control() -> impl Strategy<Value = ControlField> {
     let modulus = prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)];
@@ -54,9 +54,9 @@ pub fn any_control() -> impl Strategy<Value = ControlField> {
 
 pub fn any_frame() -> impl Strategy<Value = Frame> {
     (
-        any_id(),
-        any_id(),
-        prop::collection::vec((any_id(), any::<bool>()), 0..8),
+        any::<station::Id>(),
+        any::<station::Id>(),
+        prop::collection::vec((any::<station::Id>(), any::<bool>()), 0..8),
         any_control(),
         prop::option::of(any::<u8>().prop_map(Pid::from)),
         prop::collection::vec(any::<u8>(), 0..64),

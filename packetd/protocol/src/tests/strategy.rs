@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
 use urf::types::netrom::Alias;
-use urf::types::station::testing;
+use urf::types::station;
 use urf_protocol::ax25::Modulus;
 
 /// Proptest's case count for every codec property.
@@ -52,7 +52,7 @@ fn rip_option() -> impl Strategy<Value = RipOption> {
 
 /// A routing information packet.
 pub(crate) fn rip() -> impl Strategy<Value = Rip> {
-    (testing::any_id(), 0u8..=31, 0u64..=60_000, prop::collection::vec(rip_option(), 0..4))
+    (any::<station::Id>(), 0u8..=31, 0u64..=60_000, prop::collection::vec(rip_option(), 0..4))
         .prop_map(|(node, hops, ticks, options)| Rip {
             node,
             metric: Metric::new(Duration::from_millis(10 * ticks), hops),

@@ -9,7 +9,7 @@ use super::access::{self, Access};
 use crate::tests::strategy;
 use urf::types::rose::Address;
 use urf::types::rose::testing::rose_address;
-use urf::types::station::testing;
+use urf::types::station;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
@@ -30,7 +30,7 @@ proptest! {
     fn any_fields_after_a_switch_are_read_or_refused(
         fields in prop::collection::vec(
             prop_oneof![
-                testing::any_id(),
+                any::<station::Id>(),
                 "[0-9]{1,6}".prop_map(|digits| urf::types::station::Id::try_from(digits.as_str())
                     .expect("digits are a callsign")),
             ],

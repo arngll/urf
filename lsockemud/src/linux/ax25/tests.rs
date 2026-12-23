@@ -11,7 +11,8 @@ use rustix::process::Uid;
 use urf::packet::{self, Gone};
 use urf::test_util::Status;
 use urf::types::ax25::Hop;
-use urf::types::station::testing::{any_id, id};
+use urf::types::station;
+use urf::types::station::testing::id;
 use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local, Malformed, status};
@@ -597,7 +598,7 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
 }
 
 fn any_slot() -> impl Strategy<Value = Slot> {
-    prop_oneof![Just(Slot::Null), any_id().prop_map(Slot::Address)]
+    prop_oneof![Just(Slot::Null), any::<station::Id>().prop_map(Slot::Address)]
 }
 
 #[test]
@@ -617,7 +618,7 @@ fn the_address_heard_beside_a_response_with_no_digipeaters_ends_at_its_source() 
 }
 
 fn any_hop() -> impl Strategy<Value = Hop> {
-    (any_id(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
+    (any::<station::Id>(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
 }
 
 proptest! {
@@ -625,7 +626,7 @@ proptest! {
 
     #[test]
     fn the_address_heard_reads_back_as_its_source_and_digipeaters(
-        source in any_id(),
+        source in any::<station::Id>(),
         command in any::<bool>(),
         via in vec(any_hop(), 0..=8),
     ) {
@@ -637,7 +638,7 @@ proptest! {
 }
 
 fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
-    (any_id(), vec(any_slot(), 0..=8)).prop_flat_map(|(address, digipeaters)| {
+    (any::<station::Id>(), vec(any_slot(), 0..=8)).prop_flat_map(|(address, digipeaters)| {
         let count = digipeaters.len();
         (0..=count).prop_map(move |repeated| Sockaddr {
             address,

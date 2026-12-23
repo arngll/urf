@@ -3,7 +3,7 @@
 //! The frame codec's worked examples: the specification's figures parsed and encoded byte for byte, and the control field at both moduli.
 
 use super::*;
-use crate::types::station::testing::{self, id};
+use crate::types::station::testing::id;
 
 /// Shorthand for mod-8 sequence numbers in tests.
 fn s8(v: u8) -> Seq {
@@ -1673,7 +1673,7 @@ mod properties {
         /// station answering to some of the four.
         #[test]
         fn a_station_repeats_the_run_of_its_own_hops_next_in_line_and_no_more(
-            (pool, hops, repeated, ours) in prop::collection::vec(testing::any_id(), 4)
+            (pool, hops, repeated, ours) in prop::collection::vec(any::<station::Id>(), 4)
                 .prop_flat_map(|pool| {
                     let hops = prop::collection::vec(0..4usize, 0..=8);
                     let ours = prop::collection::vec(any::<bool>(), 4);
@@ -1729,7 +1729,7 @@ mod properties {
         /// other, and the path is complete when the last one has.
         #[test]
         fn a_chain_of_digipeaters_completes_the_path_one_hop_each(
-            hops in prop::collection::vec(testing::any_id(), 1..=8)
+            hops in prop::collection::vec(any::<station::Id>(), 1..=8)
                 .prop_filter("distinct hops", |hops| {
                     hops.iter().enumerate().all(|(i, id)| !hops[..i].contains(id))
                 }),

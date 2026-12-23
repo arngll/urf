@@ -6,7 +6,7 @@ use super::facility::{Facilities, Failed};
 use super::packet::{Lci, Packet, Unread};
 use crate::codec::strategy;
 use crate::types::rose::testing::rose_address;
-use crate::types::station::testing;
+use crate::types::station;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
@@ -47,7 +47,7 @@ proptest! {
     }
 
     #[test]
-    fn a_failed_station_parses_back(call in testing::any_id(), address in rose_address()) {
+    fn a_failed_station_parses_back(call in any::<station::Id>(), address in rose_address()) {
         let failed = Failed { call, address };
         prop_assert_eq!(Failed::parse(&failed.encode()), Ok(Some(failed)));
     }

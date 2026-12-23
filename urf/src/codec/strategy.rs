@@ -14,14 +14,14 @@ use super::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
 use super::rose::packet::{
     Cause, InterruptData, Lci, Packet, PacketBody, ResetCause, RestartCause,
 };
+use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
-use crate::types::netrom::testing::any_alias;
 use crate::types::rose::testing::rose_address;
-use crate::types::station::testing;
+use crate::types::station;
 
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
-    testing::any_id().prop_map(NodeAddress::from)
+    any::<station::Id>().prop_map(NodeAddress::from)
 }
 
 /// An origin, a destination and a time to live.
@@ -56,8 +56,8 @@ pub(crate) fn transport_header() -> impl Strategy<Value = TransportHeader> {
 pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
     (
         any::<u8>(),
-        testing::any_id(),
-        testing::any_id(),
+        any::<station::Id>(),
+        any::<station::Id>(),
         proptest::option::of(
             (0..=0x0FFFu16)
                 .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
@@ -74,7 +74,7 @@ pub(crate) fn netrom_frame() -> impl Strategy<Value = Frame> {
 
 /// A NODES destination.
 pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
-    (testing::any_id(), any_alias(), testing::any_id(), any::<u8>()).prop_map(
+    (any::<station::Id>(), any::<Alias>(), any::<station::Id>(), any::<u8>()).prop_map(
         |(destination, alias, best_neighbor, quality)| NodesEntry {
             destination,
             alias,
@@ -86,7 +86,7 @@ pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
 
 /// A NODES broadcast.
 pub(crate) fn nodes() -> impl Strategy<Value = Nodes> {
-    (any_alias(), prop::collection::vec(nodes_entry(), 0..12))
+    (any::<Alias>(), prop::collection::vec(nodes_entry(), 0..12))
         .prop_map(|(alias, entries)| Nodes { alias, entries })
 }
 
@@ -140,8 +140,8 @@ pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
 }
 
 fn party() -> impl Strategy<Value = Party> {
-    let digis = prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS);
-    (rose_address(), prop::option::of(testing::any_id()), digis)
+    let digis = prop::collection::vec(any::<station::Id>(), 0..=MAX_DIGIS);
+    (rose_address(), prop::option::of(any::<station::Id>()), digis)
         .prop_map(|(address, call, digis)| Party { address, call, digis })
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
         party(),
         party(),
         prop::option::of(any::<u16>()),
-        prop::option::of((testing::any_id(), rose_address())),
+        prop::option::of((any::<station::Id>(), rose_address())),
     )
         .prop_map(|(called, calling, rand, failed)| Facilities {
             called,

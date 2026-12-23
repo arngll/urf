@@ -7,7 +7,8 @@ use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::packet::{self, Gone};
 use urf::types::rose::testing::rose_address;
-use urf::types::station::testing::{any_id, id};
+use urf::types::station;
+use urf::types::station::testing::id;
 use urf::wire::calls::{Cause as Failure, Rose};
 use urf::wire::rose::{Cleared, Party, Setting, Station};
 use urf::wire::{Bounded, Local};
@@ -461,7 +462,7 @@ fn a_call_that_fails_is_the_errno_the_kernels_rose_gave() {
 }
 
 fn any_callsign() -> impl Strategy<Value = Slot> {
-    proptest::option::of(any_id()).prop_map(|id| id.map_or(Slot::Null, Slot::Address))
+    proptest::option::of(any::<station::Id>()).prop_map(|id| id.map_or(Slot::Null, Slot::Address))
 }
 
 fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {

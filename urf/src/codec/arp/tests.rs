@@ -135,7 +135,7 @@ fn any_packet() -> impl Strategy<Value = Packet> {
         Just(Operation::Reply),
         (3..=u16::MAX).prop_map(Operation::Other),
     ];
-    let id = crate::types::station::testing::any_id;
+    let id = any::<station::Id>;
     (operation, id(), any::<u32>(), proptest::option::of(id()), any::<u32>()).prop_map(
         |(operation, sender_hardware, sender, target_hardware, target)| Packet {
             operation,

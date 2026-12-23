@@ -1700,7 +1700,7 @@ mod theorems {
     }
 
     fn any_entry() -> impl Strategy<Value = NodesEntry> {
-        (any_id(), urf::types::netrom::testing::any_alias(), any_id(), any::<u8>()).prop_map(
+        (any_id(), any::<Alias>(), any_id(), any::<u8>()).prop_map(
             |(destination, alias, best_neighbor, quality)| NodesEntry {
                 destination,
                 alias,
@@ -1711,7 +1711,7 @@ mod theorems {
     }
 
     fn any_nodes() -> impl Strategy<Value = Nodes> {
-        (urf::types::netrom::testing::any_alias(), prop::collection::vec(any_entry(), 0..6))
+        (any::<Alias>(), prop::collection::vec(any_entry(), 0..6))
             .prop_map(|(alias, entries)| Nodes { alias, entries })
     }
 
@@ -1781,7 +1781,7 @@ mod theorems {
     }
 
     fn any_told() -> impl Strategy<Value = Told> {
-        let alias = urf::types::netrom::testing::any_alias;
+        let alias = any::<Alias>;
         prop_oneof![
             6 => any_step().prop_map(Told::Step),
             3 => (any_via(), any_rif()).prop_map(|(from, rif)| Told::Rif(from, rif)),

@@ -14,7 +14,6 @@ use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
 use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
-use crate::types::station::testing::{any_callsign, any_id, any_ssid};
 use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, station};
 use crate::wire::arngll;
 use crate::wire::ax25;
@@ -73,11 +72,11 @@ fn port_name() -> impl Strategy<Value = port::Name> {
 }
 
 fn via<const MOST: usize>() -> impl Strategy<Value = Via<MOST>> {
-    prop::collection::vec(any_id(), 0..=MOST).prop_map(|hops| Via::new(hops).unwrap())
+    prop::collection::vec(any::<station::Id>(), 0..=MOST).prop_map(|hops| Via::new(hops).unwrap())
 }
 
 fn pattern() -> impl Strategy<Value = station::Pattern> {
-    (any_callsign(), prop::option::of(any_ssid()))
+    (any::<station::Callsign>(), prop::option::of(any::<station::Ssid>()))
         .prop_map(|(callsign, ssid)| station::Pattern { callsign, ssid })
 }
 
@@ -90,7 +89,8 @@ fn rose_address() -> impl Strategy<Value = x121::Address> {
 }
 
 fn rose_station() -> impl Strategy<Value = rose::Station> {
-    (rose_address(), any_id()).prop_map(|(address, ax25)| rose::Station { address, ax25 })
+    (rose_address(), any::<station::Id>())
+        .prop_map(|(address, ax25)| rose::Station { address, ax25 })
 }
 
 fn ham_address() -> impl Strategy<Value = hamaddr::Address> {
@@ -148,7 +148,8 @@ fn attempt() -> impl Strategy<Value = Attempt> {
 }
 
 fn neighbor_linked() -> impl Strategy<Value = ax25::NeighborLinked> {
-    (any_id(), link()).prop_map(|(neighbor, link)| ax25::NeighborLinked { neighbor, link })
+    (any::<station::Id>(), link())
+        .prop_map(|(neighbor, link)| ax25::NeighborLinked { neighbor, link })
 }
 
 fn version() -> impl Strategy<Value = ax25::Version> {
@@ -160,14 +161,14 @@ fn client_pid() -> impl Strategy<Value = ax25::ClientPid> {
 }
 
 fn listed() -> impl Strategy<Value = ax25::Listed> {
-    (prop::collection::btree_set(client_pid(), 1..4), few(any_id()))
+    (prop::collection::btree_set(client_pid(), 1..4), few(any::<station::Id>()))
         .prop_filter_map("no PID", |(pids, peers)| {
             ax25::Pids::new(pids).map(|pids| ax25::Listed { pids, peers })
         })
 }
 
 fn behalf() -> impl Strategy<Value = ax25::Behalf> {
-    (any_id(), prop::collection::vec(any_id(), 0..=7))
+    (any::<station::Id>(), prop::collection::vec(any::<station::Id>(), 0..=7))
         .prop_map(|(source, behind)| ax25::Behalf { source, behind })
 }
 
@@ -179,7 +180,7 @@ fn within_eight(via: ax25::Path, behalf: Option<&ax25::Behalf>) -> ax25::Path {
 }
 
 fn hop() -> impl Strategy<Value = Hop> {
-    (any_id(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
+    (any::<station::Id>(), any::<bool>()).prop_map(|(id, repeated)| Hop { id, repeated })
 }
 
 fn off_or_seconds() -> impl Strategy<Value = Option<Duration>> {
@@ -187,7 +188,7 @@ fn off_or_seconds() -> impl Strategy<Value = Option<Duration>> {
 }
 
 fn rose_party() -> impl Strategy<Value = rose::Party> {
-    (rose_address(), prop::option::of(any_id()))
+    (rose_address(), prop::option::of(any::<station::Id>()))
         .prop_map(|(address, ax25)| rose::Party { address, ax25 })
 }
 
@@ -250,7 +251,7 @@ impl Sample for Ax25 {
     fn name() -> BoxedStrategy<ax25::Name> {
         let station = (pattern(), prop::option::of(listed()))
             .prop_map(|(station, lists)| ax25::Role::Station { station, lists });
-        let role = prop_oneof![station, any_id().prop_map(ax25::Role::Digipeater)];
+        let role = prop_oneof![station, any::<station::Id>().prop_map(ax25::Role::Digipeater)];
         (role, few(port_name())).prop_map(|(role, ports)| ax25::Name { role, ports }).boxed()
     }
 
@@ -273,13 +274,13 @@ impl Sample for Ax25 {
     }
 
     fn source() -> BoxedStrategy<station::Id> {
-        any_id().boxed()
+        any::<station::Id>().boxed()
     }
 
     fn dial() -> BoxedStrategy<ax25::Dial> {
         (
-            any_id(),
-            prop::option::of(any_id()),
+            any::<station::Id>(),
+            prop::option::of(any::<station::Id>()),
             via(),
             prop::option::of(port_name()),
             prop::option::of(mode()),
@@ -302,15 +303,15 @@ impl Sample for Ax25 {
         prop_oneof![
             attempt().prop_map(ax25::Progress::Attempt),
             effective().prop_map(ax25::Progress::Negotiated),
-            any_id().prop_map(ax25::Progress::RepeatedBy),
+            any::<station::Id>().prop_map(ax25::Progress::RepeatedBy),
         ]
         .boxed()
     }
 
     fn caller() -> BoxedStrategy<ax25::Caller> {
         (
-            any_id(),
-            any_id(),
+            any::<station::Id>(),
+            any::<station::Id>(),
             via(),
             link(),
             prop::option::of(version()),
@@ -332,7 +333,7 @@ impl Sample for Ax25 {
     }
 
     fn established() -> BoxedStrategy<ax25::Established> {
-        (any_id(), any_id(), via(), effective(), any::<u32>(), link())
+        (any::<station::Id>(), any::<station::Id>(), via(), effective(), any::<u32>(), link())
             .prop_map(|(remote, local, via, effective, largest_packet, link)| ax25::Established {
                 remote,
                 local,
@@ -358,7 +359,7 @@ impl Sample for Ax25 {
 
     fn packets() -> Vec<BoxedStrategy<ax25::Received>> {
         let packet = (
-            (port_name(), at(), any_id(), any_id(), few(hop())),
+            (port_name(), at(), any::<station::Id>(), any::<station::Id>(), few(hop())),
             (any::<u8>(), any::<bool>(), any::<bool>(), data(), prop::option::of(reception())),
         )
             .prop_map(
@@ -405,7 +406,8 @@ fn effective() -> impl Strategy<Value = ax25::Effective> {
 }
 
 fn netrom_address() -> impl Strategy<Value = netrom::Address> {
-    (any_id(), any_id()).prop_map(|(node, user)| netrom::Address { node, user })
+    (any::<station::Id>(), any::<station::Id>())
+        .prop_map(|(node, user)| netrom::Address { node, user })
 }
 
 fn client_family() -> impl Strategy<Value = netrom::ClientFamily> {
@@ -415,14 +417,18 @@ fn client_family() -> impl Strategy<Value = netrom::ClientFamily> {
 }
 
 pub(super) fn any_datagram() -> impl Strategy<Value = netrom::Send> {
-    (any_id(), any_id(), client_family(), prop::collection::vec(any::<u8>(), 0..=236)).prop_map(
-        |(source, destination, family, info)| netrom::Send {
+    (
+        any::<station::Id>(),
+        any::<station::Id>(),
+        client_family(),
+        prop::collection::vec(any::<u8>(), 0..=236),
+    )
+        .prop_map(|(source, destination, family, info)| netrom::Send {
             source,
             destination,
             family,
             info: info.into(),
-        },
-    )
+        })
 }
 
 fn advertisement() -> impl Strategy<Value = netrom::Advertisement> {
@@ -443,11 +449,11 @@ impl Sample for Netrom {
 
     fn name() -> BoxedStrategy<netrom::Name> {
         prop_oneof![
-            (any_id(), few(advertisement()))
+            (any::<station::Id>(), few(advertisement()))
                 .prop_map(|(id, advertise)| netrom::Name::Station { id, advertise }),
             Just(netrom::Name::CallsOnly),
-            any_callsign().prop_map(netrom::Name::AnySsid),
-            (any_id(), prop::collection::btree_set(client_family(), 1..4)).prop_map(
+            any::<station::Callsign>().prop_map(netrom::Name::AnySsid),
+            (any::<station::Id>(), prop::collection::btree_set(client_family(), 1..4)).prop_map(
                 |(node, families)| netrom::Name::Datagrams {
                     node,
                     families: netrom::Families::new(families).unwrap(),
@@ -471,17 +477,17 @@ impl Sample for Netrom {
     }
 
     fn source() -> BoxedStrategy<station::Id> {
-        any_id().boxed()
+        any::<station::Id>().boxed()
     }
 
     fn dial() -> BoxedStrategy<netrom::Dial> {
         let called = prop_oneof![
-            any_id().prop_map(netrom::Called::Node),
+            any::<station::Id>().prop_map(netrom::Called::Node),
             node_alias().prop_map(netrom::Called::Alias),
         ];
-        let through = (any_id(), prop::option::of(port_name()))
+        let through = (any::<station::Id>(), prop::option::of(port_name()))
             .prop_map(|(neighbor, port)| netrom::FirstHop { neighbor, port });
-        (called, any_id(), prop::option::of(through), any_settings(Self::setting()))
+        (called, any::<station::Id>(), prop::option::of(through), any_settings(Self::setting()))
             .prop_map(|(destination, user, through, options)| netrom::Dial {
                 destination,
                 user,
@@ -500,7 +506,7 @@ impl Sample for Netrom {
     }
 
     fn caller() -> BoxedStrategy<netrom::Caller> {
-        (netrom_address(), any_id(), any::<u32>(), neighbor_linked())
+        (netrom_address(), any::<station::Id>(), any::<u32>(), neighbor_linked())
             .prop_map(|(remote, local, window, through)| netrom::Caller {
                 remote,
                 local,
@@ -541,7 +547,7 @@ fn user_data() -> impl Strategy<Value = rose::UserData> {
 }
 
 fn rose_digipeaters() -> impl Strategy<Value = rose::Digipeaters> {
-    (prop::collection::vec(any_id(), 0..=6), 0..=6usize).prop_map(|(mut called, at)| {
+    (prop::collection::vec(any::<station::Id>(), 0..=6), 0..=6usize).prop_map(|(mut called, at)| {
         let calling = called.split_off(at.min(called.len()));
         rose::Digipeaters::called_side(Via::new(called).unwrap())
             .with_calling_side(Via::new(calling).unwrap())
@@ -563,7 +569,7 @@ impl Sample for Rose {
             prop::collection::btree_set(any::<u8>(), 1..4)
                 .prop_map(|listed| rose::Identifiers::new(listed).unwrap()),
         );
-        (rose_address(), prop::option::of(any_id()), identifiers)
+        (rose_address(), prop::option::of(any::<station::Id>()), identifiers)
             .prop_map(|(address, ax25, identifiers)| rose::Name { address, ax25, identifiers })
             .boxed()
     }
@@ -582,7 +588,7 @@ impl Sample for Rose {
     }
 
     fn source() -> BoxedStrategy<rose::Station> {
-        (rose_address(), any_id())
+        (rose_address(), any::<station::Id>())
             .prop_map(|(address, ax25)| rose::Station { address, ax25 })
             .boxed()
     }
@@ -590,7 +596,7 @@ impl Sample for Rose {
     fn dial() -> BoxedStrategy<rose::Dial> {
         (
             rose_address(),
-            prop::option::of(any_id()),
+            prop::option::of(any::<station::Id>()),
             rose_digipeaters(),
             any_settings(Self::setting()),
             user_data(),
@@ -1013,7 +1019,15 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
 }
 
 pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {
-    (port_name(), any_id(), any_id(), via(), client_pid(), data(), prop::option::of(mode()))
+    (
+        port_name(),
+        any::<station::Id>(),
+        any::<station::Id>(),
+        via(),
+        client_pid(),
+        data(),
+        prop::option::of(mode()),
+    )
         .prop_map(|(port, source, destination, via, pid, info, mode)| ax25::Send {
             port,
             source,
@@ -1094,7 +1108,7 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
         data().prop_map(monitor::Frame::Undecodable),
     ];
     let station = prop_oneof![
-        any_id().prop_map(monitor::Station::Ax25),
+        any::<station::Id>().prop_map(monitor::Station::Ax25),
         ham_address().prop_map(monitor::Station::Arngll),
     ];
     prop_oneof![
@@ -1116,15 +1130,15 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 }
 
 fn identity() -> impl Strategy<Value = Identity> {
-    let own_addresses = few(any_id()).prop_map(BTreeSet::from_iter);
-    let netrom = (any_id(), prop::option::of(node_alias()), own_addresses)
+    let own_addresses = few(any::<station::Id>()).prop_map(BTreeSet::from_iter);
+    let netrom = (any::<station::Id>(), prop::option::of(node_alias()), own_addresses)
         .prop_map(|(address, alias, own_addresses)| netrom::Node { address, alias, own_addresses });
     let far_ends = few(any_far_end())
         .prop_map(|listed| listed.into_iter().map(|end| (end.prefix, end.options)).collect());
-    let rose = (any_id(), rose_address(), few(rose_address()), far_ends).prop_map(
+    let rose = (any::<station::Id>(), rose_address(), few(rose_address()), far_ends).prop_map(
         |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
     );
-    let port = (port_name(), few(any_id()), prop::option::of(any_id()))
+    let port = (port_name(), few(any::<station::Id>()), prop::option::of(any::<station::Id>()))
         .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
     (prop::option::of(netrom), prop::option::of(rose), prop::option::of(ham_address()), few(port))
         .prop_map(|(netrom, rose, arngll, ports)| Identity { netrom, rose, arngll, ports })
@@ -1151,7 +1165,14 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         netrom::NeighborSettings { quality, inp3 }
     });
     let options = (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call });
-    (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings), options)
+    (
+        port_name(),
+        any::<station::Id>(),
+        via(),
+        prop::option::of(mode()),
+        prop::option::of(settings),
+        options,
+    )
         .prop_map(|(port, address, via, mode, netrom, options)| Neighbor {
             port,
             address,
@@ -1163,7 +1184,7 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
 }
 
 pub(super) fn any_neighbor_remove() -> impl Strategy<Value = NeighborRemove> {
-    (port_name(), any_id()).prop_map(|(port, address)| NeighborRemove { port, address })
+    (port_name(), any::<station::Id>()).prop_map(|(port, address)| NeighborRemove { port, address })
 }
 
 pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
@@ -1214,7 +1235,7 @@ fn rose_neighbor_state() -> impl Strategy<Value = rose::NeighborState> {
 }
 
 fn rose_route() -> impl Strategy<Value = rose::Route> {
-    (rose_address(), bounded(), any_id(), port_name())
+    (rose_address(), bounded(), any::<station::Id>(), port_name())
         .prop_map(|(prefix, digits, neighbor, port)| rose::Route { prefix, digits, neighbor, port })
 }
 
@@ -1226,7 +1247,10 @@ pub(super) fn any_far_end() -> impl Strategy<Value = rose::FarEnd> {
 }
 
 pub(super) fn any_route_remove() -> impl Strategy<Value = RouteRemove> {
-    prop_oneof![any_id().prop_map(RouteRemove::Forget), rose_route().prop_map(RouteRemove::Rose)]
+    prop_oneof![
+        any::<station::Id>().prop_map(RouteRemove::Forget),
+        rose_route().prop_map(RouteRemove::Rose)
+    ]
 }
 
 pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
@@ -1240,9 +1264,9 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
     ];
     let destination =
         (
-            any_id(),
+            any::<station::Id>(),
             prop::collection::vec(node_alias(), 0..4),
-            any_id(),
+            any::<station::Id>(),
             quality(),
             word,
             port_name(),
@@ -1323,9 +1347,9 @@ fn switched_call() -> impl Strategy<Value = rose::SwitchedCall> {
 }
 
 fn switched_side() -> impl Strategy<Value = rose::SwitchedSide> {
-    (any_id(), port_name(), lci(), rose_party()).prop_map(|(neighbor, port, lci, station)| {
-        rose::SwitchedSide { neighbor, port, lci, station }
-    })
+    (any::<station::Id>(), port_name(), lci(), rose_party()).prop_map(
+        |(neighbor, port, lci, station)| rose::SwitchedSide { neighbor, port, lci, station },
+    )
 }
 
 fn lci() -> impl Strategy<Value = Lci> {

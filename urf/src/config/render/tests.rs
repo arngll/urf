@@ -68,7 +68,7 @@ fn bindings() -> impl Strategy<Value = Bindings> {
 
 fn ax25_address() -> impl Strategy<Value = Address> {
     let ports = prop_oneof![Just(Ports::Every), vec(port_name(), 1..3).prop_map(Ports::Only)];
-    (station::testing::any_id(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports })
+    (any::<station::Id>(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports })
 }
 
 fn radio_address() -> impl Strategy<Value = Address> {
@@ -142,7 +142,7 @@ fn position() -> impl Strategy<Value = cfg::Position> {
 
 fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
     (
-        station::testing::any_id(),
+        any::<station::Id>(),
         option::of(text().prop_filter("a text", |t| !t.is_empty())),
         text(),
         text(),
@@ -180,14 +180,15 @@ fn at_call() -> impl Strategy<Value = AtCall> {
 fn forward_via() -> impl Strategy<Value = ForwardVia> {
     prop_oneof![
         Just(ForwardVia::Netrom),
-        (port_name(), vec(station::testing::any_id(), 0..2))
+        (port_name(), vec(any::<station::Id>(), 0..2))
             .prop_map(|(port, via)| ForwardVia::Ax25 { port, via }),
     ]
 }
 
 fn abtp_partner() -> impl Strategy<Value = cfg::AbtpPartner> {
-    ("(?s).{1,12}", option::of(station::testing::any_id())).prop_map(|(password, id)| {
-        cfg::AbtpPartner { password: abtp::Password::new(&password).unwrap(), id }
+    ("(?s).{1,12}", option::of(any::<station::Id>())).prop_map(|(password, id)| cfg::AbtpPartner {
+        password: abtp::Password::new(&password).unwrap(),
+        id,
     })
 }
 
@@ -208,7 +209,7 @@ type ForwardCalls = (
 
 fn forward_calls() -> impl Strategy<Value = ForwardCalls> {
     (
-        station::testing::any_id(),
+        any::<station::Id>(),
         forward_via(),
         option::of(abtp_partner()),
         any::<bool>(),
@@ -428,7 +429,7 @@ fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettin
     (
         path(),
         any::<bool>(),
-        option::of(station::testing::any_id()),
+        option::of(any::<station::Id>()),
         option::of(text()),
         option::of(wp()),
         lifetimes(),
@@ -536,9 +537,9 @@ fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
 
 fn gateway() -> BoxedStrategy<services::GatewayServiceConfig> {
     let call = prop_oneof![
-        (port_name(), station::testing::any_id(), vec(station::testing::any_id(), 0..2))
+        (port_name(), any::<station::Id>(), vec(any::<station::Id>(), 0..2))
             .prop_map(|(port, dst, via)| GatewayCall::Ax25 { port, dst, via }),
-        station::testing::any_id().prop_map(|dst| GatewayCall::Netrom { dst }),
+        any::<station::Id>().prop_map(|dst| GatewayCall::Netrom { dst }),
     ];
     (service_name(), call, addresses())
         .prop_map(|(name, call, address)| services::GatewayServiceConfig { name, call, address })
@@ -546,7 +547,7 @@ fn gateway() -> BoxedStrategy<services::GatewayServiceConfig> {
 }
 
 fn chat() -> BoxedStrategy<cfg::ChatConfig> {
-    let link = (station::testing::any_id(), option::of(alias()))
+    let link = (any::<station::Id>(), option::of(alias()))
         .prop_map(|(remote, alias)| cfg::ChatLinkConfig { remote, alias });
     (addresses(), text(), vec(link, 0..2))
         .prop_map(|(address, welcome, links)| cfg::ChatConfig { address, welcome, links })
@@ -557,7 +558,7 @@ fn convers() -> BoxedStrategy<cfg::ConversConfig> {
     let channels = vec((text().prop_map(|n| n.to_ascii_lowercase()), any::<u32>()), 0..2)
         .prop_map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
     let host = "\\S{1,10}".prop_map(|name| name.parse::<crate::convers::protocol::Name>().unwrap());
-    (addresses(), option::of(host), channels, vec(station::testing::any_id(), 0..2))
+    (addresses(), option::of(host), channels, vec(any::<station::Id>(), 0..2))
         .prop_map(|(address, host, channels, links)| cfg::ConversConfig {
             address,
             host,
@@ -571,9 +572,9 @@ fn beacon() -> BoxedStrategy<services::BeaconConfig> {
     (
         text(),
         text(),
-        option::of(station::testing::any_id()),
-        station::testing::any_id(),
-        vec(station::testing::any_id(), 0..2),
+        option::of(any::<station::Id>()),
+        any::<station::Id>(),
+        vec(any::<station::Id>(), 0..2),
         vec(port_name(), 0..2),
         spanned(),
     )
@@ -755,7 +756,7 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
 }
 
 fn rose_route() -> impl Strategy<Value = rose::Route> {
-    ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
+    ("[0-9]{1,10}", 0u32..=10, any::<station::Id>(), port_name()).prop_map(
         |(prefix, digits, neighbor, port)| rose::Route {
             prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
             digits: Bounded::new(digits).unwrap(),
@@ -779,22 +780,23 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
 }
 
 fn rose_node() -> impl Strategy<Value = rose::Node> {
-    (station::testing::any_id(), x121(), vec(x121(), 0..3), far_ends()).prop_map(
+    (any::<station::Id>(), x121(), vec(x121(), 0..3), far_ends()).prop_map(
         |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
     )
 }
 
 fn identity() -> BoxedStrategy<Identity> {
-    let netrom_route = (station::testing::any_id(), port_name(), 1u8..=255, any::<bool>())
-        .prop_map(|(neighbor, port, quality, inp3)| identity::NetromRoute {
+    let netrom_route = (any::<station::Id>(), port_name(), 1u8..=255, any::<bool>()).prop_map(
+        |(neighbor, port, quality, inp3)| identity::NetromRoute {
             neighbor,
             port,
             quality: Quality::new(quality).unwrap(),
             inp3,
-        });
-    let own_addresses = proptest::collection::btree_set(station::testing::any_id(), 0..3);
+        },
+    );
+    let own_addresses = proptest::collection::btree_set(any::<station::Id>(), 0..3);
     let netrom =
-        (station::testing::any_id(), option::of(alias()), own_addresses, vec(netrom_route, 0..3))
+        (any::<station::Id>(), option::of(alias()), own_addresses, vec(netrom_route, 0..3))
             .prop_map(|(id, alias, own_addresses, routes)| identity::Netrom {
                 id,
                 alias,
@@ -811,8 +813,8 @@ fn identity() -> BoxedStrategy<Identity> {
     )
         .prop_map(|(modulation, framing)| Mode { modulation, framing });
     let neighbor = (
-        station::testing::any_id(),
-        vec(station::testing::any_id(), 0..=8),
+        any::<station::Id>(),
+        vec(any::<station::Id>(), 0..=8),
         option::of(mode),
         (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call }),
     )
@@ -824,8 +826,8 @@ fn identity() -> BoxedStrategy<Identity> {
         });
     let port = (
         port_name(),
-        option::of(station::testing::any_id()),
-        vec(station::testing::any_id(), 0..3),
+        option::of(any::<station::Id>()),
+        vec(any::<station::Id>(), 0..3),
         vec(neighbor, 0..3),
     )
         .prop_map(|(port, address, digipeat, neighbors)| identity::Port {
@@ -883,7 +885,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
 }
 
 fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
-    let answering = (station::testing::any_id(), vec(radio_address(), 0..2), option::of(socket()))
+    let answering = (any::<station::Id>(), vec(radio_address(), 0..2), option::of(socket()))
         .prop_map(|(first, rest, tcp)| {
             let mut list = vec![Address::Ax25 { id: first, ports: Ports::Every }];
             list.extend(rest);
@@ -896,7 +898,7 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
         });
     let operator = (
         socket(),
-        station::testing::any_callsign(),
+        any::<station::Callsign>(),
         (1usize..).prop_map(|n| NonZeroUsize::new(n).unwrap()),
         option::of(text()),
         option::of(text()),

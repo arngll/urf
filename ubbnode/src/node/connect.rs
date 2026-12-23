@@ -209,7 +209,7 @@ mod tests {
         use proptest::prelude::*;
 
         fn id() -> impl Strategy<Value = station::Id> {
-            station::testing::any_id().prop_filter("VIA is a keyword", |id| id.to_string() != "VIA")
+            any::<station::Id>().prop_filter("VIA is a keyword", |id| id.to_string() != "VIA")
         }
 
         fn target() -> impl Strategy<Value = Target> {

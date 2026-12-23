@@ -8,7 +8,8 @@ use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::packet::{self, Gone};
 use urf::types::netrom::routing::Quality;
-use urf::types::station::testing::{any_id, id};
+use urf::types::station;
+use urf::types::station::testing::id;
 use urf::wire::calls::Cause;
 use urf::wire::netrom::{NotConnected, Setting};
 use urf::wire::{Bounded, Local, status};
@@ -304,7 +305,7 @@ fn a_call_that_fails_is_the_errno_the_kernels_net_rom_gave() {
 }
 
 fn any_sockaddr() -> impl Strategy<Value = Sockaddr> {
-    (any_id(), proptest::option::of(any_id()))
+    (any::<station::Id>(), proptest::option::of(any::<station::Id>()))
         .prop_map(|(call, digipeater)| Sockaddr { call, digipeater })
 }
 

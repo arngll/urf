@@ -9,16 +9,31 @@ pub fn id(call: &str) -> Id {
 }
 
 /// One to six uppercase letters and digits.
-pub fn any_callsign() -> impl Strategy<Value = Callsign> {
-    "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap())
+impl Arbitrary for Callsign {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap()).boxed()
+    }
 }
 
 /// Zero to fifteen.
-pub fn any_ssid() -> impl Strategy<Value = Ssid> {
-    (0u8..16).prop_map(|n| Ssid::from_repr(n).unwrap())
+impl Arbitrary for Ssid {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        (0u8..16).prop_map(|n| Ssid::from_repr(n).unwrap()).boxed()
+    }
 }
 
 /// A callsign and an SSID.
-pub fn any_id() -> impl Strategy<Value = Id> {
-    (any_callsign(), any_ssid()).prop_map(|(call, ssid)| Id::new(call, ssid))
+impl Arbitrary for Id {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        (any::<Callsign>(), any::<Ssid>()).prop_map(|(call, ssid)| Id::new(call, ssid)).boxed()
+    }
 }

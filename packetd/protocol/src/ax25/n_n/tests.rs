@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use urf::codec::ax25::{Addressed, Frame};
-use urf::types::station::testing::{self, id};
+use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 use super::*;
@@ -152,11 +152,11 @@ proptest! {
 
     #[test]
     fn an_n_n_hop_next_in_line_is_passed_by_the_rule_and_nothing_else_changes(
-        repeated in prop::collection::vec(testing::any_id(), 0..=7),
+        repeated in prop::collection::vec(any::<station::Id>(), 0..=7),
         name in prop_oneof![Just("WIDE"), Just("WIDX"), Just("WID")],
         digit in 0u8..=9,
-        left in testing::any_ssid(),
-        after in prop::collection::vec(testing::any_id(), 0..=1),
+        left in any::<station::Ssid>(),
+        after in prop::collection::vec(any::<station::Id>(), 0..=1),
         hops in 1u8..=MAX_HOPS,
         kind in prop_oneof![Just(Kind::Trace), Just(Kind::Flood)],
     ) {
