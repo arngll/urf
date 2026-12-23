@@ -65,7 +65,7 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .route("/api/info", get(handle_api_info))
         .route("/api/users", get(handle_api_users))
         .route("/api/mheard", get(handle_api_mheard))
-        .route("/rhp", get(handle_rhp_ws))
+        .merge(rhp(&state.station.config))
         .route("/logs", get(logviewer::handle_logs_index))
         .route("/logs/{name}", get(logviewer::handle_log_view))
         .nest_service("/terminal", term_router)
@@ -78,6 +78,14 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .layer(TraceLayer::new_for_http())
         .layer(CompressionLayer::new())
         .with_state(state)
+}
+
+fn rhp(config: &urf::config::Config) -> Router<HttpState> {
+    let http = config.services.as_ref().and_then(|services| services.http.as_ref());
+    if http.is_some_and(|http| !http.rhp_enabled) {
+        return Router::new();
+    }
+    Router::new().route("/rhp", get(handle_rhp_ws))
 }
 
 async fn handle_index(State(state): State<HttpState>) -> Html {
