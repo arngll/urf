@@ -42,6 +42,7 @@ use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::far_end;
+use protocol::rose::held::{Heard, HeldFor};
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
@@ -418,13 +419,6 @@ impl From<HeldFor> for Held {
     fn from(why: HeldFor) -> Self {
         Self { why, switched: None }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeldFor {
-    Clearing,
-    Crossed,
-    Unanswered,
 }
 
 /// A switched call not yet accepted: where it is for, the facilities
@@ -1312,44 +1306,38 @@ impl Rose {
         self.for_free_channel(key, packet);
     }
 
-    /// A packet on a channel held for the confirmation of this node's
-    /// clear: the confirmation frees it, a clear crossing ours is
-    /// confirmed once, after which a call request frees it too, and the
-    /// rest is dropped, as X.25 has a DCE awaiting a clear confirmation
-    /// drop it.
     fn on_held(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
-        let Some(&held) = self.held.get(&key) else {
+        let Some(held) = self.held.get_mut(&key) else {
             return Some(packet);
         };
-        match (held.why, &packet.body) {
-            (_, PacketBody::ClearConfirmation) => {
+        match held.why.on_packet(&packet.body) {
+            Heard::Confirmation => {
                 debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
                 self.held.remove(&key);
                 None
             }
-            (HeldFor::Clearing | HeldFor::Unanswered, PacketBody::ClearRequest { .. }) => {
-                self.confirm_held(key, held);
+            Heard::CrossingClear => {
+                debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
+                held.why = HeldFor::Crossed;
+                self.send_on(key.0, &confirmation(key.1));
                 None
             }
-            (HeldFor::Crossed | HeldFor::Unanswered, PacketBody::CallRequest { .. }) => {
+            Heard::Clear => {
+                debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
+                self.held.remove(&key);
+                self.send_on(key.0, &confirmation(key.1));
+                None
+            }
+            Heard::Call => {
                 self.held.remove(&key);
                 Some(packet)
             }
-            (_, body) => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?body,
+            Heard::Other => {
+                debug!(neighbor = %key.0.id, lci = %key.1, body = ?packet.body,
                     "ROSE: a packet on a channel held for a clear confirmation; dropped");
                 None
             }
         }
-    }
-
-    fn confirm_held(&mut self, key: CallKey, held: Held) {
-        debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
-        match held.why {
-            HeldFor::Clearing => self.held.insert(key, Held { why: HeldFor::Crossed, ..held }),
-            HeldFor::Crossed | HeldFor::Unanswered => self.held.remove(&key),
-        };
-        self.send_on(key.0, &confirmation(key.1));
     }
 
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
