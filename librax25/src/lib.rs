@@ -11,7 +11,6 @@ mod clock;
 mod daemon;
 #[cfg(not(test))]
 mod environment;
-#[cfg(not(test))]
 mod errno;
 mod field;
 #[cfg(not(test))]
@@ -23,7 +22,6 @@ mod ioctl;
 #[cfg(not(test))]
 mod kernel;
 mod loop_port;
-#[cfg(not(test))]
 mod memory;
 #[cfg(not(test))]
 mod message;

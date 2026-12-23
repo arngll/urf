@@ -8,6 +8,9 @@ use libc::{c_char, c_void, iovec};
 use crate::errno::Errno;
 use crate::kernel;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const NONE: iovec = iovec { iov_base: ptr::null_mut(), iov_len: 0 };
 
 pub(crate) struct Mapping {
