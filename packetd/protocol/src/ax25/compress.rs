@@ -149,21 +149,32 @@ impl CompressSession {
 
     /// TX: prepare outbound data for transmission.
     ///
-    /// Returns `(pid, payload)` — the caller passes these to
+    /// Returns each frame's `(pid, payload)` — the caller passes these to
     /// `on_data_request` or `tx_window.send`.
-    pub fn compress_outbound(&self, pid: Pid, data: Bytes, longest: usize) -> (Pid, Bytes) {
+    pub fn compress_outbound(
+        &self,
+        pid: Pid,
+        data: &[u8],
+        longest: usize,
+        window: u8,
+    ) -> Option<Vec<(Pid, Bytes)>> {
         if pid != Pid::NoLayer3 {
-            return (pid, data);
+            return None;
         }
         // Prepend original PID byte before compressing.
         let mut plaintext = vec![u8::from(pid)];
-        plaintext.extend_from_slice(&data);
-        match compress(&plaintext) {
-            Some(compressed) if compressed.len() <= longest => {
-                (Pid::CompressedFinal, Bytes::from(compressed))
-            }
-            _ => (pid, data),
+        plaintext.extend_from_slice(data);
+        let compressed = Bytes::from(compress(&plaintext)?);
+        if compressed.len().div_ceil(longest) > usize::from(window) {
+            return None;
         }
+        let mut frames: Vec<_> = compressed
+            .chunks(longest)
+            .map(|piece| (Pid::CompressedMore, compressed.slice_ref(piece)))
+            .collect();
+        let (last, _) = frames.last_mut()?;
+        *last = Pid::CompressedFinal;
+        Some(frames)
     }
 
     /// RX: process a frame delivered by `take_rx_data`.

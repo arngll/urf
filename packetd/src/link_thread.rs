@@ -1120,11 +1120,16 @@ impl LinkThread {
         // layer 3, plain pieces of text otherwise.
         let n1 = self.ctx.max_info_len();
         let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
-        let (pid, data) = if self.ctx.compression() {
-            self.compression.compress_outbound(pid, data, longest.into())
-        } else {
-            (pid, data)
-        };
+        if self.ctx.compression()
+            && let Some(batch) = self.compression.compress_outbound(
+                pid,
+                &data,
+                longest.into(),
+                self.link.window(&self.ctx),
+            )
+        {
+            return Ok(batch.into());
+        }
         if self.cuts_plainly(written.by) {
             return Ok(data
                 .chunks(usize::from(longest))
