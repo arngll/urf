@@ -167,3 +167,64 @@ async fn a_web_post_joins_its_poster_on_the_chat_link_and_the_timer_logs_them_ou
     );
     cancel.cancel();
 }
+
+#[tokio::test(start_paused = true)]
+async fn two_sessions_of_one_address_are_one_user_on_the_chat_link_until_the_last_leaves() {
+    let config = Config {
+        node_id: id("N7LEM"),
+        alias: None,
+        links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let chat = spawn(config, None, listening::publisher(), Clock::fixed(NOW), cancel.clone());
+    let (near, far) = urf::circuit::pair(64);
+    assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
+    let mut peer = Peer { circuit: far, held: Vec::new() };
+    peer.says(LinkMessage::Handshake("*RTL".into())).await;
+    peer.until(&LinkMessage::Frame(protocol::frame_keepalive(
+        &id("N7LEM"),
+        &id("VK2DOT"),
+        VERSION,
+    )))
+    .await;
+    let bob = protocol::frame_join(&id("VK2DOT"), &id("G4ABC"), "Bob", "UK");
+    peer.says(LinkMessage::Frame(bob)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let dx = Topic::Chat(Room::new("DX"));
+    let hiram = Attributes { name: "Hiram".into(), ..Attributes::default() };
+    let service = chat.service();
+    let first = service.seat(id("W1AW")).await.unwrap();
+    let second = service.seat(id("W1AW")).await.unwrap();
+    let say = |client, topic: &Topic, text: &str| Request::Say {
+        client,
+        topic: topic.clone(),
+        kind: Kind::Line,
+        text: text.to_owned(),
+        to: None,
+    };
+    service.join(first, general(), hiram.clone()).await.unwrap();
+    service.join(second, dx.clone(), hiram).await.unwrap();
+    service.send(say(first, &general(), "one")).await;
+    service.send(say(second, &dx, "nobody at VK2DOT is in DX")).await;
+    service.send(Request::Leave { client: second, topic: dx }).await;
+    service.send(say(first, &general(), "two")).await;
+    service.send(Request::Leave { client: first, topic: general() }).await;
+
+    let (node, w1aw) = (id("N7LEM"), id("W1AW"));
+    let expected = [
+        protocol::frame_join(&node, &w1aw, "Hiram", ""),
+        protocol::frame_topic(&node, &w1aw, "General"),
+        protocol::frame_topic(&node, &w1aw, "DX"),
+        protocol::frame_topic(&node, &w1aw, "General"),
+        protocol::frame_data(&node, &w1aw, "one"),
+        protocol::frame_topic(&node, &w1aw, "DX"),
+        protocol::frame_topic(&node, &w1aw, "General"),
+        protocol::frame_data(&node, &w1aw, "two"),
+        protocol::frame_leave(&node, &w1aw, "Hiram", ""),
+    ];
+    for frame in expected {
+        assert_eq!(peer.heard().await, LinkMessage::Frame(frame));
+    }
+    cancel.cancel();
+}
