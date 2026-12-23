@@ -379,9 +379,10 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 /// packetd sends it; `xid/tests.rs` holds what packetd makes of it,
 /// min(ours, 2048).  Either way N1 settles at packetd's own
 /// 256.  The caller's link to JNOS2 is at modulo 128, JNOS2 having
-/// taken our tentative SABME, and the caller's largest packet is the N1
-/// it had at the UA (urf-73c.6), so the long line goes in plain I
-/// fields: two of 256 and one of 89, 601 octets, and nothing longer.
+/// taken our tentative SABME, and the caller writes the line whole, as
+/// its circuit takes it once the XID is answered (urf-73c.6), so the 601
+/// octets go segmented, in I fields of 256, 256 and 93, and nothing
+/// longer.
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn jnos2s_receive_buffer_does_not_raise_our_n1() {
@@ -410,7 +411,7 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
     let seen = drain(&runtime, &mut frames);
     assert_eq!(
         i_fields(&seen, "N7LEM-2", JNOS2),
-        vec![1, 14, 256, 256, 89],
+        vec![1, 14, 256, 256, 93],
         "the return, the gateway command, then the line in I fields of our N1\n{}",
         pair.logs()
     );
