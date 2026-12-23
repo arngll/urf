@@ -613,7 +613,7 @@ mod tests {
     const MINIMAL: &str = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 
@@ -628,7 +628,7 @@ channel "vhf" {
     const FULL: &str = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        tcp "0.0.0.0" 50051
         unix "/run/timberwolf/modem.sock"
     }
 }
@@ -655,7 +655,7 @@ channel "uhf" {
         assert_eq!(cfg.server.listen.len(), 1);
         assert_eq!(
             cfg.server.listen[0],
-            ListenAddr::Tcp { host: "127.0.0.1".into(), port: Port::Number(50051) }
+            ListenAddr::Unix(PathBuf::from("/run/timberwolf/modem.sock"))
         );
 
         assert!(cfg.server.tls.is_none());
@@ -677,7 +677,7 @@ channel "uhf" {
         assert_eq!(cfg.server.listen.len(), 2);
         assert_eq!(
             cfg.server.listen[0],
-            ListenAddr::Tcp { host: "127.0.0.1".into(), port: Port::Number(50051) }
+            ListenAddr::Tcp { host: "0.0.0.0".into(), port: Port::Number(50051) }
         );
         assert_eq!(
             cfg.server.listen[1],
@@ -783,7 +783,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 "#;
@@ -796,7 +796,7 @@ server {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "test" {
@@ -816,7 +816,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "test" {
@@ -838,7 +838,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "test" {
@@ -860,7 +860,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "test" {
@@ -955,7 +955,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
     telemetry #true
 }
@@ -981,7 +981,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "psk" {
@@ -1018,7 +1018,7 @@ channel "psk" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "psk" {
@@ -1042,7 +1042,7 @@ channel "psk" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "sdr" {
@@ -1074,7 +1074,7 @@ channel "sdr" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "multi" {
@@ -1101,7 +1101,7 @@ channel "multi" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "test" {
@@ -1125,7 +1125,7 @@ channel "test" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1147,7 +1147,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "uhf" {
@@ -1169,7 +1169,7 @@ channel "uhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "bad" {
@@ -1190,7 +1190,7 @@ channel "bad" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "zigbee" {
@@ -1225,7 +1225,7 @@ channel "zigbee" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1271,7 +1271,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1305,7 +1305,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1339,7 +1339,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1362,7 +1362,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1386,7 +1386,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1410,7 +1410,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1433,7 +1433,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1459,7 +1459,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1479,7 +1479,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1507,7 +1507,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1542,7 +1542,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1562,7 +1562,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1582,7 +1582,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {
@@ -1602,7 +1602,7 @@ channel "vhf" {
         let input = r#"
 server {
     listen {
-        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
     }
 }
 channel "vhf" {

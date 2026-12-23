@@ -648,7 +648,7 @@ deserialization from AST). JSON5 is the fallback. Ecosystem risk noted for
 both KDL crates — decision deferred to polish phase.
 
 ```kdl
-listen "127.0.0.1:50051"
+listen "unix:/run/timberwolf/modem.sock"
 
 channel "vhf" {
     audio-in "default"

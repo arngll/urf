@@ -5,7 +5,7 @@
 server {
     listen {
         // TCP listener for remote clients (e.g. grpcurl).
-        tcp "127.0.0.1" 50051
+        // tcp "0.0.0.0" 50051
         // Unix domain socket for local clients (preferred).
         unix "/run/timberwolf/modem.sock"
     }

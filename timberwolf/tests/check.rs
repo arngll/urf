@@ -36,7 +36,7 @@ fn check_says_what_a_psk_channel_would_run() {
     let config = dir.path().join("timberwolf.kdl");
     std::fs::write(
         &config,
-        "server {\n    listen {\n        tcp \"127.0.0.1\" 8001\n    }\n}\n\
+        "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
          channel \"uhf\" {\n    device \"default\"\n    sample-rate 48000\n    modulation {\n        \
          g3ruh9600\n        oqpsk {\n            symbol-rate 1600\n            fec \"viterbi-k7\"\n        \
          }\n    }\n    ptt {\n        gpio 17\n    }\n    framing \"hdlc\" \"il2pc\"\n}\n",
@@ -47,7 +47,7 @@ fn check_says_what_a_psk_channel_would_run() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "listen: tcp 127.0.0.1:8001\n\
+            "listen: unix /run/timberwolf/modem.sock\n\
              channel uhf: device default at 48000 Hz; g3ruh9600; oqpsk 1600 baud fec viterbi-k7 baseband direct; \
              framing hdlc il2pc; ptt gpio 17\n"
         ),

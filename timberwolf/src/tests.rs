@@ -62,7 +62,7 @@ fn opened_for(modulations: &str) -> Vec<Opened> {
         r#"
         server {{
             listen {{
-                tcp "127.0.0.1" 8001
+                unix "/run/timberwolf/modem.sock"
             }}
         }}
         channel "uhf" {{
