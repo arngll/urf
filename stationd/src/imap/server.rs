@@ -1140,6 +1140,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_and_lsub_give_the_mailboxes_that_the_pattern_matches() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_bulletin(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 LIST \"\" *"),
+            "* LIST () \"/\" INBOX\r\n\
+             * LIST () \"/\" Bulletins/WX\r\n\
+             * LIST (\\Noselect) \"/\" Bulletins\r\n\
+             A2 OK LIST completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 LIST \"\" %"),
+            "* LIST () \"/\" INBOX\r\n\
+             * LIST (\\Noselect) \"/\" Bulletins\r\n\
+             A3 OK LIST completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A4 LIST Bulletins/ %"),
+            "* LIST () \"/\" Bulletins/WX\r\nA4 OK LIST completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A5 LIST \"\" inbox"),
+            "* LIST () \"/\" INBOX\r\nA5 OK LIST completed\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A6 LIST \"\" Sent"), "A6 OK LIST completed\r\n");
+        assert_eq!(
+            answer(&mut conn, "A7 LSUB \"\" *"),
+            "* LSUB () \"/\" INBOX\r\n\
+             * LSUB () \"/\" Bulletins/WX\r\n\
+             * LSUB (\\Noselect) \"/\" Bulletins\r\n\
+             A7 OK LSUB completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_with_an_empty_pattern_gives_the_hierarchy_delimiter() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 LIST \"\" \"\""),
+            "* LIST (\\Noselect) \"/\" \"\"\r\nA2 OK LIST completed\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_bulletin(&ts);
