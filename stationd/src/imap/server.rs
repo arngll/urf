@@ -1296,6 +1296,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_a_client_asks_that_this_server_does_not_do_is_no() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        for command in ["CREATE Sent", "DELETE Sent", "RENAME Sent Old"] {
+            assert_eq!(
+                answer(&mut conn, &format!("A2 {command}")),
+                "A2 NO Mailboxes cannot be made, deleted or renamed\r\n",
+                "{command}"
+            );
+        }
+        assert_eq!(
+            answer(&mut conn, "A3 COPY 1 Bulletins/WX"),
+            "A3 NO Messages cannot be added to a mailbox\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A4 SUBSCRIBE INBOX"), "A4 OK SUBSCRIBE completed\r\n");
+        assert_eq!(answer(&mut conn, "A5 SUBSCRIBE Sent"), "A5 NO No such mailbox\r\n");
+        assert_eq!(
+            answer(&mut conn, "A6 UNSUBSCRIBE INBOX"),
+            "A6 NO Every mailbox is subscribed to\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn append_reads_its_message_and_is_no() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let mut conn = connection(&ts);
+        assert_eq!(answer(&mut conn, "A2 APPEND INBOX {4}"), "+ ...\r\n");
+        assert_eq!(answer(&mut conn, "text"), "A2 NO Messages cannot be added to a mailbox\r\n");
+    }
+
+    #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_bulletin(&ts);
