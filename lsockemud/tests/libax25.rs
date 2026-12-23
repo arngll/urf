@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -484,6 +486,70 @@ fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnec
 #[ignore = "builds libax25: tools/interop.sh"]
 fn a_service_speaking_through_librax25s_streams_reads_enotconn_once_its_caller_disconnects() {
     a_service_reads_enotconn_once_its_caller_disconnects(Linking::Librax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25io_and_librax25_read_each_others_compressed_lines() {
+    let dir = log_dir();
+    let prefix = env_path("LIBAX25_PREFIX");
+    let include = [prefix.join("include")];
+    let libax25 = prefix.join("lib");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c/compressed.c");
+    let linked_with = |name: &str, library: (&Path, &str)| {
+        let dir = dir.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        support::compiled_from(&source, &dir, &include, &[library])
+    };
+    let libax25 = linked_with("libax25", (&libax25, "ax25io"));
+    let librax25 = linked_with("librax25", (support::librax25(), "rax25"));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (first, second) in [(&libax25, &librax25), (&librax25, &libax25)] {
+        let (near, far) = UnixStream::pair().unwrap();
+        let (first, second) = runtime.block_on(async {
+            let first = speaking(first, "KZ2X", "first", near);
+            let second = speaking(second, "KZ2Y", "second", far);
+            timeout(PATIENCE, async { tokio::join!(first, second) })
+                .await
+                .expect("the programs exit")
+        });
+        assert_eq!(
+            first,
+            "axio_compr=0\n\
+             axio_gets=26 line 0 of turn 1 from KZ2Y\n\
+             axio_gets=26 line 1 of turn 1 from KZ2Y\n\
+             axio_gets=26 line 2 of turn 1 from KZ2Y\n"
+        );
+        assert_eq!(
+            second,
+            "axio_compr=0\n\
+             axio_gets=26 line 0 of turn 1 from KZ2X\n\
+             axio_gets=26 line 1 of turn 1 from KZ2X\n\
+             axio_gets=26 line 2 of turn 1 from KZ2X\n\
+             axio_gets=26 line 0 of turn 2 from KZ2X\n\
+             axio_gets=26 line 1 of turn 2 from KZ2X\n\
+             axio_gets=26 line 2 of turn 2 from KZ2X\n"
+        );
+    }
+}
+
+async fn speaking(program: &Path, name: &str, turn: &str, connection: UnixStream) -> String {
+    let input = OwnedFd::from(connection.try_clone().unwrap());
+    let output = tokio::process::Command::new(program)
+        .args([name, turn])
+        .stdin(input)
+        .stdout(OwnedFd::from(connection))
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("the program starts")
+        .wait_with_output()
+        .await
+        .unwrap();
+    let printed = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{}: {printed}", output.status);
+    printed
 }
 
 async fn printed_line(stdout: &mut BufReader<tokio::process::ChildStdout>) -> String {

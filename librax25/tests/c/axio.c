@@ -136,8 +136,6 @@ static void output(void)
 	arrived(far);
 	CALL("axio_puts", axio_puts("x", closed));
 	CALL("axio_flush", axio_flush(closed));
-	CALL("axio_compr", axio_compr(io, 0));
-	CALL("axio_compr", axio_compr(io, 1));
 }
 
 static void modes(void)
@@ -227,6 +225,97 @@ static void telnet(void)
 	CALL("axio_flush", axio_flush(plain));
 }
 
+static void compressing(const struct ax25io *io)
+{
+	printf("  zptr is %s\n", io->zptr == NULL ? "null" : "set");
+}
+
+static void flushed(struct ax25io *io)
+{
+	int length;
+
+	errno = EDOM;
+	length = axio_flush(io);
+	printf("axio_flush: %s %s\n", length > 0 ? "some octets" : "nothing",
+	    strerrorname_np(errno));
+}
+
+static void got_characters(struct ax25io *io, int count)
+{
+	printf("axio_getc:");
+	for (int i = 0; i < count; i++)
+		printf(" %d", axio_getc(io));
+	printf("\n");
+}
+
+static void compression(void)
+{
+	int fd;
+	struct ax25io *one = connected(&fd, 256, "\r");
+	struct ax25io *other = axio_init(fd, fd, 256, "\r");
+
+	if (other == NULL)
+		exit(1);
+	printf("== compression\n");
+	CALL("axio_compr", axio_compr(one, 0));
+	compressing(one);
+	CALL("axio_compr", axio_compr(one, 1));
+	compressing(one);
+	CALL("axio_compr", axio_compr(one, 0));
+	compressing(one);
+	CALL("axio_compr", axio_compr(other, 1));
+	CALL("axio_puts", axio_puts("hello\nagain\n", one));
+	flushed(one);
+	flushed(one);
+	got_string(other, 64);
+	got_string(other, 64);
+	CALL("axio_compr", axio_compr(one, 1));
+	CALL("axio_puts", axio_puts("hello\n", one));
+	flushed(one);
+	got_string(other, 64);
+	CALL("axio_puts", axio_puts("answer\n", other));
+	flushed(other);
+	got_string(one, 64);
+	CALL("axio_eolmode", axio_eolmode(other, BINARY));
+	axio_puts("a\nb\n", one);
+	flushed(one);
+	got_characters(other, 4);
+	CALL("axio_eolmode", axio_eolmode(other, TEXT));
+	CALL("axio_paclen", axio_paclen(one, 16));
+	axio_puts("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\n", one);
+	flushed(one);
+	printf("the first packet: %zd octets\n",
+	    recv(fd, NULL, 0, MSG_PEEK | MSG_TRUNC | MSG_DONTWAIT));
+	got_string(other, 64);
+}
+
+static void failed(const char *call, int result)
+{
+	printf("%s: %d errno %d\n", call, result, errno);
+}
+
+static void corruption(void)
+{
+	int far;
+	struct ax25io *io = connected(&far, 256, "\r");
+
+	printf("== corruption\n");
+	CALL("axio_compr", axio_compr(io, 1));
+	SEND(far, "plain text\r");
+	failed("axio_getc", axio_getc(io));
+	SEND(far, "more text\r");
+	errno = EDOM;
+	failed("axio_getc", axio_getc(io));
+	errno = EDOM;
+	failed("axio_flush", axio_flush(io));
+	errno = EDOM;
+	failed("axio_puts", axio_puts("x", io));
+	errno = EDOM;
+	printf("axio_getline: %s", axio_getline(io) == NULL ? "(null)" : "a line");
+	printf(" errno %d\n", errno);
+	arrived(far);
+}
+
 static void ended(void)
 {
 	int far[2];
@@ -260,6 +349,8 @@ int main(void)
 	modes();
 	input();
 	telnet();
+	compression();
+	corruption();
 	ended();
 	return 0;
 }

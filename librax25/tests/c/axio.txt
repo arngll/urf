@@ -26,8 +26,6 @@ axio_flush: 44 EDOM
   far: 44 octets
 axio_puts: 1 EDOM
 axio_flush: -1 EBADF
-axio_compr: 0 EDOM
-axio_compr: -1 EOPNOTSUPP
 == modes
 axio_eolmode: 0 EDOM
 axio_getc: 13 EDOM
@@ -85,6 +83,47 @@ axio_gets: 1 EDOM
   far: ff fa 22 01 01 ff f0
 axio_tn_will_echo without telnet: 0 EDOM
 axio_flush: 0 EDOM
+== compression
+axio_compr: 0 EDOM
+  zptr is null
+axio_compr: 0 EDOM
+  zptr is set
+axio_compr: 0 EDOM
+  zptr is set
+axio_compr: 0 EDOM
+axio_puts: 12 EDOM
+axio_flush: some octets EDOM
+axio_flush: nothing EDOM
+axio_gets: 5 EDOM
+  text: 68 65 6c 6c 6f
+axio_gets: 5 EDOM
+  text: 61 67 61 69 6e
+axio_compr: 0 EDOM
+axio_puts: 6 EDOM
+axio_flush: some octets EDOM
+axio_gets: 5 EDOM
+  text: 68 65 6c 6c 6f
+axio_puts: 7 EDOM
+axio_flush: some octets EDOM
+axio_gets: 6 EDOM
+  text: 61 6e 73 77 65 72
+axio_eolmode: 0 EDOM
+axio_flush: some octets EDOM
+axio_getc: 97 13 98 13
+axio_eolmode: 1 EDOM
+axio_paclen: 256 EDOM
+axio_flush: some octets EDOM
+the first packet: 16 octets
+axio_gets: 36 EDOM
+  text: 30 31 32 33 34 35 36 37 38 39 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52 53 54 55 56 57 58 59 5a
+== corruption
+axio_compr: 0 EDOM
+axio_getc: -1 errno 1026
+axio_getc: -1 errno 1026
+axio_flush: -1 errno 1026
+axio_puts: -1 errno 1026
+axio_getline: (null) errno 1026
+  far: EAGAIN
 == end
   far: 62 79 65 0d
   far: EAGAIN
