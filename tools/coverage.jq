@@ -37,7 +37,8 @@ def excluded($file): any(excluded_trees[]; . as $t | $file | startswith($t.tree)
 
 # The line coverage that a new file must reach, in tenths of a percent.
 def new_floor($file):
-  if $file | startswith("packetd/src/") then 800
+  if $file | startswith("packetd/protocol/") then 900
+  elif $file | startswith("packetd/src/") then 800
   elif $file | startswith("timberwolf/") then 800
   else 0 end;
 

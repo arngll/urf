@@ -14,8 +14,9 @@
 #       the line total may not drop at all, no file may drop more than
 #       half a point in lines or functions, a file that is not in the
 #       baseline must reach its floor (80% under packetd/src and
-#       timberwolf, none elsewhere), and every source file that contains
-#       a function (tools/coverage-sources.yml) must be measured.
+#       timberwolf, 90% under packetd/protocol, none elsewhere), and
+#       every source file that contains a function
+#       (tools/coverage-sources.yml) must be measured.
 #   tools/coverage.sh --rebaseline
 #       measures the whole workspace and rewrites the baseline, one
 #       file per line, in a commit of its own (the daily run does so
