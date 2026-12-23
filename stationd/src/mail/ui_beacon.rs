@@ -26,7 +26,7 @@ use crate::services::beacon::{Ui, send};
 ///
 /// Each message is formatted as:
 /// ```text
-/// <id> <type> <length> <to>    <at>     <from>   <ddmmyy> <subject>
+/// <id> <type> <length> <to>    @<at>    <from>   <yymmdd> <subject>
 /// ```
 ///
 /// The beacon ends with a sentinel line:
@@ -37,18 +37,16 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     let mut out = String::new();
 
     for hdr in headers {
-        let status_char = hdr.status().as_char();
-        let ts = urf::types::time::utc(hdr.created, "%d%m%y");
-        let columns = hdr.dst.columns();
+        let ts = urf::types::time::utc(hdr.created, "%y%m%d");
 
         let _ = write!(
             out,
             "{:<6} {} {:>6} {:<6}{:<7} {:<6} {} {}\r",
             hdr.id.0,
-            status_char,
+            hdr.msg_type.as_char(),
             hdr.body_length,
-            columns.to,
-            columns.at,
+            hdr.dst.columns().to,
+            at_bbs(&hdr.dst),
             hdr.from,
             ts,
             hdr.subject,
@@ -60,6 +58,17 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     let _ = write!(out, "{last_id:<6} !!\r");
 
     out.into_bytes()
+}
+
+fn at_bbs(dst: &message::Destination) -> String {
+    match dst {
+        message::Destination::Station { at: Some(at), .. } => {
+            format!("@{}", at.split('.').next().unwrap_or(at.as_str()))
+        }
+        message::Destination::Station { at: None, .. } | message::Destination::Email(_) => {
+            String::new()
+        }
+    }
 }
 
 /// Format a mail-for beacon payload from a list of callsigns with unread mail.
