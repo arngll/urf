@@ -4490,6 +4490,24 @@ fn a_link_made_with_sabm_puts_no_segments_back_together_and_acknowledges_them() 
     assert_eq!(acknowledged(&mut lt, &port_rx), vec![rr(3)]);
 }
 
+#[test]
+fn a_segment_on_a_link_that_does_not_segment_is_logged_at_warn_with_the_option_to_set() {
+    let (mut lt, frame_tx, _port_rx, _rose_rx) = rose_link(256);
+    let last = i_frame_with(0, Pid::SegmentationFragment, &[0x80, 0xF0, b'a']);
+    let log = logged(|| deliver(&mut lt, &frame_tx, &last));
+    let line = " WARN segment dropped: the link has not agreed to segment and the neighbor \
+                does not have the option port=vhf remote=N7LEM local=NJ7P len=3 \
+                option=segment-unnegotiated\n";
+    assert_eq!(log, line);
+}
+
+#[test]
+fn a_segment_on_a_link_with_segment_unnegotiated_is_not_logged() {
+    let (mut lt, frame_tx, _port_rx, _rose_rx) = linux_rose_link();
+    let first = i_frame_with(0, Pid::SegmentationFragment, &[0x81, 0x01, 0x10]);
+    assert_eq!(logged(|| deliver(&mut lt, &frame_tx, &first)), "");
+}
+
 fn rose_writes(lt: &mut LinkThread, len: usize) {
     lt.handle_request(
         session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; len]) },
