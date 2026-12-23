@@ -510,8 +510,12 @@ impl FrontEnd for Session {
             Some(link) if *link == Link::Calling => *link = Link::Down,
             _ => return Vec::new(),
         }
-        let said = format!("*** CONNECT FAILED: {failure}\r\ncmd: ");
-        vec![self.output_from(stream, said.as_bytes())]
+        let said = format!("*** CONNECT FAILED: {failure}\r\n");
+        let mut actions = vec![self.output_from(stream, said.as_bytes())];
+        if self.mode == Mode::Command {
+            actions.push(Action::Output(b"cmd: ".to_vec()));
+        }
+        actions
     }
 
     fn on_unproto_sent(&mut self) -> Vec<Action> {
