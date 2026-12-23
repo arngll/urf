@@ -28,7 +28,11 @@ described here sees a frame.
 pub struct Circuit { sender: Sender, reader: Box<dyn Reader> }
 
 #[derive(Clone)]
-pub struct Sender { tx: mpsc::Sender<Bytes>, closed: CancellationToken }
+pub struct Sender {
+    tx: mpsc::Sender<Sent>,
+    closed: CancellationToken,
+    ended: Arc<OnceLock<Close>>,
+}
 
 #[async_trait]
 pub trait Reader: Send + Sync {
@@ -38,12 +42,15 @@ pub trait Reader: Send + Sync {
 
 A circuit has two halves.  Every transport sends in the same way,
 through a bounded channel and a cancellation token, so the sending half
-is one concrete type, cloned wherever something writes.  Only the
-reading half differs (an in-memory pair's `mpsc::Receiver`, or the gRPC
-stream from packetd), so it is a trait.  Its `recv` takes `&mut self`
-because the one task that reads owns it, and no receiver has to be kept
-behind a lock.  Where one task writes and another reads,
-`Circuit::split` gives each its half.
+is one concrete type, cloned wherever something writes.  What it sends
+is either data or a change to the terminal (`Sent`), on one channel so
+that the two stay in order.  `ended` holds the reason if the side that
+ends the circuit gives one (`Sender::close`).  Only the reading half
+differs (an in-memory pair's `mpsc::Receiver`, or the gRPC stream from
+packetd), so it is a trait.  Its `recv` takes `&mut self` because the
+one task that reads owns it, and no receiver has to be kept behind a
+lock.  Where one task writes and another reads, `Circuit::split` gives
+each its half.
 
 The session owns its `circuit::Circuit` and calls:
 - `send().await`: pushes data toward the wire.  Blocks if the
@@ -189,6 +196,7 @@ This is what urf does with the circuits that packetd gives it.
   `C <port> <callsign> [VIA ...]`.  A port is 1-65535 and an address is
   ten digits, so ten digits are always an address and fewer are a port.
   More than ten are neither, so an address typed with a digit too many
-  is reported as such and not read as a port with leading zeros.  The
-  lexer keeps the digits as typed, so the operator does not have to mark
-  an address as one.
+  is reported as such and not read as a port with leading zeros.
+  `Target::parse` (`ubbnode/src/node/connect.rs`) decides this from the
+  digits as they were typed, so the operator does not have to mark an
+  address as one.
