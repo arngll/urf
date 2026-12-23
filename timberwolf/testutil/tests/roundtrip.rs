@@ -1,13 +1,12 @@
 //! End-to-end round trips: a frame is HDLC-encoded, sent as AFSK audio,
 //! demodulated and decoded, and must come back unchanged.
 
-use twl2::hdlc::HdlcDecoder;
+use testutil::hdlc::Receiver;
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::framing::{self, Framing};
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{Pipeline, afsk_single_path};
 
-const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
 
 fn round_trip(src: &str, dst: &str, payload: &[u8]) -> Option<Vec<u8>> {
@@ -25,17 +24,8 @@ fn round_trip(src: &str, dst: &str, payload: &[u8]) -> Option<Vec<u8>> {
     let symbols = demod.process(&samples)[0].clone();
 
     let mut nrzi = NrziDecoder::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
-    for &sym in &symbols {
-        let bit = nrzi.decode(sym);
-        match hdlc.push_bit(bit, &mut buf) {
-            Ok(Some(frame)) => return Some(frame.to_vec()),
-            Ok(None) => {}
-            Err(_) => hdlc = HdlcDecoder::new(),
-        }
-    }
-    None
+    let mut hdlc = Receiver::new();
+    symbols.iter().find_map(|&sym| hdlc.push(nrzi.decode(sym)))
 }
 
 #[test]
@@ -80,19 +70,7 @@ fn round_trip_at_44100() {
     let symbols = demod.process(&samples)[0].clone();
 
     let mut nrzi = NrziDecoder::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
-    let mut decoded = None;
-    for &sym in &symbols {
-        let bit = nrzi.decode(sym);
-        match hdlc.push_bit(bit, &mut buf) {
-            Ok(Some(frame)) => {
-                decoded = Some(frame.to_vec());
-                break;
-            }
-            Ok(None) => {}
-            Err(_) => hdlc = HdlcDecoder::new(),
-        }
-    }
+    let mut hdlc = Receiver::new();
+    let decoded = symbols.iter().find_map(|&sym| hdlc.push(nrzi.decode(sym)));
     assert_eq!(decoded, Some(original));
 }

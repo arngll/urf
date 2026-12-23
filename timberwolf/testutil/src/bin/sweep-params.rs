@@ -10,11 +10,10 @@
 use std::env;
 use std::path::Path;
 
-use twl2::hdlc::HdlcDecoder;
+use testutil::hdlc::Receiver;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_single_path};
 
-const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
 fn decode_count(
@@ -36,17 +35,14 @@ fn decode_count(
         sample_rate,
     );
     let mut nrzi = NrziDecoder::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
+    let mut hdlc = Receiver::new();
     let mut frames = 0u32;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
         for &sym in &demod.process(chunk)[0] {
             let bit = nrzi.decode(sym);
-            match hdlc.push_bit(bit, &mut buf) {
-                Ok(Some(_)) => frames += 1,
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
+            if hdlc.push(bit).is_some() {
+                frames += 1;
             }
         }
     }

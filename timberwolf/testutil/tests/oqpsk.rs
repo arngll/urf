@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use twl2::{hdlc::HdlcDecoder, hdlc_encode::hdlc_encode};
+use testutil::hdlc::Receiver;
+use twl2::hdlc_encode::hdlc_encode;
 use twmodem::iq::{Iq, iq};
 use twmodem::psk::{Mode, OqpskDemod, tx::Tx};
 
@@ -28,17 +29,10 @@ fn independent_signal() -> Vec<Iq> {
 
 fn receive(signal: &[Iq], chunk_size: usize) -> Vec<Vec<u8>> {
     let mut demod = OqpskDemod::oqpsk(1600.0, 48000.0);
-    let mut hdlc = HdlcDecoder::new();
-    let mut buffer = [0; 4096];
+    let mut hdlc = Receiver::new();
     let mut frames = Vec::new();
     for chunk in signal.chunks(chunk_size) {
-        for bit in demod.process_bits(chunk) {
-            match hdlc.push_bit(bit, &mut buffer) {
-                Ok(Some(frame)) => frames.push(frame.to_vec()),
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
-            }
-        }
+        frames.extend(demod.process_bits(chunk).into_iter().filter_map(|bit| hdlc.push(bit)));
     }
     frames
 }

@@ -12,6 +12,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
+use testutil::hdlc::Receiver;
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twmodem::afsk::tx::Afsk1200Tx;
@@ -59,17 +60,14 @@ fn afsk_hdlc_audio(num_frames: usize) -> (Vec<f32>, usize) {
 fn afsk_decode_pipeline(audio: &[f32]) -> usize {
     let mut demod = Pipeline::from_specs(&[afsk_single_path(SR)], SR);
     let mut nrzi = NrziDecoder::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut hdlc_buf = [0u8; 4096];
+    let mut hdlc = Receiver::new();
     let mut frames_decoded = 0usize;
 
     for chunk in audio.chunks(CHUNK) {
         for &sym in &demod.process(chunk)[0] {
             let bit = nrzi.decode(sym);
-            match hdlc.push_bit(bit, &mut hdlc_buf) {
-                Ok(Some(_frame)) => frames_decoded += 1,
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
+            if hdlc.push(bit).is_some() {
+                frames_decoded += 1;
             }
         }
     }
@@ -84,8 +82,7 @@ fn afsk_pipeline_decode(audio: &[f32]) -> usize {
     let mut pipeline = Pipeline::from_specs(&specs, SR);
     let num_paths = pipeline.num_paths();
     let mut nrzis: Vec<NrziDecoder> = (0..num_paths).map(|_| NrziDecoder::new()).collect();
-    let mut hdlcs: Vec<HdlcDecoder> = (0..num_paths).map(|_| HdlcDecoder::new()).collect();
-    let mut hdlc_buf = [0u8; 4096];
+    let mut hdlcs: Vec<Receiver> = (0..num_paths).map(|_| Receiver::new()).collect();
     let mut frames_decoded = 0usize;
 
     for chunk in audio.chunks(CHUNK) {
@@ -93,10 +90,8 @@ fn afsk_pipeline_decode(audio: &[f32]) -> usize {
         for (i, syms) in path_syms.iter().enumerate() {
             for &sym in syms {
                 let bit = nrzis[i].decode(sym);
-                match hdlcs[i].push_bit(bit, &mut hdlc_buf) {
-                    Ok(Some(_frame)) => frames_decoded += 1,
-                    Ok(None) => {}
-                    Err(_) => hdlcs[i] = HdlcDecoder::new(),
+                if hdlcs[i].push(bit).is_some() {
+                    frames_decoded += 1;
                 }
             }
         }
@@ -166,8 +161,7 @@ fn bench_g3ruh_e2e(c: &mut Criterion) {
             let mut demod = G3ruh9600Demod::new(SR);
             let mut descrambler = G3ruhDescrambler::new();
             let mut nrzi = NrziDecoder::new();
-            let mut hdlc = HdlcDecoder::new();
-            let mut hdlc_buf = [0u8; 4096];
+            let mut hdlc = Receiver::new();
             let mut frames = 0usize;
 
             for chunk in all_audio.chunks(CHUNK) {
@@ -175,10 +169,8 @@ fn bench_g3ruh_e2e(c: &mut Criterion) {
                 for sym in symbols {
                     let d = descrambler.descramble_bit(sym);
                     let bit = nrzi.decode(d);
-                    match hdlc.push_bit(bit, &mut hdlc_buf) {
-                        Ok(Some(_)) => frames += 1,
-                        Ok(None) => {}
-                        Err(_) => hdlc = HdlcDecoder::new(),
+                    if hdlc.push(bit).is_some() {
+                        frames += 1;
                     }
                 }
             }

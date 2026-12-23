@@ -8,12 +8,11 @@ use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 
-use twl2::hdlc::HdlcDecoder;
+use testutil::hdlc::Receiver;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
 
-const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
 /// Decodes `samples` and returns each frame with its approximate time in
@@ -25,8 +24,7 @@ fn decode_with_positions(
 ) -> Vec<(f64, Vec<u8>)> {
     let mut nrzi = NrziDecoder::new();
     let mut descrambler = G3ruhDescrambler::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
+    let mut hdlc = Receiver::new();
     let mut frames = Vec::new();
     let mut sample_pos = 0usize;
 
@@ -35,13 +33,9 @@ fn decode_with_positions(
         for sym in symbols {
             let nrzi_bit = nrzi.decode(sym);
             let bit = descrambler.descramble_bit(nrzi_bit);
-            match hdlc.push_bit(bit, &mut buf) {
-                Ok(Some(frame)) => {
-                    let time = sample_pos as f64 / f64::from(sr);
-                    frames.push((time, frame.to_vec()));
-                }
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
+            if let Some(frame) = hdlc.push(bit) {
+                let time = sample_pos as f64 / f64::from(sr);
+                frames.push((time, frame));
             }
         }
         sample_pos += chunk.len();

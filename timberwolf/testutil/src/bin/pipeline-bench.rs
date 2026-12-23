@@ -6,11 +6,10 @@ use std::env;
 use std::path::Path;
 use std::time::Instant;
 
-use twl2::hdlc::HdlcDecoder;
+use testutil::hdlc::Receiver;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 
-const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
 fn main() {
@@ -25,8 +24,7 @@ fn main() {
 
     let n = pipeline.num_paths();
     let mut nrzi_decoders: Vec<NrziDecoder> = (0..n).map(|_| NrziDecoder::new()).collect();
-    let mut hdlc_decoders: Vec<HdlcDecoder> = (0..n).map(|_| HdlcDecoder::new()).collect();
-    let mut bufs: Vec<[u8; MAX_FRAME]> = (0..n).map(|_| [0u8; MAX_FRAME]).collect();
+    let mut receivers: Vec<Receiver> = (0..n).map(|_| Receiver::new()).collect();
     let mut all_frames: Vec<HashSet<Vec<u8>>> = (0..n).map(|_| HashSet::new()).collect();
     let mut bit_counts: Vec<u64> = vec![0; n];
 
@@ -37,12 +35,8 @@ fn main() {
             bit_counts[i] += syms.len() as u64;
             for &sym in syms {
                 let bit = nrzi_decoders[i].decode(sym);
-                match hdlc_decoders[i].push_bit(bit, &mut bufs[i]) {
-                    Ok(Some(frame)) => {
-                        all_frames[i].insert(frame.to_vec());
-                    }
-                    Ok(None) => {}
-                    Err(_) => hdlc_decoders[i] = HdlcDecoder::new(),
+                if let Some(frame) = receivers[i].push(bit) {
+                    all_frames[i].insert(frame);
                 }
             }
         }
