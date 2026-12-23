@@ -4693,3 +4693,39 @@ fn on_a_v20_link_that_segments_only_text_is_held_to_n1() {
     let largest = |end: &session::Session| end.figures().link.map(|link| link.largest_packet);
     assert_eq!([&text, &circuit].map(largest), [Some(256), Some(32_639)]);
 }
+
+#[test]
+fn a_message_in_segments_the_old_link_took_is_put_together_though_a_sabm_ends_segmenting() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, false);
+    let line = |n: usize| (Pid::NoLayer3, Bytes::from(vec![b'0' + n as u8]));
+    let (data, segments) = segments_of(b'z');
+    let frames: Vec<_> = (0..=UP_CAPACITY).map(line).chain(segments).collect();
+    for frame in peer_i_frames(&frames, 0, Modulus::Mod128) {
+        deliver(&mut lt, &frame_tx, &frame);
+    }
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(rest(&mut session).len(), UP_CAPACITY);
+    step_now(&mut lt);
+    let (pid, last) = line(UP_CAPACITY);
+    assert_eq!(
+        rest(&mut session),
+        [
+            Received::Data { pid, data: last },
+            Received::Data { pid, data },
+            Received::Reset(Reset::Remote),
+        ]
+    );
+}
+
+#[test]
+fn a_write_the_new_link_cannot_send_is_dropped_and_the_one_behind_it_goes_at_once() {
+    let (mut lt, frame_tx, port_rx, _session) = connected_at(Modulus::Mod128, false);
+    rose_writes(&mut lt, 700);
+    rose_writes(&mut lt, 200);
+    let lengths = |frames: Vec<(Pid, Bytes)>| -> Vec<usize> {
+        frames.iter().map(|(_, info)| info.len()).collect()
+    };
+    assert_eq!(lengths(i_frames(&port_rx, Modulus::Mod128)), [256, 256, 192, 200]);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), [(Pid::X25Plp, Bytes::from(vec![0x20; 200]))]);
+}
