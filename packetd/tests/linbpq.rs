@@ -21,24 +21,29 @@ use std::path::Path;
 use std::time::Duration;
 
 use urf::packet::Closed;
+use urf::types::netrom::routing::{Destination, Word};
 use urf::wire::ax25;
-use urf::wire::calls::{Ax25, Cause};
+use urf::wire::calls::{self, Ax25, Cause};
 
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Netrom, Node, Packetd, Station, bins, bpq_config, free_ports,
-    greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_listen, plain,
-    say_and_hang_up, serve_netrom, station, tail, unnumbered, until, until_async, watch,
+    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, bins, bpq_config, client_at,
+    connected, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_dial,
+    netrom_listen, plain, port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered,
+    until, until_async, watch,
 };
 use testkit::linbpq;
 
 fn packetd_station(modem: &Address, callsign: &str, setup: Setup) -> Station {
     let station = Station::new(callsign, modem).port_with("udp", "2m", setup.port);
-    match setup.netrom {
-        Some(neighbor) => station
+    match setup.neighbor {
+        Some(Neighbor::Netrom(neighbor)) => station
             .block(&Netrom::every(1).kdl())
             .netrom_route(&format!("route \"{neighbor}\" port=\"udp\" quality=200")),
+        Some(Neighbor::Inp3(neighbor)) => station
+            .block(&Netrom::every(3600).inp3(Inp3::FAST).kdl())
+            .netrom_route(&format!("route \"{neighbor}\" port=\"udp\" quality=200 inp3=#true")),
         None => station,
     }
 }
@@ -54,16 +59,31 @@ struct Pair {
 }
 
 fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
-    pair_over(bin, packetd_call, nodecall, Setup { netrom, ..Setup::default() })
+    let neighbor = netrom.map(Neighbor::Netrom);
+    pair_over(bin, packetd_call, nodecall, Setup { neighbor, ..Setup::default() })
 }
 
 #[derive(Clone, Copy, Default)]
 struct Setup<'a> {
-    netrom: Option<&'a str>,
+    neighbor: Option<Neighbor<'a>>,
     loss: Option<Loss>,
     loses_from_linbpq: Option<u8>,
     port: &'a str,
     info: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+enum Neighbor<'a> {
+    Netrom(&'a str),
+    Inp3(&'a str),
+}
+
+fn axip_port(neighbors: &[Option<Neighbor>]) -> &'static [&'static str] {
+    if neighbors.iter().any(|neighbor| matches!(neighbor, Some(Neighbor::Inp3(_)))) {
+        &["ENABLEINP3=1", "INP3ONLY=1"]
+    } else {
+        &[]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -98,15 +118,15 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
         relay_all_but(ns, ether_udp, bpq_udp, packetd_udp);
     }
 
-    let cfg = bpq_config(
+    let cfg = bpq_config(&linbpq::Config {
         nodecall,
-        "BPQNOD",
-        &[(packetd_call, bpq_sends_to)],
-        bpq_udp,
+        alias: "BPQNOD",
+        peers: &[(packetd_call, bpq_sends_to)],
+        udp: bpq_udp,
         telnet,
-        false,
-        &[],
-    );
+        axip_port: axip_port(&[setup.neighbor]),
+        ..linbpq::Config::default()
+    });
     let cfg = match setup.info {
         Some(info) => cfg.replace("INFOMSG:\nLinBPQ under test\n", &format!("INFOMSG:\n{info}\n")),
         None => cfg,
@@ -889,8 +909,20 @@ struct Trio {
     dir: support::LogDir,
     caller: String,
     answerer: String,
+    telnet: u16,
     /// The processes, held so they die with the trio.
     _children: Vec<support::ChildGuard>,
+}
+
+impl Trio {
+    fn logs(&self) -> String {
+        format!(
+            "linbpq:\n{}\nA:\n{}\nB:\n{}",
+            tail(&self.dir.join("linbpq.log")),
+            tail(&self.dir.join("packetd-a.log")),
+            tail(&self.dir.join("packetd-b.log"))
+        )
+    }
 }
 
 fn trio(bin: &Path, digi: &str) -> Trio {
@@ -901,42 +933,54 @@ fn trio(bin: &Path, digi: &str) -> Trio {
 /// station behind the digipeater does NET/ROM with, which is what
 /// makes LinBPQ know it as a node rather than a user.
 fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
+    let neighbor = netrom_answerer.map(Neighbor::Netrom);
+    trio_over(bin, digi, None, neighbor)
+}
+
+fn trio_over(
+    bin: &Path,
+    nodecall: &str,
+    caller: Option<Neighbor>,
+    answerer: Option<Neighbor>,
+) -> Trio {
     let dir = log_dir();
     let bins = bins();
     let [bpq_udp, telnet, a_udp, b_udp] = free_ports::<4>();
     let mut children = Vec::new();
 
-    let cfg = bpq_config(
-        digi,
-        "BPQNOD",
-        &[("N7LEM", a_udp), ("VK2DOT", b_udp)],
-        bpq_udp,
+    let cfg = bpq_config(&linbpq::Config {
+        nodecall,
+        alias: "BPQNOD",
+        peers: &[("N7LEM", a_udp), ("VK2DOT", b_udp)],
+        udp: bpq_udp,
         telnet,
-        true,
-        &[],
-    );
+        digipeat: true,
+        axip_port: axip_port(&[caller, answerer]),
+        ..linbpq::Config::default()
+    });
     children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
     let mut sessions = Vec::new();
-    for (call, udp, name) in [("N7LEM", a_udp, "a"), ("VK2DOT", b_udp, "b")] {
+    for (call, udp, name, neighbor) in
+        [("N7LEM", a_udp, "a", caller), ("VK2DOT", b_udp, "b", answerer)]
+    {
         let (axinetd, modem) = Axinetd::serving()
             .bind(udp)
             .peer("2m", bpq_udp)
             .start(&bins, &dir.join(format!("axinetd-{name}.log")));
         children.push(axinetd);
-        let netrom = if name == "b" { netrom_answerer } else { None };
         let packetd = Packetd::start(
             &bins,
             &dir,
             &format!("packetd-{name}"),
-            &packetd_station(&modem, call, Setup { netrom, ..Setup::default() }),
+            &packetd_station(&modem, call, Setup { neighbor, ..Setup::default() }),
         );
         sessions.push(packetd.sessions.url());
         children.push(packetd.child);
     }
     let [caller, answerer] = <[String; 2]>::try_from(sessions).expect("two stations");
 
-    Trio { dir, caller, answerer, _children: children }
+    Trio { dir, caller, answerer, telnet, _children: children }
 }
 
 /// LinBPQ digipeats here because AXIP resolves each destination
@@ -978,23 +1022,15 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
         "--seconds",
         "30",
     ]);
-    let logs = || {
-        format!(
-            "linbpq:\n{}\nA:\n{}\nB:\n{}",
-            tail(&trio.dir.join("linbpq.log")),
-            tail(&trio.dir.join("packetd-a.log")),
-            tail(&trio.dir.join("packetd-b.log"))
-        )
-    };
     assert!(
         stderr.contains("connected to VK2DOT"),
         "the digipeated call to a node did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",
-        logs()
+        trio.logs()
     );
     assert!(
         stdout.contains("the node behind the digi"),
         "the listener behind the node's own callsign never answered:\nstdout: {stdout}\nstderr: {stderr}\n{}",
-        logs()
+        trio.logs()
     );
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(30), server)
@@ -1105,23 +1141,15 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
         "--seconds",
         "30",
     ]);
-    let logs = || {
-        format!(
-            "linbpq:\n{}\nA:\n{}\nB:\n{}",
-            tail(&trio.dir.join("linbpq.log")),
-            tail(&trio.dir.join("packetd-a.log")),
-            tail(&trio.dir.join("packetd-b.log"))
-        )
-    };
     assert!(
         stderr.contains("connected to VK2DOT"),
         "the digipeated call did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",
-        logs()
+        trio.logs()
     );
     assert!(
         stdout.contains("VK2DOT behind the digi"),
         "the answer did not come back through the digipeater:\nstdout: {stdout}\nstderr: {stderr}\n{}",
-        logs()
+        trio.logs()
     );
 
     runtime.block_on(async {
@@ -1210,4 +1238,129 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
         "the refusal did not name who asked:\npacketd:\n{}",
         tail(&pair.dir.join("packetd.log"))
     );
+}
+
+fn interlink<'a>(routes: &'a [String], neighbor: &str) -> Option<[&'a str; 3]> {
+    routes
+        .iter()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.contains(&neighbor))?
+        .last_chunk()
+        .copied()
+}
+
+fn inp3_route(d: &Destination) -> Option<String> {
+    let Word::Inp3 { hops, .. } = d.word else {
+        return None;
+    };
+    let aliases: Vec<String> = d.aliases.iter().map(ToString::to_string).collect();
+    Some(format!(
+        "{}:{} hops {hops} via {} on {}",
+        aliases.join(","),
+        d.station,
+        d.neighbor,
+        d.port
+    ))
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn linbpq_and_packetd_learn_nodes_from_each_others_rifs_and_a_circuit_crosses_the_routes() {
+    let bin = linbpq_bin();
+    let linbpq = Some(Neighbor::Inp3("G8BPQ-3"));
+    let trio = trio_over(&bin, "G8BPQ-3", linbpq, linbpq);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _caller = runtime.block_on(listening(&trio.caller, netrom_listen("N7LEM", "NODEA")));
+    let answerer = runtime.block_on(listening(&trio.answerer, netrom_listen("VK2DOT", "NODEB")));
+
+    let mut node = Node::login(trio.telnet);
+    for neighbor in ["N7LEM", "VK2DOT"] {
+        until(
+            Duration::from_secs(60),
+            |routes| {
+                format!(
+                    "LinBPQ and {neighbor} did not both measure the interlink: {routes:?}\n{}",
+                    trio.logs()
+                )
+            },
+            || {
+                let routes = node.ask("ROUTES V");
+                match interlink(&routes, neighbor) {
+                    Some([by_linbpq, by_packetd, "F"])
+                        if by_linbpq != "0.00s" && by_packetd != "0.00s" =>
+                    {
+                        Ok(())
+                    }
+                    _ => Err(routes),
+                }
+            },
+        );
+    }
+
+    for (sessions, far) in [
+        (&trio.caller, "NODEB:VK2DOT hops 2 via G8BPQ-3 on udp"),
+        (&trio.answerer, "NODEA:N7LEM hops 2 via G8BPQ-3 on udp"),
+    ] {
+        runtime.block_on(async {
+            let client = client_at(sessions).await;
+            until_async(
+                Duration::from_secs(60),
+                |routes| format!("LinBPQ's RIFs did not teach {far}: {routes:?}\n{}", trio.logs()),
+                async || {
+                    let routes = client.routes().await.unwrap();
+                    let mut learned: Vec<String> =
+                        routes.destinations.iter().filter_map(inp3_route).collect();
+                    learned.sort_unstable();
+                    let expected = ["BPQNOD:G8BPQ-3 hops 1 via G8BPQ-3 on udp", far];
+                    (learned == expected).then_some(()).ok_or(routes)
+                },
+            )
+            .await;
+        });
+    }
+
+    let server = runtime.spawn(async move {
+        let mut taken = answerer.accept().await;
+        taken.say("hello from NODEB").await;
+        let heard = taken.read_to_end().await;
+        (taken.remote(), taken.user(), heard)
+    });
+    let caller = runtime.block_on(async {
+        let dial = netrom_dial("VK2DOT", "N7LEM-5");
+        let mut caller = connected::<calls::Netrom>(&trio.caller, dial).await;
+        let through = &caller.circuit.established().through;
+        assert_eq!(
+            (through.neighbor, &through.link.port),
+            (station("G8BPQ-3"), &port_named("udp"))
+        );
+        let greeting = tokio::time::timeout(Duration::from_secs(30), caller.hear())
+            .await
+            .unwrap_or_else(|_| panic!("the greeting did not cross LinBPQ:\n{}", trio.logs()));
+        assert_eq!(greeting.as_deref(), Some(&b"hello from NODEB\r"[..]), "{}", trio.logs());
+        caller.say("hello from N7LEM-5").await;
+        caller
+    });
+
+    for (call, named) in [("N7LEM", "NODEA:N7LEM"), ("VK2DOT", "NODEB:VK2DOT")] {
+        let told = node.ask(&format!("NODES {call}"));
+        let [heading, route] = &told[..] else {
+            panic!("LinBPQ has other than one route to {call}: {told:?}\n{}", trio.logs());
+        };
+        assert_eq!(*heading, format!("Routes to: {named}"));
+        let fields: Vec<&str> = route.split_whitespace().collect();
+        let [active, hops, _time, port, neighbor, _heard_at] = fields[..] else {
+            panic!("LinBPQ's circuit did not take an INP3 route to {call}: {told:?}");
+        };
+        assert_eq!([active, hops, port, neighbor], [">", "1", "1", call]);
+    }
+
+    let (remote, user, heard) = runtime.block_on(async {
+        caller.hang_up().await;
+        tokio::time::timeout(Duration::from_secs(30), server)
+            .await
+            .expect("the listener should finish when the circuit goes")
+            .unwrap()
+    });
+    assert_eq!((remote, user), (station("N7LEM"), Some(station("N7LEM-5"))));
+    assert_eq!(heard, b"hello from N7LEM-5\r");
 }

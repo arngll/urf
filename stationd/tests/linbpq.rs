@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use testkit::axinetd::Axinetd;
 use testkit::linbpq;
-use testkit::linbpq::{Node, bpq_config, linbpq_bin};
+use testkit::linbpq::{Config, Node, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, write_file};
 
@@ -155,15 +155,15 @@ impl Network {
 
         let bpq = dir.path().join("linbpq");
         std::fs::create_dir_all(&bpq).unwrap();
-        let config = bpq_config(
-            "W9BPQ",
-            "BPQNOD",
-            &[("N7LEM", packetd_udp), ("VK3XX", packetd_udp)],
-            bpq_udp,
-            linbpq_telnet,
-            false,
-            setup.applications,
-        );
+        let config = bpq_config(&Config {
+            nodecall: "W9BPQ",
+            alias: "BPQNOD",
+            peers: &[("N7LEM", packetd_udp), ("VK3XX", packetd_udp)],
+            udp: bpq_udp,
+            telnet: linbpq_telnet,
+            globals: setup.applications,
+            ..Config::default()
+        });
         for (name, contents) in &setup.bpq_files {
             write_file(&bpq, name, contents);
         }

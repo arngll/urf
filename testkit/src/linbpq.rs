@@ -44,6 +44,18 @@ fn path_str(path: &Path) -> &str {
     path.to_str().expect("a test path is UTF-8")
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Config<'a> {
+    pub nodecall: &'a str,
+    pub alias: &'a str,
+    pub peers: &'a [(&'a str, u16)],
+    pub udp: u16,
+    pub telnet: u16,
+    pub digipeat: bool,
+    pub globals: &'a [&'a str],
+    pub axip_port: &'a [&'a str],
+}
+
 /// A LinBPQ configuration with one AXIP port to packetd and a telnet port
 /// for driving it.
 ///
@@ -53,17 +65,11 @@ fn path_str(path: &Path) -> &str {
 /// NODES broadcasts there because of the `B` on that entry and the
 /// `BROADCAST NODES` line: a broadcast has no station to resolve to an
 /// address, so AXIP has to be told where to send one.
-pub fn bpq_config(
-    nodecall: &str,
-    alias: &str,
-    peers: &[(&str, u16)],
-    udp: u16,
-    telnet: u16,
-    digipeat: bool,
-    applications: &[&str],
-) -> String {
-    let digiflag = u8::from(digipeat);
-    let applications: String = applications.iter().map(|line| format!("{line}\n")).collect();
+pub fn bpq_config(config: &Config) -> String {
+    let Config { nodecall, alias, peers, udp, telnet, digipeat, globals, axip_port } = config;
+    let digiflag = u8::from(*digipeat);
+    let globals: String = globals.iter().map(|line| format!("{line}\n")).collect();
+    let axip_port: String = axip_port.iter().map(|line| format!(" {line}\n")).collect();
     let maps: String =
         peers.iter().map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n")).collect();
     format!(
@@ -104,7 +110,7 @@ CTEXT:
 LinBPQ node here
 ***
 
-{applications}PORT
+{globals}PORT
  PORTNUM=1
  ID=AXIP
  TYPE=EXTERNAL
@@ -117,7 +123,7 @@ LinBPQ node here
  PACLEN=236
  CHANNEL=A
  DIGIFLAG={digiflag}
- CONFIG
+{axip_port} CONFIG
   UDP {udp}
   BROADCAST NODES
 {maps}ENDPORT
@@ -178,6 +184,18 @@ impl Node {
             *self = Self::login(self.port);
             self.telnet.say(line);
         }
+    }
+
+    pub fn ask(&mut self, command: &str) -> Vec<String> {
+        const TO_ANSWER: Duration = Duration::from_secs(10);
+        self.say(command);
+        self.say("VERSION");
+        let heard = self.expect("} Version ", TO_ANSWER);
+        let (_, reply) = heard.split_once("} ").expect("LinBPQ starts a reply with its name");
+        let mut lines: Vec<String> =
+            reply.split(['\r', '\n']).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+        lines.pop();
+        lines
     }
 
     /// Read until `needle` arrives, or panic with the conversation so

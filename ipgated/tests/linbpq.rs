@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use testkit::axinetd::Axinetd;
-use testkit::linbpq::{self, bpq_config, linbpq_bin};
+use testkit::linbpq::{self, Config, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{free_ports, log_dir, socket_at, write_file};
 
@@ -51,7 +51,14 @@ fn rig(arp: &str, netrom: bool) -> Rig {
     let bins = Bins::from_env();
     let [bpq_udp, packetd_udp, telnet] = free_ports::<3>();
     let peers = [("N7LEM", packetd_udp), ("KZ2X-7", packetd_udp)];
-    let bpq = bpq_config(LINBPQ, "BPQNOD", &peers, bpq_udp, telnet, false, &[]) + &ip_gateway(arp);
+    let bpq = bpq_config(&Config {
+        nodecall: LINBPQ,
+        alias: "BPQNOD",
+        peers: &peers,
+        udp: bpq_udp,
+        telnet,
+        ..Config::default()
+    }) + &ip_gateway(arp);
     let linbpq = linbpq::start(&bin, &dir, &bpq, telnet, &dir.join("linbpq.log"), &[]);
     let (axinetd, modem) = Axinetd::serving()
         .bind(packetd_udp)
