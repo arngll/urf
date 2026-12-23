@@ -11,8 +11,8 @@
 
 use bytes::Bytes;
 use protocol::arngll::{FrameInfo, FrameType};
-use protocol::ax25::Addressed;
 use protocol::{ClassifyError, LinkFrame};
+use urf::codec::ax25::Addressed;
 use urf::types::arngll::Address;
 use urf::types::ax25::{Frame as Ax25Frame, Hop};
 use urf::wire::arngll;

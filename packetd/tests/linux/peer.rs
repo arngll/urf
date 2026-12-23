@@ -5,9 +5,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use modem_api::modem_client::ModemClient;
 use modem_api::{Framing, Modulation, ReceiveRequest, TransmitRequest};
-use protocol::ax25::frame::{Frame, Unnumbered};
 use tokio::sync::mpsc;
 use tonic::transport::Channel;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf::types::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,

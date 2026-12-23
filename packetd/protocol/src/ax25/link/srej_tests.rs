@@ -4,11 +4,11 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use bytes::Bytes;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind,
 };
 
-use super::super::frame::{Frame, Unnumbered};
 use super::super::state::{Disconnected, Indication, LinkContext, NegotiatedParams, Timers};
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};

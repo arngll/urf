@@ -17,13 +17,13 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{CommandResponse, Frame, Unnumbered};
 use super::link::{Event, Link};
 use super::state::{
     Disconnected, Effects, Indication, LinkContext, NegotiatedParams, RejectMode, Version,
 };
 use crate::tests::strategy;
 use crate::timers::TimerChange;
+use urf::codec::ax25::{CommandResponse, Frame, Unnumbered};
 use urf::types::station;
 use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
 

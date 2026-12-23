@@ -375,7 +375,7 @@ fn a_frame_counts_once_for_a_neighbor_and_through_a_digipeater_only_when_it_is_r
     let now = Instant::now();
     let at = jiff::Timestamp::UNIX_EPOCH;
     let path = |to: &str, from: &str, hops: &[(station::Id, bool)]| {
-        let mut frame = protocol::ax25::Frame::ui(id(to), id(from), &[], Pid::NoLayer3, b"");
+        let mut frame = urf::codec::ax25::Frame::ui(id(to), id(from), &[], Pid::NoLayer3, b"");
         frame.along(hops);
         frame.path().clone()
     };

@@ -21,9 +21,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::super::frame::{Body, Frame};
 use super::super::link::{Event, Link};
 use super::super::state::{Busy, LinkContext, Rejected};
+use urf::codec::ax25::Frame;
 use urf_protocol::ax25::ControlField;
 
 /// How many runs of this process have asked to record.
@@ -108,7 +108,10 @@ pub(super) fn event(event: &Event) -> String {
 /// The N(S) of the I frame `event` delivers, if it delivers one.
 pub(super) fn received_ns(event: &Event) -> Option<u8> {
     match event {
-        Event::FrameReceived(Frame { body: Body::I { ns, .. }, .. }) => Some(ns.value()),
+        Event::FrameReceived(received) => match received.control() {
+            ControlField::I { ns, .. } => Some(ns.value()),
+            ControlField::S { .. } | ControlField::U { .. } => None,
+        },
         _ => None,
     }
 }

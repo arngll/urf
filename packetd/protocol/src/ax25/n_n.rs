@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::codec::ax25::{MAX_DIGIPEATERS, Path};
+use urf::codec::station::WireId;
 use urf::types::station::Callsign;
 use urf::types::station::{self, Ssid};
 
@@ -64,6 +66,32 @@ impl Alias {
 
 pub(crate) fn is_alias_shaped(hop: station::Id) -> bool {
     hop.callsign().as_bytes().last().is_some_and(u8::is_ascii_digit)
+}
+
+pub fn repeat(path: &mut Path, aliases: &[Alias], ours: station::Id) -> bool {
+    let digipeaters = path.digipeaters_mut();
+    let Some(at) = digipeaters.iter().position(|d| !d.c_or_h) else {
+        return false;
+    };
+    let hop = digipeaters[at];
+    let Some((alias, passed)) =
+        aliases.iter().find_map(|alias| Some((alias, alias.passed(hop.id)?)))
+    else {
+        return false;
+    };
+    digipeaters[at] = WireId { id: passed, c_or_h: passed.ssid() == Ssid::S0, ..hop };
+    if alias.kind() == Kind::Trace && digipeaters.len() < MAX_DIGIPEATERS {
+        digipeaters.insert(at, WireId::new(ours, true));
+    }
+    true
+}
+
+pub fn transmitter(path: &Path) -> Option<station::Id> {
+    if !path.digipeated() {
+        return Some(*path.src_id());
+    }
+    let repeaters = path.hops().filter(|&(hop, repeated)| repeated && !is_alias_shaped(hop));
+    repeaters.map(|(hop, _)| hop).last()
 }
 
 #[cfg(test)]

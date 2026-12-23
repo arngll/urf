@@ -98,12 +98,12 @@ Each alias has a configured maximum n.  A hop is skipped if its n is
 above that maximum, if its N is zero, or if its N is greater than its n.
 Both n and N are a single digit.
 
-**packetd:** `ax25::Path::repeat` handles the standard case and matches
-only an exact station identity.  `ax25::Path::repeat_n_n` handles trace
-and flood, and like `repeat` it is pure path rewriting.  A port's
-`digipeat-trace` and `digipeat-flood` settings name the aliases and the
-maximum n for each, and they apply only to UI frames.  See "n-N aliases"
-in the [architecture](ax25-netrom-architecture.md).
+**packetd:** `Path::repeat`, in `urf::codec::ax25`, handles the standard
+case and matches only an exact station identity.  `ax25::n_n::repeat`
+handles trace and flood, and like `repeat` it is pure path rewriting.  A
+port's `digipeat-trace` and `digipeat-flood` settings name the aliases
+and the maximum n for each, and they apply only to UI frames.  See "n-N
+aliases" in the [architecture](ax25-netrom-architecture.md).
 
 ## Protecting an active session's route from eviction
 

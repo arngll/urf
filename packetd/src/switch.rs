@@ -17,6 +17,7 @@ use crossbeam_channel::Sender;
 use tracing::warn;
 
 use protocol::ax25::link::Link;
+use protocol::ax25::n_n;
 use protocol::ax25::state::{LinkContext, NegotiatedParams};
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
@@ -43,17 +44,17 @@ use crate::sync::{AtomicU64, Mutex, RwLock};
 /// does for every link it opens (`L2Code.c`, `L2FORUS`): the link it
 /// builds keeps what the answer agreed for the SABM(E) that follows.
 /// Everything else presupposes one.
-fn is_connection_request(frame: &protocol::ax25::Addressed) -> bool {
+fn is_connection_request(frame: &urf::codec::ax25::Addressed) -> bool {
     match frame.unnumbered() {
         Some(UnnumberedKind::Sabm | UnnumberedKind::Sabme) => true,
         Some(UnnumberedKind::Xid) => {
-            frame.command_response() == protocol::ax25::CommandResponse::Command
+            frame.command_response() == urf::codec::ax25::CommandResponse::Command
         }
         _ => false,
     }
 }
 
-fn calls_at(frame: &protocol::ax25::Addressed) -> Option<Modulus> {
+fn calls_at(frame: &urf::codec::ax25::Addressed) -> Option<Modulus> {
     match frame.unnumbered() {
         Some(UnnumberedKind::Sabm) => Some(Modulus::Mod8),
         Some(UnnumberedKind::Sabme) => Some(Modulus::Mod128),
@@ -62,7 +63,7 @@ fn calls_at(frame: &protocol::ax25::Addressed) -> Option<Modulus> {
 }
 
 /// Whether `frame` asks for a v2.2 link.
-fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
+fn asks_for_v22(frame: &urf::codec::ax25::Addressed) -> bool {
     matches!(frame.unnumbered(), Some(UnnumberedKind::Sabme))
 }
 
@@ -252,7 +253,7 @@ impl IfLinked {
 #[derive(Clone)]
 pub(crate) struct LinkEntry {
     mode: Option<Mode>,
-    pub(crate) tx: Sender<protocol::ax25::Addressed>,
+    pub(crate) tx: Sender<urf::codec::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
     clear: Sender<()>,
@@ -274,7 +275,7 @@ pub(crate) enum Control {
 /// What a link's thread receives on: frames the switch routes to it,
 /// and attachments for a call to a station it already reaches.
 pub(crate) struct Inbox {
-    pub(crate) frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+    pub(crate) frames: crossbeam_channel::Receiver<urf::codec::ax25::Addressed>,
     pub(crate) attach: crossbeam_channel::Receiver<Served>,
     pub(crate) control: crossbeam_channel::Receiver<Control>,
     pub(crate) clear: crossbeam_channel::Receiver<()>,
@@ -348,7 +349,7 @@ impl LinkEntry {
     }
 
     #[cfg(test)]
-    pub(crate) fn fed_by(tx: Sender<protocol::ax25::Addressed>) -> Self {
+    pub(crate) fn fed_by(tx: Sender<urf::codec::ax25::Addressed>) -> Self {
         Self { tx, ..Self::new().0 }
     }
 }
@@ -410,7 +411,7 @@ impl Route {
 
     /// Address `frame` by this route, unless it names its own
     /// digipeaters.
-    pub(crate) fn address(&self, frame: &mut protocol::ax25::Frame) {
+    pub(crate) fn address(&self, frame: &mut urf::codec::ax25::Frame) {
         if frame.digipeaters().is_empty() {
             frame.along(&self.hops);
         }
@@ -455,7 +456,7 @@ struct Neighbors {
 struct Heard {
     key: LinkKey,
     mode: Option<Mode>,
-    frame: protocol::ax25::Addressed,
+    frame: urf::codec::ax25::Addressed,
 }
 
 struct Holding {
@@ -465,7 +466,7 @@ struct Holding {
 }
 
 enum Claim {
-    Link(Sender<protocol::ax25::Addressed>),
+    Link(Sender<urf::codec::ax25::Addressed>),
     Held(Route),
     Digipeater { at: usize, modulus: Modulus },
     UserAccess(usize),
@@ -615,7 +616,7 @@ pub(crate) enum Served {
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
     Circuit(urf::wire::ax25::ClientPid, crate::session::Attachment, Option<NonZeroU16>),
-    Called(crate::session::Attachment, Box<protocol::ax25::Addressed>, Settings<Setting>),
+    Called(crate::session::Attachment, Box<urf::codec::ax25::Addressed>, Settings<Setting>),
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -908,7 +909,7 @@ impl Handle {
     ///
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
-    pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Addressed>> {
+    pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<urf::codec::ax25::Addressed>> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(key).map(|entry| entry.tx.clone())
     }
@@ -1023,7 +1024,7 @@ impl Handle {
     fn keep_count(
         &self,
         (on, mac): (port::Num, &port::Mac),
-        path: &protocol::ax25::Path,
+        path: &urf::codec::ax25::Path,
         bytes: usize,
         how: &How,
         at: jiff::Timestamp,
@@ -1032,7 +1033,7 @@ impl Handle {
         match how {
             How::Transmitted(_) => mac.sends(path, bytes, now),
             How::Received(reception) => {
-                if !path.transmitter().is_some_and(|by| self.answers_to(on, by)) {
+                if !n_n::transmitter(path).is_some_and(|by| self.answers_to(on, by)) {
                     mac.hears(path, Arrival { bytes, reception: *reception, at, now });
                 }
             }
@@ -1209,7 +1210,7 @@ impl Handle {
     fn route_ax25(
         &self,
         port_id: port::Num,
-        mut frame: protocol::ax25::Addressed,
+        mut frame: urf::codec::ax25::Addressed,
         reception: Option<Reception>,
         now: Instant,
     ) {
@@ -1257,7 +1258,11 @@ impl Handle {
     /// station holds there from the address, which is how the answers
     /// to a call placed for an operator arrive.  Else on whichever
     /// port does.
-    fn heard_for(&self, hearing: port::Num, frame: &protocol::ax25::Addressed) -> (LinkKey, bool) {
+    fn heard_for(
+        &self,
+        hearing: port::Num,
+        frame: &urf::codec::ax25::Addressed,
+    ) -> (LinkKey, bool) {
         let (remote, local) = (*frame.src_id(), *frame.dst_id());
         let here = LinkKey { port: hearing, remote, local };
         if self.answers_to(hearing, local) || self.lookup_link(&here).is_some() {
@@ -1269,7 +1274,7 @@ impl Handle {
         }
     }
 
-    fn heard_repeated(&self, port: port::Num, frame: &protocol::ax25::Addressed) {
+    fn heard_repeated(&self, port: port::Num, frame: &urf::codec::ax25::Addressed) {
         let key = LinkKey { port, remote: *frame.dst_id(), local: *frame.src_id() };
         if frame.digipeated()
             && is_connection_request(frame)
@@ -1282,8 +1287,8 @@ impl Handle {
     fn leaves_by(
         &self,
         hearing: port::Num,
-        frame: &mut protocol::ax25::Addressed,
-        heard: Option<&protocol::ax25::Ui>,
+        frame: &mut urf::codec::ax25::Addressed,
+        heard: Option<&urf::codec::ax25::Ui>,
         now: Instant,
     ) -> Option<port::Num> {
         if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
@@ -1307,7 +1312,7 @@ impl Handle {
     fn repeat(
         &self,
         hearing: port::Num,
-        frame: &mut protocol::ax25::Addressed,
+        frame: &mut urf::codec::ax25::Addressed,
         ui: bool,
     ) -> Option<station::Id> {
         let ours: Vec<station::Id> = if self.shared.ports[&hearing].digipeat().repeats(ui) {
@@ -1324,7 +1329,7 @@ impl Handle {
         .last()
     }
 
-    fn claimed(&self, port: port::Num, frame: &protocol::ax25::Addressed) -> Option<Claim> {
+    fn claimed(&self, port: port::Num, frame: &urf::codec::ax25::Addressed) -> Option<Claim> {
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let at = hops.iter().position(|(_, repeated)| !repeated)?;
         let (hop, _) = hops[at];
@@ -1344,7 +1349,7 @@ impl Handle {
         &self,
         key: &LinkKey,
         hop: station::Id,
-        frame: &protocol::ax25::Addressed,
+        frame: &urf::codec::ax25::Addressed,
     ) -> Option<Claim> {
         if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
             return None;
@@ -1362,7 +1367,7 @@ impl Handle {
         &self,
         key: &LinkKey,
         hop: station::Id,
-    ) -> Option<Sender<protocol::ax25::Addressed>> {
+    ) -> Option<Sender<urf::codec::ax25::Addressed>> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = table.get(key).filter(|entry| entry.last_repeated == Some(hop))?;
         Some(entry.tx.clone())
@@ -1419,7 +1424,7 @@ impl Handle {
     /// ours, a field of digits follows it, and a ROSE thread takes
     /// users' links (W2VY, "The ROSE X.25 Packet Switch", Addressing;
     /// `UserAccess` in digipeat.tla).
-    fn user_access(&self, frame: &protocol::ax25::Addressed) -> Option<usize> {
+    fn user_access(&self, frame: &urf::codec::ax25::Addressed) -> Option<usize> {
         self.shared.rose_users.as_ref()?;
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let next = hops.iter().position(|(_, repeated)| !repeated)?;
@@ -1532,8 +1537,8 @@ impl Handle {
     fn received(
         &self,
         port: port::Num,
-        frame: &protocol::ax25::Addressed,
-        ui: &protocol::ax25::Ui,
+        frame: &urf::codec::ax25::Addressed,
+        ui: &urf::codec::ax25::Ui,
         reception: Option<Reception>,
     ) -> urf::wire::ax25::Received {
         let hop = |(id, repeated)| urf::types::ax25::Hop { id, repeated };
@@ -1552,7 +1557,7 @@ impl Handle {
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
-    fn publish_ui(&self, port_id: port::Num, ui: &protocol::ax25::Ui) {
+    fn publish_ui(&self, port_id: port::Num, ui: &urf::codec::ax25::Ui) {
         let path = ui.path();
         self.shared.datagrams.publish(
             &crate::datagram::Datagram {
@@ -1766,7 +1771,7 @@ impl Handle {
 
     /// Route a frame to the link thread for the given key, creating
     /// one if none exists.
-    fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<protocol::ax25::Addressed>>) {
+    fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<urf::codec::ax25::Addressed>>) {
         let unnumbered = heard.frame.unnumbered();
         // A UI frame belongs to no link.
         if matches!(unnumbered, Some(UnnumberedKind::Ui)) {
@@ -1782,7 +1787,7 @@ impl Handle {
         }
     }
 
-    fn dispatch_to_existing(&self, heard: Heard, tx: &Sender<protocol::ax25::Addressed>) {
+    fn dispatch_to_existing(&self, heard: Heard, tx: &Sender<urf::codec::ax25::Addressed>) {
         if let Some(modulus) = calls_at(&heard.frame)
             && self.awaits_call(&heard.key)
             && !self.refuses_v22(&heard)

@@ -62,7 +62,7 @@ impl Service {
         let lists = Lists::Pid(send.pid.into());
         self.ours(client, Name::Ax25 { port, station: send.source.into(), lists })?;
         let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
-        let frame = protocol::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
+        let frame = urf::codec::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
         self.0.switch.transmit_on_port(port, frame.encode(), send.mode);
         Ok(v1::ax25::Sent {})
     }
@@ -188,7 +188,7 @@ fn as_given(frame: urf::types::ax25::Frame) -> Bytes {
     let hops: Vec<_> = frame.via.iter().map(|hop| (hop.id, hop.repeated)).collect();
     let pid = frame.pid.unwrap_or(Pid::NoLayer3);
     let mut given =
-        protocol::ax25::Frame::new(frame.dst, frame.src, frame.control, pid, Bytes::new());
+        urf::codec::ax25::Frame::new(frame.dst, frame.src, frame.control, pid, Bytes::new());
     given.along(&hops);
     given.with_info(frame.info).encode()
 }

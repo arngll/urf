@@ -41,7 +41,7 @@ async fn observed(events: &mut Events<v1::MonitorEvent>) -> Observed {
 }
 
 fn aprs(info: &[u8]) -> Bytes {
-    protocol::ax25::Frame::ui(id("APZ001"), id("N7LEM"), &[id("W1AW")], Pid::NoLayer3, info)
+    urf::codec::ax25::Frame::ui(id("APZ001"), id("N7LEM"), &[id("W1AW")], Pid::NoLayer3, info)
         .encode()
 }
 
@@ -100,7 +100,7 @@ async fn an_aprs_client_sees_only_the_ui_frames_received_on_its_port() {
     let mut events = station.monitor(&client, watch).await.unwrap();
     station.sends_ui(&client, packets::packet("KZ2X-9", "QST", b"sent")).await.unwrap();
     station.switch.route_frame(UHF, &aprs(b"uhf"));
-    let nodes = protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, b"\xFF");
+    let nodes = urf::codec::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, b"\xFF");
     station.switch.route_frame(VHF, &nodes.encode());
     station.switch.route_frame(VHF, &aprs(b"vhf"));
     let Seen::Ax25(frame) = observed(&mut events).await.frame else { panic!("not AX.25") };

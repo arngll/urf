@@ -32,7 +32,7 @@ From the bottom:
    | Module | What it is |
    |---|---|
    | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, an AX.25 frame as the monitor shows it, IP and ARP over AX.25, BBS message words, hierarchical addresses, positions, APRS stations, clocks, and what a circuit delivers (`circuit::Received`, `Close`) |
-   | `urf::codec` | Reading and writing what stations send each other above the link layer: the address subfield, NET/ROM's headers, frames and NODES broadcasts, ROSE's packets and facilities, IP and ARP headers |
+   | `urf::codec` | Reading and writing what stations send each other: AX.25's frames and address subfield, NET/ROM's headers, frames and NODES broadcasts, ROSE's packets and facilities, IP and ARP headers |
    | `urf::config` | The station configuration and its KDL parser |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` |
    | `urf::transport` | The terms of the session interface (`Address`, `Protocol`, `Endpoint`, the ports and the status types), at the plumbing level below `urf::packet` |
@@ -55,7 +55,7 @@ From the bottom:
 
    - **`packetd`** is the packet protocol stack.  Its crate
      `packetd/protocol` holds the state machines, the NET/ROM routing
-     table and INP3, and the link-layer codecs for AX.25 and ARNGLL.
+     table and INP3, and ARNGLL's link-layer codec.
    - **`timberwolf`** is the modem, with its crates `timberwolf/modem`,
      `timberwolf/l2`, `timberwolf/audio` and `timberwolf/gpu`.
    - **`stationd`** is the station daemon and session manager
@@ -86,15 +86,17 @@ From the bottom:
      done.
 
 The codecs are split between two crates according to who needs them.
-The codecs above the link layer are in `urf::codec`, because other
-programs need them as well as packetd.  The packet interface decodes a
-monitored frame only as far as the link layer and leaves its information
-field to the client, so a program that shows NET/ROM or ROSE traffic has
-to read that field itself, and it does so with the same code that
-packetd uses.  The link-layer codecs are in packetd's `protocol` crate.
-A tool that decodes frames for testing may use `protocol`, as
-`timberwolf/testutil`'s `decode` does to check that a frame is well
-formed, but a program other than packetd may not.
+`urf::codec` holds those that other programs need as well as packetd.
+The packet interface decodes a monitored frame only as far as the link
+layer and leaves its information field to the client, so a program that
+shows NET/ROM or ROSE traffic has to read that field itself, and it does
+so with the same code that packetd uses.  The AX.25 frame codec is in
+`urf::codec` too, as `urf::codec::ax25`, because AX.25 frames are also
+read outside packetd: `timberwolf/testutil`'s `decode` uses the codec to
+check that a frame is well formed.  Only packetd reads and writes
+ARNGLL's frames, so their codec is in its `protocol` crate, with the
+state machines of the link layer.  A program other than packetd may not
+use `protocol`.
 
 ### urf's features
 
@@ -122,12 +124,12 @@ group of declarations.  From the bottom:
 
 1. `types`: the domain's types, which import nothing else from urf.
 2. `codec`, `dial`, `kdl`, `listen`, `packet`, `port_file`, `retry`,
-   `shutdown`, `sync`, `telemetry`, `transport`, `wire`: the codecs
-   above the link layer, the plumbing, the session interface's terms and
-   the packet.v1 client.  The client is below the station configuration
-   because the configuration reads the client's identity blocks.  Within
-   the level, `kdl` reads a `dial::Address`, and `packet` places a call
-   to a `transport::Endpoint`.
+   `shutdown`, `sync`, `telemetry`, `transport`, `wire`: the codecs,
+   the plumbing, the session interface's terms and the packet.v1 client.
+   The client is below the station configuration because the
+   configuration reads the client's identity blocks.  Within the level,
+   `kdl` reads a `dial::Address`, and `packet` places a call to a
+   `transport::Endpoint`.
 3. `config`: the station configuration's types and its KDL parser.  It
    uses two types from the level below: the address on which a station
    serves its sessions is a `listen::Listen`, and its telemetry settings

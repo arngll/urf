@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::ax25::Frame;
+use urf::codec::ax25::Frame;
 use urf::types::station;
 use urf_protocol::ax25::Pid;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::arngll::{self as relay, beacon::MacCommand};
-use protocol::ax25;
+use urf::codec::ax25;
 use urf::types::arngll::testing::ham;
 use urf::types::arngll::{Group, HamAddr};
 use urf::types::station::Pattern;

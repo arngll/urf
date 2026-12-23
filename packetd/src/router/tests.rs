@@ -132,10 +132,10 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     };
     let (_handle, _router) = build(setup, Instant::now());
 
-    let sabm = protocol::ax25::Frame::command_u(
+    let sabm = urf::codec::ax25::Frame::command_u(
         node,
         neighbor,
-        protocol::ax25::Unnumbered::Sabm,
+        urf::codec::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
     switch.route_frame(vhf, &sabm.encode());
@@ -404,9 +404,9 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
         crate::listener::Ports::Every,
     );
     router.broadcast();
-    let sent: std::vec::Vec<protocol::ax25::Frame> = frames
+    let sent: std::vec::Vec<urf::codec::ax25::Frame> = frames
         .try_iter()
-        .map(|bytes| protocol::ax25::Frame::parse(&bytes).expect("a frame"))
+        .map(|bytes| urf::codec::ax25::Frame::parse(&bytes).expect("a frame"))
         .collect();
     assert!(sent.len() > 1, "four neighbors do not fit one 60-byte frame: {} frames", sent.len());
     for frame in &sent {

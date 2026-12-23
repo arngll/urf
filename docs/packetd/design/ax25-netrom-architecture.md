@@ -54,7 +54,9 @@ packetd/
 │       │   └── eui.rs     # EUI-48 / EUI-64 conversion
 │       ├── ax25/
 │       │   ├── mod.rs
-│       │   ├── frame.rs   # Frame, Addressed, ControlField, Pid, Seq, Modulus, Poll/Final
+│       │   ├── srej.rs    # The frames an SREJ lists
+│       │   ├── n_n.rs     # n-N aliases
+│       │   ├── preempt.rs # Preemptive digipeating
 │       │   ├── state.rs   # Data-link state machine (typestate pattern)
 │       │   ├── link.rs    # Link runtime dispatch envelope, answer_disconnected
 │       │   ├── tx_window.rs
@@ -113,16 +115,18 @@ holds the evidence that decided it.
 
 ### Crate Boundaries
 
-**`protocol`** — pure library, no async, no I/O, no network dependencies.
-Contains all protocol logic as data transformations: ARNCE address
-encoding (`hamaddr` module), AX.25 frame parsing and state machine,
-ARNGLL frame parsing, digipeat/relay functions, and NET/ROM and ROSE
-routing and circuits.  The formats those two send above the link layer
-(NET/ROM's headers and NODES broadcasts, ROSE's packets and
-facilities) are read and written by `urf::codec`, which a client of
-the packet interface uses to read a monitored frame.  The `hamaddr` module is a shared foundation used by ARNGLL
-frames, and later by IPv6-over-ARNGLL address derivation.  Tested
-with unit tests and property tests against known byte sequences.
+**`protocol`** — pure library, no async, no I/O, no network
+dependencies.  Contains all protocol logic as data transformations:
+ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
+frame parsing, digipeat/relay functions, and NET/ROM and ROSE routing
+and circuits.  AX.25's frames, and the formats NET/ROM and ROSE send
+above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
+packets and facilities), are read and written by `urf::codec`, which
+other programs use too: a client of the packet interface reads a
+monitored frame's information field with it.  The `hamaddr` module is a
+shared foundation used by ARNGLL frames, and later by IPv6-over-ARNGLL
+address derivation.  Tested with unit tests and property tests against
+known byte sequences.
 
 **`packetd`** — binary crate.  Depends on `protocol`, `packet-api`,
 `tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
@@ -260,7 +264,7 @@ return `FrameError`.
   display, config.  Two frames from the same station compare equal by
   `Id` regardless of any protocol-specific metadata bits.
 
-#### `ax25::frame`
+#### `urf::codec::ax25`
 
 Core types for AX.25 frame parsing and encoding:
 
@@ -1974,7 +1978,7 @@ takes of a caller's (`L4Code.c:2103-2108`), so the two ends start
 timing each other alike; Linux instead only lowers its fixed T1 to it,
 having no estimate to take over (ukza-831.103).
 
-#### `ax25::Addressed::digipeat`
+#### `urf::codec::ax25::Addressed::digipeat`
 
 ```rust
 impl Addressed {
@@ -4496,19 +4500,19 @@ matters only at a window of six or less: at modulo 8 with a window of
 seven every frame out of sequence may be an old one come again, and
 packetd answers it with REJ.
 
-A peer's SREJ is read by the frame parser, at the link's modulus, into
-the list of frames it names (`Frame::selected`), and the link sends each
-again, N(R)'s first and then the others in the order listed, once each
-however often it is named.  A number that is not outstanding is passed
-over.  An octet with a bit set below the number is not of this form, and
-nothing says what the rest of the list then means, so only N(R)'s frame
-goes again, the link thread logs the field at warn
+A peer's SREJ is read, at the link's modulus, into the list of frames it
+names (`srej::Selected::of`), and the link sends each again, N(R)'s
+first and then the others in the order listed, once each however often
+it is named.  A number that is not outstanding is passed over.  An octet
+with a bit set below the number is not of this form, and nothing says
+what the rest of the list then means, so only N(R)'s frame goes again,
+the link thread logs the field at warn
 (`Indication::SrejListUnreadable`), and T1 recovers whatever else was
 missing.  At modulo 128 such an octet is how ISO HDLC's own list opens a
 span of frames.  AX.25 2.2 does not define that, Direwolf neither sends
-nor reads it, and packetd reads it as a list it cannot read.  A list is read whether or not the form was negotiated, since
-reading one costs nothing and an SREJ with an information field has no
-other meaning.
+nor reads it, and packetd reads it as a list it cannot read.  A list is
+read whether or not the form was negotiated, since reading one costs
+nothing and an SREJ with an information field has no other meaning.
 
 In timer recovery an SREJ with F set acknowledges what comes before its
 N(R), and N(R)'s frame goes again with any the list names, and no other.

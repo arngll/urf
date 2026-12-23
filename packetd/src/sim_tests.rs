@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packetd::fault::{Impairments, draw};
-use protocol::ax25::{Addressed, Frame};
 use protocol::netrom::routing::Via;
+use urf::codec::ax25::{Addressed, Frame};
 use urf::types::arngll::HamAddr;
 use urf::types::station;
 use urf_protocol::ax25::{Modulus, Pid};

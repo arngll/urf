@@ -10,12 +10,12 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use super::Frame;
-use super::frame::{Selected, Unnumbered};
+use super::srej::Selected;
 use super::xid::Order;
 use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf::types::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind,
@@ -1269,7 +1269,7 @@ impl SFrame {
             nr,
             acknowledged: acknowledges.then_some(nr),
             polled: frame.is_poll(),
-            selected: frame.selected(),
+            selected: Selected::of(frame),
         }
     }
 }

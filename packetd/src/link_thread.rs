@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
 
 use bytes::Bytes;
-use protocol::ax25::Addressed;
 use protocol::ax25::compress::{self, CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
@@ -20,6 +19,7 @@ use protocol::ax25::state::{
 };
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
+use urf::codec::ax25::Addressed;
 use urf::wire::Bounded;
 use urf::wire::ax25::{self, ClientPid, OptionName, Setting};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
@@ -2184,7 +2184,7 @@ impl LinkThread {
         }
     }
 
-    fn put_on_the_air(&mut self, frames: Vec<protocol::ax25::Frame>) {
+    fn put_on_the_air(&mut self, frames: Vec<urf::codec::ax25::Frame>) {
         let mut next_hop = None;
         for mut frame in frames {
             trace!(

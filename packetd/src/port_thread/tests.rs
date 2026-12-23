@@ -2,9 +2,9 @@
 
 use super::*;
 use bytes::Bytes;
-use protocol::ax25::Unnumbered;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use urf::codec::ax25::Unnumbered;
 
 use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
@@ -222,7 +222,7 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
     let every = crate::listener::Ports::Every;
     let (_id, arrivals) = port.switch.listeners().open(crate::listener::Kind::Ax25, vk3xx, every);
     let pid = urf_protocol::ax25::Pid::NoLayer3;
-    let ui = protocol::ax25::Frame::ui(id("VK3XX-9"), id("N7LEM"), &[], pid, b"hello");
+    let ui = urf::codec::ax25::Frame::ui(id("VK3XX-9"), id("N7LEM"), &[], pid, b"hello");
     let frame = crate::modem::Frame {
         channel: "test-ch".into(),
         modulation: 1,
@@ -252,7 +252,7 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
 // -- how a frame goes out --
 
 fn sabm(dst: &str, src: &str) -> Bytes {
-    protocol::ax25::Frame::command_u(
+    urf::codec::ax25::Frame::command_u(
         id(dst),
         id(src),
         Unnumbered::Sabm,
@@ -387,7 +387,7 @@ fn run_loop_processes_frame_from_channel() {
     );
 
     // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
-    let sabm = protocol::ax25::Frame::command_u(
+    let sabm = urf::codec::ax25::Frame::command_u(
         id("VK3XX-1"),
         id("N7LEM"),
         Unnumbered::Sabm,

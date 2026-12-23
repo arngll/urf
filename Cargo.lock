@@ -6348,7 +6348,6 @@ dependencies = [
  "criterion",
  "hex",
  "hound",
- "protocol",
  "rand_chacha 0.10.1",
  "rand_distr",
  "rustfft",

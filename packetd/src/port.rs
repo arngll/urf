@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use protocol::ax25::state::NegotiatedParams;
+use protocol::ax25::{n_n, preempt};
 use urf::types::arngll::HamAddr;
 use urf::types::station;
 use urf::wire::ax25::{self, Path};
@@ -113,8 +114,8 @@ pub(crate) struct Mac {
     digipeat_to: Option<Num>,
     /// Which frames the port repeats.
     digipeat: Digipeat,
-    digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
-    digipeat_preempt: Option<protocol::ax25::preempt::Preempt>,
+    digipeat_n_n: Vec<n_n::Alias>,
+    digipeat_preempt: Option<preempt::Preempt>,
     repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
@@ -331,14 +332,14 @@ impl Mac {
     }
 
     #[cfg(test)]
-    pub(crate) fn digipeat_n_n(&self) -> &[protocol::ax25::n_n::Alias] {
+    pub(crate) fn digipeat_n_n(&self) -> &[n_n::Alias] {
         &self.digipeat_n_n
     }
 
     pub(crate) fn passes(
         &self,
-        frame: &mut protocol::ax25::Addressed,
-        heard: &protocol::ax25::Ui,
+        frame: &mut urf::codec::ax25::Addressed,
+        heard: &urf::codec::ax25::Ui,
         now: Instant,
     ) -> bool {
         let Some(local_id) = self.local_id() else {
@@ -346,7 +347,7 @@ impl Mac {
         };
         let mut passed = frame.clone();
         if !self.preempts(&mut passed, local_id)
-            && !passed.digipeat_n_n(&self.digipeat_n_n, local_id)
+            && !n_n::repeat(passed.path_mut(), &self.digipeat_n_n, local_id)
         {
             return false;
         }
@@ -362,11 +363,11 @@ impl Mac {
         true
     }
 
-    fn preempts(&self, frame: &mut protocol::ax25::Addressed, local_id: station::Id) -> bool {
+    fn preempts(&self, frame: &mut urf::codec::ax25::Addressed, local_id: station::Id) -> bool {
         self.digipeat_preempt.is_some_and(|how| {
             let ours: Vec<station::Id> =
                 std::iter::once(local_id).chain(self.digipeat_ids()).collect();
-            frame.preempt(&ours, local_id, how)
+            preempt::preempt(frame.path_mut(), &ours, local_id, how)
         })
     }
 
@@ -383,10 +384,10 @@ impl Mac {
         self.heard.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) fn hears(&self, path: &protocol::ax25::Path, arrival: heard::Arrival) {
+    pub(crate) fn hears(&self, path: &urf::codec::ax25::Path, arrival: heard::Arrival) {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let configured = |id| neighbors.contains_key(&id);
-        let (source, transmitter) = (*path.src_id(), path.transmitter());
+        let (source, transmitter) = (*path.src_id(), n_n::transmitter(path));
         let mut heard = self.heard();
         if let Some(transmitter) = transmitter {
             heard.heard(transmitter, arrival, configured);
@@ -396,7 +397,7 @@ impl Mac {
         }
     }
 
-    pub(crate) fn sends(&self, path: &protocol::ax25::Path, bytes: usize, now: Instant) {
+    pub(crate) fn sends(&self, path: &urf::codec::ax25::Path, bytes: usize, now: Instant) {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let configured = |id| neighbors.contains_key(&id);
         let (destination, next) = (*path.dst_id(), path.next_hop());

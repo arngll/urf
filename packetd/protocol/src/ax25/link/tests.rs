@@ -2126,9 +2126,8 @@ fn timer_recovery_t1_expired_gives_up_after_max_retries() {
 
 /// The same frame, as a DAMA master sends it: the low reserved bit
 /// of its source address clear.
-fn as_master(mut frame: Frame) -> Frame {
-    frame.path.src.reserved = 0b10;
-    frame
+fn as_master(frame: Frame) -> Frame {
+    frame.as_dama_master()
 }
 
 /// The master's poll: an RR command with P set, acknowledging `nr`.

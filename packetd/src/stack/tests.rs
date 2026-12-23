@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::ax25::{Frame, Unnumbered};
 use strum::IntoEnumIterator;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf::codec::rose::facility::{Facilities, Party};
 use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::netrom::Alias;
@@ -92,10 +92,10 @@ fn netrom_to_vk2aaa() -> Neighbor {
 }
 
 fn sabm_from_vk2aaa(station: &Station) {
-    let sabm = protocol::ax25::Frame::command_u(
+    let sabm = urf::codec::ax25::Frame::command_u(
         id("NJ7P-1"),
         id("VK2AAA"),
-        protocol::ax25::Unnumbered::Sabm,
+        urf::codec::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
     station.switch.route_frame(VHF, &sabm.encode());
@@ -109,7 +109,7 @@ fn new_links(station: &Station) -> usize {
 
 fn answered_dm(station: &Station) -> bool {
     std::iter::from_fn(|| station.wire.recv_timeout(Duration::from_secs(1)).ok()).any(|raw| {
-        protocol::ax25::Frame::parse(&raw).is_ok_and(|frame| {
+        urf::codec::ax25::Frame::parse(&raw).is_ok_and(|frame| {
             matches!(
                 frame.control(),
                 urf_protocol::ax25::ControlField::U {

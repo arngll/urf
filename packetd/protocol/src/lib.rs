@@ -12,6 +12,8 @@ pub mod seq;
 
 pub mod fcs;
 
+use urf::codec;
+
 // ---------------------------------------------------------------------------
 // Frame classifier
 // ---------------------------------------------------------------------------
@@ -21,7 +23,7 @@ pub mod fcs;
 pub enum LinkFrame {
     /// An AX.25 frame, parsed to its addresses.  The control field's
     /// width is the link's modulus, which only the link knows.
-    Ax25(ax25::Addressed),
+    Ax25(codec::ax25::Addressed),
     /// An ARNGLL frame (header + payload).
     Arngll(arngll::FrameInfo, Vec<u8>),
 }
@@ -51,7 +53,7 @@ pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
         return Err(ClassifyError::TooShort(raw.len()));
     }
 
-    let try_ax25 = || ax25::Addressed::parse(raw).ok().map(LinkFrame::Ax25);
+    let try_ax25 = || codec::ax25::Addressed::parse(raw).ok().map(LinkFrame::Ax25);
     let try_arngll = || {
         arngll::FrameInfo::parse(raw)
             .ok()

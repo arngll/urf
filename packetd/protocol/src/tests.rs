@@ -3,6 +3,7 @@
 use super::*;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
+use urf_protocol::ax25::Pid;
 
 pub(crate) mod fixtures;
 pub(crate) mod strategy;
@@ -24,8 +25,8 @@ fn classify_ax25() {
     let LinkFrame::Ax25(frame) = result else {
         panic!("expected Ax25 variant");
     };
-    assert_eq!(frame.path.dst.id, id("NJ7P"));
-    assert_eq!(frame.path.src.id, id("N7LEM"));
+    assert_eq!(frame.dst_id(), &id("NJ7P"));
+    assert_eq!(frame.src_id(), &id("N7LEM"));
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
         ack_crc: 0x946E,
     };
     let payload = [0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E, 0xF0];
-    assert!(ax25::Addressed::parse(&raw).is_ok());
+    assert!(codec::ax25::Addressed::parse(&raw).is_ok());
     assert_eq!(arngll::FrameInfo::parse(&raw), Ok((info.clone(), payload.as_slice())));
     assert_eq!(classify(&raw), Ok(LinkFrame::Arngll(info, payload.to_vec())));
 }
@@ -89,11 +90,17 @@ fn even_second_octet_prefers_ax25_when_both_parsers_accept() {
         0x60, 0x60, 0x9C, 0x94, 0x6E, 0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E,
         0xF0,
     ];
-    let addressed = ax25::Addressed {
-        path: ax25::frame::Path::command(id("00NJ7P"), id("N7LEM")),
-        rest: bytes::Bytes::from_static(&[0x3E, 0xF0]),
-    };
     assert!(arngll::FrameInfo::parse(&raw).is_ok());
-    assert_eq!(ax25::Addressed::parse(&raw), Ok(addressed.clone()));
-    assert_eq!(classify(&raw), Ok(LinkFrame::Ax25(addressed)));
+    let Ok(LinkFrame::Ax25(frame)) = classify(&raw) else {
+        panic!("expected Ax25 variant");
+    };
+    assert_eq!(frame.dst_id(), &id("00NJ7P"));
+    assert_eq!(frame.src_id(), &id("N7LEM"));
+    assert_eq!(frame.encode(), &raw[..]);
+}
+
+#[test]
+fn a_ui_frame_with_no_pid_is_unrecognized() {
+    let ui = codec::ax25::Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"").encode();
+    assert_eq!(classify(&ui[..15]), Err(ClassifyError::Unrecognized));
 }

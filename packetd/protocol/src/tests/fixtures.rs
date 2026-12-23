@@ -3,11 +3,11 @@
 use std::num::NonZeroU32;
 
 use bytes::Bytes;
+use urf::codec::ax25::{Frame, Path, Unnumbered};
 use urf::types::station;
 use urf::types::station::testing::id;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
-use crate::ax25::frame::{Frame, Unnumbered};
 use crate::ax25::state::{LinkContext, NegotiatedParams};
 
 pub(crate) fn local() -> station::Id {
@@ -29,6 +29,31 @@ pub(crate) fn link_context() -> LinkContext {
         NegotiatedParams::v2_0_defaults(),
         NonZeroU32::new(1200).unwrap(),
     )
+}
+
+pub(crate) fn path(hops: &[(station::Id, bool)]) -> Path {
+    let mut frame = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"");
+    frame.along(hops);
+    frame.path().clone()
+}
+
+pub(crate) fn heard(via: &str) -> Path {
+    let hops: Vec<_> = via
+        .split(',')
+        .filter(|hop| !hop.is_empty())
+        .map(|hop| match hop.strip_suffix('*') {
+            Some(hop) => (id(hop), true),
+            None => (id(hop), false),
+        })
+        .collect();
+    path(&hops)
+}
+
+pub(crate) fn shown(path: &Path) -> String {
+    path.hops()
+        .map(|(id, repeated)| format!("{id}{}", if repeated { "*" } else { "" }))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub(crate) mod remote_to_local {

@@ -10,14 +10,14 @@ fn dama_slave() -> Station {
 
 /// A master's SABM to us, which is a poll.
 fn master_sabm(from: &str) -> Bytes {
-    protocol::ax25::Frame::command_u(id("NJ7P"), id(from), Unnumbered::Sabm, Poll::Poll)
+    urf::codec::ax25::Frame::command_u(id("NJ7P"), id(from), Unnumbered::Sabm, Poll::Poll)
         .as_dama_master()
         .encode()
 }
 
 /// A master's poll: an RR command with P set, acknowledging `nr`.
 fn master_poll(from: &str, nr: u8) -> Bytes {
-    protocol::ax25::Frame::command_s(
+    urf::codec::ax25::Frame::command_s(
         id("NJ7P"),
         id(from),
         SupervisoryKind::Rr,
@@ -31,7 +31,7 @@ fn master_poll(from: &str, nr: u8) -> Bytes {
 /// A master's I-frame, which asks for nothing: the turn is not
 /// given until it polls.
 fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
-    protocol::ax25::Frame::command_i(
+    urf::codec::ax25::Frame::command_i(
         id("NJ7P"),
         id(from),
         Seq::new(ns, Modulus::Mod8).unwrap(),

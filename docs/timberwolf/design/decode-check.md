@@ -46,13 +46,11 @@ check; normal runs use the shipped values. `--compare` reads a
 baseline/reference/current JSON object from stdin, which exercises the
 comparison policy independently of the recordings.
 
-The Rust decoder calls `protocol::ax25::Frame::parse`, from packetd's
-`protocol` crate, on every FCS-stripped frame that HDLC emits. In its
-JSON each frame is an object with `hex` and `well_formed` fields.
-Whether the parse succeeds is the structural criterion, and jq reads
-that flag rather than duplicating the AX.25 parser. The parser uses its
-default modulo-8 interpretation. Of timberwolf's crates only testutil
-depends on `packetd/protocol`; the daemon does not.
+The Rust decoder calls `urf::codec::ax25::Frame::parse` on every
+FCS-stripped frame that HDLC emits. In its JSON each frame is an object
+with `hex` and `well_formed` fields. Whether the parse succeeds is the
+structural criterion, and jq reads that flag rather than duplicating
+the AX.25 parser. The parser uses its default modulo-8 interpretation.
 
 Valid extra frames contribute to the baseline like any other unique
 frame. A missing or nonboolean classification blocks as an invalid

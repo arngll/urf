@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use protocol::ax25::{self, Addressed};
+use urf::codec::ax25::{self, Addressed};
 use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
 

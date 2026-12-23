@@ -8,7 +8,6 @@
 
 use std::num::NonZeroU8;
 
-use super::frame::{Body, Unnumbered};
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated, Negotiating,
@@ -16,9 +15,9 @@ use super::state::{
     Settling, TimerId, TimerRecovery, Timers, Up, WindowEffects, Windows, XidAnswered, XidSent,
     XidSentT1Result, unasked_ua,
 };
-use super::{CommandResponse, Frame};
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
+use urf::codec::ax25::{Body, CommandResponse, Frame, Unnumbered};
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 use urf_protocol::seq::SequenceNumbers;
 
@@ -790,7 +789,7 @@ impl Connected {
         match event {
             Event::FrameReceived(frame) => {
                 let xid = s.xid_answered.take();
-                match frame.body {
+                match *frame.body() {
                     Body::I { ns, nr, pid, ref info, .. } => {
                         let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
                         let out = s.on_i_frame(ctx, i);
@@ -871,7 +870,7 @@ impl TimerRecovery {
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
         let xid = self.inner.xid_answered.take();
-        match frame.body {
+        match *frame.body() {
             Body::I { ns, nr, pid, ref info, .. } => {
                 let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
                 let out = self.on_i_frame(ctx, i);
@@ -920,7 +919,7 @@ impl Negotiating {
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
         let xid = self.inner.xid_answered.take();
-        match frame.body {
+        match *frame.body() {
             Body::I { ns, nr, pid, ref info, .. } => {
                 let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
                 let out = self.on_i_frame(ctx, i);

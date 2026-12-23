@@ -2,9 +2,9 @@
 
 use std::num::{NonZeroU8, NonZeroU32};
 
+use urf::codec::ax25::Unnumbered;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, UnnumberedKind};
 
-use super::super::frame::Unnumbered;
 use super::super::state::{
     Disconnected, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, TimerId, Timers,
     Version,

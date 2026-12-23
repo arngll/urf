@@ -323,7 +323,7 @@ fn a_frame_is_shown_at_its_links_modulus() {
         &Frame::command_u(
             id("W1AW"),
             id("N7LEM"),
-            protocol::ax25::Unnumbered::Sabm,
+            urf::codec::ax25::Unnumbered::Sabm,
             urf_protocol::ax25::Poll::Poll,
         )
         .encode(),

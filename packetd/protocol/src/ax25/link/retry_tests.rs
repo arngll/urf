@@ -3,9 +3,9 @@
 use std::num::NonZeroU32;
 
 use bytes::Bytes;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
-use super::super::frame::{Frame, Unnumbered};
 use super::super::state::{
     Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, RetriesRestart,
 };

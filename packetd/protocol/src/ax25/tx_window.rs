@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-use super::frame::Frame;
 use crate::seq::Unacknowledged;
+use urf::codec::ax25::Frame;
 use urf::types::station;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 

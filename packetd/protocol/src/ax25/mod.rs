@@ -1,15 +1,9 @@
-//! AX.25 frame types and field encodings.
-//!
-//! This module provides the building blocks for AX.25 frame parsing and
-//! construction: control field encoding, protocol identifiers, frame
-//! assembly, and digipeating logic.
-
 pub mod compress;
-pub mod frame;
 pub mod link;
 pub mod n_n;
 pub mod preempt;
 pub mod segment;
+pub(crate) mod srej;
 // A transition consumes the state it leaves and may read nothing of
 // it; that receiver is the point, so the lint that would drop it does
 // not apply to the machine.
@@ -27,6 +21,5 @@ mod paired;
 #[cfg(test)]
 mod property_tests;
 
-pub use frame::{Addressed, CommandResponse, Error, Frame, Path, Ui, Unnumbered};
 pub use state::Version;
 pub use xid::LEAST_RECEIVE_LIMIT;

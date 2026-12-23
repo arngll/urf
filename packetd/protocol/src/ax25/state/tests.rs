@@ -5,10 +5,9 @@
 //! acknowledging and SREJ recovery; the XID exchange that settles the
 //! modulus; and the TLA+ model's traces replayed against the code.
 
-use super::super::Path;
-use super::super::frame::{Body, Unnumbered};
 use super::*;
 use bytes::Bytes;
+use urf::codec::ax25::{Body, CommandResponse};
 use urf_protocol::ax25::{ControlField, Pid, PollFinal, SupervisoryKind, UnnumberedKind};
 
 use crate::tests::fixtures::{link_context, local_to_remote, remote_to_local};
@@ -29,7 +28,7 @@ impl Connected {
 
 impl IFrame {
     pub(crate) fn of(frame: &Frame) -> Self {
-        let Body::I { ns, nr, pid, ref info, .. } = frame.body else {
+        let Body::I { ns, nr, pid, ref info, .. } = *frame.body() else {
             panic!("not an I-frame");
         };
         Self::new(ns, nr, frame.is_poll(), pid, info.clone())
@@ -127,11 +126,7 @@ fn a_poll_while_our_receiver_is_busy_is_answered_with_rnr_final() {
 fn an_i_frame_with_p_set_is_answered_at_once() {
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut frame = inbound_i_frame(0, 0, b"a");
-    let Body::I { poll, .. } = &mut frame.body else {
-        panic!("not an I-frame");
-    };
-    *poll = Poll::Poll;
+    let frame = poll_i_frame(0, 0, b"a");
 
     let _effects = conn.on_i_frame(&ctx, IFrame::of(&frame));
     // The frame is ours, whether or not the session has taken it,
@@ -526,14 +521,13 @@ fn indication_non_terminal_variants() {
 // --- Disconnected transitions ---
 
 fn ui_frame(poll: bool, data: &[u8]) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::U {
-            kind: Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
-            poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
-            info: Bytes::copy_from_slice(data),
-        },
-    }
+    Frame::command_u(
+        id("NJ7P"),
+        id("N7LEM"),
+        Unnumbered::Ui(Pid::NoLayer3),
+        if poll { Poll::Poll } else { Poll::NoPoll },
+    )
+    .with_info(Bytes::copy_from_slice(data))
 }
 
 #[test]
@@ -554,10 +548,9 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     let [ref frame] = effects.transmit[..] else {
         panic!("expected Send");
     };
-    assert_eq!(frame.path.dst.id, ctx.remote_id);
-    assert!(frame.path.dst.c_or_h);
-    assert_eq!(frame.path.src.id, ctx.local_id);
-    assert!(!frame.path.src.c_or_h);
+    assert_eq!(*frame.dst_id(), ctx.remote_id);
+    assert_eq!(*frame.src_id(), ctx.local_id);
+    assert_eq!(frame.command_response(), CommandResponse::Command);
     assert_eq!(
         frame.control(),
         ControlField::U { kind: UnnumberedKind::Xid, poll_final: PollFinal::Poll(Poll::Poll) }
@@ -665,8 +658,7 @@ fn disconnected_on_sabm() {
     let frames = state.windows.tx.take_frames();
     assert_eq!(frames.len(), 1);
     let ua = &frames[0];
-    assert!(!ua.path.dst.c_or_h);
-    assert!(ua.path.src.c_or_h);
+    assert_eq!(ua.command_response(), CommandResponse::Response);
     assert_eq!(
         ua.control(),
         ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
@@ -725,8 +717,7 @@ fn disconnected_on_disc() {
     let [ref dm] = effects.transmit[..] else {
         panic!("expected Send");
     };
-    assert!(!dm.path.dst.c_or_h);
-    assert!(dm.path.src.c_or_h);
+    assert_eq!(dm.command_response(), CommandResponse::Response);
     assert_eq!(
         dm.control(),
         ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::Final) }
@@ -1148,11 +1139,15 @@ fn awaiting_release_t1_gives_up() {
 
 /// An I-frame from the peer that polls: it wants an answer now.
 fn poll_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
-    let mut frame = inbound_i_frame(ns, nr, data);
-    if let Body::I { ref mut poll, .. } = frame.body {
-        *poll = Poll::Poll;
-    }
-    frame
+    Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Poll::Poll,
+        Pid::NoLayer3,
+        Bytes::copy_from_slice(data),
+    )
 }
 
 fn one_frame(conn: &mut Connected) -> Frame {
@@ -1166,16 +1161,15 @@ fn is_supervisory(frame: &Frame, kind: SupervisoryKind) -> bool {
 }
 
 fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::I {
-            ns: Seq::new(ns, Modulus::Mod8).unwrap(),
-            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
-            poll: Poll::NoPoll,
-            pid: urf_protocol::ax25::Pid::NoLayer3,
-            info: Bytes::copy_from_slice(data),
-        },
-    }
+    Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::copy_from_slice(data),
+    )
 }
 
 #[test]
@@ -1188,8 +1182,7 @@ fn connected_send_i_frame() {
 
     // I-frame: N(S)=0, N(R)=0, command, P=0
     let frame = one_frame(&mut conn);
-    assert!(frame.path.dst.c_or_h); // command
-    assert!(!frame.path.src.c_or_h);
+    assert_eq!(frame.command_response(), CommandResponse::Command);
     assert_eq!(
         frame.control(),
         ControlField::I {
@@ -1573,11 +1566,7 @@ fn a_polled_copy_below_vr_the_session_has_not_taken_draws_one_rr_final() {
     let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(0, 0, b"a")));
     let _ = conn.take_frames();
 
-    let mut copy = inbound_i_frame(0, 0, b"a");
-    let Body::I { poll, .. } = &mut copy.body else {
-        panic!("not an I-frame");
-    };
-    *poll = Poll::Poll;
+    let copy = poll_i_frame(0, 0, b"a");
     let _ = conn.on_i_frame(&ctx, IFrame::of(&copy));
     assert_eq!(
         conn.take_frames(),
@@ -2128,15 +2117,13 @@ fn recv_window_srej_window4_large_gap_falls_back() {
 // --- Connected supervisory frame handling ---
 
 fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::S {
-            kind,
-            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
-            poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
-            info: Bytes::new(),
-        },
-    }
+    Frame::command_s(
+        id("NJ7P"),
+        id("N7LEM"),
+        kind,
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        if poll { Poll::Poll } else { Poll::NoPoll },
+    )
 }
 
 #[test]
@@ -2319,16 +2306,15 @@ fn connected_mod128() -> (Connected, LinkContext) {
 }
 
 fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::I {
-            ns: Seq::new(ns, Modulus::Mod128).unwrap(),
-            nr: Seq::new(nr, Modulus::Mod128).unwrap(),
-            poll: Poll::NoPoll,
-            pid: urf_protocol::ax25::Pid::NoLayer3,
-            info: Bytes::from_static(b"x"),
-        },
-    }
+    Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod128).unwrap(),
+        Seq::new(nr, Modulus::Mod128).unwrap(),
+        Poll::NoPoll,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::from_static(b"x"),
+    )
 }
 
 /// What a mod-8 peer's I-frame looks like on a mod-128 link, which
@@ -2454,7 +2440,7 @@ fn connected_disconnect_request() {
     let [ref disc] = effects.transmit[..] else {
         panic!("expected Send");
     };
-    assert!(disc.path.dst.c_or_h); // command
+    assert_eq!(disc.command_response(), CommandResponse::Command);
     assert_eq!(
         disc.control(),
         ControlField::U { kind: UnnumberedKind::Disc, poll_final: PollFinal::Poll(Poll::Poll) }
@@ -2489,7 +2475,7 @@ fn connected_on_disc() {
     let [ref ua] = effects.transmit[..] else {
         panic!("expected Send");
     };
-    assert!(!ua.path.dst.c_or_h); // response
+    assert_eq!(ua.command_response(), CommandResponse::Response);
     assert_eq!(
         ua.control(),
         ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
@@ -2614,7 +2600,7 @@ fn timer_recovery_t1_sends_enquiry() {
     let [ref rr] = frames[..] else {
         panic!("expected Send");
     };
-    assert!(rr.path.dst.c_or_h); // command
+    assert_eq!(rr.command_response(), CommandResponse::Command);
     assert_eq!(
         rr.control(),
         ControlField::S {
@@ -3115,8 +3101,8 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
         answer.control(),
         ControlField::U { kind: UnnumberedKind::Xid, poll_final: PollFinal::Final(Final::Final) }
     );
-    assert_eq!(answer.path.src.id, id("NJ7P"));
-    assert_eq!(answer.path.dst.id, id("N7LEM"));
+    assert_eq!(*answer.src_id(), id("NJ7P"));
+    assert_eq!(*answer.dst_id(), id("N7LEM"));
     let said = super::super::xid::XidParams::parse(answer.info()).unwrap();
     assert_eq!(
         said.negotiate(&super::super::xid::XidParams::from_params(&proposed)).window_size.get(),
@@ -3154,16 +3140,15 @@ fn compressed_no_layer3(data: &[u8]) -> Vec<u8> {
 
 /// Build an inbound I-frame with a specific PID.
 fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: urf_protocol::ax25::Pid, data: &[u8]) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::I {
-            ns: Seq::new(ns, Modulus::Mod8).unwrap(),
-            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
-            poll: Poll::NoPoll,
-            pid,
-            info: Bytes::copy_from_slice(data),
-        },
-    }
+    Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::new(nr, Modulus::Mod8).unwrap(),
+        Poll::NoPoll,
+        pid,
+        Bytes::copy_from_slice(data),
+    )
 }
 
 /// TLA+ Trace 1: Successful compressed batch delivery.
@@ -3324,16 +3309,15 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     let big_payload = vec![0xAA; 4096];
     // 17 frames x 4096 = 69632 > 65536
     for i in 0u8..17 {
-        let frame = Frame {
-            path: Path::command(id("NJ7P"), id("N7LEM")),
-            body: Body::I {
-                ns: Seq::new(i, Modulus::Mod128).unwrap(),
-                nr: Seq::new(0, Modulus::Mod128).unwrap(),
-                poll: Poll::NoPoll,
-                pid: Pid::CompressedMore,
-                info: Bytes::from(big_payload.clone()),
-            },
-        };
+        let frame = Frame::command_i(
+            id("NJ7P"),
+            id("N7LEM"),
+            Seq::new(i, Modulus::Mod128).unwrap(),
+            Seq::new(0, Modulus::Mod128).unwrap(),
+            Poll::NoPoll,
+            Pid::CompressedMore,
+            Bytes::from(big_payload.clone()),
+        );
         let _ = conn.on_i_frame(&ctx, IFrame::of(&frame));
     }
 
@@ -3473,16 +3457,15 @@ fn a_timer_is_named_as_logs_and_metrics_say_it() {
 
 /// A modulo-128 I-frame from the peer.
 fn inbound_i_frame_128(ns: u8, data: &[u8]) -> Frame {
-    Frame {
-        path: Path::command(id("NJ7P"), id("N7LEM")),
-        body: Body::I {
-            ns: Seq::new(ns, Modulus::Mod128).unwrap(),
-            nr: Seq::zero(Modulus::Mod128),
-            poll: Poll::NoPoll,
-            pid: urf_protocol::ax25::Pid::NoLayer3,
-            info: Bytes::copy_from_slice(data),
-        },
-    }
+    Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        Seq::new(ns, Modulus::Mod128).unwrap(),
+        Seq::zero(Modulus::Mod128),
+        Poll::NoPoll,
+        urf_protocol::ax25::Pid::NoLayer3,
+        Bytes::copy_from_slice(data),
+    )
 }
 
 /// A modulo-128 supervisory response of ours.

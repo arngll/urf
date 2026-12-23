@@ -31,7 +31,7 @@ struct Decoded {
 
 impl Decoded {
     fn parse(bytes: &[u8]) -> Self {
-        Self { hex: hex::encode(bytes), well_formed: protocol::ax25::Frame::parse(bytes).is_ok() }
+        Self { hex: hex::encode(bytes), well_formed: urf::codec::ax25::Frame::parse(bytes).is_ok() }
     }
 }
 

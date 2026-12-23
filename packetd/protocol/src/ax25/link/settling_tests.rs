@@ -3,9 +3,9 @@
 use std::num::{NonZeroU16, NonZeroU32};
 
 use bytes::Bytes;
+use urf::codec::ax25::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
-use super::super::frame::{Frame, Unnumbered};
 use super::super::state::{
     Configured, Connected, Disconnected, Effects, ErrorCode, Indication, LinkContext, Mod8Window,
     NegotiatedParams,

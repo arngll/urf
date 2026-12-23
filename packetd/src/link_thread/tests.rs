@@ -2,18 +2,18 @@
 
 //! The link thread's worked examples: a link driven by frames and commands through a test switch, and what reaches the session and the port.
 
-use protocol::ax25::Unnumbered;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
+use urf::codec::ax25::Unnumbered;
 
 use crate::session::UP_CAPACITY;
 use bytes::Bytes;
-use protocol::ax25::Frame;
 use protocol::ax25::Version;
 use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
 use protocol::timers::TimerChange;
+use urf::codec::ax25::Frame;
 use urf_protocol::ax25::UnnumberedKind;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind};
 

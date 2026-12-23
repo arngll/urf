@@ -58,7 +58,7 @@ async fn a_call_to_a_neighbor_goes_by_its_port_and_path_and_in_the_next_hops_mod
     station.adds_neighbor(&client, relay).await.unwrap();
     let _dialed = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     let sent = station.on_the_air().await;
-    let frame = protocol::ax25::Addressed::parse(&sent).unwrap();
+    let frame = urf::codec::ax25::Addressed::parse(&sent).unwrap();
     let hops: Vec<_> = frame.path().hops().collect();
     assert_eq!((*frame.dst_id(), hops), (id("W1AW"), vec![(id("K1ABC"), false)]));
     assert_eq!(sent.mode, Some(IL2P));
