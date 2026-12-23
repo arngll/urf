@@ -1358,7 +1358,9 @@ standard that errata in another implementation make necessary.  A
 neighbor carries no option that the station has not named.  There are
 two kinds, and a neighbor carries a set of each.  Its link options, the
 `Workaround` values of `ax25.proto`, describe the neighbor's own AX.25,
-and the provider applies them only to its links with that neighbor.  Its
+and the provider applies them only to its links with that neighbor.  A
+change to them takes effect at once, on a link that is already up too.
+Its
 call options, the `Workaround` values of `rose.proto`, describe the ROSE
 implementation at the far end of a call, and the provider applies them
 to the calls that go through that neighbor.

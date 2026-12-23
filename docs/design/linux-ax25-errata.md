@@ -165,7 +165,9 @@ The far end's address is the called address for a call that packetd
 places, and the calling address for a call that it answers.  A call that
 packetd switches has two halves, and each half gets the options of the
 neighbor and the address at its own end.  If the operator changes the
-options, calls already in progress keep the ones they began with.
+ROSE options, calls already in progress keep the ones they began with.
+A change to either AX.25 option takes effect at once, on a link that is
+already up as well as on later ones.
 `message-per-packet`, `nointerrupts` and `resend-after-reset` apply only
 to the calls of packetd's own clients, and have no effect on calls that
 packetd switches for other stations.
@@ -321,11 +323,12 @@ sends: its I fields are no longer than N1, and its XID still gives N1 as
 the length it accepts.  The operator sets the option with `packetctl
 neighbor add NEIGHBOR PORT --option long-info-fields`, or in the
 neighbor's `options` block in the identity file.  If the link is already
-up, the larger limit takes effect the next time it is established.  When
-packetd drops a frame because its field is too long, it logs a warning
-with the field's length, the limit, the neighbor and the port.  An
-operator who has not set the option for a Linux neighbor can see from
-the warning why the link carries nothing.
+up, the larger limit applies from the next frame that arrives, so a
+frame that Linux is still retransmitting gets through without the link
+being established again.  When packetd drops a frame because its field
+is too long, it logs a warning with the field's length, the limit, the
+neighbor and the port.  An operator who has not set the option for a
+Linux neighbor can see from the warning why the link carries nothing.
 
 **To reproduce.**  On a Linux node with a ROSE neighbor, open a ROSE
 socket, connect it to a station behind that neighbor, and `write` 257
@@ -409,7 +412,9 @@ traffic and its clients' packets, and reassembles the segments it
 receives.  The alternative would be to split one ROSE or NET/ROM packet
 into several I frames, which the far end would read as several packets.
 The segments that packetd accepts are still subject to the length limit
-described in R1.
+described in R1.  Setting or removing the option changes a link that is
+already up from the next packet, and ROSE calls in progress on it cut
+their messages to what the link then carries.
 
 **To reproduce.**  As for R1, but `write` 700 octets.  The monitor shows
 three I frames with PID 0x08, the first two with information fields of

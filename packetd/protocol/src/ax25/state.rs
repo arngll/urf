@@ -2565,8 +2565,12 @@ impl LinkContext {
 
     #[must_use]
     pub fn with_segment_unnegotiated(mut self, segment_unnegotiated: bool) -> Self {
-        self.segment_unnegotiated = segment_unnegotiated;
+        self.set_segment_unnegotiated(segment_unnegotiated);
         self
+    }
+
+    pub fn set_segment_unnegotiated(&mut self, segment_unnegotiated: bool) {
+        self.segment_unnegotiated = segment_unnegotiated;
     }
 
     pub fn segments(&self) -> bool {
@@ -2687,8 +2691,12 @@ impl LinkContext {
 
     #[must_use]
     pub fn with_least_receive_limit(mut self, octets: u16) -> Self {
-        self.least_receive_limit = octets.max(super::xid::LEAST_RECEIVE_LIMIT);
+        self.set_least_receive_limit(octets);
         self
+    }
+
+    pub fn set_least_receive_limit(&mut self, octets: u16) {
+        self.least_receive_limit = octets.max(super::xid::LEAST_RECEIVE_LIMIT);
     }
 
     #[must_use]

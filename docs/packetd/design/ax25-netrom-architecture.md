@@ -1512,9 +1512,14 @@ cuts a longer one into segments of 259 octets.  Linux does not
 negotiate, so the neighbor has never been told otherwise.  The limit
 is the link's, given to it when it is made from the neighbor's entry
 in its port's neighbor table (`LinkParams::least_receive_limit`,
-`Mac::least_receive_limit`), whichever end places the link; a
-neighbor given the option while its link is up has the limit from its
-next link.  Nothing else changes: N1 still bounds what the link sends,
+`Mac::least_receive_limit`), whichever end places the link.  The link
+thread reads the entry again before each thing it does
+(`LinkThread::follow_neighbors_options`), so a neighbor given the option
+while its link is up, or no longer given it, has the new limit from the
+next frame; the limit is this end's alone, and nothing has to be agreed
+with the neighbor again.  A ROSE neighbor's link may stay up for months,
+so a change that waited for the next link might never apply.  Nothing
+else changes: N1 still bounds what the link sends,
 and its XID still names N1 as what it receives.  Every other link keeps
 the limit above, so a Linux node without the option has its longer
 fields refused, and the warning says how long they were.
@@ -1723,11 +1728,12 @@ reassembled, and goes where a frame under any PID nothing takes goes.  A
 neighbor with the `segment-unnegotiated` option (packet-api.md,
 "Neighbors") has links
 that segment and reassemble as though they had agreed
-(`LinkParams::segment_unnegotiated`, `Mac::segments_unnegotiated`), as
+(`LinkParams::segment_unnegotiated`, `Mac::neighbor_has`), as
 IP's implementations segment every PID but text whatever the version:
 the kernel's `ax25_output`, LinBPQ's `Send_AX_Connected` and JNOS2's
 `segmenter` alike.  A piece of a layer 3 packet under its own PID would
-be read as a packet of its own.
+be read as a packet of its own.  A change to the option takes effect on
+a link that is up, as one to `long-info-fields` does.
 
 **Wire format (Figure 6.2):**
 
@@ -2916,7 +2922,10 @@ accepted with a paclen longer than that, it reports that as its largest
 packet, so a longer write is refused as too long, and its paclen is
 brought down to it; with a paclen no longer, it reports the largest
 packet, and cuts what is longer at paclen.  A paclen set later goes no
-higher than what the link carries.  A call switched through passes on
+higher than what the link carries, and a call whose link comes to carry
+less, because its neighbor lost the `segment-unnegotiated` option, has
+its paclen brought down before its next message is cut
+(`Rose::fit_paclen_to_link`).  A call switched through passes on
 the packets it takes as they came.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the

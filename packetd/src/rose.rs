@@ -647,6 +647,7 @@ impl served::Thread for Rose {
             Picked::Command(command) => self.on_command(command),
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
+                self.fit_paclen_to_link(key);
                 self.drive(key, |c| c.send(data, false));
             }
             Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
@@ -658,6 +659,7 @@ impl served::Thread for Rose {
             }
             Picked::Session(key, Ok(Request::Qualified(data))) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
+                self.fit_paclen_to_link(key);
                 self.drive(key, |c| c.send(data, true));
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
@@ -1975,19 +1977,27 @@ impl Rose {
     fn deliver_connected(&mut self, key: CallKey) {
         let (through, lci) = key;
         let carried = self.paclen_link_carries(through);
-        let params = self.calls.get(&key).map(|served| served.call.params());
-        let longer = params.filter(|params| params.paclen > carried);
-        if let Some(params) = longer {
-            self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
-        }
-        let one_packet =
-            params.is_some_and(|params| params.has(state::Workarounds::MESSAGE_PER_PACKET));
-        let largest_packet = if longer.is_some() || one_packet {
+        let shortened = self.fit_paclen_to_link(key);
+        let one_packet = self
+            .calls
+            .get(&key)
+            .is_some_and(|served| served.call.params().has(state::Workarounds::MESSAGE_PER_PACKET));
+        let largest_packet = if shortened || one_packet {
             u32::try_from(carried.get()).unwrap_or(LARGEST_PACKET)
         } else {
             LARGEST_PACKET
         };
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
+    }
+
+    fn fit_paclen_to_link(&mut self, key: CallKey) -> bool {
+        let carried = self.paclen_link_carries(key.0);
+        let params = self.calls.get(&key).map(|served| served.call.params());
+        let Some(params) = params.filter(|params| params.paclen > carried) else {
+            return false;
+        };
+        self.drive(key, |c| c.retune(state::Params { paclen: carried, ..params }));
+        true
     }
 
     fn params_through(

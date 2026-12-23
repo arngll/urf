@@ -683,6 +683,16 @@ impl LinkThread {
         }
     }
 
+    fn follow_neighbors_options(&mut self) {
+        let Some(mac) = self.switch.mac(self.key.port) else {
+            return;
+        };
+        let remote = self.key.remote;
+        let segments = mac.neighbor_has(remote, ax25::Workaround::SegmentUnnegotiated);
+        self.ctx.set_least_receive_limit(mac.least_receive_limit(remote));
+        self.ctx.set_segment_unnegotiated(segments);
+    }
+
     /// Wait up to `patience` for something to wake the link: control,
     /// an attachment, a frame, or a request from the session or an
     /// owner.  `Timeout` when nothing did.
@@ -738,6 +748,7 @@ impl LinkThread {
     /// and nothing else did.  False when the link is finished with.
     pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {
         self.reckon_from(now);
+        self.follow_neighbors_options();
         if !self.on_woke(woke) {
             return false;
         }
