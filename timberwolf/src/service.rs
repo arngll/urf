@@ -422,6 +422,42 @@ mod tests {
         assert_eq!(event.timestamp_ns, 12345);
     }
 
+    #[test]
+    fn watch_dcd_reports_an_edge_that_comes_while_the_stream_is_set_up() {
+        let (svc, dcd_tx, dcd_active) = test_service();
+        let telemetry = svc.channels["test-ch"].telemetry.clone();
+        let held = telemetry.lock().unwrap();
+        let client = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+                let request = Request::new(modem_api::DcdRequest { channel: "test-ch".into() });
+                let mut stream = svc.watch_dcd(request).await.unwrap().into_inner();
+                let first = stream.next().await.unwrap().unwrap().carrier_detected;
+                let second = stream.next().await.unwrap().unwrap().carrier_detected;
+                [first, second]
+            })
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while dcd_tx.receiver_count() == 0 {
+            assert!(std::time::Instant::now() < deadline, "no subscription before the snapshot");
+            std::thread::yield_now();
+        }
+        dcd_active.store(true, Ordering::Relaxed);
+        dcd_tx
+            .send(modem_api::DcdEvent {
+                channel: "test-ch".into(),
+                carrier_detected: true,
+                signal_rms: 0.5,
+                noise_rms: 0.01,
+                snr_db: 34.0,
+                timestamp_ns: 12345,
+            })
+            .unwrap();
+        drop(held);
+
+        assert_eq!(client.join().unwrap(), [true, true]);
+    }
+
     #[tokio::test]
     async fn watch_dcd_unknown_channel() {
         let (svc, _, _) = test_service();
