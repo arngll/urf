@@ -4729,3 +4729,20 @@ fn a_write_the_new_link_cannot_send_is_dropped_and_the_one_behind_it_goes_at_onc
     deliver(&mut lt, &frame_tx, &sabm_frame());
     assert_eq!(i_frames(&port_rx, Modulus::Mod8), [(Pid::X25Plp, Bytes::from(vec![0x20; 200]))]);
 }
+
+#[test]
+fn a_peers_link_a_network_layer_uses_is_not_ended_by_the_quiet_time() {
+    let (mut lt, frame_tx, port_rx) = peers_link();
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    let t0 = lt.timing.now;
+    let at = t0 + Duration::from_secs(100);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"rose"), at);
+    let rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(300)));
+    assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(599)));
+
+    rose.disconnect().unwrap();
+    stepped(&mut lt, t0 + Duration::from_secs(600));
+    assert!(controls(&port_rx).iter().any(is_disc));
+}
