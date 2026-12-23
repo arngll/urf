@@ -84,6 +84,23 @@ async fn a_route_change_forgets_every_next_hop() {
 }
 
 #[tokio::test]
+async fn at_most_1024_next_hops_are_kept() {
+    let mut fib = fib();
+    let far = |n: u16| {
+        let [high, low] = n.to_be_bytes();
+        IpAddr::V4(Ipv4Addr::new(44, 2, high, low))
+    };
+    for n in 0..1024 {
+        fib.next_hop(far(n)).await.unwrap();
+    }
+    fib.next_hop(far(0)).await.unwrap();
+    assert_eq!(fib.kernel().asked.next_hops.lock().unwrap().len(), 1024);
+    fib.next_hop(far(1024)).await.unwrap();
+    fib.next_hop(far(0)).await.unwrap();
+    assert_eq!(fib.kernel().asked.next_hops.lock().unwrap().len(), 1026);
+}
+
+#[tokio::test]
 async fn the_addresses_are_asked_once_until_they_change() {
     let mut fib = fib();
     let ours = vec![here(), here6()];

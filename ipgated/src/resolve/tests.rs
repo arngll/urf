@@ -101,6 +101,18 @@ fn three_requests_five_seconds_apart_then_host_unreachable() {
 }
 
 #[test]
+fn an_unreachable_address_is_forgotten_after_its_minute() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
+    for at in [5, 10, 15] {
+        resolve.tick(t0 + secs(at), OURS);
+    }
+    assert_eq!(resolve.deadline(), Some(t0 + secs(75)));
+    assert_eq!(resolve.tick(t0 + secs(75), OURS), vec![]);
+    assert_eq!(resolve.deadline(), None);
+}
+
+#[test]
 fn an_entry_used_twenty_minutes_after_it_was_learned_is_asked_again_and_still_used() {
     let (mut resolve, t0) = (resolve(), Instant::now());
     resolve.packet(t0, OURS, W1AW_AT, packet(W1AW_AT));
