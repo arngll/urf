@@ -1224,6 +1224,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn noop_and_check_tell_of_mail_that_came_and_messages_that_went() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let first = create_message(&ts);
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(answer(&mut conn, "A2 NOOP"), "A2 OK NOOP completed\r\n");
+        answer(&mut conn, "A3 STORE 2 +FLAGS (\\Deleted)");
+        create_message(&ts);
+        assert_eq!(answer(&mut conn, "A4 NOOP"), "* 3 EXISTS\r\nA4 OK NOOP completed\r\n");
+        ts.stores.messages.kill_message(first).unwrap();
+        assert_eq!(answer(&mut conn, "A5 CHECK"), "* 1 EXPUNGE\r\nA5 OK CHECK completed\r\n");
+        assert_eq!(
+            answer(&mut conn, "A6 FETCH 1:* (UID FLAGS)"),
+            "* 1 FETCH (UID 2 FLAGS (\\Deleted))\r\n\
+             * 2 FETCH (UID 3 FLAGS ())\r\n\
+             A6 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn check_and_close_need_a_mailbox_and_noop_does_not() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let mut conn = connection(&ts);
+        assert_eq!(answer(&mut conn, "A2 CLOSE"), "A2 OK CLOSE completed\r\n");
+        assert_eq!(answer(&mut conn, "A3 CLOSE"), "A3 BAD No mailbox selected\r\n");
+        assert_eq!(answer(&mut conn, "A4 CHECK"), "A4 BAD No mailbox selected\r\n");
+        assert_eq!(answer(&mut conn, "A5 NOOP"), "A5 OK NOOP completed\r\n");
+    }
+
+    #[tokio::test]
+    async fn a_select_that_fails_leaves_no_mailbox_selected() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(answer(&mut conn, "A2 SELECT Sent"), "A2 NO No such mailbox\r\n");
+        assert_eq!(answer(&mut conn, "A3 FETCH 1 FLAGS"), "A3 BAD No mailbox selected\r\n");
+    }
+
+    #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_bulletin(&ts);
