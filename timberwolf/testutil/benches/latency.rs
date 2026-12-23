@@ -111,7 +111,7 @@ fn bench_afsk_e2e_single(c: &mut Criterion) {
 fn bench_afsk_e2e_diversity(c: &mut Criterion) {
     let (audio, _) = afsk_hdlc_audio(10);
 
-    c.bench_function("e2e/afsk_6path_diversity", |b| {
+    c.bench_function("e2e/afsk_every_path_diversity", |b| {
         b.iter(|| black_box(afsk_pipeline_decode(black_box(&audio))));
     });
 }
