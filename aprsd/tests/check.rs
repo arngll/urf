@@ -15,7 +15,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (
             Some(0),
             "packetd: unix:/run/packetd/sessions.sock\n\
-             serve: tcp 127.0.0.1:60053\n\
+             serve: unix /run/aprsd/aprs.sock\n\
              aprs: KZ2X-5 on vhf1\n\
              beacon: every 10m\n\
              igate: noam.aprs2.net:14580, receive only\n"
@@ -54,7 +54,7 @@ fn check_names_every_key_its_schema_refuses() {
     std::fs::write(
         &config,
         "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
-         serve {\n    address tcp \"127.0.0.1\" 60053\n}\n\
+         serve {\n    address unix \"/run/aprsd/aprs.sock\"\n}\n\
          aprs {\n    id \"KZ2X-5\"\n    port \"vhf1\"\n    beacon {\n        interval \"10m\"\n        \
          simbol \"/\" \"#\"\n    }\n}\n",
     )

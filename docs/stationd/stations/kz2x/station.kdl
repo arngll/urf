@@ -79,7 +79,7 @@ services {
     }
 
     aprs {
-        address url "http://127.0.0.1:60053"
+        address unix "/run/aprsd/aprs.sock"
     }
 
     // stationd binds these and does the login; what it hands over is a

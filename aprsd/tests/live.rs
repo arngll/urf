@@ -19,35 +19,37 @@ fn a_position_heard_on_the_air_is_in_the_station_database_ubbnode_reads() {
     let sending =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
+    let serve = socket_at(&dir, "aprsd.sock");
     let config = write_file(
         &dir,
         "aprsd.kdl",
         &format!(
             r#"
 daemon {{
-    address url "{}"
+    address {}
 }}
 serve {{
-    address tcp "127.0.0.1" 0
+    address unix "{}"
 }}
 aprs {{
     id "N7LEM-9"
 }}
 "#,
-            hearing.sessions.url()
+            hearing.sessions.kdl(),
+            serve.display()
         ),
     );
-    let mut aprsd = testkit::process::spawn_publishing(
+    let aprsd = testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_aprsd")),
         &[config.to_str().unwrap()],
         &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    let serve = aprsd.bound("aprs", Duration::from_secs(10)).port();
+    testkit::wait::wait_for_socket("aprsd", &serve, Duration::from_secs(10));
 
     send_position(&bins, &sending.sessions.url());
 
-    let heard = heard(serve, "W1AW", 1, &aprsd);
+    let heard = heard(&serve, "W1AW", 1, &aprsd);
     assert_eq!(heard.last_port, "vhf");
     assert_eq!(heard.packet_count, 1);
     assert_eq!(heard.position, Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 0 }));
@@ -81,19 +83,18 @@ fn send_position(bins: &Bins, sessions: &str) {
     );
 }
 
-fn record(serve: u16, id: &str) -> Option<aprs_api::StationRecord> {
+fn record(serve: &Path, id: &str) -> Option<aprs_api::StationRecord> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let mut client = AprsClient::new(urf::dial::dial_lazy(
-            &std::net::SocketAddr::from(([127, 0, 0, 1], serve)).into(),
-        ));
+        let address = urf::dial::Address::Unix(serve.to_path_buf());
+        let mut client = AprsClient::new(urf::dial::dial_lazy(&address));
         let stations =
             client.stations(aprs_api::StationsRequest {}).await.unwrap().into_inner().stations;
         stations.into_iter().find(|s| s.id == id)
     })
 }
 
-fn heard(serve: u16, id: &str, packets: u32, aprsd: &ChildGuard) -> aprs_api::StationRecord {
+fn heard(serve: &Path, id: &str, packets: u32, aprsd: &ChildGuard) -> aprs_api::StationRecord {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(station) = record(serve, id).filter(|s| s.packet_count == packets) {
@@ -120,6 +121,7 @@ fn aprsd_hears_again_once_packetd_restarts() {
     let sending =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
+    let serve = socket_at(&dir, "aprsd.sock");
     let config = write_file(
         &dir,
         "aprsd.kdl",
@@ -129,31 +131,32 @@ daemon {{
     address unix "{}"
 }}
 serve {{
-    address tcp "127.0.0.1" 0
+    address unix "{}"
 }}
 aprs {{
     id "N7LEM-9"
 }}
 "#,
-            socket.display()
+            socket.display(),
+            serve.display()
         ),
     );
-    let mut aprsd = testkit::process::spawn_publishing(
+    let aprsd = testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_aprsd")),
         &[config.to_str().unwrap()],
         &dir.join("aprsd.log"),
         &[("RUST_LOG", "debug")],
     );
-    let serve = aprsd.bound("aprs", Duration::from_secs(10)).port();
+    testkit::wait::wait_for_socket("aprsd", &serve, Duration::from_secs(10));
     send_position(&bins, &sending.sessions.url());
-    heard(serve, "W1AW", 1, &aprsd);
+    heard(&serve, "W1AW", 1, &aprsd);
 
     drop(hearing);
     let _again = Packetd::start(&bins, &dir, "n7lem-again", &station);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         send_position(&bins, &sending.sessions.url());
-        let count = record(serve, "W1AW").map_or(0, |s| s.packet_count);
+        let count = record(&serve, "W1AW").map_or(0, |s| s.packet_count);
         if count > 1 {
             break;
         }

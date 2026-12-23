@@ -18,7 +18,8 @@ beforehand.  stationd's services are `telnet`, `ssh`, `http`, `smtp`,
 `pop3`, `imap`, `nntp`, `ftp`, `finger`, `relay`, `ttylink`,
 `ttylink.operator`, and each `spawn` block by its own name.  A listener
 that failed to start is logged and left out.  aprsd's one service is
-`aprs`.
+`aprs`.  A Unix socket is not in the list, because its path is the one
+that the configuration gives.
 
 **Presence means enabled.**  A service runs if its section is present in
 the file, and leaving the section out turns it off.
@@ -38,14 +39,14 @@ netrom {
     alias "LEM"
 }
 tnc {
-    address url "http://127.0.0.1:9100"
+    address unix "/run/packetd/sessions.sock"
 }
 telemetry {
     log_filter "info"
 }
 services {
     aprs {
-        address url "http://127.0.0.1:60053"
+        address unix "/run/aprsd/aprs.sock"
     }
     telnet { address tcp "127.0.0.1" 8010 }
     ssh { address tcp "*" 8022 }

@@ -4,8 +4,9 @@
 
 use urf::kdl::{
     Error, invalid, kdl_bool, kdl_duration, kdl_integer, kdl_node, kdl_position, kdl_str,
-    kdl_strings, required,
+    kdl_strings, required, string_of, tcp_address,
 };
+use urf::listen::Listen;
 use urf::types::aprs::Symbol;
 use urf::types::geo::Position;
 use urf::types::station;
@@ -86,7 +87,7 @@ mod tests {
         let daemon =
             Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
         assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
-        assert_eq!(daemon.serve, std::net::SocketAddr::from(([127, 0, 0, 1], 60053)));
+        assert_eq!(daemon.serve, Listen::Unix("/run/aprsd/aprs.sock".into()));
         let aprs = daemon.aprs;
         assert_eq!(
             (aprs.id.as_str(), aprs.ports),
@@ -127,7 +128,7 @@ mod tests {
     fn aprs(block: &str) -> Result<AprsConfig, Error> {
         Daemon::parse(&format!(
             "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
-             serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
+             serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
              aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
         ))
         .map(|daemon| daemon.aprs)
@@ -302,10 +303,10 @@ mod tests {
     #[test]
     fn the_weather_server_is_configured() {
         assert_eq!(
-            aprs(r#"weather { address url "http://127.0.0.1:50071"; interval "10m" }"#)
+            aprs(r#"weather { address url "http://wx.example.net:50071"; interval "10m" }"#)
                 .map(|a| a.weather),
             Ok(Some(AprsWeather {
-                address: "http://127.0.0.1:50071".parse().unwrap(),
+                address: "http://wx.example.net:50071".parse().unwrap(),
                 interval: std::time::Duration::from_secs(600),
             }))
         );
@@ -334,7 +335,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            aprs(r#"weather { address url "http://127.0.0.1:50071"; interval 0 }"#),
+            aprs(r#"weather { address unix "/run/weather.sock"; interval 0 }"#),
             Err(Error::Invalid(urf::kdl::Invalid {
                 key: "weather interval".into(),
                 value: "0".into(),
@@ -563,7 +564,7 @@ impl std::fmt::Display for Passcode {
 ///     address unix "/run/packetd/sessions.sock"
 /// }
 /// serve {
-///     address tcp "127.0.0.1" 60053
+///     address unix "/run/aprsd/aprs.sock"
 /// }
 /// aprs {
 ///     id "N7LEM-9"
@@ -578,7 +579,7 @@ pub struct Daemon {
     /// The address of packetd's session interface, a Unix socket or a URL.
     pub packetd: urf::dial::Address,
     /// The address on which ubbnode reaches this daemon.
-    pub serve: std::net::SocketAddr,
+    pub serve: Listen,
     pub aprs: AprsConfig,
 }
 
@@ -586,12 +587,26 @@ fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), Error> {
     let address = urf::kdl::nodes_named(block, "address")
         .find(|n| n.get(0).and_then(|v| v.as_string()) == Some("tcp"))
         .ok_or_else(|| Error::Missing(format!("{label}.address")))?;
-    Ok(urf::kdl::tcp_address(address, "address tcp")?)
+    Ok(tcp_address(address, "address tcp")?)
 }
 
 fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<urf::dial::Address, Error> {
     let key = format!("{label}.address");
     required(urf::kdl::service_address_in(block, &key)?, &key)
+}
+
+fn listen_address(block: &kdl::KdlDocument, label: &str) -> Result<Listen, Error> {
+    let key = format!("{label}.address");
+    let address = required(kdl_node(block, "address"), &key)?;
+    if let (Some("unix"), Some(path)) =
+        (address.get(0).and_then(|kind| kind.as_string()), address.get(1))
+    {
+        return Ok(Listen::Unix(string_of(&key, path)?.into()));
+    }
+    let (host, port) = tcp_address(address, "address tcp")?;
+    let ip: std::net::IpAddr =
+        host.parse().map_err(|_| invalid(&key, &host, "expected an IP address"))?;
+    Ok(Listen::Tcp(std::net::SocketAddr::new(ip, port)))
 }
 
 fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, Error> {
@@ -839,16 +854,9 @@ impl Daemon {
         let serve = kdl_node(&doc, "serve")
             .and_then(|n| n.children())
             .ok_or_else(|| Error::Missing("serve".into()))?;
-        let (host, port) = peer(serve, "serve")?;
-        let ip: std::net::IpAddr =
-            host.parse().map_err(|_| invalid("serve.address", &host, "expected an IP address"))?;
         let aprs = kdl_node(&doc, "aprs")
             .and_then(|n| n.children())
             .ok_or_else(|| Error::Missing("aprs".into()))?;
-        Ok(Self {
-            packetd,
-            serve: std::net::SocketAddr::new(ip, port),
-            aprs: AprsConfig::parse(aprs)?,
-        })
+        Ok(Self { packetd, serve: listen_address(serve, "serve")?, aprs: AprsConfig::parse(aprs)? })
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use urf::listen::Listen;
 use urf::types::duration::friendly;
 
 use super::{AprsConfig, Daemon};
@@ -8,7 +9,7 @@ impl Daemon {
     pub fn summary(&self) -> Vec<String> {
         let mut out = vec![
             format!("packetd: {}", self.packetd),
-            format!("serve: tcp {}", self.serve),
+            format!("serve: {}", listen(&self.serve)),
             station(&self.aprs),
         ];
         if let Some(beacon) = &self.aprs.beacon {
@@ -28,6 +29,13 @@ impl Daemon {
             out.push(format!("gps: {}:{}", gps.host, gps.port));
         }
         out
+    }
+}
+
+fn listen(at: &Listen) -> String {
+    match at {
+        Listen::Tcp(addr) => format!("tcp {addr}"),
+        Listen::Unix(path) => format!("unix {}", path.display()),
     }
 }
 

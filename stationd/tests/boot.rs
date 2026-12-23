@@ -177,7 +177,7 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "netrom: N7LEM-3 alias LEM",
-            "tnc: http://127.0.0.1:9100",
+            "tnc: unix:/run/packetd/sessions.sock",
             "tls: self-signed certificate",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
@@ -193,7 +193,7 @@ fn the_reference_config_passes_check() {
             "chat: answers at N7LEM-2, LEMCHT (quality 255)",
             "relay: 127.0.0.1:8772",
             "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
-            "aprs: at http://127.0.0.1:60053",
+            "aprs: at unix:/run/aprsd/aprs.sock",
             "",
         ]
         .join("\n")
@@ -212,7 +212,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     spawn TIP: /opt/local/sbin/axpad, answers at KZ2X-1, KZPAD (quality 235)\n\
                     beacon ID: to ID as KZ2X-1 on port vhf0 every 30m\n\
                     beacon BEACON: to BEACON on port vhf0 every 1h\n\
-                    aprs: at http://127.0.0.1:60053\n\
+                    aprs: at unix:/run/aprsd/aprs.sock\n\
                     ttylink: answers at KZ2X-4; KZ2X takes 2 calls over SSH on [::]:9030\n";
 
 #[test]

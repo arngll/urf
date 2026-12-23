@@ -6,7 +6,7 @@ daemon {
 }
 
 serve {
-    address tcp "127.0.0.1" 60053
+    address unix "/run/aprsd/aprs.sock"
 }
 
 aprs {

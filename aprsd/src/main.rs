@@ -15,6 +15,7 @@ use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::igate::Igate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use urf::listen::{Bound, Listen};
 use urf::packet;
 use urf::types::port;
 use urf::wire::link::Port;
@@ -103,17 +104,15 @@ fn weather_client(
     weather.map(|weather| WeatherClient::new(urf::dial::dial_lazy(&weather.address)))
 }
 
-async fn listening(
-    serve: std::net::SocketAddr,
-    port_file: Option<&camino::Utf8Path>,
-) -> anyhow::Result<tokio::net::TcpListener> {
-    let listener = tokio::net::TcpListener::bind(serve)
-        .await
-        .with_context(|| format!("binding {serve} for ubbnode"))?;
-    let at = listener.local_addr()?;
+async fn listening(serve: &Listen, port_file: Option<&camino::Utf8Path>) -> anyhow::Result<Bound> {
+    let listener =
+        urf::listen::bind(serve).await.with_context(|| format!("binding {serve} for ubbnode"))?;
+    let at = listener.at()?;
     tracing::info!("aprsd is serving ubbnode on {at}");
     let mut listeners = urf::port_file::Listeners::default();
-    listeners.add("aprs", at);
+    if let Listen::Tcp(at) = at {
+        listeners.add("aprs", at);
+    }
     listeners.publish(port_file)?;
     Ok(listener)
 }
@@ -152,10 +151,9 @@ async fn run(mut config: Daemon, port_file: Option<&camino::Utf8Path>) -> anyhow
         is_client::spawn_is_client(cfg, handle.is_lines(), rx, cancel.child_token());
     }
 
-    let listener = listening(config.serve, port_file).await?;
-    let serving = tonic::transport::Server::builder()
-        .add_service(serve::Service::server(handle))
-        .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
+    let listener = listening(&config.serve, port_file).await?;
+    let router = tonic::transport::Server::builder().add_service(serve::Service::server(handle));
+    let serving = urf::listen::serve(listener.incoming(), router);
 
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     tokio::select! {

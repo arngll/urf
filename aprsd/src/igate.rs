@@ -1365,7 +1365,7 @@ mod tests {
                 rx_only,
                 position,
                 weather: Some(crate::config::AprsWeather {
-                    address: "http://127.0.0.1:50071".parse().unwrap(),
+                    address: urf::dial::Address::Unix("/run/weather.sock".into()),
                     interval: Duration::from_secs(600),
                 }),
                 ..AprsConfig::default()
@@ -1461,7 +1461,7 @@ mod tests {
     fn configured(aprs: &str) -> Igate {
         let daemon = crate::config::Daemon::parse(&format!(
             "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
-             serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
+             serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
              aprs {{\n{aprs}\n}}\n"
         ))
         .unwrap();

@@ -309,15 +309,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_weather_server_is_asked_for_the_report() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("weather.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let now = weather_api::Report { temperature_c: Some(0.0), ..Default::default() };
         tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(weather_api::weather_server::WeatherServer::new(Conditions(now)))
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
         );
-        let channel = urf::dial::dial_lazy(&at.into());
+        let channel = urf::dial::dial_lazy(&urf::dial::Address::Unix(socket));
         let (mailbox, mut commands) = tokio::sync::mpsc::channel(1);
         super::ask_weather(WeatherClient::new(channel), aprsd::igate::WeatherFor::Query, mailbox)
             .await;
@@ -336,14 +337,16 @@ mod tests {
     async fn client_of(
         tx: tokio::sync::mpsc::Sender<Command>,
     ) -> aprs_api::aprs_client::AprsClient<tonic::transport::Channel> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("aprs.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(crate::serve::Service::server(Handle::new(tx, None)))
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
         );
-        aprs_api::aprs_client::AprsClient::new(urf::dial::dial_lazy(&at.into()))
+        let channel = urf::dial::dial(&urf::dial::Address::Unix(socket)).await.unwrap();
+        aprs_api::aprs_client::AprsClient::new(channel)
     }
 
     #[tokio::test]

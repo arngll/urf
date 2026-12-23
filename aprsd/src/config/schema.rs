@@ -7,11 +7,13 @@ use urf::kdl::schema::{
 
 static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
+static SERVE_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
+
 const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
 
 static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
-static SERVE: Section = Section { keys: &[key("address", Type::Addresses(&PEER_ADDRESS))] };
+static SERVE: Section = Section { keys: &[key("address", Type::Addresses(&SERVE_ADDRESS))] };
 
 static BEACON: Section = Section {
     keys: &[

@@ -28,7 +28,7 @@ daemon {
     address unix "/run/packetd/sessions.sock"
 }
 serve {
-    address tcp "127.0.0.1" 60053
+    address unix "/run/aprsd/aprs.sock"
 }
 aprs {
     id "N7LEM-9"
@@ -52,7 +52,7 @@ aprs {
         address tcp "127.0.0.1" 10110
     }
     weather {
-        address url "http://127.0.0.1:50071"
+        address unix "/run/weather/weather.sock"
         interval "10m"
     }
     object "LEMFEST" {
@@ -72,7 +72,8 @@ restarted, aprsd subscribes again.  It retries after 100 ms, doubling
 the wait to at most 30 s, and starts over from 100 ms once packetd
 answers.
 
-`serve.address` is where ubbnode reaches aprsd.
+`serve.address` is where ubbnode reaches aprsd: a Unix socket when both
+run on one host, or `tcp "host" port` when ubbnode runs on another.
 
 These keys of the `aprs` block describe the station:
 

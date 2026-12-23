@@ -540,15 +540,15 @@ mod tests {
             aprssend(&nowhere).await,
             vec![Response::Output("*** APRSSEND: the APRS daemon is gone\n".into())]
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
+        let socket = dir.path().join("aprs.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(aprs_api::aprs_server::AprsServer::new(ReceiveOnly))
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
         );
         assert_eq!(
-            aprssend(&at.into()).await,
+            aprssend(&urf::dial::Address::Unix(socket)).await,
             vec![Response::Output(
                 "*** APRSSEND: the APRS daemon is configured to receive only\n".into()
             )]
