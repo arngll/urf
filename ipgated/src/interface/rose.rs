@@ -116,9 +116,10 @@ impl Rose {
         released
     }
 
-    fn rebound(&mut self, shell: &mut impl Services, bound: bool) {
+    async fn rebound(&mut self, shell: &mut impl Services, bound: bool) {
         if !bound {
-            self.circuits.lost();
+            let held = self.circuits.lost();
+            self.steer(shell, held).await;
             self.side.lose_circuits();
         }
         shell.carrier(bound);
@@ -163,7 +164,7 @@ impl Carry for Rose {
         let now = shell.now();
         let steered = match heard {
             Heard::Bound(now_bound) if now_bound != bound => {
-                self.rebound(shell, now_bound);
+                self.rebound(shell, now_bound).await;
                 return now_bound;
             }
             Heard::Bound(_) => return bound,

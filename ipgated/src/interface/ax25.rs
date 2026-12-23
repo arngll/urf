@@ -145,8 +145,10 @@ impl Ax25 {
         if bound {
             self.mtu(shell).await;
         } else {
-            self.resolve.forget_waiting();
-            self.circuits.lost();
+            let waiting = self.resolve.forget_waiting();
+            self.act(shell, waiting).await;
+            let held = self.circuits.lost();
+            self.steer(shell, held).await;
             self.side.lose_circuits();
         }
         shell.carrier(bound);

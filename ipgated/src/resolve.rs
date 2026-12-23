@@ -270,8 +270,8 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
         actions
     }
 
-    pub(crate) fn forget_waiting(&mut self) {
-        self.waiting.clear();
+    pub(crate) fn forget_waiting(&mut self) -> Vec<Action<P, H>> {
+        std::mem::take(&mut self.waiting).into_values().map(|_| Action::Drop).collect()
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {

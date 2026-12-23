@@ -29,6 +29,13 @@ enum State {
 }
 
 impl State {
+    fn held(self) -> Option<Held> {
+        match self {
+            Self::Connecting { held } | Self::Closing { held } => held,
+            Self::Up { .. } | Self::Unreachable { .. } => None,
+        }
+    }
+
     fn last_carried(&mut self) -> Option<&mut Instant> {
         match self {
             Self::Up { last } => Some(last),
@@ -175,9 +182,10 @@ impl<K: Ord + Copy> Circuits<K> {
         due.chain(self.readers.values().map(|last| *last + IDLE)).min()
     }
 
-    pub(crate) fn lost(&mut self) {
-        self.table.clear();
+    pub(crate) fn lost(&mut self) -> Vec<Action<K>> {
         self.readers.clear();
+        let held = std::mem::take(&mut self.table).into_values().filter_map(State::held);
+        held.map(|_| Action::Drop).collect()
     }
 }
 

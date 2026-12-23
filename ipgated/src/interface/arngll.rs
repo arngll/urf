@@ -417,10 +417,11 @@ impl<V: Family> Arngll<V> {
         }
     }
 
-    fn rebound(&mut self, shell: &mut impl Services, now: bool, was: bool) -> bool {
+    async fn rebound(&mut self, shell: &mut impl Services, now: bool, was: bool) -> bool {
         self.bound = now;
         if !now {
-            self.resolve.forget_waiting();
+            let waiting = self.resolve.forget_waiting();
+            self.act(shell, waiting).await;
         }
         self.carrier(shell, None, was)
     }
@@ -492,7 +493,7 @@ impl<V: Family> Carry for Arngll<V> {
                 self.unacknowledged(shell, to, via, packet).await;
             }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
-            Heard::Bound(now) => return self.rebound(shell, now, bound),
+            Heard::Bound(now) => return self.rebound(shell, now, bound).await,
             other => shell.count(counted(&other)),
         }
         bound

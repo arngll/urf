@@ -867,7 +867,8 @@ host unreachable at once.
 Nothing is resumed after a failure.  ipgated attaches to packetd as
 kissemud does, retrying with a doubling backoff until packetd answers.
 If packetd goes away, the device loses its carrier, and every circuit
-and held packet is dropped, but the neighbor table is kept.
+and held packet is dropped, but the neighbor table is kept.  Each packet
+dropped this way is counted.
 `urf::packet` then registers again and binds the endpoints anew, as it
 does for every client, and the carrier returns when both are bound.  If
 the bind of an interface is refused because another client holds its
