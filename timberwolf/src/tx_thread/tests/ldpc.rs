@@ -14,8 +14,9 @@ fn encoder(fec: twmodem::psk::coding::Code, oqpsk: bool, rate: f32) -> TxEncoder
         baseband: twaudio::iq_adapter::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
+    let stream = stream_for(&modulation);
     let kind = modulation.modulation_type();
-    build_encoders(&[modulation], 48000.0).remove(&kind).unwrap()
+    build_encoders(&[modulation], stream).remove(&kind).unwrap()
 }
 
 fn expected(data: &[u8], parity: &[u8], oqpsk: bool, rate: f32) -> Vec<f32> {

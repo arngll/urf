@@ -1444,6 +1444,11 @@ With a stereo sound card, I is on the left channel and Q on the right.
 A radio with a complex baseband interface (an SDR) provides this
 natively.
 
+A channel with this path therefore opens both its audio input and its
+audio output in stereo.  Any other modulation on the same channel, which
+needs only one audio channel, is sent as the I of a signal whose Q is
+zero: its samples go to the left channel, and the right one is silent.
+
 ### Audio passband path
 
 This path is for standard sound cards and radio audio jacks:

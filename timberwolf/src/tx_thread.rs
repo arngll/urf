@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use twaudio::backend::{AudioOutput, StreamConfig};
+use twaudio::backend::{AudioOutput, Channels, StreamConfig};
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::channel::{Signal, Tx};
 
@@ -52,17 +52,21 @@ impl Drop for PttGuard<'_> {
 struct TxEncoder {
     modulator: Tx,
     iq_adapter: IqAdapter,
+    output: Channels,
 }
 
 impl TxEncoder {
     fn audio(&mut self, signal: Signal) -> Vec<f32> {
         match signal {
-            Signal::Real(samples) => samples,
+            Signal::Real(samples) => self.output.interleave_mono(samples),
             Signal::Iq(samples) => {
                 let mut real = vec![0.0; samples.len() * 2];
                 let len = self.iq_adapter.from_iq(&samples, &mut real);
                 real.truncate(len);
-                real
+                match self.iq_adapter.channels() {
+                    Channels::Mono => self.output.interleave_mono(real),
+                    Channels::Stereo => real,
+                }
             }
         }
     }
@@ -81,8 +85,9 @@ impl TxEncoder {
 
 fn build_encoders(
     modulations: &[ModulationConfig],
-    sample_rate: f32,
+    stream: StreamConfig,
 ) -> HashMap<Modulation, TxEncoder> {
+    let sample_rate = stream.sample_rate as f32;
     modulations
         .iter()
         .map(|modulation| {
@@ -95,6 +100,7 @@ fn build_encoders(
                 TxEncoder {
                     modulator: Tx::new(modulation.modem(), sample_rate),
                     iq_adapter: IqAdapter::new(iq_mode, sample_rate),
+                    output: stream.channels,
                 },
             )
         })
@@ -360,7 +366,7 @@ pub fn run_tx(
     mut transmitter: Transmitter,
     rx: &std::sync::mpsc::Receiver<TxRequest>,
 ) {
-    let mut encoders = build_encoders(&channel.modulations, channel.stream.sample_rate as f32);
+    let mut encoders = build_encoders(&channel.modulations, channel.stream);
     let mut next = None;
     while let Some(request) = next.take().or_else(|| rx.recv().ok()) {
         let Some(mut burst) = Burst::begin(request, channel) else {
@@ -393,9 +399,12 @@ mod tests {
     mod stereo;
 
     use super::*;
-    use twaudio::backend::Channels;
 
     const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
+
+    fn stream_for(modulation: &ModulationConfig) -> StreamConfig {
+        StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() }
+    }
 
     fn on_a_clear_channel(audio: impl AudioOutput) -> Transmitter {
         Transmitter {

@@ -20,7 +20,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     ];
     let chips: Vec<bool> =
         sequences.iter().flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0)).collect();
-    let expected = build_encoders(std::slice::from_ref(&modulation), 48000.0)
+    let expected = build_encoders(std::slice::from_ref(&modulation), stream_for(&modulation))
         .remove(&Modulation::Oqpsk)
         .unwrap()
         .burst(&chips, config::Framing::Ieee802154);
@@ -39,7 +39,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     run_tx(
         &Transmitting {
             channel_id: "dsss-test".into(),
-            stream: StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
+            stream: stream_for(&modulation),
             modulations: vec![modulation],
             tx_delay: None,
             tx_tail: None,

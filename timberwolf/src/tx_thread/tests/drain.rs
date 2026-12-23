@@ -80,8 +80,9 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
         };
         let modulation =
             if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
+        let stream = stream_for(&modulation);
         let kind = modulation.modulation_type();
-        let mut encoder = build_encoders(&[modulation], 48000.0).remove(&kind).unwrap();
+        let mut encoder = build_encoders(&[modulation], stream).remove(&kind).unwrap();
         let actual = encoder.burst(&[false, false], config::Framing::Hdlc);
         let length = if oqpsk { 69 } else { 67 };
         let at = |index: Option<usize>| index.and_then(|n| pulse.get(n)).copied().unwrap_or(0.0);

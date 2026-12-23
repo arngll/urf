@@ -76,7 +76,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
 }
 
 fn afsk() -> TxEncoder {
-    build_encoders(&[ModulationConfig::Afsk1200(vec![])], 48000.0)
+    build_encoders(&[ModulationConfig::Afsk1200(vec![])], MONO)
         .remove(&Modulation::Afsk1200)
         .unwrap()
 }

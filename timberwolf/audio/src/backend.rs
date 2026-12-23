@@ -20,6 +20,13 @@ impl Channels {
             Self::Stereo => 2,
         }
     }
+
+    pub fn interleave_mono(self, mono: Vec<f32>) -> Vec<f32> {
+        match self {
+            Self::Mono => mono,
+            Self::Stereo => mono.into_iter().flat_map(|sample| [sample, 0.0]).collect(),
+        }
+    }
 }
 
 /// Audio stream configuration.

@@ -60,6 +60,10 @@ impl IqAdapter {
         Self { mode, sample_rate, nco_phase: 0.0, nco_inc }
     }
 
+    pub fn channels(&self) -> Channels {
+        self.mode.channels()
+    }
+
     /// RX: convert real audio to complex baseband.
     ///
     /// For Direct mode, `real` contains interleaved stereo [L, R, L, R, ...].

@@ -10,8 +10,9 @@ fn encoder(oqpsk: bool, sps: usize) -> TxEncoder {
         baseband: twaudio::iq_adapter::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
+    let stream = stream_for(&modulation);
     let kind = modulation.modulation_type();
-    build_encoders(&[modulation], 48000.0).remove(&kind).unwrap()
+    build_encoders(&[modulation], stream).remove(&kind).unwrap()
 }
 
 #[test]

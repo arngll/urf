@@ -28,7 +28,7 @@ use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
 use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
-use twaudio::backend::{AudioBackend, AudioInput, AudioOutput, Channels, StreamConfig};
+use twaudio::backend::{AudioBackend, AudioInput, AudioOutput};
 use twaudio::cpal_backend::CpalBackend;
 
 /// Per-channel shared state accessible by the gRPC service.
@@ -163,13 +163,7 @@ struct AudioStreams {
 fn open_audio(backend: &dyn AudioBackend, ch: &config::ChannelConfig) -> Result<AudioStreams> {
     let stream = ch.stream();
     let output = backend
-        .open_output(
-            &ch.device,
-            &StreamConfig {
-                channels: Channels::Mono, // the output is always opened as mono
-                ..stream
-            },
-        )
+        .open_output(&ch.device, &stream)
         .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;
     // One audio input per channel, shared by its modulations.
     let input = backend
