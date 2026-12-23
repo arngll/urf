@@ -946,6 +946,11 @@ impl Router {
         }
     }
 
+    fn tell_what_is_gone(&mut self) {
+        self.tell_all_rifs(Telling::Negative { always: true });
+        self.table.forget_negative();
+    }
+
     /// A frame for this node: to its circuit.
     fn on_local(&mut self, via: Via<port::Num>, frame: &Frame) {
         let origin = frame.network.origin().id();
@@ -1073,8 +1078,14 @@ impl Router {
                 info!(%address, %alias, %quality, "advertising");
                 self.table.advertise(address, alias, quality);
             }
-            Addresses::Withdraw { address, alias } => self.table.withdraw(address, alias),
-            Addresses::Own(own_addresses) => self.table.own_are(own_addresses),
+            Addresses::Withdraw { address, alias } => {
+                self.table.withdraw(address, alias);
+                self.tell_what_is_gone();
+            }
+            Addresses::Own(own_addresses) => {
+                self.table.own_are(own_addresses);
+                self.tell_what_is_gone();
+            }
         }
     }
 
@@ -1235,6 +1246,7 @@ impl Router {
             }
             RouteCommand::Forget { node, reply } => {
                 let _ = reply.send(self.table.forget(node));
+                self.tell_what_is_gone();
             }
         }
     }
@@ -1698,8 +1710,7 @@ impl Linked<Option<Probe>> for Router {
         self.first_hops.retain(|id, hop| *hop != via || asking(id));
         self.table.link_lost(via);
         if self.table.interlink_lost(via) {
-            self.tell_all_rifs(Telling::Negative { always: true });
-            self.table.forget_negative();
+            self.tell_what_is_gone();
         }
         self.relink_later(via);
     }

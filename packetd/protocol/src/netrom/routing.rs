@@ -260,6 +260,10 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         !self.routes.is_empty() || !self.inp3.is_empty() || self.active || self.locked
     }
 
+    fn id_if_told(&self) -> Option<station::Id> {
+        (!self.told.is_empty()).then_some(self.id)
+    }
+
     fn keep_only_what_is_configured(&mut self) {
         *self = Self {
             locked: self.locked,
@@ -508,6 +512,7 @@ pub struct Table<P> {
     /// the quality each is advertised at.
     applications: BTreeMap<(station::Id, Alias), Quality>,
     own_addresses: BTreeSet<station::Id>,
+    gone: BTreeSet<station::Id>,
     /// This node's own entry, or an application's, has changed since
     /// the neighbors were last told what is new.
     own_new: bool,
@@ -522,6 +527,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             destinations: BTreeMap::new(),
             applications: BTreeMap::new(),
             own_addresses: BTreeSet::new(),
+            gone: BTreeSet::new(),
             own_new: false,
         }
     }
@@ -542,6 +548,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !self.forget(id)
                 && let Some(configured) = self.destinations.get_mut(&id)
             {
+                self.gone.extend(configured.id_if_told());
                 configured.keep_only_what_is_configured();
             }
         }
@@ -556,7 +563,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     pub fn withdraw(&mut self, address: station::Id, alias: Alias) {
-        self.applications.remove(&(address, alias));
+        let withdrawn = self.applications.remove(&(address, alias));
+        self.gone.extend(withdrawn.map(|_| address));
     }
 
     fn aliases_of(&self, address: station::Id) -> impl Iterator<Item = Alias> + '_ {
@@ -591,7 +599,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if self.is_local(id) {
             return None;
         }
-        reach(&mut self.destinations, id, self.params.max_destinations)
+        reach(&mut self.destinations, id, self.params.max_destinations, &mut self.gone)
     }
 
     /// What the node is.
@@ -681,7 +689,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if self.destinations.get(&destination).is_none_or(|d| d.locked) {
             return false;
         }
-        self.destinations.remove(&destination);
+        let removed = self.destinations.remove(&destination);
+        self.gone.extend(removed.and_then(|d| d.id_if_told()));
         true
     }
 
@@ -1015,14 +1024,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let Some(peer) = self.neighbors.get(&to).and_then(|n| n.inp3) else {
             return Vec::new();
         };
-        let mut rips =
-            if telling == Telling::Everything || (telling == Telling::New && self.own_new) {
-                self.own_rips()
-            } else {
-                Vec::new()
-            };
+        let mut rips = self.rips_beside_routes(to.id, telling);
         for d in self.destinations.values_mut() {
-            if d.id == to.id {
+            if d.id == to.id || self.applications.keys().any(|(address, _)| *address == d.id) {
                 continue;
             }
             let Some(best) = d.inp3.first().copied() else {
@@ -1047,6 +1051,15 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         Rif::framed(rips, paclen)
     }
 
+    fn rips_beside_routes(&self, to: station::Id, telling: Telling) -> Vec<Rip> {
+        match telling {
+            Telling::Everything => self.own_rips(),
+            Telling::New if self.own_new => self.own_rips(),
+            Telling::Negative { .. } => self.gone_rips(to),
+            Telling::New | Telling::Positive => Vec::new(),
+        }
+    }
+
     /// This node and its applications, each one hop away.
     fn own_rips(&self) -> Vec<Rip> {
         let own = Rip {
@@ -1065,10 +1078,30 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             .collect()
     }
 
+    fn gone_rips(&self, to: station::Id) -> Vec<Rip> {
+        let reached = |node: station::Id| {
+            self.destinations.get(&node).is_some_and(|d| d.best_inp3().is_some())
+        };
+        let ours =
+            |node: station::Id| node == self.params.node || self.aliases_of(node).next().is_some();
+        self.gone
+            .iter()
+            .copied()
+            .filter(|&node| node != to && !reached(node) && !ours(node))
+            .map(|node| Rip {
+                node,
+                hops: INP3_HOPS_NEGATIVE,
+                time: TargetTime::HORIZON,
+                options: Vec::new(),
+            })
+            .collect()
+    }
+
     /// The negative routes have been told: they go, the next best
     /// takes their place, and a destination with no way left at all
     /// goes unless it is active.
     pub fn forget_negative(&mut self) {
+        self.gone.clear();
         for d in self.destinations.values_mut() {
             d.inp3.retain(|r| !r.is_negative());
             if d.inp3.is_empty() {
@@ -1137,11 +1170,12 @@ fn alias_option(alias: Alias) -> Vec<RipOption> {
 /// The destination for `id`, making one when there is room, or room
 /// can be made: the worst unlocked, inactive destination goes, one
 /// with no routes before any with.
-fn reach<P: Copy + Ord + fmt::Debug>(
-    destinations: &mut BTreeMap<station::Id, Destination<P>>,
+fn reach<'a, P: Copy + Ord + fmt::Debug>(
+    destinations: &'a mut BTreeMap<station::Id, Destination<P>>,
     id: station::Id,
     max_destinations: NonZeroUsize,
-) -> Option<&mut Destination<P>> {
+    gone: &mut BTreeSet<station::Id>,
+) -> Option<&'a mut Destination<P>> {
     if !destinations.contains_key(&id) {
         if destinations.len() >= max_destinations.get() {
             let victim = destinations
@@ -1149,7 +1183,8 @@ fn reach<P: Copy + Ord + fmt::Debug>(
                 .filter(|d| !d.locked && !d.active)
                 .min_by_key(|d| d.best().map(|r| r.quality))?
                 .id;
-            destinations.remove(&victim);
+            let evicted = destinations.remove(&victim);
+            gone.extend(evicted.and_then(|d| d.id_if_told()));
         }
         destinations.insert(id, Destination::new(id));
     }

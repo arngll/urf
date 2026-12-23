@@ -2376,7 +2376,15 @@ came (split horizon, which the spec allows in place of poison reverse),
 never the neighbor itself, and never a route past the neighbor's own
 limits, a negative route going at the horizon with 31 hops.
 `forget_negative` drops what was told as negative; `interlink_lost`
-keeps each lost best route at the horizon until then;
+keeps each lost best route at the horizon until then.  The table also
+drops an address that its neighbors were told of when a destination is
+forgotten, when a destination's address becomes one of the station's own,
+when a full table evicts a destination, and when the last alias of an
+application is withdrawn.  It keeps such an address in `gone` until the
+next `forget_negative`, and `Negative` tells every INP3 neighbor that it
+is unreachable, unless the table has learned a new INP3 way there or the
+address is advertised here by then.  An address advertised here is told
+as this node's own, one hop away, whatever is known of another way to it.
 `transport_changed` moves every route through a neighbor with its
 transport time.  A NODES broadcast says an INP3-only destination at
 `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
@@ -3616,6 +3624,9 @@ LinBPQ's thresholds, moves every route through the neighbor
 `negative-delay`, `positive-delay` and `rif-interval` timers tell
 each INP3 neighbor what changed, by the thresholds in `rifs_for`;
 a neighbor lost has its routes told negative at once and forgotten.
+So is a destination that `RouteRemove` or a new list of the station's own
+addresses drops, and an application's address when its endpoint closes;
+one evicted from a full table waits for the `negative-delay` timer.
 A neighbor lost because its RTT went unanswered also has its link
 taken down (`Links::close`), as LinBPQ does (BPQINP3.c, "No Response
 - Kill all Nodes via this link", which forces the DISC) and as the
