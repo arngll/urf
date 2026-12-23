@@ -104,6 +104,11 @@ fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
         .stdin(Stdio::from(theirs.try_clone().unwrap()))
         .stdout(Stdio::from(theirs.try_clone().unwrap()))
         .stderr(Stdio::from(theirs));
+    // SAFETY: The closure runs in the child between `fork` and `exec`, and only
+    // calls `dup2`, which is safe there. `raw` is open, because we drop
+    // `station_theirs` after `spawn`. Nothing establishes that descriptor 3 is
+    // open or that we own it, but we use it only to name the descriptor that
+    // `dup2` replaces, and we forget `three` without closing it.
     unsafe {
         command.pre_exec(move || {
             let mut three = OwnedFd::from_raw_fd(3);
