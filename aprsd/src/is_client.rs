@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
@@ -103,8 +103,15 @@ async fn run_is_client(
 
 /// A connection to the server, logged in.
 struct Session {
-    lines: Lines<BufReader<OwnedReadHalf>>,
+    lines: Split<BufReader<OwnedReadHalf>>,
     writer: OwnedWriteHalf,
+}
+
+async fn next_line(
+    lines: &mut Split<BufReader<OwnedReadHalf>>,
+) -> Result<Option<String>, std::io::Error> {
+    let line = lines.next_segment().await?;
+    Ok(line.map(|line| String::from_utf8_lossy(&line).trim_end_matches('\r').to_owned()))
 }
 
 /// Connect to the APRS-IS server and authenticate.
@@ -114,10 +121,10 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
     stream.set_nodelay(true)?;
 
     let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut lines = BufReader::new(reader).split(b'\n');
 
     // Read server banner.
-    if let Some(banner) = lines.next_line().await? {
+    if let Some(banner) = next_line(&mut lines).await? {
         log::info!("APRS-IS: {banner}");
     }
 
@@ -129,7 +136,7 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
     log::info!("APRS-IS: sent login for {}", config.id);
 
     // Read login response.
-    if let Some(response) = lines.next_line().await? {
+    if let Some(response) = next_line(&mut lines).await? {
         if response.contains("unverified") && config.passcode.is_some() {
             log::warn!("APRS-IS: login unverified (bad passcode?)");
         } else {
@@ -154,7 +161,7 @@ async fn relay(
             _ = cancel.cancelled() => return Ok(()),
 
             // Inbound: server → igate.
-            line = lines.next_line() => {
+            line = next_line(&mut lines) => {
                 match line {
                     Ok(Some(line)) => {
                         // Skip server comments (lines starting with '#').
