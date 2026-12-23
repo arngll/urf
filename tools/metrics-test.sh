@@ -342,6 +342,11 @@ holds 'the clone counts in the crate of its first file' \
   '.clones == {"alpha": 1, "beta": 0, "gamma": 0, "inner": 0}'
 expect 'a block duplicated in two crates, with those two measured' 0 -p alpha -p beta --snapshot
 holds 'narrowed, a clone between two crates counts in neither' '.clones == {"alpha": 0, "beta": 0}'
+expect 'a forced rebaseline records a clone between two crates' 0 --rebaseline --force
+expect 'narrowed to the crate the clone counts in, a rebaseline passes' 0 -p alpha --rebaseline
+holds 'a narrowed rebaseline keeps the clone counts' \
+  '.clones == {"alpha": 1, "beta": 0, "gamma": 0, "inner": 0}' "$baseline"
+expect 'with every crate measured, the clone is in the baseline' 0
 rm "$ws/alpha/src/shared.rs" "$ws/beta/src/shared.rs"
 
 # Test code is measured separately, wherever it is.

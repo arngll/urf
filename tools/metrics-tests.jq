@@ -134,12 +134,31 @@ def none: {blocked: false, violations: []};
    | {name: "an invalid baseline fails", got: (try (compare(.; snap({})) | "compared") catch .),
       want: "invalid metrics baseline"}),
 
-  {name: "rebasing a narrowed run keeps the other crates",
+  {name: "rebasing a narrowed run keeps the other crates and every clone count",
    got: rebase(snap({"a/x.rs::::f": [9, 9, 9], "b/x.rs::::g": [1, 0, 1]}; {a: 2, b: 3});
                snap({"a/x.rs::::h": [1, 1, 1]}; {a: 1});
                {crates: [{name: "a", dir: "a"}, {name: "b", dir: "b"}], selected: ["a"]})
         | {functions, clones},
-   want: {functions: {"a/x.rs::::h": [1, 1, 1], "b/x.rs::::g": [1, 0, 1]}, clones: {a: 1, b: 3}}},
+   want: {functions: {"a/x.rs::::h": [1, 1, 1], "b/x.rs::::g": [1, 0, 1]}, clones: {a: 2, b: 3}}},
+
+  {name: "rebasing a narrowed run records no clone count for a new crate",
+   got: rebase(snap({}; {a: 2}) | .test_clones = {a: 1};
+               snap({}; {b: 0}) | .test_clones = {b: 0};
+               {crates: [{name: "a", dir: "a"}, {name: "b", dir: "b"}], selected: ["b"]})
+        | {clones, test_clones},
+   want: {clones: {a: 2}, test_clones: {a: 1}}},
+
+  {name: "a first baseline from a narrowed run has no clone counts",
+   got: rebase(null; snap({"a/x.rs::::f": [1, 0, 1]}; {a: 0}) | .test_clones = {a: 0};
+               {crates: [{name: "a", dir: "a"}, {name: "b", dir: "b"}], selected: ["a"]})
+        | {functions, clones, test_clones},
+   want: {functions: {"a/x.rs::::f": [1, 0, 1]}, clones: {}, test_clones: {}}},
+
+  {name: "rebasing a run of the whole workspace replaces the clone counts",
+   got: rebase(snap({}; {a: 2, b: 3}) | .test_clones = {a: 1, b: 1};
+               snap({}; {a: 1, b: 3}) | .test_clones = {a: 0, b: 1}; null)
+        | {clones, test_clones},
+   want: {clones: {a: 1, b: 3}, test_clones: {a: 0, b: 1}}},
 
   {name: "the snapshot keys by file, scopes and name, test items apart",
    got: measure([measured("open"; [3, 2, 14]), measured("probe"; [2, 1, 5]),
