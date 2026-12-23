@@ -2507,7 +2507,12 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
   the neighbor is `Lost` and measuring starts over after the
   interval.  The first reflection establishes the interlink; each
   gives RTT (never 0), SRTT by LinBPQ's 80/20, and the transport
-  time, half the SRTT and never 0; a change of more than 100 ms since
+  time, half the SRTT and never 0.  LinBPQ divides the 80 and the 20
+  parts by 100 separately, so there a steady round trip of under
+  50 ms smooths down to 0, which in an RTT message means not measured,
+  and starts again from the next round trip.
+  packetd divides their sum, so a steady round trip stays where it is
+  and a measured SRTT is never 0.  A change of more than 100 ms since
   routes were last told is `Measured::Changed`.  A round trip over
   `max_rtt` is not believed.  The neighbor's own message says its
   SRTT (kept when under the horizon), alias, software and flags.

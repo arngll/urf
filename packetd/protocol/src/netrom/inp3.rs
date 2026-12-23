@@ -44,6 +44,7 @@
 //! what to send and when a neighbor is lost.
 
 use std::net::Ipv4Addr;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use ipnet::Ipv4Net;
@@ -640,6 +641,11 @@ pub enum Measured {
     Same,
 }
 
+fn smoothed(srtt: NonZeroU32, rtt: NonZeroU32) -> NonZeroU32 {
+    let ticks = (srtt.get() * 80 + rtt.get() * 20) / 100;
+    NonZeroU32::new(ticks).unwrap_or(NonZeroU32::MIN)
+}
+
 /// The RTT measurement of one neighbor.
 #[derive(Debug, Clone)]
 pub struct Probe {
@@ -647,7 +653,7 @@ pub struct Probe {
     /// The epoch of the clock in our messages.
     epoch: Instant,
     phase: Phase,
-    srtt: Option<u32>,
+    srtt: Option<NonZeroU32>,
     last: u32,
     /// Half the smoothed round trip, never 0: the transport time.
     increment: u32,
@@ -706,7 +712,7 @@ impl Probe {
 
     /// The smoothed round trip, once measured.
     pub fn srtt(&self) -> Option<Duration> {
-        self.srtt.map(of_ticks)
+        self.srtt.map(|srtt| of_ticks(srtt.get()))
     }
 
     /// The neighbor's smoothed round trip to us, once it said.
@@ -737,7 +743,7 @@ impl Probe {
         self.waiting = Some((id, now));
         RttMessage {
             sent: self.ticks(now),
-            srtt: self.srtt.unwrap_or(0),
+            srtt: self.srtt.map_or(0, NonZeroU32::get),
             last: self.last,
             id,
             alias: self.params.alias,
@@ -786,17 +792,15 @@ impl Probe {
             return None;
         }
         self.waiting = None;
-        let rtt = self.ticks(now).saturating_sub(message.sent).max(1);
-        if u128::from(rtt) * 10 > self.params.max_rtt.as_millis() {
+        let rtt = NonZeroU32::new(self.ticks(now).saturating_sub(message.sent))
+            .unwrap_or(NonZeroU32::MIN);
+        if u128::from(rtt.get()) * 10 > self.params.max_rtt.as_millis() {
             return None;
         }
-        self.last = rtt;
-        let srtt = match self.srtt {
-            None => rtt,
-            Some(srtt) => (srtt * 80) / 100 + (rtt * 20) / 100,
-        };
+        self.last = rtt.get();
+        let srtt = self.srtt.map_or(rtt, |srtt| smoothed(srtt, rtt));
         self.srtt = Some(srtt);
-        self.increment = (srtt / 2).max(1);
+        self.increment = (srtt.get() / 2).max(1);
         if self.phase != Phase::Established {
             self.phase = Phase::Established;
             self.told = self.increment;
