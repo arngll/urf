@@ -49,6 +49,14 @@ impl<T: Clone + PartialEq> Copies<'_, T> {
         }
         changed
     }
+
+    fn promote(self, absent: impl Fn(&T) -> bool) -> bool {
+        if absent(self.heard) || self.stated == self.heard {
+            return false;
+        }
+        self.stated.clone_from(self.heard);
+        true
+    }
 }
 
 pub(crate) fn apply_update(
@@ -103,15 +111,21 @@ pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool
     let waited = record
         .last_modified
         .is_none_or(|modified| now.duration_since(modified) >= PROMOTE_THRESHOLD);
-    let differs = record.second_homebbs.is_some() && record.second_homebbs != record.first_homebbs;
-    if !(waited && differs) {
+    if !waited {
         return false;
     }
-    record.first_homebbs = record.second_homebbs.clone();
-    record.first_qth = record.second_qth.clone();
-    record.first_zip = record.second_zip.clone();
-    record.changed = true;
-    true
+    let homebbs = Copies { stated: &mut record.first_homebbs, heard: &mut record.second_homebbs }
+        .promote(Option::is_none);
+    let qth = Copies { stated: &mut record.first_qth, heard: &mut record.second_qth }
+        .promote(String::is_empty);
+    let zip = Copies { stated: &mut record.first_zip, heard: &mut record.second_zip }
+        .promote(String::is_empty);
+    let promoted = homebbs || qth || zip;
+    if promoted {
+        record.changed = true;
+        record.last_modified = Some(now);
+    }
+    promoted
 }
 
 fn said_or_unknown(text: &str) -> &str {

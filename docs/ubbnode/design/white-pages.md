@@ -37,18 +37,23 @@ the value we last heard.  What a station says about itself sets both.
 An inference or a guess sets only the secondary copy, unless there is no
 primary value yet, in which case it sets both.
 
-When the secondary copy has differed from the primary for thirty days,
-it is promoted: it becomes the primary.  The records therefore follow a
-station that moves, but a single stray message does not move it.  Only
-the station itself can change the primary at once.
+When a record has not changed for thirty days, each secondary copy that
+differs from its primary is promoted: it becomes the primary.  The three
+are promoted independently, so a station that keeps its home BBS and
+moves house gets its new QTH.  The thirty days run from the last change
+to anything in the record, and a promotion is itself a change, dated
+when it happens, so the next broadcast includes it.  The records
+therefore follow a station that moves, but a single stray message does
+not move it.  Only the station itself can change the primary at once.
 
 ## What is refused
 
-The White Pages keep a record only for a callsign of three to seven
-characters, made up of letters, digits and a hyphen, with at least one
-letter and one digit.  The reserved names a network uses for services
-are never kept: AMPR, CMS, FILE, GATEWAY, MCAST, RELAY, RMS, SERVER,
-SMTP, SWITCH, SYNC, SYSOP, SYSTEM and WINLINK.
+The White Pages keep a record only for a callsign of three to six
+letters and digits, with at least one of each.  An SSID is dropped, so
+all of an operator's stations share one record.  The reserved names a
+network uses for services are never kept: AMPR, CMS, FILE, GATEWAY,
+MCAST, RELAY, RMS, SERVER, SMTP, SWITCH, SYNC, SYSOP, SYSTEM and
+WINLINK.
 
 An update older than the record it would change is refused.  Every
 update, refused or not, counts as having seen the station.
@@ -56,7 +61,8 @@ update, refused or not, counts as having seen the station.
 ## What a broadcast says
 
 A White Pages broadcast is a message with one line for each record that
-has changed, is not older than the operator's limit, and has a home BBS:
+has changed, last changed no more than five days ago (`BROADCAST_AGE`,
+the same limit as LinBPQ's), and has a home BBS:
 
 ```
 On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle
