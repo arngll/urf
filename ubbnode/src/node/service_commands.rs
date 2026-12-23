@@ -463,6 +463,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn aprs_says_that_aprsd_cannot_be_reached_to_a_caller_and_to_a_sysop() {
+        let dir = tempfile::tempdir().unwrap();
+        let nowhere = urf::dial::Address::Unix(dir.path().join("aprsd"));
+        let handles =
+            AprsHandles { aprs: urf::aprs::client::Client::connect(&nowhere), position: None };
+        let mut state = test_state();
+        let gone = vec![Response::Output("*** APRS: the APRS daemon is gone\n".into())];
+        let aprs = Binding::compiled_in(APRS);
+        let mut caller = CommandStack::new(vec![Box::new(DefinitionsParser::<AprsCommands>::new(
+            aprs,
+            handles.clone(),
+        ))]);
+        assert_eq!(caller.dispatch("aprs", &mut state).await, gone);
+        let aprs = Binding::compiled_in(APRS_SYSOP);
+        let mut sysop = CommandStack::new(vec![Box::new(
+            DefinitionsParser::<AprsSysopCommands>::new(aprs, handles),
+        )]);
+        assert_eq!(sysop.dispatch("aprs", &mut state).await, gone);
+    }
+
+    #[tokio::test]
     async fn the_status_commands_are_worth_their_text() {
         let (shared, cancel) = crate::test_util::spawn_station();
         std::mem::forget(cancel);
