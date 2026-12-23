@@ -14,7 +14,7 @@ use urf::wire::rose::{Cause, Party, Workaround};
 use urf::wire::station::NeighborOptions;
 
 mod support;
-use support::{Caller, Exited, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
+use support::{Caller, Exited, FAR_X121, Heard, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
 
 fn id(callsign: &str) -> station::Id {
     station::Id::try_from(callsign).unwrap()
@@ -63,7 +63,12 @@ fn a_600_octet_write_on_a_rose_socket_reaches_the_far_station_as_one_message_in_
     let near = support::Lsockemud::rose();
     let far = support::far_rose_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(write_600_octets(&near, &far, 3));
+    let lengths = runtime.block_on(async {
+        let mut heard = Heard::on_vhf(&far, "KZ2X", "KZ2Y").await;
+        write_600_octets(&near, &far, 3).await;
+        heard.rose_data(600).await
+    });
+    assert_eq!(lengths, [253, 253, 94]);
 }
 
 #[test]

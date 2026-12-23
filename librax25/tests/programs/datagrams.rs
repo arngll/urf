@@ -9,7 +9,7 @@ use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Received;
 
-use crate::calls::{Station, established, until};
+use crate::calls::{INTERFACES, Station, established, until};
 use crate::program::{Linking, Program, Running};
 
 fn address(callsign: &str, ssid: u32) -> v1::ax25::Address {
@@ -155,6 +155,30 @@ fn a_connected_datagram_socket_preloaded_writes_to_its_peer_and_reads_from_it() 
 #[test]
 fn a_connected_datagram_socket_linked_statically_writes_to_its_peer_and_reads_from_it() {
     connected(Linking::Static);
+}
+
+#[test]
+fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_the_option_without_its_first_octet() {
+    let configured = format!(
+        "{INTERFACES}\nneighbor \"N0CALL\" {{ options {{ drop-first-datagram-octet; }}; }}\n"
+    );
+    let station = Station::serving(&configured, "ax0");
+    let program = run(&station, Linking::Linked, "connected");
+    until(|| station.recorder.sent().len() == 1);
+    station.recorder.hears(0, heard("KZ2X-1", b"reply"));
+    let expected = "socket: descriptor EDOM\n\
+                    bind: 0 EDOM\n\
+                    connect: 0 EDOM\n\
+                    write: 5 EDOM\n\
+                    recvfrom: 4 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 N0CALL via G4KLX\n\
+                    \x20 data: 65 70 6c 79\n\
+                    getpeername: 0 EDOM\n\
+                    \x20 length: 72\n\
+                    \x20 N0CALL via G4KLX\n\
+                    close: 0 EDOM\n";
+    assert_eq!(program.output(), expected);
 }
 
 fn seqpacket(linking: Linking) {

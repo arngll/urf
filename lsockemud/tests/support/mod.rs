@@ -15,6 +15,7 @@ use testkit::{LogDir, log_dir, socket_at, write_file};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
+use urf::codec::rose::packet::{Kind, Unread};
 use urf::dial;
 use urf::packet::{
     Arrival, Calls, Circuit, Closed, Endpoint, Handle, Monitor, NotConnected, Received,
@@ -146,22 +147,28 @@ impl Lsockemud {
 
     pub fn rose_unrouted() -> Self {
         let user = format!("user {} \"{ROSE_USER}\"\n", rustix::process::getuid().as_raw());
-        let started = Self::start_as(
-            |station| RoseNode::unrouted(with_a_node(station), NEAR_X121),
-            &format!("{ROSE_INTERFACE}{user}"),
-        );
-        std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
-        std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
-        started
+        Self::start_rose(
+            &DEFAULTS,
+            |station| rose_node(with_a_node(station), NEAR_X121, DEFAULTS.rose, ""),
+            &user,
+        )
     }
 
     fn rose_with(timers: &Timers, users: &str) -> Self {
         let node = RoseNode { address: NEAR_X121, neighbor: "KZ2Y", neighbor_address: FAR_X121 };
-        let started = Self::start_with(
+        Self::start_rose(
             timers,
             |station| node.configured(with_a_node(station), timers.rose),
-            &format!("{ROSE_INTERFACE}{users}"),
-        );
+            users,
+        )
+    }
+
+    fn start_rose(
+        timers: &Timers,
+        configured: impl FnOnce(Station) -> Station,
+        users: &str,
+    ) -> Self {
+        let started = Self::start_with(timers, configured, &format!("{ROSE_INTERFACE}{users}"));
         std::fs::write(started.libax25.join("etc/ax25/nrports"), NRPORTS).unwrap();
         std::fs::write(started.libax25.join("etc/ax25/rsports"), RSPORTS).unwrap();
         started
@@ -571,7 +578,7 @@ pub fn far_rose_node(near: &Lsockemud) -> Packetd {
 }
 
 pub fn far_rose_node_unrouted(near: &Lsockemud) -> Packetd {
-    let station = RoseNode::unrouted(Station::new("KZ2Y", &near.ether.at), FAR_X121);
+    let station = rose_node(Station::new("KZ2Y", &near.ether.at), FAR_X121, DEFAULTS.rose, "");
     Packetd::start(&near.bins, &near.dir, "kz2y", &station.port("vhf", "2m"))
 }
 
@@ -602,14 +609,12 @@ impl RoseNode<'_> {
     fn configured(&self, station: Station, timers: &str) -> Station {
         let Self { address, neighbor, neighbor_address } = self;
         let route = format!("route \"{neighbor_address}\" via=\"{neighbor}\" port=\"vhf\"");
-        station
-            .block(&format!("rose {{\n    max-calls 50\n    {timers}\n}}\n"))
-            .rose(address, &route)
+        rose_node(station, address, timers, &route)
     }
+}
 
-    fn unrouted(station: Station, address: &str) -> Station {
-        station.block("rose {\n    max-calls 50\n}\n").rose(address, "")
-    }
+fn rose_node(station: Station, address: &str, timers: &str, route: &str) -> Station {
+    station.block(&format!("rose {{\n    max-calls 50\n    {timers}\n}}\n")).rose(address, route)
 }
 
 pub async fn learned(at: &Packetd, node: &str) {
@@ -861,6 +866,19 @@ impl Heard {
                 return seen.frame;
             }
         }
+    }
+}
+
+impl Heard {
+    pub async fn rose_data(&mut self, octets: usize) -> Vec<usize> {
+        let mut lengths = Vec::new();
+        while lengths.iter().sum::<usize>() < octets {
+            let packet = self.frame().await.info;
+            if let Some(Unread { kind: Kind::Data { length }, .. }) = Unread::parse(packet) {
+                lengths.push(length);
+            }
+        }
+        lengths
     }
 }
 

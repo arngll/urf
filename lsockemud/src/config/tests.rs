@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proptest::collection::vec;
+use proptest::collection::{btree_map, btree_set, vec};
 use proptest::prelude::*;
 use rustix::process::Uid;
 use urf::types::netrom::Alias;
@@ -306,6 +306,29 @@ fn a_neighbor_with_no_options_block_has_no_options() {
 }
 
 #[test]
+fn an_options_block_with_nothing_in_it_gives_a_neighbor_no_options() {
+    let config = parse("neighbor \"KZ2Y-5\" { options {}; }\n").unwrap();
+    let expected = BTreeMap::from([(id("KZ2Y-5"), BTreeSet::new())]);
+    assert_eq!(config.neighbors, Neighbors(expected));
+}
+
+#[test]
+fn a_neighbor_that_is_not_a_string_is_refused() {
+    assert_eq!(error("neighbor 5\n"), "neighbor = \"5\": expected a string");
+}
+
+#[test]
+fn an_erratum_is_reproduced_toward_the_whole_address_that_names_it() {
+    let config =
+        parse("neighbor \"KZ2Y-5\" { options { drop-first-datagram-octet; }; }\n").unwrap();
+    let reproduces =
+        |address| config.neighbors.reproduces(Erratum::DropFirstDatagramOctet, id(address));
+    assert!(reproduces("KZ2Y-5"));
+    assert!(!reproduces("KZ2Y"), "another SSID of the same callsign");
+    assert!(!reproduces("KZ2Y-6"), "another SSID of the same callsign");
+}
+
+#[test]
 fn a_neighbor_is_named_once() {
     assert_eq!(
         error(
@@ -358,11 +381,34 @@ fn configuration_like() -> impl Strategy<Value = String> {
     .prop_map(|pieces| pieces.concat())
 }
 
+fn neighbors() -> impl Strategy<Value = Neighbors> {
+    let errata = btree_set(Just(Erratum::DropFirstDatagramOctet), 0..=1);
+    btree_map(any::<station::Id>(), errata, 0..8).prop_map(Neighbors)
+}
+
+fn written(neighbors: &Neighbors) -> String {
+    let block = |(address, errata): (&station::Id, &BTreeSet<Erratum>)| {
+        let options: String = errata.iter().map(|erratum| format!("{erratum}; ")).collect();
+        format!("neighbor \"{address}\" {{ options {{ {options}}}; }}\n")
+    };
+    neighbors.0.iter().map(block).collect()
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn any_text_is_a_configuration_or_is_refused(text in configuration_like()) {
         let _ = Config::parse(&text);
+    }
+
+    #[test]
+    fn any_text_after_a_daemon_block_is_a_configuration_or_is_refused(text in configuration_like()) {
+        let _ = parse(&text);
+    }
+
+    #[test]
+    fn neighbors_are_read_as_they_are_written(neighbors in neighbors()) {
+        prop_assert_eq!(parse(&written(&neighbors)).unwrap().neighbors, neighbors);
     }
 }

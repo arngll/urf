@@ -553,6 +553,14 @@ fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_drop_first_datagram_octe
 }
 
 #[test]
+fn a_neighbors_option_is_for_its_whole_address() {
+    let socket = connected(dgram());
+    let hello = Received { source: id("N0CALL-5"), ..text_to_kz2x_1(b"hello") };
+    let read = socket.delivery(&hello, &interfaces(), &dropping_n0calls_first_octet()).unwrap();
+    assert_eq!(read.datagram, Bytes::from_static(b"hello"));
+}
+
+#[test]
 fn with_pidincl_a_datagram_socket_reads_a_frame_from_such_a_neighbor_whole() {
     let socket = with_pidincl(connected(dgram()));
     let hello = text_to_kz2x_1(b"hello");

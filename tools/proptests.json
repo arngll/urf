@@ -96,13 +96,14 @@
   },
   "lsockemud/src/config.rs::Config": {
     "decode_only": "the configuration is read, never written back",
-    "never_panics": "lsockemud::bin/lsockemud config::tests::any_text_is_a_configuration_or_is_refused"
+    "never_panics": "lsockemud::bin/lsockemud config::tests::any_text_after_a_daemon_block_is_a_configuration_or_is_refused"
   },
   "lsockemud/src/config.rs::Interface": {
     "covered_by": "lsockemud/src/config.rs::Config"
   },
-  "lsockemud/src/config.rs::Neighbor": {
-    "covered_by": "lsockemud/src/config.rs::Config"
+  "lsockemud/src/config.rs::Neighbors": {
+    "round_trip": "lsockemud::bin/lsockemud config::tests::neighbors_are_read_as_they_are_written",
+    "never_panics": "lsockemud::bin/lsockemud config::tests::any_text_after_a_daemon_block_is_a_configuration_or_is_refused"
   },
   "lsockemud/src/config.rs::User": {
     "covered_by": "lsockemud/src/config.rs::Config"

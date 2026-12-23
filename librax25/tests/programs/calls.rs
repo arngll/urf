@@ -22,7 +22,7 @@ use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
 use crate::program::{FORTIFIED, Linking, Program, Running};
 use crate::script;
 
-const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
+pub const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
 pub struct Station {
     pub lsockemud: Daemon,

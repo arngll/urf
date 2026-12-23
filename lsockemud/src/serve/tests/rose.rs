@@ -559,6 +559,25 @@ async fn with_rose_qbitincl_the_first_octet_says_whether_a_packet_is_qualified_e
 }
 
 #[tokio::test]
+async fn a_rose_write_longer_than_the_circuits_largest_packet_arrives_split() {
+    let (_lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    let long: Vec<u8> = (0..40_000u32).map(|n| (n % 251) as u8).collect();
+    send(&socket, &long, None);
+    assert_eq!(written(&recorder, 2).await, [&long[..32_639], &long[32_639..]]);
+}
+
+#[tokio::test]
+async fn a_qualified_rose_write_longer_than_the_circuits_largest_packet_is_dropped() {
+    let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
+    assert_eq!(lsockemud.call(&socket, rose_option(ROSE_QBITINCL, 1)).await, done(&[]));
+    let long = [&[1][..], &[b'x'; 32_640]].concat();
+    send(&socket, &long, None);
+    send(&socket, b"\x01pad\r", None);
+    assert_eq!(qualified(&recorder, 1).await, [&b"pad\r"[..]]);
+    assert_eq!(recorder.written(0), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
 async fn a_reset_leaves_the_circuit_carrying_and_the_cause_as_it_was() {
     let (lsockemud, recorder, socket) = on_a_rose_circuit().await;
     recorder.resets_rose(0, Cause { cause: 0x07, diagnostic: 0x01 });
