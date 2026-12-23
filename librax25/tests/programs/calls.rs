@@ -676,8 +676,8 @@ fn a_program_reading_while_the_far_end_disconnects_never_reads_0() {
 #[test]
 fn a_read_of_nothing_once_lsockemud_has_stopped_is_enotconn() {
     let mut station = Station::start(Some(established()));
-    let program = station.run(Linking::Linked, &[Path::new("lsockemud-stopped")]);
-    until(|| station.recorder.connects().len() == 1);
+    let mut program = station.run(Linking::Linked, &[Path::new("lsockemud-stopped")]);
+    program.printed("socket: descriptor EDOM\nbind: 0 EDOM\nconnect: 0 EDOM\n");
     station.lsockemud.stop();
     let expected = "socket: descriptor EDOM\n\
                     bind: 0 EDOM\n\
