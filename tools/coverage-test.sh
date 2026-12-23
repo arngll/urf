@@ -112,7 +112,7 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
                   snap([1, 1000]; {"timberwolf/src/a.rs": {lines: [900, 1000]}})),
      want: {blocked: false, violations: [], lines: {baseline: null, current: 0.1}}},
 
-    {name: "new files meet 80 under packetd/src and timberwolf, none elsewhere, and every line under packetd/protocol/src",
+    {name: "new files meet 80 under packetd/src and timberwolf, 90 under packetd/protocol, none elsewhere, and every line under packetd/protocol/src",
      got: compare(snap([894, 1000]; {});
                   snap([894, 1000]; {"packetd/src/new.rs": f([799, 1000]; [1, 1]),
                                      "packetd/src/ok.rs": f([800, 1000]; [0, 1]),
@@ -121,7 +121,8 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
                                      "timberwolf/modem/src/new.rs": f([79, 100]; [1, 1]),
                                      "packetd/testkit/src/new.rs": f([1, 10]; [1, 1]),
                                      "ubbnode/src/new.rs": f([0, 10]; [0, 1])})).violations,
-     want: [{kind: "new_file", file: "packetd/src/new.rs", metric: "lines", limit: 80, current: 79.9},
+     want: [{kind: "new_file", file: "packetd/protocol/src/new.rs", metric: "lines", limit: 90, current: 89.9},
+            {kind: "new_file", file: "packetd/src/new.rs", metric: "lines", limit: 80, current: 79.9},
             {kind: "new_file", file: "timberwolf/modem/src/new.rs", metric: "lines", limit: 80, current: 79},
             {kind: "incomplete", file: "packetd/protocol/src/new.rs", metric: "lines", limit: 100, current: 89.9},
             {kind: "incomplete", file: "packetd/protocol/src/ok.rs", metric: "lines", limit: 100, current: 90}]},
