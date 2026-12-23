@@ -200,6 +200,37 @@ mod tests {
         assert_eq!(encode(&[true]).len(), 1 + TAIL);
     }
 
+    fn pairs(a: &str, b: &str) -> Vec<(bool, bool)> {
+        a.bytes().zip(b.bytes()).map(|(a, b)| (a == b'1', b == b'1')).collect()
+    }
+
+    fn table_g_7() -> Vec<bool> {
+        "101100010011000000".bytes().map(|bit| bit == b'1').collect()
+    }
+
+    fn table_g_8() -> Vec<(bool, bool)> {
+        pairs("110100010000011011000000", "100011000001011101000000")
+    }
+
+    #[test]
+    fn a_lone_one_bit_is_sent_as_the_connection_vectors_171_and_133() {
+        assert_eq!(encode(&[true]), pairs("1111001", "1011011"));
+    }
+
+    #[test]
+    fn the_signal_field_of_ieee_802_11a_is_encoded_as_its_table_g_8() {
+        assert_eq!(encode(&table_g_7()), table_g_8());
+    }
+
+    #[test]
+    fn table_g_8_of_ieee_802_11a_decodes_to_its_signal_field() {
+        let llr = |bit: bool| if bit { -1.0 } else { 1.0 };
+        let llrs: Vec<(f32, f32)> =
+            table_g_8().into_iter().map(|(g1, g2)| (llr(g1), llr(g2))).collect();
+        let decoded = ViterbiDecoder::new().decode(&llrs);
+        assert_eq!(decoded, [table_g_7(), vec![false; TAIL]].concat());
+    }
+
     #[test]
     fn one_step_from_the_start_state_reaches_states_0_and_32() {
         let trellis = Trellis::new();

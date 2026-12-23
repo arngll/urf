@@ -170,6 +170,18 @@ mod tests {
         assert_eq!(&decoded[..data.len()], &data[..], "GPU Viterbi decode should match input");
     }
 
+    #[test]
+    #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
+    fn table_g_8_of_ieee_802_11a_decodes_to_its_signal_field() {
+        let g1 = "110100010000011011000000";
+        let g2 = "100011000001011101000000";
+        let llrs: Vec<(f32, f32)> =
+            g1.bytes().zip(g2.bytes()).map(|(a, b)| (llr(a == b'1'), llr(b == b'1'))).collect();
+        let field: Vec<bool> = "101100010011000000000000".bytes().map(|bit| bit == b'1').collect();
+        let gpu = GpuViterbi::new().expect("a GPU adapter");
+        assert_eq!(gpu.decode(&llrs), field);
+    }
+
     fn coded_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
         let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
         let mut soft = |bit: bool| llr(bit) + (rng.f32() - 0.5) * 3.0;
