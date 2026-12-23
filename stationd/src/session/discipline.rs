@@ -261,7 +261,8 @@ mod tests {
                 mode: Mode::Cooked,
                 charset: Charset::Ascii,
             };
-            let bridged = start(near, ours, config);
+            let terminal = Terminal { config, hold: Duration::ZERO };
+            let bridged = start(near, ours, terminal);
             assert!(bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n").await);
             let mut heard = Vec::new();
             while heard.len() < expected.len() {
@@ -272,5 +273,78 @@ mod tests {
             }
             assert_eq!(String::from_utf8(heard).unwrap(), expected, "{line_ending:?}");
         }
+    }
+
+    const HOLD: Duration = Duration::from_millis(20);
+
+    fn attached(hold: Duration) -> (Attachment, Circuit) {
+        let (near, far) = urf::circuit::pair(16);
+        let config = tty::Config {
+            echo: None,
+            line_ending: LineEnding::Cr,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        (attach(near, Terminal { config, hold }), far)
+    }
+
+    async fn hear(far: &mut Circuit) -> Received {
+        tokio::time::timeout(Duration::from_secs(3600), far.recv())
+            .await
+            .expect("the circuit hears something within the hour")
+            .expect("the circuit is up")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn writes_within_the_hold_go_out_together_when_it_ends() {
+        let (attachment, mut far) = attached(HOLD);
+        let began = tokio::time::Instant::now();
+        attachment.writer.write_str("one\n").await.unwrap();
+        attachment.writer.write_str("two\n").await.unwrap();
+        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\rtwo\r")));
+        assert_eq!(began.elapsed(), HOLD);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_sends_what_is_held_at_once() {
+        let (attachment, mut far) = attached(HOLD);
+        let began = tokio::time::Instant::now();
+        attachment.writer.write_str("prompt> ").await.unwrap();
+        attachment.writer.flush().await.unwrap();
+        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"prompt> ")));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
+        let (attachment, mut far) = attached(HOLD);
+        let began = tokio::time::Instant::now();
+        attachment.writer.write_str("go ahead\n").await.unwrap();
+        attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
+        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"go ahead\r")));
+        let binary = urf::types::circuit::Terminal::Binary(true);
+        assert_eq!(hear(&mut far).await, Received::Terminal(binary));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn as_much_output_as_can_be_held_goes_at_once() {
+        let (attachment, mut far) = attached(HOLD);
+        let began = tokio::time::Instant::now();
+        let output = Bytes::from(vec![b'x'; 4096]);
+        attachment.writer.write_text(output.clone()).await.unwrap();
+        assert_eq!(hear(&mut far).await, Received::Data(output));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_with_no_hold_goes_out_as_it_is_written() {
+        let (attachment, mut far) = attached(Duration::ZERO);
+        let began = tokio::time::Instant::now();
+        attachment.writer.write_str("one\n").await.unwrap();
+        attachment.writer.write_str("two\n").await.unwrap();
+        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\r")));
+        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"two\r")));
+        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 }

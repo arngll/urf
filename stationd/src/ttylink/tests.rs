@@ -14,6 +14,7 @@ use urf::types::station;
 use urf::types::time::Clock;
 
 use super::{Call, Port};
+use crate::session::Terminal;
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -34,13 +35,14 @@ fn port(slots: usize) -> Port {
     Port::new(&config, &id("KZ2X"), &id("N7LEM"), Clock::fixed(at))
 }
 
-fn radio() -> urf::tty::Config {
-    urf::tty::Config {
+fn radio() -> Terminal {
+    let config = urf::tty::Config {
         echo: None,
         line_ending: LineEnding::Cr,
         mode: Mode::Cooked,
         charset: Charset::Ascii,
-    }
+    };
+    Terminal { config, hold: Duration::from_millis(20) }
 }
 
 struct End {
