@@ -23,6 +23,7 @@ const SHORT_REPLY: usize = 256;
 const LONGEST_WAIT_SECONDS: i64 = 5;
 // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
+const SCM_PIDFD: c_int = 4;
 
 #[derive(Clone, Copy)]
 pub(crate) enum OnExec {
@@ -72,10 +73,17 @@ impl Rights {
     }
 
     pub(crate) fn attached(&self, header: &msghdr) -> Option<Descriptor> {
-        let carried = header.msg_controllen >= RIGHTS as _
-            && self.header.cmsg_level == libc::SOL_SOCKET
-            && self.header.cmsg_type == libc::SCM_RIGHTS;
-        carried.then(|| Descriptor::new(self.fds[0]))
+        if header.msg_controllen < RIGHTS as _ || self.header.cmsg_level != libc::SOL_SOCKET {
+            return None;
+        }
+        match self.header.cmsg_type {
+            libc::SCM_RIGHTS => Some(Descriptor::new(self.fds[0])),
+            SCM_PIDFD => {
+                drop(Descriptor::new(self.fds[0]));
+                None
+            }
+            _ => None,
+        }
     }
 }
 

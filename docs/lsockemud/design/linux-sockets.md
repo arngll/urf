@@ -736,8 +736,10 @@ descriptors as fit in the room it is given, and a peer on an ordinary
 Unix-domain socket may send several in one message.  The length the
 library gives is therefore that of a control message with one
 descriptor, `CMSG_LEN(sizeof(int))`, without the padding that follows
-it, in which a second would fit.  The kernel discards the rest.  `read`
-and `readv` cannot receive a descriptor, so a call they remove from the
+it, in which a second would fit.  The kernel discards the rest.  When
+the program has set `SO_PASSPIDFD` on the socket, the kernel puts a
+descriptor for the sending process in that room if the message carries
+no other, and `recv` closes that one too.  `read` and `readv` cannot receive a descriptor, so a call they remove from the
 queue is disconnected, as the section on departures says.
 
 A receiving function reads `CLOCK_MONOTONIC` before it makes the real
