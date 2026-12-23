@@ -9,7 +9,7 @@ server {
         // Unix domain socket for local clients (preferred).
         unix "/run/timberwolf/modem.sock"
     }
-    // Uncomment to enable TLS (required for non-localhost TCP).
+    // Uncomment to enable TLS on the TCP listeners.
     // tls {
     //     cert "/etc/timberwolf/server.crt"
     //     key "/etc/timberwolf/server.key"
