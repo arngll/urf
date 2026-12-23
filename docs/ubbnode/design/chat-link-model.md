@@ -363,10 +363,12 @@ moves the failure elsewhere
   `ReadFrame`, `LinkDrop`, `UserJoin`, `UserLeave`, `ChangeTopic`) ends
   with a comparison.  For each linked circuit, the end sends the
   difference between what is due and what was told, then records what is
-  due as told.  It sends node links first, then joins (each followed by
-  a topic frame, even for the default topic), then topic frames for
-  users whose topic changed, then leaves, then unlinks, so that a frame
-  never names a node the far end does not know.
+  due as told.  (stationd records only the changes that it could queue
+  in full, and closes a link that has fallen too far behind to take
+  one.  The model has no such limit.)  It sends node links first, then
+  joins (each followed by a topic frame, even for the default topic),
+  then topic frames for users whose topic changed, then leaves, then
+  unlinks, so that a frame never names a node the far end does not know.
 - A new link starts with an empty told set at both ends, so the state
   a new link sends is the comparison's difference for it, and the
   other links are told of the new node by the same comparison.

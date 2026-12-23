@@ -38,8 +38,8 @@ loop {
         make the circuit's channel; notify the server (LinkTaskUp, or
             LinkAnswered), handing it the sender
         bridge loop: forward data bidirectionally, until the circuit
-            ends, the server sends Close, or a newer answered circuit
-            replaces it
+            ends, the server sends Close, or the server lets a newer
+            answered circuit replace it
     on disconnect / failure:
         notify the server (LinkDisconnected / LinkConnectFailed)
         sleep(backoff_delay), or wake for an answered circuit or /F
@@ -93,12 +93,23 @@ The task owns:
 - **Answered channel** (`mpsc::Receiver<Circuit>`), which carries
   circuits on which this link's node called us.  The router passes each
   call for chat to `Handle::answer`, which knows the node of each
-  configured link.  If the caller is not one of them, its circuit is
-  handed back to the router and the caller becomes a chat user.  As in
-  LinBPQ's `rtloginl`, a newer circuit replaces the one the task has:
-  the server's `link_answered` drops the old link's users and nodes
-  before it waits for the caller's `*RTL`.  It first sends a line made
-  up of `[BPQChatServer-`, our version and `]`, as LinBPQ's chat server
+  configured link.  If the caller is not one of them, but is a chat node
+  that a link has told us of, it is told that no chat link to it is
+  configured here, and is disconnected.  Any other caller's circuit is
+  handed back to the router and the caller becomes a chat user.
+
+  As in LinBPQ's `rtloginl`, a newer circuit replaces the one the task
+  has: the server's `link_answered` drops the old link's users and nodes
+  before it waits for the caller's `*RTL`.  There is one exception.
+  While our own call is waiting for `OK`, the task asks the server
+  (`Server::may_replace`) whether to yield, and if our callsign orders
+  before the caller's, it does not.  The task then tells the caller that
+  the link is refused and disconnects the newer circuit
+  ([chat-link-model.md](chat-link-model.md), Where stationd does not
+  follow LinBPQ).
+
+  On a circuit it answers, the server first sends a line made up of
+  `[BPQChatServer-`, our version and `]`, as LinBPQ's chat server
   does on every circuit it answers.  This is necessary because a LinBPQ
   caller sends `*RTL` only once it has read that line.  The caller takes
   the text after the dash as our version (`ProcessChatConnectScript`,
@@ -137,8 +148,8 @@ handshake state.  A line that begins with either string and has more
 text after it must not be mistaken for a successful handshake.
 
 Frame decoding splits the positional fields according to the frame type.
-Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic
-and Keepalive have two; NodeUnlink, Poll and PollResp have one.  The
+Join, Leave, UserInfo, Send and NodeLink have three fields; Data, Topic,
+Keepalive and NodeUnlink have two; Poll and PollResp have one.  The
 final field keeps its complete text, including spaces.  A QTH, topic,
 message or version string of several words therefore reaches the server,
 and is relayed, intact.  This matches the field splitting in LinBPQ's

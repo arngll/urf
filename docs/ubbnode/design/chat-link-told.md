@@ -62,7 +62,11 @@ what the link should be told with what it was told.  It then sends:
 - an unlink or a leave for what is no longer due;
 - a topic frame for a user whose topic differs.
 
-It then records the new told set.
+It records each of these changes in the told set as it queues the change
+for the link.  If a link has fallen so far behind that a change cannot
+be queued in full, neither that change nor any after it is recorded, and
+that link is closed ([chat-link-tasks.md](chat-link-tasks.md)).  The
+same comparison also runs every 10 seconds.
 
 A new link starts with an empty told set at both ends, so the first
 comparison sends the whole state on it, as LinBPQ's `state_tell` does.
@@ -201,9 +205,10 @@ The code is `stationd/src/chat/server.rs` and `types.rs` beside it.
 - **One function, `tell_links`,** compares and sends for every linked
   link.
 - **Frame handlers** record what they read, and `tell_links` runs after
-  each frame.  They do not relay joins, leaves, topics, node links or
-  unlinks, because the comparison sends them.  What users say is still
-  relayed frame by frame (`handle_data_frame`).
+  each frame and on the 10-second timer.  They do not relay joins,
+  leaves, topics, node links or unlinks, because the comparison sends
+  them.  What users say is still relayed frame by frame
+  (`handle_data_frame`).
 - **Local user moves** (`arrived`, `departed_here`, `moved`) call
   `tell_links`.
 - **Loop closing** (`heard_again`): when the later link is not the one
@@ -264,13 +269,14 @@ per linked node, and send on what the told sets and split horizon allow.
 
 The channels are kept in `chat::roster::Roster`.  It holds the users
 and, updated in every step that adds, removes or moves one, each topic's
-subscribers: its local users, and each link with the number of users
-heard on it who are in the topic.  A link subscribes to a topic while a
-user heard on it is in the topic, not because its told set holds one.  A
-line a local user says goes once to the topic's local subscribers and
-its subscribing links.  A line read from a link goes to the subscribing
-links on which its node is not known.  A topic with no subscribers is
-dropped.
+subscribers: how many local users are in it, and each link with the
+number of users heard on it who are in the topic.  Which local users
+they are is known to the hub (`stationd/src/hub.rs`), which publishes to
+them.  A link subscribes to a topic while a user heard on it is in the
+topic, not because its told set holds one.  A line a local user says
+goes once to the topic's local subscribers and its subscribing links.  A
+line read from a link goes to the subscribing links on which its node is
+not known.  A topic with no subscribers is dropped.
 
 ## Plan
 
