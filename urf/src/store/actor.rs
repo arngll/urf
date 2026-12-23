@@ -14,8 +14,9 @@
 //! send a closure and block on a bounded(1) reply channel for the result,
 //! which carries any error.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::time::Duration;
 
 use rusqlite::{CachedStatement, Connection, Params, Row, Transaction, TransactionBehavior};
 
@@ -30,7 +31,10 @@ const STATEMENT_CACHE: usize = 128;
 const PRAGMAS: &str = "PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;";
 
-const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 5000;";
+const LOCK_RETRY: Duration = Duration::from_millis(10);
+
+const WARN_AFTER_RETRIES: i32 = 500;
+
 const WAL: &str = "PRAGMA journal_mode = WAL;";
 const WAIT_FOR_WRITER: &str = "BEGIN IMMEDIATE; COMMIT;";
 
@@ -54,9 +58,9 @@ impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
     pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
-        conn.execute_batch(BUSY_TIMEOUT)?;
+        conn.busy_handler(Some(wait_for_lock(path.to_owned())))?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
         immediate(&conn, |tx| tx.execute_batch(schema))?;
@@ -120,13 +124,24 @@ impl DbActor {
     }
 }
 
-fn wal(conn: &Connection) -> Result<(), StoreError> {
-    match conn.execute_batch(WAL) {
-        Err(err) if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
-            conn.execute_batch(WAIT_FOR_WRITER)?;
-            conn.execute_batch(WAL).map_err(StoreError::from)
+fn wait_for_lock(database: PathBuf) -> impl FnMut(i32) -> bool + Send + 'static {
+    move |retries| {
+        if retries == WARN_AFTER_RETRIES {
+            log::warn!("{}: still waiting for another connection's lock", database.display());
         }
-        done => done.map_err(StoreError::from),
+        std::thread::sleep(LOCK_RETRY);
+        true
+    }
+}
+
+fn wal(conn: &Connection) -> Result<(), StoreError> {
+    loop {
+        match conn.execute_batch(WAL) {
+            Err(err) if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+                conn.execute_batch(WAIT_FOR_WRITER)?;
+            }
+            done => return done.map_err(StoreError::from),
+        }
     }
 }
 
@@ -180,6 +195,7 @@ impl<'c> Reader<'c> {
         self.prepare_cached(sql)?.query_row(params, f)
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

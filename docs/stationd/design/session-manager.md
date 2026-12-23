@@ -52,10 +52,10 @@ same time.  SQLite is built for this:
   writer and the writer does not block readers; there is one writer
   at a time; every process must be on the same host, since WAL does
   not work over a network filesystem.
-- `busy_timeout` (<https://www.sqlite.org/c3ref/busy_timeout.html>)
-  installs a busy handler that sleeps and retries for up to the given
-  time when another connection holds the lock, instead of failing
-  with `SQLITE_BUSY` at once.
+- A busy handler (<https://www.sqlite.org/c3ref/busy_handler.html>) is
+  called when another connection holds the lock, and SQLite tries again
+  for as long as the handler asks it to, instead of failing with
+  `SQLITE_BUSY` at once.
 - Transactions (<https://www.sqlite.org/lang_transaction.html>):
   `BEGIN DEFERRED` starts no write; a later write must upgrade the
   read, and if another connection has written meanwhile the upgrade
@@ -70,17 +70,26 @@ read-modify-write runs inside one, as do schema creation and migration
 when a store is opened.  Each process has one connection per database,
 on the `DbActor` thread.
 
-`urf/src/store/actor.rs` opens every store.  It sets `busy_timeout`
-(5000 ms) first and then changes the database to WAL.  Changing a
-database that is not yet in WAL is itself a read and then a write:
-SQLite reads the header and then upgrades to write it.  If another
-connection holds the write lock, as happens when several processes open
-a new database together, the upgrade fails with `SQLITE_BUSY` at once,
-without the busy handler.  When `PRAGMA journal_mode = WAL` returns
-`SQLITE_BUSY`, the open therefore waits for the other writer with `BEGIN
-IMMEDIATE; COMMIT;`, which does use the busy handler, and sets WAL once
-more.  By then the database is in WAL and nothing is left to write.  A
-second `SQLITE_BUSY` fails the open.
+`urf/src/store/actor.rs` opens every store.  It first installs a busy
+handler that sleeps 10 ms and asks SQLite to try again, with no limit on
+the number of tries.  The lock is held by another of the station's
+programs for the length of one transaction, and the kernel releases it
+if that program dies, so the wait ends.  How long it takes depends on
+how busy the machine is, and a time limit would lose a write on a loaded
+machine that a moment later could have been made.  A wait of about five
+seconds is logged once as a warning, which names the database.
+
+The store then changes the database to WAL.  Changing a database that is
+not yet in WAL is itself a read and then a write: SQLite reads the
+header and then upgrades to write it.  If another connection holds the
+write lock, as happens when several processes open a new database
+together, the upgrade fails with `SQLITE_BUSY` at once, without the busy
+handler.  When `PRAGMA journal_mode = WAL` returns `SQLITE_BUSY`, the
+open therefore waits for the other writer with `BEGIN IMMEDIATE;
+COMMIT;`, which does use the busy handler, and sets WAL again.  The
+other writer may have been changing the database to WAL, in which case
+nothing is left to write, or it may only have been waiting in the same
+way, so the open repeats the two steps until the change succeeds.
 
 `synchronous = NORMAL` is set after the change to WAL.  The change is a
 write in rollback mode, where SQLite says NORMAL can leave the database
