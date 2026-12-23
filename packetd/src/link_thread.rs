@@ -160,8 +160,8 @@ struct Timing {
     now: Instant,
     /// When each timer is due, while it runs.
     timers: Deadlines,
-    /// When the link was last in use: data delivered to the session,
-    /// or data the session wrote taken into the transmit window.  The
+    /// When the link was last in use: data delivered,
+    /// or data taken into the transmit window.  The
     /// kill timer reaps a link idle in both directions for
     /// `kill_timeout`.
     last_data: Option<Instant>,
@@ -1914,6 +1914,7 @@ impl LinkThread {
             self.no_tap(owner, data.len());
             return;
         }
+        self.timing.last_data = Some(self.timing.now);
         let session = if self.owner(owner).is_none() {
             let (attachment, session) = session::attach();
             self.owners[owner as usize] = Some(Owned::new(attachment));

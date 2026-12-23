@@ -5816,7 +5816,9 @@ them only for a link to a station no route names, such as one that
 called in.
 
 A port's `kill-timeout` disconnects a link that has carried no data for
-that long, unless a network layer still uses it.  Until a network layer
+that long, unless a network layer still uses it.  Data is what the link
+sends and what it delivers, in either direction, for a text circuit, a
+circuit under a listed PID or a network layer alike.  Until a network layer
 has finished with a link, the timer ends only what clients have on it.
 When a text circuit, or a circuit under a listed PID, is on such a link
 and the link has carried no data for the length of `kill-timeout`, the
