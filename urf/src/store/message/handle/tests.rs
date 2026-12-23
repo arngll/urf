@@ -657,6 +657,28 @@ fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
 }
 
 #[test]
+fn a_store_whose_messages_have_bids_longer_than_twelve_octets_gives_each_a_new_one_when_it_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("test.db");
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    drop(store);
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
+                 (1, 'P', 'W1AW', 'N7LEM', '', 'N7LEM_DIDADIT_1', '2023-11-14T22:13:20Z'), \
+                 (1234567, 'P', 'W1AW', 'N7LEM', '', '1234567_N7LEM', '2023-11-14T22:13:20Z');",
+        )
+        .unwrap();
+
+    let store = Handle::open(&db_path, &crate::test_util::test_call()).unwrap();
+    let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
+    assert_eq!((bid(1).as_str(), bid(1_234_567).as_str()), ("1_N7LEM", "BBS_5DJ29NFB"));
+    assert!(store.has_bid(&bid(1)).unwrap());
+    assert!(store.has_bid(&bid(1_234_567)).unwrap());
+}
+
+#[test]
 fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");

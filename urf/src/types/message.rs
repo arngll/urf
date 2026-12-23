@@ -997,6 +997,20 @@ mod selection_tests {
         assert_eq!(Bid::new("12345_N7LEM").unwrap().to_string(), "12345_N7LEM");
     }
     #[test]
+    fn a_bid_is_at_most_twelve_octets() {
+        assert_eq!(Bid::new("123456_N7LEM").as_deref(), Some("123456_N7LEM"));
+        assert_eq!(Bid::new("1234567_N7LEM"), None);
+        assert_eq!(Bid::new("ÅÅÅÅÅÅ").as_deref(), Some("ÅÅÅÅÅÅ"));
+        assert_eq!(Bid::new("ÅÅÅÅÅÅ1"), None);
+    }
+    #[test]
+    fn an_assigned_bid_is_the_number_and_the_bbs_or_a_hash_of_them_when_that_is_too_long() {
+        let bbs = |text| station::Id::parse(text).unwrap();
+        assert_eq!(Bid::assigned(Id(1234), &bbs("N7LEM-1")).as_str(), "1234_N7LEM-1");
+        assert_eq!(Bid::assigned(Id(12345), &bbs("N7LEM-1")).as_str(), "BBS_ENFG8KVZ");
+        assert_eq!(Bid::assigned(Id(u32::MAX), &bbs("N7LEM")).as_str(), "BBS_2TD6Y0AS");
+    }
+    #[test]
     fn a_hashed_bid_is_twelve_characters_that_depend_on_where_each_part_ends() {
         assert_eq!(Bid::hashed(Origin::Smtp, &[b"ab", b"c"]).as_str(), "SMTP0XMP2CYC");
         assert_eq!(Bid::hashed(Origin::Nntp, &[b"a", b"bc"]).as_str(), "NNTPZF1FFS71");

@@ -479,3 +479,35 @@ async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
     );
     assert_eq!(ts.stores.messages.message_count().unwrap(), 2, "nothing is stored");
 }
+
+#[tokio::test]
+async fn webmail_refuses_a_bid_longer_than_twelve_characters() {
+    let (ts, router, cookie) = webmail_station("N7LEM", false);
+    let (content_type, body) = build_multipart_body(&[
+        ("to", None, b"ALL"),
+        ("subject", None, b"Hi"),
+        ("body", None, b"text"),
+        ("msg_type", None, b"B"),
+        ("bid", None, b"1234567_N7LEM"),
+    ]);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    let status = response.status();
+    let page = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let page = String::from_utf8_lossy(&page);
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains(
+            "<p class=\"error\">A BID is at most twelve characters and has no spaces</p>"
+        ),
+        "{page}"
+    );
+    assert_eq!(ts.stores.messages.message_count().unwrap(), 2, "nothing is stored");
+}

@@ -643,7 +643,7 @@ mod tests {
                 originator(),
                 any::<String>(),
                 proptest::option::of("[^\\s]+"),
-                "[^\\s]+".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
+                "[^\\s]{1,3}|[!-~]{1,12}".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
                 any::<String>(),
                 msg_type(),
             )
