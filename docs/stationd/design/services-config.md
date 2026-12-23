@@ -129,12 +129,12 @@ services {
   `address udp` will follow the same pattern.  (AXUDP is a transport for
   a port, not a service.)
 
-  - `tcp <host> <port>`: host is a name, address, or `"*"` for any
-    interface.  Port is a number or `/etc/services` name.  Resolved via
-    `getaddrinfo` at parse time.  Optionally has a `tls { ... }` child
-    block.
-  - `ax25 <callsign>`: AX.25 callsign-SSID.  `ports="1,3"` limits it to
-    those ports, as LinBPQ's PERMITTEDAPPLS does.  packetd then listens
+  - `tcp <host> <port>`: host is an IP address, or `"*"` for any
+    interface, and port is a number.  Names are not looked up, so what a
+    file binds does not depend on a resolver.  Optionally has a `tls {
+    ... }` child block.
+  - `ax25 <callsign>`: AX.25 callsign-SSID.  `ports="vhf,uhf"` limits it
+    to those ports, as LinBPQ's PERMITTEDAPPLS does.  packetd then listens
     for it on those ports alone, so a call on any other port is never
     answered.
   - `netrom <alias>` with `quality=N`: NET/ROM alias and quality.
@@ -152,26 +152,30 @@ services {
   be TLS-only, including telnet on port 23, and neither plain telnet
   clients nor LinBPQ and JNOS2 telnet forwarding could connect.
 
-- **Nesting follows ownership.**  SMTP, POP3, and NNTP are children
-  of `bbs` because they serve the mail store.  Chat links are children
+- **Nesting follows ownership.**  SMTP, POP3, NNTP, IMAP and FTP are
+  children of `bbs` because they serve the mail store.  Chat links are children
   of `chat`.  Disabling the parent therefore disables the children.
 
 - **`spawn` names go on the KDL node.**  `spawn "TIP" { ... }`
-  declares a service named TIP.  The name is what appears at the
-  node prompt and in the `APPLICATIONS` listing.  Multiple spawn
-  blocks declare multiple services.
+  declares a service named TIP.  stationd uses the name in its log and
+  in the session table, and to match a TCP listener to its service
+  (below, "Routing").  A caller reaches the service only at its
+  addresses.  The node prompt does not take the name as a command, and
+  no listing at the node shows it.  Multiple spawn blocks declare
+  multiple services.
 
 - **`command` is a single node with repeated arguments.**  In `command
   "/usr/local/bin/pat" "http"`, the first argument is the program and
   the rest are its arguments, as in `execvp`.
 
 - **Address and name uniqueness is enforced when the destination table
-  is built.**  `Destinations::from_config` rejects duplicate addresses:
-  two services binding the same TCP port, or two services claiming the
-  same AX.25 callsign.  It also rejects duplicate spawn service names,
-  because the name is the command typed at the node prompt, and two
-  services with the same name would be ambiguous.  Either conflict is a
-  configuration error, and the station does not start.
+  is built.**  `Destinations::from_config` rejects two services that
+  claim the same AX.25 callsign, SSID included.  It also rejects two
+  services of the same name that have TCP addresses, because a TCP
+  caller's service is found by name.  Either conflict is a configuration
+  error, and the station does not start.  It does not compare TCP ports.
+  If two services name the same one, the second to bind it fails, and
+  stationd logs the failure and runs without that listener.
 
 ## The Rust types
 
@@ -182,8 +186,8 @@ this document describes.  These are the decisions behind its types:
   `ServicesConfig`, and `spawn` and `gateway` are `Vec`s because a
   station may run several.  No service has an `enabled` flag.
 - **A `Bindings` is never empty.**  It holds at least one `TcpBinding`.
-  The parser and serde both refuse an empty list, so `first()` returns a
-  binding without an `Option`, and no caller has to check.
+  `Bindings::new` returns `None` for an empty list, so no caller has to
+  check for one.
 - **An address knows its own kind.**  `Address` is `Tcp`, `Ax25 { id,
   ports }` or `Netrom { alias, quality }`, so a service reachable
   three ways holds one list rather than three fields.
@@ -229,16 +233,14 @@ it reaches, which is the service's first `ax25` address.  packetd then
 listens on that callsign over NET/ROM and advertises the alias.  If a
 service has a `netrom` address and no `ax25` address, there is no
 callsign for the alias to reach.  That is a configuration error, and the
-station does not start.  The node's own alias is packetd's, advertised
-from its identity.
+station does not start.  The node's own alias is `netrom.alias`, which
+stationd gives packetd with the node's identity, and packetd advertises
+it.
 
 In LinBPQ, an `APPLQUAL` of zero means "do not advertise".  Here, a
 service that should not be advertised has no `netrom` address, because
 quality is a `urf::types::netrom::routing::Quality`, which cannot be
 zero.
-
-Spawn routing is data-driven from config; built-in routing uses station
-identity.
 
 A `gateway "NAME" { call …; address … }` service answers at its
 addresses and places the call it names for whoever reaches it.  LinBPQ's
@@ -249,10 +251,6 @@ link from the caller's callsign, as the node's `CONNECT` places one, or
 a NET/ROM circuit for the caller.  The call is parsed with the
 configuration, so if a gateway names no call, or one that does not
 parse, the station does not start.
-
-The node command interface also checks service names: typing "TIP"
-at the node prompt matches the spawn service named "TIP" and
-transitions to `Next::Spawn`.
 
 ## Application clocks
 
