@@ -4493,6 +4493,44 @@ fn a_link_made_with_sabm_puts_no_segments_back_together_and_acknowledges_them() 
 }
 
 #[test]
+fn a_segment_on_a_link_that_does_not_segment_reaches_no_text_circuit() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let only = i_frame_with(0, Pid::SegmentationFragment, &[0x80, 0xF0, b'a']);
+    deliver(&mut lt, &frame_tx, &only);
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NoLayer3, b"x"));
+    assert_eq!(rest(&mut session), vec![data_x()]);
+}
+
+#[test]
+fn text_longer_than_n1_goes_out_as_text_in_two_i_frames_on_a_modulo_8_link_that_segments() {
+    let (mut lt, _frame_tx, port_rx, session) =
+        connected_with_session_speaking(segmenting_unnegotiated());
+    let data = counted_lines(300);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    let sent = [(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..))];
+    assert_eq!(i_frames_of(&port_rx), sent);
+}
+
+#[test]
+fn text_longer_than_n1_goes_out_as_text_in_two_i_frames_on_a_modulo_8_link_whose_peers_xid_was_answered()
+ {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
+    let (attachment, session) = session::attach();
+    lt.attach(attachment);
+    deliver(&mut lt, &frame_tx, &xid_offering(&AT_MODULO_8));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert!(lt.ctx.segments());
+    let _answers = controls(&port_rx);
+    let data = counted_lines(300);
+    session.send(Pid::NoLayer3, data.clone()).unwrap();
+    lt.process_requests();
+    let sent = [(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..))];
+    assert_eq!(i_frames_of(&port_rx), sent);
+}
+
+#[test]
 fn a_segment_on_a_link_that_does_not_segment_is_logged_at_warn_with_the_option_to_set() {
     let (mut lt, frame_tx, _port_rx, _rose_rx) = rose_link(256);
     let last = i_frame_with(0, Pid::SegmentationFragment, &[0x80, 0xF0, b'a']);
@@ -4541,8 +4579,12 @@ fn a_link_whose_peers_xid_was_answered_segments_a_layer_3_packet_longer_than_n1(
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
     let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
     rose_writes(&mut lt, 700);
-    let lengths: Vec<usize> = i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect();
-    assert_eq!(lengths, [256, 256, 192]);
+    let sent = [
+        segment(&[0x82, 0x01], &[0x20; 254]),
+        segment(&[0x01], &[0x20; 255]),
+        segment(&[0x00], &[0x20; 191]),
+    ];
+    assert_eq!(i_frames_of(&port_rx), sent);
 }
 
 #[test]

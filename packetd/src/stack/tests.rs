@@ -293,6 +293,12 @@ fn link_placed_by_rose(station: &Station) -> Option<station::Id> {
     }
 }
 
+fn rose_has_taken_every_command(station: &Station) {
+    let rose = station.stack.rose().expect("ROSE is running");
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(rose.neighbors()).expect("ROSE answers");
+}
+
 fn route_through(neighbor: &str) -> RoseRoute {
     RoseRoute {
         prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
@@ -307,6 +313,7 @@ fn a_neighbor_a_rose_route_first_names_has_its_link_placed_by_running_rose() {
     let station = rose_station();
     station.stack.configure(None, rose_node()).expect("configured");
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    rose_has_taken_every_command(&station);
     assert_eq!(new_links(&station), 0, "no route names it");
     station.stack.add_rose(route_through("VK2AAA")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
@@ -332,6 +339,8 @@ fn a_neighbor_no_rose_route_names_has_no_link_placed_whatever_its_options() {
     station.stack.add_neighbor(Neighbor::direct(Via { id: id("VK2BBB"), port: VHF })).unwrap();
     station.stack.add_rose(route_through("VK2BBB")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2BBB")));
+    rose_has_taken_every_command(&station);
+    assert_eq!(new_links(&station), 0, "no route names VK2AAA");
     station.stack.shutdown();
 }
 

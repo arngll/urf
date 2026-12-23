@@ -3103,7 +3103,11 @@ fn a_paclen_set_on_a_live_call_goes_no_higher_than_the_link_carries_in_one_packe
 }
 
 fn n0l() -> super::Via<crate::port::Num> {
-    super::Via { id: id("N0L"), port: crate::port::num(1) }
+    named("N0L")
+}
+
+fn named(call: &str) -> super::Via<crate::port::Num> {
+    super::Via { id: id(call), port: crate::port::num(1) }
 }
 
 fn routes_through(
@@ -3141,6 +3145,16 @@ fn link_placed(
     Some(Neighbor { via: super::Via { id: born.key.remote, port: born.key.port }, link })
 }
 
+fn links_placed(
+    rose: &super::Rose,
+    mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
+) -> Vec<station::Id> {
+    let mut placed: Vec<_> =
+        std::iter::from_fn(|| link_placed(rose, mgmt_rx)).map(|neighbor| neighbor.via.id).collect();
+    placed.sort();
+    placed
+}
+
 fn step_at(rose: &mut super::Rose, at: std::time::Instant) {
     assert!(rose.step(Picked::Nothing, at));
 }
@@ -3159,6 +3173,29 @@ fn a_rose_neighbors_link_is_placed_at_start_and_restarted_once_up() {
     let now = rose.now;
     step_at(&mut rose, now);
     assert_eq!(n0l.heard(), vec![restart_request()]);
+}
+
+#[test]
+fn a_link_is_placed_at_start_to_every_neighbor_of_every_route_once() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l(), named("N0R")]);
+    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
+    rose.routes.add(address("3100000000"), mask, named("N0M"));
+    rose.routes.add(address("3100000000"), mask, n0l());
+    rose.begin();
+    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L"), id("N0M"), id("N0R")]);
+}
+
+#[test]
+fn a_change_of_routes_places_a_link_to_each_neighbor_named_first_by_any_of_them() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L")]);
+    let mut routes = routes_through(&[n0l(), named("N0R")]);
+    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
+    routes.add(address("3100000000"), mask, named("N0M"));
+    let now = rose.now;
+    assert!(rose.step(Picked::Command(super::Command::Routes(routes)), now));
+    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0M"), id("N0R")]);
 }
 
 #[test]
@@ -3299,6 +3336,20 @@ fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_los
     assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
 }
 
+#[test]
+fn a_lost_link_waiting_to_be_placed_again_is_not_once_no_route_names_its_neighbor() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    unanswered.link.send_closed(crate::session::Closed::Timeout);
+    let lost = rose.now;
+    step_at(&mut rose, lost);
+    assert!(rose.is_out_of_order(n0l()));
+    assert!(rose.step(Picked::Command(super::Command::Routes(routes_through(&[]))), lost));
+    step_at(&mut rose, lost + crate::config::OUT_OF_ORDER);
+    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+}
+
 fn data_of_length(len: usize) -> Packet {
     let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     let data = bytes::Bytes::from(vec![0x55; len]);
@@ -3329,9 +3380,9 @@ fn a_call_is_reset_for_a_data_packet_longer_than_its_paclen_and_the_packet_is_no
     let _ = told(&mut reader);
     let _ = r.heard();
     r.sends(&mut rose, &data_of_length(254));
-    let (cause, diagnostic) = (ResetCause::LocalProcedure, 39);
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ResetRequest { cause, diagnostic })]);
-    let reset = Reset::Rose(Clear { cause: u8::from(ResetCause::RemoteProcedure), diagnostic });
+    let sent: Vec<_> = r.heard().iter().map(Packet::encode).collect();
+    assert_eq!(sent, [[0x10, 0x01, 0x1B, 0x05, 0x27]]);
+    let reset = Reset::Rose(Clear { cause: 0x03, diagnostic: 39 });
     assert_eq!(told(&mut reader), vec![Received::Reset(reset)]);
 }
 

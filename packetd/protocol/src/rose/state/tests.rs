@@ -1652,7 +1652,22 @@ fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_er
             indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
         }
     );
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x27]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn a_call_with_a_paclen_of_64_is_reset_by_a_data_packet_of_65_octets_and_not_by_one_of_64() {
+    let params = Params { paclen: NonZeroUsize::new(64).unwrap(), ..Params::default() };
+    let (mut a, _b) = connected_with(params);
+    let taken = a.on_packet(&data_of(64));
+    let data = Bytes::from(vec![0x55; 64]);
+    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
+
+    let (mut a, _b) = connected_with(params);
+    let resetting = a.on_packet(&data_of(65));
+    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
+    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
 }
 
 #[test]
@@ -1679,8 +1694,20 @@ fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
     let longer = NonZeroUsize::new(700).unwrap();
     let _ = a.retune(Params { paclen: longer, ..a.params() });
     let taken = a.on_packet(&data_of(700));
-    assert_eq!(taken.indications.len(), 1);
+    let data = Bytes::from(vec![0x55; 700]);
+    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
     assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_call_retuned_to_a_longer_paclen_is_reset_by_a_packet_longer_than_that() {
+    let (mut a, _b) = connected();
+    let longer = NonZeroUsize::new(700).unwrap();
+    let _ = a.retune(Params { paclen: longer, ..a.params() });
+    let resetting = a.on_packet(&data_of(701));
+    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
+    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
 }
 
 #[test]
