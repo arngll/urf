@@ -4,7 +4,7 @@
 //! its KDL file, and the fuzz target for the configuration uses it to parse
 //! arbitrary text.
 //!
-//! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
+//! Design: [Fuzz check](/docs/timberwolf/design/fuzz-check.md)
 
 pub mod channel_access;
 pub mod config;

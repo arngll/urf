@@ -1,19 +1,21 @@
-# Fuzz gate
+# Fuzz check
 
 Every decoder that receives input from outside the process runs under
 libFuzzer. `tools/fuzz.sh` runs each one for a fixed number of seeded
 executions, within its own time budget, and requires that none crashes,
-hangs or runs out of memory.
+hangs or runs out of memory.  The check covers every crate with a
+cargo-fuzz `fuzz/` directory: `packetd`, `stationd`, `timberwolf` and
+`urf`.  This document describes the check and timberwolf's targets.
 
 ## Targets
 
-The targets live in `timberwolf/fuzz/`. It is a cargo workspace of its
-own, because cargo-fuzz builds the targets with a nightly toolchain and
-sanitizer flags. Each target reads the fuzzer's bytes in the form its
-decoder receives off the air or off the wire. Bits are the bytes, least
-significant bit first. Samples are f32, each from four bytes in
-little-endian order. NaN and infinities are included, because the audio
-device hands the daemon f32 samples unchecked.
+timberwolf's targets live in `timberwolf/fuzz/`. It is a cargo workspace
+of its own, because cargo-fuzz builds the targets with a nightly
+toolchain and sanitizer flags. Each target reads the fuzzer's bytes in
+the form its decoder receives off the air or off the wire. Bits are the
+bytes, least significant bit first. Samples are f32, each from four
+bytes in little-endian order. NaN and infinities are included, because
+the audio device hands the daemon f32 samples unchecked.
 
 | Target | Decoder |
 |--------|---------|
@@ -61,39 +63,43 @@ binary writes:
 `tools/fuzz.sh` runs from a scratch copy, so a run never changes the
 corpus checked in.
 
-## The gate
+## Budgets and verdict
 
-`tools/fuzz.json` gives each target its executions, its time budget in
-seconds and its longest input. `tools/fuzz.sh` runs each target once:
+`tools/fuzz.json` gives each target of each crate its executions, its
+time budget in seconds and its longest input. `tools/fuzz.sh` runs each
+target once, or only those of the crates named with `-p`:
 
     cargo +nightly fuzz run T <scratch corpus> -- -runs=R -seed=1
       -max_len=L -max_total_time=S -timeout=10 -rss_limit_mb=2048
       -malloc_limit_mb=512
 
-Every target fast enough to reach 1e6 executions in under an hour gets
-that many. Under the sanitizer the demodulators, the slower FEC
-decoders, the transmit path and the configuration parser run 20 to 330
-inputs a second, so each gets about twenty minutes of runs, 25,000 to
-300,000, and a budget near twice the time that took when measured. The
-whole check takes about four hours.
+Every target of timberwolf fast enough to reach 1e6 executions in under
+an hour gets that many. Under the sanitizer the demodulators, the slower
+FEC decoders, the transmit path and the configuration parser run 20 to
+330 inputs a second, so each gets about twenty minutes of runs, 25,000
+to 300,000, and a budget near twice the time that took when measured.
+The budgets are limits, and add up to about seven and a half hours for
+timberwolf and eighteen and a half for the four crates.
 
 A target is clean when libFuzzer exits 0 having done its R runs. It
 blocks on a crash (a panic is one), a hang (one input over ten seconds),
 memory over 2048 MB, one allocation over 512 MB, or a run that ends at
-its time budget short of R. The check also blocks when
-`timberwolf/fuzz/` has a target that `tools/fuzz.json` does not name, or
-`tools/fuzz.json` names one that does not exist. `FUZZ_RUNS` replaces
-every target's R for a short run, as the aggregate check does. The
-script emits JSON and exits 0 when clean, 2 when blocked.
+its time budget short of R. The check also blocks when a crate has a
+target that `tools/fuzz.json` does not name, when `tools/fuzz.json`
+names one that does not exist, or when a crate's targets cannot be
+listed. `FUZZ_RUNS` replaces every target's R for a short run, and
+`tools/quality.sh` sets it to 10000 unless told otherwise. The script
+emits JSON and exits 0 when clean, 2 when blocked, and 1 when the script
+itself fails.
 
 `tools/fuzz.jq` reduces the runs to a report. `tools/fuzz.sh --compare`
 reads the budgets, the targets listed and each run's status and log as
 one JSON object on standard input, and reports on them without building
 or running anything. `tools/fuzz-test.sh` uses it to specify the report
 over recorded libFuzzer logs, and `tools/verify-build.sh` runs that
-test. The fuzzing itself runs separately, as `tools/channel.sh` does,
-because it needs nightly and takes hours.
+test. The fuzzing itself runs in `tools/daily.sh`, with each target's
+full budget, because it needs nightly and takes hours.
 
-A crash leaves its input in `timberwolf/fuzz/artifacts/<target>/`. The
-input becomes a regression test in the crate that owns the decoder,
-failing before the fix, with a bead.
+A crash leaves its input in `CRATE/fuzz/artifacts/<target>/`. The input
+becomes a regression test in the crate that owns the decoder, failing
+before the fix, with a bead.

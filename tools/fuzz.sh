@@ -20,7 +20,7 @@
 # The check blocks on a crash, a hang, an out-of-memory error, a run that
 # its time limit stopped before it reached its executions, a target that
 # tools/fuzz.json does not list, a budget with no target, or a crate
-# whose targets could not be listed.  docs/timberwolf/design/fuzz-gate.md
+# whose targets could not be listed.  docs/timberwolf/design/fuzz-check.md
 # says how timberwolf's budgets were measured.  packetd's protocol
 # parsers each have a million executions and a limit of 900 seconds.
 #

@@ -4,7 +4,7 @@
 //! f32 samples, which can include NaN and infinities, and the framings that
 //! a channel may have at the same time.
 //!
-//! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
+//! Design: [Fuzz check](/docs/timberwolf/design/fuzz-check.md)
 
 use twl2::il2p::TrailingCrc;
 use twmodem::framing::Framing;
