@@ -2,6 +2,7 @@
 
 #define _GNU_SOURCE
 
+#include <ctype.h>
 #include <errno.h>
 #include <netax25/ax25.h>
 #include <netrom/netrom.h>
@@ -39,15 +40,35 @@ static void failed(const char *what)
 	exit(1);
 }
 
+static unsigned long number(const char *text, unsigned long most)
+{
+	char *end;
+	unsigned long value;
+
+	if (!isdigit((unsigned char)text[0]))
+		usage();
+	errno = 0;
+	value = strtoul(text, &end, 10);
+	if (errno != 0 || *end != '\0' || value > most)
+		usage();
+	return value;
+}
+
 static void encode(ax25_address *address, const char *text)
 {
-	const char *dash = strchr(text, '-');
-	size_t length = dash != NULL ? (size_t)(dash - text) : strlen(text);
-	int ssid = dash != NULL ? atoi(dash + 1) : 0;
+	size_t length = strcspn(text, "-");
+	unsigned long ssid = text[length] == '-' ? number(text + length + 1, 15) : 0;
 
-	for (size_t i = 0; i < 6; i++)
-		address->ax25_call[i] = (i < length ? text[i] : ' ') << 1;
-	address->ax25_call[6] = (ssid & 0x0f) << 1;
+	if (length == 0 || length > 6)
+		usage();
+	for (size_t i = 0; i < 6; i++) {
+		unsigned char octet = i < length ? text[i] : ' ';
+
+		if (i < length && !isalnum(octet))
+			usage();
+		address->ax25_call[i] = toupper(octet) << 1;
+	}
+	address->ax25_call[6] = ssid << 1;
 }
 
 static void print_call(const ax25_address *address)
@@ -63,8 +84,10 @@ static void print_call(const ax25_address *address)
 
 static void encode_rose(rose_address *address, const char *digits)
 {
+	if (strlen(digits) != 10 || strspn(digits, PATTERN) != 10)
+		usage();
 	memset(address, 0, sizeof *address);
-	for (int i = 0; i < 10 && digits[i] != '\0'; i++) {
+	for (int i = 0; i < 10; i++) {
 		unsigned char digit = digits[i] - '0';
 
 		address->rose_addr[i / 2] |= i % 2 == 0 ? digit << 4 : digit;
@@ -345,7 +368,7 @@ static void act(int fd, int argc, char **argv)
 			one_write(fd, text, unescape(text, argv[++i]));
 			free(text);
 		} else if (strcmp(argv[i], "fill") == 0 && i + 1 < argc) {
-			size_t length = strtoul(argv[++i], NULL, 10);
+			size_t length = number(argv[++i], 65536);
 			char *data = malloc(length);
 
 			for (size_t j = 0; j < length; j++)

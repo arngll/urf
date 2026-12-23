@@ -12,7 +12,7 @@ use urf::wire::monitor::{self, Observed};
 use testkit::packetd::Bins;
 
 use crate::support::{
-    Address, Axinetd, ChildGuard, LogDir, Netrom, Packetd, bins, log_dir, log_says, station, tail,
+    Address, Axinetd, ChildGuard, LogDir, Packetd, Station, bins, log_dir, log_says, station, tail,
     watch,
 };
 use crate::vm::Guest;
@@ -42,73 +42,7 @@ fn ax25_frame(observed: Observed) -> Option<Frame> {
     }
 }
 
-#[derive(Default)]
-pub struct Station {
-    neighbors: Vec<String>,
-    netrom: Option<String>,
-    rose: Option<String>,
-}
-
-impl Station {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn netrom(mut self, lines: &[&str]) -> Self {
-        let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
-        self.netrom = Some(format!("\nnetrom {{\n    id \"{CALL}\"\n{lines}}}\n"));
-        self
-    }
-
-    pub fn neighbor(mut self, call: &str, options: &[&str]) -> Self {
-        let options: String =
-            options.iter().map(|option| format!("            {option}\n")).collect();
-        self.neighbors.push(format!(
-            "    neighbor \"{call}\" {{\n        options {{\n{options}        }}\n    }}\n"
-        ));
-        self
-    }
-
-    pub fn rose(mut self, ax25: &str, address: &str, statements: &[&str]) -> Self {
-        let statements: String =
-            statements.iter().map(|statement| format!("    {statement}\n")).collect();
-        self.rose = Some(format!(
-            "\nrose {{\n    ax25 \"{ax25}\"\n    address \"{address}\"\n{statements}}}\n"
-        ));
-        self
-    }
-
-    fn identity(&self) -> String {
-        let Self { neighbors, netrom, rose } = self;
-        format!(
-            "arngll {{\n    address \"{CALL}\"\n}}\n\nport \"{PORT}\" {{\n    address \"{CALL}\"\n{}}}\n{}{}",
-            neighbors.concat(),
-            netrom.as_deref().unwrap_or_default(),
-            rose.as_deref().unwrap_or_default(),
-        )
-    }
-
-    pub fn start(self, guest: Guest) -> Linux {
-        let dir = log_dir();
-        let bins = bins();
-        let (axinetd, modem) = axudp(&bins, &dir);
-        let mut config = testkit::packetd::Station::new(CALL, &modem).port(PORT, PORT);
-        if self.netrom.is_some() {
-            config = config.block(&Netrom::every(1).kdl());
-        }
-        if self.rose.is_some() {
-            config = config.block("rose {\n    max-calls 50\n}\n");
-        }
-        let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
-        let sessions = packetd.sessions.url();
-        let runtime = Runtime::new().unwrap();
-        let frames = runtime.block_on(watch(&sessions));
-        packetd.apply(&bins, &dir, "k1urf-identity", &self.identity());
-        Linux { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
-    }
-}
-
-pub struct Linux {
+pub struct GuestAndPacketd {
     pub guest: Guest,
     pub sessions: String,
     pub runtime: Runtime,
@@ -118,7 +52,20 @@ pub struct Linux {
     _axinetd: ChildGuard,
 }
 
-impl Linux {
+impl GuestAndPacketd {
+    pub fn start(guest: Guest, configured: impl FnOnce(Station) -> Station) -> Self {
+        let dir = log_dir();
+        let bins = bins();
+        let (axinetd, modem) = axudp(&bins, &dir);
+        let station = configured(Station::new(CALL, &modem).port(PORT, PORT));
+        let packetd = Packetd::without_identity(&bins, &dir, "k1urf", &station);
+        let sessions = packetd.sessions.url();
+        let runtime = Runtime::new().unwrap();
+        let frames = runtime.block_on(watch(&sessions));
+        packetd.apply(&bins, &dir, "k1urf", &station.to_packetctl());
+        Self { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
+    }
+
     pub fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
         self.runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(60), future).await })

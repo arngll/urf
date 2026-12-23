@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use urf::wire::calls::Ax25;
 
-use crate::frames::{texts, unnumbered};
-use crate::station::{CALL, PORT, Station};
+use crate::frames::{Sent, between, sent, texts, unnumbered};
+use crate::station::{CALL, GuestAndPacketd, PORT};
 use crate::support::{ax25_dial, ax25_listen, connected, listening};
 use crate::vm::Guest;
 
@@ -13,7 +13,7 @@ use crate::vm::Guest;
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs_up() {
     let guest = Guest::reset();
-    let mut linux = Station::new().start(guest);
+    let mut linux = GuestAndPacketd::start(guest, |station| station);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -36,7 +36,7 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, CALL, "VM1LNX-5"),
+        unnumbered(&between(&frames, [CALL, "VM1LNX-5"])),
         [
             "K1URF>VM1LNX-5 XID p",
             "K1URF>VM1LNX-5 XID p",
@@ -50,15 +50,18 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
         "{}",
         linux.log()
     );
-    assert_eq!(texts(&frames, "VM1LNX-5", CALL), ["hello from Linux\r"]);
-    assert_eq!(texts(&frames, CALL, "VM1LNX-5"), ["hello from packetd\r"]);
+    assert_eq!(texts(&sent(&frames, Sent { from: "VM1LNX-5", to: CALL })), ["hello from Linux\r"]);
+    assert_eq!(
+        texts(&sent(&frames, Sent { from: CALL, to: "VM1LNX-5" })),
+        ["hello from packetd\r"]
+    );
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_hangs_up() {
     let guest = Guest::reset();
-    let mut linux = Station::new().start(guest);
+    let mut linux = GuestAndPacketd::start(guest, |station| station);
     let listener = linux.runtime.block_on(listening(&linux.sessions, ax25_listen("K1URF-9")));
     let server = linux.runtime.spawn(async move {
         let mut taken = listener.accept().await;
@@ -89,7 +92,7 @@ fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_han
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, "K1URF-9", "VM1LNX-6"),
+        unnumbered(&between(&frames, ["K1URF-9", "VM1LNX-6"])),
         [
             "VM1LNX-6>K1URF-9 SABM p",
             "K1URF-9>VM1LNX-6 UA f",
@@ -99,6 +102,12 @@ fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_han
         "{}",
         linux.log()
     );
-    assert_eq!(texts(&frames, "VM1LNX-6", "K1URF-9"), ["hello from Linux\r"]);
-    assert_eq!(texts(&frames, "K1URF-9", "VM1LNX-6"), ["hello from packetd\r"]);
+    assert_eq!(
+        texts(&sent(&frames, Sent { from: "VM1LNX-6", to: "K1URF-9" })),
+        ["hello from Linux\r"]
+    );
+    assert_eq!(
+        texts(&sent(&frames, Sent { from: "K1URF-9", to: "VM1LNX-6" })),
+        ["hello from packetd\r"]
+    );
 }

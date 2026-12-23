@@ -94,3 +94,17 @@ fn a_netrom_block_with_inp3_spells_its_timers() {
         "netrom {\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    inp3 {\n        max-hops 4\n        max-rtt 90\n        rtt-interval 2\n        rtt-timeout 2\n        rtt-retries 1\n        negative-delay 2\n        positive-delay 30\n    }\n}\n"
     );
 }
+
+#[test]
+fn a_neighbors_options_go_in_its_ports_block_and_the_rose_node_may_have_its_own_callsign() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let station = Station::new("N7LEM", &modem)
+        .port("vhf", "2m")
+        .neighbor("vhf", "W2XYZ", &["nointerrupts", "long-info-fields"])
+        .rose("3100123456", "route \"2080\" via=\"W2XYZ\" port=\"vhf\"")
+        .rose_node("N7LEM-4");
+    assert_eq!(
+        station.to_packetctl(),
+        "arngll {\n    address \"N7LEM\"\n}\n\nport \"vhf\" {\n    address \"N7LEM\"\n    neighbor \"W2XYZ\" {\n        options {\n            nointerrupts\n            long-info-fields\n        }\n    }\n}\n\nrose {\n    ax25 \"N7LEM-4\"\n    address \"3100123456\"\n    route \"2080\" via=\"W2XYZ\" port=\"vhf\"\n}\n"
+    );
+}

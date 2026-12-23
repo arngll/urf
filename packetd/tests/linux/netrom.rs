@@ -4,22 +4,25 @@ use std::time::Duration;
 
 use urf::wire::calls::Netrom;
 
-use crate::frames::{netrom, unnumbered};
-use crate::station::{CALL, Linux, PORT, Station};
-use crate::support::{connected, netrom_dial, node_answering, until};
+use crate::frames::{between, netrom, unnumbered};
+use crate::station::{CALL, GuestAndPacketd, PORT};
+use crate::support::{Netrom as NetromBlock, connected, netrom_dial, node_answering, until};
 use crate::vm::Guest;
 
 const NODE: &str = "VM1LNX-2";
 
-fn routed() -> Linux {
-    let linux = Station::new()
-        .netrom(&["alias \"URFNOD\"", &format!("route \"{NODE}\" port=\"{PORT}\" quality=200")])
-        .start(Guest::reset());
+fn routed() -> GuestAndPacketd {
+    let linux = GuestAndPacketd::start(Guest::reset(), |station| {
+        station
+            .block(&NetromBlock::every(1).kdl())
+            .netrom_alias("URFNOD")
+            .netrom_route(&format!("route \"{NODE}\" port=\"{PORT}\" quality=200"))
+    });
     linux.guest.run("sudo netromd -i </dev/null >/dev/null 2>&1");
     linux
 }
 
-fn heard_in_nodes(linux: &Linux) {
+fn heard_in_nodes(linux: &GuestAndPacketd) {
     until(
         Duration::from_secs(30),
         |nodes| format!("the guest never learned {CALL} from its NODES: {nodes}\n{}", linux.log()),
@@ -59,7 +62,7 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, CALL, NODE),
+        unnumbered(&between(&frames, [CALL, NODE])),
         [
             "K1URF>VM1LNX-2 XID p",
             "VM1LNX-2>K1URF DM f",
@@ -72,7 +75,7 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
         linux.log()
     );
     assert_eq!(
-        netrom(&frames, CALL, NODE),
+        netrom(&between(&frames, [CALL, NODE])),
         [
             "K1URF>VM1LNX-2 connect request",
             "VM1LNX-2>K1URF connect ack",
@@ -114,13 +117,13 @@ fn the_guests_node_which_learned_packetd_from_its_nodes_calls_a_listener_on_pack
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, CALL, NODE),
+        unnumbered(&between(&frames, [CALL, NODE])),
         ["VM1LNX-2>K1URF SABM p", "K1URF>VM1LNX-2 UA f"],
         "{}",
         linux.log()
     );
     assert_eq!(
-        netrom(&frames, CALL, NODE),
+        netrom(&between(&frames, [CALL, NODE])),
         [
             "VM1LNX-2>K1URF connect request",
             "K1URF>VM1LNX-2 connect ack",

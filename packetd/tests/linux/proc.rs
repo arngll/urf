@@ -13,11 +13,11 @@ use urf::wire::rose::{
 };
 
 use crate::errata::{
-    BEYOND_OFF_THE_AIR, Neighbor, OFF_THE_AIR, PEER, Switched, call_request, packet,
-    restart_request, vhf_route,
+    BEYOND_OFF_THE_AIR, Call, GuestAndPeer, OFF_THE_AIR, PEER, PacketdAndPeer, User, call_request,
+    packet, restart_request, vhf_route,
 };
 use crate::peer::Peer;
-use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed};
+use crate::rose::{ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed};
 use crate::station::{CALL, PORT, axudp};
 use crate::support::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
 use crate::vm::Guest;
@@ -54,7 +54,7 @@ fn seconds(column: &str) -> u64 {
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_and_packetd_each_give_the_other_as_restarted_one_dce_and_one_dte_and_no_timer() {
-    let linux = routed(&LINUX);
+    let linux = routed(&LINUX_OPTIONS);
     let guests = neighbor_columns(&linux.guest, "K1URF-0");
     assert_eq!(guests[4..], ["0", "DCE", "yes", "0", "0"]);
 
@@ -93,7 +93,7 @@ fn a_neighbor_that_leaves_a_restart_unconfirmed_is_not_restarted_and_is_asked_ag
     assert_eq!([&guests[5], &guests[6], &guests[8]], ["DTE", "no", "0"]);
     assert!((150..=180).contains(&seconds(&guests[7])), "{guests:?}");
 
-    let packetd = Switched::linked(|station| {
+    let packetd = PacketdAndPeer::linked(|station| {
         station.port("vhf", "2m").rose(ADDRESS, &vhf_route(GUEST_ADDRESS, PEER))
     });
     let packetds = packetd.runtime.block_on(neighbor_state(&packetd.sessions, PEER));
@@ -125,17 +125,18 @@ fn a_neighbor_whose_link_failed_is_passed_over_for_no_more_than_120_seconds() {
     assert_eq!(guests[6..8], ["no", "0"]);
     assert!((60..=120).contains(&seconds(&guests[8])), "{guests:?}");
 
-    let mut packetd = Switched::restarted_as(|station| {
+    let mut packetd = PacketdAndPeer::restarted_as(|station| {
         let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
         station
             .port_with("vhf", "2m", "n2 1")
             .block(&format!("peers {{\n    \"{OFF_THE_AIR}\" \"v20\"\n}}\n"))
             .rose(ADDRESS, &routes.join("\n"))
     });
-    let Switched { runtime, peer, sessions, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, sessions, .. } = &mut packetd;
     let packetds = runtime.block_on(async {
-        let called = ("N0DEAD-5", BEYOND_OFF_THE_AIR);
-        peer.send(&call_request(1, ("N0PEER-5", GUEST_ADDRESS), called)).await;
+        let calling = User { call: "N0PEER-5", address: GUEST_ADDRESS };
+        let called = User { call: "N0DEAD-5", address: BEYOND_OFF_THE_AIR };
+        peer.send(&call_request(Call { lci: 1, calling, called })).await;
         peer.heard().await;
         neighbor_state(sessions, OFF_THE_AIR).await
     });
@@ -166,7 +167,7 @@ async fn quiet(call: &Taken<Rose>, numbers: SequenceNumbers) -> (u32, CallStatus
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn both_ends_of_a_call_give_its_channel_its_state_and_sequence_numbers_that_mirror_each_other() {
-    let linux = routed(&LINUX);
+    let linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -199,7 +200,7 @@ fn both_ends_of_a_call_give_its_channel_its_state_and_sequence_numbers_that_mirr
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_packetd_places_is_reported_on_the_channel_the_guest_holds_it_ringing_on() {
-    let linux = routed(&LINUX);
+    let linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -235,7 +236,7 @@ fn a_call_packetd_places_is_reported_on_the_channel_the_guest_holds_it_ringing_o
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_the_guest_places_rings_at_packetd_on_the_channel_its_rose_line_gives() {
-    let linux = routed(&LINUX);
+    let linux = routed(&LINUX_OPTIONS);
     let mut endpoint = linux.runtime.block_on(async {
         let client = client_at(&linux.sessions).await;
         client.bind::<Rose>(rose_listen("K1URF-9", ADDRESS)).await.unwrap()
@@ -312,14 +313,15 @@ async fn switched_to(caller: &mut Peer, called: &mut Peer, request: &[u8]) -> u1
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_and_neighbor_of_each_side()
  {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     linux.guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
-    let Neighbor { runtime, peer, modem, .. } = &mut linux;
-    let called = ("N0DEAD-5", BEYOND_OFF_THE_AIR);
+    let GuestAndPeer { runtime, peer, modem, .. } = &mut linux;
+    let called = User { call: "N0DEAD-5", address: BEYOND_OFF_THE_AIR };
     let (_beyond, lci) = runtime.block_on(async {
         let mut beyond = Peer::attach(modem, PORT, OFF_THE_AIR, NEIGHBOR).await;
         restarted_by(&mut beyond).await;
-        let request = call_request(1, ("K1URF-5", ADDRESS), called);
+        let calling = User { call: "K1URF-5", address: ADDRESS };
+        let request = call_request(Call { lci: 1, calling, called });
         let lci = switched_to(peer, &mut beyond, &request).await;
         (beyond, lci)
     });
@@ -336,17 +338,18 @@ fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_a
         assert_eq!(neighbor_columns(&linux.guest, neighbor)[4], "1", "{neighbor}");
     }
 
-    let mut packetd = Switched::restarted_as(|station| {
+    let mut packetd = PacketdAndPeer::restarted_as(|station| {
         let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
         station.port("vhf", "2m").rose(ADDRESS, &routes.join("\n"))
     });
-    let Switched { runtime, peer, sessions, ether, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, sessions, ether, .. } = &mut packetd;
     let (_beyond, lci, switched, counts) = runtime.block_on(async {
         let mut beyond = Peer::attach(&ether.at, "2m", OFF_THE_AIR, CALL).await;
         beyond.linked().await;
         beyond.heard().await;
         beyond.send(&packet(0, PacketBody::RestartConfirmation)).await;
-        let request = call_request(1, ("N0PEER-5", GUEST_ADDRESS), called);
+        let calling = User { call: "N0PEER-5", address: GUEST_ADDRESS };
+        let request = call_request(Call { lci: 1, calling, called });
         let lci = switched_to(peer, &mut beyond, &request).await;
         let switched = client_at(sessions).await.objects().await.unwrap().switched;
         let counts = [

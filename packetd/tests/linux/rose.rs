@@ -7,8 +7,8 @@ use urf::wire::Settings;
 use urf::wire::calls::Rose;
 use urf::wire::rose::{Dial, Digipeaters, Name, Path};
 
-use crate::frames::{rose, rose_digipeaters, rose_octets, unnumbered};
-use crate::station::{CALL, Linux, PORT, Station};
+use crate::frames::{Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered};
+use crate::station::{CALL, GuestAndPacketd, PORT};
 use crate::support::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
 use crate::vm::Guest;
 
@@ -16,7 +16,7 @@ pub const ADDRESS: &str = "2080175502";
 pub const GUEST_ADDRESS: &str = "2080175501";
 pub const NEIGHBOR: &str = "VM1LNX-1";
 const ROSE_NODE: &str = "K1URF-4";
-pub const LINUX: [&str; 5] = [
+pub const LINUX_OPTIONS: [&str; 5] = [
     "long-info-fields",
     "segment-unnegotiated",
     "long-data-packets",
@@ -24,25 +24,30 @@ pub const LINUX: [&str; 5] = [
     "nointerrupts",
 ];
 
-pub fn routed(options: &[&str]) -> Linux {
+pub fn routed(options: &[&str]) -> GuestAndPacketd {
     routed_from(Guest::reset(), options)
 }
 
-pub fn routed_from(guest: Guest, options: &[&str]) -> Linux {
+pub fn routed_from(guest: Guest, options: &[&str]) -> GuestAndPacketd {
     routed_with(guest, options, &[])
 }
 
-pub fn routed_with(guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> Linux {
+pub fn routed_with(guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> GuestAndPacketd {
     routed_to(CALL, guest, neighbors, prefixes)
 }
 
-fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> Linux {
+fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) -> GuestAndPacketd {
     guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {ax25}"));
     let route = format!("route \"{GUEST_ADDRESS}\" via=\"{NEIGHBOR}\" port=\"{PORT}\"");
     let mut statements = vec![route.as_str()];
     statements.extend(prefixes);
-    let station = Station::new().neighbor(NEIGHBOR, neighbors);
-    let linux = station.rose(ax25, ADDRESS, &statements).start(guest);
+    let linux = GuestAndPacketd::start(guest, |station| {
+        station
+            .block("rose {\n    max-calls 50\n}\n")
+            .neighbor(PORT, NEIGHBOR, neighbors)
+            .rose(ADDRESS, &statements.join("\n"))
+            .rose_node(ax25)
+    });
     let in_proc = if ax25.contains('-') { ax25.to_owned() } else { format!("{ax25}-0") };
     until(
         Duration::from_secs(30),
@@ -93,7 +98,7 @@ async fn rose_call_via(sessions: &str, user: &str, called: &str, via: Digipeater
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -116,7 +121,7 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, CALL, NEIGHBOR),
+        unnumbered(&between(&frames, [CALL, NEIGHBOR])),
         [
             "K1URF>VM1LNX-1 XID p",
             "VM1LNX-1>K1URF DM f",
@@ -129,7 +134,7 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
         linux.log()
     );
     assert_eq!(
-        rose(&frames, CALL, NEIGHBOR),
+        rose(&between(&frames, [CALL, NEIGHBOR])),
         [
             "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF restart confirmation",
@@ -149,7 +154,7 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let listener =
         linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
     let server = linux.runtime.spawn(async move {
@@ -183,7 +188,7 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
 
     let frames = linux.frames();
     assert_eq!(
-        unnumbered(&frames, CALL, NEIGHBOR),
+        unnumbered(&between(&frames, [CALL, NEIGHBOR])),
         [
             "K1URF>VM1LNX-1 XID p",
             "VM1LNX-1>K1URF DM f",
@@ -196,7 +201,7 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
         linux.log()
     );
     assert_eq!(
-        rose(&frames, CALL, NEIGHBOR),
+        rose(&between(&frames, [CALL, NEIGHBOR])),
         [
             "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF restart confirmation",
@@ -215,7 +220,7 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_ports() {
-    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX, &[]);
+    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -236,9 +241,9 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
     );
 
     let frames = linux.frames();
-    assert_eq!(unnumbered(&frames, CALL, NEIGHBOR), [""; 0], "{}", linux.log());
+    assert_eq!(unnumbered(&between(&frames, [CALL, NEIGHBOR])), [""; 0], "{}", linux.log());
     assert_eq!(
-        unnumbered(&frames, ROSE_NODE, NEIGHBOR),
+        unnumbered(&between(&frames, [ROSE_NODE, NEIGHBOR])),
         [
             "K1URF-4>VM1LNX-1 XID p",
             "VM1LNX-1>K1URF-4 DM f",
@@ -251,7 +256,7 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
         linux.log()
     );
     assert_eq!(
-        rose(&frames, ROSE_NODE, NEIGHBOR),
+        rose(&between(&frames, [ROSE_NODE, NEIGHBOR])),
         [
             "K1URF-4>VM1LNX-1 restart request: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF-4 restart confirmation",
@@ -269,7 +274,7 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() {
-    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX, &[]);
+    let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener =
         linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
     let server = linux.runtime.spawn(async move { listener.accept().await.hear().await });
@@ -302,8 +307,8 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
     );
 
     let frames = linux.frames();
-    assert_eq!(unnumbered(&frames, CALL, NEIGHBOR), [""; 0], "{}", linux.log());
-    let mut links = unnumbered(&frames, ROSE_NODE, NEIGHBOR);
+    assert_eq!(unnumbered(&between(&frames, [CALL, NEIGHBOR])), [""; 0], "{}", linux.log());
+    let mut links = unnumbered(&between(&frames, [ROSE_NODE, NEIGHBOR]));
     let ua_found_no_link = links.get(8).is_some_and(|frame| frame == "VM1LNX-1>K1URF-4 DM f");
     if ua_found_no_link {
         links.remove(8);
@@ -326,7 +331,7 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
         linux.log()
     );
     assert_eq!(
-        rose(&frames, ROSE_NODE, NEIGHBOR),
+        rose(&between(&frames, [ROSE_NODE, NEIGHBOR])),
         [
             "K1URF-4>VM1LNX-1 restart request: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF-4 restart confirmation",
@@ -346,7 +351,7 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_given_them() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -366,7 +371,7 @@ fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_giv
         "listening\naccepted from K1URF-5 at 2080175502 via KZ2Q-1 via KZ2R-2\nwrote 17\nread: ENOTCONN\nclosed\n"
     );
 
-    let packets = rose_octets(&linux.frames(), CALL, NEIGHBOR);
+    let packets = rose_octets(&sent(&linux.frames(), Sent { from: CALL, to: NEIGHBOR }));
     assert_eq!(
         rose_digipeaters(&packets[1]),
         [
@@ -381,7 +386,7 @@ fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_giv
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_rings_with_the_calling_sides_digipeaters_in_the_reverse_of_the_guests_order() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let (client, mut endpoint) = linux.runtime.block_on(async {
         let client = client_at(&linux.sessions).await;
         let endpoint = client.bind::<Rose>(rose_listen("K1URF-9", ADDRESS)).await.unwrap();
@@ -425,7 +430,7 @@ fn packetd_rings_with_the_calling_sides_digipeaters_in_the_reverse_of_the_guests
         linux.log()
     );
 
-    let packets = rose_octets(&linux.frames(), NEIGHBOR, CALL);
+    let packets = rose_octets(&sent(&linux.frames(), Sent { from: NEIGHBOR, to: CALL }));
     assert_eq!(
         rose_digipeaters(&packets[1]),
         [

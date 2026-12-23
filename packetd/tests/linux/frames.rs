@@ -12,37 +12,41 @@ use urf_protocol::netrom::Opcode;
 
 use crate::support::station;
 
-fn between(frame: &Frame, a: &str, b: &str) -> bool {
-    let (a, b) = (station(a), station(b));
-    (frame.src, frame.dst) == (a, b) || (frame.src, frame.dst) == (b, a)
+pub struct Sent<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
 }
 
-fn from_to(frame: &Frame, src: &str, dst: &str) -> bool {
-    (frame.src, frame.dst) == (station(src), station(dst))
+pub fn sent(frames: &[Frame], Sent { from, to }: Sent<'_>) -> Vec<Frame> {
+    let (src, dst) = (station(from), station(to));
+    frames.iter().filter(|frame| (frame.src, frame.dst) == (src, dst)).cloned().collect()
 }
 
-pub fn unnumbered(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
+pub fn between(frames: &[Frame], ends: [&str; 2]) -> Vec<Frame> {
+    let [a, b] = ends.map(station);
+    let either_way = [(a, b), (b, a)];
+    frames.iter().filter(|frame| either_way.contains(&(frame.src, frame.dst))).cloned().collect()
+}
+
+pub fn unnumbered(frames: &[Frame]) -> Vec<String> {
     frames
         .iter()
-        .filter(|frame| between(frame, a, b))
         .filter(|frame| matches!(frame.control, ControlField::U { .. }))
         .map(|frame| format!("{}>{} {}", frame.src, frame.dst, frame.control))
         .collect()
 }
 
-pub fn texts(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+pub fn texts(frames: &[Frame]) -> Vec<String> {
     frames
         .iter()
-        .filter(|frame| from_to(frame, src, dst))
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .map(|frame| String::from_utf8_lossy(&frame.info).into_owned())
         .collect()
 }
 
-pub fn netrom(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
+pub fn netrom(frames: &[Frame]) -> Vec<String> {
     frames
         .iter()
-        .filter(|frame| between(frame, a, b))
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .filter(|frame| frame.pid == Some(Pid::NetRom))
         .map(|frame| netrom_packet(&frame.info))
@@ -64,27 +68,18 @@ fn netrom_packet(info: &[u8]) -> String {
     format!("{}>{} {what}", frame.network.origin(), frame.network.destination())
 }
 
-pub fn rose(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
+pub fn rose(frames: &[Frame]) -> Vec<String> {
     frames
         .iter()
-        .filter(|frame| between(frame, a, b))
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .filter(|frame| frame.pid == Some(Pid::X25Plp))
         .map(|frame| format!("{}>{} {}", frame.src, frame.dst, rose_packet(&frame.info)))
         .collect()
 }
 
-pub fn rose_sent(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
-    rose_octets(frames, src, dst)
-        .iter()
-        .map(|packet| format!("{src}>{dst} {}", rose_packet(packet)))
-        .collect()
-}
-
-pub fn rose_octets(frames: &[Frame], src: &str, dst: &str) -> Vec<Vec<u8>> {
+pub fn rose_octets(frames: &[Frame]) -> Vec<Vec<u8>> {
     frames
         .iter()
-        .filter(|frame| from_to(frame, src, dst))
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .filter(|frame| frame.pid == Some(Pid::X25Plp))
         .map(|frame| frame.info.to_vec())
@@ -158,10 +153,9 @@ pub fn rose_packet(bytes: &[u8]) -> String {
     }
 }
 
-pub fn information(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+pub fn information(frames: &[Frame]) -> Vec<String> {
     frames
         .iter()
-        .filter(|frame| from_to(frame, src, dst))
         .filter(|frame| matches!(frame.control, ControlField::I { .. }))
         .map(|frame| {
             let pid = frame.pid.map_or(0, u8::from);
@@ -170,8 +164,8 @@ pub fn information(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn every(frames: &[Frame], a: &str, b: &str) -> Vec<String> {
-    frames.iter().filter(|frame| between(frame, a, b)).map(described).collect()
+pub fn every(frames: &[Frame]) -> Vec<String> {
+    frames.iter().map(described).collect()
 }
 
 pub fn described(frame: &Frame) -> String {
@@ -188,11 +182,10 @@ pub fn described(frame: &Frame) -> String {
     }
 }
 
-pub fn reassembled(frames: &[Frame], src: &str, dst: &str) -> Vec<String> {
+pub fn reassembled(frames: &[Frame]) -> Vec<String> {
     let mut session = SegmentSession::new();
     frames
         .iter()
-        .filter(|frame| from_to(frame, src, dst))
         .filter(|frame| frame.pid == Some(Pid::SegmentationFragment))
         .filter_map(|frame| {
             let segment = Bytes::copy_from_slice(&frame.info);

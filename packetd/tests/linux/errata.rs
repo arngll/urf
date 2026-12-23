@@ -11,17 +11,28 @@ use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
 use urf_protocol::seq::{Mod8, Seq};
 
-use crate::frames::{described, every, information, reassembled, rose, rose_octets, rose_sent};
+use crate::frames::{
+    Sent, between, described, every, information, reassembled, rose, rose_octets, sent,
+};
 use crate::peer::Peer;
 use crate::rose::{
-    ADDRESS, GUEST_ADDRESS, LINUX, NEIGHBOR, rose_call, routed, routed_from, routed_with,
+    ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed, routed_from, routed_with,
 };
-use crate::station::{CALL, Linux, PORT, Station, axudp};
+use crate::station::{CALL, GuestAndPacketd, PORT, axudp};
 use crate::support::{
-    Address, ChildGuard, Ether, Listening, LogDir, Packetd, Taken, bins, listening, log_dir,
-    rose_listen, station, x121,
+    Address, ChildGuard, Ether, Listening, LogDir, Packetd, Station, Taken, bins, listening,
+    log_dir, rose_listen, station, x121,
 };
 use crate::vm::Guest;
+
+const ON_THE_LINK: [&str; 2] = [CALL, NEIGHBOR];
+const FROM_PACKETD: Sent = Sent { from: CALL, to: NEIGHBOR };
+const FROM_THE_GUEST: Sent = Sent { from: NEIGHBOR, to: CALL };
+
+struct Ends {
+    guest: String,
+    packetd: String,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Seen {
@@ -32,7 +43,7 @@ struct Seen {
 }
 
 fn without(option: &str) -> Vec<&'static str> {
-    LINUX.into_iter().filter(|named| *named != option).collect()
+    LINUX_OPTIONS.into_iter().filter(|named| *named != option).collect()
 }
 
 fn owned(lines: &[&str]) -> Vec<String> {
@@ -87,7 +98,7 @@ async fn answered(listener: Listening<Rose>) -> String {
     first_delivery(listener.accept().await).await
 }
 
-fn listen(linux: &Linux) -> tokio::task::JoinHandle<String> {
+fn listen(linux: &GuestAndPacketd) -> tokio::task::JoinHandle<String> {
     let listener =
         linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
     linux.runtime.spawn(answered(listener))
@@ -99,25 +110,25 @@ fn call_args<'a>(actions: &[&'a str]) -> Vec<&'a str> {
     args
 }
 
-fn guest_calls_and_writes(linux: &Linux, actions: &[&str]) -> (String, String) {
+fn guest_calls_and_writes(linux: &GuestAndPacketd, actions: &[&str]) -> Ends {
     let server = listen(linux);
     let caller = linux.guest.spawn("caller", "sock", &call_args(actions));
-    let output = caller.exited(Duration::from_secs(60));
-    let delivered = linux.within("packetd's listener", server).unwrap();
-    (output, delivered)
+    let guest = caller.exited(Duration::from_secs(60));
+    let packetd = linux.within("packetd's listener", server).unwrap();
+    Ends { guest, packetd }
 }
 
-fn packetd_calls_and_guest_writes(linux: &Linux, length: &str) -> (String, String) {
+fn packetd_calls_and_guest_writes(linux: &GuestAndPacketd, length: &str) -> Ends {
     let listener = linux.guest.spawn(
         "listener",
         "sock",
         &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "fill", length, "drain"],
     );
     listener.wait_for("listening\n");
-    let delivered = linux.within("packetd's call", async {
+    let packetd = linux.within("packetd's call", async {
         first_delivery(rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await).await
     });
-    (listener.exited(Duration::from_secs(30)), delivered)
+    Ends { guest: listener.exited(Duration::from_secs(30)), packetd }
 }
 
 async fn sends_263_octets(call: Taken<Rose>) -> String {
@@ -127,30 +138,30 @@ async fn sends_263_octets(call: Taken<Rose>) -> String {
     format!("largest packet {largest}, {sent:?}")
 }
 
-fn packetd_sends(options: &[&str]) -> (Linux, String, String) {
+fn packetd_sends(options: &[&str]) -> (GuestAndPacketd, Ends) {
     packetd_sends_on(routed(options))
 }
 
-fn packetd_sends_on(linux: Linux) -> (Linux, String, String) {
+fn packetd_sends_on(linux: GuestAndPacketd) -> (GuestAndPacketd, Ends) {
     let listener = linux.guest.spawn(
         "listener",
         "sock",
         &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
     );
     listener.wait_for("listening\n");
-    let sent = linux.within("packetd's call", async {
+    let packetd = linux.within("packetd's call", async {
         sends_263_octets(rose_call(&linux.sessions, "K1URF-5", "VM1LNX-5").await).await
     });
-    let output = listener.exited(Duration::from_secs(30));
-    (linux, sent, output)
+    let guest = listener.exited(Duration::from_secs(30));
+    (linux, Ends { guest, packetd })
 }
 
 fn packets_by_sender(frames: &[Frame]) -> Vec<String> {
-    [rose_sent(frames, CALL, NEIGHBOR), rose_sent(frames, NEIGHBOR, CALL)].concat()
+    [rose(&sent(frames, FROM_PACKETD)), rose(&sent(frames, FROM_THE_GUEST))].concat()
 }
 
 fn sent_again(frames: &[Frame], times: usize) -> bool {
-    let sent = information(frames, NEIGHBOR, CALL);
+    let sent = information(&sent(frames, FROM_THE_GUEST));
     sent.iter().filter(|field| *field == "pid 01 260 octets").count() > times
 }
 
@@ -167,7 +178,7 @@ fn r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_s
     let caller = linux.guest.spawn("caller", "sock", &call_args(&["fill", "257", "drain"]));
     let frames = linux.frames_until(|frames| sent_again(frames, 5));
 
-    let every = every(&frames, CALL, NEIGHBOR);
+    let every = every(&between(&frames, ON_THE_LINK));
     let refused = every.iter().position(|frame| frame.ends_with("pid 01 260 octets")).unwrap();
     let again = [
         "VM1LNX-1>K1URF I s2 r2 pid 01 260 octets",
@@ -188,14 +199,14 @@ fn r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_s
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_placed() {
-    let mut linux = routed(&LINUX);
-    let (guest, packetd) = packetd_calls_and_guest_writes(&linux, "257");
+    let mut linux = routed(&LINUX_OPTIONS);
+    let Ends { guest, packetd } = packetd_calls_and_guest_writes(&linux, "257");
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, NEIGHBOR, CALL),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_THE_GUEST)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest:
@@ -225,14 +236,14 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_placed()
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_takes_with_the_options()
  {
-    let mut linux = routed(&LINUX);
-    let (guest, packetd) = packetd_calls_and_guest_writes(&linux, "700");
+    let mut linux = routed(&LINUX_OPTIONS);
+    let Ends { guest, packetd } = packetd_calls_and_guest_writes(&linux, "700");
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, NEIGHBOR, CALL),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_THE_GUEST)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest:
@@ -257,20 +268,23 @@ fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_ta
         ]),
     };
     assert_eq!(seen, expected, "{}", linux.log());
-    assert_eq!(reassembled(&frames, NEIGHBOR, CALL), ["703 octets: data 50 s0 r0 700 octets"]);
+    assert_eq!(
+        reassembled(&sent(&frames, FROM_THE_GUEST)),
+        ["703 octets: data 50 s0 r0 700 octets"]
+    );
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered() {
-    let mut linux = routed(&LINUX);
-    let (guest, packetd) = guest_calls_and_writes(&linux, &["fill", "257", "drain"]);
+    let mut linux = routed(&LINUX_OPTIONS);
+    let Ends { guest, packetd } = guest_calls_and_writes(&linux, &["fill", "257", "drain"]);
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, NEIGHBOR, CALL),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_THE_GUEST)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest: "connected\nwrote 257\nread: ENOTCONN\nclosed\n".to_owned(),
@@ -298,13 +312,13 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_next_packet() {
     let mut linux = routed(&without("segment-unnegotiated"));
-    let (guest, packetd) =
+    let Ends { guest, packetd } =
         guest_calls_and_writes(&linux, &["fill", "700", "write", "after\\r", "drain"]);
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, NEIGHBOR, CALL),
+        fields: information(&sent(&frames, FROM_THE_GUEST)),
         packets: packets_by_sender(&frames),
     };
     let expected = Seen {
@@ -340,7 +354,7 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
     };
     assert_eq!(seen, expected, "{}", linux.log());
     assert_eq!(
-        reassembled(&frames, NEIGHBOR, CALL),
+        reassembled(&sent(&frames, FROM_THE_GUEST)),
         ["703 octets: data 1 s0 r0 700 octets", "703 octets: data 1 s0 r0 700 octets"]
     );
 }
@@ -349,12 +363,12 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet() {
     let mut linux = routed(&without("long-data-packets"));
-    let (guest, packetd) = guest_calls_and_writes(&linux, &["fill", "700", "drain"]);
+    let Ends { guest, packetd } = guest_calls_and_writes(&linux, &["fill", "700", "drain"]);
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, NEIGHBOR, CALL),
+        fields: information(&sent(&frames, FROM_THE_GUEST)),
         packets: packets_by_sender(&frames),
     };
     let expected = Seen {
@@ -385,7 +399,7 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
     };
     assert_eq!(seen, expected, "{}", linux.log());
     assert_eq!(
-        reassembled(&frames, NEIGHBOR, CALL),
+        reassembled(&sent(&frames, FROM_THE_GUEST)),
         ["703 octets: data 1 s0 r0 700 octets", "703 octets: data 1 s0 r0 700 octets"]
     );
 }
@@ -393,13 +407,13 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10() {
-    let (mut linux, packetd, guest) = packetd_sends(&without("message-per-packet"));
+    let (mut linux, Ends { guest, packetd }) = packetd_sends(&without("message-per-packet"));
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, CALL, NEIGHBOR),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_PACKETD)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest: format!(
@@ -432,7 +446,7 @@ fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_25
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_linux_reads_whole() {
-    linux_reads_263_octets_whole(packetd_sends(&LINUX));
+    linux_reads_263_octets_whole(packetd_sends(&LINUX_OPTIONS));
 }
 
 #[test]
@@ -447,13 +461,14 @@ fn r3_r4_with_message_per_packet_on_a_prefix_alone_linux_reads_263_octets_whole(
     linux_reads_263_octets_whole(packetd_sends_on(linux));
 }
 
-fn linux_reads_263_octets_whole((mut linux, packetd, guest): (Linux, String, String)) {
+fn linux_reads_263_octets_whole((mut linux, ends): (GuestAndPacketd, Ends)) {
+    let Ends { guest, packetd } = ends;
     let frames = linux.frames();
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, CALL, NEIGHBOR),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_PACKETD)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest: format!(
@@ -479,13 +494,13 @@ fn linux_reads_263_octets_whole((mut linux, packetd, guest): (Linux, String, Str
         ]),
     };
     assert_eq!(seen, expected, "{}", linux.log());
-    assert_eq!(reassembled(&frames, CALL, NEIGHBOR), ["266 octets: data 50 s0 r0 263 octets"]);
+    assert_eq!(reassembled(&sent(&frames, FROM_PACKETD)), ["266 octets: data 50 s0 r0 263 octets"]);
 }
 
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_call_it_answered() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let listener =
         linux.runtime.block_on(listening(&linux.sessions, rose_listen("K1URF-9", ADDRESS)));
     let server =
@@ -497,8 +512,8 @@ fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_cal
     let seen = Seen {
         guest,
         packetd,
-        fields: information(&frames, CALL, NEIGHBOR),
-        packets: rose(&frames, CALL, NEIGHBOR),
+        fields: information(&sent(&frames, FROM_PACKETD)),
+        packets: rose(&between(&frames, ON_THE_LINK)),
     };
     let expected = Seen {
         guest: format!("connected\nread 263 \"{}\"\nread: ENOTCONN\nclosed\n", digits(263)),
@@ -521,7 +536,7 @@ fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_cal
         ]),
     };
     assert_eq!(seen, expected, "{}", linux.log());
-    assert_eq!(reassembled(&frames, CALL, NEIGHBOR), ["266 octets: data 1 s0 r0 263 octets"]);
+    assert_eq!(reassembled(&sent(&frames, FROM_PACKETD)), ["266 octets: data 1 s0 r0 263 octets"]);
 }
 
 fn transmitted(guest: &Guest) -> u64 {
@@ -532,7 +547,7 @@ fn transmitted(guest: &Guest) -> u64 {
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r6_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel() {
-    let mut linux = Station::new().start(Guest::reset());
+    let mut linux = GuestAndPacketd::start(Guest::reset(), |station| station);
     linux.guest.run("sudo ip addr add 44.128.0.1/24 dev rose0");
     let before = transmitted(&linux.guest);
     let pinged = linux.guest.shell("sudo ping -c 3 -i 0.2 -W 1 44.128.0.2");
@@ -555,7 +570,7 @@ fn r7_siocrsgfacilities_fails_on_a_rose_socket() {
     assert_eq!(program.exited(Duration::from_secs(10)), "SIOCRSGFACILITIES: ENOTTY\nclosed\n");
 }
 
-fn ui_to(linux: &Linux, call: &str) {
+fn ui_to(linux: &GuestAndPacketd, call: &str) {
     let (sent, _, said) = bins().place_call(&[
         call,
         "--from",
@@ -574,7 +589,7 @@ fn ui_to(linux: &Linux, call: &str) {
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_without_pidincl_loses_an_octet()
  {
-    let mut linux = Station::new().start(Guest::reset());
+    let mut linux = GuestAndPacketd::start(Guest::reset(), |station| station);
     let unconnected = linux.guest.spawn(
         "unconnected",
         "sock",
@@ -633,20 +648,30 @@ pub fn packet(lci: u16, body: PacketBody) -> Vec<u8> {
     Packet { lci: Lci::try_from(lci).unwrap(), body }.encode()
 }
 
-fn party(call: &str, address: &str) -> Party {
-    Party { address: x121(address), call: Some(station(call)), digis: vec![] }
+#[derive(Clone, Copy)]
+pub struct User<'a> {
+    pub call: &'a str,
+    pub address: &'a str,
 }
 
-pub fn call_request(lci: u16, calling: (&str, &str), called: (&str, &str)) -> Vec<u8> {
-    let facilities = Facilities {
-        called: party(called.0, called.1),
-        calling: party(calling.0, calling.1),
-        rand: None,
-        failed: None,
-    };
+impl User<'_> {
+    fn party(self) -> Party {
+        Party { address: x121(self.address), call: Some(station(self.call)), digis: vec![] }
+    }
+}
+
+pub struct Call<'a> {
+    pub lci: u16,
+    pub calling: User<'a>,
+    pub called: User<'a>,
+}
+
+pub fn call_request(Call { lci, calling, called }: Call<'_>) -> Vec<u8> {
+    let facilities =
+        Facilities { called: called.party(), calling: calling.party(), rand: None, failed: None };
     let body = PacketBody::CallRequest {
-        dest: x121(called.1),
-        src: x121(calling.1),
+        dest: x121(called.address),
+        src: x121(calling.address),
         facilities: facilities.encode().into(),
     };
     packet(lci, body)
@@ -661,10 +686,17 @@ fn call_request_without_address_facilities(lci: u16, calling: &str, called: &str
     packet(lci, body)
 }
 
-fn data(lci: u16, ns: u8, nr: u8, text: &str) -> Vec<u8> {
+struct DataPacket<'a> {
+    lci: u16,
+    ns: u8,
+    nr: u8,
+    text: &'a str,
+}
+
+fn data(DataPacket { lci, ns, nr, text }: DataPacket<'_>) -> Vec<u8> {
     let body = PacketBody::Data {
-        ns: Seq::wrapping(ns, Mod8),
-        nr: Seq::wrapping(nr, Mod8),
+        ns: Seq::new(ns, Mod8).unwrap(),
+        nr: Seq::new(nr, Mod8).unwrap(),
         q: false,
         more: false,
         data: Bytes::copy_from_slice(text.as_bytes()),
@@ -682,15 +714,18 @@ fn clear_request(lci: u16) -> Vec<u8> {
 }
 
 fn of_type(lci: u16, packet_type: u8, rest: &[u8]) -> Vec<u8> {
-    let header = [0x10 | (lci >> 8) as u8, (lci & 0xff) as u8, packet_type];
-    [&header[..], rest].concat()
+    let mut octets = packet(lci, PacketBody::ClearConfirmation);
+    octets.pop();
+    octets.push(packet_type);
+    octets.extend_from_slice(rest);
+    octets
 }
 
 pub fn restart_request() -> Vec<u8> {
     packet(0, PacketBody::RestartRequest { cause: RestartCause::DteOriginated, diagnostic: 0 })
 }
 
-pub struct Neighbor {
+pub struct GuestAndPeer {
     pub guest: Guest,
     pub runtime: Runtime,
     pub peer: Peer,
@@ -699,7 +734,7 @@ pub struct Neighbor {
     _dir: LogDir,
 }
 
-impl Neighbor {
+impl GuestAndPeer {
     pub fn restarted() -> Self {
         let guest = Guest::reset();
         guest.run(&format!("sudo rsparms -nodes add {ADDRESS} ax0 {CALL}"));
@@ -719,7 +754,9 @@ impl Neighbor {
     fn calls(&mut self, lci: u16, called: &str) {
         let Self { runtime, peer, .. } = self;
         runtime.block_on(async {
-            peer.send(&call_request(lci, ("K1URF-5", ADDRESS), (called, GUEST_ADDRESS))).await;
+            let calling = User { call: "K1URF-5", address: ADDRESS };
+            let called = User { call: called, address: GUEST_ADDRESS };
+            peer.send(&call_request(Call { lci, calling, called })).await;
             peer.heard().await;
         });
     }
@@ -729,7 +766,7 @@ impl Neighbor {
     }
 }
 
-pub struct Switched {
+pub struct PacketdAndPeer {
     pub sessions: String,
     pub runtime: Runtime,
     pub peer: Peer,
@@ -742,30 +779,25 @@ pub fn vhf_route(address: &str, neighbor: &str) -> String {
     format!("route \"{address}\" via=\"{neighbor}\" port=\"vhf\"")
 }
 
-impl Switched {
+impl PacketdAndPeer {
     fn restarted() -> Self {
         Self::restarted_as(|station| {
             station.port("vhf", "2m").rose(ADDRESS, &vhf_route(GUEST_ADDRESS, PEER))
         })
     }
 
-    pub fn restarted_as(
-        configured: impl FnOnce(testkit::packetd::Station) -> testkit::packetd::Station,
-    ) -> Self {
+    pub fn restarted_as(configured: impl FnOnce(Station) -> Station) -> Self {
         let mut switched = Self::linked(configured);
         let Self { runtime, peer, .. } = &mut switched;
         runtime.block_on(peer.send(&packet(0, PacketBody::RestartConfirmation)));
         switched
     }
 
-    pub fn linked(
-        configured: impl FnOnce(testkit::packetd::Station) -> testkit::packetd::Station,
-    ) -> Self {
+    pub fn linked(configured: impl FnOnce(Station) -> Station) -> Self {
         let dir = log_dir();
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
-        let station =
-            testkit::packetd::Station::new(CALL, &ether.at).block("rose {\n    max-calls 50\n}\n");
+        let station = Station::new(CALL, &ether.at).block("rose {\n    max-calls 50\n}\n");
         let config = configured(station);
         let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
         let runtime = Runtime::new().unwrap();
@@ -793,7 +825,9 @@ impl Switched {
     fn calls(&mut self, lci: u16, called: &str) {
         let Self { runtime, peer, .. } = self;
         runtime.block_on(async {
-            peer.send(&call_request(lci, ("N0PEER-5", GUEST_ADDRESS), (called, ADDRESS))).await;
+            let calling = User { call: "N0PEER-5", address: GUEST_ADDRESS };
+            let called = User { call: called, address: ADDRESS };
+            peer.send(&call_request(Call { lci, calling, called })).await;
             peer.heard().await;
         });
     }
@@ -803,7 +837,7 @@ impl Switched {
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client()
 {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -811,10 +845,10 @@ fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_
     );
     listener.wait_for("listening\n");
     linux.calls(1, "VM1LNX-5");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
         peer.send(&of_type(1, INTERRUPT, b"U")).await;
-        peer.send(&data(1, 0, 0, "after the interrupt\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 0, text: "after the interrupt\r" })).await;
         peer.heard().await;
     });
     listener.wait_for("after the interrupt");
@@ -836,14 +870,14 @@ fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_
         )
     );
 
-    let mut packetd = Switched::restarted();
+    let mut packetd = PacketdAndPeer::restarted();
     let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let told = runtime.block_on(async {
         peer.send(&of_type(1, INTERRUPT, b"U")).await;
         peer.heard().await;
-        peer.send(&data(1, 0, 0, "after the interrupt\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 0, text: "after the interrupt\r" })).await;
         peer.heard().await;
         peer.send(&clear_request(1)).await;
         peer.heard().await;
@@ -873,7 +907,7 @@ fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_
     );
 }
 
-fn interrupts_and_then_writes(linux: &mut Linux) -> (String, String, Vec<String>) {
+fn interrupts_and_then_writes(linux: &mut GuestAndPacketd) -> (String, String, Vec<String>) {
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -890,10 +924,10 @@ fn interrupts_and_then_writes(linux: &mut Linux) -> (String, String, Vec<String>
     });
     let read = listener.exited(Duration::from_secs(30));
     let frames = linux.frames();
-    (told, read, rose(&frames, CALL, NEIGHBOR))
+    (told, read, rose(&between(&frames, ON_THE_LINK)))
 }
 
-fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: Linux) {
+fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: GuestAndPacketd) {
     assert_eq!(
         interrupts_and_then_writes(&mut linux),
         (
@@ -960,18 +994,18 @@ fn r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confir
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it() {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
         "listener",
         "sock",
         &["rose", "listen", GUEST_ADDRESS, "VM1LNX-5", "drain"],
     );
     listener.wait_for("listening\n");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
         peer.send(&clear_request(5)).await;
         peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
-        peer.send(&data(7, 0, 0, "on no call\r")).await;
+        peer.send(&data(DataPacket { lci: 7, ns: 0, nr: 0, text: "on no call\r" })).await;
         peer.heard().await;
     });
     linux.calls(1, "VM1LNX-5");
@@ -989,15 +1023,15 @@ fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_ta
         ]
     );
 
-    let mut packetd = Switched::restarted();
+    let mut packetd = PacketdAndPeer::restarted();
     let _server = packetd.listening("K1URF-9");
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     runtime.block_on(async {
         peer.send(&clear_request(5)).await;
         peer.heard().await;
         peer.send(&packet(6, PacketBody::ClearConfirmation)).await;
         peer.heard().await;
-        peer.send(&data(7, 0, 0, "on no call\r")).await;
+        peer.send(&data(DataPacket { lci: 7, ns: 0, nr: 0, text: "on no call\r" })).await;
         peer.heard().await;
     });
     packetd.calls(1, "K1URF-9");
@@ -1022,7 +1056,7 @@ fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_ta
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd()
 {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let first = linux.guest.spawn(
         "first",
         "sock",
@@ -1055,12 +1089,12 @@ fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_cle
         )
     );
 
-    let mut packetd = Switched::restarted();
+    let mut packetd = PacketdAndPeer::restarted();
     let first = packetd.listening("K1URF-9");
     let second = packetd.listening("K1URF-8");
     packetd.calls(1, "K1URF-9");
     packetd.calls(1, "K1URF-8");
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let told = runtime.block_on(async {
         peer.send(&packet(1, PacketBody::ClearConfirmation)).await;
         told(first.await.unwrap()).await
@@ -1086,7 +1120,7 @@ fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_cle
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2() {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -1094,9 +1128,10 @@ fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_pa
     );
     listener.wait_for("listening\n");
     linux.calls(1, "VM1LNX-5");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
-        peer.send(&data(1, 0, 1, "acknowledging nothing\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 1, text: "acknowledging nothing\r" }))
+            .await;
         peer.heard().await;
     });
     assert_eq!(
@@ -1114,12 +1149,13 @@ fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_pa
         )
     );
 
-    let mut packetd = Switched::restarted();
+    let mut packetd = PacketdAndPeer::restarted();
     let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let told = runtime.block_on(async {
-        peer.send(&data(1, 0, 1, "acknowledging nothing\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 1, text: "acknowledging nothing\r" }))
+            .await;
         peer.heard().await;
         peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
         peer.send(&clear_request(1)).await;
@@ -1149,7 +1185,7 @@ fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_pa
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33()
 {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -1157,10 +1193,11 @@ fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_w
     );
     listener.wait_for("listening\n");
     linux.calls(1, "VM1LNX-5");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
         peer.send(&of_type(1, UNDEFINED, &[])).await;
-        peer.send(&data(1, 0, 0, "after the undefined packet\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 0, text: "after the undefined packet\r" }))
+            .await;
         peer.heard().await;
     });
     listener.wait_for("after the undefined packet");
@@ -1182,15 +1219,16 @@ fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_w
         )
     );
 
-    let mut packetd = Switched::restarted();
+    let mut packetd = PacketdAndPeer::restarted();
     let server = packetd.listening("K1URF-9");
     packetd.calls(1, "K1URF-9");
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let told = runtime.block_on(async {
         peer.send(&of_type(1, UNDEFINED, &[])).await;
         peer.heard().await;
         peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
-        peer.send(&data(1, 0, 0, "after the undefined packet\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 0, text: "after the undefined packet\r" }))
+            .await;
         peer.heard().await;
         peer.send(&clear_request(1)).await;
         peer.heard().await;
@@ -1224,7 +1262,7 @@ fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_w
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged() {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -1232,10 +1270,11 @@ fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged
     );
     listener.wait_for("listening\n");
     linux.calls(1, "VM1LNX-5");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     runtime.block_on(async {
         peer.heard().await;
-        peer.send(&data(1, 0, 2, "acknowledging too much\r")).await;
+        peer.send(&data(DataPacket { lci: 1, ns: 0, nr: 2, text: "acknowledging too much\r" }))
+            .await;
         peer.heard().await;
         peer.send(&packet(1, PacketBody::ResetConfirmation)).await;
         peer.heard().await;
@@ -1262,16 +1301,16 @@ fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76() {
-    let mut linux = Neighbor::restarted();
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let mut linux = GuestAndPeer::restarted();
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     let cleared = runtime.block_on(async {
         peer.send(&call_request_without_address_facilities(1, ADDRESS, GUEST_ADDRESS)).await;
         peer.heard().await
     });
     assert_eq!(cleared, [0x10, 0x01, 0x13, 0x05, 0x78]);
 
-    let mut packetd = Switched::restarted();
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let mut packetd = PacketdAndPeer::restarted();
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let cleared = runtime.block_on(async {
         peer.send(&call_request_without_address_facilities(1, GUEST_ADDRESS, ADDRESS)).await;
         peer.heard().await
@@ -1288,30 +1327,32 @@ fn r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_wi
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r13_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0() {
-    let mut linux = Neighbor::restarted();
+    let mut linux = GuestAndPeer::restarted();
     linux.guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
     let routes = linux.guest.run("cat /proc/net/rose_nodes /proc/net/rose_neigh");
     assert!(routes.contains("\n2080175599 0010 1 00003\n"), "{routes}");
     assert!(routes.contains("\n00003 N0DEAD-0  ax0      1   0  DTE      no "), "{routes}");
-    let Neighbor { runtime, peer, .. } = &mut linux;
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
     let cleared = runtime.block_on(async {
-        let calling = ("K1URF-5", ADDRESS);
-        peer.send(&call_request(1, calling, ("N0DEAD-5", BEYOND_OFF_THE_AIR))).await;
+        let calling = User { call: "K1URF-5", address: ADDRESS };
+        let called = User { call: "N0DEAD-5", address: BEYOND_OFF_THE_AIR };
+        peer.send(&call_request(Call { lci: 1, calling, called })).await;
         peer.heard().await
     });
     assert_eq!(cleared, [0x10, 0x01, 0x13, 0x0D, 0x00]);
 
-    let mut packetd = Switched::restarted_as(|station| {
+    let mut packetd = PacketdAndPeer::restarted_as(|station| {
         let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
         station
             .port_with("vhf", "2m", "n2 1")
             .block(&format!("peers {{\n    \"{OFF_THE_AIR}\" \"v20\"\n}}\n"))
             .rose(ADDRESS, &routes.join("\n"))
     });
-    let Switched { runtime, peer, .. } = &mut packetd;
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
     let cleared = runtime.block_on(async {
-        let calling = ("N0PEER-5", GUEST_ADDRESS);
-        peer.send(&call_request(1, calling, ("N0DEAD-5", BEYOND_OFF_THE_AIR))).await;
+        let calling = User { call: "N0PEER-5", address: GUEST_ADDRESS };
+        let called = User { call: "N0DEAD-5", address: BEYOND_OFF_THE_AIR };
+        peer.send(&call_request(Call { lci: 1, calling, called })).await;
         peer.heard().await
     });
     assert_eq!(
@@ -1336,7 +1377,7 @@ fn address_facilities() -> Vec<u8> {
 }
 
 fn guest_calls_through(
-    linux: &mut Linux,
+    linux: &mut GuestAndPacketd,
     calling_digis: &[&str],
     called_digis: &[&str],
 ) -> (String, Vec<Frame>) {
@@ -1350,17 +1391,17 @@ fn guest_calls_through(
 }
 
 fn assert_digipeater_facilities(frames: &[Frame], length: u8, digipeaters: &[&[u8]]) {
-    let from_guest = rose_octets(frames, NEIGHBOR, CALL);
+    let from_guest = rose_octets(&sent(frames, FROM_THE_GUEST));
     let facilities = &from_guest[1][CALL_REQUEST_FACILITIES..];
     let after_the_random_number = [&digipeaters.concat()[..], &address_facilities()].concat();
     assert_eq!(facilities[..4], [length, 0x00, 0x00, 0x7F]);
     assert_eq!(facilities[6..], after_the_random_number);
 }
 
-fn assert_refused_for_its_facilities(linux: &Linux, output: &str, frames: &[Frame]) {
+fn assert_refused_for_its_facilities(linux: &GuestAndPacketd, output: &str, frames: &[Frame]) {
     assert_eq!(output, "connect: ECONNREFUSED\n", "{}", linux.log());
     assert_eq!(
-        rose_octets(frames, CALL, NEIGHBOR)[1..],
+        rose_octets(&sent(frames, FROM_PACKETD))[1..],
         [[
             0x10, 0x01, 0x13, 0x03, 0x4C, 0x00, 0x13, 0x00, 0x00, 0xED, 0x07, 0x96, 0x62, 0xAA,
             0xA4, 0x8C, 0x40, 0x60, 0xEE, 0x06, 0x0A, 0x20, 0x80, 0x17, 0x55, 0x02,
@@ -1373,7 +1414,7 @@ fn assert_refused_for_its_facilities(linux: &Linux, output: &str, frames: &[Fram
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let _server = listen(&linux);
     let (output, frames) = guest_calls_through(
         &mut linux,
@@ -1402,7 +1443,7 @@ fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let _server = listen(&linux);
     let (output, frames) = guest_calls_through(
         &mut linux,
@@ -1429,7 +1470,7 @@ fn r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses()
 #[test]
 #[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call() {
-    let mut linux = routed(&LINUX);
+    let mut linux = routed(&LINUX_OPTIONS);
     let server = listen(&linux);
     let (output, frames) =
         guest_calls_through(&mut linux, &["DIGI-1", "DIGI-2"], &["DIGI-3", "DIGI-4", "DIGI-5"]);
@@ -1452,7 +1493,7 @@ fn r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offer
     assert_eq!(output, "connected\nclosed\n", "{}", linux.log());
     assert_eq!(linux.within("packetd's listener", server).unwrap(), "closed");
     assert_eq!(
-        rose(&frames, CALL, NEIGHBOR),
+        rose(&between(&frames, ON_THE_LINK)),
         [
             "K1URF>VM1LNX-1 restart request: DTE originated, diagnostic 0",
             "VM1LNX-1>K1URF restart confirmation",

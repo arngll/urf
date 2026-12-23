@@ -258,6 +258,7 @@ pub struct Station {
     netrom_alias: Option<String>,
     netrom_own_addresses: Vec<String>,
     rose: Option<(String, String)>,
+    rose_node: Option<String>,
 }
 
 impl Station {
@@ -275,6 +276,7 @@ impl Station {
             netrom_alias: None,
             netrom_own_addresses: Vec::new(),
             rose: None,
+            rose_node: None,
         }
     }
 
@@ -321,6 +323,18 @@ impl Station {
         self
     }
 
+    #[must_use]
+    pub fn neighbor(mut self, port: &str, call: &str, options: &[&str]) -> Self {
+        if let Some((_, lines)) = self.identities.iter_mut().find(|(name, _)| name == port) {
+            lines.push(format!("neighbor \"{call}\" {{"));
+            lines.push("    options {".to_owned());
+            lines.extend(options.iter().map(|option| format!("        {option}")));
+            lines.push("    }".to_owned());
+            lines.push("}".to_owned());
+        }
+        self
+    }
+
     /// A NET/ROM `route` line, written into the `netrom` block of
     /// [`to_packetctl`](Self::to_packetctl) when the station has a
     /// `netrom` block.
@@ -343,11 +357,17 @@ impl Station {
         self
     }
 
-    /// A ROSE identity at `address`, with `routes` as its `route`
-    /// lines, one per line.
+    /// A ROSE identity at `address`, with `routes` as its `route` and
+    /// `prefix` lines, one per line.
     #[must_use]
     pub fn rose(mut self, address: &str, routes: &str) -> Self {
         self.rose = Some((address.to_owned(), routes.to_owned()));
+        self
+    }
+
+    #[must_use]
+    pub fn rose_node(mut self, ax25: &str) -> Self {
+        self.rose_node = Some(ax25.to_owned());
         self
     }
 
@@ -379,8 +399,9 @@ impl Station {
                 .filter(|line| !line.trim().is_empty())
                 .map(|line| format!("    {}\n", line.trim()))
                 .collect();
+            let ax25 = self.rose_node.as_ref().unwrap_or(call);
             out.push_str(&format!(
-                "\nrose {{\n    ax25 \"{call}\"\n    address \"{address}\"\n{routes}}}\n"
+                "\nrose {{\n    ax25 \"{ax25}\"\n    address \"{address}\"\n{routes}}}\n"
             ));
         }
         out
@@ -422,9 +443,13 @@ impl Packetd {
     /// in `name.log` under `dir`, wait until its session interface
     /// answers, and apply its identity with `packetctl`.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        let packetd = Self::launch(bins, dir, name, station);
+        let packetd = Self::without_identity(bins, dir, name, station);
         packetd.apply(bins, dir, name, &station.to_packetctl());
         packetd
+    }
+
+    pub fn without_identity(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
+        Self::launch(bins, dir, name, station)
     }
 
     /// Write `packetctl` under `dir` as `name.packetctl.kdl` and run
