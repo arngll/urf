@@ -6011,13 +6011,14 @@ CALL REQUEST and take no part in routing it, so a call to a name bound
 here rings here whatever they are.
 
 **Options on a live circuit.**  These can change while a circuit runs: on
-AX.25, paclen, the window, N2, T1, T2, T3, the idle timeout and the PID;
-on NET/ROM, every option; on ROSE, T2, T3, the hold-back, the idle
-timeout and paclen.
-The rest are settled as the circuit is set up.  AX.25's version,
+AX.25, paclen, the window, N2, T1, T2, T3 and the idle timeout; on
+NET/ROM, every option; on ROSE, T2, T3, the hold-back, the idle timeout
+and paclen.
+The rest are settled as the circuit is set up.  An AX.25 circuit's PID is
+the one its call was placed or answered with.  AX.25's version,
 compression and N1 are what SABME and XID agreed: N1 is the longest I
 field the peer said it takes, or less where the client asked for less,
-and the largest packet the circuit reported follows from it, so a client
+and the largest packet the circuit reports follows from it, so a client
 that wants shorter frames lowers paclen.  ROSE's T1 times only a CALL
 REQUEST.  Where a call rides a link already up, an `Answer` may give
 what can change and nothing else.
