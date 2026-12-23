@@ -120,6 +120,9 @@ mod sa {
     }
 
     pub(super) unsafe fn length(sockaddr: *const libc::sockaddr, _family: i32) -> usize {
+        // SAFETY: The caller of `length` promises that `sockaddr` points to a
+        // socket address. On these systems the first octet of one is its
+        // length.
         usize::from(unsafe { sockaddr.cast::<u8>().read() })
     }
 }
@@ -228,6 +231,8 @@ impl RouteSocket {
 
 fn index_of(name: &str) -> io::Result<u32> {
     let name = CString::new(name).map_err(io::Error::other)?;
+    // SAFETY: `name` is a `CString`, so it is null-terminated, and
+    // `if_nametoindex` only reads it.
     match unsafe { libc::if_nametoindex(name.as_ptr()) } {
         0 => Err(io::Error::last_os_error()),
         index => Ok(index),
@@ -237,6 +242,9 @@ fn index_of(name: &str) -> io::Result<u32> {
 fn route_socket() -> io::Result<AsyncFd<OwnedFd>> {
     let socket = rustix::net::socket(AddressFamily::ROUTE, SocketType::RAW, None)?;
     rustix::io::ioctl_fionbio(&socket, true)?;
+    // SAFETY: `socket` is an open `OwnedFd` that we give to the `AsyncFd`, so
+    // it stays open as long as the `AsyncFd` does and always names the same
+    // socket.
     unsafe { AsyncFd::register(socket) }.map_err(io::Error::from)
 }
 
@@ -458,6 +466,8 @@ struct Interfaces(*mut libc::ifaddrs);
 impl Interfaces {
     fn list() -> io::Result<Self> {
         let mut first = std::ptr::null_mut();
+        // SAFETY: `first` is a local pointer that `getifaddrs` may write the
+        // head of its list to.
         match unsafe { libc::getifaddrs(&mut first) } {
             0 => Ok(Self(first)),
             _ => Err(io::Error::last_os_error()),
@@ -465,13 +475,22 @@ impl Interfaces {
     }
 
     fn entries(&self) -> impl Iterator<Item = &libc::ifaddrs> {
+        // SAFETY: `self.0` is the head of the list that `getifaddrs` made, or
+        // null, which `as_ref` checks for. The list is freed only when `self`
+        // is dropped, and the reference borrows `self`.
         let first = unsafe { self.0.as_ref() };
+        // SAFETY: `ifa_next` is the next entry of the list that `getifaddrs`
+        // made, or null at its end, which `as_ref` checks for. The list lives
+        // as long as `self`, which the references borrow.
         std::iter::successors(first, |entry| unsafe { entry.ifa_next.as_ref() })
     }
 }
 
 impl Drop for Interfaces {
     fn drop(&mut self) {
+        // SAFETY: `self.0` came from `getifaddrs`, and this is the only place
+        // that frees it. Every reference into the list borrows `self`, so none
+        // is left.
         unsafe { libc::freeifaddrs(self.0) }
     }
 }
@@ -490,6 +509,8 @@ fn link_locals(name: &str) -> io::Result<Vec<Ipv6Addr>> {
 }
 
 fn named(entry: &libc::ifaddrs, name: &str) -> bool {
+    // SAFETY: `entry` is part of a list that `getifaddrs` made, in which every
+    // `ifa_name` is a null-terminated string that lives as long as the list.
     let entry = unsafe { CStr::from_ptr(entry.ifa_name) }.to_bytes();
     let name = name.as_bytes();
     entry == name
@@ -497,11 +518,20 @@ fn named(entry: &libc::ifaddrs, name: &str) -> bool {
 }
 
 fn address(entry: &libc::ifaddrs) -> Option<Address> {
+    // SAFETY: `entry` is part of a list that `getifaddrs` made, in which
+    // `ifa_addr` is null or points to a socket address that lives as long as
+    // the list. `as_ref` checks for null.
     let family = i32::from(unsafe { entry.ifa_addr.as_ref() }?.sa_family);
+    // SAFETY: `ifa_addr` points to a socket address, as above, and `family` is
+    // the family it gives. We are done with the slice before we return.
     let address = ip(unsafe { borrowed(entry.ifa_addr, family) })?;
     if address.is_unspecified() {
         return None;
     }
+    // SAFETY: `ifa_netmask` is null or points to a socket address in the same
+    // list, and we are done with the slice before we return. We rely on
+    // `getifaddrs` having allocated as much for the netmask as an address of
+    // `family` takes, or as the netmask's own length octet says.
     let prefix = prefix(unsafe { borrowed(entry.ifa_netmask, family) }, address);
     Some(Address { address, prefix })
 }
@@ -510,6 +540,9 @@ unsafe fn borrowed<'a>(sockaddr: *const libc::sockaddr, family: i32) -> &'a [u8]
     if sockaddr.is_null() {
         return &[];
     }
+    // SAFETY: `sockaddr` is not null, as we checked above, and the caller of
+    // `borrowed` promises that it points to a socket address of `family` that
+    // outlives the slice. `sa::length` gives the length of such an address.
     unsafe {
         let length = sa::length(sockaddr, family);
         std::slice::from_raw_parts(sockaddr.cast::<u8>(), length)
@@ -528,6 +561,7 @@ fn interface_name<const N: usize>(name: &str) -> io::Result<[libc::c_char; N]> {
 }
 
 fn sockaddr_in6(address: Ipv6Addr) -> libc::sockaddr_in6 {
+    // SAFETY: `sockaddr_in6` holds only integers, and all of them may be zero.
     let mut sockaddr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
     #[cfg(not(target_os = "illumos"))]
     {
@@ -539,6 +573,9 @@ fn sockaddr_in6(address: Ipv6Addr) -> libc::sockaddr_in6 {
 }
 
 fn ioctl<T>(control: &OwnedFd, request: Request, argument: &mut T) -> io::Result<()> {
+    // SAFETY: `argument` is borrowed mutably, so it is valid for reads and
+    // writes of a `T`. We rely on our callers to pass the `T` that `request`
+    // takes, and each of them builds its request from the type it passes.
     match unsafe { libc::ioctl(control.as_raw_fd(), request, std::ptr::from_mut(argument)) } {
         -1 => Err(io::Error::last_os_error()),
         _ => Ok(()),
@@ -594,6 +631,8 @@ mod link_local {
     const SIOCDIFADDR_IN6: Request = iow::<Ifreq>(b'i', 25);
 
     pub(super) fn add(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
+        // SAFETY: `Aliasreq` holds only integers and structures of integers,
+        // and all of them may be zero.
         let mut request: Aliasreq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         request.address = sockaddr_in6(address);
@@ -604,6 +643,8 @@ mod link_local {
     }
 
     pub(super) fn remove(control: &OwnedFd, name: &str, address: Ipv6Addr) -> io::Result<()> {
+        // SAFETY: `Ifreq` holds only integers and structures of integers, and
+        // all of them may be zero.
         let mut request: Ifreq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         request.address = sockaddr_in6(address);
@@ -646,6 +687,8 @@ mod nd6 {
     const SIOCSIFINFO_IN6: Request = iowr::<Ndireq>(b'i', 109);
 
     pub(super) fn flags(control: &OwnedFd, name: &str) -> io::Result<u32> {
+        // SAFETY: `Ndireq` holds only integers and arrays of integers, and all
+        // of them may be zero.
         let mut request: Ndireq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         ioctl(control, SIOCGIFINFO_IN6, &mut request)?;
@@ -653,6 +696,8 @@ mod nd6 {
     }
 
     pub(super) fn set(control: &OwnedFd, name: &str, flags: u32, retrans: u32) -> io::Result<()> {
+        // SAFETY: `Ndireq` holds only integers and arrays of integers, and all
+        // of them may be zero.
         let mut request: Ndireq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         request.info.flags = flags;
@@ -755,6 +800,8 @@ mod lif {
     pub(super) const SIOCSLIFLNKINFO: Request = iow::<Lifreq>(b'i', 139);
 
     pub(super) fn request(name: &str) -> io::Result<Lifreq> {
+        // SAFETY: `Lifreq` holds integers and a union of integers and
+        // structures of integers, and all of them may be zero.
         let mut request: Lifreq = unsafe { std::mem::zeroed() };
         request.name = interface_name(name)?;
         Ok(request)
@@ -774,6 +821,8 @@ mod lif {
     pub(super) fn flags(control: &OwnedFd, name: &str) -> io::Result<u64> {
         let mut request = request(name)?;
         ioctl(control, SIOCGLIFFLAGS, &mut request)?;
+        // SAFETY: `request` started as zeros, so every octet of the union is
+        // initialized, and a `u64` may have any bit pattern.
         Ok(unsafe { request.union.flags })
     }
 

@@ -105,6 +105,9 @@ impl Device for Tun {
 
     #[cfg(target_os = "linux")]
     fn set_carrier(&self, on: bool) -> io::Result<()> {
+        // SAFETY: `TUNSETCARRIER` takes a pointer to an `int`, which is what
+        // `Setter` passes for a `c_int`, and the kernel only reads it. `self.0`
+        // is an open TUN or TAP device, which is what the request is for.
         unsafe {
             let carrier =
                 rustix::ioctl::Setter::<TUNSETCARRIER, rustix::ffi::c_int>::new(on.into());
