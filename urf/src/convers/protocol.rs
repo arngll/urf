@@ -14,6 +14,8 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, rest, take_till};
 
+use crate::types::station;
+
 /// The two bytes that mark a line as a host's, not a user's.
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 
@@ -150,39 +152,39 @@ pub fn host(line: &[u8]) -> Option<Host> {
     let word = |f: &mut std::str::SplitWhitespace<'_>| f.next().unwrap_or_default().to_owned();
 
     Some(match verb.to_ascii_lowercase().as_str() {
-        "host" => Host::Hello { name: next_name(&mut field), revision: word(&mut field) },
+        "host" => Host::Hello { name: next_name(&mut field)?, revision: word(&mut field) },
         "user" => {
-            let user = next_name(&mut field);
-            let host = next_name(&mut field);
+            let user = next_name(&mut field)?;
+            let host = next_name(&mut field)?;
             let timestamp = field.next().and_then(|t| t.parse().ok()).unwrap_or(0);
             let mut channel = || field.next().and_then(|c| c.parse().ok());
             let (from, to) = (channel(), channel());
             Host::User { user, host, timestamp, change: Change::read(from, to)? }
         }
         "cmsg" => {
-            let user = next_name(&mut field);
+            let user = next_name(&mut field)?;
             let channel = field.next().and_then(|c| c.parse().ok()).unwrap_or_default();
             Host::Channel { user, channel, text: after(tail, 2).to_owned() }
         }
         "umsg" => Host::Personal {
-            from: next_name(&mut field),
-            to: next_name(&mut field),
+            from: next_name(&mut field)?,
+            to: next_name(&mut field)?,
             text: after(tail, 2).to_owned(),
         },
         "udat" => Host::Data {
-            user: next_name(&mut field),
-            host: next_name(&mut field),
+            user: next_name(&mut field)?,
+            host: next_name(&mut field)?,
             text: data_from_wire(after(tail, 2)).to_owned(),
         },
         "invi" => Host::Invite {
-            from: next_name(&mut field),
-            to: next_name(&mut field),
+            from: next_name(&mut field)?,
+            to: next_name(&mut field)?,
             channel: field.next().and_then(|c| c.parse().ok()).unwrap_or_default(),
         },
         "loop" => Host::Loop {
-            host: next_name(&mut field),
-            looped: next_name(&mut field),
-            via: next_name(&mut field),
+            host: next_name(&mut field)?,
+            looped: next_name(&mut field)?,
+            via: next_name(&mut field)?,
         },
         "ping" => Host::Ping,
         "pong" => Host::Pong,
@@ -190,8 +192,8 @@ pub fn host(line: &[u8]) -> Option<Host> {
     })
 }
 
-fn next_name(field: &mut std::str::SplitWhitespace<'_>) -> Name {
-    Name::new(field.next().unwrap_or_default())
+fn next_name(field: &mut std::str::SplitWhitespace<'_>) -> Option<Name> {
+    field.next().and_then(Name::parse)
 }
 
 fn data_from_wire(text: &str) -> &str {
@@ -214,19 +216,22 @@ fn after(text: &str, fields: usize) -> &str {
     rest
 }
 
-/// A name or host in the form the wire holds it.  It is truncated to the
-/// length limit and keeps the case it was given, but names that differ
-/// only in case are equal.
-#[derive(Debug, Clone, Default)]
+/// A name or host in the form the wire holds it.  It is one word,
+/// truncated to the length limit.  It keeps the case it was given, but
+/// names that differ only in case are equal.
+#[derive(Debug, Clone)]
 pub struct Name(String);
 
 impl Name {
-    pub fn new(text: &str) -> Self {
-        Self(text.trim().chars().take(NAMELEN).collect())
+    pub fn parse(text: &str) -> Option<Self> {
+        let word = text.split_whitespace().next()?;
+        Some(Self(word.chars().take(NAMELEN).collect()))
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn of_host(configured: Option<&str>, station: &station::Id) -> Self {
+        configured
+            .and_then(Self::parse)
+            .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase()))
     }
 
     fn folded(&self) -> impl Iterator<Item = u8> + '_ {
@@ -439,7 +444,7 @@ mod tests {
 
     #[test]
     fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
-        let station = crate::types::station::Id::parse("KZ2X-7").unwrap();
+        let station = station::Id::parse("KZ2X-7").unwrap();
         assert_eq!(Name::of_host(Some("newington"), &station).to_string(), "newington");
         assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
         assert_eq!(Name::of_host(Some(" "), &station).to_string(), "kz2x");

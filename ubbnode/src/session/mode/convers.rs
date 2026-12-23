@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use urf::convers::protocol::Channel;
+use urf::convers::protocol::{Channel, Name};
 use urf::station::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
@@ -29,9 +29,9 @@ pub(crate) enum ConversCommands {
     Help,
     Bye,
     Channel(Option<String>),
-    Invite { who: String, channel: Option<Channel> },
-    Message { who: String, text: String },
-    Name(String),
+    Invite { who: Name, channel: Option<Channel> },
+    Message { who: Name, text: String },
+    Name(Option<Name>),
     Personal(String),
     Version,
     Who,
@@ -93,17 +93,27 @@ impl Bound for ConversCommands {
             "channel" => Self::Channel(bound.word_opt("which")?),
             "help" => Self::Help,
             "invite" => Self::Invite {
-                who: bound.word("who")?,
+                who: addressee(operation, bound)?,
                 channel: bound.int_opt_as("channel")?.map(Channel),
             },
-            "msg" => Self::Message { who: bound.word("who")?, text: bound.text("text")? },
-            "name" => Self::Name(text("name")?),
+            "msg" => Self::Message { who: addressee(operation, bound)?, text: bound.text("text")? },
+            "name" => Self::Name(Name::parse(&text("name")?)),
             "personal" => Self::Personal(text("text")?),
             "version" => Self::Version,
             "who" => Self::Who,
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
     }
+}
+
+fn addressee(verb: &str, bound: &Invocation<'_>) -> Result<Name, Diagnostic> {
+    let got = bound.word("who")?;
+    Name::parse(&got).ok_or_else(|| Diagnostic::BadValue {
+        verb: verb.to_owned(),
+        place: "who".to_owned(),
+        expected: "a name".to_owned(),
+        got,
+    })
 }
 
 pub(super) fn command(typed: &str) -> Result<ConversCommands, Diagnostic> {
@@ -130,17 +140,14 @@ pub(crate) enum Entry {
 }
 
 pub(crate) struct Conference {
-    pub(crate) host: String,
+    pub(crate) host: Name,
     pub(crate) names: BTreeMap<String, Channel>,
 }
 
 impl Conference {
     pub(crate) fn of(config: &urf::config::Config) -> Option<Self> {
         let convers = config.services.as_ref()?.convers.as_ref()?;
-        let host = convers
-            .host
-            .clone()
-            .unwrap_or_else(|| config.station.id.operator().to_string().to_ascii_lowercase());
+        let host = Name::of_host(convers.host.as_deref(), &config.station.id);
         let names = convers
             .channels
             .iter()
@@ -241,7 +248,8 @@ impl ConversMode {
         format!("*** Now on channel {to}.\n")
     }
 
-    async fn rename(&mut self, name: &str) -> String {
+    async fn rename(&mut self, name: &Name) -> String {
+        let name = &name.to_string();
         let topics = self.attached.conferences().topics(Which::Convers).await;
         let topics = self.attached.told(topics);
         let mine = usize::from(self.answers_to_me(name));
@@ -268,10 +276,8 @@ impl ConversMode {
 
     async fn obey(&mut self, command: ConversCommands) -> Then {
         let shown = match command {
-            ConversCommands::Name(name) if name.trim().is_empty() => {
-                "*** /name <yours>.\n".to_owned()
-            }
-            ConversCommands::Name(name) => self.rename(name.trim()).await,
+            ConversCommands::Name(None) => "*** /name <yours>.\n".to_owned(),
+            ConversCommands::Name(Some(name)) => self.rename(&name).await,
             ConversCommands::Help => help(),
             ConversCommands::Bye => {
                 let topic = self.topic();
@@ -297,15 +303,19 @@ impl ConversMode {
             }
             ConversCommands::Message { who, text } => {
                 let topic = self.topic();
+                let to = who.to_string();
                 let said =
-                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&who)).await;
+                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&to)).await;
                 self.attached.told(said);
                 format!("*** To {who}: {text}\n")
             }
             ConversCommands::Invite { who, channel } => {
                 let channel = channel.unwrap_or(self.channel);
-                let invited =
-                    self.attached.conferences().invite(&who, &Topic::Convers(channel)).await;
+                let invited = self
+                    .attached
+                    .conferences()
+                    .invite(&who.to_string(), &Topic::Convers(channel))
+                    .await;
                 self.attached.told(invited);
                 format!("*** Invited {who} to channel {channel}.\n")
             }
@@ -315,7 +325,7 @@ impl ConversMode {
 
     fn host_of(&self, member: &Member) -> String {
         match &member.node {
-            Node::Here => self.conference.host.clone(),
+            Node::Here => self.conference.host.to_string(),
             Node::Remote(node) => node.clone(),
         }
     }

@@ -18,7 +18,7 @@ use crate::backlog::{self, Limits, Overrun};
 use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service};
 use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
-use urf::convers::protocol::Host;
+use urf::convers::protocol::{Host, Name};
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station::conference::{Conference as Which, Down, Event, Topic};
@@ -114,9 +114,8 @@ pub(crate) fn spawn(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let (requests, asked) = mpsc::channel(REQUESTS);
-    let host =
-        config.host.clone().unwrap_or_else(|| local.operator().to_string().to_ascii_lowercase());
-    let conference = Conference::new(&host, clock.clone());
+    let host = Name::of_host(config.host.as_deref(), local);
+    let conference = Conference::new(host, clock.clone());
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
     for (which, dst) in config.links.iter().enumerate() {
         let link = Id(which as u64 + 1);

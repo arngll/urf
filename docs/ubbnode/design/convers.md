@@ -41,7 +41,11 @@ a user typing `/who`.  They are written below as `/..` for readability.
 | `/..LOOP <host> <looped> <via>` | Loop detection.  `<host>` sends it when a user at the host `<looped>` arrives on this link while users there are already heard through the neighbor `<via>`.  Both ends then drop the link. |
 | `/..PING` | Answered with `/..PONG -1`. |
 
-Names and hosts are truncated to ten characters.
+Names and hosts are truncated to ten characters.  The fields are
+separated by spaces, so a name or a host cannot contain one.  A line
+that lacks a name it needs is ignored here, and so is a message or
+invitation from a user nobody has announced on a link whose host has not
+greeted us, because nothing says which host the user is at.
 
 ### User commands
 
@@ -63,14 +67,19 @@ speak.
 A caller who enters from the node prompt is already known by callsign,
 and is signed on under it on channel 0, in upper case and with the SSID,
 so that two stations of one operator have different names.  JNOS too
-signs a mailbox user on without asking for a name (`mbox_converse`).  The caller can change the name with `name`.  If
-someone at this host already goes by that callsign, whether it is their
-own callsign or the name they gave, the caller is not signed on under it
-and must choose another name.  `name` refuses a name that someone else
-here goes by, for the same reason: messages and invitations are
-addressed by name.  A circuit that reaches the conference at the conference's
-own address is asked for a name instead, unless its caller is one of the
-hosts in `services.convers.link`, which gets a link and no prompt.
+signs a mailbox user on without asking for a name (`mbox_converse`).
+The caller can change the name with `name`.  If someone at this host
+already goes by that callsign, whether it is their own callsign or the
+name they gave, the caller is not signed on under it and must choose
+another name.  `name` takes the first word it is given, as JNOS does,
+and keeps no more than ten characters of it, so that everyone here and
+elsewhere knows the caller by the same name.  The answer says what the
+name is.  `msg` and `invite` cut the name they are given to the same
+length.  `name` refuses a name that someone else here goes by, for the
+same reason: messages and invitations are addressed by name.  A circuit
+that reaches the conference at the conference's own address is asked for
+a name instead, unless its caller is one of the hosts in
+`services.convers.link`, which gets a link and no prompt.
 
 A member here is one session.  Two sessions of the same address are two
 members, each with a name and a channel of its own, and either can leave

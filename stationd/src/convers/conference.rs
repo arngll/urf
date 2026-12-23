@@ -43,11 +43,11 @@ struct Caller {
 
 impl Caller {
     fn new(attributes: &Attributes, channel: Channel) -> Self {
-        Self { name: given(attributes), channel, personal: attributes.personal.clone() }
+        Self { name: Name::parse(&attributes.name), channel, personal: attributes.personal.clone() }
     }
 
     fn with(&self, attributes: &Attributes) -> Self {
-        let name = given(attributes).filter(|given| self.name.as_ref() != Some(given));
+        let name = Name::parse(&attributes.name).filter(|given| self.name.as_ref() != Some(given));
         Self {
             name: name.or_else(|| self.name.clone()),
             channel: self.channel,
@@ -62,10 +62,6 @@ impl Caller {
     }
 }
 
-fn given(attributes: &Attributes) -> Option<Name> {
-    Some(Name::new(&attributes.name)).filter(|name| !name.is_empty())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Say {
     Bus(Name, Event),
@@ -77,10 +73,10 @@ pub(crate) enum Say {
 /// What this station knows about a linked host.
 ///
 /// The name is the one the host gives itself on the wire, and its members
-/// are recorded under it.  It is empty until the host greets us.
+/// are recorded under it.  It is `None` until the host greets us.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Greeting {
-    name: Name,
+    name: Option<Name>,
     opened: bool,
     /// Whether we have sent the host our greeting.  We greet a host as
     /// soon as a link we opened comes up.  We greet a host that called us
@@ -127,9 +123,9 @@ pub(crate) struct Conference {
 }
 
 impl Conference {
-    pub(crate) fn new(host: &str, clock: Clock) -> Self {
+    pub(crate) fn new(host: Name, clock: Clock) -> Self {
         Self {
-            host: Name::new(host),
+            host,
             local: BTreeMap::new(),
             remote: BTreeMap::new(),
             linked: BTreeMap::new(),
@@ -230,24 +226,24 @@ impl Conference {
                 channel: member.channel,
                 text: text.to_owned(),
             })],
-            Some(to) if self.remote.contains_key(&Name::new(to)) => {
-                vec![Say::Hosts(Host::Personal {
-                    from: member.name,
-                    to: Name::new(to),
-                    text: text.to_owned(),
-                })]
-            }
-            Some(_) => Vec::new(),
+            Some(to) => self
+                .elsewhere(to)
+                .map(|to| {
+                    Say::Hosts(Host::Personal { from: member.name, to, text: text.to_owned() })
+                })
+                .into_iter()
+                .collect(),
         }
     }
 
     pub(crate) fn invited(&self, client: ClientId, to: &str, channel: Channel) -> Vec<Say> {
         let Some(member) = self.local_member(client) else { return Vec::new() };
-        let to = Name::new(to);
-        if !self.remote.contains_key(&to) {
-            return Vec::new();
-        }
+        let Some(to) = self.elsewhere(to) else { return Vec::new() };
         vec![Say::Hosts(Host::Invite { from: member.name, to, channel })]
+    }
+
+    fn elsewhere(&self, who: &str) -> Option<Name> {
+        Name::parse(who).filter(|name| self.remote.contains_key(name))
     }
 
     /// The links on which the conference reports what happens here, which
@@ -263,10 +259,7 @@ impl Conference {
     /// host and not a person.  The far end learns our name from it, and
     /// we learn theirs from the greeting they send back.
     pub(crate) fn linked(&mut self, link: Id) -> Vec<Say> {
-        self.linked.insert(
-            link,
-            Greeting { name: Name::default(), opened: true, greeted: true, mute: false },
-        );
+        self.linked.insert(link, Greeting { name: None, opened: true, greeted: true, mute: false });
         vec![Say::ToHost(link, self.greeting())]
     }
 
@@ -288,8 +281,10 @@ impl Conference {
     /// leaves one link in use between them.
     fn duplicate(&self, link: Id, name: &Name) -> Option<Id> {
         let opened = self.linked.get(&link).is_some_and(|known| known.opened);
-        let (other, older) =
-            self.linked.iter().find(|(id, known)| **id != link && known.name == *name)?;
+        let (other, older) = self
+            .linked
+            .iter()
+            .find(|(id, known)| **id != link && known.name.as_ref() == Some(name))?;
         let opened_this = if opened { &self.host } else { name };
         let opened_other = if older.opened { &self.host } else { name };
         Some(if opened_this > opened_other { link } else { *other })
@@ -299,12 +294,12 @@ impl Conference {
         if *host == self.host {
             return Some(self.host.clone());
         }
-        let arriving = self.linked.get(&link).map(|known| &known.name).filter(|n| !n.is_empty())?;
+        let arriving = self.linked.get(&link)?.name.as_ref()?;
         self.remote
             .values()
             .filter(|heard| heard.member.host == *host && heard.via != link)
-            .filter_map(|heard| self.linked.get(&heard.via).map(|known| &known.name))
-            .find(|via| !via.is_empty() && *via != arriving)
+            .filter_map(|heard| self.linked.get(&heard.via)?.name.as_ref())
+            .find(|via| *via != arriving)
             .cloned()
     }
 
@@ -333,16 +328,41 @@ impl Conference {
         })
     }
 
-    fn sender(&self, link: Id, name: &Name) -> Member {
-        match self.remote.get(name) {
-            Some(known) => known.member.clone(),
-            None => Member {
-                name: name.clone(),
-                host: self.linked.get(&link).map(|known| known.name.clone()).unwrap_or_default(),
-                channel: Channel(0),
-                personal: String::new(),
-            },
+    fn sender(&self, link: Id, name: &Name) -> Option<Member> {
+        if let Some(known) = self.remote.get(name) {
+            return Some(known.member.clone());
         }
+        let host = self.linked.get(&link)?.name.clone()?;
+        Some(Member { name: name.clone(), host, channel: Channel(0), personal: String::new() })
+    }
+
+    fn line_from(
+        &self,
+        link: Id,
+        from: &Name,
+        channel: Channel,
+        text: &str,
+        to: Option<&Name>,
+    ) -> Option<Say> {
+        let sender = self.sender(link, from)?;
+        let event = Event::Said {
+            topic: Topic::Convers(channel),
+            from: seen(&sender),
+            kind: Kind::Line,
+            text: text.to_owned(),
+            to: to.map(Name::to_string),
+        };
+        Some(Say::Bus(sender.host, event))
+    }
+
+    fn invitation_from(&self, link: Id, from: &Name, to: &Name, channel: Channel) -> Option<Say> {
+        let sender = self.sender(link, from)?;
+        let event = Event::Invited {
+            topic: Topic::Convers(channel),
+            from: seen(&sender),
+            to: to.to_string(),
+        };
+        Some(Say::Bus(sender.host, event))
     }
 
     fn personal_of(&self, name: &Name, host: &Name) -> String {
@@ -379,7 +399,7 @@ impl Conference {
                 // other.
                 let spare = self.duplicate(link, &name);
                 let known = self.linked.entry(link).or_default();
-                known.name = name.clone();
+                known.name = Some(name.clone());
                 let greet = !known.greeted;
                 known.greeted = true;
                 if let Some(spare) = spare {
@@ -435,42 +455,19 @@ impl Conference {
                 said.push(Say::Hosts(message));
                 said
             }
-            Host::Channel { ref user, channel, ref text } => {
-                let from = self.sender(link, user);
-                let event = Event::Said {
-                    topic: Topic::Convers(channel),
-                    from: seen(&from),
-                    kind: Kind::Line,
-                    text: text.clone(),
-                    to: None,
-                };
-                vec![Say::Bus(from.host.clone(), event), Say::Hosts(message)]
-            }
+            Host::Channel { ref user, channel, ref text } => self
+                .line_from(link, user, channel, text, None)
+                .map(|line| vec![line, Say::Hosts(message)])
+                .unwrap_or_default(),
             Host::Personal { ref from, ref to, ref text } => match self.local_named(to) {
                 Some(here) => {
-                    let sender = self.sender(link, from);
-                    let event = Event::Said {
-                        topic: Topic::Convers(here.channel),
-                        from: seen(&sender),
-                        kind: Kind::Line,
-                        text: text.clone(),
-                        to: Some(to.to_string()),
-                    };
-                    vec![Say::Bus(sender.host, event)]
+                    self.line_from(link, from, here.channel, text, Some(to)).into_iter().collect()
                 }
                 None if self.remote.contains_key(to) => vec![Say::Hosts(message)],
                 None => Vec::new(),
             },
             Host::Invite { ref from, ref to, channel } => match self.local_named(to) {
-                Some(_) => {
-                    let sender = self.sender(link, from);
-                    let event = Event::Invited {
-                        topic: Topic::Convers(channel),
-                        from: seen(&sender),
-                        to: to.to_string(),
-                    };
-                    vec![Say::Bus(sender.host, event)]
-                }
+                Some(_) => self.invitation_from(link, from, to, channel).into_iter().collect(),
                 None if self.remote.contains_key(to) => vec![Say::Hosts(message)],
                 None => Vec::new(),
             },
@@ -496,13 +493,12 @@ impl Conference {
     /// A member whose host we can no longer reach is not in the
     /// conference, whatever they are doing on their own node.
     pub(crate) fn unlinked(&mut self, link: Id) -> Vec<Say> {
-        let Some(host) =
-            self.linked.remove(&link).map(|known| known.name).filter(|n| !n.is_empty())
-        else {
+        let Some(host) = self.linked.remove(&link).and_then(|known| known.name) else {
             // It never greeted us, so it brought nobody.
             return Vec::new();
         };
-        if let Some((&spare, known)) = self.linked.iter_mut().find(|(_, known)| known.name == host)
+        if let Some((&spare, known)) =
+            self.linked.iter_mut().find(|(_, known)| known.name.as_ref() == Some(&host))
         {
             known.mute = false;
             for heard in self.remote.values_mut().filter(|r| r.via == link) {
