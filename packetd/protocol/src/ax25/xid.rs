@@ -36,6 +36,12 @@ const PI_RETRIES: u8 = 0x0A;
 const PI_CAN_COMPRESS: u8 = 0x10;
 const PI_COMPRESS_OK: u8 = 0x11;
 
+const DEFAULT_I_FIELD_LENGTH_RX: u16 = 256;
+const DEFAULT_WINDOW_MOD8: u8 = 4;
+const DEFAULT_WINDOW_MOD128: u8 = 32;
+const DEFAULT_ACK_TIMER_MS: u32 = 3000;
+const DEFAULT_RETRIES: u8 = 10;
+
 /// AX.25 v2.0's I field, 256 octets: the least receive limit a peer
 /// is believed to have.
 pub const LEAST_RECEIVE_LIMIT: u16 = 256;
@@ -320,8 +326,13 @@ impl XidParams {
     /// an omitted field to keep (4.3.3.7), so the default set is it.
     fn from_items(mut group: &[u8]) -> Self {
         let mut params = Self {
+            classes: Classes::ABM | Classes::HALF_DUPLEX,
             hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128,
-            ..Self::from_params(&NegotiatedParams::defaults_at(Modulus::Mod128))
+            i_field_length_rx: DEFAULT_I_FIELD_LENGTH_RX,
+            window_size_rx: DEFAULT_WINDOW_MOD128,
+            ack_timer_ms: DEFAULT_ACK_TIMER_MS,
+            retries: DEFAULT_RETRIES,
+            can_compress: false,
         };
         let mut window = None;
         while let Ok((pi, pv)) = item(&mut group) {
@@ -336,8 +347,7 @@ impl XidParams {
 
     /// The window 4.3.3.7 gives the modulus this XID names.
     fn default_window(&self) -> u8 {
-        let modulus = if self.supports_mod128() { Modulus::Mod128 } else { Modulus::Mod8 };
-        NegotiatedParams::defaults_at(modulus).window_size.get()
+        if self.supports_mod128() { DEFAULT_WINDOW_MOD128 } else { DEFAULT_WINDOW_MOD8 }
     }
 
     /// One item's parameter, by its identifier and the shape of its
