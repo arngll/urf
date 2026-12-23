@@ -3854,7 +3854,11 @@ whatever each port's own address is.  When a `Configure` changes the
 address, the ROSE thread is built again: its calls are cleared, its
 links from the old address are disconnected unless something else uses
 them, and the new thread places its links from the new address.  A
-caller's own callsign is separate from both parts and belongs to the
+link at any address but the node's is none of ROSE's: a ROSE frame that
+arrives on one is dropped, and the link's end that came with it
+(`Rose::on_tapped`), so that a link at the old address is disconnected
+as soon as its neighbor sends ROSE on it, unless text or NET/ROM uses
+it.  A caller's own callsign is separate from both parts and belongs to the
 client: it is the calling party of the call, beside this node's X.121
 address (`connect_rose`, `--from`).
 
@@ -5699,7 +5703,8 @@ has room.
 
 **DP7.  Layer 3 on a text link.**  NET/ROM or ROSE frames that arrive on
 a link accepted under DP2 go to layer 3, and the text circuit is
-untouched.
+untouched.  ROSE takes only those that arrive on a link at the ROSE
+node's own AX.25 address, and drops the rest.
 
 **DP8.  A shared link ends when nothing uses it.**  A text circuit that
 disconnects while layer 3 still uses its link closes once its data is

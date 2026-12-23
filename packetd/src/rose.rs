@@ -713,9 +713,18 @@ impl Rose {
 
     // --- inputs ---
 
+    fn on_tapped(&mut self, tapped: Tapped) {
+        if tapped.key.local == self.node {
+            self.on_neighbors_frame(tapped);
+        } else {
+            debug!(from = %tapped.key.remote, port = %tapped.key.port, local = %tapped.key.local,
+                "ROSE frame on a link that is not at the node's address; dropped");
+        }
+    }
+
     /// A ROSE packet off a link: for channel zero, for a call switched
     /// through, for a call of ours, or for none.
-    fn on_tapped(&mut self, mut tapped: Tapped) {
+    fn on_neighbors_frame(&mut self, mut tapped: Tapped) {
         let via = self.neighbor_of(&mut tapped);
         if self.switched_through(via, &tapped.data) {
             return;
