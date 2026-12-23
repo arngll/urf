@@ -17,6 +17,7 @@ mkdir "$stubs/tools" "$stubs/out"
 cp tools/daily.sh tools/quality.sh tools/quality.jq "$stubs/tools/"
 echo '{"a": {}, "b": {}}' >"$stubs/tools/mutants-baseline.json"
 echo '{"c": []}' >"$stubs/tools/mutants-scope.json"
+echo '{"a": {"x": {"seconds": 100}, "y": {"seconds": 30}}, "b": {"z": {"seconds": 7}}}' >"$stubs/tools/fuzz.json"
 
 stub() {
   printf '#!/bin/sh\n%s\n' "$2" >"$stubs/tools/$1.sh"
@@ -30,7 +31,7 @@ stub tla       'if [ "$1" = --run ]; then printf %s "${TLA_WORKERS-unset}" >out/
 stub coverage  'echo "{\"blocked\": false, \"args\": \"$*\"}"'
 stub mutants   'echo "{\"blocked\": false, \"args\": \"$*\"}"'
 stub proptests 'echo "{\"blocked\": false}"'
-stub fuzz      'echo "{\"blocked\": false, \"runs\": \"${FUZZ_RUNS-unset}\"}"'
+stub fuzz      'echo "{\"blocked\": false, \"runs\": \"${FUZZ_RUNS-unset}\", \"timeout\": \"$QUALITY_TIMEOUT_FUZZ\"}"'
 
 run() {
   out=$(cd "$stubs" && env -u FUZZ_RUNS -u TLA_WORKERS DAILY_DIR="$stubs/out" DAILY_DATE=2026-01-02 \
@@ -46,10 +47,13 @@ written=$(jq -c . "$stubs/out/2026-01-02.json" 2>/dev/null || echo null)
 rm -f "$stubs/out/2026-01-02.json"
 some=$(run test proptests fuzz)
 unknown=$(run no-such-gate)
+echo '{"a": {"x": {}}}' >"$stubs/tools/fuzz.json"
+unbudgeted=$(run fuzz)
 
 report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran "$ran" \
   --arg workers "$workers" \
-  --argjson some "$some" --argjson unknown "$unknown" '
+  --argjson some "$some" --argjson unknown "$unknown" \
+  --argjson unbudgeted "$unbudgeted" '
   def gate($name): $all.report.gates[] | select(.gate == $name);
   [
     {name: "every gate is run, in order",
@@ -89,6 +93,11 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran 
      got: (gate("mutants") | .report.args), want: "--run -p b"},
     {name: "fuzzing runs its full time box",
      got: (gate("fuzz") | .report.runs), want: ""},
+    {name: "fuzzing may run for the sum of its budgets and two hours of building",
+     got: (gate("fuzz") | .report.timeout), want: "7337"},
+    {name: "budgets that cannot be read stop the run, exit 1",
+     got: $unbudgeted,
+     want: {status: 1, report: {error: "cannot add up the budgets in tools/fuzz.json"}}},
     {name: "a gate not clean blocks the run, exit 2",
      got: {status: $all.status, blocked: $all.report.blocked, date: $all.report.date},
      want: {status: 2, blocked: true, date: "2026-01-02"}},
