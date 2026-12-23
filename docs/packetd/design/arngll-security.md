@@ -138,13 +138,17 @@ When a peer's frame is refused as a replay, because the peer lost its
 counter file or its key was set again, packetd asks it for a beacon and
 includes a nonce.  The station asked is the one that sent the frame on
 this hop, which is the relay when a relay sent it on, because that is
-the station whose key and counter the frame was checked against.  The
-beacon that answers sets the peer's counter to whatever it says, even if
-that is below the table.  Believing a request in this way would not be
-safe, but believing the beacon is, for three reasons.  The beacon is sealed, so only the peer can have sent it.  It
-echoes a nonce that this station chose, so it cannot be a recording of
-an older exchange.  And a nonce can be used only once, so the same
-beacon heard twice is a replay like any other.
+the station whose key and counter the frame was checked against.  A
+request to one station is answered with a beacon to the station that
+asked, as in the specification's example, and not to all nodes.  The
+beacon is therefore sealed with the key the two share, even on a port
+that names no index key.  The beacon that answers sets the peer's
+counter to whatever it says, even if that is below the table.  Believing
+a request in this way would not be safe, but believing the beacon is,
+for three reasons.  The beacon is sealed, so only the peer can have sent
+it.  It echoes a nonce that this station chose, so it cannot be a
+recording of an older exchange.  And a nonce can be used only once, so
+the same beacon heard twice is a replay like any other.
 
 A nonce is eight random octets from the operating system.  If a nonce
 could be predicted, someone could obtain the peer's answer to it ahead

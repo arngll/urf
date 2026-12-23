@@ -4,15 +4,16 @@
 //! reserved ahead in a file, and the counters its peers have used
 //! (ukza-3fe.4).
 //!
-//! Every frame the port sends is sealed, authentication only, with the
-//! key it shares with the station the frame goes to on this hop, or
-//! else with the index key it names for the rest.  An Ack has no
+//! Every frame the port sends is sealed, authentication only, with
+//! the key it shares with the station the frame goes to on this hop,
+//! or else with the index key it names for the rest.  An Ack has no
 //! security header and goes as it is, and so does a beacon when the
-//! port names no index key.  A frame heard is heard when it opens and
-//! its counter is fresh for the station that sent it on this hop; an
-//! Ack, a beacon or a beacon request is heard unsecured too, so that a
-//! station can be found, and a beacon request below its sender's counter
-//! is heard too, though it teaches nothing of the frames after it.
+//! port has no key to send it with.  A frame heard is heard when it
+//! opens and its counter is fresh for the station that sent it on
+//! this hop; an Ack, a beacon or a beacon request is heard unsecured
+//! too, so that a station can be found, and a beacon request below
+//! its sender's counter is heard too, though it teaches nothing of
+//! the frames after it.
 //!
 //! Design: [arngll-security](/docs/packetd/design/arngll-security.md)
 

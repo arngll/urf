@@ -5467,21 +5467,21 @@ check them with.  The design is
 [arngll-security](arngll-security.md).
 
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
-how often: a Beacon frame from the port's HAM-64 address to all
-nodes, on the configured `netid`, saying the configured `protocol`,
-that the station relays (Caps), and the `network-name`.  A beacon
-request heard, to us or to all nodes, is answered with one: at once
-when it was to us, and after a back-off within the specification's
-0.1 s when it was to all nodes, so the stations asked do not answer
-together; the back-off is a function of the request's checksum and
-our address, so it is spread across stations and the same for the
-same request, with no random number to inject.  The request's nonce
-is echoed.  `beacon::Beacons` on the `Mac` holds when the next
-beacon is due, periodic or asked; the switch, hearing a request,
-asks it, and the port thread, whose loop sleeps no longer than the
-next beacon is away, sends what is due through `transmit_on_port`.
-A signal report request is not answered, which the specification
-allows.
+how often: a Beacon frame from the port's HAM-64 address to all nodes,
+on the configured `netid`, saying the configured `protocol`, that the
+station relays (Caps), and the `network-name`.  A beacon request
+heard, to us or to all nodes, is answered with one: at once, to the
+station that asked, when it was to us, and to all nodes after a
+back-off within the specification's 0.1 s when it was to all nodes, so
+the stations asked do not answer together; the back-off is a function
+of the request's checksum and our address, so it is spread across
+stations and the same for the same request, with no random number to
+inject.  The request's nonce is echoed.  `beacon::Beacons` on the
+`Mac` holds when the next beacon is due, periodic or asked; the
+switch, hearing a request, asks it, and the port thread, whose loop
+sleeps no longer than the next beacon is away, sends what is due
+through `transmit_on_port`.  A signal report request is not answered,
+which the specification allows.
 
 **Monitor** (`monitor`).  Every frame the switch receives on a port
 and every one it transmits (`transmit_on_port` is the one place

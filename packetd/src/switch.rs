@@ -1711,14 +1711,15 @@ impl Handle {
                 let Some(us) = mac.hamaddr() else {
                     return;
                 };
-                let backoff = if ours {
-                    Duration::ZERO
+                let (dst, backoff) = if ours {
+                    (info.src(), Duration::ZERO)
                 } else {
-                    crate::beacon::backoff(protocol::arngll::relay::acknowledgment(raw), us)
+                    let request = protocol::arngll::relay::acknowledgment(raw);
+                    (urf::types::arngll::HamAddr::BROADCAST, crate::beacon::backoff(request, us))
                 };
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
                     backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
-                mac.beacons().asked(Instant::now(), backoff, nonce);
+                mac.beacons().asked(Instant::now(), backoff, dst, nonce);
             }
             Ok(other) => {
                 tracing::debug!(port = %mac.name(), ?other, "ARNGLL: MAC command not answered");

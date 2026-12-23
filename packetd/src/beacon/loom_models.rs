@@ -54,7 +54,9 @@ fn a_request_while_a_beacon_goes_out_is_never_lost() {
         let asking = {
             let beacons = Arc::clone(&beacons);
             let nonce = nonce.clone();
-            loom::thread::spawn(move || beacons.asked(at, Duration::ZERO, Some(nonce)))
+            loom::thread::spawn(move || {
+                beacons.asked(at, Duration::ZERO, HamAddr::BROADCAST, Some(nonce))
+            })
         };
         let sent = beacons.due(at, us());
         asking.join().expect("the asking thread");

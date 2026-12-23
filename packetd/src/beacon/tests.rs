@@ -49,7 +49,7 @@ fn a_port_that_does_not_beacon_still_answers_a_request_echoing_its_nonce() {
     let beacons = Beacons::new(&policy(None), start);
     assert_eq!(beacons.until_due(start), None);
     let nonce = Nonce::new(&[1, 2, 3, 4]).unwrap();
-    beacons.asked(start, Duration::from_millis(40), Some(nonce.clone()));
+    beacons.asked(start, Duration::from_millis(40), HamAddr::BROADCAST, Some(nonce.clone()));
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(40)));
     assert!(beacons.due(start + Duration::from_millis(39), ham("VK3XX")).is_none());
     let bytes = beacons.due(start + Duration::from_millis(40), ham("VK3XX")).expect("the answer");
@@ -62,10 +62,15 @@ fn a_port_that_does_not_beacon_still_answers_a_request_echoing_its_nonce() {
 fn a_request_asked_sooner_wins_and_the_backoff_is_within_bounds_and_spread() {
     let start = Instant::now();
     let beacons = Beacons::new(&policy(None), start);
-    beacons.asked(start, Duration::from_millis(90), None);
-    beacons.asked(start, Duration::from_millis(10), Some(Nonce::new(&[9]).unwrap()));
+    beacons.asked(start, Duration::from_millis(90), HamAddr::BROADCAST, None);
+    beacons.asked(
+        start,
+        Duration::from_millis(10),
+        HamAddr::BROADCAST,
+        Some(Nonce::new(&[9]).unwrap()),
+    );
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));
-    beacons.asked(start, Duration::from_millis(50), None);
+    beacons.asked(start, Duration::from_millis(50), HamAddr::BROADCAST, None);
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));
 
     for request in [0u16, 1, 0xBEEF, 0xFFFF] {
@@ -73,4 +78,25 @@ fn a_request_asked_sooner_wins_and_the_backoff_is_within_bounds_and_spread() {
     }
     assert_ne!(backoff(0xBEEF, ham("VK3XX")), backoff(0xBEEF, ham("N7LEM")));
     assert_eq!(backoff(0xBEEF, ham("VK3XX")), backoff(0xBEEF, ham("VK3XX")));
+}
+
+#[test]
+fn an_answer_to_one_station_goes_to_it_and_leaves_what_is_due_to_the_others() {
+    let start = Instant::now();
+    let beacons = Beacons::new(&policy(Some(Duration::from_secs(60))), start);
+    let nonce = |octet| Some(Nonce::new(&[octet]).unwrap());
+    let at = start + Duration::from_secs(60);
+    beacons.asked(start, Duration::from_secs(60), HamAddr::BROADCAST, nonce(1));
+    beacons.asked(start, Duration::ZERO, ham("N7LEM"), nonce(2));
+    beacons.asked(start, Duration::from_secs(1), ham("W1AW"), nonce(3));
+
+    let sent = || {
+        let (frame, beacon) = beacon_of(&beacons.due(at, ham("VK3XX"))?);
+        Some((frame.dst(), beacon.nonce))
+    };
+    assert_eq!(sent(), Some((ham("N7LEM"), nonce(2))));
+    assert_eq!(sent(), Some((ham("W1AW"), nonce(3))));
+    assert_eq!(sent(), Some((HamAddr::BROADCAST, nonce(1))));
+    assert_eq!(sent(), None);
+    assert_eq!(beacons.until_due(at), Some(Duration::from_secs(60)));
 }
