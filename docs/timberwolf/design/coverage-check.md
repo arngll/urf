@@ -9,28 +9,31 @@ the baseline atomically; the pure report and comparison functions are in
 ## Scope and reporting
 
 Without arguments the script measures the entire workspace, including
-`build.rs`. It reports exact covered/count values and derived
-percentages for lines, functions and regions. Per-file results use
-repository-relative paths, sorted by line coverage and then by path.
-Only line coverage determines the ratchet.
+each crate's build script. It reports exact covered/count values and
+derived percentages for lines, functions and regions. Per-file results
+use repository-relative paths, sorted by line coverage and then by path.
+The ratchet compares lines and functions.  Regions are only reported.
 
-GPU tests need a real adapter and are currently ignored. The report
-names those tests and keeps the measured results of the GPU files under
-`excluded`. They do not enter the CPU totals or the baseline, and their
-presence does not mean that the GPU tests pass.
+The GPU tests need a real adapter, so an ordinary test run ignores them
+and `tools/gpu.sh` runs those that compare a shader with its CPU
+implementation.  The coverage report names three of the ignored tests
+and keeps the measured results of the GPU files under `excluded`.  They
+do not enter the CPU totals or the baseline, and their presence does not
+mean that the GPU tests pass.
 
-The inventory of executable sources comes from the function measurements
-of the metrics wrapper, leaving out GPU, benchmark and test source
-files. Every remaining file with a function must appear in the LLVM
-report. The snapshot also includes every other CPU file LLVM measured,
-including files with no functions in the metrics inventory. Missing
-measurements, duplicate file records, malformed counts, and paths
-outside the repository block.
+The inventory of executable sources is taken by ast-grep with the rules
+in `tools/coverage-sources.yml`.  It holds every file under a member's
+`src/`, and its build script, that contains a function with a body,
+leaving out test files, the GPU crate, and modules that an ordinary test
+run does not compile, such as Kani proofs and loom models.  Every file
+in it must appear in the LLVM report.  The snapshot also includes every
+other CPU file LLVM measured.  An inventory file with no measurement
+blocks `--check` and `--rebaseline`.
 
-A filtered report, such as `tools/coverage.sh -p twmodem`, has no
-baseline snapshot. `--check` and `--rebaseline` reject additional
-arguments before running tests, so a partial run can neither update nor
-satisfy the workspace baseline.
+A filtered report, such as `tools/coverage.sh -p twmodem`, is not
+compared with the baseline. `--check` and `--rebaseline` reject
+additional arguments before running tests, so a partial run can neither
+update nor satisfy the workspace baseline.
 
 ## Helper binaries and profiles
 
@@ -56,11 +59,10 @@ objects with the release helper objects. cargo-llvm-cov splits
 `LLVM_COV_FLAGS` on whitespace, so the repository path must not contain
 spaces.
 
-The `report` subcommand has no `--workspace`, and without a package
-selection it reports only the root package. The workspace measurement
+The `report` subcommand has no `--workspace`.  The workspace measurement
 therefore passes `-p` for every package `cargo metadata` lists. A
-filtered measurement passes its own arguments, which must be package
-selections that both `nextest` and `report` accept.
+filtered measurement passes the crates named with `-p`, while all of its
+arguments go to nextest.
 
 `tools/channel.sh` and `tools/decode.sh` run the executable that cargo
 reports for the build they just ran, read from
@@ -68,42 +70,31 @@ reports for the build they just ran, read from
 under `target/`. They honor `CARGO_TARGET_DIR` and never run a stale
 binary.
 
-`tools/coverage-test.sh` specifies this on a fixture workspace with a
-stale `target/release/channel` and `target/release/decode` planted.
-There `decode.sh` passes with the fixed frame its fixture decoder
-prints, and a test runs the helper `channel.sh` just built. Coverage
-reports the helper's source as 3/3 lines, the planted `channel` is left
-untouched, no profile exists outside `target/llvm-cov-target`, and
-workspace coverage reports the root package and testutil. A plain run
-after coverage runs a helper without `__llvm_prf` symbols and leaves no
-profile in the root. `tools/verify-build.sh` runs the test and blocks
-when it does not hold.
-
 A direct `cargo llvm-cov nextest` exports `CARGO_LLVM_COV` and its
 wrapper but no target directory. The check scripts that build a helper
 (`channel.sh`, `decode.sh`, `il2p.sh`, `rs.sh`) source
 `tools/helper-target.sh`, which then points `CARGO_TARGET_DIR` at
 cargo-llvm-cov's own `llvm-cov-target`, so the instrumented helper and
-its profiles stay there as they do under `coverage.sh`. The fixture
-specifies this too: after a direct run the planted
-`target/release/channel` is untouched and no profile lies outside
-`target/llvm-cov-target`.
+its profiles stay there as they do under `coverage.sh`.
 
 ## Exact bounds
 
-A schema-1 snapshot records the `workspace-cpu` scope, the GPU
-exclusion, the source paths and covered/count line measurements. The
-source list must match the measured file keys, and the CPU total may not
-be empty. Counts and their totals must be nonnegative integers below
-2^26, and covered cannot exceed count. This bound keeps ratio
-cross-products exact in jq's numeric representation.
+A snapshot, of schema 2, records the covered and total line counts of
+the workspace, and for each source file its covered and total counts of
+lines and of functions.  The counts are nonnegative integers below 2^26,
+and covered cannot exceed the total. This bound keeps ratio
+cross-products exact in jq's numeric representation.  In a baseline the
+workspace total or a file's function counts may be missing, and are then
+not compared until the next `--rebaseline` records them.
 
-The total covered/count ratio may not decrease. An existing file may
-lose at most 0.5 percentage points. A new file needs at least 80 percent
-of its executable lines covered. A file with zero executable lines has
-nothing to cover and is treated as 100 percent. Removed source files
-leave the total, but a missing measurement for an executable source that
-still exists is an error.
+The workspace's ratio of covered lines may not decrease. An existing
+file may lose at most 0.5 percentage points in lines, and as much in
+functions. A new file must have at least 80 percent of its executable
+lines covered under `packetd/src` and `timberwolf`, and 90 percent under
+`packetd/protocol`.  Elsewhere a new file has no minimum. A file with
+zero executable lines has nothing to cover and is treated as 100
+percent. Removed source files leave the total, but a source that still
+exists and was not measured is a violation.
 
 Parsing and sans-IO protocol code must have every line covered: each
 file under `packetd/protocol/src`, `urf/src/types` and
@@ -131,12 +122,22 @@ workspace total.
   object from standard input and compares the two without compiling or
   running tests.
 - `tools/coverage.sh --rebaseline` measures and writes a sorted snapshot
-  atomically. An existing baseline must pass comparison before it is
-  replaced. The first baseline records the measured state, including
-  existing coverage below 80 percent.
+  atomically.  It does not compare the measurements with the old
+  baseline, so it also records coverage that has fallen.  It writes
+  nothing when a test failed or a source was not measured.
+- `tools/coverage.sh --inline-tests` lists the test code that
+  cargo-llvm-cov would measure as production code, by default in
+  `packetd` and `proto`, and blocks when there is any.
 
-A collection error or a violated bound produces JSON with `blocked:true`
-and exit status 2. Only an explicit `--rebaseline` changes a baseline,
-and the new baseline is committed separately from the implementation.
-Tests specify exact thresholds, malformed snapshots, command scope,
-missing measurements and GPU separation.
+A failed test or a violated bound produces JSON with `blocked:true` and
+exit status 2. When the tool itself fails, for example because the
+report from cargo-llvm-cov cannot be read, has two records for one file,
+malformed counts or a path outside the repository, the exit status is 1.
+Only an explicit `--rebaseline` changes a baseline, and the new baseline
+is committed separately from the implementation.
+
+`tools/coverage-test.sh` specifies the comparison, the report, the
+source inventory, and the modes that run no tests, each case with its
+exact result.  It builds nothing, and does not specify the handling of
+helper binaries described above. `tools/verify-build.sh` runs it and
+blocks when it does not hold.
