@@ -471,8 +471,7 @@ async fn talk<P: Called>(
         P::PROTOCOL
     );
     if let Some(line) = send {
-        let writer = circuit.writer();
-        writer.write(format!("{line}\r").into(), writer.largest_packet()).await?;
+        circuit.writer().write(format!("{line}\r").into(), u32::MAX).await?;
     }
     deliver(circuit, seconds).await.map(|()| 0)
 }

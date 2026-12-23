@@ -894,7 +894,10 @@ field the link allows, N1, whatever the circuit's PID.  A link segments
 once the two stations have agreed to it with XID, or if the neighbor has
 the `segment-unnegotiated` option (see "Neighbors").  A larger write
 ends the stream with `INVALID_ARGUMENT`, and the circuit is then
-disconnected as it is whenever its stream ends.
+disconnected as it is whenever its stream ends.  The far end of an AX.25
+link can send an XID or set the link up again while a circuit lasts, and
+the largest packet can then rise or fall.  `CircuitStat` gives it as it
+is at the time.
 
 A packet arrives whole only if the far end reassembles fragments.  A far
 end that ignores the continuation marking receives the pieces as

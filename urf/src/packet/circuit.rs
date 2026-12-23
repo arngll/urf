@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Weak};
 
 use bytes::Bytes;
 use packet_api::v1;
@@ -89,22 +91,85 @@ enum Write<P: Calls> {
     Disconnect(Option<P::Clear>),
 }
 
+struct Descriptor<P: Calls> {
+    held: Held,
+    circuit: calls::Circuit<P>,
+}
+
+impl<P: Calls> Descriptor<P> {
+    async fn status(&self) -> Result<CircuitStatus<P>, Error> {
+        let request = v1::CircuitStatRequest { circuit: Some(P::stat(self.circuit.clone())) };
+        let reply = self
+            .held
+            .ask(|line| async move { PacketClient::new(line).circuit_stat(request).await })
+            .await?;
+        let status = reply.protocol.ok_or_else(|| Malformed::absent("circuit.protocol"))?;
+        Ok(P::status(status)?)
+    }
+}
+
+struct Largest {
+    known: AtomicU32,
+    was_reset: AtomicBool,
+}
+
+impl Largest {
+    fn new(connected_with: u32) -> Self {
+        Self { known: AtomicU32::new(connected_with), was_reset: AtomicBool::new(false) }
+    }
+
+    fn known(&self) -> u32 {
+        self.known.load(Ordering::Relaxed)
+    }
+
+    fn learn(&self, largest: u32) {
+        self.known.store(largest, Ordering::Relaxed);
+    }
+
+    fn reset(&self) {
+        self.was_reset.store(true, Ordering::Relaxed);
+    }
+
+    fn still_covers(&self, length: usize) -> bool {
+        length as u64 <= u64::from(self.known()) && !self.was_reset.swap(false, Ordering::Relaxed)
+    }
+}
+
 pub struct Writer<P: Calls> {
     writes: mpsc::Sender<Write<P>>,
     aborts: mpsc::Sender<Option<P::Clear>>,
-    largest: u32,
+    descriptor: Weak<Descriptor<P>>,
+    largest: Arc<Largest>,
 }
 
 impl<P: Calls> Clone for Writer<P> {
     fn clone(&self) -> Self {
-        let (writes, aborts) = (self.writes.clone(), self.aborts.clone());
-        Self { writes, aborts, largest: self.largest }
+        Self {
+            writes: self.writes.clone(),
+            aborts: self.aborts.clone(),
+            descriptor: self.descriptor.clone(),
+            largest: self.largest.clone(),
+        }
     }
 }
 
 impl<P: Calls> Writer<P> {
     pub fn largest_packet(&self) -> u32 {
-        self.largest
+        self.largest.known()
+    }
+
+    async fn largest_for(&self, length: usize) -> u32 {
+        if self.largest.still_covers(length) {
+            return self.largest.known();
+        }
+        let Some(descriptor) = self.descriptor.upgrade() else {
+            return self.largest.known();
+        };
+        match descriptor.status().await {
+            Ok(status) => self.largest.learn(P::largest_packet(&status.established)),
+            Err(why) => ::log::debug!("asking for a circuit's largest packet: {why}"),
+        }
+        self.largest.known()
     }
 
     pub async fn send(&self, data: Bytes) -> Result<(), Unsent> {
@@ -112,9 +177,12 @@ impl<P: Calls> Writer<P> {
     }
 
     pub async fn write(&self, mut data: Bytes, longest: u32) -> Result<(), Unsent> {
-        let longest = usize::try_from(longest.min(self.largest)).unwrap_or(usize::MAX).max(1);
+        let mut longest = usize::try_from(longest).unwrap_or(usize::MAX).max(1);
         while !data.is_empty() {
-            self.send(data.split_to(longest.min(data.len()))).await?;
+            let wanted = longest.min(data.len());
+            let largest = usize::try_from(self.largest_for(wanted).await).unwrap_or(usize::MAX);
+            longest = wanted.min(largest).max(1);
+            self.send(data.split_to(longest)).await?;
         }
         Ok(())
     }
@@ -124,7 +192,8 @@ impl<P: Calls> Writer<P> {
     }
 
     async fn packet(&self, packet: Packet<P>) -> Result<(), Unsent> {
-        let (length, largest) = (packet.len(), self.largest);
+        let length = packet.len();
+        let largest = self.largest_for(length).await;
         if length as u64 > u64::from(largest) {
             return Err(Unsent::TooLarge { length, largest });
         }
@@ -174,8 +243,7 @@ impl<P: Calls> Writer<P> {
 }
 
 pub struct Circuit<P: Calls> {
-    held: Held,
-    descriptor: calls::Circuit<P>,
+    descriptor: Arc<Descriptor<P>>,
     number: u64,
     established: P::Established,
     writer: Writer<P>,
@@ -185,14 +253,21 @@ pub struct Circuit<P: Calls> {
 
 impl<P: Calls> Circuit<P> {
     pub(super) fn attach(held: Held, connected: Connected<P>) -> Self {
-        let Connected { circuit: descriptor, number, established } = connected;
+        let Connected { circuit, number, established } = connected;
+        let descriptor = Arc::new(Descriptor { held, circuit });
+        let largest = Arc::new(Largest::new(P::largest_packet(&established)));
         let (writes, written) = mpsc::channel(WRITES);
         let (aborts, aborted) = mpsc::channel(1);
         let (deliver, received) = mpsc::channel(RECEIVED);
-        let writer = Writer { writes, aborts, largest: P::largest_packet(&established) };
+        let writer = Writer {
+            writes,
+            aborts,
+            descriptor: Arc::downgrade(&descriptor),
+            largest: largest.clone(),
+        };
         let attachment = Attachment {
-            held: held.clone(),
-            circuit: descriptor.clone(),
+            descriptor: descriptor.clone(),
+            largest,
             asked: VecDeque::new(),
             writes: written,
             aborts: aborted,
@@ -200,7 +275,7 @@ impl<P: Calls> Circuit<P> {
             deliver,
         };
         tokio::spawn(attachment.run());
-        Self { held, descriptor, number, established, writer, received, closed: None }
+        Self { descriptor, number, established, writer, received, closed: None }
     }
 
     pub fn number(&self) -> u64 {
@@ -232,13 +307,7 @@ impl<P: Calls> Circuit<P> {
     }
 
     pub async fn status(&self) -> Result<CircuitStatus<P>, Error> {
-        let request = v1::CircuitStatRequest { circuit: Some(P::stat(self.descriptor.clone())) };
-        let reply = self
-            .held
-            .ask(|line| async move { PacketClient::new(line).circuit_stat(request).await })
-            .await?;
-        let status = reply.protocol.ok_or_else(|| Malformed::absent("circuit.protocol"))?;
-        Ok(P::status(status)?)
+        self.descriptor.status().await
     }
 
     pub async fn disconnect(mut self, clear: Option<P::Clear>) -> Closed<P> {
@@ -261,8 +330,8 @@ impl<P: Calls> Circuit<P> {
 }
 
 struct Attachment<P: Calls> {
-    held: Held,
-    circuit: calls::Circuit<P>,
+    descriptor: Arc<Descriptor<P>>,
+    largest: Arc<Largest>,
     asked: VecDeque<Asker<P>>,
     writes: mpsc::Receiver<Write<P>>,
     aborts: mpsc::Receiver<Option<P::Clear>>,
@@ -287,9 +356,9 @@ impl<P: Calls> Attachment<P> {
 
     async fn open(&self) -> Result<Stream<P>, Error> {
         let (up, written) = mpsc::channel(UP);
-        let attach = Attach { circuit: self.circuit.clone() };
+        let attach = Attach { circuit: self.descriptor.circuit.clone() };
         up.try_send(AttachRequest::Attach(attach)).map_err(|_| gone(ended()))?;
-        let events = self.held.ask(|line| P::attach(line, written)).await?;
+        let events = self.descriptor.held.ask(|line| P::attach(line, written)).await?;
         Ok(Stream { up, events })
     }
 
@@ -317,7 +386,10 @@ impl<P: Calls> Attachment<P> {
                         AttachEvent::Closed(cause) => return Ok(cause),
                         AttachEvent::Data(data) => Received::Packet(data),
                         AttachEvent::Qualified(data) => Received::Qualified(data),
-                        AttachEvent::Reset(why) => Received::Reset(why),
+                        AttachEvent::Reset(why) => {
+                            self.largest.reset();
+                            Received::Reset(why)
+                        }
                         AttachEvent::Dropped(count) => Received::Dropped(count),
                         AttachEvent::Lost(why) => Received::Lost(why),
                         AttachEvent::Interrupt(data) => Received::Interrupt(data),
@@ -355,9 +427,10 @@ impl<P: Calls> Attachment<P> {
     fn abort(&mut self, clear: Option<P::Clear>) {
         self.end();
         self.aborts.close();
-        let (held, circuit) = (self.held.clone(), self.circuit.clone());
+        let descriptor = self.descriptor.clone();
         tokio::spawn(async move {
-            if let Err(why) = held.abort(Abort::<P> { circuit, clear }).await {
+            let abort = Abort::<P> { circuit: descriptor.circuit.clone(), clear };
+            if let Err(why) = descriptor.held.abort(abort).await {
                 ::log::debug!("aborting a circuit: {why}");
             }
         });

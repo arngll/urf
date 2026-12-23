@@ -808,12 +808,11 @@ async fn write<P: Calls>(
     mut packets: mpsc::Receiver<ToCircuit<P>>,
     mut changes: mpsc::UnboundedReceiver<P::Setting>,
 ) {
-    let longest = writer.largest_packet();
     loop {
         tokio::select! {
             message = packets.recv() => match message {
                 Some(ToCircuit::Data(packet)) => {
-                    if let Err(why) = writer.write(packet, longest).await {
+                    if let Err(why) = writer.write(packet, u32::MAX).await {
                         tracing::debug!("socket {cookie}: writing to the circuit: {why}");
                     }
                 }

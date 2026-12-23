@@ -4384,10 +4384,14 @@ Direwolf segments a message longer than N1 on every modulo 128 link,
 whether or not XID was exchanged.  After an exchange packetd reassembles
 the segments, and 600 octets sent in fields of 256, 256 and 92 arrive as
 one packet.  The exchange raises the circuit's largest packet too, and a
-packet longer than N1 then goes out in segments.  `Connected` was sent
-at the UA, before the exchange, and gave N1 as the largest packet.  A
-client that cuts what it writes by that figure, as `urf` does, still
-sends plain pieces of N1; `CircuitStat` gives the larger figure.
+packet longer than N1 then goes out in segments, so packetd's 600 octets
+reach Direwolf's client as one message.  `Connected` was sent at the UA,
+before the exchange, and gave N1 as the largest packet, and nothing on
+the circuit's stream says that it has risen.  `CircuitStat` does, and
+`urf`'s `packet::Writer` asks for it when it is given more than the
+largest packet it knows of, and before the first write after a reset,
+which can lower the figure.
+
 On a `v20+` link there has been no exchange, so packetd acknowledges the
 segments and drops them, and the message is lost with no more than a
 debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor

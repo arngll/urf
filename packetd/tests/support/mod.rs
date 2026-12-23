@@ -264,8 +264,7 @@ impl<P: Spoken> Taken<P> {
 
     /// This text, cut to what one packet of the circuit holds.
     pub async fn write(&self, text: &str) {
-        let writer = self.circuit.writer();
-        writer.write(text.to_owned().into(), writer.largest_packet()).await.unwrap();
+        self.circuit.writer().write(text.to_owned().into(), u32::MAX).await.unwrap();
     }
 
     /// The next packet, or none once the circuit has closed.
