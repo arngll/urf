@@ -79,7 +79,8 @@ same way.
 
 The idle octet is the flag for HDLC and FX.25.  For IL2P it is usually
 0x55, but it is 0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK,
-and 0xdd on PSK under the K=7 code (see the [QPSK modem
+0xdd on PSK under the K=7 code, and 0x00 on differential PSK, which is the
+PSK preamble of the IL2P v0.6 specification (see the [QPSK modem
 design](qpsk-iq-modem.md)).  For IEEE 802.15.4 it is the zero octet,
 which is that standard's preamble symbol (IEEE Std 802.15.4-2003
 6.3.1.1).
@@ -176,7 +177,7 @@ counts them on receive, after they have happened.
 |--------|------|---------|
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `rx_thread.rs` reader thread | Yes; hold_samples is DcdHold |
 | Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot-time` and `full-duplex`. | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
-| StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
+| StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK, 0x00 on differential PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
 | EnterTail | `tx_thread.rs` `Burst::gather`.  Once the channel clears, every queued frame with the same modulation and framing as the first is added to the burst, as long as the burst's airtime stays within `ANTI_HOGGING_LIMIT` (MaxBurst).  TXTAIL follows the last frame (`timberwolf/modem/src/framing.rs` `burst`).  A frame that is queued after the burst has been modulated waits for the next one. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
 | Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::play`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |
 | LimitReached | `ANTI_HOGGING_LIMIT` (T107) is 5 s from key-up.  In `tx_thread.rs` it bounds both the audio write and the wait for the audio to play, and a frame that it cuts off is reported as failed.  A frame that would exceed the limit together with its preamble and tail is refused without being sent.  This matches the model's assumption that every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
