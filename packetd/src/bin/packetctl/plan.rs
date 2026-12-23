@@ -6,7 +6,7 @@ use std::fmt::Write;
 use urf::packet::identity::Identity;
 use urf::types::netrom::routing::Destination;
 use urf::types::rose::Prefix;
-use urf::types::station::{Id, Pattern};
+use urf::types::station::Id;
 use urf::wire::station::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
 };
@@ -144,13 +144,15 @@ fn loopback(name: &Loopback) -> String {
             let ports: String = name.ports.iter().map(|port| format!(" port {port}")).collect();
             format!("loopback ax25 {}{ports}", ax25_name(&name.role))
         }
-        Loopback::Netrom(
-            netrom::Name::Station { id, .. } | netrom::Name::Datagrams { node: id, .. },
-        ) => format!("loopback netrom {id}"),
-        Loopback::Netrom(netrom::Name::AnySsid(callsign)) => {
-            format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
-        }
+        Loopback::Netrom(name) => netrom_loopback(name),
         Loopback::Rose(at) => rose_loopback(at),
+    }
+}
+
+fn netrom_loopback(name: &netrom::Name) -> String {
+    match name.station() {
+        Some(station) => format!("loopback netrom {station}"),
+        None => "loopback netrom".to_owned(),
     }
 }
 

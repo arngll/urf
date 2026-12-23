@@ -341,10 +341,10 @@ impl Caller {
 impl Caller<NetromCalls> {
     pub async fn netrom(far: &Packetd, user: &str, to: netrom::Called) -> Self {
         let client = client(&far.sessions.url()).await;
-        let from = netrom::Name::Station { id: id(user), advertise: Vec::new() };
+        let from = netrom::Name::CallsOnly;
         let dial = netrom::Dial {
             destination: to,
-            ssid: None,
+            user: id(user),
             through: None,
             options: Settings::default(),
         };

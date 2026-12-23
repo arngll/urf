@@ -96,17 +96,14 @@ impl Dials for Ax25 {
 
 impl Dials for Netrom {
     fn source(name: &netrom::Name, dial: &netrom::Dial) -> Result<station::Id, Malformed> {
-        let station = match name {
-            netrom::Name::Station { id, .. } => (*id).into(),
-            netrom::Name::AnySsid(callsign) => Pattern { callsign: *callsign, ssid: None },
-            netrom::Name::Datagrams { .. } => {
-                return Err(Malformed::new(
-                    "endpoint",
-                    "an endpoint that lists families places no calls",
-                ));
+        match name {
+            netrom::Name::CallsOnly | netrom::Name::Station { .. } | netrom::Name::AnySsid(_) => {
+                Ok(dial.user)
             }
-        };
-        whole(station, dial.ssid)
+            netrom::Name::Datagrams { .. } => {
+                Err(Malformed::new("endpoint", "an endpoint that lists families places no calls"))
+            }
+        }
     }
 
     fn progress(

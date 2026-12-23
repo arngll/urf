@@ -21,7 +21,7 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
 use crate::linux::{self, OptionLength};
-use crate::names;
+use crate::names::{self, Origin};
 use crate::pair::{Charge, Cookie, Inode};
 use crate::routes::Change;
 
@@ -187,7 +187,7 @@ type Qualified<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Qualified;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Place<P: names::Protocol> {
-    pub(crate) from: P::Key,
+    pub(crate) from: Origin<P>,
     pub(crate) dial: P::Dial,
 }
 

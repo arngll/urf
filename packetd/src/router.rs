@@ -132,6 +132,7 @@ pub(crate) struct FirstHop {
 
 pub(crate) struct Call {
     pub(crate) called: netrom::Called,
+    pub(crate) from: Option<station::Id>,
     pub(crate) user: station::Id,
     pub(crate) through: Option<FirstHop>,
     pub(crate) settings: Settings<Setting>,
@@ -154,6 +155,7 @@ pub(crate) enum NotSent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reached {
     pub(crate) node: station::Id,
+    pub(crate) origin: station::Id,
     pub(crate) window: transport::Window,
 }
 
@@ -1109,7 +1111,8 @@ impl Router {
         let node = self.node_called(call.called, first_hop)?;
         let user = call.user;
         let params = tuned(&self.params, &call.settings);
-        let reached = Reached { node, window: params.window };
+        let origin = self.origin(call.from);
+        let reached = Reached { node, origin, window: params.window };
         if first_hop.is_none() && self.is_here(node) {
             info!(%node, %user, "a circuit to ourselves, over the loopback");
             self.hand_over(reached, user, session, call.settings.clone());
@@ -1119,7 +1122,7 @@ impl Router {
             info!(%node, %user, "no route for a circuit");
             return Err(NotPlaced::NoRoute);
         }
-        let Ok((id, effects)) = self.circuits.connect(node, user, self.node, params) else {
+        let Ok((id, effects)) = self.circuits.connect(node, user, origin, params) else {
             warn!(%node, %user, "every NET/ROM circuit name is in use");
             return Err(NotPlaced::Full);
         };
@@ -1134,8 +1137,12 @@ impl Router {
         {
             served.progress(Progress::Linked(via));
         }
-        self.apply(id, self.node, node, effects);
+        self.apply(id, origin, node, effects);
         Ok(reached)
+    }
+
+    fn origin(&self, from: Option<station::Id>) -> station::Id {
+        from.filter(|&at| self.table.is_our_own(at)).unwrap_or(self.node)
     }
 
     fn first_hop(&self, hop: FirstHop) -> Result<Via<port::Num>, NotPlaced> {
@@ -1173,12 +1180,12 @@ impl Router {
 
     fn hand_over(
         &self,
-        Reached { node, window }: Reached,
+        Reached { node, origin, window }: Reached,
         user: station::Id,
         session: Attachment,
         asked: Settings<Setting>,
     ) {
-        let (me, window) = (self.node, window.get());
+        let (neighbor, window) = (self.node, window.get());
         let refused = session::Closed::Normal;
         crate::loopback::hand_over(
             self.switch.listeners(),
@@ -1188,11 +1195,11 @@ impl Router {
             asked,
             |held| Incoming::Circuit {
                 port: port::LOCAL,
-                node: me,
+                node: origin,
                 user,
                 dialled: node,
                 window,
-                neighbor: me,
+                neighbor,
                 held,
             },
         );

@@ -28,7 +28,7 @@ use crate::linux::rose::{
     SockoptName, cause_struct, l2call,
 };
 use crate::linux::{Backlog, OptionLength, Queue};
-use crate::names::{self, Take};
+use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
@@ -504,7 +504,7 @@ impl Seqpacket {
         let destination = peer.address();
         let called = peer.called();
         let dial = Dial { destination, called, via, options, user_data: UserData::default() };
-        Ok(Place { from: Name::Station(station), dial })
+        Ok(Place { from: Origin::Held(Name::Station(station)), dial })
     }
 
     fn restart(&mut self) -> Restart<Self> {

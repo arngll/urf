@@ -220,14 +220,13 @@ impl Service {
 
     pub(super) fn place_netrom(
         &self,
-        &From { client, source: user, .. }: &From<'_, Netrom>,
+        &From { name, source: user, .. }: &From<'_, Netrom>,
         dial: &netrom::Dial,
     ) -> Result<Placing<Netrom>, Status> {
         if !self.0.stack.offers_netrom() {
             return Err(not_offered("NET/ROM"));
         }
         let router = self.0.stack.router().ok_or_else(|| not_configured("NET/ROM"))?;
-        self.ours(client, Name::Netrom(user.into()))?;
         let through = dial.through.as_ref().map(|hop| {
             let named = hop.port.as_ref();
             let port = named.map(|name| self.port_named(name, "dial.through.port")).transpose()?;
@@ -235,6 +234,7 @@ impl Service {
         });
         let call = router::Call {
             called: dial.destination,
+            from: name.whole_address(),
             user,
             through: through.transpose()?,
             settings: dial.options.clone(),
@@ -256,7 +256,7 @@ impl Service {
                 window: u32::from(reached.window.get()),
                 through: through_loopback(node),
             };
-            let local = netrom::Address { node, user };
+            let local = netrom::Address { node: reached.origin, user };
             let established = Box::new(move |up: &_| {
                 let established = Netrom::established(&caller, up, &[], link);
                 netrom::Established { local, ..established }

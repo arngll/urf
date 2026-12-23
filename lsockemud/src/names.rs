@@ -180,10 +180,16 @@ enum Register<P: Protocol> {
     Filter(P::Filter),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Origin<P: Protocol> {
+    Held(P::Key),
+    OwnEndpoint(P::Name),
+}
+
 enum Command<P: Protocol> {
     Hold { name: P::Key, reply: oneshot::Sender<Result<Order, Errno>> },
     Release { name: P::Key },
-    Dial { name: P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
+    Dial { from: Origin<P>, dial: P::Dial, reply: oneshot::Sender<Placed<P>> },
     Register { name: P::Key, order: Order, register: Register<P>, registered: oneshot::Sender<()> },
     Offer { name: P::Key, rung: Rung<P> },
 }
@@ -252,9 +258,9 @@ impl<P: Protocol> Handle<P> {
         }
     }
 
-    pub(crate) async fn dial(&self, from: P::Key, dial: P::Dial) -> Placed<P> {
+    pub(crate) async fn dial(&self, from: Origin<P>, dial: P::Dial) -> Placed<P> {
         let (reply, replied) = oneshot::channel();
-        let asked = Command::Dial { name: from, dial, reply };
+        let asked = Command::Dial { from, dial, reply };
         self.commands.send(asked).map_err(|_| Gone::Ended)?;
         replied.await.map_err(|_| Gone::Ended)?
     }
@@ -288,7 +294,7 @@ impl<P: Protocol> Names<P> {
                     let _ = reply.send(held);
                 }
                 Command::Release { name } => self.release(&name).await,
-                Command::Dial { name, dial, reply } => self.dial(&name, dial, reply),
+                Command::Dial { from, dial, reply } => self.dial(from, dial, reply),
                 Command::Register { name, order, register, registered } => {
                     if let Some(endpoint) = self.held.endpoint(&name) {
                         endpoint.register(order, register, registered);
@@ -327,12 +333,30 @@ impl<P: Protocol> Names<P> {
         }
     }
 
-    fn dial(&self, name: &P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
+    fn dial(&self, from: Origin<P>, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
+        match from {
+            Origin::Held(name) => self.dial_from(&name, dial, reply),
+            Origin::OwnEndpoint(name) => self.dial_apart(name, dial, reply),
+        }
+    }
+
+    fn dial_from(&self, name: &P::Key, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
         let Some(endpoint) = self.held.endpoint(name) else {
             let _ = reply.send(Err(Gone::Ended.into()));
             return;
         };
         endpoint.dial(dial, reply);
+    }
+
+    fn dial_apart(&self, name: P::Name, dial: P::Dial, reply: oneshot::Sender<Placed<P>>) {
+        let packetd = self.packetd.borrow().clone();
+        tokio::spawn(async move {
+            let placed = match packetd {
+                Some(packetd) => packetd.dial::<P>(name, dial).await,
+                None => Err(Gone::Ended.into()),
+            };
+            let _ = reply.send(placed);
+        });
     }
 }
 

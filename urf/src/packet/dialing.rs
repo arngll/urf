@@ -93,9 +93,8 @@ impl Handle {
     ) -> Result<Circuit<Netrom>, NotConnected<Netrom>> {
         let called = |destination| {
             let options = Settings::default();
-            let from = netrom::Name::Station { id: user, advertise: Vec::new() };
-            let dial = netrom::Dial { destination, ssid: None, through: None, options };
-            self.call::<Netrom>(from, dial)
+            let dial = netrom::Dial { destination, user, through: None, options };
+            self.call::<Netrom>(netrom::Name::CallsOnly, dial)
         };
         match (called(netrom::Called::Node(name)).await, Alias::parse(&name.to_string())) {
             (Err(NotConnected::Failed(Cause::Local(Local::NoRoute))), Ok(alias)) => {

@@ -64,7 +64,7 @@ where
     bound: P::Bound,
     endpoint: endpoint::Handle,
     names: Vec<Name>,
-    listener: listener::Id,
+    listener: P::Listener,
 }
 
 #[derive(Default)]
@@ -84,6 +84,7 @@ where
     type Event: Send + 'static;
     type Name: Clone + Send;
     type Bound: Send;
+    type Listener: Copy + Send + std::convert::From<listener::Id> + Into<Option<listener::Id>>;
 
     fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>>;
 
@@ -91,16 +92,18 @@ where
         service: &Service,
         names: descriptor::Names,
         open: &Open<Self>,
+        listener: listener::Id,
         events: mpsc::Sender<Self::Event>,
     ) -> Option<endpoint::Handle>;
 }
 
 macro_rules! binds {
-    ($($protocol:ident in $shelf:ident by $listen:ident: $name:ty, $event:ty, $bound:ty);+ $(;)?) => {$(
+    ($($protocol:ident in $shelf:ident by $listen:ident: $name:ty, $event:ty, $bound:ty, $listener:ty);+ $(;)?) => {$(
         impl Binds for $protocol {
             type Event = $event;
             type Name = $name;
             type Bound = $bound;
+            type Listener = $listener;
 
             fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>> {
                 &mut live.$shelf
@@ -110,19 +113,20 @@ macro_rules! binds {
                 service: &Service,
                 names: descriptor::Names,
                 open: &Open<Self>,
+                listener: listener::Id,
                 events: mpsc::Sender<$event>,
             ) -> Option<endpoint::Handle> {
-                service.$listen(names, open, events)
+                service.$listen(names, open, listener, events)
             }
         }
     )+};
 }
 
 binds! {
-    Ax25 in ax25 by answer_calls: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>;
-    Netrom in netrom by answer_calls: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>;
-    Rose in rose by answer_calls: rose::Name, ListenEvent<Rose>, Bound<Rose>;
-    Arngll in arngll by hear_packets: arngll::Name, arngll::ListenEvent, arngll::Bound;
+    Ax25 in ax25 by answer_calls: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>, listener::Id;
+    Netrom in netrom by answer_calls: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>, Option<listener::Id>;
+    Rose in rose by answer_calls: rose::Name, ListenEvent<Rose>, Bound<Rose>, listener::Id;
+    Arngll in arngll by hear_packets: arngll::Name, arngll::ListenEvent, arngll::Bound, listener::Id;
 }
 
 trait Rung:
@@ -364,12 +368,28 @@ impl Service {
         Endpoint<P>: Descriptor,
     {
         let Answers { name, address, ports, takes, names } = answers;
-        let backlog = backlog.unwrap_or(BACKLOG);
-        let answer_time =
-            answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
         let listener = self.0.switch.listeners().bind(P::KIND, address, ports, takes);
+        let held = (names, listener.into());
+        Ok((self.put(live, issued, name, held, (backlog, answer_time)), listener))
+    }
+
+    fn put<P>(
+        &self,
+        live: &mut Live,
+        issued: descriptor::Names,
+        name: <P as Binds>::Name,
+        (names, listener): (Vec<Name>, <P as Binds>::Listener),
+        (backlog, answer_time): (Option<NonZeroUsize>, Option<Duration>),
+    ) -> Bound<P>
+    where
+        P: Rung,
+        Endpoint<P>: Descriptor,
+    {
+        let backlog = backlog.unwrap_or(BACKLOG);
+        let answer_time =
+            answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
@@ -384,13 +404,14 @@ impl Service {
             listener,
         };
         P::endpoints(live).put(issued, open);
-        Ok((bound, listener))
+        bound
     }
 
     fn answer_calls<P>(
         &self,
         names: descriptor::Names,
         open: &Open<P>,
+        listener: listener::Id,
         events: mpsc::Sender<ListenEvent<P>>,
     ) -> Option<endpoint::Handle>
     where
@@ -399,7 +420,7 @@ impl Service {
     {
         Some(endpoint::answering::<P>(endpoint::Setup {
             names,
-            arrivals: self.0.switch.listeners().listen(open.listener)?,
+            arrivals: self.0.switch.listeners().listen(listener)?,
             events,
             backlog: usize::try_from(open.bound.backlog).unwrap_or(usize::MAX),
             answer_time: open.bound.answer_time,
@@ -412,11 +433,12 @@ impl Service {
     fn hear_packets(
         &self,
         _names: descriptor::Names,
-        open: &Open<Arngll>,
+        _open: &Open<Arngll>,
+        listener: listener::Id,
         events: mpsc::Sender<arngll::ListenEvent>,
     ) -> Option<endpoint::Handle> {
         Some(endpoint::hearing(
-            self.0.switch.listeners().listen_arngll(open.listener)?,
+            self.0.switch.listeners().listen_arngll(listener)?,
             arngll::ListenEvent::Received,
             arngll::ListenEvent::PortChanged,
             arngll::ListenEvent::Dropped,
@@ -482,13 +504,29 @@ impl Service {
             return Err(not_offered("NET/ROM"));
         }
         let name = bind.name.clone();
-        let (station, advertisement) = match netrom_station(bind.name) {
-            Ok(station) => station,
-            Err((node, families)) => {
-                let asked = (backlog(bind.backlog), bind.answer_time);
-                return self.bind_datagrams(contact, (node, &families), name, asked);
+        let asked = (backlog(bind.backlog), bind.answer_time);
+        match netrom_binding(bind.name) {
+            NetromBinding::Station(station, advertisement) => {
+                self.bind_station(contact, (station, advertisement), name, asked)
             }
-        };
+            NetromBinding::Datagrams(node, families) => {
+                self.bind_datagrams(contact, (node, &families), name, asked)
+            }
+            NetromBinding::CallsOnly => {
+                let mut live = self.live();
+                let issued = self.0.clients.issue(contact.client())?;
+                Ok(self.put(&mut live, issued, name, (Vec::new(), None), asked))
+            }
+        }
+    }
+
+    fn bind_station(
+        &self,
+        contact: &Contact,
+        (station, advertisement): (Pattern, Option<Advertisement>),
+        name: netrom::Name,
+        asked: (Option<NonZeroUsize>, Option<Duration>),
+    ) -> Result<Bound<Netrom>, Status> {
         let mut live = self.live();
         if self.alias_taken(&live, advertisement.as_ref()) {
             return Err(alias_in_use());
@@ -501,7 +539,6 @@ impl Service {
             takes: Takes::Rest,
             names,
         };
-        let asked = (backlog(bind.backlog), bind.answer_time);
         let (bound, listener) = self.answer_on(contact, &mut live, answers, asked)?;
         if let Some(advertisement) = advertisement {
             live.advertised.hold(listener, advertisement);
@@ -582,6 +619,13 @@ impl Service {
         }
     }
 
+    fn stop_answering(&self, live: &mut Live, listener: Option<listener::Id>) {
+        if let Some(listener) = listener {
+            self.0.switch.listeners().remove(listener);
+            self.tell(live.advertised.release(listener, self.nodes_alias()));
+        }
+    }
+
     fn close_numbered<P: Binds>(
         &self,
         live: &mut Live,
@@ -593,8 +637,7 @@ impl Service {
     {
         let open = P::endpoints(live).take(number)?;
         live.names.release(&open.names);
-        self.0.switch.listeners().remove(open.listener);
-        self.tell(live.advertised.release(open.listener, self.nodes_alias()));
+        self.stop_answering(live, open.listener.into());
         open.endpoint.close(why);
         Ok(())
     }
@@ -780,17 +823,31 @@ impl Service {
         &self,
         names: descriptor::Names,
         events: mpsc::Sender<P::Event>,
-    ) -> Result<Listening<P>, Refused>
+    ) -> Result<Listening<P>, Status>
     where
         Endpoint<P>: Descriptor,
     {
         let mut live = self.live();
-        let open = P::endpoints(&mut live).get_mut(names.number)?;
-        open.endpoint = P::listen(self, names, open, events).ok_or(Refused::AlreadyOpen)?;
-        let listener = open.listener;
+        let (open, listener) = answering_at::<P>(&mut live, names.number)?;
+        open.endpoint =
+            P::listen(self, names, open, listener, events).ok_or(Refused::AlreadyOpen)?;
         self.tell(live.advertised.listen(listener, self.nodes_alias()));
         Ok(Listening { inner: Arc::downgrade(&self.0), number: names.number, of: PhantomData })
     }
+}
+
+fn answering_at<P: Binds>(
+    live: &mut Live,
+    number: Number,
+) -> Result<(&mut Open<P>, listener::Id), Status>
+where
+    Endpoint<P>: Descriptor,
+{
+    let open = P::endpoints(live).get_mut(number)?;
+    let listener = open.listener.into().ok_or_else(|| {
+        Malformed::new("endpoint", "an endpoint that names no address hears no calls")
+    })?;
+    Ok((open, listener))
 }
 
 fn backlog(asked: Option<urf::wire::Bounded<1, 1024>>) -> Option<NonZeroUsize> {
@@ -1193,17 +1250,25 @@ fn rose_names(name: &rose::Name) -> (Takes, Vec<Name>) {
     (takes, names)
 }
 
-type NetromStation = (Pattern, Option<Advertisement>);
+enum NetromBinding {
+    CallsOnly,
+    Station(Pattern, Option<Advertisement>),
+    Datagrams(station::Id, netrom::Families),
+}
 
-fn netrom_station(name: netrom::Name) -> Result<NetromStation, (station::Id, netrom::Families)> {
+fn netrom_binding(name: netrom::Name) -> NetromBinding {
     match name {
+        netrom::Name::CallsOnly => NetromBinding::CallsOnly,
         netrom::Name::Station { id, advertise } => {
             let aliases: Vec<_> = advertise.into_iter().map(|of| (of.alias, of.quality)).collect();
             let advertises = !aliases.is_empty();
-            Ok((id.into(), advertises.then_some(Advertisement { station: id, aliases })))
+            let advertisement = advertises.then_some(Advertisement { station: id, aliases });
+            NetromBinding::Station(id.into(), advertisement)
         }
-        netrom::Name::AnySsid(callsign) => Ok((Pattern { callsign, ssid: None }, None)),
-        netrom::Name::Datagrams { node, families } => Err((node, families)),
+        netrom::Name::AnySsid(callsign) => {
+            NetromBinding::Station(Pattern { callsign, ssid: None }, None)
+        }
+        netrom::Name::Datagrams { node, families } => NetromBinding::Datagrams(node, families),
     }
 }
 

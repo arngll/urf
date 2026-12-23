@@ -138,14 +138,13 @@ pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
 }
 
 pub fn netrom_dial(node: &str, user: &str) -> (netrom::Name, netrom::Dial) {
-    let from = netrom::Name::Station { id: station(user), advertise: vec![] };
     let dial = netrom::Dial {
         destination: netrom::Called::Node(station(node)),
-        ssid: None,
+        user: station(user),
         through: None,
         options: Settings::default(),
     };
-    (from, dial)
+    (netrom::Name::CallsOnly, dial)
 }
 
 /// What a circuit of each protocol says of who is at its far end.

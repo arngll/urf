@@ -253,6 +253,7 @@ impl Families {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
+    CallsOnly,
     Station { id: station::Id, advertise: Vec<Advertisement> },
     AnySsid(station::Callsign),
     Datagrams { node: station::Id, families: Families },
@@ -262,12 +263,27 @@ impl TryFrom<v1::netrom::Name> for Name {
     type Error = Malformed;
 
     fn try_from(name: v1::netrom::Name) -> Result<Self, Malformed> {
-        let station: station::Pattern = required(name.station, "station")?;
+        let station: Option<station::Pattern> = optional(name.station, "station")?;
         let advertise: Vec<Advertisement> = each(name.advertise, "advertise")?;
         let families = Families::parse(name.families)?;
-        match station.ssid {
-            Some(ssid) => Self::at(station::Id::new(station.callsign, ssid), advertise, families),
-            None => Self::open(station.callsign, &advertise, families.as_ref()),
+        Self::named(station, advertise, families)
+    }
+}
+
+impl Name {
+    fn named(
+        station: Option<station::Pattern>,
+        advertise: Vec<Advertisement>,
+        families: Option<Families>,
+    ) -> Result<Self, Malformed> {
+        match station {
+            Some(station::Pattern { callsign, ssid: Some(ssid) }) => {
+                Self::at(station::Id::new(callsign, ssid), advertise, families)
+            }
+            Some(station::Pattern { callsign, ssid: None }) => {
+                bare(Self::AnySsid(callsign), "the SSID is open", &advertise, families.as_ref())
+            }
+            None => bare(Self::CallsOnly, "the name has no station", &advertise, families.as_ref()),
         }
     }
 }
@@ -287,36 +303,47 @@ impl Name {
         }
     }
 
-    fn open(
-        callsign: station::Callsign,
-        advertise: &[Advertisement],
-        families: Option<&Families>,
-    ) -> Result<Self, Malformed> {
-        if families.is_some() {
-            return Err(Malformed::new("families", "the SSID is open"));
-        }
-        if advertise.is_empty() {
-            Ok(Self::AnySsid(callsign))
-        } else {
-            Err(Malformed::new("advertise", "the SSID is open"))
+    fn offers(self) -> (Vec<Advertisement>, Vec<v1::netrom::Family>) {
+        match self {
+            Self::Station { advertise, .. } => (advertise, Vec::new()),
+            Self::Datagrams { families, .. } => (Vec::new(), wires(families.0)),
+            Self::CallsOnly | Self::AnySsid(_) => (Vec::new(), Vec::new()),
         }
     }
 
-    fn parts(self) -> (station::Pattern, Vec<Advertisement>, Vec<v1::netrom::Family>) {
+    pub fn whole_address(&self) -> Option<station::Id> {
         match self {
-            Self::Station { id, advertise } => (id.into(), advertise, Vec::new()),
-            Self::AnySsid(callsign) => {
-                (station::Pattern { callsign, ssid: None }, Vec::new(), Vec::new())
-            }
-            Self::Datagrams { node, families } => (node.into(), Vec::new(), wires(families.0)),
+            Self::Station { id, .. } | Self::Datagrams { node: id, .. } => Some(*id),
+            Self::CallsOnly | Self::AnySsid(_) => None,
+        }
+    }
+
+    pub fn station(&self) -> Option<station::Pattern> {
+        match self {
+            Self::CallsOnly => None,
+            Self::Station { id, .. } | Self::Datagrams { node: id, .. } => Some((*id).into()),
+            Self::AnySsid(callsign) => Some(station::Pattern { callsign: *callsign, ssid: None }),
         }
     }
 }
 
+fn bare(
+    name: Name,
+    why: &str,
+    advertise: &[Advertisement],
+    families: Option<&Families>,
+) -> Result<Name, Malformed> {
+    if families.is_some() {
+        return Err(Malformed::new("families", why));
+    }
+    if advertise.is_empty() { Ok(name) } else { Err(Malformed::new("advertise", why)) }
+}
+
 impl From<Name> for v1::netrom::Name {
     fn from(name: Name) -> Self {
-        let (station, advertise, families) = name.parts();
-        Self { station: Some(station.into()), advertise: wires(advertise), families }
+        let station = name.station().map(Into::into);
+        let (advertise, families) = name.offers();
+        Self { station, advertise: wires(advertise), families }
     }
 }
 
@@ -424,7 +451,7 @@ pub enum Called {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dial {
     pub destination: Called,
-    pub ssid: Option<station::Ssid>,
+    pub user: station::Id,
     pub through: Option<FirstHop>,
     pub options: Settings<Setting>,
 }
@@ -440,7 +467,7 @@ impl TryFrom<v1::netrom::Dial> for Dial {
         };
         Ok(Self {
             destination,
-            ssid: dial.ssid.map(super::ax25::ssid).transpose()?,
+            user: required(dial.user, "user")?,
             through: optional(dial.through, "through")?,
             options: Settings::parse("options", dial.options)?,
         })
@@ -456,7 +483,7 @@ impl From<Dial> for v1::netrom::Dial {
         };
         Self {
             destination: Some(destination),
-            ssid: dial.ssid.map(super::ax25::ssid_number),
+            user: Some(dial.user.into()),
             through: dial.through.map(Into::into),
             options: dial.options.wire(),
         }

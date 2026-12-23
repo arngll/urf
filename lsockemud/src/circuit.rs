@@ -14,7 +14,7 @@ use urf::wire::calls;
 
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
-use crate::names::{self, Lease, Rings};
+use crate::names::{self, Lease, Origin, Rings};
 use crate::pair::{Cookie, End, Incoming, Inode, Received};
 use crate::socket::{
     self, Answer, Ask, Asker, Asking, CallDecision, Command, ConnectOutcome, ControlReply,
@@ -402,7 +402,9 @@ where
 
     async fn dial(&mut self, place: Place<S::Protocol>) -> Result<Dialing<S::Protocol>, Errno> {
         let Place { from, dial } = place;
-        self.names.hold_instead(&mut self.lease, from.clone()).await?;
+        if let Origin::Held(name) = &from {
+            self.names.hold_instead(&mut self.lease, name.clone()).await?;
+        }
         self.names.dial(from, dial).await.map_err(|why| linux::errno_of(&why))
     }
 

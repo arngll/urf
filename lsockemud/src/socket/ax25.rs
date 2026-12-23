@@ -22,7 +22,7 @@ use crate::linux::ax25::{
 };
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
 use crate::linux::{self, Backlog, OptionLength, Queue};
-use crate::names::{self, Take};
+use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, StillConnecting};
@@ -885,7 +885,10 @@ fn place(
             options,
             behalf: None,
         };
-        return Ok(Place { from: Name { address: source, ports, role: Role::Station }, dial });
+        return Ok(Place {
+            from: Origin::Held(Name { address: source, ports, role: Role::Station }),
+            dial,
+        });
     };
     if pid != ClientPid::TEXT {
         return Err(Errno::INVAL);
@@ -900,7 +903,10 @@ fn place(
         options,
         behalf: Some(Behalf { source, behind: behind.to_vec() }),
     };
-    Ok(Place { from: Name { address: digipeater, ports, role: Role::Digipeater }, dial })
+    Ok(Place {
+        from: Origin::Held(Name { address: digipeater, ports, role: Role::Digipeater }),
+        dial,
+    })
 }
 
 fn arrived_on(port: &port::Name, interfaces: &Interfaces) -> Option<Port> {

@@ -25,7 +25,7 @@ use crate::linux::netrom::{
 };
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
 use crate::linux::{self, Backlog, OptionLength, Queue};
-use crate::names::{self, Take};
+use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
@@ -346,8 +346,9 @@ impl Seqpacket {
             Binding::Unbound(_) => bind_first_interface(association, interfaces)?,
         };
         let Ok(options) = self.options.settings() else { return Err(Errno::INVAL) };
-        let dial = Dial { destination: Called::Node(called), ssid: None, through: None, options };
-        let place = Place { from: Name::at(bound.user, interfaces), dial };
+        let destination = Called::Node(called);
+        let dial = Dial { destination, user: bound.user, through: None, options };
+        let place = Place { from: Origin::OwnEndpoint(wire::netrom::Name::CallsOnly), dial };
         let decision = bound.state.connecting(called, place, mode);
         self.binding = Binding::Bound(bound);
         Ok(decision)
