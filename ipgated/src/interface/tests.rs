@@ -339,6 +339,17 @@ async fn what_cannot_be_carried_is_counted() {
 }
 
 #[tokio::test]
+async fn each_packet_that_packetd_says_it_dropped_is_counted() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    let dropped = || v1::Dropped { count: 3 };
+    recorder.tells(0, v1::ax25::listen_event::Event::Dropped(dropped()));
+    counted(&running.handle, Counts { lost: 3, ..Counts::default() }).await;
+    let (running, recorder) = on_arngll(4, 200).await;
+    recorder.tells_arngll(0, v1::arngll::listen_event::Event::Dropped(dropped()));
+    counted(&running.handle, Counts { lost: 3, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn the_mtu_is_the_ports_largest_ui_field_and_follows_it() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     assert_eq!(running.kernel.mtu(), Some(330));
