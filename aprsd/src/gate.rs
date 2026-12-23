@@ -66,6 +66,18 @@ mod tests {
         );
     }
 
+    fn is_kept_off_is(hop: &str) -> bool {
+        gate_rf_to_is(heard(&["WIDE1-1", hop], ">status"), "N0CALL").is_none()
+    }
+
+    #[test]
+    fn a_packet_with_tcpip_tcpxx_nogate_or_rfonly_in_its_path_is_not_gated() {
+        assert_eq!(
+            ["TCPIP", "TCPXX", "NOGATE", "RFONLY", "nogate", "WIDE2-1"].map(is_kept_off_is),
+            [true, true, true, true, true, false]
+        );
+    }
+
     #[test]
     fn test_rf_to_is_rejects_third_party() {
         let result = gate_rf_to_is(heard(&[], "}W2XX>APRS:>status"), "N0CALL");
