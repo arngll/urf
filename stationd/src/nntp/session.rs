@@ -402,7 +402,7 @@ mod tests {
         vec![Response::Reply(text.to_owned())]
     }
 
-    fn fetch_range(category: &str, low: usize, high: usize, listing: Listing) -> Vec<Response> {
+    fn fetch_range(category: &str, low: u32, high: u32, listing: Listing) -> Vec<Response> {
         vec![Response::FetchRange { category: category.into(), low, high, listing }]
     }
 
@@ -465,39 +465,73 @@ mod tests {
     }
 
     #[test]
-    fn article_head_and_body_name_the_message_by_its_number_in_the_group() {
+    fn an_article_is_named_by_its_message_number() {
         let mut session = make_group_session();
-        assert_eq!(
-            session.process_line("ARTICLE 2", NOW),
-            vec![Response::FetchArticle {
-                msg_id: message::Id(20),
-                parts: ArticleParts::Full,
-                article_num: 2
-            }]
-        );
-        assert_eq!(
-            session.process_line("HEAD 1", NOW),
-            vec![Response::FetchArticle {
-                msg_id: message::Id(10),
-                parts: ArticleParts::Head,
-                article_num: 1
-            }]
-        );
-        assert_eq!(
-            session.process_line("BODY 3", NOW),
-            vec![Response::FetchArticle {
-                msg_id: message::Id(30),
-                parts: ArticleParts::Body,
-                article_num: 3
-            }]
-        );
-        assert_eq!(session.process_line("ARTICLE 99", NOW), reply("423 No such article number"));
+        for (command, number, parts) in [
+            ("ARTICLE 20", 20, ArticleParts::Full),
+            ("HEAD 10", 10, ArticleParts::Head),
+            ("BODY 30", 30, ArticleParts::Body),
+        ] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                vec![Response::FetchArticle {
+                    msg_id: message::Id(number),
+                    parts,
+                    article_num: number
+                }],
+                "{command}"
+            );
+        }
+        for command in ["ARTICLE 2", "ARTICLE 99"] {
+            assert_eq!(session.process_line(command, NOW), reply("423 No such article number"));
+        }
+    }
+
+    #[test]
+    fn an_article_is_named_by_its_message_id_with_no_group_selected() {
+        let mut session = make_session();
+        for (command, parts) in [
+            ("ARTICLE <20@n7lem>", ArticleParts::Full),
+            ("HEAD <20@n7lem>", ArticleParts::Head),
+            ("BODY <20@n7lem>", ArticleParts::Body),
+            ("STAT <20@n7lem>", ArticleParts::Status),
+        ] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                vec![Response::FetchArticle { msg_id: message::Id(20), parts, article_num: 0 }],
+                "{command}"
+            );
+        }
+        for command in ["STAT <20@elsewhere>", "STAT <+20@n7lem>", "STAT <>", "HEAD <20@n7lem"] {
+            assert_eq!(session.process_line(command, NOW), reply("430 No such article"));
+        }
+    }
+
+    #[test]
+    fn an_article_named_by_its_message_id_does_not_become_the_current_one() {
+        let mut session = make_group_session();
+        session.process_line("ARTICLE <30@n7lem>", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 10 <10@n7lem> article exists"));
+    }
+
+    #[test]
+    fn an_empty_group_has_no_current_article() {
+        let mut session = make_session();
+        session.process_line("GROUP bbs.empty", NOW);
+        session.set_article_ids(Vec::new());
+        for command in ["ARTICLE", "STAT", "XOVER", "XHDR subject"] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("420 No current article selected"),
+                "{command}"
+            );
+        }
     }
 
     #[test]
     fn without_a_group_there_is_no_article_to_name() {
         let mut session = make_session();
-        for command in ["ARTICLE 1", "STAT 1", "LISTGROUP", "XHDR subject 1-10"] {
+        for command in ["ARTICLE 1", "STAT 1", "LISTGROUP", "XOVER", "XHDR subject 1-10"] {
             assert_eq!(
                 session.process_line(command, NOW),
                 reply("412 No newsgroup selected"),
@@ -509,38 +543,47 @@ mod tests {
     #[test]
     fn naming_an_article_makes_it_the_current_one() {
         let mut session = make_group_session();
-        session.process_line("ARTICLE 2", NOW);
-        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
+        session.process_line("ARTICLE 20", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 20 <20@n7lem> article exists"));
         session.process_line("STAT 99", NOW);
-        assert_eq!(session.process_line("STAT", NOW), reply("223 2 <20@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT", NOW), reply("223 20 <20@n7lem> article exists"));
     }
 
     #[test]
     fn stat_says_the_article_exists_with_its_message_id() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("STAT 2", NOW), reply("223 2 <20@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT 20", NOW), reply("223 20 <20@n7lem> article exists"));
     }
 
     #[test]
     fn list_and_newgroups_list_every_active_group() {
         let mut session = make_session();
         assert_eq!(session.process_line("LIST", NOW), vec![Response::ListActive]);
+        assert_eq!(session.process_line("LIST active", NOW), vec![Response::ListActive]);
         assert_eq!(
             session.process_line("NEWGROUPS 20240101 000000", NOW),
-            vec![Response::ListActive]
+            vec![Response::NewGroups]
+        );
+        assert_eq!(
+            session.process_line("LIST OVERVIEW.FMT", NOW),
+            reply("503 Data item not stored")
         );
     }
 
     #[test]
-    fn xover_asks_for_the_range_the_client_named() {
+    fn xover_asks_for_the_range_the_client_named_or_the_current_article() {
         let mut session = make_group_session();
+        assert_eq!(
+            session.process_line("XOVER", NOW),
+            fetch_range("WX", 10, 10, Listing::Overview)
+        );
         assert_eq!(
             session.process_line("XOVER 1-10", NOW),
             fetch_range("WX", 1, 10, Listing::Overview)
         );
         assert_eq!(
             session.process_line("XOVER 5-", NOW),
-            fetch_range("WX", 5, usize::MAX, Listing::Overview)
+            fetch_range("WX", 5, u32::MAX, Listing::Overview)
         );
     }
 
@@ -556,12 +599,14 @@ mod tests {
         }
         assert_eq!(
             session.process_line(".", NOW),
-            vec![Response::PostMessage {
-                category: "WX".into(),
+            vec![Response::PostMessage(Posting {
+                categories: vec!["WX".into()],
+                message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
+                attachments: Vec::new(),
                 from: "SYSOP".into(),
-            }]
+            })]
         );
     }
 
@@ -574,13 +619,66 @@ mod tests {
         }
         assert_eq!(
             session.process_line(".", NOW),
-            vec![Response::PostMessage {
-                category: "WX".into(),
+            vec![Response::PostMessage(Posting {
+                categories: vec!["WX".into()],
+                message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
+                attachments: Vec::new(),
                 from: "SYSOP".into(),
-            }]
+            })]
         );
+    }
+
+    fn posted(lines: &[&str]) -> Vec<Response> {
+        let mut session = make_auth_session();
+        session.process_line("POST", NOW);
+        for line in lines {
+            assert_eq!(session.process_line(line, NOW), Vec::new(), "{line:?}");
+        }
+        session.process_line(".", NOW)
+    }
+
+    #[test]
+    fn a_post_keeps_its_message_id_its_attachments_and_each_group_it_names() {
+        assert_eq!(
+            posted(&[
+                "Newsgroups: bbs.wx, alt.test,bbs.all",
+                "Message-ID: <one@client.example>",
+                "Subject: Map",
+                "Content-Type: multipart/mixed; boundary=B",
+                "",
+                "--B",
+                "",
+                "Above",
+                " .",
+                "--B",
+                "Content-Type: image/png; name=map.png",
+                "Content-Transfer-Encoding: base64",
+                "",
+                "AQID",
+                "--B--",
+            ]),
+            vec![Response::PostMessage(Posting {
+                categories: vec!["WX".into(), "ALL".into()],
+                message_id: Some("one@client.example".into()),
+                subject: "Map".into(),
+                body: "Above\n .".into(),
+                attachments: vec![urf::mail::Attachment::new(
+                    "map.png".into(),
+                    "image/png".into(),
+                    vec![1, 2, 3]
+                )],
+                from: "SYSOP".into(),
+            })]
+        );
+    }
+
+    #[test]
+    fn a_post_that_names_no_group_of_the_bbs_is_441() {
+        let refused = reply("441 Posting failed - no newsgroup of this BBS is named");
+        assert_eq!(posted(&["Newsgroups: alt.test", "", "Hello"]), refused);
+        assert_eq!(posted(&["Subject: Hello", "", "Hello"]), refused);
     }
 
     #[test]
@@ -638,12 +736,12 @@ mod tests {
         let mut session = make_group_session();
         assert_eq!(
             session.process_line("LISTGROUP", NOW),
-            fetch_range("WX", 0, usize::MAX, Listing::Numbers)
+            fetch_range("WX", 0, u32::MAX, Listing::Numbers)
         );
         let mut session = make_session();
         assert_eq!(
             session.process_line("LISTGROUP bbs.dx", NOW),
-            fetch_range("DX", 0, usize::MAX, Listing::Numbers)
+            fetch_range("DX", 0, u32::MAX, Listing::Numbers)
         );
         assert_eq!(session.current_group().map(|c| c.as_str()), Some("DX"));
     }
@@ -653,39 +751,36 @@ mod tests {
         let mut session = make_session();
         assert_eq!(
             session.process_line("LISTGROUP bbs.dx 2-", NOW),
-            fetch_range("DX", 2, usize::MAX, Listing::Numbers)
+            fetch_range("DX", 2, u32::MAX, Listing::Numbers)
         );
     }
 
     #[test]
-    fn xhdr_asks_for_the_field_in_a_range_or_in_the_current_article() {
+    fn xhdr_asks_for_the_field_in_a_range_in_the_current_article_or_by_message_id() {
         let mut session = make_group_session();
         assert_eq!(
             session.process_line("XHDR subject 1-10", NOW),
             fetch_range("WX", 1, 10, Listing::Field("subject".into()))
         );
-        session.process_line("STAT 2", NOW);
+        session.process_line("STAT 20", NOW);
         assert_eq!(
             session.process_line("XHDR From", NOW),
-            fetch_range("WX", 2, 2, Listing::Field("From".into()))
+            fetch_range("WX", 20, 20, Listing::Field("From".into()))
+        );
+        assert_eq!(
+            session.process_line("XHDR subject <10@n7lem>", NOW),
+            vec![Response::FetchField { msg_id: message::Id(10), name: "subject".into() }]
+        );
+        assert_eq!(
+            session.process_line("XHDR subject <10@elsewhere>", NOW),
+            reply("430 No such article")
         );
     }
 
     #[test]
-    fn xhdr_needs_a_field_and_an_article_number() {
+    fn xhdr_needs_a_field() {
         let mut session = make_group_session();
         assert_eq!(session.process_line("XHDR", NOW), reply("501 Header name required"));
-        assert_eq!(
-            session.process_line("XHDR subject <10@n7lem>", NOW),
-            reply("501 Give article numbers, not a message-id")
-        );
-        let mut session = make_session();
-        session.process_line("GROUP bbs.empty", NOW);
-        session.set_article_ids(Vec::new());
-        assert_eq!(
-            session.process_line("XHDR subject", NOW),
-            reply("420 No current article selected")
-        );
     }
 
     #[test]

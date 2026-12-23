@@ -324,19 +324,79 @@ mod tests {
             messages: &ts.stores.messages,
             forward: Some(&forward),
         };
-        conn.post("WX".into(), "Clock".into(), "A bulletin".into(), "W1AW".into()).await.unwrap();
+        conn.post(Posting {
+            categories: vec!["WX".into()],
+            message_id: None,
+            subject: "Clock".into(),
+            body: "A bulletin".into(),
+            attachments: Vec::new(),
+            from: "W1AW".into(),
+        })
+        .await
+        .unwrap();
         let headers = ts.stores.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "N7LEM_NNTP_1700000000500");
+        assert_eq!(headers[0].bid.as_str(), "NNTPK4SX2A2N");
+    }
+
+    #[tokio::test]
+    async fn an_article_posted_again_with_its_message_id_is_accepted_and_stored_once_in_each_group()
+    {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            clock: urf::types::time::Clock::system(),
+            lines: Lines::new(stream),
+            session: Session::new(ts.my_id),
+            auth: &ts.auth,
+            node_id: &ts.my_id,
+            messages: &ts.stores.messages,
+            forward: Some(&forward),
+        };
+        for second in [1_700_000_000, 1_700_000_060] {
+            conn.clock =
+                urf::types::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
+            conn.post(Posting {
+                categories: vec!["WX".into(), "ALL".into()],
+                message_id: Some("one@client.example".into()),
+                subject: "Again".into(),
+                body: "A bulletin".into(),
+                attachments: Vec::new(),
+                from: "SYSOP".into(),
+            })
+            .await
+            .unwrap();
+        }
+        drop(conn);
+
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(said, "240 Article posted successfully\r\n".repeat(2));
+        let mut bids: Vec<String> = ts
+            .stores
+            .messages
+            .all_headers()
+            .unwrap()
+            .iter()
+            .map(|header| header.bid.to_string())
+            .collect();
+        bids.sort_unstable();
+        assert_eq!(bids, ["NNTP1EQDYPDA", "NNTPJY45EEAX"]);
     }
 
     async fn transcript(commands: &str) -> String {
+        let bulletins = [("WX", "Forecast"), ("WX", "Storm warning"), ("WX", "All clear")];
+        transcript_over(&bulletins, commands).await
+    }
+
+    async fn transcript_over(bulletins: &[(&str, &str)], commands: &str) -> String {
         let (ts, _cancel) = urf::test_util::spawn_station();
-        for subject in ["Forecast", "Storm warning", "All clear"] {
+        for (category, subject) in bulletins {
             let new = urf::test_util::new_message(
                 message::Type::Bulletin,
                 "N7LEM",
-                "WX",
+                category,
                 subject,
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
@@ -397,12 +457,58 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_posted_bulletins_bid_names_the_station_and_the_millisecond() {
-        let node = station::Id::parse("N7LEM").unwrap();
+    const MIXED: [(&str, &str); 4] =
+        [("DX", "Opening"), ("WX", "Forecast"), ("DX", "Closing"), ("WX", "Storm warning")];
+
+    #[tokio::test]
+    async fn an_article_number_is_the_message_number_in_group_list_and_xover() {
         assert_eq!(
-            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000)).as_str(),
-            "N7LEM_NNTP_1700000000500"
+            transcript_over(
+                &MIXED,
+                "GROUP bbs.wx\r\nLIST\r\nNEWGROUPS 20240101 000000\r\nSTAT 4\r\nXOVER\r\n\
+                 XOVER 5-\r\nARTICLE 3\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 2 2 4 bbs.wx\r\n\
+             215 List of newsgroups follows\r\n\
+             bbs.dx 3 1 y\r\n\
+             bbs.wx 4 2 y\r\n\
+             .\r\n\
+             231 List of new newsgroups follows\r\n\
+             bbs.dx 3 1 y\r\n\
+             bbs.wx 4 2 y\r\n\
+             .\r\n\
+             223 4 <4@n7lem> article exists\r\n\
+             224 Overview information follows\r\n\
+             4\tStorm warning\tn7lem@n7lem\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
+             .\r\n\
+             420 No article(s) selected\r\n\
+             423 No such article number\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_article_is_read_by_its_message_id_with_no_group_selected() {
+        assert_eq!(
+            transcript_over(
+                &MIXED,
+                "STAT <2@n7lem>\r\nBODY <2@n7lem>\r\nXHDR Newsgroups <3@n7lem>\r\n\
+                 HEAD <9@n7lem>\r\nXHDR Subject <9@n7lem>\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             223 0 <2@n7lem> article exists\r\n\
+             222 0 <2@n7lem> article\r\n\
+             Sunny\r\n\
+             .\r\n\
+             221 Header follows for Newsgroups\r\n\
+             <3@n7lem> bbs.dx\r\n\
+             .\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             205 Goodbye\r\n"
         );
     }
 

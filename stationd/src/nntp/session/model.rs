@@ -12,8 +12,8 @@ enum Op {
     AuthPass(&'static str),
     Group(&'static str),
     ListGroup(Option<&'static str>),
-    Article(ArticleParts, Option<usize>),
-    Stat(Option<usize>),
+    Article(ArticleParts, Option<u32>),
+    Stat(Option<u32>),
     Xover(&'static str),
     Text(&'static str),
     Fixed(Fixed),
@@ -46,7 +46,7 @@ const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn op() -> impl Strategy<Value = Op> {
     let group = proptest::sample::select(GROUPS.to_vec());
-    let number = proptest::option::of(0usize..6);
+    let number = proptest::option::of(proptest::sample::select(vec![0u32, 1, 40, 43, 46, 52]));
     let parts =
         prop_oneof![Just(ArticleParts::Full), Just(ArticleParts::Head), Just(ArticleParts::Body)];
     prop_oneof![
@@ -59,7 +59,7 @@ fn op() -> impl Strategy<Value = Op> {
         number.prop_map(Op::Stat),
         Just(Op::Fixed(Fixed::List)),
         Just(Op::Fixed(Fixed::NewGroups)),
-        proptest::sample::select(vec!["", "1-3", "2-", "4"]).prop_map(Op::Xover),
+        proptest::sample::select(vec!["", "1-42", "43-", "46"]).prop_map(Op::Xover),
         Just(Op::Fixed(Fixed::Xhdr)),
         Just(Op::Fixed(Fixed::Date)),
         Just(Op::Fixed(Fixed::Post)),
@@ -72,7 +72,7 @@ fn op() -> impl Strategy<Value = Op> {
 }
 
 fn line(op: &Op) -> String {
-    let some = |n: &Option<usize>| n.map(|n| format!(" {n}")).unwrap_or_default();
+    let some = |n: &Option<u32>| n.map(|n| format!(" {n}")).unwrap_or_default();
     match op {
         Op::AuthUser(call) => format!("AUTHINFO USER {call}"),
         Op::AuthPass(password) => format!("AUTHINFO PASS {password}"),
@@ -91,6 +91,7 @@ fn verb(parts: &ArticleParts) -> &'static str {
         ArticleParts::Full => "ARTICLE",
         ArticleParts::Head => "HEAD",
         ArticleParts::Body => "body",
+        ArticleParts::Status => "STAT",
     }
 }
 
@@ -105,7 +106,7 @@ struct Model {
     post: Option<Vec<String>>,
     group: Option<message::Recipient>,
     articles: Vec<message::Id>,
-    current: Option<usize>,
+    current: Option<message::Id>,
     counts: [usize; 2],
 }
 
@@ -128,22 +129,22 @@ impl Model {
 
     fn fetched(&mut self, category: &message::Recipient) {
         self.articles = self.ids(category);
-        self.current = (!self.articles.is_empty()).then_some(1);
+        self.current = self.articles.first().copied();
         self.group = Some(category.clone());
     }
 
-    fn article(&mut self, n: Option<usize>) -> Result<(usize, message::Id), Response> {
+    fn article(&mut self, n: Option<u32>) -> Result<message::Id, Response> {
         if self.group.is_none() {
             return Err(reply("412 No newsgroup selected"));
         }
-        let Some((num, id)) = n
-            .or(self.current)
-            .and_then(|num| Some((num, *self.articles.get(num.checked_sub(1)?)?)))
-        else {
-            return Err(reply("423 No such article number"));
+        let Some(n) = n else {
+            return self.current.ok_or_else(|| reply("420 No current article selected"));
         };
-        self.current = Some(num);
-        Ok((num, id))
+        if !self.articles.contains(&message::Id(n)) {
+            return Err(reply("423 No such article number"));
+        }
+        self.current = Some(message::Id(n));
+        Ok(message::Id(n))
     }
 
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
@@ -181,7 +182,8 @@ impl Model {
     fn fixed(&mut self, fixed: Fixed) -> Vec<Response> {
         match fixed {
             Fixed::ModeReader => vec![reply("200 N7LEM reader mode")],
-            Fixed::List | Fixed::NewGroups => vec![Response::ListActive],
+            Fixed::List => vec![Response::ListActive],
+            Fixed::NewGroups => vec![Response::NewGroups],
             Fixed::Xhdr => self.range(1, 3, Listing::Field("Subject".into())),
             Fixed::Date => vec![reply("111 20231114221320")],
             Fixed::Post => {
@@ -233,18 +235,18 @@ impl Model {
         }
     }
 
-    fn fetch_article(&mut self, parts: &ArticleParts, n: Option<usize>) -> Vec<Response> {
+    fn fetch_article(&mut self, parts: &ArticleParts, n: Option<u32>) -> Vec<Response> {
         match self.article(n) {
-            Ok((article_num, msg_id)) => {
-                vec![Response::FetchArticle { msg_id, parts: parts.clone(), article_num }]
+            Ok(msg_id) => {
+                vec![Response::FetchArticle { msg_id, parts: parts.clone(), article_num: msg_id.0 }]
             }
             Err(refused) => vec![refused],
         }
     }
 
-    fn stat(&mut self, n: Option<usize>) -> Vec<Response> {
+    fn stat(&mut self, n: Option<u32>) -> Vec<Response> {
         match self.article(n) {
-            Ok((num, id)) => vec![reply(format!("223 {num} <{id}@n7lem> article exists"))],
+            Ok(id) => vec![reply(format!("223 {id} <{id}@n7lem> article exists"))],
             Err(refused) => vec![refused],
         }
     }
@@ -258,13 +260,13 @@ impl Model {
         match category {
             Ok(category) => {
                 self.fetched(&category);
-                self.range(0, usize::MAX, Listing::Numbers)
+                self.range(0, u32::MAX, Listing::Numbers)
             }
             Err(refused) => vec![refused],
         }
     }
 
-    fn range(&self, low: usize, high: usize, listing: Listing) -> Vec<Response> {
+    fn range(&self, low: u32, high: u32, listing: Listing) -> Vec<Response> {
         let Some(category) = self.group.clone() else {
             return vec![reply("412 No newsgroup selected")];
         };
@@ -272,11 +274,14 @@ impl Model {
     }
 
     fn xover(&self, range: &str) -> Vec<Response> {
-        let (low, high) = match range {
-            "" => (0, usize::MAX),
-            "1-3" => (1, 3),
-            "2-" => (2, usize::MAX),
-            _ => (4, 4),
+        let (low, high) = match (range, self.current) {
+            ("", Some(current)) => (current.0, current.0),
+            ("", None) if self.group.is_some() => {
+                return vec![reply("420 No current article selected")];
+            }
+            ("1-42", _) => (1, 42),
+            ("43-", _) => (43, u32::MAX),
+            _ => (46, 46),
         };
         self.range(low, high, Listing::Overview)
     }

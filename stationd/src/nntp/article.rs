@@ -122,8 +122,8 @@ mod tests {
     #[test]
     fn an_xover_line_is_tab_separated() {
         assert_eq!(
-            format_xover_line(&make_header(message::Id(42), "WX"), 1, &node("N7LEM")),
-            "1\tWeather Report\tn7lem@n7lem\tTue, 14 Nov 2023 22:13:20 +0000\t<42@n7lem>\t\t120\t2"
+            format_xover_line(&make_header(message::Id(42), "WX"), &node("N7LEM")),
+            "42\tWeather Report\tn7lem@n7lem\tTue, 14 Nov 2023 22:13:20 +0000\t<42@n7lem>\t\t120\t2"
         );
     }
 }
