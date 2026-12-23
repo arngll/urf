@@ -967,6 +967,7 @@ impl LinkThread {
     fn tune(&mut self, tuning: session::Tuning<Setting>) {
         if let session::Ask::Set(setting) = &tuning.ask {
             self.set(setting);
+            self.report_figures();
         }
         let value = self.value(tuning.ask.name());
         tuning.answer(value);
@@ -997,12 +998,8 @@ impl LinkThread {
 
     fn value(&self, name: OptionName) -> Option<Setting> {
         let params = self.ctx.params();
-        let n1 = self.ctx.max_info_len();
         match name {
-            OptionName::Paclen => {
-                let paclen = self.paclen.map_or(n1, |paclen| paclen.get().min(n1));
-                Bounded::new(paclen.into()).map(Setting::Paclen)
-            }
+            OptionName::Paclen => self.paclen_in_force().map(Setting::Paclen),
             OptionName::Version => Some(Setting::Version(match self.ctx.modulus() {
                 Modulus::Mod8 => ax25::Version::V2_0,
                 Modulus::Mod128 => ax25::Version::V2_2,
@@ -1010,7 +1007,7 @@ impl LinkThread {
             OptionName::Window => {
                 Bounded::new(self.link.window(&self.ctx).into()).map(Setting::Window)
             }
-            OptionName::N1 => Bounded::new(n1.into()).map(Setting::N1),
+            OptionName::N1 => Bounded::new(self.ctx.max_info_len().into()).map(Setting::N1),
             OptionName::N2 => Bounded::new(params.max_retries().into()).map(Setting::N2),
             OptionName::T1 => Some(Setting::T1(params.ack_timeout())),
             OptionName::T2 => Some(Setting::T2(params.resp_delay())),
@@ -1019,6 +1016,12 @@ impl LinkThread {
             OptionName::Compression => Some(Setting::Compression(self.ctx.compression())),
             OptionName::Pid | OptionName::Unspecified => None,
         }
+    }
+
+    fn paclen_in_force(&self) -> Option<Bounded<1, 65_535>> {
+        let n1 = self.ctx.max_info_len();
+        let paclen = self.paclen.map_or(n1, |paclen| paclen.get().min(n1));
+        Bounded::new(paclen.into())
     }
 
     fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, Uncut> {
@@ -1106,11 +1109,12 @@ impl LinkThread {
     fn report_figures(&mut self) {
         self.figures.sending = session::Sending {
             round_trip: self.ctx.round_trip(),
-            window: self.link.window(&self.ctx),
+            window: self.link.at_once().or(self.figures.sending.window),
             unsent: usize::from(!self.queued.is_empty()),
             unacknowledged: self.link.outstanding().into(),
             sequence: self.link.sequence(),
         };
+        self.figures.paclen = self.paclen_in_force();
         if let Some(session) = &self.session {
             session.report_figures(self.figures);
         }

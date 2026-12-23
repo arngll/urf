@@ -270,6 +270,8 @@ impl End {
     fn tune<S: Loops>(&mut self, tuning: Tuning<S>) {
         if let Ask::Set(setting) = &tuning.ask {
             self.set(setting);
+            self.figures.paclen = Some(self.paclen.into());
+            self.attachment.report_figures(self.figures);
         }
         let name = tuning.ask.name();
         let idle = (name == S::IDLE).then(|| S::idles(self.idle));

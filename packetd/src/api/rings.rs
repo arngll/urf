@@ -8,7 +8,7 @@ use urf::codec::rose::packet::InterruptData;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
 use urf::wire::link::Link;
-use urf::wire::{Local, Setting, Via, ax25, netrom, rose};
+use urf::wire::{Bounded, Local, Setting, Via, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::Refused;
@@ -76,6 +76,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn shut(why: session::Closed) -> Cause<Self::Ended> {
         Self::ended(why)
+    }
+
+    fn current(established: &Self::Established, _figures: &session::Figures) -> Self::Established {
+        established.clone()
     }
 
     fn largest_packet(established: &Self::Established) -> u32;
@@ -287,6 +291,17 @@ impl Rings for Ax25 {
         }
     }
 
+    fn current(established: &ax25::Established, figures: &session::Figures) -> ax25::Established {
+        let connected = &established.effective;
+        let window = figures.sending.window.map(|window| window.get().into());
+        let effective = ax25::Effective {
+            window: window.unwrap_or(connected.window),
+            paclen: figures.paclen.map_or(connected.paclen, Bounded::get),
+            ..connected.clone()
+        };
+        ax25::Established { effective, ..established.clone() }
+    }
+
     fn not_connected(ended: ax25::Ended) -> Cause<ax25::NotConnected> {
         match ended {
             ax25::Ended::TimedOut => Cause::Protocol(ax25::NotConnected::TimedOut),
@@ -443,6 +458,14 @@ impl Rings for Netrom {
                 },
             ),
         }
+    }
+
+    fn current(
+        established: &netrom::Established,
+        figures: &session::Figures,
+    ) -> netrom::Established {
+        let window = figures.sending.window.map(|window| window.get().into());
+        netrom::Established { window: window.unwrap_or(established.window), ..established.clone() }
     }
 
     fn not_connected(ended: netrom::Ended) -> Cause<netrom::NotConnected> {

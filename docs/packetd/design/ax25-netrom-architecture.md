@@ -5573,6 +5573,17 @@ circuit within the station has no frames, window or round trip; what is
 unsent on it is what the other end has yet to read, and it is heard
 whenever the other end writes.
 
+The window and the paclen in force travel with the figures, because an
+option can change either on a live circuit and only the thread that
+serves the circuit knows what it made of the option.  `CircuitStat`
+gives them in place of the window and paclen that were established when
+the call connected.  The thread reports them before it answers the
+option, so a client that has read the answer finds the new value in
+`CircuitStat`.  A link that is going down keeps the last window it had.
+Paclen is reported for an AX.25 circuit, on a link or within the
+station; what a NET/ROM circuit or a ROSE call established does not
+include one.
+
 The ROSE thread reports with a call's figures the state of the call and
 the instants at which its own timer (T1, T2, T3 or the hold-back) and
 its idle timer run out.  It does so after each event has changed the

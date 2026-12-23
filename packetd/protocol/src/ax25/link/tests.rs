@@ -1657,6 +1657,8 @@ fn a_window_set_on_a_link_bounds_what_is_out_and_never_passes_the_one_agreed() {
 
     link.hold_at_most(&mut ctx, asked(2));
     assert_eq!(link.window(&ctx), 2);
+    assert_eq!(link.at_once(), std::num::NonZeroU8::new(2));
+    assert_eq!(Link::Disconnected(Disconnected).at_once(), None);
     let mut out = Vec::new();
     for _ in 0..3 {
         let (next, effects) = send(link, &mut ctx);

@@ -3495,6 +3495,7 @@ fn the_far_ends_disc_ends_the_text_circuit_and_layer3_on_a_shared_link() {
 }
 
 use crate::session::Ask;
+use std::num::NonZeroU8;
 use urf::wire::Bounded;
 use urf::wire::ax25::{OptionName, Setting};
 
@@ -3533,23 +3534,36 @@ fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
 }
 
 #[test]
-fn a_window_set_on_a_link_is_in_its_figures_when_the_answer_comes_and_until_the_link_is_gone() {
-    let (mut lt, frame_tx, _port_rx, session) = connected_with_session();
+fn a_window_and_a_paclen_set_on_a_link_are_in_its_figures_when_the_answer_comes() {
+    let (mut lt, _frame_tx, _port_rx, session) = connected_with_session();
     let window = Setting::Window(Bounded::new(3).unwrap());
     assert_eq!(answered(&mut lt, Ask::Set(window.clone())), Some(window));
-    assert_eq!(session.figures().sending.window, 3);
+    assert_eq!(session.figures().sending.window, NonZeroU8::new(3));
+    assert_eq!(session.figures().paclen, Bounded::new(256));
+    let paclen = Setting::Paclen(Bounded::new(100).unwrap());
+    assert_eq!(answered(&mut lt, Ask::Set(paclen.clone())), Some(paclen));
+    assert_eq!(session.figures().paclen, Bounded::new(100));
+}
 
+#[test]
+fn a_window_set_on_a_link_stays_in_its_figures_while_the_link_goes_down() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_with_session();
+    let _ = answered(&mut lt, Ask::Set(Setting::Window(Bounded::new(3).unwrap())));
     session.disconnect().unwrap();
     lt.process_requests();
     stepped(&mut lt, Instant::now());
-    assert_eq!(session.figures().sending.window, 3, "DISC is sent and not answered");
+    assert_eq!(
+        session.figures().sending.window,
+        NonZeroU8::new(3),
+        "DISC is sent and not answered"
+    );
 
     frame_tx
         .send(&Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final))
         .unwrap();
     let woke = lt.poll().expect("the UA");
     let _ = lt.step(woke, Instant::now());
-    assert_eq!(session.figures().sending.window, 3, "the link is down");
+    assert_eq!(session.figures().sending.window, NonZeroU8::new(3), "the link is down");
 }
 
 const V2_0: urf::wire::ax25::Version = urf::wire::ax25::Version::V2_0;
@@ -3664,7 +3678,7 @@ fn a_session_is_given_the_figures_of_its_link() {
     assert_eq!(session.try_recv(), Some(up()));
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
-    let window = 4;
+    let window = NonZeroU8::new(4);
 
     frame_tx.send(&i_frame(0, b"hello")).unwrap();
     stepped(&mut lt, start);
@@ -3681,6 +3695,7 @@ fn a_session_is_given_the_figures_of_its_link() {
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 2, receive: 1, acknowledged: 0 },
         },
+        paclen: Bounded::new(256),
         call: None,
     };
     assert_eq!(session.figures(), both_out);

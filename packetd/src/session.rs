@@ -42,7 +42,7 @@ use urf::codec::rose::facility::Failed;
 use urf::codec::rose::packet::{InterruptData, Lci};
 use urf::types::station;
 use urf::wire::calls::SequenceNumbers;
-use urf::wire::{Setting, ax25, netrom, rose};
+use urf::wire::{Bounded, Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::port;
@@ -312,7 +312,7 @@ impl Frames {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Sending {
     pub(crate) round_trip: Option<Duration>,
-    pub(crate) window: u8,
+    pub(crate) window: Option<NonZeroU8>,
     pub(crate) unsent: usize,
     pub(crate) unacknowledged: usize,
     pub(crate) sequence: SequenceNumbers,
@@ -330,6 +330,7 @@ pub(crate) struct Figures {
     pub(crate) taken: u64,
     pub(crate) frames: Frames,
     pub(crate) sending: Sending,
+    pub(crate) paclen: Option<Bounded<1, 65_535>>,
     pub(crate) call: Option<RoseCall>,
 }
 

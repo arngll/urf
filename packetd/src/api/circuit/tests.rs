@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU8;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -629,11 +630,12 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         frames: session::Frames { sent: 9, again: 3, received: 8, rejects: 2, heard: Some(heard) },
         sending: session::Sending {
             round_trip: Some(Duration::from_secs(4)),
-            window: 2,
+            window: NonZeroU8::new(2),
             unsent: 1,
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         },
+        paclen: None,
         call: None,
     });
     up.says(text("73"));
@@ -663,7 +665,7 @@ async fn a_netrom_circuits_status_has_the_window_in_force_once_its_router_report
     let up: Up<Netrom> = up(&over_netrom());
     assert_eq!(up.status().await.established, over_netrom());
 
-    let sending = session::Sending { window: 2, ..session::Sending::default() };
+    let sending = session::Sending { window: NonZeroU8::new(2), ..session::Sending::default() };
     up.link.report_figures(session::Figures { sending, ..session::Figures::default() });
     let narrower = netrom::Established { window: 2, ..over_netrom() };
     assert_eq!(up.status().await.established, narrower);

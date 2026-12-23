@@ -2315,7 +2315,7 @@ fn reported_call(
 fn sending(call: &Call) -> Sending {
     Sending {
         round_trip: None,
-        window: call.params().window.get(),
+        window: Some(call.params().window.into()),
         unsent: call.unsent(),
         unacknowledged: call.outstanding(),
         sequence: call.sequence(),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::VecDeque;
+use std::num::NonZeroU8;
 use std::pin::Pin;
 use std::sync::Weak;
 use std::time::Instant;
@@ -383,7 +384,7 @@ impl<P: Rings> Task<P> {
             attached: matches!(self.output, Output::Open(_)),
             state: self.state(),
             since: self.since,
-            established: self.established.clone(),
+            established: P::current(&self.established, &self.reader.figures()),
             figures: self.figures(),
             call: self.call_status(),
         }
@@ -408,7 +409,7 @@ impl<P: Rings> Task<P> {
             retransmissions: frames.again,
             rejects: frames.rejects,
             round_trip: sending.round_trip,
-            window: sending.window.into(),
+            window: sending.window.map_or(0, NonZeroU8::get).into(),
             unsent: u32::try_from(unsent).unwrap_or(u32::MAX),
             unacknowledged: u32::try_from(sending.unacknowledged).unwrap_or(u32::MAX),
             since_heard: frames.heard.unwrap_or(self.connected).elapsed(),

@@ -6,6 +6,8 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
+use std::num::NonZeroU8;
+
 use super::frame::{Body, Unnumbered};
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
@@ -213,7 +215,11 @@ impl Link {
     }
 
     pub fn window(&self, ctx: &LinkContext) -> u8 {
-        self.windows().map_or(ctx.window(), |windows| windows.tx.at_once().get())
+        self.at_once().map_or(ctx.window(), NonZeroU8::get)
+    }
+
+    pub fn at_once(&self) -> Option<NonZeroU8> {
+        self.windows().map(|windows| windows.tx.at_once())
     }
 
     pub fn hold_at_most(&mut self, ctx: &mut LinkContext, asked: crate::seq::Window<127>) {

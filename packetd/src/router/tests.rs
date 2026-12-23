@@ -1530,11 +1530,12 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         frames: Frames { sent: 3, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending {
             round_trip: None,
-            window: 2,
+            window: std::num::NonZeroU8::new(2),
             unsent: 1,
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 2, receive: 0, acknowledged: 0 },
         },
+        paclen: None,
         call: None,
     };
     assert_eq!(caller.figures(), window_full);

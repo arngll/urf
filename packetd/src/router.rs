@@ -370,7 +370,7 @@ fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params 
 fn sending(circuit: &Circuit) -> Sending {
     Sending {
         round_trip: circuit.round_trip(),
-        window: circuit.at_once().get(),
+        window: Some(circuit.at_once()),
         unsent: circuit.unsent(),
         unacknowledged: circuit.outstanding().into(),
         sequence: circuit.sequence(),
