@@ -5,22 +5,22 @@ decides which partners it is queued for.  This document specifies that
 decision in terms of messages and partners, and the tests in
 `stationd::mail::routing` check the same rules in code.  The behavior is
 fixed by interoperability, because the other BBSs in a packet network
-expect a BBS to route this way.  Only the wording of the rules and the
-code are ours.
+expect a BBS to route this way.  Only the code and the wording of the
+rules are our own.
 
 ## What routing is given
 
 A **message** says who it is for (`to`), where that station is (`@BBS`),
 and what kind of message it is: personal, traffic or bulletin.
 
-A **partner** says what it wants:
+A **partner**'s configuration says what it wants:
 
 | What the partner says | Meaning |
 |-----------------------|---------|
 | `to_calls` | the stations whose mail this partner takes, by callsign |
 | `at_calls` | the BBSs it takes mail for; an entry with `*` matches by the text before the `*` |
 | `ha_patterns` | the areas it takes bulletins for |
-| `ha_patterns_personal` | the areas it takes directed mail for; when it names none, its bulletin areas are used |
+| `ha_patterns_personal` | the areas it takes directed mail for; if none are given, its bulletin areas are used |
 | `hierarchical_address` | where the partner itself is |
 | `personal_only` | it takes no bulletins |
 
@@ -38,8 +38,8 @@ names, widest first, with the world above them all: `WW`, `OC`, `AUS`,
 with every area the first one names.  So `WW.OC` holds
 `WW.OC.AUS.NSW.VK2DOT`, and `WW.OC.NZL` holds neither of them.
 
-An address that does not reach the world is completed according to what
-its last area names:
+An address that does not end with the world is completed according to
+what its last area names:
 
 | Last area | Completed to |
 |-----------|--------------|
@@ -56,7 +56,7 @@ The continent of a country is found through ISO 3166.
 ## What routing decides
 
 **A bulletin floods** when it has reached the area it is addressed to,
-which is the case when its address holds ours.  A bulletin to a local
+that is, when its address holds ours.  A bulletin to a local
 distribution list floods as well, because it has no area to travel
 through.  Everything else is directed: personal mail, traffic, and a
 bulletin that has not yet reached its area.
@@ -71,9 +71,9 @@ partner:
 3. the message's address holds the partner's address, and one of the
    partner's `ha_patterns` holds the message's address.
 
-A partner with no address of its own counts as being in the world, so a
-bulletin for the world reaches it and a bulletin for any narrower area
-does not.
+A partner with no address of its own is treated as being in the world
+and in no narrower area, so a bulletin for the world reaches it and a
+bulletin for any narrower area does not.
 
 **A directed message** goes to one partner.  These rules are tried in
 order, and the first that finds a partner decides:
@@ -100,8 +100,9 @@ partners that a callsign selects, through `to_calls`, `at_calls` and the
 wildcards.  When a personal message has no `@BBS`, its recipient is
 looked up first in the user profiles and then in the White Pages, and
 the message is routed again with the home BBS found there.  A reply is
-such a message, and the White Pages know where its recipient is from the
-R: lines of the message it answers ([r-lines](r-lines.md)).
+such a message.  The White Pages can say where its recipient is, because
+they learned it from the R: lines of the message being answered
+([r-lines](r-lines.md)).
 
 The BBS fills in that `@BBS` when the message is sent, as LinBPQ's
 `DecodeSendParams` does.  When SEND or SR names a personal recipient
@@ -109,9 +110,9 @@ with no `@`, the BBS uses the home BBS in the local user's profile or,
 if there is none, the one in the White Pages, and tells the sender
 "Address @X added from HomeBBS" or "from WP".  The message then travels
 with its home BBS, so every BBS on the way routes it the same way.  If
-no home BBS is known here, the message is proposed at the partner's
-callsign without its SSID, because that is the name the partner's
-`at_calls` use.
+no home BBS is known here, the message is proposed to a partner with the
+partner's own callsign, without its SSID, as its `@BBS`, because that is
+the name the partner's `at_calls` use.
 
 **An email destination** (`SMTP:user@domain`) goes to no partner,
 because the ISP gateway takes it.  See
@@ -137,52 +138,56 @@ Routing often finds one partner, but sometimes it finds several that are
 equally good, and unless `forward_personal_to_many` is on it queues the
 message for only one of them.  When `services.bbs.autofwd` is enabled,
 that one is chosen from the history of forwarding, which is kept in the
-HADR store.
+HADR (Historical Adaptive Dynamic Routing) store.
 
 Every forwarding session reports how it ended for each destination it
 carried mail for.  The destination is the BBS the message is addressed
 at, or the callsign when the message names no BBS.  The report is either
 delivered, with the round trip time and the number of bytes the partner
 took, or failed.  For each pair of destination and partner the store
-keeps an EWMA of the round trip time, the counts of successes and
-failures, and the bytes carried.
+keeps an exponentially weighted moving average (EWMA) of the round trip
+time, the counts of successes and failures, and the bytes carried.
 
-Where routing must pick one of several partners, it asks the store for
-the best partner for the destination, and uses that partner if it is one
-of those found.  A partner is eligible once it has two successes and at
-least half of its attempts have succeeded.  Its score is the smoothed
-round trip time plus a hundred milliseconds per hop, divided by the
-success rate.  The lowest score wins, and more bytes carried breaks a
-tie.  A choice stands for `reselect_interval` and is then made again.
+When routing has to pick one of several partners, it asks the store for
+the best partner for the destination, and uses the answer if it is one
+of the partners found.  A partner is eligible once it has two successes
+and at least half of its attempts have succeeded.  Its score is the
+smoothed round trip time plus a hundred milliseconds per hop, divided by
+the success rate.  The lowest score wins, and more bytes carried breaks
+a tie.  A choice stands for `reselect_interval` and is then made again.
 Rows untouched for thirty days are discarded at housekeeping.  `FWDSTAT`
 shows the table.
 
-Until the store has history for a destination, the first partner found
-is the choice.  When `autofwd` is off, routing follows the rules above
+Until the store has history for a destination, routing uses the first
+partner found.  When `autofwd` is off, routing follows the rules above
 and nothing else.
 
 The hop count comes from packetd's NET/ROM route table.  The operation
-that reports a finished session returns after its history and hop
-updates are done.  Route lookup runs asynchronously, so that the forward
-task can continue to process commands.
+that reports a finished session returns only when the history and the
+hop counts have been updated.  The route lookup itself runs
+asynchronously, so that the forward task can continue to process
+commands.
 
 The forward task receives a `Clock` in its `Setup`.  Receipt,
-forwarding, routing, scheduling and housekeeping use that clock, and the
-mail code and the stores receive timestamp values.  The running daemon
-supplies the system clock, and tests supply a fixed moment.  Timer
-wakeups use Tokio time, so tests can advance them independently.
+forwarding, routing, scheduling and housekeeping use that clock, and
+pass the time as a timestamp to the mail code and the stores.  The
+running daemon supplies the system clock, and tests supply a fixed
+moment.  Timer wakeups use Tokio time, so tests can advance them
+independently.
 
 ## Where the behavior comes from
 
 LinBPQ routes this way, and a BBS that routes otherwise misroutes mail
 in a network of BBSs that follow LinBPQ.  The rules above were
-established by reading LinBPQ, and they are stated here as rules so that
-the code is written from them and not from LinBPQ's source.  In three
-places the choice is ours, and we choose differently from LinBPQ:
+established by reading LinBPQ.  They are stated here as rules so that
+the code can be written from them and not from LinBPQ's source.  In
+three places the choice is ours, and we choose differently from LinBPQ:
 
-- A partner that names no `hierarchical_address` is in the world, where
-  LinBPQ has it nowhere, so a bulletin for the world still reaches it.
-- A partner with no personal routes directs by its bulletin routes.
+- A partner with no `hierarchical_address` is treated as being in the
+  world, so a bulletin for the world still reaches it.  LinBPQ treats
+  such a partner as being nowhere.
+- Directed mail for a partner with no personal routes is matched against
+  its bulletin routes.
 - A route that names a country names its continent too, so `USA` and
   `USA.NA` are one route.
 
@@ -195,6 +200,7 @@ alone.  Nothing asks a user record whether a callsign is a BBS.
 BPQMail also marks a BBS in the user record, with the flag `F_BBS`.  We
 have no such flag.  A partner needs an address, a schedule and routes
 before mail can be forwarded to it, and all of those are in its
-`forward_remote` block.  A flag in a user record says that a station is
-a BBS without saying how to reach it, so it would never be enough on its
-own, and beside the configuration it could only disagree with it.
+`forward_remote` block.  A flag in a user record would say that a
+station is a BBS without saying how to reach it, so it would never be
+enough on its own.  Kept as well as the configuration, it would add
+nothing except the possibility that the two disagree.
