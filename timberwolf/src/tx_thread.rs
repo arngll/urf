@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use twaudio::backend::AudioOutput;
+use twaudio::backend::{AudioOutput, StreamConfig};
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::channel::{Signal, Tx};
 
@@ -101,12 +101,12 @@ fn build_encoders(
         .collect()
 }
 
-/// A channel's transmit settings: its modulations, sample rate, and how
+/// A channel's transmit settings: its modulations, audio stream, and how
 /// long it stays keyed before and after a frame.
 pub struct Transmitting {
     pub channel_id: String,
     pub modulations: Vec<ModulationConfig>,
-    pub sample_rate: u32,
+    pub stream: StreamConfig,
     pub tx_delay: Option<std::time::Duration>,
     pub tx_tail: Option<std::time::Duration>,
 }
@@ -360,7 +360,7 @@ pub fn run_tx(
     mut transmitter: Transmitter,
     rx: &std::sync::mpsc::Receiver<TxRequest>,
 ) {
-    let mut encoders = build_encoders(&channel.modulations, channel.sample_rate as f32);
+    let mut encoders = build_encoders(&channel.modulations, channel.stream.sample_rate as f32);
     let mut next = None;
     while let Some(request) = next.take().or_else(|| rx.recv().ok()) {
         let Some(mut burst) = Burst::begin(request, channel) else {
@@ -392,6 +392,9 @@ mod tests {
     mod oqpsk;
 
     use super::*;
+    use twaudio::backend::Channels;
+
+    const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
 
     fn on_a_clear_channel(audio: impl AudioOutput) -> Transmitter {
         Transmitter {

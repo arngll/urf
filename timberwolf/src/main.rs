@@ -28,7 +28,7 @@ use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
 use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
-use twaudio::backend::{AudioBackend, StreamConfig};
+use twaudio::backend::{AudioBackend, AudioInput, AudioOutput, Channels, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
 
 /// Per-channel shared state accessible by the gRPC service.
@@ -155,6 +155,29 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     })
 }
 
+struct AudioStreams {
+    output: Box<dyn AudioOutput>,
+    input: Box<dyn AudioInput>,
+}
+
+fn open_audio(backend: &dyn AudioBackend, ch: &config::ChannelConfig) -> Result<AudioStreams> {
+    let stream = ch.stream();
+    let output = backend
+        .open_output(
+            &ch.device,
+            &StreamConfig {
+                channels: Channels::Mono, // the output is always opened as mono
+                ..stream
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;
+    // One audio input per channel, shared by its modulations.
+    let input = backend
+        .open_input(&ch.device, &stream)
+        .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
+    Ok(AudioStreams { output, input })
+}
+
 fn configured(path: &str) -> Result<DaemonConfig> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading config file: {path}"))?;
@@ -230,19 +253,12 @@ async fn main() -> Result<()> {
         let dcd_active = Arc::new(AtomicBool::new(false));
         let dcd_muted = Arc::new(AtomicBool::new(false));
 
+        let stream = ch.stream();
+        let AudioStreams { output: audio_out, input: audio_in } = open_audio(&backend, ch)?;
+
         // Each channel has one TX thread, which owns the audio output, PTT
         // and all of the TX encoders.
         let (tx_send, ptt_active) = {
-            let audio_out = backend
-                .open_output(
-                    &ch.device,
-                    &StreamConfig {
-                        sample_rate: ch.sample_rate,
-                        channels: 1, // the output is always opened as mono
-                    },
-                )
-                .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;
-
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
             let ptt_impl = ptt_for(ch)?;
 
@@ -250,7 +266,6 @@ async fn main() -> Result<()> {
 
             let tx_channel_id = ch.id.clone();
             let tx_modulations = ch.modulations.clone();
-            let tx_sample_rate = ch.sample_rate;
             let tx_delay = ch.tx_delay;
             let tx_tail = ch.tx_tail;
             let transmitter = tx_thread::Transmitter::new(
@@ -269,7 +284,7 @@ async fn main() -> Result<()> {
                         &tx_thread::Transmitting {
                             channel_id: tx_channel_id,
                             modulations: tx_modulations,
-                            sample_rate: tx_sample_rate,
+                            stream,
                             tx_delay,
                             tx_tail,
                         },
@@ -296,29 +311,6 @@ async fn main() -> Result<()> {
                 tx_sender: tx_send,
             },
         );
-
-        // Open as many audio channels as the widest modulation needs.
-        let audio_channels: u16 = ch
-            .modulations
-            .iter()
-            .map(|m| match m {
-                config::ModulationConfig::Qpsk(p) | config::ModulationConfig::Oqpsk(p)
-                    if matches!(p.baseband, twaudio::iq_adapter::IqMode::Direct) =>
-                {
-                    2
-                }
-                _ => 1,
-            })
-            .max()
-            .unwrap_or(1);
-
-        // One audio input per channel, shared by its modulations.
-        let audio_in = backend
-            .open_input(
-                &ch.device,
-                &StreamConfig { sample_rate: ch.sample_rate, channels: audio_channels },
-            )
-            .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
         // The reader sends each chunk of audio to every modulation's
         // thread, on a channel per modulation.
@@ -352,20 +344,18 @@ async fn main() -> Result<()> {
             let dcd_tx = dcd_tx.clone();
             let muted = (ch.access.duplex == channel_access::Duplex::Half).then_some(dcd_muted);
             let shutdown = shutdown_flag.clone();
-            let sample_rate = ch.sample_rate;
 
             let handle = std::thread::Builder::new()
                 .name(format!("{}-reader", ch.id))
                 .spawn(move || {
                     rx_thread::run_reader(
                         &channel_id,
-                        sample_rate,
+                        stream,
                         audio_in,
                         &telem,
                         &dcd_active,
                         &dcd_tx,
                         &audio_txs,
-                        audio_channels,
                         &shutdown,
                         dcd_hold_ms,
                         muted,
@@ -379,7 +369,6 @@ async fn main() -> Result<()> {
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
             let framings = ch.framings.clone();
-            let sample_rate = ch.sample_rate;
             let frame_broadcast = frame_tx.clone();
             let telem = telem.clone();
 
@@ -397,7 +386,7 @@ async fn main() -> Result<()> {
                         &channel_id,
                         &modulation,
                         &framings,
-                        sample_rate,
+                        stream,
                         &audio_rx,
                         frame_broadcast,
                         &telem,

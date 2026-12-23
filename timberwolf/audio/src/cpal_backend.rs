@@ -53,7 +53,7 @@ impl AudioBackend for CpalBackend {
         let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Input)?;
 
         let stream_config = cpal::StreamConfig {
-            channels: config.channels,
+            channels: config.channels.count(),
             sample_rate: config.sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
@@ -95,7 +95,7 @@ impl AudioBackend for CpalBackend {
         let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Output)?;
 
         let stream_config = cpal::StreamConfig {
-            channels: config.channels,
+            channels: config.channels.count(),
             sample_rate: config.sample_rate,
             buffer_size: cpal::BufferSize::Default,
         };
@@ -106,8 +106,9 @@ impl AudioBackend for CpalBackend {
         // The consumer lives in the cpal callback (real-time thread).
         let cons = Arc::new(std::sync::Mutex::new(cons));
         let cons_cb = Arc::clone(&cons);
-        let sounding =
-            Arc::new(Sounding::new(f64::from(config.sample_rate) * f64::from(config.channels)));
+        let sounding = Arc::new(Sounding::new(
+            f64::from(config.sample_rate) * f64::from(config.channels.count()),
+        ));
         let sounding_cb = Arc::clone(&sounding);
 
         let stream = device

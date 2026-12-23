@@ -26,8 +26,8 @@ fn transmit(
     run_tx(
         &Transmitting {
             channel_id: "legacy-test".into(),
+            stream: StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
             modulations: vec![modulation],
-            sample_rate: 48000,
             tx_delay: None,
             tx_tail: None,
         },
@@ -64,7 +64,7 @@ fn receive(
         "legacy-test",
         modulation,
         &[framing],
-        48000,
+        StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
         &audio_rx,
         frame_tx,
         &Arc::new(crate::sync::Mutex::new(crate::telemetry::ChannelTelemetry::new())),

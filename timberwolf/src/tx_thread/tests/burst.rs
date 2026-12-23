@@ -58,7 +58,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
         &Transmitting {
             channel_id: "burst-test".into(),
             modulations: vec![ModulationConfig::Afsk1200(vec![])],
-            sample_rate: 48000,
+            stream: MONO,
             tx_delay: None,
             tx_tail: None,
         },

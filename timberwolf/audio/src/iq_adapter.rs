@@ -12,6 +12,8 @@
 
 use twmodem::iq::{Iq, iq};
 
+use crate::backend::Channels;
+
 /// Selects how I/Q samples are carried in the audio.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IqMode {
@@ -19,6 +21,15 @@ pub enum IqMode {
     Direct,
     /// Single-channel audio mixed with an NCO at the given carrier frequency.
     Carrier { carrier_hz: f32 },
+}
+
+impl IqMode {
+    pub fn channels(self) -> Channels {
+        match self {
+            Self::Direct => Channels::Stereo,
+            Self::Carrier { .. } => Channels::Mono,
+        }
+    }
 }
 
 impl std::fmt::Display for IqMode {

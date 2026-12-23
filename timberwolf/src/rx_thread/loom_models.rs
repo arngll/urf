@@ -58,13 +58,12 @@ fn spawn_reader(
     loom::thread::spawn(move || {
         run_reader(
             "loom",
-            48000,
+            StreamConfig { sample_rate: 48000, channels: Channels::Mono },
             Box::new(device),
             &Mutex::new(ChannelTelemetry::new()),
             &AtomicBool::new(false),
             &broadcast::channel(1).0,
             &outs,
-            1,
             &shutdown,
             50.0,
             None,

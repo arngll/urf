@@ -56,7 +56,7 @@ impl RecentFrames {
 use bytes::Bytes;
 use tokio::sync::broadcast;
 
-use twaudio::backend::AudioInput;
+use twaudio::backend::{AudioInput, Channels, StreamConfig};
 use twaudio::iq_adapter::IqAdapter;
 use twmodem::afsk::Decimation;
 use twmodem::afsk::correlator::Detector;
@@ -141,13 +141,13 @@ pub fn run_channel(
     channel_id: &str,
     modulation: &config::ModulationConfig,
     framings: &[config::Framing],
-    sample_rate: u32,
+    stream: StreamConfig,
     audio_rx: &channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: &Arc<Mutex<ChannelTelemetry>>,
 ) {
     let start_time = Instant::now();
-    let sr = sample_rate as f32;
+    let sr = stream.sample_rate as f32;
 
     let mut receiver = match modulation {
         config::ModulationConfig::Afsk1200(paths) if !paths.is_empty() => {
@@ -201,28 +201,30 @@ pub fn run_channel(
 #[allow(clippy::too_many_arguments)]
 pub fn run_reader(
     channel_id: &str,
-    sample_rate: u32,
+    stream: StreamConfig,
     mut audio_in: Box<dyn AudioInput>,
     shared_telemetry: &Mutex<ChannelTelemetry>,
     dcd_active: &AtomicBool,
     dcd_tx: &broadcast::Sender<modem_api::DcdEvent>,
     audio_outs: &[channel::Sender<Arc<[f32]>>],
-    hw_channels: u16,
     shutdown: &AtomicBool,
     dcd_hold_ms: f64,
     muted: Option<Arc<AtomicBool>>,
 ) {
-    let sr = sample_rate as f32;
+    let sr = stream.sample_rate as f32;
     let start_time = Instant::now();
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
     let muted = muted.unwrap_or_default();
 
-    let buf_size = CHUNK_SIZE * hw_channels as usize;
-    let mut audio_buf = vec![0.0f32; buf_size];
+    let hw_channels = usize::from(stream.channels.count());
+    let mut audio_buf = vec![0.0f32; CHUNK_SIZE * hw_channels];
 
     // Mono extraction buffer for SignalMeter (channel 0 only).
-    let mut mono_buf = if hw_channels > 1 { Some(vec![0.0f32; CHUNK_SIZE]) } else { None };
+    let mut mono_buf = match stream.channels {
+        Channels::Mono => None,
+        Channels::Stereo => Some(vec![0.0f32; CHUNK_SIZE]),
+    };
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -239,9 +241,9 @@ pub fn run_reader(
         // The signal meter and DCD always use one channel of audio (channel
         // 0).
         let meter_samples = if let Some(ref mut mono) = mono_buf {
-            let mono_len = n / hw_channels as usize;
+            let mono_len = n / hw_channels;
             for i in 0..mono_len {
-                mono[i] = samples[i * hw_channels as usize];
+                mono[i] = samples[i * hw_channels];
             }
             &mono[..mono_len]
         } else {
@@ -403,6 +405,8 @@ mod tests {
 
     use super::*;
 
+    const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
+
     fn received(
         modulation: &config::ModulationConfig,
         framings: &[config::Framing],
@@ -419,7 +423,7 @@ mod tests {
             "test",
             modulation,
             framings,
-            48000,
+            StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
             &audio_rx,
             frame_tx,
             &Arc::new(Mutex::new(ChannelTelemetry::new())),
@@ -441,7 +445,7 @@ mod tests {
             "test",
             &config::ModulationConfig::Afsk1200(vec![]),
             &[config::Framing::Hdlc],
-            48000,
+            MONO,
             &rx,
             frame_tx,
             &telem,
@@ -528,13 +532,12 @@ mod tests {
         let reader = std::thread::spawn(move || {
             run_reader(
                 "test-dcd",
-                48000,
+                MONO,
                 Box::new(rx_in),
                 &telem,
                 &dcd_active,
                 &dcd_tx,
                 &audio_outs,
-                1, // mono
                 &reader_shutdown,
                 50.0, // 50ms hold
                 None,
@@ -585,13 +588,12 @@ mod tests {
 
         run_reader(
             "test-keyed",
-            48000,
+            MONO,
             Box::new(Recording { samples, shutdown: shutdown.clone() }),
             &Mutex::new(ChannelTelemetry::new()),
             &dcd_active,
             &dcd_tx,
             &[],
-            1,
             &shutdown,
             50.0,
             Some(Arc::new(AtomicBool::new(true))),

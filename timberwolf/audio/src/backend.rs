@@ -7,11 +7,26 @@ use std::time::Duration;
 
 use ringbuf::traits::{Consumer, Producer, Split};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Channels {
+    Mono,
+    Stereo,
+}
+
+impl Channels {
+    pub const fn count(self) -> u16 {
+        match self {
+            Self::Mono => 1,
+            Self::Stereo => 2,
+        }
+    }
+}
+
 /// Audio stream configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamConfig {
     pub sample_rate: u32,
-    pub channels: u16,
+    pub channels: Channels,
 }
 
 /// A source of audio samples (the RX side).

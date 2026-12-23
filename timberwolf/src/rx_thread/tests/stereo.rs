@@ -24,13 +24,12 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     let (audio_tx, audio_rx) = channel::unbounded::<Arc<[f32]>>();
     run_reader(
         "test-stereo",
-        48000,
+        StreamConfig { sample_rate: 48000, channels: Channels::Stereo },
         Box::new(Recording { samples, shutdown: shutdown.clone() }),
         &Mutex::new(ChannelTelemetry::new()),
         &AtomicBool::new(false),
         &dcd_tx,
         &[audio_tx],
-        2,
         &shutdown,
         50.0,
         None,

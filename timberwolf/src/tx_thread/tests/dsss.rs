@@ -39,8 +39,8 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     run_tx(
         &Transmitting {
             channel_id: "dsss-test".into(),
+            stream: StreamConfig { sample_rate: 48000, channels: modulation.audio_channels() },
             modulations: vec![modulation],
-            sample_rate: 48000,
             tx_delay: None,
             tx_tail: None,
         },

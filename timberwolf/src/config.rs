@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use kdl::KdlDocument;
+use twaudio::backend::{Channels, StreamConfig};
 use twaudio::iq_adapter::IqMode;
 use twmodem::psk::coding::Code;
 
@@ -86,6 +87,18 @@ pub struct ChannelConfig {
     pub tx_tail: Option<std::time::Duration>,
     /// How the channel shares the frequency with other stations.
     pub access: Access,
+}
+
+impl ChannelConfig {
+    pub fn stream(&self) -> StreamConfig {
+        let channels = self
+            .modulations
+            .iter()
+            .map(ModulationConfig::audio_channels)
+            .max()
+            .unwrap_or(Channels::Mono);
+        StreamConfig { sample_rate: self.sample_rate, channels }
+    }
 }
 
 /// PTT configuration.
@@ -182,6 +195,13 @@ impl ModulationConfig {
                 rrc_alpha: psk.rrc_alpha,
                 coding: psk.fec,
             },
+        }
+    }
+
+    pub fn audio_channels(&self) -> Channels {
+        match self {
+            Self::Afsk1200(_) | Self::G3ruh9600 => Channels::Mono,
+            Self::Qpsk(psk) | Self::Oqpsk(psk) => psk.baseband.channels(),
         }
     }
 

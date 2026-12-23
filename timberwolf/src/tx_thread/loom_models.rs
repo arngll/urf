@@ -205,7 +205,10 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
                 &Transmitting {
                     channel_id: "loom".into(),
                     modulations: vec![ModulationConfig::Afsk1200(vec![])],
-                    sample_rate: 48000,
+                    stream: StreamConfig {
+                        sample_rate: 48000,
+                        channels: twaudio::backend::Channels::Mono,
+                    },
                     tx_delay: None,
                     tx_tail: None,
                 },
