@@ -204,6 +204,7 @@ is read, so an operation never checks it again:
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
 | `msglist` | a message selection, kept as its text until the query it stands for exists |
 | `bool` | `yes` or `no`; a flag |
+| `command` | the name of a command, which only the operator of a computed form returns |
 
 `SINCE` resolves an omitted year when it executes, using the BBS
 controller's current UTC date. Command binding does not read the clock.
@@ -480,9 +481,10 @@ The node's commands are definitions files under
 `ubbnode/src/node/definitions/`, each bound to a command set in the
 directory above: `node.kdl` (`NodeCommands`, `node_commands.rs`),
 `station.kdl` (`StationCommands`, `station_commands.rs`), `wp.kdl`,
-`cms.kdl`, `mail.kdl`, `chat.kdl` and `aprs.kdl`
-(`service_commands.rs`), and `sysop.kdl` (`SysopCommands`,
-`sysop_commands.rs`).  `ui.kdl` has HELP, `?` and PASSWORD, which the
+`cms.kdl`, `mail.kdl`, `chat.kdl`, `convers.kdl` and `aprs.kdl`
+(`service_commands.rs`), and, for a sysop, `sysop.kdl` (`SysopCommands`,
+`sysop_commands.rs`) and `aprs_sysop.kdl` (`AprsSysopCommands`,
+`service_commands.rs`).  `ui.kdl` has HELP, `?` and PASSWORD, which the
 text UI reads before the stack.  `?` prints the names of the commands
 the stack has, which each parser supplies (`CommandParser::names`).
 `HELP` or `?`  with a word looks the word up as a call would and prints
@@ -492,10 +494,15 @@ every line the UI is given goes to it.
 
 The BBS's commands are in `ubbnode/src/bbs/definitions/bbs.kdl`, bound
 to `BbsCommands` over the shared controller, with the LinBPQ spellings
-as abbreviations.  `ui.kdl` is the BBS text UI's own list, read before
-the stack: SEND with SP, SB and ST, and HELP with `?`.  The BBS has its
-own macros on its stack, and its `HELP` with a word prints the same as
-the node's.
+as abbreviations.  `sysop.kdl` beside it has the sysop's commands
+(`BbsSysopCommands`, `ubbnode/src/bbs/sysop.rs`), which are put on the
+stack only for a sysop.  `ui.kdl` is the BBS text UI's own list, read
+before the stack: HELP with `?`.  The BBS has its own macros on its
+stack, and its `HELP` with a word prints the same as the node's.
+
+The commands typed after a `/` in chat and in CONVERS are in `chat.kdl`
+and `convers.kdl` under `ubbnode/src/session/mode/definitions/`, and are
+run by `chat.rs` and `convers.rs` in the directory above.
 
 ## Not yet
 
