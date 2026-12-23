@@ -11,6 +11,10 @@ fn text() -> impl Strategy<Value = String> {
     "(\\S[^\r\n]{0,127})?"
 }
 
+fn personal() -> impl Strategy<Value = String> {
+    text().prop_filter("an at sign alone stands for no data", |text| text != NO_DATA)
+}
+
 fn change() -> impl Strategy<Value = Change> {
     prop_oneof![
         any::<u32>().prop_map(|to| Change::Joined(Channel(to))),
@@ -32,7 +36,7 @@ fn message() -> impl Strategy<Value = Host> {
             text
         }),
         (name(), name(), text()).prop_map(|(from, to, text)| Host::Personal { from, to, text }),
-        (name(), name(), text()).prop_map(|(user, host, text)| Host::Data { user, host, text }),
+        (name(), name(), personal()).prop_map(|(user, host, text)| Host::Data { user, host, text }),
         (name(), name(), any::<u32>()).prop_map(|(from, to, channel)| Host::Invite {
             from,
             to,

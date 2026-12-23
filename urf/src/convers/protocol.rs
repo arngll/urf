@@ -20,6 +20,8 @@ pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 /// How long a name or a host may be on the wire.
 pub(crate) const NAMELEN: usize = 10;
 
+const NO_DATA: &str = "@";
+
 /// A channel, which is a number.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Channel(pub u32);
@@ -170,7 +172,7 @@ pub fn host(line: &[u8]) -> Option<Host> {
         "udat" => Host::Data {
             user: next_name(&mut field),
             host: next_name(&mut field),
-            text: after(tail, 2).to_owned(),
+            text: data_from_wire(after(tail, 2)).to_owned(),
         },
         "invi" => Host::Invite {
             from: next_name(&mut field),
@@ -190,6 +192,14 @@ pub fn host(line: &[u8]) -> Option<Host> {
 
 fn next_name(field: &mut std::str::SplitWhitespace<'_>) -> Name {
     Name::new(field.next().unwrap_or_default())
+}
+
+fn data_from_wire(text: &str) -> &str {
+    if text == NO_DATA { "" } else { text }
+}
+
+fn data_to_wire(text: &str) -> &str {
+    if text.is_empty() { NO_DATA } else { text }
 }
 
 /// What follows the first `fields` whitespace-separated words.
@@ -281,7 +291,9 @@ impl Host {
             }
             Self::Channel { user, channel, text } => format!("CMSG {user} {channel} {text}"),
             Self::Personal { from, to, text } => format!("UMSG {from} {to} {text}"),
-            Self::Data { user, host, text } => format!("UDAT {user} {host} {text}"),
+            Self::Data { user, host, text } => {
+                format!("UDAT {user} {host} {}", data_to_wire(text))
+            }
             Self::Invite { from, to, channel } => format!("INVI {from} {to} {channel}"),
             Self::Loop { host, looped, via } => format!("LOOP {host} {looped} {via}"),
             Self::Ping => "PING".to_owned(),

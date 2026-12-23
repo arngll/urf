@@ -35,7 +35,7 @@ a user typing `/who`.  They are written below as `/..` for readability.
 | `/..USER <user> <host> <timestamp> <fromchan> <tochan> [text]` | A user appeared, moved channel, or left.  `fromchan` and `tochan` say which, with -1 for nowhere, so a join is from -1 to the channel and a leave is from the channel to -1.  A user announced again on the channel they are already on is ignored.  The whole conference learns of a user this way. |
 | `/..CMSG <user> <channel> <text>` | What a user said, to everyone on a channel. |
 | `/..UMSG <from> <to> <text>` | What a user said to one other user, wherever they are. |
-| `/..UDAT <user> <host> <text>` | A user's personal data, so `/who` elsewhere can show it. |
+| `/..UDAT <user> <host> <text>` | A user's personal data, so `/who` elsewhere can show it.  `@` alone in place of the text means that the user has none. |
 | `/..INVI <from> <to> <channel>` | An invitation to a channel. |
 | `/..TOPI <channel> <host> <timestamp> <by> <text>` | A channel's topic. |
 | `/..LOOP <host>` | Loop detection.  A host that sees its own name has found a cycle and drops the link. |
@@ -148,7 +148,7 @@ sends those two bytes, and a host from then on.  The members of a host
 are recorded under the name in its greeting, and not under the callsign
 it was called at, which the wire never uses.
 
-The protocol as read from JNOS leaves eight things unsaid that a running
+The protocol as read from JNOS leaves nine things unsaid that a running
 station depends on:
 
 * **A host line ends with CR.**  A conference host reaches a station the
@@ -175,8 +175,17 @@ station depends on:
 * **A host is told who is here when it greets.**  As in JNOS
   (`convers.c`, the `HOST` command), the answer to a greeting includes a
   `USER` line from -1 for every member here and every member heard
-  through another link.  This is the only way a host learns who is in
-  the conference when its link comes back after a drop.
+  through another link, and a `UDAT` line after it for each one who has
+  personal data.  This is the only way a host learns who is in the
+  conference when its link comes back after a drop.
+* **Personal data is sent when it is set and when its owner appears.**
+  Every host is sent a `UDAT` line when a member here sets or clears
+  their data with `/personal`.  A member who joins with data already set,
+  as one does who left with `/bye` and came back, is announced with a
+  `USER` line and then a `UDAT` line.  So is a member who changes name,
+  because the other hosts take the new name for a new user.  A move to
+  another channel changes nothing about the data, and no `UDAT` is sent
+  for it.
 * **Nobody is lost when a link goes down and its spare is still up.**
   The spare is used from then on, and everyone who was heard through the
   link is recorded as heard through the spare.  A link also counts as

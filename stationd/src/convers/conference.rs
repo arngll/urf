@@ -24,6 +24,22 @@ pub(crate) struct Member {
     pub personal: String,
 }
 
+impl Member {
+    fn with(&self, attributes: &Attributes) -> Self {
+        let given = Name::new(attributes.name.trim());
+        let name = if given.is_empty() || given == self.name { self.name.clone() } else { given };
+        Self { name, personal: attributes.personal.clone(), ..self.clone() }
+    }
+
+    fn data(&self) -> Host {
+        Host::Data { user: self.name.clone(), host: self.host.clone(), text: self.personal.clone() }
+    }
+
+    fn data_if_any(&self) -> Option<Host> {
+        if self.personal.is_empty() { None } else { Some(self.data()) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Say {
     Bus(Name, Event),
@@ -126,7 +142,8 @@ impl Conference {
             channel: to,
             personal: attributes.personal.clone(),
         };
-        let said = vec![self.user(&member, Change::Joined(to))];
+        let mut said = vec![self.user(&member, Change::Joined(to))];
+        said.extend(member.data_if_any().map(Say::Hosts));
         self.local.insert(callsign.to_ascii_uppercase(), member);
         said
     }
@@ -153,16 +170,17 @@ impl Conference {
         let Some(member) = self.local.get_mut(&callsign.to_ascii_uppercase()) else {
             return Vec::new();
         };
-        member.personal.clone_from(&attributes.personal);
-        let name = Name::new(attributes.name.trim());
-        if name.is_empty() || name == member.name {
-            return Vec::new();
+        let now = member.with(attributes);
+        let was = std::mem::replace(member, now.clone());
+        if now.name != was.name {
+            let mut said = vec![
+                self.user(&was, Change::Left(was.channel)),
+                self.user(&now, Change::Joined(now.channel)),
+            ];
+            said.extend(now.data_if_any().map(Say::Hosts));
+            return said;
         }
-        let was = std::mem::replace(&mut member.name, name);
-        let (now, channel) = (member.clone(), member.channel);
-        let mut gone = now.clone();
-        gone.name = was;
-        vec![self.user(&gone, Change::Left(channel)), self.user(&now, Change::Joined(channel))]
+        if now.personal == was.personal { Vec::new() } else { vec![Say::Hosts(now.data())] }
     }
 
     pub(crate) fn said(
@@ -280,11 +298,14 @@ impl Conference {
         self.local
             .values()
             .chain(self.remote.values().filter(move |r| r.via != link).map(|r| &r.member))
-            .map(move |m| Host::User {
-                user: m.name.clone(),
-                host: m.host.clone(),
-                timestamp: at,
-                change: Change::Joined(m.channel),
+            .flat_map(move |m| {
+                let joined = Host::User {
+                    user: m.name.clone(),
+                    host: m.host.clone(),
+                    timestamp: at,
+                    change: Change::Joined(m.channel),
+                };
+                std::iter::once(joined).chain(m.data_if_any())
             })
     }
 
@@ -298,6 +319,14 @@ impl Conference {
                 personal: String::new(),
             },
         }
+    }
+
+    fn personal_of(&self, name: &Name, host: &Name) -> String {
+        self.remote
+            .get(name)
+            .filter(|known| known.member.host == *host)
+            .map(|known| known.member.personal.clone())
+            .unwrap_or_default()
     }
 
     fn arrived_member(member: &Member) -> Say {
@@ -338,7 +367,7 @@ impl Conference {
                     said.push(Say::ToHost(link, self.greeting()));
                 }
                 if spare != Some(link) {
-                    said.extend(self.members_for(link).map(|user| Say::ToHost(link, user)));
+                    said.extend(self.members_for(link).map(|host| Say::ToHost(link, host)));
                 }
                 said
             }
@@ -368,7 +397,7 @@ impl Conference {
                     name: name.clone(),
                     host: host.clone(),
                     channel: to,
-                    personal: String::new(),
+                    personal: self.personal_of(name, host),
                 };
                 let known =
                     self.remote.insert(name.clone(), Remote { member: member.clone(), via: link });
