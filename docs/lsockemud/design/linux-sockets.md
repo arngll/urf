@@ -1201,6 +1201,7 @@ and a callsign, with digipeaters, in `sockaddr_rose` or
 | `getsockname`, `getpeername` | Always the full form: the socket's address, callsign and digipeaters, or the far end's |
 | `ROSE_T1`, `ROSE_T2`, `ROSE_T3`, `ROSE_HOLDBACK`, `ROSE_IDLE` | The circuit's T1, T2, T3, hold-back and idle timeout, in the kernel's units: seconds from 1, and minutes for the idle timeout, 0 for none. Any such value is accepted and read back as the kernel's were. packetd is given the value with the call or the answer, and on a live circuit where it allows the change, but at most an hour, or a day for the idle timeout |
 | `SIOCRSGCAUSE`, `SIOCRSSCAUSE` | Read and set the socket's cause and diagnostic: those its last refused call was cleared with, or those set, which its own clear carries |
+| `SIOCRSGFACILITIES` | The facilities of the socket's call, placed or received, and once the call has been cleared the node where it failed; `EINVAL` on a socket that has had no call |
 | `SIOCRSACCEPT` | Answers the call that a socket accepted under `ROSE_DEFER` still holds ringing; on any other socket returns 0 and does nothing |
 | `SIOCRSGL2CALL` | The callsign of the station's ROSE node, which its links with ROSE neighbors use at this end, from packetd's identity, asked each time; seven octets of zero when the identity names no ROSE node, as the kernel's read before one was set |
 | `SIOCRSSL2CALL` | Succeeds and changes nothing when the callsign is the one `SIOCRSGL2CALL` gives and the caller is the superuser or lsockemud's own user. Any other callsign, the null callsign, a station with no ROSE node or another caller fails with `EPERM`, the kernel's answer to a caller without `CAP_NET_ADMIN` |
@@ -1325,9 +1326,21 @@ receives no calls, since the kernel's search for a listener
 passed over such a socket; lsockemud does not offer it the calls that
 arrive at its name.
 
-The header defines `SIOCRSGFACILITIES` as well, but the kernel never
-answered it, and neither does lsockemud; a program reads a call's
-addresses and digipeaters with `getpeername`.
+The kernel's header defines `SIOCRSGFACILITIES` and the structure it
+returns, `rose_facilities_struct`, but the kernel never answered the
+request (errata R7).  lsockemud does.  The source fields of the
+structure hold the X.121 address, callsign and digipeaters of the
+socket's own end, as `getsockname` gives them, and the dest fields those
+of the far end, as `getpeername` gives them while the call is up.  This
+is how the kernel fills in the structure for a call it receives, where
+the called station is the source, and lsockemud does the same for a call
+the socket places.  `rand` is the random number that the CALL REQUEST
+carried.  It is zero when the request carried none, and for a call the
+socket is placing until packetd reports that the request has been made.
+`fail_addr` and `fail_call` are zero until the call is cleared, and then
+name the node where it failed if the clear named one.  The answer stays
+after the call has failed or been cleared, until the socket places
+another call or is closed.
 
 `SIOCADDRT` adds a ROSE route: the address, the number of its digits
 that must match, and the neighbor on the AX.25 interface the route
@@ -2215,6 +2228,9 @@ is the same code for each.
   answer time passes, 60 seconds, and its socket is then as a cleared
   circuit's, with `ETIMEDOUT` pending.  The kernel waited for
   `SIOCRSACCEPT` as long as the caller did.
+* `SIOCRSGFACILITIES` on a ROSE socket gives the facilities of the
+  socket's call, and once the call has been cleared the node where it
+  failed.  The kernel refused the request on every socket.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags, and
   change nothing.  Anything else they give, and `SIOCSIFADDR` on an

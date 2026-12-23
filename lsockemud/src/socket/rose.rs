@@ -11,8 +11,8 @@ use urf::types::station;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{
-    self as wire, CallState, CallStatus, Caller, Cause, DIGIPEATERS, Dial, Digipeaters, Party,
-    Requested, Setting, Station, UserData,
+    self as wire, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters,
+    Party, Requested, Setting, Station, UserData,
 };
 use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
@@ -23,8 +23,8 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::Slot;
 use crate::linux::proc::{NeighborNumbers, RoseSocket};
 use crate::linux::rose::{
-    self, Admin, AdminName, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt,
-    SockoptName, cause_struct, l2call,
+    self, Admin, AdminName, CircuitState, Defer, Facilities, Ioctl, Qbitincl, SOL_ROSE, Sockaddr,
+    Sockopt, SockoptName, cause_struct, l2call,
 };
 use crate::linux::{Backlog, OptionLength, Queue, option};
 use crate::names::{self, Origin, Take};
@@ -62,6 +62,7 @@ pub(crate) struct Seqpacket {
     binding: Binding,
     options: Options,
     placed: Option<Placed>,
+    facilities: Option<Facilities>,
     cause: Cause,
     error: Option<Errno>,
 }
@@ -168,6 +169,7 @@ impl Seqpacket {
             binding: Binding::Unbound(Unbound::Unconnected),
             options: Options::default(),
             placed: None,
+            facilities: None,
             cause: Cause { cause: 0, diagnostic: 0 },
             error: None,
         }
@@ -223,6 +225,12 @@ impl socket::Seqpacket for Seqpacket {
         }
         let sockaddr = self.source(association, interfaces)?;
         let place = self.place(&sockaddr, &peer)?;
+        self.facilities = Some(Facilities {
+            local: sockaddr.clone(),
+            remote: peer.clone(),
+            random_number: None,
+            failed_at: None,
+        });
         let mut state = State::Unconnected;
         let decision = state.connecting(peer, place, mode);
         let t1 = Duration::from_secs(self.options.get(SockoptName::T1).int().into());
@@ -299,6 +307,10 @@ impl socket::Seqpacket for Seqpacket {
                 self.cause = cause;
                 Ok(Decision::Reply(Reply::done(Vec::new())))
             }
+            Ioctl::GetFacilities => {
+                let facilities = self.facilities.as_ref().ok_or(Errno::INVAL)?;
+                Ok(Decision::Reply(Reply::done(facilities.write().to_vec())))
+            }
             Ioctl::Accept => self.accept(),
             Ioctl::GetL2Call => Ok(Decision::Ask(Ask::Identity(L2Call::Get))),
             Ioctl::SetL2Call(Slot::Address(call)) if privilege == Privilege::Privileged => {
@@ -343,10 +355,12 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn progressed(&mut self, made: &wire::Progress, at: Monotonic) {
-        if let wire::Progress::Requested(requested) = made
-            && let Some(placed) = &mut self.placed
-        {
+        let wire::Progress::Requested(requested) = made else { return };
+        if let Some(placed) = &mut self.placed {
             placed.asked = Some(Asked { requested: requested.clone(), at });
+        }
+        if let Some(facilities) = &mut self.facilities {
+            facilities.random_number = requested.random_number;
         }
     }
 
@@ -418,11 +432,17 @@ impl socket::Seqpacket for Seqpacket {
         let peer = Sockaddr::new(caller.remote, caller.via.iter().rev().copied());
         let written = peer.write();
         let stage = match self.options.defer() {
-            Defer::Off => Stage::Plain(State::Connected { peer }),
-            Defer::On => Stage::Ringing { peer },
+            Defer::Off => Stage::Plain(State::Connected { peer: peer.clone() }),
+            Defer::On => Stage::Ringing { peer: peer.clone() },
         };
         let sockaddr = Sockaddr::new(caller.local, caller.called_via.iter().copied());
         let mut socket = Self::new();
+        socket.facilities = Some(Facilities {
+            local: sockaddr.clone(),
+            remote: peer,
+            random_number: caller.random_number,
+            failed_at: None,
+        });
         socket.binding = Binding::Bound(Bound { sockaddr, stage });
         socket.options = self.options.clone();
         CallDecision::Answer(Box::new(Answer { settings, socket, caller: written }))
@@ -497,7 +517,7 @@ impl socket::Seqpacket for Seqpacket {
 
     fn not_connected(&mut self, why: &packet::NotConnected<Rose>, asker: Asker) -> ConnectOutcome {
         if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why {
-            self.cause = cleared.cause;
+            self.cleared(cleared);
         }
         self.failed(rose::connect_failed(why), asker)
     }
@@ -511,7 +531,7 @@ impl socket::Seqpacket for Seqpacket {
             bound.stage = Stage::Plain(State::Ended { at });
         }
         if let packet::Closed::Ended(calls::Cause::Protocol(cleared)) = closed {
-            self.cause = cleared.cause;
+            self.cleared(cleared);
         }
         self.error = crate::linux::pending_error(closed, |_| None);
     }
@@ -543,6 +563,13 @@ impl socket::Seqpacket for Seqpacket {
 }
 
 impl Seqpacket {
+    fn cleared(&mut self, cleared: &Cleared) {
+        self.cause = cleared.cause;
+        if let Some(facilities) = &mut self.facilities {
+            facilities.failed_at = cleared.failed_at;
+        }
+    }
+
     fn requested(&self) -> Option<(&NeighborLinked, u32)> {
         let Asked { requested, .. } = self.placed.as_ref()?.asked.as_ref()?;
         Some((&requested.through, u32::from(requested.lci.value())))

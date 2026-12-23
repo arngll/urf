@@ -25,7 +25,7 @@ pub(crate) struct Table {
 }
 
 enum Command {
-    Open { socket: Socket, reply: oneshot::Sender<io::Result<OwnedFd>> },
+    Open { socket: Box<Socket>, reply: oneshot::Sender<io::Result<OwnedFd>> },
     Find { cookie: Cookie, reply: oneshot::Sender<Option<Handle>> },
     Accept { accepted: Box<Accepted>, reply: oneshot::Sender<io::Result<OwnedFd>> },
     Newest { family: Family, reply: oneshot::Sender<Vec<Handle>> },
@@ -41,7 +41,10 @@ impl Table {
 
     pub(crate) async fn open(&self, socket: Socket) -> io::Result<OwnedFd> {
         let (reply, replied) = oneshot::channel();
-        self.commands.send(Command::Open { socket, reply }).await.map_err(|_| stopped())?;
+        self.commands
+            .send(Command::Open { socket: Box::new(socket), reply })
+            .await
+            .map_err(|_| stopped())?;
         replied.await.map_err(|_| stopped())?
     }
 
@@ -137,7 +140,7 @@ impl Live {
     fn carry_out(&mut self, command: Command) {
         match command {
             Command::Open { socket, reply } => {
-                let _ = reply.send(self.open(socket));
+                let _ = reply.send(self.open(*socket));
             }
             Command::Find { cookie, reply } => {
                 let _ = reply.send(self.sockets.get(&cookie).map(|entry| entry.handle.clone()));

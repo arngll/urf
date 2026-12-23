@@ -237,7 +237,7 @@ it is reproduced here.
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
 | R5 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and forwards those on switched calls; it sends none if `nointerrupts` is set for the call's neighbor or far end |
 | R6 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
-| R7 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud does not implement it either |
+| R7 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud answers it with the facilities of the socket's call and, once the call has been cleared, the node where it failed |
 | R8 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST, and answers the CLEAR CONFIRMATION with a clear, diagnostic 20 |
 | R9 | A CALL REQUEST on a channel that has a call replaces the call | X.25 table C.3 | packetd discards the request and clears the call in both directions, with diagnostic 23 in data transfer |
 | R10 | A ROSE reset never says why | X.25 table C.4 | packetd resets with local procedure error and diagnostic 1 or 2 |
@@ -703,9 +703,14 @@ any ROSE socket.  It fails.  The test
 `r7_siocrsgfacilities_fails_on_a_rose_socket` saw it fail with
 `ENOTTY`.
 
-**urf.**  lsockemud refuses it as well.  A program can still read the
-far end's address and digipeaters with `getpeername` and the near end's
-with `getsockname`.
+**urf.**  lsockemud answers the request, which is a deliberate
+departure from the kernel.  It fills in the structure with the
+facilities of the socket's call, whether the socket placed the call or
+received it, and goes on doing so after the call has been cleared.
+`fail_addr` and `fail_call` then name the node where the call failed, if
+the clear named one, and are zero otherwise.  A socket that has had no
+call is refused with `EINVAL`.  The design of lsockemud,
+`docs/lsockemud/design/linux-sockets.md`, says what each field holds.
 
 ## R8. A clear for a channel with no call is not answered
 

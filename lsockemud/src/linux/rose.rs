@@ -45,6 +45,7 @@ const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
 const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
 const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
 const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
+const SIOCRSGFACILITIES: u64 = SIOCPROTOPRIVATE + 6;
 
 const ROUTE_ADDRESS: usize = 0;
 const ROUTE_MASK: usize = 6;
@@ -53,6 +54,20 @@ const ROUTE_DEVICE: usize = ROUTE_NEIGHBOR + ADDRESS;
 const ROUTE_NDIGIS: usize = ROUTE_DEVICE + libc::IFNAMSIZ;
 const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + 1;
 const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
+
+const SOURCE_ADDRESS: usize = 0;
+const DEST_ADDRESS: usize = SOURCE_ADDRESS + ROSE_ADDRESS;
+const SOURCE_CALL: usize = DEST_ADDRESS + ROSE_ADDRESS;
+const DEST_CALL: usize = SOURCE_CALL + ADDRESS;
+const SOURCE_NDIGIS: usize = DEST_CALL + ADDRESS;
+const DEST_NDIGIS: usize = SOURCE_NDIGIS + 1;
+const SOURCE_DIGIPEATERS: usize = DEST_NDIGIS + 1;
+const DEST_DIGIPEATERS: usize = SOURCE_DIGIPEATERS + ROSE_MAX_DIGIS as usize * ADDRESS;
+const DIGIPEATERS_END: usize = DEST_DIGIPEATERS + ROSE_MAX_DIGIS as usize * ADDRESS;
+const RANDOM_NUMBER: usize = DIGIPEATERS_END.next_multiple_of(INT);
+const FAIL_ADDRESS: usize = RANDOM_NUMBER + INT;
+const FAIL_CALL: usize = FAIL_ADDRESS + ROSE_ADDRESS;
+const FACILITIES_STRUCT: usize = FAIL_CALL + ADDRESS;
 
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(200).unwrap());
 const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(180).unwrap());
@@ -65,6 +80,14 @@ pub(crate) struct Sockaddr {
     address: Address,
     call: Slot,
     digipeaters: Vec<Slot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Facilities {
+    pub(crate) local: Sockaddr,
+    pub(crate) remote: Sockaddr,
+    pub(crate) random_number: Option<u16>,
+    pub(crate) failed_at: Option<Station>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,6 +159,7 @@ pub(crate) enum Ioctl {
     SetL2Call(Slot),
     Accept,
     GetL2Call,
+    GetFacilities,
     Admin(AdminName),
 }
 
@@ -221,11 +245,37 @@ impl Sockaddr {
         octets[CALL..CALL + ADDRESS].copy_from_slice(&self.call.octets());
         let count = self.digipeaters.len() as u32;
         octets[NDIGIS..DIGIPEATERS].copy_from_slice(&count.to_ne_bytes());
-        let slots = octets[DIGIPEATERS..].as_chunks_mut::<ADDRESS>().0;
-        for (written, &digipeater) in slots.iter_mut().zip(&self.digipeaters) {
-            *written = digipeater.octets();
-        }
+        write_digipeaters(&mut octets[DIGIPEATERS..], &self.digipeaters);
         octets.to_vec()
+    }
+}
+
+fn write_digipeaters(octets: &mut [u8], digipeaters: &[Slot]) {
+    let slots = octets.as_chunks_mut::<ADDRESS>().0;
+    for (written, &digipeater) in slots.iter_mut().zip(digipeaters) {
+        *written = digipeater.octets();
+    }
+}
+
+impl Facilities {
+    pub(crate) fn write(&self) -> [u8; FACILITIES_STRUCT] {
+        let Self { local, remote, random_number, failed_at } = self;
+        let mut octets = [0; FACILITIES_STRUCT];
+        octets[SOURCE_ADDRESS..DEST_ADDRESS].copy_from_slice(local.address.as_bytes());
+        octets[DEST_ADDRESS..SOURCE_CALL].copy_from_slice(remote.address.as_bytes());
+        octets[SOURCE_CALL..DEST_CALL].copy_from_slice(&local.call.octets());
+        octets[DEST_CALL..SOURCE_NDIGIS].copy_from_slice(&remote.call.octets());
+        octets[SOURCE_NDIGIS] = local.digipeaters.len() as u8;
+        octets[DEST_NDIGIS] = remote.digipeaters.len() as u8;
+        write_digipeaters(&mut octets[SOURCE_DIGIPEATERS..DEST_DIGIPEATERS], &local.digipeaters);
+        write_digipeaters(&mut octets[DEST_DIGIPEATERS..DIGIPEATERS_END], &remote.digipeaters);
+        let random_number = random_number.map_or(0, u32::from);
+        octets[RANDOM_NUMBER..FAIL_ADDRESS].copy_from_slice(&random_number.to_ne_bytes());
+        if let Some(Station { address, ax25 }) = failed_at {
+            octets[FAIL_ADDRESS..FAIL_CALL].copy_from_slice(address.as_bytes());
+            octets[FAIL_CALL..].copy_from_slice(&ax25_address(*ax25));
+        }
+        octets
     }
 }
 
@@ -383,6 +433,7 @@ impl Ioctl {
             }
             SIOCRSACCEPT => Ok(Self::Accept),
             SIOCRSGL2CALL => Ok(Self::GetL2Call),
+            SIOCRSGFACILITIES => Ok(Self::GetFacilities),
             _ => admin_name(request).map(Self::Admin).ok_or(Errno::INVAL),
         }
     }
