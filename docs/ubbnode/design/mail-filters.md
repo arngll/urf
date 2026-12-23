@@ -70,13 +70,18 @@ and a second setting to keep consistent with the first.
 
 ## Refusing before the body comes
 
-An FBB proposal gives a message's kind, sender, recipient, BBS and size
-before any of the body is sent.  That is everything a rule needs, so a
-message that a rule would reject is declined at the proposal rather than
-after the transfer.  The partner goes on to its next message, and no
-channel time is spent on one that would have been thrown away.  This
-matters most for a rule with a length, since the messages it refuses are
-the big ones.
+An `FA` or `FB` proposal gives a message's kind, sender, recipient, BBS,
+BID and size before any of the body is sent.  That is everything a rule
+needs, so a message that a rule would reject is declined at the proposal
+rather than after the transfer.  The partner goes on to its next
+message, and no channel time is spent on one that would have been thrown
+away.  This matters most for a rule with a length, since the messages it
+refuses are the big ones.
+
+An `FC` proposal, which offers a message in the B2 format, gives only
+the BID and the sizes.  The rest is in the header of the B2 message, so
+such a proposal is declined only when its BID is already known, and the
+filters refuse the message once it has arrived.
 
 A bad word cannot be found at this point, because the body has not
 arrived, so a message that contains one is accepted and then held.  A

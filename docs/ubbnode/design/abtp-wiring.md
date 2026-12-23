@@ -59,7 +59,9 @@ instead of the FBB runner when the partner's block has `abtp`.  It dials
 `abtp.id`, or the partner's own callsign when there is none, in the way
 `via` says.  A partner with `send_new` gets a session as soon as a
 message is routed to it, and every partner gets one on its
-`fwd_interval`.
+`fwd_interval` if anything is queued for it.  An ABTP caller only sends,
+so a session with an empty queue would carry nothing.  `FWD <partner>
+NOW` calls the partner even so.
 
 `run_abtp_session` has the same steps as the FBB runner:
 
@@ -76,8 +78,8 @@ message is routed to it, and every partner gets one on its
    silent for `RETRANSMIT_WAIT` (one minute), `outbound.on_timeout()`
    retransmits part of the transfer in flight (see Retransmission).  If
    the partner is silent for `ANSWER_WAIT` (five minutes), resets the
-   circuit or hangs up, the session ends and what is still unanswered is
-   logged.  Those messages stay queued.
+   circuit or hangs up, the session ends and the number of messages
+   still unanswered is logged.  Those messages stay queued.
 5. `forward::disconnect` hangs up and closes the `Ledger`.
 
 ### Message Framing over ABTP
@@ -119,15 +121,17 @@ drops an answer to an earlier transfer or a second answer to this one.
 
 ### Retransmission
 
-A transfer's data frames are numbered from 0.  The receiver asks for the
-frames it is missing when a frame arrives out of order, which is either
-a frame past a gap, or the last frame (`EOT`) when frames before it have
-not been heard.  After some losses, no frame arrives that would prompt
-the receiver to ask: a lost frame that nothing follows, a lost INIT, a
-lost request and a lost answer.  For these the sender keeps a retransmit
-timer.  From the last frame of a transfer until its answer, each time
-the partner has been silent for `RETRANSMIT_WAIT`, the sender sends the
-INIT and the last frame again (`AbtpSession::on_timeout`):
+A transfer's data frames are numbered from 0.  A frame that arrives past
+a gap is buffered, and the receiver does not ask for the missing frames
+at once.  It asks when a frame past the gap arrives a second time, when
+the last frame (`EOT`) arrives and frames before it have not been heard,
+or when a frame arrives more than `WINDOW` ahead of the next it expects,
+which it cannot buffer.  After some losses, no frame arrives that would
+prompt the receiver to ask: a lost frame that nothing follows, a lost
+INIT, a lost request and a lost answer.  For these the sender keeps a
+retransmit timer.  From the last frame of a transfer until its answer,
+each time the partner has been silent for `RETRANSMIT_WAIT`, the sender
+sends the INIT and the last frame again (`AbtpSession::on_timeout`):
 
 - A receiver that never heard the INIT now begins the transfer, and asks
   for the frames before the last.
@@ -207,11 +211,13 @@ byte:
    instead be `0x05`, a refusal with its reason.
 
 Both sides take the SHA-256 of the premaster secret as the session key.
-The answerer refuses a hello that does not name the session's caller, a
-caller that no `forward_remote` block names, and a caller with no
-password here.  A wrong password makes the proof wrong, so it is refused
-as a bad proof.  The two stations share no configured secret, because
-the caller holds a password and the answerer holds only a verifier.
+The answerer refuses a hello that does not name the session's caller,
+and a caller with no password here.  A wrong password makes the proof
+wrong, so it is refused as a bad proof.  A caller that no
+`forward_remote` block names never gets this far: `Maker::abtp` hangs up
+on it before the exchange begins.  The two stations share no configured
+secret, because the caller holds a password and the answerer holds only
+a verifier.
 
 ## Configuration
 

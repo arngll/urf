@@ -71,9 +71,12 @@ end with CR LF, CR or LF.  Each gives a time and an address:
   runs to the end of the word.  So both `1530@KA6FUB.#NOCAL.CA.USA.NA`
   and `@:KA6FUB.#NOCAL.CA.USA.NA #:1530` name `KA6FUB.#NOCAL.CA.USA.NA`.
 
-A line that does not have both is skipped, and the lines below it are
-still read.  The last line that can be read says where the message
-started.
+A line that does not have both is unreadable.  It names no BBS, but the
+lines below it are still read.  The last line, and no other, says where
+the message started.  If the last line is unreadable, the origin is
+unknown: the line above it names a BBS that only passed the message on.
+No home BBS is then learned for the sender, and the message is held (see
+[Dates](#dates)).
 
 ## What the White Pages learn
 
@@ -92,10 +95,11 @@ LinBPQ does the same: `GetWPInfoFromRLine` guesses the sender's home
 BBS from the last line (`WPRoutines.c` 848-927), and `GetWPBBSInfo`
 infers each BBS's address from its line (703-846).
 
-A reply (`SR`) is addressed to the sender with no `@BBS`, and routing
-looks the sender up in the White Pages (see
-[mail-routing](mail-routing.md)), so it goes toward the BBS the message
-came from.
+A reply (`SR`) is addressed to the sender.  If the sender's profile or
+the White Pages give a home BBS, the reply takes it as its `@BBS` when
+it is sent; otherwise it has none, and routing looks the sender up again
+(see [mail-routing](mail-routing.md)).  Either way it goes toward the
+BBS the message came from.
 
 ## Loops
 
