@@ -7,7 +7,10 @@ use rax25_testkit::program::{self, INCLUDE, Linking};
 
 use crate::SOURCES;
 
-const HEADERS: [&str; 11] = [
+const HEADERS: [&str; 15] = [
+    "agwpe",
+    "agwpe_client",
+    "agwpe_config",
     "ax25io",
     "axcommon",
     "axconfig",
@@ -19,7 +22,18 @@ const HEADERS: [&str; 11] = [
     "procutils",
     "rsconfig",
     "ttyutils",
+    "wampes_client",
 ];
+
+fn compiles(directory: &Path, name: &str, includes: &[&str]) {
+    let mut text: String =
+        includes.iter().map(|header| format!("#include <netax25/{header}.h>\n")).collect();
+    text.push_str("int main(void) { return 0; }\n");
+    let source = directory.join(name).with_extension("c");
+    std::fs::write(&source, text).unwrap();
+    let object = source.with_extension("o");
+    program::compile(&source, &object, &["-pedantic", "-c", "-I", INCLUDE].map(Into::into));
+}
 
 #[test]
 fn librax25_has_these_headers_and_no_others() {
@@ -35,11 +49,14 @@ fn librax25_has_these_headers_and_no_others() {
 fn each_header_compiles_by_itself() {
     let directory = tempfile::tempdir().unwrap();
     for header in HEADERS {
-        let source = directory.path().join(format!("{header}.c"));
-        std::fs::write(&source, format!("#include <netax25/{header}.h>\n")).unwrap();
-        let object = source.with_extension("o");
-        program::compile(&source, &object, &["-pedantic", "-c", "-I", INCLUDE].map(Into::into));
+        compiles(directory.path(), header, &[header]);
     }
+}
+
+#[test]
+fn a_program_may_include_agwpe_h_beside_axlib_h() {
+    let directory = tempfile::tempdir().unwrap();
+    compiles(directory.path(), "both", &["agwpe", "axlib"]);
 }
 
 #[test]
