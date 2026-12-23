@@ -2,7 +2,7 @@
 
 //! One end of a paired run as docs/packetd/formal/ax25_connected.tla
 //! sees it, step by step, so that `tools/tla.sh --traces` can ask TLC
-//! whether the model admits what the code did (ukza-831.10).
+//! whether the model admits what the code did.
 //!
 //! A run records a trace when `AX25_TRACE_DIR` names a directory, for
 //! the first `AX25_TRACE_LIMIT` runs of the process (100 unless set).

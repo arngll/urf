@@ -14,7 +14,7 @@
 #
 # These tests are `#[ignore]`d, so `cargo nextest run` reports them as
 # ignored rather than counting them as passed.  Nothing ran them, and a
-# broken one sat in the suite unnoticed (usrv-861), so this is what runs
+# broken one sat in the suite unnoticed, so this is what runs
 # them.
 #
 # The selection is `--run-ignored only`: every ignored test in the
@@ -25,8 +25,8 @@
 #     are their seeds and the properties they do not yet hold, and
 #     tools/sim.sh runs them;
 #   - twgpu: its ignored tests need a real GPU, not a live daemon;
-#   - twmodem's psk_clean: ignored as a known failure
-#     (timberwolf-z1r.54.4), not as a live test.
+#   - twmodem's psk_clean: ignored as a known failure, not as
+#     a live test.
 #
 # The workspace's binaries are built first and PACKETD_BIN names the
 # directory they land in, which must hold packetd, ether and call
