@@ -85,6 +85,10 @@ librax25 connects to.  The default is `/run/lsockemud/lsockemud.sock`.
 The owner, group and mode of the socket determine who may use lsockemud.
 A process that can connect to it can bind any address the configuration
 allows, just as any process could with the kernel's implementation.
+The kernel required the capability `CAP_NET_RAW` to make a raw AX.25
+socket or a packet socket, which `listen` and `mheardd` use to see the
+traffic on a port.  lsockemud makes one only for the superuser and for
+the user it runs as.
 
 lsockemud does not set the socket's mode.  The mode comes from the umask
 that lsockemud runs with, and the operator provides the directory, so

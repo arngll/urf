@@ -174,7 +174,9 @@ impl Service {
         asker: &mut Incoming,
     ) -> Result<Response, AskerGone> {
         Ok(match request {
-            Request::Socket { domain, kind, protocol } => self.create(domain, kind, protocol).await,
+            Request::Socket { domain, kind, protocol } => {
+                self.create(domain, kind, protocol, Privilege::new(uid)).await
+            }
             Request::Open { path } => match self.files.open(&path).await {
                 Ok(file) => Response::attaching(file),
                 Err(errno) => Response::failed(errno),
@@ -194,8 +196,14 @@ impl Service {
         })
     }
 
-    async fn create(&self, domain: i32, kind: i32, protocol: i32) -> Response {
-        let socket = match Socket::create(domain, kind, protocol) {
+    async fn create(
+        &self,
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        privilege: Privilege,
+    ) -> Response {
+        let socket = match Socket::create(domain, kind, protocol, privilege) {
             Ok(socket) => socket,
             Err(errno) => return Response::failed(errno),
         };

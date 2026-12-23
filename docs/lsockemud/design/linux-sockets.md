@@ -939,14 +939,16 @@ neighbor twice, or an option it does not have.
 
 The kernel required a capability for some operations: `CAP_NET_ADMIN` to
 change routes or associations or to end another's connection,
-`CAP_NET_BIND_SERVICE` to name a NET/ROM user other than oneself, and
-one or the other to bind without an association when the policy blocks
-it.  lsockemud allows them to the
-superuser and to the user it runs as, and refuses anyone else with
-`EPERM`, or with the policy's own error, as the kernel did.  The kernel
-checked the capability first, so lsockemud refuses a routing request, a
-change to the associations or `SIOCAX25CTLCON` from anyone else before
-it reads what the request carries.
+`CAP_NET_BIND_SERVICE` to name a NET/ROM user other than oneself, one or
+the other to bind without an association when the policy blocks it, and
+`CAP_NET_RAW` to make an AX.25 socket of type `SOCK_RAW` or a packet
+socket of any type.  lsockemud allows them to the superuser and to the
+user it runs as, and refuses anyone else with `EPERM`, or with the
+policy's own error, as the kernel did.  The kernel checked the capability
+first, so lsockemud refuses a routing request, a change to the
+associations or `SIOCAX25CTLCON` from anyone else before it reads what
+the request carries.  The exception is `socket()` for a raw AX.25 socket,
+which fails with `EINVAL` for a protocol that is no PID, whoever asks.
 
 ### Names and dispatch
 

@@ -317,7 +317,12 @@ pub(crate) enum Frames {
 }
 
 impl Socket {
-    pub(crate) fn create(domain: i32, type_flags: i32, protocol: i32) -> Result<Self, Errno> {
+    pub(crate) fn create(
+        domain: i32,
+        type_flags: i32,
+        protocol: i32,
+        privilege: Privilege,
+    ) -> Result<Self, Errno> {
         if type_flags & !SOCK_TYPE_MASK & !SOCK_FLAGS != 0 {
             return Err(Errno::INVAL);
         }
@@ -325,14 +330,14 @@ impl Socket {
             Owner::Kernel if domain == libc::AF_PACKET => Err(Errno::PROTONOSUPPORT),
             Owner::Kernel => Err(Errno::AFNOSUPPORT),
             Owner::Ours { .. } if type_flags & SOCK_TYPE_MASK >= SOCK_MAX => Err(Errno::INVAL),
-            Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol),
+            Owner::Ours { family: Family::Ax25, kind } => ax25(kind, protocol, privilege),
             Owner::Ours { family: Family::Netrom, kind } => {
                 seqpacket_only(kind, protocol, Socket::Netrom(netrom::Seqpacket::new()))
             }
             Owner::Ours { family: Family::Rose, kind } => {
                 seqpacket_only(kind, protocol, Socket::Rose(rose::Seqpacket::new()))
             }
-            Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol),
+            Owner::Ours { family: Family::Packet, kind } => packet(kind, protocol, privilege),
         }
     }
 
@@ -354,9 +359,12 @@ impl Socket {
     }
 }
 
-fn ax25(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
+fn ax25(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socket, Errno> {
     let pid = u8::try_from(protocol).map_err(|_| Errno::INVAL)?;
     let kind = kind.ok_or(Errno::SOCKTNOSUPPORT)?;
+    if kind == Kind::Raw {
+        privilege.admitted()?;
+    }
     let pid = match (kind, pid) {
         (Kind::Seqpacket | Kind::Dgram, 0 | PF_AX25) => AX25_P_TEXT,
         (
@@ -387,7 +395,8 @@ fn seqpacket_only(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<S
     }
 }
 
-fn packet(kind: Option<Kind>, protocol: i32) -> Result<Socket, Errno> {
+fn packet(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socket, Errno> {
+    privilege.admitted()?;
     let kind = match kind.ok_or(Errno::SOCKTNOSUPPORT)? {
         Kind::Packet => packet::Type::Packet,
         Kind::Raw => packet::Type::Raw,
