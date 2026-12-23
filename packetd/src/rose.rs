@@ -2110,6 +2110,7 @@ impl Rose {
         let after = routed(&self.routes);
         for withdrawn in before.difference(&after) {
             self.timers.cancel(Timer::Relink(*withdrawn));
+            self.links.heard(*withdrawn);
         }
         for &named in after.difference(&before) {
             self.activate(named, None);

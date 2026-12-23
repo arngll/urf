@@ -3763,7 +3763,9 @@ period sends at most two setup frames, XID and SABM(E) counted together
 neighbor that is gone for days takes little of the channel.  That
 link is never let go for being quiet (DP8).  When the last route
 through the neighbor goes, the relink is cancelled and the link is let
-go once quiet, as any other.  ROSE
+go once it has been quiet for five minutes from then, so that a route
+removed and added again, as `packetctl apply` does to change the order
+of alternates, costs no link.  ROSE
 frames go down the link under PID 0x01; what the link has no room for
 waits for it and is never
 dropped.  What may join the wait is bounded upstream: data by each
@@ -5729,7 +5731,8 @@ either way on it for five minutes.  The wait is for the circuits of
 other nodes, whose frames this node passes on without knowing when a
 circuit ends.  ROSE finishes with a link when it has no call on it, its
 own or one switched through, and the link has been as quiet for as long.
-It never finishes with the link to a neighbor that a ROSE route names.
+It never finishes with the link to a neighbor that a ROSE route names,
+and counts the five minutes afresh from when the last such route goes.
 X.25 takes the loss of the link under the packet layer as an out of
 order condition that clears every call (4.6.2, 4.6.3), and Linux does
 the same: it clears every call through the neighbor, waits out a
