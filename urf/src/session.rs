@@ -473,6 +473,37 @@ mod tests {
         );
     }
 
+    fn listening(port: u16) -> Address {
+        Address::Tcp(crate::config::services::TcpBinding {
+            addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            tls: None,
+        })
+    }
+
+    #[test]
+    fn a_service_may_listen_at_two_tcp_addresses() {
+        let mut config = configured();
+        config.services.as_mut().unwrap().spawn[0].address = vec![listening(8023), listening(8024)];
+        let table = Destinations::from_config(&config).unwrap();
+        for socket in ["127.0.0.1:8023", "127.0.0.1:8024"] {
+            let dialled = crate::transport::Address::Socket(socket.parse().unwrap());
+            let service = table.service_for(&dialled, Some(&config::services::Name::given("WX")));
+            assert!(matches!(service, Service::Spawn(cfg) if cfg.name.as_str() == "WX"));
+        }
+    }
+
+    #[test]
+    fn two_services_on_tcp_may_not_share_a_name() {
+        let mut config = configured();
+        let services = config.services.as_mut().unwrap();
+        services.spawn[0].address = vec![listening(8023)];
+        services.spawn.push(services.spawn[0].clone());
+        assert_eq!(
+            Destinations::from_config(&config).unwrap_err(),
+            Error::NameConflict { name: "WX".into(), first: "WX".into(), second: "WX".into() }
+        );
+    }
+
     #[test]
     fn a_station_id_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
