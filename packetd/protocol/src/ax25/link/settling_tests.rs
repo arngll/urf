@@ -222,6 +222,35 @@ fn compression_agreed_before_data_crossed_stays_while_the_peer_still_offers_it()
     assert!(!ctx.compression());
 }
 
+#[test]
+fn an_xid_that_cannot_be_read_accepts_no_compression_and_ends_none() {
+    const AS_CONFIGURED: [u8; 31] = [
+        0x82, 0x80, 0x00, 0x1B, //
+        0x02, 0x02, 0x21, 0x00, //
+        0x03, 0x03, 0x82, 0xA4, 0x02, //
+        0x06, 0x04, 0x00, 0x00, 0x10, 0x00, //
+        0x08, 0x01, 0x04, //
+        0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+        0x0A, 0x01, 0x0A,
+    ];
+    let unreadable = || {
+        remote_to_local::u_command(Unnumbered::Xid, Poll::Poll)
+            .with_info(Bytes::from_static(&[0x82]))
+    };
+    let mut ctx = station(true);
+    let link = called(&mut ctx);
+    let (link, effects) = hears(link, &mut ctx, unreadable());
+    let answer = Frame::response_u(remote(), local(), Unnumbered::Xid, Final::Final)
+        .with_info(Bytes::from_static(&AS_CONFIGURED));
+    assert_eq!(effects.transmit, [answer]);
+    assert!(!ctx.compression());
+
+    let (link, _) = hears(link, &mut ctx, xid_command(4, &OFFERED));
+    let (_, effects) = hears(link, &mut ctx, unreadable());
+    assert_eq!(effects.transmit, [xid_answer(4, &ACCEPTED)]);
+    assert!(ctx.compression());
+}
+
 fn window(k: u8) -> crate::seq::Window<127> {
     crate::seq::Window::new(k).unwrap()
 }

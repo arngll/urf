@@ -4330,10 +4330,91 @@ fn an_xid_for_modulo_128_then_a_sabme_on_a_link_at_modulo_8_make_the_link_they_m
     let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
     let link = up_by(&mut ctx, Unnumbered::Sabm);
     let (link, sent) = hears(link, &mut ctx, xid_then(Unnumbered::Sabme, &XID_128));
-    assert_eq!(sent, vec![xid_answer(&XID_8), ua_answer()]);
+    assert_eq!(sent, vec![xid_answer(&XID_128), ua_answer()]);
     assert_eq!(ctx.params, agreed_at(Modulus::Mod128));
     assert_eq!(capacity(&link), 2);
     assert!(ctx.segments());
+}
+
+#[test]
+fn an_xid_for_modulo_8_then_a_sabm_on_a_link_at_modulo_128_make_the_link_they_make_with_none_up() {
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let link = up_by(&mut ctx, Unnumbered::Sabme);
+    let (link, sent) = hears(link, &mut ctx, xid_then(Unnumbered::Sabm, &XID_8));
+    assert_eq!(sent, vec![xid_answer(&XID_8), ua_answer()]);
+    assert_eq!(ctx.params, agreed_at(Modulus::Mod8));
+    assert_eq!(capacity(&link), 2);
+    assert!(ctx.segments());
+}
+
+const OTHER_MODULUS: [(Unnumbered, Modulus, &[u8], Unnumbered, Modulus); 2] = [
+    (Unnumbered::Sabm, Modulus::Mod8, &XID_128, Unnumbered::Sabme, Modulus::Mod128),
+    (Unnumbered::Sabme, Modulus::Mod128, &XID_8, Unnumbered::Sabm, Modulus::Mod8),
+];
+
+#[test]
+fn an_xid_for_the_other_modulus_leaves_the_link_that_is_up_as_it_is() {
+    for (made_by, modulus, xid, _, _) in OTHER_MODULUS {
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let link = up_by(&mut ctx, made_by);
+        let (link, sent) = hears(link, &mut ctx, vec![xid_command(xid)]);
+        assert_eq!(sent, vec![xid_answer(xid)]);
+        assert_eq!(ctx.params, configured_at(modulus));
+        assert_eq!(capacity(&link), 7);
+        assert!(!ctx.segments());
+    }
+}
+
+#[test]
+fn an_xid_for_the_other_modulus_is_forgotten_on_any_frame_but_the_sabm_that_asks_for_it() {
+    for (made_by, modulus, xid, call, asked) in OTHER_MODULUS {
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let link = up_by(&mut ctx, made_by);
+        let mut frames = xid_then(call, xid);
+        frames.insert(1, peers_rr(modulus));
+        let (link, sent) = hears(link, &mut ctx, frames);
+        assert_eq!(sent, vec![xid_answer(xid), ua_answer()]);
+        assert_eq!(ctx.params, configured_at(asked));
+        assert_eq!(capacity(&link), 7);
+        assert!(!ctx.segments());
+
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let link = up_by(&mut ctx, made_by);
+        let (link, sent) = hears(link, &mut ctx, xid_then(made_by, xid));
+        assert_eq!(sent, vec![xid_answer(xid), ua_answer()]);
+        assert_eq!(ctx.params, configured_at(modulus));
+        assert_eq!(capacity(&link), 7);
+        assert!(!ctx.segments());
+    }
+}
+
+#[test]
+fn an_xid_that_cannot_be_read_on_a_link_that_is_up_is_answered_with_what_the_link_runs() {
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let frames = xid_then(Unnumbered::Sabme, &XID_128);
+    let (link, _) = hears(Link::Disconnected(Disconnected), &mut ctx, frames);
+    let (link, sent) = hears(link, &mut ctx, vec![xid_command(&[0x82])]);
+    assert_eq!(sent, vec![xid_answer(&XID_128)]);
+    assert_eq!(ctx.params, agreed_at(Modulus::Mod128));
+    assert_eq!(capacity(&link), 2);
+    assert!(ctx.segments());
+
+    const AS_CONFIGURED: [u8; 31] = [
+        0x82, 0x80, 0x00, 0x1B, //
+        0x02, 0x02, 0x21, 0x00, //
+        0x03, 0x03, 0x82, 0xA8, 0x02, //
+        0x06, 0x04, 0x00, 0x00, 0x10, 0x00, //
+        0x08, 0x01, 0x07, //
+        0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+        0x0A, 0x01, 0x0A,
+    ];
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let link = up_by(&mut ctx, Unnumbered::Sabme);
+    let (link, sent) = hears(link, &mut ctx, vec![xid_command(&[0x82])]);
+    assert_eq!(sent, vec![xid_answer(&AS_CONFIGURED)]);
+    assert_eq!(ctx.params, configured_at(Modulus::Mod128));
+    assert_eq!(capacity(&link), 7);
+    assert!(!ctx.segments());
 }
 
 #[test]

@@ -3689,15 +3689,14 @@ fn a_negotiation_settled_or_not_keeps_what_starts_our_own_retry_count_again() {
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
     let _ = XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
-    ctx.settle_proposal(None, Modulus::Mod128);
+    ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
 }
 
 /// A peer's XID command on a modulo-128 link that asks for modulo 8
-/// does not reopen the modulus: the link takes the defaults at 128,
-/// whose window is 32.
+/// does not reopen the modulus.
 #[test]
-fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own() {
+fn an_xid_command_asking_for_another_modulus_is_answered_at_it_and_leaves_the_link_alone() {
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
     let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
     let proposed = NegotiatedParams::from(Configured {
@@ -3732,7 +3731,8 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
         panic!("an XID response");
     };
     let said = super::super::xid::XidParams::parse(answer.info()).unwrap();
-    assert!(said.supports_mod128(), "the answer says modulo 128");
+    assert!(!said.supports_mod128(), "the answer says modulo 8");
+    assert!(!ctx.negotiated, "the link has settled nothing");
 }
 
 /// T1 starts at a longest frame's time both ways, 276 octets each
