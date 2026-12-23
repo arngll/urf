@@ -14,6 +14,9 @@ use crate::memory;
 use crate::owner::{self, Owner};
 use crate::service::{self, Answer, Rights};
 
+#[cfg(test)]
+mod tests;
+
 const FAMILIES: [Family; 3] = [Family::Ax25, Family::Netrom, Family::Rose];
 const ADDRESS_AND_METRIC: RangeInclusive<c_ulong> = libc::SIOCGIFADDR..=libc::SIOCSIFMETRIC;
 const PEEKING: c_int =

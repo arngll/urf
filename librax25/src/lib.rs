@@ -17,7 +17,6 @@ mod field;
 mod file;
 #[cfg(not(test))]
 mod interface;
-#[cfg(not(test))]
 mod ioctl;
 #[cfg(not(test))]
 mod kernel;
