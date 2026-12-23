@@ -360,6 +360,14 @@ mod tests {
     }
 
     #[test]
+    fn personal_data_of_nothing_is_an_at_sign() {
+        let none =
+            Host::Data { user: Name::new("n7lem"), host: Name::new("kz2x"), text: String::new() };
+        assert_eq!(none.encode(), line("UDAT n7lem kz2x @\r"));
+        assert_eq!(host(&line("UDAT n7lem kz2x @\r")), Some(none));
+    }
+
+    #[test]
     fn a_ping_is_answered_with_a_pong() {
         assert_eq!(host(&line("PING")), Some(Host::Ping));
         assert_eq!(Host::Pong.encode(), line("PONG -1\r"), "the mark is bytes, not text");

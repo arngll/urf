@@ -47,6 +47,19 @@ fn to_host(said: &[Say], link: Id) -> Vec<Vec<u8>> {
         .collect()
 }
 
+fn to_hosts(said: &[Say]) -> Vec<Vec<u8>> {
+    said.iter()
+        .filter_map(|say| match say {
+            Say::Hosts(host) => Some(host.encode()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn described(name: &str, personal: &str) -> Attributes {
+    Attributes { name: name.to_owned(), personal: personal.to_owned(), ..Attributes::default() }
+}
+
 fn on(channel: u32) -> Topic {
     Topic::Convers(Channel(channel))
 }
@@ -111,6 +124,104 @@ fn a_member_who_renames_is_told_to_the_hosts_as_leaving_and_joining() {
         ]
     );
     assert_eq!(c.changed("N7LEM", &named("kd8qqq")), Vec::new(), "the same name in another case");
+}
+
+#[test]
+fn personal_data_a_member_here_sets_or_clears_is_told_to_the_hosts() {
+    let mut c = conference();
+    c.joined("N7LEM", &named("N7LEM"), Channel(0));
+    assert_eq!(
+        to_hosts(&c.changed("N7LEM", &described("N7LEM", "Hiram, Newington"))),
+        vec![b"/\xff\x80UDAT N7LEM kz2x Hiram, Newington\r".to_vec()]
+    );
+    assert_eq!(c.changed("N7LEM", &described("N7LEM", "Hiram, Newington")), Vec::new());
+    assert_eq!(
+        to_hosts(&c.changed("N7LEM", &described("N7LEM", ""))),
+        vec![b"/\xff\x80UDAT N7LEM kz2x @\r".to_vec()]
+    );
+}
+
+#[test]
+fn a_member_who_joins_here_with_personal_data_is_told_to_the_hosts_with_it() {
+    let mut c = conference();
+    assert_eq!(
+        to_hosts(&c.joined("N7LEM", &described("N7LEM", "Hiram, Newington"), Channel(3))),
+        vec![
+            b"/\xff\x80USER N7LEM kz2x 1700000000 -1 3\r".to_vec(),
+            b"/\xff\x80UDAT N7LEM kz2x Hiram, Newington\r".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn a_member_who_renames_keeps_their_personal_data_at_the_hosts() {
+    let mut c = conference();
+    c.joined("N7LEM", &described("N7LEM", "Hiram, Newington"), Channel(0));
+    assert_eq!(
+        to_hosts(&c.changed("N7LEM", &described("hiram", "Hiram, Newington"))),
+        vec![
+            b"/\xff\x80USER N7LEM kz2x 1700000000 0 -1\r".to_vec(),
+            b"/\xff\x80USER hiram kz2x 1700000000 -1 0\r".to_vec(),
+            b"/\xff\x80UDAT hiram kz2x Hiram, Newington\r".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn a_host_that_greets_us_is_told_the_personal_data_of_everyone_here_and_elsewhere() {
+    let mut c = conference();
+    c.joined("N7LEM", &described("N7LEM", "Hiram, Newington"), Channel(0));
+    c.heard(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+    c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+    c.heard(LINK, b"/\xff\x80UDAT VK2DOT vk2dot Dot, Sydney\r");
+    let said = c.heard(FAR, b"/\xff\x80HOST w1aw 1.0\r");
+    assert_eq!(
+        to_host(&said, FAR),
+        vec![
+            b"/\xff\x80HOST kz2x 1.0\r".to_vec(),
+            b"/\xff\x80USER N7LEM kz2x 1700000000 -1 0\r".to_vec(),
+            b"/\xff\x80UDAT N7LEM kz2x Hiram, Newington\r".to_vec(),
+            b"/\xff\x80USER VK2DOT vk2dot 1700000000 -1 0\r".to_vec(),
+            b"/\xff\x80UDAT VK2DOT vk2dot Dot, Sydney\r".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn personal_data_from_another_host_is_published_and_an_at_sign_clears_it() {
+    let mut c = between();
+    c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+    let said = c.heard(LINK, b"/\xff\x80UDAT VK2DOT vk2dot Dot, Sydney\r");
+    let mut described = far("VK2DOT", "vk2dot");
+    described.attributes.personal = "Dot, Sydney".to_owned();
+    assert_eq!(
+        said.first(),
+        Some(&Say::Bus(Name::new("vk2dot"), Event::Changed { topic: on(0), member: described }))
+    );
+
+    let cleared = c.heard(LINK, b"/\xff\x80UDAT VK2DOT vk2dot @\r");
+    assert_eq!(
+        cleared.first(),
+        Some(&Say::Bus(
+            Name::new("vk2dot"),
+            Event::Changed { topic: on(0), member: far("VK2DOT", "vk2dot") }
+        ))
+    );
+    assert_eq!(to_hosts(&cleared), vec![b"/\xff\x80UDAT VK2DOT vk2dot @\r".to_vec()]);
+}
+
+#[test]
+fn a_member_elsewhere_who_moves_keeps_their_personal_data() {
+    let mut c = between();
+    c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r");
+    c.heard(LINK, b"/\xff\x80UDAT VK2DOT vk2dot Dot, Sydney\r");
+    let said = c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 0 3\r");
+    let mut described = far("VK2DOT", "vk2dot");
+    described.attributes.personal = "Dot, Sydney".to_owned();
+    assert_eq!(
+        said.get(1),
+        Some(&Say::Bus(Name::new("vk2dot"), Event::Arrived { topic: on(3), member: described }))
+    );
 }
 
 #[test]
