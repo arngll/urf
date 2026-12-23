@@ -60,7 +60,7 @@ With the defaults the two decoders agree on all 88000 blocks. A decoder
 that ignores the fill disagrees on 96 of 300 IL2P header blocks at seed
 0 and 100 runs.
 
-`tools/verify-build.sh` runs `rs.sh` and blocks on its verdict, which
-`tools/rs.jq` computes from the report. `rs.sh --compare` applies that
-verdict to a report on stdin, and `timberwolf/testutil/tests/rs_gate.rs`
-specifies it.
+`tools/daily.sh` runs `rs.sh` once a day.  The script blocks on the
+verdict that `tools/rs.jq` computes from the report. `rs.sh --compare`
+applies that verdict to a report on stdin, and
+`timberwolf/testutil/tests/rs_gate.rs` specifies it.
