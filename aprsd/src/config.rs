@@ -8,6 +8,8 @@ use urf::kdl::{
 };
 use urf::types::aprs::Symbol;
 use urf::types::geo::Position;
+use urf::types::station;
+use urf::wire::ax25::Path;
 
 /// Compute APRS-IS passcode from a callsign.
 ///
@@ -495,7 +497,7 @@ pub struct AprsObject {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AprsBeacon {
     pub interval: std::time::Duration,
-    pub path: Vec<String>,
+    pub path: Path,
     pub symbol: Symbol,
     pub phg: String,
     pub status: String,
@@ -508,9 +510,11 @@ const DIGI: Symbol = match Symbol::try_new(b'/', b'#') {
 
 impl Default for AprsBeacon {
     fn default() -> Self {
+        let wide = ["WIDE1-1", "WIDE2-1"]
+            .map(|hop| station::Id::parse(hop).expect("WIDE1-1 and WIDE2-1 are station IDs"));
         Self {
             interval: std::time::Duration::from_secs(1800),
-            path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
+            path: Path::new(wide.to_vec()).expect("a path holds two hops"),
             symbol: DIGI,
             phg: String::new(),
             status: String::new(),
@@ -526,7 +530,7 @@ pub struct AprsIgate {
     pub passcode: Option<Passcode>,
     pub filter: String,
     /// The path for packets gated to RF.
-    pub path: Vec<String>,
+    pub path: Path,
 }
 
 /// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
@@ -661,6 +665,16 @@ fn port_names(block: &kdl::KdlDocument) -> Result<Vec<urf::types::port::Name>, E
     Ok(parsed.collect::<Result<_, _>>()?)
 }
 
+fn path(block: &kdl::KdlDocument, key: &str) -> Result<Path, Error> {
+    let given = kdl_strings(block, "path")?;
+    let hops = given
+        .iter()
+        .map(|hop| station::Id::parse(hop).map_err(|e| invalid(key, hop, e.to_string())))
+        .collect::<Result<Vec<_>, _>>()?;
+    let too_long = |_| invalid(key, given.join(" "), "expected at most 8 digipeaters");
+    Ok(Path::new(hops).map_err(too_long)?)
+}
+
 fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, Error> {
     let text = value.as_string().ok_or_else(|| invalid(key, value, "expected a string"))?;
     match text.as_bytes() {
@@ -747,7 +761,7 @@ impl AprsConfig {
                     beacon.interval = interval;
                 }
                 if kdl_node(d, "path").is_some() {
-                    beacon.path = kdl_strings(d, "path")?;
+                    beacon.path = path(d, "beacon path")?;
                 }
                 if let Some(symbol) = symbol(d)? {
                     beacon.symbol = symbol;
@@ -788,7 +802,7 @@ impl AprsConfig {
                     port,
                     passcode,
                     filter: kdl_str(d, "filter")?.unwrap_or_default(),
-                    path: kdl_strings(d, "path")?,
+                    path: path(d, "igate path")?,
                 })
             }
         };

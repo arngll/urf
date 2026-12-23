@@ -21,6 +21,7 @@ use urf::types::aprs::CourseSpeed;
 use urf::types::aprs::{Hop, Path, Tnc2};
 use urf::types::geo::Position;
 use urf::types::port;
+use urf::wire::ax25;
 
 /// How recently a station must have been heard on RF to count as local
 /// when a message is gated (40 minutes).
@@ -58,6 +59,7 @@ pub enum Action {
     /// Send a frame on RF (specified port).
     TransmitRf {
         port: port::Name,
+        via: ax25::Path,
         info: Vec<u8>,
     },
     /// Send a line to APRS-IS.
@@ -202,6 +204,7 @@ impl Igate {
                     let ack_info = format!(":{}:ack{}", pad_addressee(&addressee), msg_no);
                     actions.push(Action::TransmitRf {
                         port: port.clone(),
+                        via: self.path(),
                         info: ack_info.into_bytes(),
                     });
                 }
@@ -330,12 +333,14 @@ impl Igate {
         }
 
         if let Some(port) = gate_port {
-            let via = [("TCPIP", true), (my_id.as_str(), true)]
+            let inner = [("TCPIP", true), (my_id.as_str(), true)]
                 .map(|(call, repeated)| Hop { call: call.to_owned(), repeated });
             let wrapped =
-                format!("}}{}", Tnc2 { src: source, dst, path: Path(via.to_vec()), info });
+                format!("}}{}", Tnc2 { src: source, dst, path: Path(inner.to_vec()), info });
+            let relay = self.config.igate.as_ref();
+            let via = relay.map_or(ax25::Path::DIRECT, |igate| igate.path.clone());
             // Transmit on the port where the addressee was heard
-            actions.push(Action::TransmitRf { port, info: wrapped.into_bytes() });
+            actions.push(Action::TransmitRf { port, via, info: wrapped.into_bytes() });
         }
 
         actions
@@ -425,13 +430,17 @@ impl Igate {
         self.config.ports.is_empty() || self.config.ports.contains(port)
     }
 
+    fn path(&self) -> ax25::Path {
+        self.config.beacon.as_ref().map_or(ax25::Path::DIRECT, |beacon| beacon.path.clone())
+    }
+
     fn beaconed(&self, info: &str) -> String {
-        let path: &[String] = self.config.beacon.as_ref().map_or(&[], |b| &b.path);
-        let path = path.iter().map(|call| Hop { call: call.clone(), repeated: false }).collect();
+        let path = self.path();
+        let hops = path.iter().map(|hop| Hop { call: hop.to_string(), repeated: false });
         let line = Tnc2 {
             src: self.config.id.clone(),
             dst: self.config.dest.clone(),
-            path: Path(path),
+            path: Path(hops.collect()),
             info: info.to_owned(),
         };
         line.to_string()
@@ -445,7 +454,11 @@ impl Igate {
     /// Transmit data on all configured APRS ports.
     fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: &[u8]) {
         for port in &self.config.ports {
-            actions.push(Action::TransmitRf { port: port.clone(), info: info.to_vec() });
+            actions.push(Action::TransmitRf {
+                port: port.clone(),
+                via: self.path(),
+                info: info.to_vec(),
+            });
         }
     }
 

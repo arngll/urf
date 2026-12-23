@@ -130,12 +130,12 @@ async fn dispatch(actions: Vec<Action>, outlets: &mut Outlets) {
                     tracing::warn!("APRS-IS: channel full, line dropped");
                 }
             }
-            Action::TransmitRf { port, info } => {
+            Action::TransmitRf { port, via, info } => {
                 let beacon = ax25::Send {
                     port,
                     source: *id,
                     destination: *dst,
-                    via: ax25::Path::DIRECT,
+                    via,
                     pid: ClientPid::TEXT,
                     info: info.into(),
                     mode: None,

@@ -84,6 +84,13 @@ These keys of the `aprs` block describe the station:
 * `max_stations` (default 5000) limits the size of the database.
 * `position` is required if there is a `beacon` block, unless there is
   also a `gps` block.
+* `beacon.path` lists up to eight digipeaters for the packets of this
+  station's own: beacons, objects, weather, messages, acknowledgments
+  and answers to queries.  The default is `WIDE1-1` and `WIDE2-1`, and
+  a `path` with nothing after it sends them direct, as leaving out the
+  `beacon` block does.
+* `igate.path` lists the digipeaters for packets that aprsd gates from
+  APRS-IS to a port.  Without it they go out direct.
 * `igate.passcode` must be the passcode for `id`.  Without one, the
   uplink is receive-only.
 
