@@ -527,7 +527,7 @@ mod tests {
     use crate::definitions::bind::Bound;
     use crate::definitions::bind::Reads;
     use crate::definitions::bind::Signature;
-    use urf::types::station;
+    use crate::test_util::test_state;
 
     use super::super::definitions_parser::DefinitionsParser;
     use crate::definitions::Definitions;
@@ -828,11 +828,6 @@ mod tests {
             stack.dispatch("list [zz]", &mut state).await,
             vec![Response::Output("*** Unknown command: zz\n".into())]
         );
-    }
-
-    fn test_state() -> session::State {
-        let id = station::Id::parse("N7LEM").unwrap();
-        session::State::new(id, session::Proven::Nothing, id)
     }
 
     #[test]

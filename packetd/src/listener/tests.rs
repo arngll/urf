@@ -82,18 +82,7 @@ fn only(pids: &[u8]) -> Takes {
 }
 
 fn ui(to: &str, pid: u8) -> ax25::Received {
-    ax25::Received {
-        port: port::Name::parse("vhf").unwrap(),
-        at: jiff::Timestamp::UNIX_EPOCH,
-        source: id("N7LEM"),
-        destination: id(to),
-        via: vec![],
-        pid,
-        command: true,
-        poll: false,
-        info: Bytes::from_static(b"ip"),
-        reception: None,
-    }
+    ax25::testing::received(id("N7LEM"), id(to), pid)
 }
 
 fn heard(arrivals: &Arrivals) -> Option<(station::Id, u8)> {

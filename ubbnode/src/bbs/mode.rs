@@ -71,23 +71,15 @@ pub(crate) fn factory(
 #[cfg(test)]
 mod tests {
 
-    use urf::types::station;
-
     use super::*;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
+    use crate::test_util::test_state;
     use urf::mail::fbb::sid;
-
-    fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
-    }
-
-    fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
-    }
+    use urf::types::station::testing::id;
 
     fn make_bbs_config() -> BbsConfig {
         BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }

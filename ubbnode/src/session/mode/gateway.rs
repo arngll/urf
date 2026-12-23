@@ -170,22 +170,13 @@ mod tests {
 
     use super::*;
 
-    use crate::session::Proven;
     use crate::session::mock_io::MockIo;
+    use crate::test_util::test_state;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::test_util::Script;
     use urf::test_util::Scripted;
     use urf::types::circuit::ResetReason;
-    use urf::types::station;
-
-    fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
-    }
-
-    fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
-    }
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);

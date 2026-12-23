@@ -174,13 +174,8 @@ mod tests {
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
-    use crate::test_util::spawn_station;
+    use crate::test_util::{spawn_station, test_state};
     use urf::types::station;
-
-    fn test_state() -> State {
-        let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id, Proven::Nothing, id)
-    }
 
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::types::ax25::Frame {
         use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};

@@ -552,7 +552,8 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
-    use crate::test_util::spawn_station;
+    use crate::test_util::{spawn_station, test_state};
+    use urf::types::station::testing::id;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {
@@ -562,14 +563,6 @@ mod tests {
         for line in ["/BY", "B", "/B x", "/BYEBYE", ""] {
             assert!(!is_bye(line), "{line:?}");
         }
-    }
-
-    fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
-    }
-
-    fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     fn make_station() -> (Maker, Arc<AppModes>) {

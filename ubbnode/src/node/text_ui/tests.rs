@@ -11,15 +11,15 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::session::Proven;
 use crate::session::mode::Next;
+use crate::test_util::test_state;
 use async_trait::async_trait;
 use urf::test_util::password_hash;
 use urf::test_util::who;
 
 use urf::transport::Endpoint;
 use urf::types::rose;
-use urf::types::station;
+use urf::types::station::testing::id;
 
 fn make_ui() -> TextUi {
     make_ui_with_auth().0
@@ -133,14 +133,6 @@ const NODE_HELP: &str = concat!(
     "  TIME        date\n",
     "  WHO         users\n",
 );
-
-fn test_state() -> State {
-    State::new(
-        station::Id::parse("N7LEM").unwrap(),
-        Proven::Nothing,
-        station::Id::parse("N7LEM").unwrap(),
-    )
-}
 
 #[tokio::test]
 async fn empty_input_gives_prompt() {
@@ -496,10 +488,6 @@ async fn connect_usage_is_one_line() {
         ui.process_line("C", &mut state).await,
         vec![Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE))]
     );
-}
-
-fn id(s: &str) -> station::Id {
-    station::Id::parse(s).unwrap()
 }
 
 const REPL: &str = r#"

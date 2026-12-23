@@ -372,22 +372,7 @@ mod tests {
     }
 
     fn seeded() -> (SftpSession, urf::types::message::Id, urf::types::message::Id) {
-        use urf::types::message::New;
-        use urf::types::message::Type;
-        let store =
-            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
-        let header = |msg_type, from: &str, to: &str| New {
-            msg_type,
-            from: from.into(),
-            dst: urf::test_util::station(to, ""),
-            subject: "x".into(),
-            created: jiff::Timestamp::UNIX_EPOCH,
-            ..Default::default()
-        };
-        let theirs =
-            store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
-        let bulletin =
-            store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
+        let (store, theirs, bulletin) = files::testing::filed();
         let session = SftpSession::new(
             store,
             station::Id::parse("N7LEM").unwrap(),

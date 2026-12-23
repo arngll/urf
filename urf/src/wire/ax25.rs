@@ -15,6 +15,9 @@ use super::{
 use crate::types::ax25::{Frame, Hop};
 use crate::types::{port, station};
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
+
 const DIGIPEATERS: usize = 8;
 
 pub type Path = Via<DIGIPEATERS>;

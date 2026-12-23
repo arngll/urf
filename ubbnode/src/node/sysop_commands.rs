@@ -171,13 +171,8 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
-    use crate::session::Proven;
+    use crate::test_util::test_state;
     use urf::types::station;
-
-    fn test_state() -> State {
-        let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id, Proven::Nothing, id)
-    }
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         sysop_stack_over(None)

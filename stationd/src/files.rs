@@ -178,26 +178,41 @@ pub(crate) fn contents(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
+    use urf::types::message::{New, Type};
+
     use super::*;
 
-    fn seeded() -> (message::Handle, Id, Id) {
-        use urf::types::message::New;
-        use urf::types::message::Type;
-        let store =
-            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
-        let header = |msg_type, from: &str, to: &str| New {
+    pub(crate) fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) -> Id {
+        let new = New {
             msg_type,
-            from: from.into(),
+            from: "W1AW".into(),
             dst: urf::test_util::station(to, ""),
             subject: "x".into(),
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()
         };
-        store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
-        let bulletin =
-            store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
-        let mine = store.create_message(header(Type::Personal, "W1AW", "N7LEM"), "hello").unwrap();
+        store.create_message(new, body).unwrap()
+    }
+
+    pub(crate) fn filed() -> (message::Handle, Id, Id) {
+        let store =
+            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+        let theirs = stored(&store, Type::Personal, "K1ABC", "their secret");
+        let bulletin = stored(&store, Type::Bulletin, "WX", "weather");
+        (store, theirs, bulletin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use urf::types::message::Type;
+
+    use super::*;
+
+    fn seeded() -> (message::Handle, Id, Id) {
+        let (store, _, bulletin) = testing::filed();
+        let mine = testing::stored(&store, Type::Personal, "N7LEM", "hello");
         (store, bulletin, mine)
     }
 

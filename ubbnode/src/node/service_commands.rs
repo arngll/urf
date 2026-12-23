@@ -340,12 +340,7 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
-    use crate::session::Proven;
-
-    fn test_state() -> State {
-        let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id, Proven::Nothing, id)
-    }
+    use crate::test_util::test_state;
 
     #[test]
     fn aprssend_binds_the_call_and_the_text() {

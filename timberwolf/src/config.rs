@@ -1648,15 +1648,16 @@ channel "vhf" {
                 "[a-z0-9-]{1,12}",
                 any::<char>().prop_map(String::from),
             ];
-            (0..=EXAMPLE.len(), 0..=64usize, prop::collection::vec(piece, 0..=8)).prop_map(
-                |(start, removed, pieces)| {
-                    let start = (0..=start).rev().find(|&at| EXAMPLE.is_char_boundary(at)).unwrap();
-                    let end = ((start + removed).min(EXAMPLE.len())..=EXAMPLE.len())
-                        .find(|&at| EXAMPLE.is_char_boundary(at))
-                        .unwrap();
-                    format!("{}{}{}", &EXAMPLE[..start], pieces.concat(), &EXAMPLE[end..])
-                },
-            )
+            (0..=EXAMPLE.len(), 0..=64usize, prop::collection::vec(piece, 0..=8))
+                .prop_map(|(start, removed, pieces)| example_with(start, removed, &pieces.concat()))
+        }
+
+        fn example_with(start: usize, removed: usize, replacement: &str) -> String {
+            let start = (0..=start).rev().find(|&at| EXAMPLE.is_char_boundary(at)).unwrap();
+            let end = ((start + removed).min(EXAMPLE.len())..=EXAMPLE.len())
+                .find(|&at| EXAMPLE.is_char_boundary(at))
+                .unwrap();
+            format!("{}{replacement}{}", &EXAMPLE[..start], &EXAMPLE[end..])
         }
 
         proptest! {

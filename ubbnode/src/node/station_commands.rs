@@ -222,15 +222,11 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
-    use crate::session::Proven;
+    use crate::test_util::test_state;
 
     use urf::transport::Status;
     use urf::types::netrom::Alias;
-    use urf::types::station;
-
-    fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
-    }
+    use urf::types::station::testing::id;
 
     fn port(n: u16) -> port::Num {
         port::Num::new(n).unwrap()
@@ -238,10 +234,6 @@ mod tests {
 
     fn quality(q: u8) -> routing::Quality {
         routing::Quality::new(q).unwrap()
-    }
-
-    fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
     }
 
     /// A packetd that reports these tables and this status.

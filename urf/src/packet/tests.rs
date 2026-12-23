@@ -69,18 +69,7 @@ mod recording {
     }
 
     fn received() -> ax25::Received {
-        ax25::Received {
-            port: port::Name::parse("vhf").unwrap(),
-            at: jiff::Timestamp::UNIX_EPOCH,
-            source: id("W1AW"),
-            destination: id("KZ2X-7"),
-            via: vec![],
-            pid: 0xCC,
-            command: true,
-            poll: false,
-            info: Bytes::from_static(b"ip"),
-            reception: None,
-        }
+        ax25::testing::received(id("W1AW"), id("KZ2X-7"), 0xCC)
     }
 
     #[tokio::test]
@@ -88,18 +77,7 @@ mod recording {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
         let mut endpoint = client.bind::<Ax25>(bind("KZ2X-7")).await.unwrap();
-        let received = ax25::Received {
-            port: port::Name::parse("vhf").unwrap(),
-            at: jiff::Timestamp::UNIX_EPOCH,
-            source: id("W1AW"),
-            destination: id("KZ2X-7"),
-            via: vec![],
-            pid: 0xCC,
-            command: true,
-            poll: false,
-            info: Bytes::from_static(b"ip"),
-            reception: None,
-        };
+        let received = received();
         recorder.hears(0, received.clone());
         let arrived = tokio::time::timeout(Duration::from_secs(5), endpoint.next()).await.unwrap();
         assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received));
@@ -216,13 +194,8 @@ mod calling {
             local: id("KZ2X-7"),
             via: Via::DIRECT,
             effective: ax25::Effective {
-                version: Some(ax25::Version::V2_0),
-                modulus: None,
-                window: 4,
-                n1: 256,
-                paclen: 256,
                 pid: 0xCC,
-                compression: false,
+                ..ax25::testing::effective(ax25::Version::V2_0)
             },
             largest_packet: 300,
             link: Link { port: vhf(), medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 },
@@ -510,18 +483,7 @@ mod calling {
     }
 
     fn heard() -> ax25::Received {
-        ax25::Received {
-            port: vhf(),
-            at: jiff::Timestamp::UNIX_EPOCH,
-            source: id("W1AW-5"),
-            destination: id("KZ2X-7"),
-            via: vec![],
-            pid: 0xCC,
-            command: true,
-            poll: false,
-            info: Bytes::from_static(b"ip"),
-            reception: None,
-        }
+        ax25::testing::received(id("W1AW-5"), id("KZ2X-7"), 0xCC)
     }
 }
 

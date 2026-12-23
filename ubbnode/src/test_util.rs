@@ -60,6 +60,11 @@ pub(crate) fn spawn_station_with_config(
     (bundle, cancel)
 }
 
+pub(crate) fn test_state() -> crate::session::State {
+    let id = urf::types::station::testing::id("N7LEM");
+    crate::session::State::new(id, crate::session::Proven::Nothing, id)
+}
+
 impl TestStation {
     /// Build a [`StationView`](crate::session::mode::StationView)
     /// from this test station.

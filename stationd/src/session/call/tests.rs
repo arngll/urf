@@ -218,15 +218,7 @@ fn w1aw_on_vhf() -> ax25::Established {
         remote: id("W1AW"),
         local: id("KZ2X-8"),
         via: Via::DIRECT,
-        effective: ax25::Effective {
-            version: Some(ax25::Version::V2_0),
-            modulus: None,
-            window: 4,
-            n1: 256,
-            paclen: 256,
-            pid: 0xF0,
-            compression: false,
-        },
+        effective: ax25::testing::effective(ax25::Version::V2_0),
         largest_packet: 256,
         link: Link { port, medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 },
     }
