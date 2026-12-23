@@ -325,6 +325,38 @@ mod tests {
     }
 
     #[test]
+    fn a_qth_or_zip_that_differs_alone_is_promoted_and_nothing_known_is_lost() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = message::At::new("W1AW");
+        rec.first_qth = "New York".into();
+        rec.second_qth = "Boston".into();
+        rec.first_zip = "10001".into();
+        rec.last_modified = Some(ts(1000));
+
+        assert!(promote_if_stable(&mut rec, ts(1000) + PROMOTE_THRESHOLD));
+        assert_eq!(rec.first_homebbs, message::At::new("W1AW"));
+        assert_eq!(rec.first_qth, "Boston");
+        assert_eq!(rec.first_zip, "10001");
+    }
+
+    #[test]
+    fn a_promotion_is_a_change_dated_now_so_a_broadcast_includes_it() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = message::At::new("OLD");
+        rec.second_homebbs = message::At::new("W1AW");
+        rec.name = "Hiram".into();
+        rec.last_modified = Some(ts(1_700_000_000));
+
+        let now = ts(1_705_276_800);
+        assert!(promote_if_stable(&mut rec, now));
+        assert_eq!(rec.last_modified, Some(now));
+        assert_eq!(
+            create_broadcast(std::iter::once(&rec), BROADCAST_AGE, now).as_deref(),
+            Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n")
+        );
+    }
+
+    #[test]
     fn no_promote_when_equal() {
         let mut rec = make_record("N7LEM");
         rec.first_homebbs = message::At::new("SAME");
