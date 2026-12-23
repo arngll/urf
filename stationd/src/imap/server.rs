@@ -10,7 +10,9 @@ use crate::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::body::{BasicFields, Body, BodyStructure, SpecificFields};
 use imap_next::imap_types::command::CommandBody;
-use imap_next::imap_types::core::{AString, IString, Literal, NString, QuotedChar, Vec1};
+use imap_next::imap_types::core::{
+    AString, Atom, Charset, IString, Literal, NString, QuotedChar, Vec1,
+};
 use imap_next::imap_types::datetime::DateTime;
 use imap_next::imap_types::envelope::{Address, Envelope};
 use imap_next::imap_types::fetch::{
@@ -19,6 +21,7 @@ use imap_next::imap_types::fetch::{
 use imap_next::imap_types::flag::{Flag, FlagFetch, FlagPerm, StoreResponse, StoreType};
 use imap_next::imap_types::mailbox::Mailbox;
 use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
+use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
@@ -28,7 +31,9 @@ use urf::types::station;
 
 use urf::auth;
 use urf::serve;
+use urf::store::StoreError;
 
+use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
 
 /// Start the IMAP server as a background tokio task.
@@ -142,7 +147,9 @@ impl Connection<'_> {
             CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
                 self.fetch(tag, &sequence_set, &macro_or_item_names, uid);
             }
-            CommandBody::Search { uid, .. } => self.search(tag, uid),
+            CommandBody::Search { charset, criteria, uid } => {
+                self.search(tag, charset.as_ref(), criteria.as_ref(), uid);
+            }
             CommandBody::Store { sequence_set, kind, response, flags, uid } => {
                 self.store(tag, &sequence_set, kind, response, &flags, uid);
             }
@@ -256,7 +263,7 @@ impl Connection<'_> {
         if let Some(unseen) = unseen {
             codes.push((Code::Unseen(unseen), "Unseen messages"));
         }
-        codes.push((Code::PermanentFlags(permanent_flags(access)), "Permanent flags"));
+        codes.push((Code::PermanentFlags(permanent_flags(access, &name)), "Permanent flags"));
         for (code, text) in codes {
             self.server.enqueue_status(Status::ok(None, Some(code), text).unwrap());
         }
@@ -282,42 +289,98 @@ impl Connection<'_> {
             return;
         };
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
-        let needs_body = item_names.iter().any(is_body_item);
+        let mut unreadable = false;
         for idx in self.session.resolve_set(&ranges, uid) {
-            let msg = &self.session.messages()[idx];
-            let body = if needs_body {
-                match self.messages.read_body(msg.header.id) {
-                    Ok(body) => Some(body),
-                    Err(e) => {
-                        log::error!("IMAP FETCH body error for {}: {e}", msg.header.id);
-                        continue;
-                    }
-                }
-            } else {
-                None
-            };
-            let items = build_fetch_response(msg, body.as_deref(), &item_names, uid, self.node_id);
-            if let Ok(items) = Vec1::try_from(items) {
-                self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+            if let Err(e) = self.fetch_message(idx, &item_names, uid) {
+                log::error!("IMAP FETCH body error: {e}");
+                unreadable = true;
             }
         }
-        enqueue_ok(&mut self.server, tag, "FETCH completed");
+        if unreadable {
+            enqueue_no(&mut self.server, tag, "Some messages could not be read");
+        } else {
+            enqueue_ok(&mut self.server, tag, "FETCH completed");
+        }
     }
 
-    fn search(&mut self, tag: Tag, uid: bool) {
+    fn fetch_message(
+        &mut self,
+        idx: usize,
+        item_names: &[FetchItem],
+        uid: bool,
+    ) -> Result<(), StoreError> {
+        let body = if item_names.iter().any(needs_body) {
+            Some(self.body(self.session.messages()[idx].header.id)?)
+        } else {
+            None
+        };
+        let newly_seen = item_names.iter().any(sets_seen)
+            && self.session.is_writable()
+            && self.store_seen(idx, true);
+        let msg = &self.session.messages()[idx];
+        let mut items = build_fetch_response(msg, body.as_deref(), item_names, uid, self.node_id);
+        if newly_seen && !item_names.contains(&FetchItem::Flags) {
+            items.push(MessageDataItem::Flags(current_flags(msg)));
+        }
+        if let Ok(items) = Vec1::try_from(items) {
+            self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
+        }
+        Ok(())
+    }
+
+    fn body(&self, id: message::Id) -> Result<String, StoreError> {
+        self.messages.read_body(id).map(|body| crate::wire::crlf(&body))
+    }
+
+    fn search(
+        &mut self,
+        tag: Tag,
+        charset: Option<&Charset<'_>>,
+        criteria: &[SearchKey<'_>],
+        uid: bool,
+    ) {
         if !self.selected(&tag) {
             return;
         }
-        let ids: Vec<NonZeroU32> = self
-            .session
-            .messages()
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| !m.deleted)
-            .map(|(i, m)| if uid { m.uid } else { session::seq(i) })
-            .collect();
-        self.server.enqueue_data(Data::Search(ids));
-        enqueue_ok(&mut self.server, tag, "SEARCH completed");
+        if !charset.is_none_or(search::knows) {
+            let allowed = ["US-ASCII", "UTF-8"]
+                .map(|name| Charset::from(Atom::try_from(name).expect("the name is an atom")));
+            let code = Code::BadCharset { allowed: allowed.into() };
+            let text = "SEARCH charset not supported";
+            self.server.enqueue_status(Status::no(Some(tag), Some(code), text).unwrap());
+            return;
+        }
+        match self.found(criteria, uid) {
+            Ok(ids) => {
+                self.server.enqueue_data(Data::Search(ids));
+                enqueue_ok(&mut self.server, tag, "SEARCH completed");
+            }
+            Err(e) => {
+                log::error!("IMAP SEARCH body error: {e}");
+                enqueue_no(&mut self.server, tag, "SEARCH failed");
+            }
+        }
+    }
+
+    fn found(&self, criteria: &[SearchKey<'_>], uid: bool) -> Result<Vec<NonZeroU32>, StoreError> {
+        let needs_body = criteria.iter().any(search::needs_body);
+        let mut ids = Vec::new();
+        for (idx, message) in self.session.messages().iter().enumerate() {
+            let body = if needs_body { self.body(message.header.id)? } else { String::new() };
+            let seq = session::seq(idx);
+            let candidate = search::Candidate {
+                seq,
+                last_seq: self.session.max_value(false),
+                last_uid: self.session.max_value(true),
+                message,
+                body: &body,
+                node_id: self.node_id,
+            };
+            if criteria.iter().all(|key| candidate.matches(key)) {
+                ids.push(if uid { message.uid } else { seq });
+            }
+        }
+        Ok(ids)
     }
 
     fn store(
@@ -367,19 +430,35 @@ impl Connection<'_> {
         permitted
     }
 
-    fn store_seen(&mut self, idx: usize, seen: bool) {
+    fn store_seen(&mut self, idx: usize, seen: bool) -> bool {
         let header = &self.session.messages()[idx].header;
         if header.read() == seen {
-            return;
+            return false;
         }
         let read_at = seen.then(|| self.clock.now());
-        let persisted = match read_at {
+        match self.persist_seen(header, read_at) {
+            Ok(()) => {
+                self.session.set_read_at(idx, read_at);
+                true
+            }
+            Err(e) => {
+                log::error!("IMAP STORE \\Seen error: {e}");
+                false
+            }
+        }
+    }
+
+    fn persist_seen(
+        &self,
+        header: &message::Header,
+        read_at: Option<jiff::Timestamp>,
+    ) -> Result<(), StoreError> {
+        if header.category().is_some() {
+            return Ok(());
+        }
+        match read_at {
             Some(at) => self.messages.mark_read(header.id, at),
             None => self.messages.mark_unread(header.id),
-        };
-        match persisted {
-            Ok(()) => self.session.set_read_at(idx, read_at),
-            Err(e) => log::error!("IMAP STORE \\Seen error: {e}"),
         }
     }
 
@@ -523,9 +602,11 @@ pub(crate) enum FetchItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyItem {
     Structure,
+    ExtensibleStructure,
     Rfc822,
+    Rfc822Header,
     Rfc822Text,
-    Section { section: Option<Section<'static>>, partial: Option<(u32, NonZeroU32)> },
+    Section { section: Option<Section<'static>>, partial: Option<(u32, NonZeroU32)>, peek: bool },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -556,18 +637,30 @@ fn fetch_item(name: &MessageDataItemName<'_>) -> Result<FetchItem, Unsupported> 
 fn body_item(name: &MessageDataItemName<'_>) -> Result<BodyItem, Unsupported> {
     match name {
         MessageDataItemName::Body => Ok(BodyItem::Structure),
+        MessageDataItemName::BodyStructure => Ok(BodyItem::ExtensibleStructure),
         MessageDataItemName::Rfc822 => Ok(BodyItem::Rfc822),
+        MessageDataItemName::Rfc822Header => Ok(BodyItem::Rfc822Header),
         MessageDataItemName::Rfc822Text => Ok(BodyItem::Rfc822Text),
-        MessageDataItemName::BodyExt { section, partial, .. } => Ok(BodyItem::Section {
+        MessageDataItemName::BodyExt { section, partial, peek } => Ok(BodyItem::Section {
             section: section.clone().map(IntoStatic::into_static),
             partial: *partial,
+            peek: *peek,
         }),
         _ => Err(Unsupported),
     }
 }
 
-fn is_body_item(item: &FetchItem) -> bool {
-    matches!(item, FetchItem::Body(_))
+fn needs_body(item: &FetchItem) -> bool {
+    matches!(item, FetchItem::Body(_) | FetchItem::Rfc822Size)
+}
+
+fn sets_seen(item: &FetchItem) -> bool {
+    matches!(
+        item,
+        FetchItem::Body(
+            BodyItem::Rfc822 | BodyItem::Rfc822Text | BodyItem::Section { peek: false, .. }
+        )
+    )
 }
 
 fn build_body_item(
@@ -578,11 +671,16 @@ fn build_body_item(
 ) -> MessageDataItem<'static> {
     match item {
         BodyItem::Structure => MessageDataItem::Body(structure(body)),
+        BodyItem::ExtensibleStructure => MessageDataItem::BodyStructure(structure(body)),
+        BodyItem::Rfc822Header => {
+            let headers = format!("{}\r\n", rfc822::headers(header, node_id));
+            MessageDataItem::Rfc822Header(string_to_nstring(&headers))
+        }
         BodyItem::Rfc822 => {
             MessageDataItem::Rfc822(string_to_nstring(&rfc822::render(header, body, node_id)))
         }
         BodyItem::Rfc822Text => MessageDataItem::Rfc822Text(string_to_nstring(body)),
-        BodyItem::Section { section, partial } => {
+        BodyItem::Section { section, partial, .. } => {
             let headers = rfc822::headers(header, node_id);
             let data = section_text(section.as_ref(), &headers, body)
                 .and_then(|text| Literal::try_from(octets(text, *partial)).ok());
@@ -689,11 +787,10 @@ fn build_fetch_response(
                 result.extend(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
-                let size = body.map_or(msg.header.body_length, |b| {
-                    rfc822::render(&msg.header, b, node_id).len()
-                });
-                let size = u32::try_from(size).unwrap_or(u32::MAX);
-                result.push(MessageDataItem::Rfc822Size(size));
+                result.extend(body.map(|b| {
+                    let size = rfc822::render(&msg.header, b, node_id).len();
+                    MessageDataItem::Rfc822Size(u32::try_from(size).unwrap_or(u32::MAX))
+                }));
             }
             FetchItem::Body(item) => {
                 result.extend(body.map(|b| build_body_item(item, &msg.header, b, node_id)));
@@ -709,10 +806,13 @@ fn build_fetch_response(
     result
 }
 
-fn permanent_flags(access: Access) -> Vec<FlagPerm<'static>> {
-    match access {
-        Access::ReadWrite => vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)],
-        Access::ReadOnly => Vec::new(),
+fn permanent_flags(access: Access, mailbox: &session::Mailbox) -> Vec<FlagPerm<'static>> {
+    match (access, mailbox) {
+        (Access::ReadOnly, _) => Vec::new(),
+        (Access::ReadWrite, session::Mailbox::Inbox) => {
+            vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]
+        }
+        (Access::ReadWrite, session::Mailbox::Bulletins(_)) => vec![FlagPerm::Flag(Flag::Deleted)],
     }
 }
 

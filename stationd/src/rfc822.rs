@@ -113,10 +113,6 @@ pub fn subject(text: &str) -> String {
     field("Subject", &Text::new(text))
 }
 
-fn mailbox(name: &str, call: &str, node_id: &station::Id) -> String {
-    field(name, &Address::new_address(None::<&str>, address(call, node_id)))
-}
-
 pub fn sender_address(from: &message::Originator, node_id: &station::Id) -> String {
     match from {
         message::Originator::Station(sender) => address(sender, node_id),
@@ -128,13 +124,15 @@ pub fn from(originator: &message::Originator, node_id: &station::Id) -> String {
     field("From", &Address::new_address(None::<&str>, sender_address(originator, node_id)))
 }
 
-fn to(dst: &message::Destination, node_id: &station::Id) -> String {
+pub fn recipient_address(dst: &message::Destination, node_id: &station::Id) -> String {
     match dst {
-        message::Destination::Station { to, .. } => mailbox("To", to, node_id),
-        message::Destination::Email(address) => {
-            field("To", &Address::new_address(None::<&str>, address.to_string()))
-        }
+        message::Destination::Station { to, .. } => address(to, node_id),
+        message::Destination::Email(address) => address.to_string(),
     }
+}
+
+fn to(dst: &message::Destination, node_id: &station::Id) -> String {
+    field("To", &Address::new_address(None::<&str>, recipient_address(dst, node_id)))
 }
 
 pub fn date(at: Timestamp) -> String {

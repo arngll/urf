@@ -10,5 +10,6 @@
 //! Protocol handling uses the `imap-next` crate; this module provides
 //! the application-level session state and message store wiring.
 
+mod search;
 pub mod server;
 mod session;

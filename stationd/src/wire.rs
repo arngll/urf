@@ -26,6 +26,10 @@ pub fn dot_stuffed(text: &str) -> String {
     out
 }
 
+pub(crate) fn crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 /// A received line with its leading dot taken back off.
 pub fn unstuffed(line: &str) -> &str {
     line.strip_prefix('.').filter(|rest| !rest.is_empty()).unwrap_or(line)
