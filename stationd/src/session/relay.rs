@@ -34,6 +34,9 @@ impl Master {
     pub(super) fn new(fd: OwnedFd) -> io::Result<Self> {
         let flags = rustix::fs::fcntl_getfl(&fd)?;
         rustix::fs::fcntl_setfl(&fd, flags | rustix::fs::OFlags::NONBLOCK)?;
+        // SAFETY: `fd` is an open `OwnedFd` that we give to the `AsyncFd`, so
+        // it stays open as long as the `AsyncFd` does and always names the same
+        // terminal.
         Ok(Self(unsafe { AsyncFd::register(fd) }?))
     }
 }

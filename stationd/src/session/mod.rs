@@ -123,6 +123,10 @@ impl Manager {
         command.stdin(stdio(child_end)?).stdout(stdio(child_end)?).stderr(stdio(child_end)?);
         let station = station.as_raw_fd();
         let controlling = matches!(program.attach, Attach::Pty { .. });
+        // SAFETY: `inherit` runs in the child between `fork` and `exec`, so it
+        // may make only calls that are safe in a signal handler. It makes
+        // system calls through rustix and allocates nothing. `station` is open
+        // then, because our caller borrows it to us until `spawn` returns.
         unsafe {
             command.pre_exec(move || inherit(station, controlling));
         }
@@ -245,13 +249,24 @@ impl Manager {
 fn inherit(station: RawFd, controlling: bool) -> std::io::Result<()> {
     if controlling {
         rustix::process::setsid()?;
+        // SAFETY: Descriptor 0 is open. `spawn` gives the command a standard
+        // input, and that is in place before `inherit` runs. The borrow ends
+        // with this statement.
         rustix::process::ioctl_tiocsctty(unsafe { rustix::fd::BorrowedFd::borrow_raw(0) })?;
     }
     if station == STATION_SOCKET {
+        // SAFETY: `station` is the program's end of the station socket, which
+        // `spawn` borrows until the child has started, so it is open here.
         let fd = unsafe { rustix::fd::BorrowedFd::borrow_raw(station) };
         return Ok(rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty())?);
     }
+    // SAFETY: Nothing establishes that descriptor 3 is open or that we own it,
+    // which an `OwnedFd` is meant to show. We use it only to name the
+    // descriptor that `dup2` replaces, and we forget it below, so it is never
+    // closed here.
     let mut three = unsafe { OwnedFd::from_raw_fd(STATION_SOCKET) };
+    // SAFETY: `station` is the program's end of the station socket, which
+    // `spawn` borrows until the child has started, so it is open here.
     let duplicated =
         rustix::io::dup2(unsafe { rustix::fd::BorrowedFd::borrow_raw(station) }, &mut three);
     std::mem::forget(three);
