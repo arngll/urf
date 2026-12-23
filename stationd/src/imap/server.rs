@@ -155,6 +155,7 @@ impl Connection<'_> {
                 self.refresh();
                 enqueue_ok(&mut self.server, tag, "NOOP completed");
             }
+            CommandBody::Subscribe { mailbox } => self.subscribe(tag, &mailbox),
             body => self.message_command(tag, body),
         }
     }
@@ -173,7 +174,39 @@ impl Connection<'_> {
             CommandBody::Check => self.check(tag),
             CommandBody::Close => self.close(tag),
             CommandBody::Expunge => self.expunge(tag),
+            body => self.refuse(tag, &body),
+        }
+    }
+
+    fn refuse(&mut self, tag: Tag, body: &CommandBody<'_>) {
+        if self.authenticated(&tag).is_none() {
+            return;
+        }
+        match body {
+            CommandBody::Create { .. }
+            | CommandBody::Delete { .. }
+            | CommandBody::Rename { .. } => {
+                enqueue_no(&mut self.server, tag, "Mailboxes cannot be made, deleted or renamed");
+            }
+            CommandBody::Append { .. } | CommandBody::Copy { .. } => {
+                enqueue_no(&mut self.server, tag, "Messages cannot be added to a mailbox");
+            }
+            CommandBody::Unsubscribe { .. } => {
+                enqueue_no(&mut self.server, tag, "Every mailbox is subscribed to");
+            }
             _ => enqueue_bad(&mut self.server, tag, "Command not supported"),
+        }
+    }
+
+    fn subscribe(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
+        if self.authenticated(&tag).is_none() {
+            return;
+        }
+        match mailbox_name(mailbox).parse::<session::Mailbox>() {
+            Ok(_) => enqueue_ok(&mut self.server, tag, "SUBSCRIBE completed"),
+            Err(session::NoSuchMailbox) => {
+                enqueue_no(&mut self.server, tag, "No such mailbox");
+            }
         }
     }
 
