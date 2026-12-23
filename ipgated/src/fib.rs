@@ -14,6 +14,8 @@ pub(crate) mod linux;
 ))]
 pub(crate) mod route;
 
+const MOST_NEXT_HOPS: usize = 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Address {
     pub(crate) address: IpAddr,
@@ -73,8 +75,15 @@ impl<K: Kernel> Fib<K> {
             return Ok(hop);
         }
         let hop = self.kernel.next_hop(destination).await?;
-        self.next_hops.insert(destination, hop);
+        self.keep(destination, hop);
         Ok(hop)
+    }
+
+    fn keep(&mut self, destination: IpAddr, hop: IpAddr) {
+        if self.next_hops.len() == MOST_NEXT_HOPS {
+            self.next_hops.clear();
+        }
+        self.next_hops.insert(destination, hop);
     }
 
     pub(crate) async fn addresses(&mut self) -> io::Result<Vec<Address>> {

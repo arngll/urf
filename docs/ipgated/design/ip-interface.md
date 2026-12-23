@@ -522,7 +522,8 @@ the destination is on the link.  Otherwise the next hop is a gateway,
 and `fib` asks the kernel which one it chose, by a route lookup for the
 destination on this interface, over rtnetlink on Linux and the routing
 socket elsewhere.  It keeps the answers, and discards them all when the
-kernel reports that a route has changed.  The kernel's table, which the
+kernel reports that a route has changed, or when it holds 1024 and needs
+room for another.  The kernel's table, which the
 operator sets with `ip route` or `route add`, is therefore the only
 routing table, as it was for the kernel's AX.25 device.  `fib` also
 keeps track of the addresses that the operator gives the device, since
