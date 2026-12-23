@@ -80,3 +80,28 @@ fn check_names_every_key_its_schema_refuses() {
         )
     );
 }
+
+#[test]
+fn check_says_that_ubbnode_is_served_at_a_unix_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("aprsd.kdl");
+    std::fs::write(
+        &config,
+        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+         serve {\n    address unix \"/run/aprsd/aprs.sock\"\n}\n\
+         aprs {\n    id \"KZ2X-5\"\n}\n",
+    )
+    .unwrap();
+    let output = check(config.to_str().unwrap());
+    assert_eq!(
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
+        (
+            Some(0),
+            "packetd: unix:/run/packetd/sessions.sock\n\
+             serve: unix /run/aprsd/aprs.sock\n\
+             aprs: KZ2X-5 on every port packetd offers\n"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
