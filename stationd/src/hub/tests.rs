@@ -201,3 +201,25 @@ fn an_invitation_goes_to_the_station_invited() {
     let invited = Event::Invited { topic: dx(), from: here("W1AW", "Hiram"), to: "kz2x".into() };
     assert_eq!(hub.take_sent(), [to_station("KZ2X", down(1, invited))]);
 }
+
+#[test]
+fn a_post_from_a_caller_in_chat_is_that_members_line_in_the_topic_they_are_in() {
+    let mut hub = hub();
+    let w1aw = hub.seat(id("W1AW"));
+    hub.join(w1aw, &general(), named("Hiram"));
+    hub.take_sent();
+    hub.post(id("W1AW"), dx(), "hello".into());
+    let said = down(2, line(&general(), here("W1AW", "Hiram"), "hello", None));
+    assert_eq!(hub.take_sent(), [to_topic(&general(), said)]);
+    assert_eq!(hub.topics(), [(general(), vec![here("W1AW", "Hiram")])]);
+}
+
+#[test]
+fn a_post_from_a_caller_not_in_chat_is_kept_and_leaves_no_empty_topic() {
+    let mut hub = hub();
+    hub.post(id("K9WEB"), dx(), "hello".into());
+    let said = down(1, line(&dx(), here("K9WEB", ""), "hello", None));
+    assert_eq!(hub.take_sent(), [to_topic(&dx(), said.clone())]);
+    assert_eq!(hub.history(&dx()), [said]);
+    assert_eq!(hub.topics(), []);
+}

@@ -127,3 +127,43 @@ fn here(call: &str) -> Member {
         attributes: Attributes { name: call.to_owned(), ..Attributes::default() },
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_web_post_joins_its_poster_on_the_chat_link_and_the_timer_logs_them_out() {
+    let config = Config {
+        node_id: id("N7LEM"),
+        alias: None,
+        links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let publisher = listening::publisher();
+    let chat = spawn(config, None, publisher, Clock::fixed(NOW), cancel.clone());
+    let (near, far) = urf::circuit::pair(64);
+    assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
+    let mut peer = Peer { circuit: far, held: Vec::new() };
+    let keepalive =
+        LinkMessage::Frame(protocol::frame_keepalive(&id("N7LEM"), &id("VK2DOT"), VERSION));
+    peer.says(LinkMessage::Handshake("*RTL".into())).await;
+    peer.until(&keepalive).await;
+    let bob = protocol::frame_join(&id("VK2DOT"), &id("G4ABC"), "Bob", "UK");
+    peer.says(LinkMessage::Frame(bob)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    chat.service().post(id("K9WEB"), general(), "hello".into()).await;
+
+    let (node, poster) = (id("N7LEM"), id("K9WEB"));
+    assert_eq!(
+        [peer.heard().await, peer.heard().await, peer.heard().await],
+        [
+            LinkMessage::Frame(protocol::frame_join(&node, &poster, "K9WEB", "")),
+            LinkMessage::Frame(protocol::frame_topic(&node, &poster, "General")),
+            LinkMessage::Frame(protocol::frame_data(&node, &poster, "hello")),
+        ]
+    );
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(
+        [peer.heard().await, peer.heard().await],
+        [LinkMessage::Frame(protocol::frame_leave(&node, &poster, "K9WEB", "")), keepalive]
+    );
+    cancel.cancel();
+}
