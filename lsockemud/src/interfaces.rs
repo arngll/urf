@@ -144,8 +144,8 @@ impl Interface {
     }
 }
 
-pub(crate) fn mtu_given(ifreq: &Ifreq, privilege: Privilege) -> Result<u32, Errno> {
-    privilege.admitted()?;
+pub(crate) fn requested_mtu(ifreq: &Ifreq, privilege: Privilege) -> Result<u32, Errno> {
+    privilege.require_privileged()?;
     ifreq.mtu()
 }
 

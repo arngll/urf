@@ -149,20 +149,20 @@ impl Ifreq {
     }
 
     pub(crate) fn with_flags(self, flags: i16) -> Self {
-        self.written(UNION, &flags.to_ne_bytes())
+        self.with_bytes_at(UNION, &flags.to_ne_bytes())
     }
 
     pub(crate) fn with_index(self, index: u32) -> Self {
-        self.written(UNION, &index.to_ne_bytes())
+        self.with_bytes_at(UNION, &index.to_ne_bytes())
     }
 
     pub(crate) fn with_name(self, name: &interface::Name) -> Self {
         let name = name.as_str().as_bytes();
-        self.written(0, name).written(name.len(), &[0])
+        self.with_bytes_at(0, name).with_bytes_at(name.len(), &[0])
     }
 
     pub(crate) fn with_mtu(self, mtu: u32) -> Self {
-        self.written(UNION, &mtu.to_ne_bytes())
+        self.with_bytes_at(UNION, &mtu.to_ne_bytes())
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -170,7 +170,7 @@ impl Ifreq {
     }
 
     fn with_sockaddr(self, family: libc::sa_family_t, data: &[u8]) -> Self {
-        self.written(UNION, &family.to_ne_bytes()).written(SA_DATA, data)
+        self.with_bytes_at(UNION, &family.to_ne_bytes()).with_bytes_at(SA_DATA, data)
     }
 
     fn union_int(&self) -> [u8; INT] {
@@ -182,7 +182,7 @@ impl Ifreq {
         ax25::address(octets).ok()
     }
 
-    fn written(mut self, at: usize, octets: &[u8]) -> Self {
+    fn with_bytes_at(mut self, at: usize, octets: &[u8]) -> Self {
         self.0[at..at + octets.len()].copy_from_slice(octets);
         self
     }

@@ -244,20 +244,18 @@ impl Packet {
 
     fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         match (level, self.kind) {
-            (libc::SOL_SOCKET, _) => self.socket_option(name, length),
+            (libc::SOL_SOCKET, _) => {
+                let level = SocketLevel {
+                    kind: self.kind.number(),
+                    domain: libc::AF_PACKET,
+                    protocol: 0,
+                    listening: false,
+                };
+                level.option(name, length, &mut None)
+            }
             (_, Type::Packet) => Err(Errno::OPNOTSUPP),
             (_, Type::Raw | Type::Dgram) => Err(Errno::NOPROTOOPT),
         }
-    }
-
-    fn socket_option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        let level = SocketLevel {
-            kind: self.kind.number(),
-            domain: libc::AF_PACKET,
-            protocol: 0,
-            listening: false,
-        };
-        level.option(name, length, &mut None)
     }
 
     fn send_to(&self, address: &[u8], payload: &[u8], interfaces: &Interfaces) -> Decision {

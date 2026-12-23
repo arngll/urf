@@ -84,10 +84,10 @@ async fn run<P: Protocol>(
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(command) => arrivals.obey(command, &endpoint).await,
+                Some(command) => arrivals.carry_out(command, &endpoint).await,
                 None => break,
             },
-            Some(arrival) = endpoint.next() => arrivals.arrived(arrival).await,
+            Some(arrival) = endpoint.next() => arrivals.handle_arrival(arrival).await,
             Ok(()) = bound.changed() => {
                 if !*bound.borrow() {
                     arrivals.calls.clear();
@@ -99,7 +99,7 @@ async fn run<P: Protocol>(
 }
 
 impl<P: Protocol> Arrivals<P> {
-    async fn obey(&mut self, command: Command<P>, endpoint: &packet::Endpoint<P>) {
+    async fn carry_out(&mut self, command: Command<P>, endpoint: &packet::Endpoint<P>) {
         match command {
             Command::Dial { dial, reply } => {
                 let dialing = endpoint.dial(dial);
@@ -127,7 +127,7 @@ impl<P: Protocol> Arrivals<P> {
         }
     }
 
-    async fn arrived(&mut self, arrival: Arrival<P>) {
+    async fn handle_arrival(&mut self, arrival: Arrival<P>) {
         match arrival {
             Arrival::Ring(rung) => {
                 let ring = self.ring(rung);

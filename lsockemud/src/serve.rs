@@ -18,7 +18,7 @@ use urf::packet;
 use urf::retry::Backoff;
 
 use crate::files::Files;
-use crate::interfaces::{Index, Interface, Interfaces, Ports, mtu_given};
+use crate::interfaces::{Index, Interface, Interfaces, Ports, requested_mtu};
 use crate::linux::{self, Ifreq, Ioctl};
 use crate::pair::{Cookie, End, Incoming, Message, Received};
 use crate::socket::{Handle, Host, Privilege, Socket, Table};
@@ -225,19 +225,20 @@ impl Service {
         };
         match ioctl {
             Ioctl::HardwareAddress => {
-                given(&ifreq.with_hardware_address(interface.addressing.address()))
+                reply_with(&ifreq.with_hardware_address(interface.addressing.address()))
             }
-            Ioctl::Flags => given(&ifreq.with_flags(self.flags(interface).await)),
-            Ioctl::Index => given(&ifreq.with_index(interface.index.get())),
-            Ioctl::Name => given(&ifreq.with_name(&interface.name)),
-            Ioctl::Mtu => given(&ifreq.with_mtu(interface.mtu)),
-            Ioctl::SetHardwareAddress => {
-                restated(ifreq.hardware_address() == Some(interface.addressing.address()))
-            }
-            Ioctl::SetFlags => restated(ifreq.flags() == self.flags(interface).await),
+            Ioctl::Flags => reply_with(&ifreq.with_flags(self.flags(interface).await)),
+            Ioctl::Index => reply_with(&ifreq.with_index(interface.index.get())),
+            Ioctl::Name => reply_with(&ifreq.with_name(&interface.name)),
+            Ioctl::Mtu => reply_with(&ifreq.with_mtu(interface.mtu)),
+            Ioctl::SetHardwareAddress => accept_if_unchanged(
+                &ifreq.hardware_address(),
+                &Some(interface.addressing.address()),
+            ),
+            Ioctl::SetFlags => accept_if_unchanged(&ifreq.flags(), &self.flags(interface).await),
             Ioctl::SetMtu => {
-                let given = mtu_given(&ifreq, Privilege::new(uid));
-                let set = given.map(|mtu| self.set_mtu(interface.index, mtu));
+                let requested = requested_mtu(&ifreq, Privilege::new(uid));
+                let set = requested.map(|mtu| self.set_mtu(interface.index, mtu));
                 Response::replied(Reply::from_result(set.map(|()| Vec::new())))
             }
             Ioctl::SetAddress => Response::failed(Errno::PERM),
@@ -347,12 +348,12 @@ fn interface_request<'a>(
     Ok((ioctl, ifreq, interface))
 }
 
-fn given(ifreq: &Ifreq) -> Response {
+fn reply_with(ifreq: &Ifreq) -> Response {
     Response::replied(Reply::done(ifreq.as_bytes().to_vec()))
 }
 
-fn restated(restates: bool) -> Response {
-    if restates {
+fn accept_if_unchanged<T: PartialEq>(asked: &T, current: &T) -> Response {
+    if asked == current {
         Response::replied(Reply::done(Vec::new()))
     } else {
         Response::failed(Errno::PERM)

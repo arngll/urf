@@ -769,7 +769,7 @@ fn administered(
     privilege: Privilege,
     interfaces: &Interfaces,
 ) -> Result<Administered, Errno> {
-    privilege.admitted()?;
+    privilege.require_privileged()?;
     let change = match Admin::read(name, argument)? {
         Admin::AddRoute { route, digipeaters: via } => {
             if interfaces.by_address(Address::Rose(route.address)).is_some() {

@@ -36,7 +36,7 @@ pub unsafe extern "C-unwind" fn read(fd: c_int, buffer: *mut c_void, length: siz
     // SAFETY: The caller of `read` must pass a `buffer` that is valid for
     // writes of `length` octets, and we pass both on unchanged.
     let received = unsafe { kernel::read(fd, buffer, length) };
-    receive.result(length, received)
+    receive.complete(length, received)
 }
 
 #[cfg(target_env = "gnu")]
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn readv(fd: c_int, buffers: *const iovec, count: c_int) -
     // and the caller of `readv` must have passed that many valid `iovec`
     // structures.
     let asked = unsafe { requested_length(buffers, count) };
-    receive.result(asked, received)
+    receive.complete(asked, received)
 }
 
 #[unsafe(no_mangle)]
@@ -97,9 +97,9 @@ pub unsafe extern "C" fn recv(
     if received >= 0
         && let Some(attached) = rights.attached(&message)
     {
-        return receive.with_attached(received, attached);
+        return receive.complete_with_attached(received, attached);
     }
-    receive.result(length, received)
+    receive.complete(length, received)
 }
 
 #[cfg(target_env = "gnu")]
@@ -356,7 +356,7 @@ impl Receive {
         Self { fd, flags, entered: clock::monotonic() }
     }
 
-    fn result(self, asked: usize, received: ssize_t) -> ssize_t {
+    fn complete(self, asked: usize, received: ssize_t) -> ssize_t {
         if received != 0 || asked == 0 {
             return received;
         }
@@ -366,7 +366,7 @@ impl Receive {
         }
     }
 
-    fn with_attached(self, received: ssize_t, attached: Descriptor) -> ssize_t {
+    fn complete_with_attached(self, received: ssize_t, attached: Descriptor) -> ssize_t {
         match owner::of(self.fd) {
             Owner::Ours(name) if name.kind == Kind::Seqpacket => {
                 self.give_back(attached);
@@ -447,7 +447,7 @@ unsafe fn copy_back_to_caller(
         return Ok(());
     }
     let address = match attached {
-        Some(file) => address_in(file)?,
+        Some(file) => read_address(file)?,
         None => peer(fd),
     };
     // SAFETY: `name` is not null, so the caller of `copy_back_to_caller`
@@ -467,7 +467,7 @@ impl Address {
     }
 }
 
-fn address_in(file: &Descriptor) -> Result<Address, Errno> {
+fn read_address(file: &Descriptor) -> Result<Address, Errno> {
     let mut room = [0; LONGEST_ADDRESS];
     let Ok(length) = usize::try_from(kernel::pread(file.raw(), &mut room, 0)) else {
         return Err(Errno::last());

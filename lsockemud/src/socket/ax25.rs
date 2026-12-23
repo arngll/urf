@@ -936,7 +936,7 @@ fn administered(
     privilege: Privilege,
     interfaces: &Interfaces,
 ) -> Result<Administered, Errno> {
-    privilege.admitted()?;
+    privilege.require_privileged()?;
     match Admin::read(name, argument)? {
         Admin::AddRoute(route) => {
             let port = route_port_at(route.port, interfaces)?;

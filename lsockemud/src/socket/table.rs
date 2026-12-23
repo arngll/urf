@@ -101,14 +101,14 @@ impl Table {
 
 struct Live {
     host: Host,
-    sockets: HashMap<Cookie, Entered>,
+    sockets: HashMap<Cookie, Entry>,
     made: u64,
     running: JoinSet<Cookie>,
     cookies: watch::Sender<HashSet<Cookie>>,
     commands: mpsc::WeakSender<Command>,
 }
 
-struct Entered {
+struct Entry {
     handle: Handle,
     made: u64,
 }
@@ -127,20 +127,20 @@ impl Live {
             tokio::select! {
                 Some(Ok(cookie)) = self.running.join_next() => self.closed(cookie),
                 command = commands.recv() => match command {
-                    Some(command) => self.obey(command),
+                    Some(command) => self.carry_out(command),
                     None => break,
                 },
             }
         }
     }
 
-    fn obey(&mut self, command: Command) {
+    fn carry_out(&mut self, command: Command) {
         match command {
             Command::Open { socket, reply } => {
                 let _ = reply.send(self.open(socket));
             }
             Command::Find { cookie, reply } => {
-                let _ = reply.send(self.sockets.get(&cookie).map(|entered| entered.handle.clone()));
+                let _ = reply.send(self.sockets.get(&cookie).map(|entry| entry.handle.clone()));
             }
             Command::Accept { accepted, reply } => {
                 let _ = reply.send(self.accept(*accepted));
@@ -152,10 +152,10 @@ impl Live {
     }
 
     fn newest(&self, family: Family) -> Vec<Handle> {
-        let mut entered: Vec<&Entered> =
-            self.sockets.values().filter(|entered| entered.handle.family() == family).collect();
-        entered.sort_by_key(|entered| Reverse(entered.made));
-        entered.into_iter().map(|entered| entered.handle.clone()).collect()
+        let mut entries: Vec<&Entry> =
+            self.sockets.values().filter(|entry| entry.handle.family() == family).collect();
+        entries.sort_by_key(|entry| Reverse(entry.made));
+        entries.into_iter().map(|entry| entry.handle.clone()).collect()
     }
 
     fn open(&mut self, socket: Socket) -> io::Result<OwnedFd> {
@@ -163,7 +163,7 @@ impl Live {
         let host = self.host.clone();
         let table = self.table()?;
         let handle = Handle::start(cookie, inode, socket, ours, host, table, &mut self.running);
-        self.entered(cookie, handle);
+        self.insert(cookie, handle);
         Ok(program)
     }
 
@@ -173,7 +173,7 @@ impl Live {
         let table = self.table()?;
         let handle =
             Handle::accepted(cookie, inode, accepted, ours, host, table, &mut self.running);
-        self.entered(cookie, handle);
+        self.insert(cookie, handle);
         Ok(program)
     }
 
@@ -182,9 +182,9 @@ impl Live {
         Ok(Table { commands, live: self.cookies.subscribe() })
     }
 
-    fn entered(&mut self, cookie: Cookie, handle: Handle) {
+    fn insert(&mut self, cookie: Cookie, handle: Handle) {
         self.made += 1;
-        self.sockets.insert(cookie, Entered { handle, made: self.made });
+        self.sockets.insert(cookie, Entry { handle, made: self.made });
         self.cookies.send_modify(|cookies| {
             cookies.insert(cookie);
         });

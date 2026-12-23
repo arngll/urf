@@ -499,7 +499,7 @@ fn administered(
     interfaces: &Interfaces,
 ) -> Result<Administered, Errno> {
     let name = AdminName::read(request)?;
-    privilege.admitted()?;
+    privilege.require_privileged()?;
     match Admin::read(name, argument)? {
         Admin::AddRoute { device, route } => added(&device, route, interfaces),
         Admin::DeleteRoute { device, route } => deleted(&device, &route, interfaces),

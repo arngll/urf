@@ -207,16 +207,16 @@ fn an_interface_keeps_the_mtu_it_was_last_given_and_the_others_keep_theirs() {
 
 #[test]
 fn an_mtu_given_by_a_privileged_caller_is_taken_unless_it_is_negative() {
-    assert_eq!(mtu_given(&mtu_of(b"rose0", 251), Privilege::Privileged), Ok(251));
-    assert_eq!(mtu_given(&mtu_of(b"rose0", 0), Privilege::Privileged), Ok(0));
-    assert_eq!(mtu_given(&mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
-    assert_eq!(mtu_given(&mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
+    assert_eq!(requested_mtu(&mtu_of(b"rose0", 251), Privilege::Privileged), Ok(251));
+    assert_eq!(requested_mtu(&mtu_of(b"rose0", 0), Privilege::Privileged), Ok(0));
+    assert_eq!(requested_mtu(&mtu_of(b"nr0", -1), Privilege::Privileged), Err(Errno::INVAL));
+    assert_eq!(requested_mtu(&mtu_of(b"nr0", i32::MIN), Privilege::Privileged), Err(Errno::INVAL));
 }
 
 #[test]
 fn an_mtu_given_by_an_unprivileged_caller_is_eperm_whatever_it_is() {
-    assert_eq!(mtu_given(&mtu_of(b"rose0", 251), Privilege::Unprivileged), Err(Errno::PERM));
-    assert_eq!(mtu_given(&mtu_of(b"rose0", -1), Privilege::Unprivileged), Err(Errno::PERM));
+    assert_eq!(requested_mtu(&mtu_of(b"rose0", 251), Privilege::Unprivileged), Err(Errno::PERM));
+    assert_eq!(requested_mtu(&mtu_of(b"rose0", -1), Privilege::Unprivileged), Err(Errno::PERM));
 }
 
 #[test]

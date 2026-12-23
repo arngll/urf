@@ -83,7 +83,7 @@ impl Privilege {
         if uid.is_root() || uid == own { Self::Privileged } else { Self::Unprivileged }
     }
 
-    pub(crate) fn admitted(self) -> Result<(), Errno> {
+    pub(crate) fn require_privileged(self) -> Result<(), Errno> {
         match self {
             Self::Privileged => Ok(()),
             Self::Unprivileged => Err(Errno::PERM),
@@ -407,7 +407,7 @@ fn ax25(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socke
     let pid = u8::try_from(protocol).map_err(|_| Errno::INVAL)?;
     let kind = kind.ok_or(Errno::SOCKTNOSUPPORT)?;
     if kind == Kind::Raw {
-        privilege.admitted()?;
+        privilege.require_privileged()?;
     }
     let pid = match (kind, pid) {
         (Kind::Seqpacket | Kind::Dgram, 0 | PF_AX25) => AX25_P_TEXT,
@@ -440,7 +440,7 @@ fn seqpacket_only(kind: Option<Kind>, protocol: i32, socket: Socket) -> Result<S
 }
 
 fn packet(kind: Option<Kind>, protocol: i32, privilege: Privilege) -> Result<Socket, Errno> {
-    privilege.admitted()?;
+    privilege.require_privileged()?;
     let kind = match kind.ok_or(Errno::SOCKTNOSUPPORT)? {
         Kind::Packet => packet::Type::Packet,
         Kind::Raw => packet::Type::Raw,
