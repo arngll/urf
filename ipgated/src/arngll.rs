@@ -251,9 +251,8 @@ impl<V: Carried> Side<V> {
         }
         let destination = Destination::Station(to);
         let frames = self.frames(destination, &packet).ok_or(Refused::TooLong)?;
-        let relay = self.relays.get(&to).copied();
         let sends: Vec<_> =
-            frames.into_iter().map(|frame| self.frame(destination, relay, true, frame)).collect();
+            frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
         let (handle, told) = (self.handle.clone(), self.told.clone());
         tokio::spawn(async move {
             for send in sends {
@@ -273,7 +272,7 @@ impl<V: Carried> Side<V> {
         if !V::is(packet) {
             return Err(Refused::NotCarried);
         }
-        self.unacknowledged(Destination::AllStations, packet);
+        self.transmit(Destination::AllStations, packet);
         Ok(())
     }
 
@@ -281,18 +280,18 @@ impl<V: Carried> Side<V> {
         if !V::is(packet) {
             return Err(Refused::NotCarried);
         }
-        self.unacknowledged(Destination::Group(V::group(to)), packet);
+        self.transmit(Destination::Group(V::group(to)), packet);
         Ok(())
     }
 
     pub(crate) fn ask(&self, target: V, from: V) {
         let (destination, asking) = V::ask(self.address, target, from);
-        self.unacknowledged(destination, &asking);
+        self.transmit(destination, &asking);
     }
 
     pub(crate) fn answer(&self, target: V, asker: Option<(V, Address)>) {
         if let Some((destination, answer)) = V::answer(self.address, target, asker) {
-            self.unacknowledged(destination, &answer);
+            self.transmit(destination, &answer);
         }
     }
 
@@ -309,19 +308,17 @@ impl<V: Carried> Side<V> {
         }
     }
 
-    fn frame(
-        &self,
-        destination: Destination,
-        relay: Option<Address>,
-        acknowledge: bool,
-        payload: Bytes,
-    ) -> arngll::Send {
+    fn frame(&self, destination: Destination, payload: Bytes) -> arngll::Send {
+        let relay = match destination {
+            Destination::Station(to) => self.relays.get(&to).copied(),
+            Destination::AllStations | Destination::Group(_) => None,
+        };
         arngll::Send {
             port: self.port.clone(),
             source: self.address,
             destination,
             relay,
-            acknowledge: Some(acknowledge),
+            acknowledge: Some(!everyone(destination)),
             payload,
             mode: None,
             protocol: Protocol::new(match self.under {
@@ -331,17 +328,19 @@ impl<V: Carried> Side<V> {
         }
     }
 
-    fn unacknowledged(&self, destination: Destination, payload: &Bytes) {
+    fn transmit(&self, destination: Destination, payload: &Bytes) {
         let Some(frames) = self.frames(destination, payload) else {
             let _ = self.told.send(Heard::Unsent);
             return;
         };
         let sends: Vec<_> =
-            frames.into_iter().map(|frame| self.frame(destination, None, false, frame)).collect();
+            frames.into_iter().map(|frame| self.frame(destination, frame)).collect();
+        let acknowledge = !everyone(destination);
         let (handle, told) = (self.handle.clone(), self.told.clone());
         tokio::spawn(async move {
             for send in sends {
-                if handle.send_arngll(send).await.is_err() {
+                let sent = handle.send_arngll(send).await;
+                if !sent.is_ok_and(|sent| sent.acknowledged || !acknowledge) {
                     let _ = told.send(Heard::Unsent);
                     return;
                 }

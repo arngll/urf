@@ -713,10 +713,13 @@ interface is treated as if the network did not carry its protocol.
 
 A packet for one station is sent through the relay named in its
 `neighbor` entry, if there is one, and asks for the MAC acknowledgment.
-If a packet is never acknowledged, the neighbor is unreachable.  An IPv4
-broadcast is sent to all stations.  A multicast packet is sent to its
-group, which is made from the last three octets of an IPv4 group or the
-last seven of an IPv6 one, as ARNCE lays them out.
+If a packet is never acknowledged, the neighbor is unreachable.  An ARP
+reply or a neighbor advertisement to one station is sent in the same
+way, but if it is not acknowledged it is only counted, since no packet
+from the device was lost with it.  An IPv4 broadcast is sent to all
+stations.  A multicast packet is sent to its group, which is made from
+the last three octets of an IPv4 group or the last seven of an IPv6 one,
+as ARNCE lays them out.
 
 ### AR-6LoWPAN
 
