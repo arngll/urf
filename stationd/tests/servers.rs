@@ -118,10 +118,7 @@ fn stationd_answers_each_internet_protocol_it_is_configured_for() {
 
     assert_eq!(heard(ports.smtp, b"", "\r\n"), "220 N7LEM ubb SMTP Service Ready\r\n");
     assert_eq!(heard(ports.pop3, b"", "\r\n"), "+OK N7LEM ubb POP3 server ready\r\n");
-    assert_eq!(
-        heard(ports.nntp, b"", "\r\n"),
-        "200 N7LEM ubbnode NNTP Service Ready (posting ok)\r\n"
-    );
+    assert_eq!(heard(ports.nntp, b"", "\r\n"), "200 N7LEM ubb NNTP server ready (posting ok)\r\n");
     assert_eq!(heard(ports.imap, b"", "\r\n"), "* OK N7LEM IMAP4rev1 ready\r\n");
     assert_eq!(heard(ports.ftp, b"", "\r\n"), "220 ubb BBS FTP server ready\r\n");
     assert_eq!(

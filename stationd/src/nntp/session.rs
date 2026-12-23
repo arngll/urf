@@ -379,6 +379,10 @@ mod tests {
         vec![Response::Reply(text.to_owned())]
     }
 
+    fn fetch_range(category: &str, low: usize, high: usize, listing: Listing) -> Vec<Response> {
+        vec![Response::FetchRange { category: category.into(), low, high, listing }]
+    }
+
     const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
     fn make_session() -> Session {
@@ -408,10 +412,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
-        assert_eq!(
-            session.on_connect(),
-            reply("200 N7LEM ubbnode NNTP Service Ready (posting ok)")
-        );
+        assert_eq!(session.on_connect(), reply("200 N7LEM ubb NNTP server ready (posting ok)"));
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
     }
@@ -512,11 +513,11 @@ mod tests {
         let mut session = make_group_session();
         assert_eq!(
             session.process_line("XOVER 1-10", NOW),
-            vec![Response::FetchXover { category: "WX".into(), low: 1, high: 10 }]
+            fetch_range("WX", 1, 10, Listing::Overview)
         );
         assert_eq!(
             session.process_line("XOVER 5-", NOW),
-            vec![Response::FetchXover { category: "WX".into(), low: 5, high: usize::MAX }]
+            fetch_range("WX", 5, usize::MAX, Listing::Overview)
         );
     }
 
@@ -610,26 +611,57 @@ mod tests {
     }
 
     #[test]
-    fn listgroup_names_the_selected_group_or_selects_the_one_given() {
+    fn listgroup_lists_the_selected_group_or_selects_the_one_given() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("LISTGROUP", NOW), vec![Response::FetchGroup("WX".into())]);
+        assert_eq!(
+            session.process_line("LISTGROUP", NOW),
+            fetch_range("WX", 0, usize::MAX, Listing::Numbers)
+        );
         let mut session = make_session();
         assert_eq!(
             session.process_line("LISTGROUP bbs.dx", NOW),
-            vec![Response::FetchGroup("DX".into())]
+            fetch_range("DX", 0, usize::MAX, Listing::Numbers)
         );
         assert_eq!(session.current_group().map(|c| c.as_str()), Some("DX"));
     }
 
     #[test]
-    fn xhdr_answers_an_empty_header_list() {
+    fn listgroup_takes_a_range_after_the_group() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("LISTGROUP bbs.dx 2-", NOW),
+            fetch_range("DX", 2, usize::MAX, Listing::Numbers)
+        );
+    }
+
+    #[test]
+    fn xhdr_asks_for_the_field_in_a_range_or_in_the_current_article() {
         let mut session = make_group_session();
         assert_eq!(
             session.process_line("XHDR subject 1-10", NOW),
-            vec![
-                Response::Reply("221 Header follows for subject".into()),
-                Response::MultiLine(Vec::new()),
-            ]
+            fetch_range("WX", 1, 10, Listing::Field("subject".into()))
+        );
+        session.process_line("STAT 2", NOW);
+        assert_eq!(
+            session.process_line("XHDR From", NOW),
+            fetch_range("WX", 2, 2, Listing::Field("From".into()))
+        );
+    }
+
+    #[test]
+    fn xhdr_needs_a_field_and_an_article_number() {
+        let mut session = make_group_session();
+        assert_eq!(session.process_line("XHDR", NOW), reply("501 Header name required"));
+        assert_eq!(
+            session.process_line("XHDR subject <10@n7lem>", NOW),
+            reply("501 Give article numbers, not a message-id")
+        );
+        let mut session = make_session();
+        session.process_line("GROUP bbs.empty", NOW);
+        session.set_article_ids(Vec::new());
+        assert_eq!(
+            session.process_line("XHDR subject", NOW),
+            reply("420 No current article selected")
         );
     }
 

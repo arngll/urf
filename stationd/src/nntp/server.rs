@@ -323,6 +323,73 @@ mod tests {
         assert_eq!(headers[0].bid.as_str(), "N7LEM_NNTP_1700000000500");
     }
 
+    async fn transcript(commands: &str) -> String {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        for subject in ["Forecast", "Storm warning", "All clear"] {
+            let new = urf::test_util::new_message(
+                message::Type::Bulletin,
+                "N7LEM",
+                "WX",
+                subject,
+                jiff::Timestamp::constant(1_700_000_000, 0),
+            );
+            ts.stores.messages.create_message(new, "Sunny").unwrap();
+        }
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None);
+        let client = async move {
+            far.write_all(commands.as_bytes()).await.unwrap();
+            let mut heard = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+            heard
+        };
+        let (served, heard) = tokio::join!(server, client);
+        served.unwrap();
+        heard
+    }
+
+    #[tokio::test]
+    async fn listgroup_sends_the_article_numbers_and_a_dot() {
+        assert_eq!(
+            transcript("LISTGROUP bbs.wx\r\nLISTGROUP bbs.wx 2-\r\nSTAT\r\nQUIT\r\n").await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 3 1 3 bbs.wx list follows\r\n\
+             1\r\n\
+             2\r\n\
+             3\r\n\
+             .\r\n\
+             211 3 1 3 bbs.wx list follows\r\n\
+             2\r\n\
+             3\r\n\
+             .\r\n\
+             223 1 <1@n7lem> article exists\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn xhdr_sends_the_field_of_each_article_in_the_range() {
+        assert_eq!(
+            transcript(
+                "GROUP bbs.wx\r\nXHDR subject 2-3\r\nXHDR Message-ID\r\nXHDR X-None 1\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 3 1 3 bbs.wx\r\n\
+             221 Header follows for subject\r\n\
+             2 Storm warning\r\n\
+             3 All clear\r\n\
+             .\r\n\
+             221 Header follows for Message-ID\r\n\
+             1 <1@n7lem>\r\n\
+             .\r\n\
+             221 Header follows for X-None\r\n\
+             1 \r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
     #[test]
     fn a_posted_bulletins_bid_names_the_station_and_the_millisecond() {
         let node = station::Id::parse("N7LEM").unwrap();

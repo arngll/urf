@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use proptest::prelude::*;
 
-use super::{ArticleParts, Response, Session};
+use super::{ArticleParts, Listing, Response, Session};
 use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
@@ -115,22 +115,21 @@ impl Model {
         (0..count).map(|i| message::Id(u32::try_from(40 + 3 * i).unwrap())).collect()
     }
 
-    fn select(&mut self, name: &str) -> Vec<Response> {
+    fn select(&mut self, name: &str) -> Result<message::Recipient, Response> {
         let Some(category) = name
             .to_ascii_lowercase()
             .strip_prefix("bbs.")
             .and_then(|c| (!c.is_empty()).then(|| message::Recipient::from(c)))
         else {
-            return vec![reply("411 No such newsgroup")];
+            return Err(reply("411 No such newsgroup"));
         };
-        self.fetched(category)
+        Ok(category)
     }
 
-    fn fetched(&mut self, category: message::Recipient) -> Vec<Response> {
-        self.articles = self.ids(&category);
+    fn fetched(&mut self, category: &message::Recipient) {
+        self.articles = self.ids(category);
         self.current = (!self.articles.is_empty()).then_some(1);
         self.group = Some(category.clone());
-        vec![Response::FetchGroup(category)]
     }
 
     fn article(&mut self, n: Option<usize>) -> Result<(usize, message::Id), Response> {
@@ -183,12 +182,7 @@ impl Model {
         match fixed {
             Fixed::ModeReader => vec![reply("200 N7LEM reader mode")],
             Fixed::List | Fixed::NewGroups => vec![Response::ListActive],
-            Fixed::Xhdr => match &self.group {
-                None => vec![reply("412 No newsgroup selected")],
-                Some(_) => {
-                    vec![reply("221 Header follows for Subject"), Response::MultiLine(Vec::new())]
-                }
-            },
+            Fixed::Xhdr => self.range(1, 3, Listing::Field("Subject".into())),
             Fixed::Date => vec![reply("111 20231114221320")],
             Fixed::Post => {
                 if self.login.is_none() {
@@ -230,7 +224,13 @@ impl Model {
         if name.is_empty() {
             return vec![reply("501 Group name required")];
         }
-        self.select(name)
+        match self.select(name) {
+            Ok(category) => {
+                self.fetched(&category);
+                vec![Response::FetchGroup(category)]
+            }
+            Err(refused) => vec![refused],
+        }
     }
 
     fn fetch_article(&mut self, parts: &ArticleParts, n: Option<usize>) -> Vec<Response> {
@@ -250,26 +250,35 @@ impl Model {
     }
 
     fn list_group(&mut self, name: Option<&str>) -> Vec<Response> {
-        if let Some(name) = name.filter(|name| !name.is_empty()) {
-            return self.select(name);
-        }
-        match self.group.clone() {
-            Some(group) => self.fetched(group),
-            None => vec![reply("412 No newsgroup selected")],
+        let named = name.filter(|name| !name.is_empty());
+        let category = match named {
+            Some(name) => self.select(name),
+            None => self.group.clone().ok_or(reply("412 No newsgroup selected")),
+        };
+        match category {
+            Ok(category) => {
+                self.fetched(&category);
+                self.range(0, usize::MAX, Listing::Numbers)
+            }
+            Err(refused) => vec![refused],
         }
     }
 
-    fn xover(&self, range: &str) -> Vec<Response> {
-        let Some(category) = &self.group else {
+    fn range(&self, low: usize, high: usize, listing: Listing) -> Vec<Response> {
+        let Some(category) = self.group.clone() else {
             return vec![reply("412 No newsgroup selected")];
         };
+        vec![Response::FetchRange { category, low, high, listing }]
+    }
+
+    fn xover(&self, range: &str) -> Vec<Response> {
         let (low, high) = match range {
             "" => (0, usize::MAX),
             "1-3" => (1, 3),
             "2-" => (2, usize::MAX),
             _ => (4, 4),
         };
-        vec![Response::FetchXover { category: category.clone(), low, high }]
+        self.range(low, high, Listing::Overview)
     }
 }
 
@@ -290,7 +299,10 @@ proptest! {
                     let call = *call;
                     said.extend(session.confirm_auth(proves.then_some(&call)));
                 }
-                Some(Response::FetchGroup(group)) => session.set_article_ids(model.ids(group)),
+                Some(
+                    Response::FetchGroup(group)
+                    | Response::FetchRange { category: group, listing: Listing::Numbers, .. },
+                ) => session.set_article_ids(model.ids(group)),
                 _ => {}
             }
             prop_assert_eq!(&said, &model.step(op, *proves), "after {:?}", op);
