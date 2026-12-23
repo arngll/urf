@@ -1402,6 +1402,17 @@ used in amateur satellite work.
 - Soft-input Viterbi using the demapper's confidence values
 - Puncturing for rate-3/4: delete every other parity bit
 
+Each data bit enters the encoder's register at the most significant end,
+and the pair of channel bits is the parity of the register under G1,
+sent first, and under G2.  A single one bit followed by zeros is
+therefore sent as the binary digits of the generators read from left to
+right, 1111001 as the first bits of the pairs and 1011011 as the second.
+IEEE 802.11a uses the same code with the same order, and its worked
+example (the SIGNAL field of Table G.7, encoded in Table G.8) is the
+test vector for the encoder, for the CPU decoder and for the GPU shader.
+After the data, the encoder adds six zero bits, which return the
+register to zero.
+
 The Viterbi decoder sits between the demapper and L2.  If FEC is
 disabled, the demapper's hard decisions go directly to L2.
 
