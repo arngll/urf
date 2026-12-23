@@ -441,9 +441,17 @@ mod tests {
     #[test]
     fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
         let station = station::Id::parse("KZ2X-7").unwrap();
-        assert_eq!(Name::of_host(Some("newington"), &station).to_string(), "newington");
+        assert_eq!(Name::of_host(Some(&called("newington")), &station).to_string(), "newington");
         assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
-        assert_eq!(Name::of_host(Some(" "), &station).to_string(), "kz2x");
+    }
+
+    #[test]
+    fn a_configured_name_is_taken_whole_or_refused() {
+        assert_eq!("Newington1".parse(), Ok(called("Newington1")));
+        for refused in ["", " ", "kz2x lab", " kz2x", "kz2x\n", "Newington12"] {
+            assert_eq!(refused.parse::<Name>(), Err(NotAName), "{refused:?}");
+        }
+        assert_eq!(NotAName.to_string(), "must be one word of at most 10 characters");
     }
 
     #[test]

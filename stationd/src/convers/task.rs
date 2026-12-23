@@ -486,7 +486,7 @@ mod tests {
     async fn a_line_said_here_crosses_the_convers_link_and_a_line_from_the_peer_is_heard_by_all() {
         let publisher = listening::publisher();
         let config = ConversConfig {
-            host: Some("kz2x".into()),
+            host: Some("kz2x".parse().unwrap()),
             links: vec![id("VK2DOT")],
             ..ConversConfig::default()
         };

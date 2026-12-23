@@ -40,6 +40,32 @@ fn a_station_with_no_link_source_leaves_it_unset() {
     assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
 }
 
+#[test]
+fn a_convers_host_is_one_word_of_at_most_ten_characters() {
+    let read = |host: &str| {
+        let doc: KdlDocument = format!(
+            "station {{ id \"KZ2X\" }}\nservices {{\n    convers {{\n        host \"{host}\"\n    }}\n}}\n"
+        )
+        .parse()
+        .unwrap();
+        parse_station_config(&doc)
+    };
+    let host = read("newington").unwrap().services.unwrap().convers.unwrap().host;
+    assert_eq!(host.map(|host| host.to_string()), Some("newington".to_owned()));
+    assert_eq!(
+        read("kz2x lab").unwrap_err().to_string(),
+        "invalid value for services.convers.host: 'kz2x lab' (must be one word of at most 10 characters)"
+    );
+    assert_eq!(
+        read("newington-ct").unwrap_err().to_string(),
+        "invalid value for services.convers.host: 'newington-ct' (must be one word of at most 10 characters)"
+    );
+    assert_eq!(
+        read("").unwrap_err().to_string(),
+        "invalid value for services.convers.host: '' (must be one word of at most 10 characters)"
+    );
+}
+
 /// Naming packetd is what attaches the station to it.
 #[test]
 fn the_tnc_section_says_where_packetd_is() {
