@@ -2293,7 +2293,9 @@ file's own text, with `find_link`, `find_neigh`, `find_node` and
 reads `ENOTCONN` once its caller disconnects.  The fourth is
 `daemon_start`, after which the program makes and binds a socket in the
 process that goes on.  `libax25`'s address functions use nothing of
-ours, and a program shows that they work beside librax25.  The serial
+ours, and a program shows that they work beside librax25.  Each of these
+programs is linked with `libax25` ahead of librax25, so it calls
+`libax25`'s functions where librax25 has the same ones.  The serial
 line functions act on a device and on lock files under `/var/lock`, and
 have no test.
 

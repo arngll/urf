@@ -188,8 +188,10 @@ cc -static -o program program.c /path/to/lib/librax25.a
 librax25 looks for lsockemud at `/run/lsockemud/lsockemud.sock`, or at
 the path in the environment variable `RAX25_SOCKET` if that is set.  A
 program that is setuid, setgid or has file capabilities ignores the
-variable.  When lsockemud is not running, `socket()` fails with
-`EAFNOSUPPORT`, as it did on a kernel without the family.
+variable, and also `RAX25_CONFIG_DIRECTORY`, which names the directory
+of the port files if it is not `/etc/ax25`.  When lsockemud is not
+running, `socket()` fails with `EAFNOSUPPORT`, as it did on a kernel
+without the family.
 
 ## Building and testing
 

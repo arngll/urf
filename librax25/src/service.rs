@@ -13,6 +13,7 @@ use rax25_wire::{
     Call, Interrupted, LONGEST_MESSAGE, Monotonic, Reply, Request, SOCKET_PATH, SOCKET_VARIABLE,
 };
 
+use crate::environment;
 use crate::errno::{Errno, preserving_errno};
 use crate::kernel::{self, Descriptor};
 use crate::signal::{Blocked, Handler};
@@ -213,11 +214,7 @@ fn lost(errno: Errno, on_signal: OnSignal) -> Failure {
 }
 
 fn service_path() -> OsString {
-    // SAFETY: `getauxval` takes no pointer and has no preconditions. For a type
-    // the kernel did not supply it returns 0.
-    let privileged = unsafe { libc::getauxval(libc::AT_SECURE) } != 0;
-    let named = if privileged { None } else { std::env::var_os(SOCKET_VARIABLE) };
-    named.unwrap_or_else(|| SOCKET_PATH.into())
+    environment::variable(SOCKET_VARIABLE).unwrap_or_else(|| SOCKET_PATH.into())
 }
 
 fn service_address() -> Result<(sockaddr_un, socklen_t), Failure> {

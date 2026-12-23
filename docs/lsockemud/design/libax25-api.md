@@ -29,7 +29,7 @@ gains them a whole group at a time:
 | Group | Declared in | In librax25 |
 |---|---|---|
 | Addresses | `axlib.h` | yes |
-| AX.25 ports | `axconfig.h` | not yet |
+| AX.25 ports | `axconfig.h` | yes |
 | NET/ROM ports | `nrconfig.h` | not yet |
 | ROSE ports | `rsconfig.h` | not yet |
 | The kernel's tables | `procutils.h` | not yet |
@@ -102,10 +102,11 @@ files, and is what the unit tests and the property tests exercise.
 - `ports` is the core of the port files.  A `Table` is what one file
   says, with each port matched to its interface.  What AX.25, NET/ROM
   and ROSE have in common, which is nearly everything, is written once.
-  What differs is described by the trait `Protocol`: the file's name,
-  the type of its interfaces, how its addresses are read, and which
-  fields a line has.  `ports::ax25`, `ports::netrom` and `ports::rose`
-  implement it, each with the shell of its own functions.
+  What differs is described by the trait `Protocol`: the type of its
+  interfaces, how its addresses are read, and which fields a line has.
+  `ports::ax25`, `ports::netrom` and `ports::rose` implement it, each
+  with the shell of its own functions.  `ports::loaded` is what those
+  shells share: it reads a port file and holds the table made from it.
 
 librax25 does not use `urf`'s types for callsigns and ROSE addresses.
 [The layering](../../design/layering.md) keeps its dependencies to
@@ -189,6 +190,14 @@ own documentation.
 | `ax25_aton` | white space after the last word, as in `"KZ2Y VIA RELAY  "` or a line that ends in CR and LF | adds a digipeater with a blank callsign, unless the white space is one character | takes only the digipeaters that are there |
 | `ax25_aton_arglist` | a list with no words | returns 72, with an address it has not written and a count of -1 digipeaters | returns -1 with a message |
 | All but `strupr` and `strlwr` | a null pointer | crashes | returns -1 with a message where the function reads text; `ax25_ntoa` and `rose_ntoa` return the empty string, `ax25_cmp` and `rose_cmp` return 1, and `ax25_validate` returns 0 |
+
+| The functions that load a port file | a callsign with a leading zero in its SSID, `KZ2X-07` | gives the port's address as `KZ2X` | gives it as `KZ2X-7` |
+| The same | a word that is no callsign, such as `KZ_X`, `KZ2X-16`, `KZ2XABC` or `*` | loads the port with that word as its address | reports the line and leaves it out |
+| The same | a callsign with a digipeater's mark, `KZ2X-1*` | gives the port's address as `KZ2X-1*` | gives it as `KZ2X-1` |
+| The same | a number too large for an `int`, such as a packet length of 4294967297 | loads the port with a different number, here 1 | reports the line and leaves it out |
+| The same | a line longer than about 250 characters | reads it as two lines, so the description is cut and the rest is reported as a bad line | reads the whole line |
+| `ax25_config_get_port` | an address of seven zero octets | finds no port, although the manual page says that a zeroed address gives `*` | returns `*`, as for a blank callsign |
+| The functions that find a port by its device or its address | a null pointer | crashes | finds no port |
 
 ## Testing
 

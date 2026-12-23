@@ -89,6 +89,10 @@ starts setuid, setgid or with file capabilities ignores the variable, as
 glibc's `secure_getenv` would, so that whoever starts it cannot point it
 at another daemon.
 
+librax25's versions of libax25's functions read the port files, such as
+`axports`, in `/etc/ax25`.  Set `RAX25_CONFIG_DIRECTORY` to use another
+directory.  The same programs ignore it.
+
 When lsockemud is not running, `socket()` for one of its families fails
 with `EAFNOSUPPORT`, as it did on a kernel built without that family.
 Any other call that the library forwards to lsockemud fails with

@@ -14,6 +14,8 @@ const LARGEST_SSID: u8 = 15;
 const SSID: usize = 6;
 const SSID_BITS: u8 = 0x1e;
 const REPEATED: u8 = 0x80;
+const NO_CALLSIGN: [u8; LONGEST_CALLSIGN] = [b' '; LONGEST_CALLSIGN];
+const ZEROED: [u8; LONGEST_CALLSIGN] = [0; LONGEST_CALLSIGN];
 const SHIFTED_SPACE: u8 = b' ' << 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,14 @@ impl Address {
 
     pub(crate) fn is_valid(self) -> bool {
         self.callsign().into_iter().all(|octet| matches!(octet, b' ' | b'0'..=b'9' | b'A'..=b'Z'))
+    }
+
+    pub(crate) fn has_callsign(self) -> bool {
+        self.callsign() != NO_CALLSIGN
+    }
+
+    pub(crate) fn is_null(self) -> bool {
+        self.ssid() == 0 && matches!(self.callsign(), NO_CALLSIGN | ZEROED)
     }
 
     pub(crate) fn difference(self, other: Self) -> Difference {

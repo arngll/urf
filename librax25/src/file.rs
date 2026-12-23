@@ -3,7 +3,7 @@
 use std::ffi::{CStr, VaList};
 use std::ptr;
 
-use libc::{FILE, c_char, c_int, mode_t};
+use libc::{FILE, c_char, c_int, mode_t, off_t};
 use rax25_wire::{Reply, Request};
 
 use crate::errno::{Errno, returned};
@@ -116,6 +116,30 @@ pub unsafe extern "C-unwind" fn fopen64(path: *const c_char, mode: *const c_char
     // SAFETY: The caller of `fopen64` must pass two null-terminated strings,
     // and we pass both on unchanged.
     unsafe { fopen_or_serve(path, mode) }
+}
+
+pub(crate) fn contents(path: &CStr) -> Result<Vec<u8>, Errno> {
+    let flags = libc::O_RDONLY | libc::O_CLOEXEC;
+    let path = path.as_ptr();
+    // SAFETY: `path` came from a `CStr`, so it is null-terminated, which is
+    // what both `open_or_serve` and `kernel::openat` need.
+    let fd = unsafe {
+        open_or_serve(path, flags, || kernel::openat(libc::AT_FDCWD, path, flags, NO_MODE))
+    };
+    if fd < 0 {
+        return Err(Errno::last());
+    }
+    let file = Descriptor::new(fd);
+    let mut contents = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let read = kernel::pread(file.raw(), &mut buffer, contents.len() as off_t);
+        match usize::try_from(read) {
+            Ok(0) => return Ok(contents),
+            Ok(length) => contents.extend_from_slice(&buffer[..length]),
+            Err(_) => return Err(Errno::last()),
+        }
+    }
 }
 
 unsafe fn mode(flags: c_int, mut arguments: VaList<'_>) -> mode_t {

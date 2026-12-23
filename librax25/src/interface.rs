@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: ISC
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::{mem, ptr};
 
 use libc::{c_char, c_int, c_uint, c_ulong, ifreq};
 
 use crate::errno::Errno;
+use crate::file;
 use crate::ioctl;
 use crate::kernel::{self, Descriptor};
 use crate::memory;
+use crate::ports::Interface;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn if_nametoindex(name: *const c_char) -> c_uint {
@@ -57,6 +59,37 @@ pub unsafe extern "C" fn if_indextoname(index: c_uint, name: *mut c_char) -> *mu
     }
 }
 
+pub(crate) fn up() -> Vec<Interface> {
+    let Ok(listing) = file::contents(c"/proc/net/dev") else { return Vec::new() };
+    let names = listing.split(|&octet| octet == b'\n').filter_map(|line| {
+        let colon = line.iter().rposition(|&octet| octet == b':')?;
+        CString::new(line[..colon].trim_ascii()).ok()
+    });
+    names.filter_map(interface_if_up).collect()
+}
+
+fn interface_if_up(name: CString) -> Option<Interface> {
+    // SAFETY: `ifreq` holds integers, a union of integers and structures of
+    // integers, and a raw pointer. All of them may be zero.
+    let mut request: ifreq = unsafe { mem::zeroed() };
+    // SAFETY: `name` is a `CString`, so its pointer is to a null-terminated
+    // string.
+    unsafe { set_ifr_name(&mut request, name.as_ptr()) }.ok()?;
+    interface_ioctl(libc::SIOCGIFFLAGS, &mut request).ok()?;
+    // SAFETY: `request` started as zeros, so every octet of the union is
+    // initialized, and an `ifru_flags` may have any bit pattern.
+    let flags = unsafe { request.ifr_ifru.ifru_flags };
+    if c_int::from(flags) & libc::IFF_UP == 0 {
+        return None;
+    }
+    interface_ioctl(libc::SIOCGIFHWADDR, &mut request).ok()?;
+    // SAFETY: `request` started as zeros, so every octet of the union is
+    // initialized, and a `sockaddr` may have any bit pattern.
+    let hardware = unsafe { request.ifr_ifru.ifru_hwaddr };
+    let address = hardware.sa_data.map(|octet| octet as u8);
+    Some(Interface { name, kind: hardware.sa_family, address })
+}
+
 unsafe fn set_ifr_name(request: &mut ifreq, name: *const c_char) -> Result<(), Errno> {
     if name.is_null() {
         return Err(Errno(libc::EFAULT));
@@ -80,9 +113,10 @@ fn interface_ioctl(number: c_ulong, request: &mut ifreq) -> Result<(), Errno> {
         return Err(Errno::last());
     }
     let socket = Descriptor::new(fd);
-    // SAFETY: `request` is an `ifreq`, which is what the two requests we are
-    // called with, `SIOCGIFINDEX` and `SIOCGIFNAME`, read and write. We have
-    // borrowed it mutably, so nothing else uses it during the call.
+    // SAFETY: `request` is an `ifreq`, which is what every request we are
+    // called with, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFFLAGS` and
+    // `SIOCGIFHWADDR`, reads and writes. We have borrowed it mutably, so
+    // nothing else uses it during the call.
     if unsafe { ioctl::interface(socket.raw(), number, (&raw mut *request).cast()) } < 0 {
         return Err(Errno::last());
     }

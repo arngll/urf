@@ -8,6 +8,8 @@ mod ax25;
 #[cfg(not(test))]
 mod clock;
 #[cfg(not(test))]
+mod environment;
+#[cfg(not(test))]
 mod errno;
 #[cfg(not(test))]
 mod file;
@@ -23,6 +25,7 @@ mod memory;
 mod message;
 #[cfg(not(test))]
 mod owner;
+mod ports;
 #[cfg(not(test))]
 mod receive;
 mod rose;

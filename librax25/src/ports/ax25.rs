@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: ISC
+
+use libc::{c_char, c_int, sa_family_t};
+
+use super::{Fields, HARDWARE_ADDRESS, NotAPort, Port, Protocol};
+use crate::ax25::{Address, Difference};
+
+#[cfg(not(test))]
+mod shell;
+#[cfg(test)]
+mod tests;
+
+const NO_BACKEND: c_int = 0;
+const KERNEL: c_int = 1;
+const NO_NUMBER: c_int = -1;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Ax25;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Settings {
+    pub(crate) baud: c_int,
+    pub(crate) paclen: c_int,
+    pub(crate) window: c_int,
+}
+
+#[repr(C)]
+pub(crate) struct PortInfo {
+    pub(crate) backend: c_int,
+    pub(crate) call: [c_char; 16],
+    pub(crate) device: [c_char; 64],
+    pub(crate) description: [c_char; 80],
+    pub(crate) baud: c_int,
+    pub(crate) window: c_int,
+    pub(crate) paclen: c_int,
+    pub(crate) port: c_int,
+    pub(crate) channel: c_int,
+    pub(crate) upstream: [c_char; 24],
+    pub(crate) node: [c_char; 32],
+}
+
+impl Protocol for Ax25 {
+    const INTERFACE_TYPE: sa_family_t = libc::ARPHRD_AX25;
+    const KEEPS_A_PORT_WITHOUT_ITS_INTERFACE: bool = true;
+
+    type Address = Address;
+    type Settings = Settings;
+
+    fn parse_address(field: &[u8]) -> Result<Address, NotAPort> {
+        parse_station(field)
+    }
+
+    fn parse_settings(fields: &mut Fields<'_>) -> Result<Settings, NotAPort> {
+        let baud = fields.number("speed", 0)?;
+        let paclen = fields.number("packet length", 1)?;
+        let window = fields.number("window", 1)?;
+        Ok(Settings { baud, paclen, window })
+    }
+
+    fn hardware_address(octets: [u8; HARDWARE_ADDRESS]) -> Address {
+        station_address(octets)
+    }
+
+    fn is_same_address(one: Address, other: Address) -> bool {
+        one.difference(other) == Difference::None
+    }
+}
+
+impl PortInfo {
+    pub(crate) fn of(port: Option<&Port<Ax25>>) -> Self {
+        let mut info = Self {
+            backend: NO_BACKEND,
+            call: [0; 16],
+            device: [0; 64],
+            description: [0; 80],
+            baud: 0,
+            window: 0,
+            paclen: 0,
+            port: NO_NUMBER,
+            channel: NO_NUMBER,
+            upstream: [0; 24],
+            node: [0; 32],
+        };
+        let Some(port) = port else { return info };
+        if port.has_interface() {
+            info.backend = KERNEL;
+        }
+        copy_text(&mut info.call, port.entry.address_text.to_bytes());
+        copy_text(&mut info.device, port.configured_device().to_bytes());
+        copy_text(&mut info.description, port.entry.description.to_bytes());
+        info.baud = port.entry.settings.baud;
+        info.window = port.entry.settings.window;
+        info.paclen = port.entry.settings.paclen;
+        info
+    }
+}
+
+pub(super) fn parse_station(field: &[u8]) -> Result<Address, NotAPort> {
+    match Address::parse(field) {
+        Ok(address) if address.has_callsign() => Ok(address),
+        Ok(_) => Err(NotAPort::Address("the port has no callsign".to_owned())),
+        Err(why) => Err(NotAPort::Address(format!(
+            "\"{}\" is not an AX.25 address: {why}",
+            field.escape_ascii()
+        ))),
+    }
+}
+
+pub(super) fn station_address(octets: [u8; HARDWARE_ADDRESS]) -> Address {
+    let [a, b, c, d, e, f, ssid, ..] = octets;
+    Address([a, b, c, d, e, f, ssid])
+}
+
+fn copy_text(field: &mut [c_char], text: &[u8]) {
+    let room = field.len() - 1;
+    for (slot, octet) in field[..room].iter_mut().zip(text) {
+        *slot = *octet as c_char;
+    }
+}
