@@ -169,6 +169,30 @@ fn polling_passes_over_data_resets_and_losses() {
 }
 
 #[test]
+fn the_largest_unit_a_link_carries_is_the_one_it_reports_now() {
+    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session, 0);
+    assert_eq!(links.largest_unit(via()), None);
+    let segmenting = session::Effective {
+        modulus: urf_protocol::ax25::Modulus::Mod128,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 32_639,
+        segments: true,
+    };
+    let up = session::Established::Ax25(segmenting);
+    attachment.room().unwrap().expect("room").send(Received::Connected(up));
+    assert_eq!(links.poll().up, [via()]);
+    assert_eq!(links.largest_unit(via()), Some(32_639));
+    let started_over = session::Effective { largest_packet: 256, segments: false, ..segmenting };
+    let figures = session::Figures { link: Some(started_over), ..session::Figures::default() };
+    attachment.report_figures(figures);
+    assert_eq!(links.largest_unit(via()), Some(256));
+}
+
+#[test]
 fn forgetting_a_link_logs_what_was_still_queued_for_it() {
     let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
     let (_attachment, session) = session::attach();

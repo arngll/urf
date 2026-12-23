@@ -4590,3 +4590,37 @@ fn a_paclen_set_on_a_pid_circuit_cuts_what_it_writes_and_not_the_text() {
     ];
     assert_eq!(i_frames(&port_rx, Modulus::Mod128), sent);
 }
+
+#[test]
+fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_again() {
+    let (mut lt, frame_tx, _port_rx, text) = connected_at(Modulus::Mod128, false);
+    let (attachment, circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
+    let (attachment, rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    stepped(&mut lt, Instant::now());
+    let link = |ends: [&session::Session; 3]| ends.map(|end| end.figures().link);
+    let v22 = session::Effective {
+        modulus: Modulus::Mod128,
+        largest_packet: 32_639,
+        segments: true,
+        ..v20()
+    };
+    assert_eq!(link([&text, &circuit, &rose]), [Some(v22); 3]);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert_eq!(link([&text, &circuit, &rose]), [Some(v20()); 3]);
+}
+
+#[test]
+fn on_a_v20_link_that_segments_only_text_is_held_to_n1() {
+    let (mut lt, _frame_tx, _port_rx, mut text) =
+        connected_with_session_speaking(segmenting_unnegotiated());
+    assert_eq!(text.try_recv(), Some(segmenting_up()));
+    let (attachment, mut circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
+    let longer = session::Effective { largest_packet: 32_639, segments: true, ..v20() };
+    assert_eq!(circuit.try_recv(), Some(up_with(longer)));
+    stepped(&mut lt, Instant::now());
+    let largest = |end: &session::Session| end.figures().link.map(|link| link.largest_packet);
+    assert_eq!([&text, &circuit].map(largest), [Some(256), Some(32_639)]);
+}

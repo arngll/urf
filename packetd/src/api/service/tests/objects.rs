@@ -222,6 +222,78 @@ async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_list
     assert_eq!(status.established.effective.paclen, 256);
 }
 
+fn xid_that_segments() -> Frame {
+    let parameters = [
+        0x82, 0x80, 0x00, 0x10, 0x02, 0x02, 0x21, 0x00, 0x03, 0x03, 0x82, 0xA8, 0x02, 0x06, 0x02,
+        0x08, 0x00, 0x08, 0x01, 0x04,
+    ];
+    let asked = Frame::command_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Xid, Poll::Poll);
+    Frame::parse(&[&asked.encode()[..], &parameters].concat()).unwrap()
+}
+
+fn ip_datagram() -> Frame {
+    let zero = urf_protocol::ax25::Seq::zero(Modulus::Mod128);
+    let pid = Pid::from(0xCC);
+    let data = Bytes::from_static(b"ip");
+    Frame::command_i(id("KZ2X-7"), id("N7LEM"), zero, zero, Poll::NoPoll, pid, data)
+}
+
+#[tokio::test]
+async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_the_peers_sabm() {
+    let station = station();
+    let client = station.registered().await;
+    let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut text_rings = station.listen(&client, &text.endpoint).await.unwrap();
+    let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let mut ip_rings = station.listen(&client, &ip.endpoint).await.unwrap();
+    let to_us = |kind| Frame::command_u(id("KZ2X-7"), id("N7LEM"), kind, Poll::Poll);
+    station.hears(&to_us(Unnumbered::Sabme));
+    let ring: Ring<Ax25> = rung(&mut text_rings).await;
+    let text = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
+    station.hears(&ip_datagram());
+    let ring: Ring<Ax25> = rung(&mut ip_rings).await;
+    let ip = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
+    let reported = async |effective: &ax25::Effective, largest_packet: u32| {
+        for (up, pid) in [(&text, 0xF0), (&ip, 0xCC)] {
+            let effective = ax25::Effective { pid, ..effective.clone() };
+            let now = ax25::Established { effective, largest_packet, ..up.established.clone() };
+            station
+                .until("CircuitStat gives what the link has now", async || {
+                    let status = station.status(&client, &up.circuit).await.unwrap();
+                    (status.established == now).then_some(())
+                })
+                .await;
+        }
+    };
+
+    let v20 = over_afsk(ax25::Version::V2_0).effective;
+    let v22 = ax25::Effective {
+        version: Some(ax25::Version::V2_2),
+        modulus: Some(Modulus::Mod128),
+        ..v20.clone()
+    };
+    reported(&v22, 256).await;
+    station.hears(&xid_that_segments());
+    reported(&v22, 32_639).await;
+    let mut attached = [
+        station.attach_ax25(&client, &text.circuit).await.unwrap(),
+        station.attach_ax25(&client, &ip.circuit).await.unwrap(),
+    ];
+    assert_eq!(attached[1].reads().await, AttachEvent::Data(Bytes::from_static(b"ip")));
+    for attached in &mut attached {
+        attached.writes(AttachRequest::Data(Bytes::from(vec![0; 600])));
+        attached.sets(paclen(256)).await;
+    }
+
+    station.hears(&to_us(Unnumbered::Sabm));
+    reported(&v20, 256).await;
+    assert_eq!(attached[0].reads().await, AttachEvent::Reset(ax25::Restarted::Remote));
+    for attached in &mut attached {
+        attached.writes(AttachRequest::Data(Bytes::from(vec![0; 257])));
+        assert_eq!(attached.over().await, Some(ErrorReason::Malformed));
+    }
+}
+
 #[tokio::test]
 async fn a_call_is_placed_with_no_larger_a_window_than_its_port_gives() {
     let station = station();
