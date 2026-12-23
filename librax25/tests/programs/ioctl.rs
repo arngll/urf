@@ -73,6 +73,24 @@ fn a_socket_ioctl_of_ours_is_forwarded_and_an_interface_the_kernel_lacks_is_aske
 }
 
 #[test]
+fn a_signal_while_lsockemud_is_asked_about_an_interface_does_not_end_the_request() {
+    let lsockemud = Lsockemud::listen();
+    let mut program =
+        SOURCES.build("interface_interrupted.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let hardware = interface(SIOCGIFHWADDR, ifreq(b"ax0", &[]));
+    let asked = lsockemud.asked(hardware).alone();
+    program.signal_asleep(libc::SIGUSR2);
+    program.printed("  signaled\n");
+    asked.reply(&done_with(ifreq(b"ax0", &AX0_ADDRESS)));
+    let expected = "\x20 signaled\n\
+                    ioctl(SIOCGIFHWADDR, ax0): 0 EDOM\n\
+                    \x20 family: 3\n\
+                    \x20 address: 96 b4 64 b0 40 40 62\n";
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
+#[test]
 fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_has_is_the_kernels() {
     let lsockemud = Lsockemud::listen();
     let program = SOURCES.build("attach.c", Linking::Linked).start(lsockemud.path(), &[]);
