@@ -62,6 +62,7 @@ packetd {
 netrom {
     id "KZ2X"
     alias "KZNODE"
+    own_address "KZ2X-5"
     route "KA5D-7" port="udp0" quality=200 inp3=#true
 }
 
@@ -91,6 +92,7 @@ port "vhf1" {
 |---|---|
 | `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
+| `netrom { own_address ADDRESS }` | A further NET/ROM address that is the station's own, with one `own_address` for each.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says.  An address where a program receives NET/ROM calls, such as that of a NET/ROM interface of lsockemud's, should be listed here unless it is the node's `id`; binding an endpoint there does not add it.  Changing only these addresses does not restart NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255.  With `inp3=#true`, packetd also brings up the link to the neighbor itself, and measures it with INP3. |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses that begin with the prefix, 1 to 10 digits, go to the neighbor `via` on the port.  `mask` is the number of digits that must match, and defaults to the length of the prefix.  Routes for the same prefix are tried in the order the file gives them. |

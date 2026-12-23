@@ -59,8 +59,14 @@ pub(crate) static PORT: Section = Section {
 
 static NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
-pub(crate) static NETROM: Section =
-    Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
+pub(crate) static NETROM: Section = Section {
+    keys: &[
+        key("id", Type::Value),
+        key("alias", Type::Value),
+        key("own_address", Type::Values),
+        NETROM_ROUTE,
+    ],
+};
 
 pub(crate) static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
 
@@ -97,11 +103,22 @@ fn packetd(doc: &KdlDocument) -> Result<crate::dial::Address, Refused> {
 pub(crate) fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {
     const ID: &str = "netrom id";
     let id = kdl_str(doc, "id")?.ok_or_else(|| Refused::Missing(ID.into()))?;
-    let alias = kdl_str(doc, "alias")?
-        .map(|text| Alias::parse(&text).map_err(|e| invalid("netrom alias", &text, e.to_string())))
-        .transpose()?;
+    let alias = netrom_alias(doc)?;
     let routes = nodes_named(doc, "route").map(netrom_route).collect::<Result<Vec<_>, _>>()?;
-    Ok(Netrom { id: station_id_of(ID, &id)?, alias, routes })
+    let own_addresses =
+        nodes_named(doc, "own_address").map(own_address).collect::<Result<_, _>>()?;
+    Ok(Netrom { id: station_id_of(ID, &id)?, alias, own_addresses, routes })
+}
+
+fn netrom_alias(doc: &KdlDocument) -> Result<Option<Alias>, Refused> {
+    kdl_str(doc, "alias")?
+        .map(|text| Alias::parse(&text).map_err(|e| invalid("netrom alias", &text, e.to_string())))
+        .transpose()
+}
+
+fn own_address(node: &KdlNode) -> Result<station::Id, Refused> {
+    const KEY: &str = "netrom own_address";
+    station_id_of(KEY, positional(node, KEY)?)
 }
 
 pub(crate) fn arngll(doc: &KdlDocument) -> Result<arngll::Address, Refused> {

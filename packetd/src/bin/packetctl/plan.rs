@@ -12,8 +12,8 @@ use urf::wire::station::{
 };
 use urf::wire::{ax25, netrom, rose};
 
-fn listed(ids: &[Id]) -> String {
-    ids.iter().map(|id| format!(" {id}")).collect()
+fn listed<'a>(ids: impl IntoIterator<Item = &'a Id>) -> String {
+    ids.into_iter().map(|id| format!(" {id}")).collect()
 }
 
 fn port(port: &PortIdentity) -> String {
@@ -47,11 +47,19 @@ fn rose(node: &rose::Node) -> impl Iterator<Item = String> {
     std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(prefix_block))
 }
 
+fn netrom_node(node: &netrom::Node) -> String {
+    let mut out = format!("netrom node {}", node.address);
+    if let Some(alias) = node.alias {
+        let _ = write!(out, " alias {alias}");
+    }
+    if !node.own_addresses.is_empty() {
+        let _ = write!(out, " own{}", listed(&node.own_addresses));
+    }
+    out
+}
+
 fn station(station: &Station) -> Vec<String> {
-    let netrom = station.netrom.as_ref().map(|node| {
-        let alias = node.alias.map(|alias| format!(" alias {alias}")).unwrap_or_default();
-        format!("netrom node {}{alias}", node.address)
-    });
+    let netrom = station.netrom.as_ref().map(netrom_node);
     let rose = station.rose.iter().flat_map(rose);
     let arngll = station.arngll.map(|address| format!("arngll {address}"));
     netrom.into_iter().chain(rose).chain(arngll).chain(station.ports.iter().map(port)).collect()
@@ -60,7 +68,7 @@ fn station(station: &Station) -> Vec<String> {
 fn neighbor(neighbor: &Neighbor) -> String {
     let mut out = format!("neighbor {} port {}", neighbor.address, neighbor.port);
     if !neighbor.via.is_empty() {
-        let _ = write!(out, " via{}", listed(&neighbor.via));
+        let _ = write!(out, " via{}", listed(neighbor.via.iter()));
     }
     if let Some(mode) = neighbor.mode {
         let _ = write!(out, " mode {mode}");

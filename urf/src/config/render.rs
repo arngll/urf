@@ -33,21 +33,24 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
 fn netrom(netrom: &identity::Netrom) -> KdlNode {
     let mut c = vec![value("id", netrom.id.to_string())];
     c.extend(netrom.alias.map(|alias| value("alias", alias.to_string())));
-    c.extend(netrom.routes.iter().map(|r| {
-        let mut route = node(
-            "route",
-            [
-                entry(r.neighbor.to_string()),
-                prop("port", r.port.as_str()),
-                prop("quality", KdlValue::Integer(i128::from(r.quality.get()))),
-            ],
-        );
-        if r.inp3 {
-            route.push(prop("inp3", true));
-        }
-        route
-    }));
+    c.extend(netrom.own_addresses.iter().map(|id| value("own_address", id.to_string())));
+    c.extend(netrom.routes.iter().map(netrom_route));
     block("netrom", c)
+}
+
+fn netrom_route(r: &identity::NetromRoute) -> KdlNode {
+    let mut route = node(
+        "route",
+        [
+            entry(r.neighbor.to_string()),
+            prop("port", r.port.as_str()),
+            prop("quality", KdlValue::Integer(i128::from(r.quality.get()))),
+        ],
+    );
+    if r.inp3 {
+        route.push(prop("inp3", true));
+    }
+    route
 }
 
 fn rose_prefix(prefix: &crate::types::rose::Address) -> String {

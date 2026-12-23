@@ -186,6 +186,7 @@ nothing answers it over NET/ROM.
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
+| `netrom.own_address` | station ID, repeats | none | A further NET/ROM address that is the station's own, besides `netrom.id`: packetd takes no route to it from a neighbor. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`. |
 
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
