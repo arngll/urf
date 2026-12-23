@@ -7,11 +7,12 @@ to other BPQ nodes by LinBPQ's CHATLINK.  (Talk, from one keyboard to
 another, is a separate service: see
 [keyboard-to-keyboard](../../stationd/design/keyboard-to-keyboard.md).)
 
-CONVERS is the other conference network, which comes from NOS and JNOS.
-An operator from that side expects numbered channels, slash commands,
+CONVERS is another conference network, which comes from NOS and JNOS.
+Operators who are used to it expect numbered channels, slash commands,
 and a host-to-host protocol that joins the conferences of many nodes
-into one network.  CONVERS and chat do the same job over different
-wires, so a station that runs both reaches operators on either.
+into one network.  CONVERS and chat do the same job with different
+protocols, so a station that runs both reaches the operators on either
+network.
 
 ## What is on the wire
 
@@ -30,7 +31,7 @@ a user typing `/who`.  They are written below as `/..` for readability.
 
 | Line | Meaning |
 | --- | --- |
-| `/..HOST <name> <rev>` | The greeting, which identifies the peer.  Only the name is required.  A host that sends no name, or that the far end declines, is hung up on. |
+| `/..HOST <name> <rev>` | The greeting, which identifies the peer.  Only the name is required.  If a host sends no name, or the far end declines it, the far end hangs up. |
 | `/..USER <user> <host> <timestamp> <fromchan> <tochan> [text]` | A user appeared, moved channel, or left.  `fromchan` and `tochan` say which, with -1 for nowhere, so a join is from -1 to the channel and a leave is from the channel to -1.  A user announced again on the channel they are already on is ignored.  The whole conference learns of a user this way. |
 | `/..CMSG <user> <channel> <text>` | What a user said, to everyone on a channel. |
 | `/..UMSG <from> <to> <text>` | What a user said to one other user, wherever they are. |
@@ -46,12 +47,13 @@ Names and hosts are truncated to ten characters.
 
 A user's line beginning with `/` is one of these commands: `?`, `bye`,
 `channel`, `exit`, `help`, `invite`, `msg`, `name`, `personal`, `quit`,
-`version`, `who`, `write`.  A prefix stands for the first command in
-this order that begins with it, as in JNOS's `process_commands`.  So
-`/w` is `who`, and `/` alone is `?`.  `exit` and `quit` are the same as
-`bye`, and `write` is the same as `msg`.  JNOS also has `links`,
-`sounds` and `verbose`, which we do not have.  The commands are defined
-in `ubbnode/src/session/mode/definitions/convers.kdl` and bound to
+`version`, `who`, `write`.  A command may be shortened to a prefix,
+which stands for the first command in this order that begins with it, as
+in JNOS's `process_commands`.  So `/w` is `who`, and `/` alone is `?`.
+`exit` and `quit` are the same as `bye`, and `write` is the same as
+`msg`.  JNOS also has `links`, `sounds` and `verbose`, which we do not
+have.  The commands are defined in
+`ubbnode/src/session/mode/definitions/convers.kdl` and bound to
 `ConversCommands`, as chat's are to `ChatCommands`.
 
 `name` is the only command a caller may use before they have given a
@@ -69,9 +71,10 @@ that way too, and it is treated as a person until it sends the two bytes
 that mark a host.
 
 JNOS takes `name` only before a caller has one, and the wire has no
-command for a rename.  Here a later `name` is sent as the old name
-leaving the channel and the new one joining it, which is how the
-caller's channel and every other host learn of it.
+command for a rename.  Here `name` can be used again, and the change is
+sent as the old name leaving the channel and the new one joining it.
+The caller's channel and every other host learn of the new name that
+way.
 
 ### Channels
 
@@ -87,15 +90,15 @@ number is sent between hosts.
 
 ## Model
 
-A conference is a set of rooms and the users in them, which
-`services.chat` keeps too.  CONVERS adds the network: a user on another
-host is in a room here, and what happens here is told to the hosts we
-link to.
+A conference is a set of rooms and the users in them, and
+`services.chat` keeps the same thing.  In CONVERS the rooms are shared
+across the network: a user on another host is in a room here, and what
+happens here is reported to the hosts we link to.
 
-The bookkeeping of the callers here and the rooms they are in is
-therefore shared between the two, in `stationd::hub::Hub`, and the
-protocols are not.  Each conference keeps its own record of the users
-who are elsewhere, chat in its `Server` and CONVERS in its `Conference`.
+The two therefore share the code that keeps track of the callers here
+and the rooms they are in, `stationd::hub::Hub`, but not the protocol
+code.  Each conference keeps its own record of the users who are
+elsewhere, chat in its `Server` and CONVERS in its `Conference`.
 
 ## Where it answers
 
@@ -131,13 +134,13 @@ through `Conferences`
 ([session-manager.md](../../stationd/design/session-manager.md) 4.4.1)
 and formats what it hears.  The component hears everything its members
 say and relays it on its links, and it publishes what the links say.
-`Conference` returns what it wants said and the component says it, which
-keeps the conference itself free of IO.
+`Conference` returns the lines to be sent and the component sends them,
+which keeps the conference itself free of IO.
 
 A caller leaves with `/bye`.  The mode leaves the channel and returns
 the caller to the node prompt, and the component publishes `Departed`.
-If the caller enters CONVERS again, they join their channel anew under
-their name and are shown `/who`.
+A caller who then enters CONVERS again rejoins the same channel under
+the same name, and is shown the output of `/who`.
 
 A link is distinguished from a caller by the mark on the lines it sends,
 because both arrive in the same way: a circuit is a person until it
@@ -160,56 +163,60 @@ station depends on:
 * **Two stations that each link to the other are linked twice.**
   Everything said would cross both circuits and arrive twice.  One of
   the two is therefore a spare, on which nothing is said: the one that
-  the host with the higher name opened.  Each end works that out from
+  the host with the higher name opened.  Each end can work that out from
   the two greetings alone, so both choose the same circuit without
-  asking each other.  The spare is kept open, because the station that
-  opened it would only open it again.  Which host opened a link is
-  recorded separately from whether our greeting has gone out on it.  A
-  link that called us is greeted in answer, and if that counted as a
-  link of ours, the two ends would name different spares whenever the
-  far end's greeting arrived first.
+  asking each other.  The spare is kept open, because if it were closed,
+  the station that opened it would only open it again.  Which host
+  opened a link is recorded separately from whether our greeting has
+  gone out on it.  We also greet a host that called us, in answer to its
+  greeting.  If having sent a greeting made that link count as one we
+  opened, the two ends would choose different spares whenever the far
+  end's greeting arrived first.
 * **A host is told who is here when it greets.**  As in JNOS
   (`convers.c`, the `HOST` command), the answer to a greeting includes a
   `USER` line from -1 for every member here and every member heard
-  through another link.  A link that comes back after a drop learns the
-  conference again that way, and nothing else would tell it.
-* **A link going down while its spare stands loses nobody.**  The spare
-  speaks from then on, and everyone heard through the link is heard
-  through the spare.  When a host that called us hangs up, that is a
-  link going down, just as when one of ours ends.
-* **A link is no caller.**  A circuit that has sent the mark is never
-  timed out as an idle caller.  Hosts say nothing when nobody talks, so
-  the caller's idle timeout would drop every link after five minutes and
-  send the node's prompt down it.
-* **What one host says goes on to the others.**  This covers a member's
-  arrival, move or leave, what they say on a channel, a message or
-  invitation to someone elsewhere, and their personal data.  All of it
-  goes on to every other host, and never back down the link it came on,
-  as JNOS's `h_user_command` does through `send_user_change_msg`.  That
-  is what makes a chain of hosts one conference.  Each member elsewhere
-  is recorded with the link they were heard through.  When a link goes
-  down, everyone heard through it is removed, whatever host they are at,
-  and the other hosts are told they left.  An arrival that is already
-  known here goes no further, which stops a repeated `USER` line.
-  Nothing in a channel line would stop it in the same way, so a cycle of
-  hosts would pass it round for ever if the next point did not prevent
+  through another link.  This is the only way a host learns who is in
+  the conference when its link comes back after a drop.
+* **Nobody is lost when a link goes down and its spare is still up.**
+  The spare is used from then on, and everyone who was heard through the
+  link is recorded as heard through the spare.  A link also counts as
+  going down when a host that called us hangs up, just as when a link we
+  opened ends.
+* **A link is not subject to the idle timeout.**  A circuit that has
+  sent the mark is never timed out as an idle caller is.  Hosts send
+  nothing when nobody talks, so the timeout would drop every quiet link
+  after five minutes and send the node's prompt down it.
+* **What one host sends is relayed to the others.**  This covers a
+  member's arrival, move or leave, what they say on a channel, a message
+  or invitation to someone elsewhere, and their personal data.  All of
+  it is relayed to every other host, and never back down the link it
+  came on, as JNOS's `h_user_command` does through
+  `send_user_change_msg`.  Without this, a chain of hosts would not be
+  one conference.  Each member elsewhere is recorded with the link they
+  were heard through.  When a link goes down, everyone heard through it
+  is removed, whatever host they are at, and the other hosts are told
+  they left.  An arrival that is already known here is not relayed,
+  which stops a repeated `USER` line from going round.  A channel line
+  has nothing in it that would let a host recognize a repeat, so a cycle
+  of hosts would pass it round forever.  The next point is what prevents
   that.
 * **A cycle of links is found and broken, as JNOS does.**  JNOS's
   `h_user_command` calls it a loop when a member at a host arrives
   through one neighbor while someone at that host is already heard
-  through another.  It then answers `/..LOOP <us> <host> <other
-  neighbor>` down the link the arrival came on and closes that link, and
-  we do the same and log it.  A host told `LOOP` closes the link it came
-  on.  Our own name arriving is a loop in the same way.  The same member
-  heard on two links to one neighbor is not a loop, because those are a
-  link and its spare, and both carry the member list while the greetings
-  settle which is the spare.  When a link we opened is closed as a loop,
-  it does not come straight back.  It waits a minute, then twice as long
-  each time it is closed as a loop, up to ten minutes, and starts over
-  once a link stays up ten minutes.  A triangle configured on purpose
-  therefore settles with one of its links down and quiet.  A circuit
-  that called us and is closed as a loop is hung up, and is not left at
-  the node prompt.
+  through another.  It then answers
+  `/..LOOP <us> <host> <other neighbor>` down the link the arrival came
+  on and closes that link, and we do the same and log it.  A host that
+  receives `LOOP` closes the link it came on.  Hearing our own name from
+  another host is also treated as a loop.  Hearing the same member on
+  two links to one neighbor is not, because those are a link and its
+  spare, and both carry the member list until the greetings have settled
+  which is the spare.  When a link we opened is closed as a loop, we do
+  not open it again at once.  We wait a minute, then twice as long each
+  further time, up to ten minutes, and the wait starts over once a link
+  stays up ten minutes.  A triangle configured on purpose therefore
+  settles with one of its links down and quiet.  A circuit that called
+  us and is closed as a loop is hung up, and is not left at the node
+  prompt.
 
 ## What this is not
 
