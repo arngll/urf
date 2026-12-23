@@ -660,6 +660,10 @@ mod tests {
         urf::types::port::Name::parse(name).unwrap()
     }
 
+    fn text(octets: &[u8]) -> &str {
+        std::str::from_utf8(octets).unwrap()
+    }
+
     use super::*;
     use std::time::Duration;
     use urf::types::aprs::Symbol;
@@ -715,7 +719,7 @@ mod tests {
                 Action::TransmitRf { port, info, .. } => {
                     Some(format!("{port}: {}", String::from_utf8(info).unwrap()))
                 }
-                Action::SendToIs { line } => Some(format!("is: {line}")),
+                Action::SendToIs { line } => Some(format!("is: {}", text(&line))),
                 Action::MessageDelivered { .. }
                 | Action::MessageTimedOut { .. }
                 | Action::AskWeather(_) => None,
@@ -767,7 +771,7 @@ mod tests {
     fn test_igate_is_packet() {
         let config = test_config();
         let mut igate = Igate::new(config);
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1000);
+        let actions = igate.process_is_packet(b"W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1000);
         // Position packet from IS should not be gated to RF
         assert!(actions.is_empty());
         assert_eq!(igate.stations.count(), 1);
@@ -782,13 +786,13 @@ mod tests {
 
     #[test]
     fn test_is_position_report() {
-        assert!(is_position_report("!4200.00N/07200.00W#"));
-        assert!(is_position_report("/092345z4903.50N/07201.75W>"));
-        assert!(is_position_report("=4903.50N/07201.75W-"));
-        assert!(is_position_report("@092345z4903.50N/07201.75W_"));
-        assert!(!is_position_report(":W1AW     :Hello{123"));
-        assert!(!is_position_report(">status"));
-        assert!(!is_position_report(""));
+        assert!(is_position_report(b"!4200.00N/07200.00W#"));
+        assert!(is_position_report(b"/092345z4903.50N/07201.75W>"));
+        assert!(is_position_report(b"=4903.50N/07201.75W-"));
+        assert!(is_position_report(b"@092345z4903.50N/07201.75W_"));
+        assert!(!is_position_report(b":W1AW     :Hello{123"));
+        assert!(!is_position_report(b">status"));
+        assert!(!is_position_report(b""));
     }
 
     #[test]
@@ -808,7 +812,7 @@ mod tests {
         assert_eq!(igate.stations.count(), 1);
 
         // Now receive a message from IS addressed to W1AW
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
 
         // Should gate this message to RF
         assert!(
@@ -843,12 +847,12 @@ mod tests {
         );
 
         // Gate a message from W2XX (creates last_msg_gated entry)
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })));
 
         // A position report from W2XX within 15 minutes is also gated, and
         // only to the port on which the message was sent.
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
+        let actions = igate.process_is_packet(b"W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
         assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(
             matches!(&actions[0], Action::TransmitRf { port, info, .. }
@@ -873,11 +877,11 @@ mod tests {
         );
 
         // Gate a message from W2XX
-        igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
 
         // After 15+ minutes, position reports should NOT be gated
         let actions = igate.process_is_packet(
-            "W2XX>APRS,TCPIP*:!4200.00N/07200.00W#",
+            b"W2XX>APRS,TCPIP*:!4200.00N/07200.00W#",
             1001 + POSITION_FOLLOWUP_SECS + 1,
         );
         assert!(
@@ -903,7 +907,8 @@ mod tests {
         );
 
         // Message with NOGATE in path should not be gated
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*,NOGATE::W1AW     :Hello{123", 1001);
+        let actions =
+            igate.process_is_packet(b"W2XX>APRS,TCPIP*,NOGATE::W1AW     :Hello{123", 1001);
         assert!(actions.is_empty());
     }
 
@@ -932,7 +937,7 @@ mod tests {
 
         // A message from W2XX to W1AW is not gated, because W2XX was heard
         // on RF.
-        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(
             actions.is_empty(),
             "Expected message from RF-heard sender NOT to be gated, but got: {:?}",
@@ -1006,9 +1011,9 @@ mod tests {
         let config = AprsConfig { id: "N0CALL".to_string(), ..Default::default() };
         let mut igate = Igate::new(config);
         let status_at = (0..=STATUS_BEACON_INTERVAL).find(|&i| {
-            igate.tick(1000 + i).iter().any(
-                |a| matches!(a, Action::SendToIs { line } if line.starts_with("N0CALL>") && line.contains(":<IGATE,")),
-            )
+            said(igate.tick(1000 + i))
+                .iter()
+                .any(|line| line.starts_with("is: N0CALL>") && line.contains(":<IGATE,"))
         });
         assert_eq!(status_at, Some(STATUS_BEACON_INTERVAL));
     }
@@ -1021,7 +1026,7 @@ mod tests {
         {
             igate.process_rf_frame(source, "APRS", &Path::default(), info, &port("vhf0"), at);
         }
-        igate.process_is_packet("W3XX>APRS,TCPIP*:>hello", 1003);
+        igate.process_is_packet(b"W3XX>APRS,TCPIP*:>hello", 1003);
         assert_eq!(said(igate.handle_query("IGATE?", 1003)), ["vhf0: <IGATE,MSG_CNT=0,LOC_CNT=2"]);
         assert_eq!(
             said(igate.handle_query("IGATE?", 1001 + GATE_TIME_LIMIT)),
@@ -1109,7 +1114,7 @@ mod tests {
                 Action::TransmitRf { port, info, .. } => {
                     format!("{port}: {}", String::from_utf8(info).unwrap())
                 }
-                Action::SendToIs { line } => format!("is: {line}"),
+                Action::SendToIs { line } => format!("is: {}", text(&line)),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -1147,7 +1152,7 @@ mod tests {
         let mut igate = with_paths();
         let here = b"!4200.00N/07200.00W#";
         igate.process_rf_frame("W1AW", "APRS", &Path::default(), here, &port("vhf"), T);
-        let gated = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", T + 1);
+        let gated = igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", T + 1);
         assert_eq!(paths(gated), [["WIDE2-1"]]);
     }
 
@@ -1208,10 +1213,31 @@ mod tests {
         );
     }
 
+    fn octets(actions: Vec<Action>) -> Vec<Vec<u8>> {
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                Action::TransmitRf { info, .. } => Some(info),
+                Action::SendToIs { line } => Some(line.to_vec()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_packet_with_an_octet_that_is_not_utf_8_is_gated_octet_for_octet() {
+        let mut igate = with_an_object(false);
+        let info = b">caf\xE9";
+        let gated = igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, &port("vhf"), T);
+        assert_eq!(octets(gated), [b"W1AW>APRS,qAR,N7LEM-9:>caf\xE9"]);
+        let gated = igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :caf\xE9{1", T + 1);
+        assert_eq!(octets(gated), [b"}W2XX>APRS,TCPIP,N7LEM-9*::W1AW     :caf\xE9{1"]);
+    }
+
     #[test]
     fn a_message_to_us_from_aprs_is_is_acknowledged_there_once() {
         let mut igate = with_an_object(false);
-        let message = "W2XX>APRS,TCPIP*,qAC,T2TEST::N7LEM-9  :hello{42";
+        let message = b"W2XX>APRS,TCPIP*,qAC,T2TEST::N7LEM-9  :hello{42";
         assert_eq!(
             said(igate.process_is_packet(message, T)),
             ["is: N7LEM-9>APBPQR,TCPIP*::W2XX     :ack42"]
@@ -1233,7 +1259,7 @@ mod tests {
         let again = "W2XX>APRS,TCPIP,W3XX*::N7LEM-9  :hello{42";
         assert_eq!(relayed(&mut igate, "W3XX", again), Vec::<String>::new());
         assert_eq!(
-            said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
+            said(igate.process_is_packet(b"W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
             Vec::<String>::new()
         );
     }
@@ -1256,7 +1282,7 @@ mod tests {
         let mut igate = with_an_object(false);
         assert_eq!(igate.queue_message("W2XX", "hello", T), Ok("1".to_owned()));
         assert_eq!(
-            said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :ack1", T)),
+            said(igate.process_is_packet(b"W2XX>APRS,TCPIP*::N7LEM-9  :ack1", T)),
             [r#"MessageDelivered { msg_no: "1" }"#]
         );
         assert_eq!(igate.messages.pending_count(), 0);
@@ -1270,7 +1296,7 @@ mod tests {
             ["is: W1AW>APRS,qAO,N7LEM-9::N7LEM-9  :hello{42"]
         );
         assert_eq!(
-            said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
+            said(igate.process_is_packet(b"W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
             Vec::<String>::new()
         );
     }
@@ -1543,7 +1569,7 @@ mod tests {
             1000,
         );
         // Gate a message from IS addressed to W1AW
-        igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        igate.process_is_packet(b"W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert_eq!(igate.msg_gate_count, 1);
     }
 }

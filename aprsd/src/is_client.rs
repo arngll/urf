@@ -219,8 +219,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(lines.recv().await.as_deref(), Some("W1AW>APRS,TCPIP*:>caf\u{FFFD}"));
-        assert_eq!(lines.recv().await.as_deref(), Some("KZ2X>APRS,TCPIP*:>hello"));
+        assert_eq!(lines.recv().await.as_deref(), Some(&b"W1AW>APRS,TCPIP*:>caf\xE9"[..]));
+        assert_eq!(lines.recv().await.as_deref(), Some(&b"KZ2X>APRS,TCPIP*:>hello"[..]));
     }
 
     #[test]

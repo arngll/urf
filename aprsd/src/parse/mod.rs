@@ -289,7 +289,7 @@ mod tests {
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {
             Payload::ThirdParty { packet, inner } => {
-                assert_eq!(packet.to_string(), "W1AW>APRS,TCPIP*:>Status from IS");
+                assert_eq!(packet.to_bytes(), b"W1AW>APRS,TCPIP*:>Status from IS"[..]);
                 match *inner {
                     Payload::Status { ref text } => {
                         assert_eq!(text, "Status from IS");

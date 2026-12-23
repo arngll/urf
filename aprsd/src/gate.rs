@@ -55,42 +55,44 @@ pub fn gate_rf_to_is(heard: Tnc2, config: &AprsConfig) -> Option<Tnc2> {
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
+
     use super::*;
 
     fn igate(rx_only: bool) -> AprsConfig {
         AprsConfig { id: "N0CALL".to_owned(), rx_only, ..AprsConfig::default() }
     }
 
-    fn heard(path: &[&str], info: &str) -> Tnc2 {
+    fn heard(path: &[&str], info: &'static [u8]) -> Tnc2 {
         let path = path.iter().map(|call| Hop { call: (*call).to_owned(), repeated: false });
         Tnc2 {
             src: "W1AW-5".to_owned(),
             dst: "APRS".to_owned(),
             path: Path(path.collect()),
-            info: info.to_owned(),
+            info: Bytes::from_static(info),
         }
     }
 
     #[test]
     fn test_rf_to_is_normal() {
-        let result = gate_rf_to_is(heard(&["WIDE1-1"], "!4200.00N/07200.00W#"), &igate(false));
+        let result = gate_rf_to_is(heard(&["WIDE1-1"], b"!4200.00N/07200.00W#"), &igate(false));
         assert_eq!(
-            result.map(|line| line.to_string()).as_deref(),
-            Some("W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#")
+            result.map(|line| line.to_bytes()).as_deref(),
+            Some(&b"W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#"[..])
         );
     }
 
     #[test]
     fn a_receive_only_igate_gates_with_qao() {
         assert_eq!(
-            gate_rf_to_is(heard(&["WIDE1-1"], ">status"), &igate(true))
-                .map(|line| line.to_string()),
-            Some("W1AW-5>APRS,WIDE1-1,qAO,N0CALL:>status".to_owned())
+            gate_rf_to_is(heard(&["WIDE1-1"], b">status"), &igate(true))
+                .map(|line| line.to_bytes()),
+            Some(Bytes::from_static(b"W1AW-5>APRS,WIDE1-1,qAO,N0CALL:>status"))
         );
     }
 
     fn is_kept_off_is(hop: &str) -> bool {
-        gate_rf_to_is(heard(&["WIDE1-1", hop], ">status"), &igate(false)).is_none()
+        gate_rf_to_is(heard(&["WIDE1-1", hop], b">status"), &igate(false)).is_none()
     }
 
     #[test]
@@ -103,13 +105,28 @@ mod tests {
 
     #[test]
     fn test_rf_to_is_rejects_third_party() {
-        let result = gate_rf_to_is(heard(&[], "}W2XX>APRS:>status"), &igate(false));
+        let result = gate_rf_to_is(heard(&[], b"}W2XX>APRS:>status"), &igate(false));
         assert!(result.is_none());
     }
 
     #[test]
     fn test_rf_to_is_rejects_query() {
-        let result = gate_rf_to_is(heard(&[], "?APRS?"), &igate(false));
+        let result = gate_rf_to_is(heard(&[], b"?APRS?"), &igate(false));
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn a_definition_of_telemetry_is_not_gated_whatever_its_case_and_octets() {
+        let gated = |info: &'static [u8]| gate_rf_to_is(heard(&[], info), &igate(false)).is_some();
+        assert_eq!(
+            [
+                gated(b":W1AW-5   :PARM.Volts,\xE9"),
+                gated(b":W1AW-5   :unit.V"),
+                gated(b":W1AW-5   :EQNS.0,1,0"),
+                gated(b":W1AW-5   :BITS.1"),
+                gated(b":W1AW-5   :caf\xE9"),
+            ],
+            [false, false, false, false, true]
+        );
     }
 }

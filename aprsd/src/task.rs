@@ -290,7 +290,7 @@ mod tests {
         };
         assert_eq!(
             format!("{:?}", super::hear(&mut igate, &heard)),
-            r#"[SendToIs { line: "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1,qAR,N0CALL-5:>on the air" }]"#
+            r#"[SendToIs { line: b"W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1,qAR,N0CALL-5:>on the air" }]"#
         );
     }
 

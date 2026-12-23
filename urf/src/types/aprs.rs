@@ -237,42 +237,57 @@ impl Station {
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
+
     use super::{Course, Fault, Hop, NotTnc2, Path, Symbol, Tnc2};
 
     fn hop(call: &str, repeated: bool) -> Hop {
         Hop { call: call.to_owned(), repeated }
     }
 
+    fn read(line: &[u8]) -> Result<Tnc2, NotTnc2> {
+        Tnc2::try_from(line)
+    }
+
     #[test]
     fn a_tnc2_line_is_source_destination_path_and_information() {
         assert_eq!(
-            "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1:!4200.00N/07200.00W# a:b".parse(),
+            read(b"W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1:!4200.00N/07200.00W# a:b"),
             Ok(Tnc2 {
                 src: "W1AW".to_owned(),
                 dst: "APRS".to_owned(),
                 path: Path(vec![hop("N7LEM-1", true), hop("WIDE1", true), hop("WIDE2-1", false)]),
-                info: "!4200.00N/07200.00W# a:b".to_owned(),
+                info: Bytes::from_static(b"!4200.00N/07200.00W# a:b"),
             }),
             "the star marks the last hop repeated, and every hop before it was"
         );
         assert_eq!(
-            "W1AW>APRS:>status\r\n".parse(),
+            read(b"W1AW>APRS:>status\r\n"),
             Ok(Tnc2 {
                 src: "W1AW".to_owned(),
                 dst: "APRS".to_owned(),
                 path: Path::default(),
-                info: ">status".to_owned(),
+                info: Bytes::from_static(b">status"),
             })
         );
     }
 
     #[test]
     fn a_line_that_is_not_tnc2_is_refused() {
-        assert_eq!("# aprsc 2.1.14".parse::<Tnc2>(), Err(NotTnc2::Comment));
-        assert_eq!("W1AW>APRS".parse::<Tnc2>(), Err(NotTnc2::NoInformation));
-        assert_eq!("W1AW,APRS:>x".parse::<Tnc2>(), Err(NotTnc2::NoDestination));
-        assert_eq!(">APRS:>x".parse::<Tnc2>(), Err(NotTnc2::NoSource));
-        assert_eq!("W1AW>:>x".parse::<Tnc2>(), Err(NotTnc2::NoDestination));
+        assert_eq!(read(b"# aprsc 2.1.14"), Err(NotTnc2::Comment));
+        assert_eq!(read(b"W1AW>APRS"), Err(NotTnc2::NoInformation));
+        assert_eq!(read(b"W1AW,APRS:>x"), Err(NotTnc2::NoDestination));
+        assert_eq!(read(b">APRS:>x"), Err(NotTnc2::NoSource));
+        assert_eq!(read(b"W1AW>:>x"), Err(NotTnc2::NoDestination));
+        assert_eq!(read(b"W1AW>APRS,\xE9:>x"), Err(NotTnc2::NotText));
+    }
+
+    #[test]
+    fn the_information_field_keeps_octets_that_are_not_utf_8() {
+        let line = b"W1AW>APRS,WIDE1*:>caf\xE9 \x00\xFF";
+        let packet = read(line).unwrap();
+        assert_eq!(packet.info, b">caf\xE9 \x00\xFF"[..]);
+        assert_eq!(packet.to_bytes(), line[..]);
     }
 
     #[test]
@@ -281,9 +296,9 @@ mod tests {
             src: "W1AW".to_owned(),
             dst: "APRS".to_owned(),
             path: Path(vec![hop("TCPIP", true), hop("N0CALL-5", true), hop("qAR", false)]),
-            info: ":KZ2X     :hi".to_owned(),
+            info: Bytes::from_static(b":KZ2X     :hi"),
         };
-        assert_eq!(line.to_string(), "W1AW>APRS,TCPIP,N0CALL-5*,qAR::KZ2X     :hi");
+        assert_eq!(line.to_bytes(), b"W1AW>APRS,TCPIP,N0CALL-5*,qAR::KZ2X     :hi"[..]);
         assert_eq!(Path(vec![hop("WIDE1-1", false)]).to_string(), ",WIDE1-1");
         assert_eq!(Path::default().to_string(), "");
     }
@@ -297,21 +312,23 @@ mod tests {
             "[A-Za-z0-9-]{1,9}"
         }
 
+        fn octets() -> impl Strategy<Value = Vec<u8>> {
+            prop::collection::vec(any::<u8>(), 0..64)
+        }
+
         fn line() -> impl Strategy<Value = Tnc2> {
-            (call(), call(), prop::collection::vec(call(), 0..8), 0..9usize, ".*").prop_map(
-                |(src, dst, calls, repeated, info)| {
+            (call(), call(), prop::collection::vec(call(), 0..8), 0..9usize, octets()).prop_map(
+                |(src, dst, calls, repeated, mut info)| {
                     let repeated = repeated.min(calls.len());
                     let path = calls
                         .into_iter()
                         .enumerate()
                         .map(|(n, call)| Hop { call, repeated: n < repeated })
                         .collect();
-                    Tnc2 {
-                        src,
-                        dst,
-                        path: Path(path),
-                        info: info.trim_end_matches(['\r', '\n']).to_owned(),
+                    while matches!(info.last(), Some(b'\r' | b'\n')) {
+                        info.pop();
                     }
+                    Tnc2 { src, dst, path: Path(path), info: info.into() }
                 },
             )
         }
@@ -321,12 +338,17 @@ mod tests {
 
             #[test]
             fn a_tnc2_line_round_trips(line in line()) {
-                prop_assert_eq!(line.to_string().parse::<Tnc2>(), Ok(line));
+                prop_assert_eq!(Tnc2::try_from(&line.to_bytes()[..]), Ok(line));
             }
 
             #[test]
             fn any_text_is_a_tnc2_line_or_is_refused(text in any::<String>()) {
-                let _ = text.parse::<Tnc2>().map(|line| line.to_string());
+                let _ = Tnc2::try_from(text.as_bytes()).map(|line| line.to_bytes());
+            }
+
+            #[test]
+            fn any_octets_are_a_tnc2_line_or_are_refused(octets in octets()) {
+                let _ = Tnc2::try_from(&octets[..]).map(|line| line.to_bytes());
             }
         }
     }
