@@ -480,7 +480,8 @@ octets longer.
 its own clients to the call's paclen, which is the packet size in force
 because ROSE does not negotiate one.  A longer DATA packet is not
 delivered, and packetd resets the call with cause local procedure error
-and diagnostic 39.  If
+and diagnostic 39.  If a client lowers the paclen of a call that is up,
+packets as long as the call's longest paclen are still delivered.  If
 the call's neighbor or far end has the `long-data-packets` option,
 packetd accepts a DATA packet of any length and delivers it whole.
 

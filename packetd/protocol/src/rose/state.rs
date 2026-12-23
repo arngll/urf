@@ -302,6 +302,7 @@ pub struct Call {
     lci: Lci,
     state: State,
     params: Params,
+    longest_taken: NonZeroUsize,
     facilities: Facilities,
     user_data: Bytes,
     /// What is out: V(A) to V(S) and the pieces between them.
@@ -395,6 +396,7 @@ impl Call {
             lci,
             state,
             params,
+            longest_taken: params.paclen,
             facilities,
             user_data: Bytes::new(),
             window,
@@ -421,7 +423,8 @@ impl Call {
     pub fn retune(&mut self, params: Params) -> Effects {
         let mut out = Effects::default();
         let changed = self.params.idle != params.idle;
-        self.run_as(params);
+        self.params = params;
+        self.longest_taken = self.longest_taken.max(params.paclen);
         if changed && matches!(self.state, State::DataTransfer | State::AwaitingResetConfirmation) {
             out.timers.idle = Some(params.idle.map_or(TimerChange::Stop, TimerChange::Start));
         }
@@ -430,6 +433,7 @@ impl Call {
 
     pub fn run_as(&mut self, params: Params) {
         self.params = params;
+        self.longest_taken = params.paclen;
     }
 
     /// The channel this call is on.
@@ -755,7 +759,7 @@ impl Call {
         out: &mut Effects,
     ) {
         self.peer_busy = false;
-        if data.len() > self.params.paclen.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
+        if data.len() > self.longest_taken.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
         {
             self.reset_for_error(PACKET_TOO_LONG, out);
         } else if self.window.acknowledge(nr).is_err() {

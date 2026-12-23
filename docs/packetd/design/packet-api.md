@@ -1648,7 +1648,10 @@ packet carries on the link to the neighbor.
 Paclen is also the packet size in force for what is received.  A DATA
 packet longer than paclen is not delivered, and resets the call with
 cause local procedure error and diagnostic 39, as X.25 resets a call on
-a packet longer than its packet size.  If the circuit's neighbor or far
+a packet longer than its packet size.  A client that lowers paclen on a
+circuit that is up shortens only what it sends: packets as long as the
+longest paclen the circuit has had are still delivered, since the far
+end is not told of the change.  If the circuit's neighbor or far
 end has the `long-data-packets` option, a DATA packet of any length is
 delivered instead.  A run of DATA packets marked M is delivered as the
 one packet they make.

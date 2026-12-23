@@ -2855,7 +2855,10 @@ link's N1 goes down it in AX.25 segments where the link segments
 is held to paclen, the packet size in force, as X.25 holds a DATA
 packet to its packet size (4.3.2): a longer one resets the call with
 cause local procedure error and diagnostic 39 and is not delivered
-(`Call::on_data`).  On a call with the `long-data-packets` option
+(`Call::on_data`).  Raising paclen on a call in progress raises this
+limit with it, but lowering paclen leaves the limit where it was
+(`Call::retune`), because the far end does not learn of the change and
+may have packets of the longer size in flight.  On a call with the `long-data-packets` option
 (`Workarounds::LONG_DATA_PACKETS`), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
 largest packet, 32,639 bytes.  A call this node only switches is held
