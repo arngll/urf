@@ -484,7 +484,10 @@ mod tests {
     }
 
     async fn member(convers: &Handle, publisher: &Publisher, call: &str) -> Listener {
-        let attributes = urf::station::conference::Attributes::default();
+        let attributes = urf::station::conference::Attributes {
+            name: call.to_ascii_lowercase(),
+            ..urf::station::conference::Attributes::default()
+        };
         let topic = Topic::Convers(Channel(0));
         listening::member(convers.service(), publisher, &topic, call, attributes).await
     }

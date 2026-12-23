@@ -126,7 +126,8 @@ fn a_join_while_in_another_topic_is_a_move() {
     let (here_now, _) = hub.join(w1aw, &dx(), named("Hiram"));
     let hiram = here("W1AW", "Hiram");
     let arrived = down(1, Event::Arrived { topic: dx(), member: hiram.clone() });
-    assert!(matches!(here_now.as_slice(), [Here::Moved(moved)] if *moved == arrived));
+    let [Here::Moved(client, moved)] = here_now.as_slice() else { panic!("a move") };
+    assert_eq!((client, moved), (&w1aw, &arrived));
     assert_eq!(
         hub.take_sent(),
         [
