@@ -298,8 +298,47 @@ fn a_frame_in_the_ambiguous_band_draws_nothing_while_a_selectively_rejected_one_
     let (link, asked) = hears_all_but(link, &mut ctx, &[4]);
     assert_eq!(asked, []);
     let (mut link, asked) = hears_all_but(link, &mut ctx, &[1, 4]);
-    assert_eq!(asked, [(SupervisoryKind::Srej, 3, Final::Final, vec![])]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 3, Final::NotFinal, vec![])]);
     assert_eq!(taken(&mut link, &ctx), [0, 1, 2]);
+}
+
+#[test]
+fn a_dropped_frame_is_asked_for_once_every_selectively_rejected_one_has_arrived() {
+    let rej = |nr| (SupervisoryKind::Rej, nr, Final::NotFinal, vec![]);
+    for hdlc in [SREJ_MULTIFRAME_8, [0x84, 0xA4, 0x02]] {
+        let mut ctx = station();
+        let link = calling(&mut ctx, hdlc, 5);
+        let (link, asked) = hears_all_but(link, &mut ctx, &[0, 2, 3, 4]);
+        assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![])], "{hdlc:02X?}");
+        let (link, asked) = hears_all_but(link, &mut ctx, &[1]);
+        assert_eq!(asked, [rej(4)], "{hdlc:02X?}");
+        let (mut link, asked) = hears_all_but(link, &mut ctx, &[4]);
+        assert_eq!(asked, [], "{hdlc:02X?}");
+        assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4], "{hdlc:02X?}");
+    }
+}
+
+#[test]
+fn a_dropped_frame_is_not_asked_for_until_the_last_selectively_rejected_one_has_arrived() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x40])]);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[4, 1]);
+    assert_eq!(asked, []);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[2]);
+    assert_eq!(asked, [(SupervisoryKind::Rej, 4, Final::NotFinal, vec![])]);
+}
+
+#[test]
+fn a_dropped_frame_that_has_come_again_is_not_asked_for() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_8, 5);
+    let (link, asked) = hears_all_but(link, &mut ctx, &[0, 3]);
+    assert_eq!(asked, [(SupervisoryKind::Srej, 1, Final::Final, vec![0x40])]);
+    let (mut link, asked) = hears_all_but(link, &mut ctx, &[4, 1, 4, 2]);
+    assert_eq!(asked, []);
+    assert_eq!(taken(&mut link, &ctx), [0, 1, 2, 3, 4]);
 }
 
 #[test]
@@ -542,6 +581,16 @@ fn a_frame_past_the_window_draws_no_rej_while_a_selectively_rejected_frame_is_mi
     };
     assert_eq!(past(&[0]), [(SupervisoryKind::Rej, 1, Final::NotFinal, vec![])]);
     assert_eq!(past(&[0, 2]), []);
+}
+
+#[test]
+fn a_frame_past_the_window_is_asked_for_once_the_selectively_rejected_one_has_arrived() {
+    let mut ctx = station();
+    let link = calling(&mut ctx, SREJ_MULTIFRAME_128, 32);
+    let (_, asked) = hears_all_but(link, &mut ctx, &[0, 2, 40, 1]);
+    let srej = (SupervisoryKind::Srej, 1, Final::Final, vec![]);
+    let rej = (SupervisoryKind::Rej, 3, Final::NotFinal, vec![]);
+    assert_eq!(asked, [srej, rej]);
 }
 
 const T1: TimerChange = TimerChange::Start(Duration::from_millis(3680));
