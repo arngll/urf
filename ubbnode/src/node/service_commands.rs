@@ -220,7 +220,7 @@ impl Commands for AprsCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Status => Ok(Evaluated::text(status(context).await.format())),
+            Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::Send { call, text: message } => {
                 match context.aprs.send_message(call.to_string(), message).await {
                     Ok(msg_no) => {
@@ -283,7 +283,7 @@ impl Commands for AprsSysopCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Status => Ok(Evaluated::text(status(context).await.format())),
+            Self::Status => Ok(Evaluated::text(status(context).await)),
             Self::KillObject { name } => {
                 Ok(Evaluated::text(match context.aprs.kill_object(&name).await {
                     Ok(true) => format!("APRS object {name} killed\n"),
@@ -302,13 +302,17 @@ pub(crate) struct AprsHandles {
 }
 
 /// The APRS service's status, for the APRS command to show.
-async fn status(handles: &AprsHandles) -> command::AprsData {
+async fn status(handles: &AprsHandles) -> String {
+    match tracked(handles).await {
+        Ok(data) => data.format(),
+        Err(e) => format!("*** APRS: {e}\n"),
+    }
+}
+
+async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, urf::aprs::client::Gone> {
     let AprsHandles { aprs, position } = handles;
-    let (Ok(stations), Ok(messages_pending)) =
-        (aprs.stations().await, aprs.messages_pending().await)
-    else {
-        return command::AprsData { station_count: 0, messages_pending: 0, stations: vec![] };
-    };
+    let stations = aprs.stations().await?;
+    let messages_pending = aprs.messages_pending().await?;
     let station_count = stations.len();
     let stations = stations
         .into_iter()
@@ -326,7 +330,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
             })
         })
         .collect();
-    command::AprsData { station_count, messages_pending, stations }
+    Ok(command::AprsData { station_count, messages_pending, stations })
 }
 
 #[cfg(test)]
