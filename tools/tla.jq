@@ -105,8 +105,6 @@ def check_all($formals):
 
 # --- trace validation (tla.sh --traces) ---
 
-# One observation of a trace as a TLA+ record: strings quoted,
-# booleans TRUE or FALSE, numbers as they are.
 def quickest_first($seconds):
   sort_by([$seconds[.] == null, $seconds[.] // 0, .]);
 
@@ -115,6 +113,8 @@ def tla_value:
   elif type == "boolean" then (if . then "TRUE" else "FALSE" end)
   else tostring end;
 
+# One observation of a trace as a TLA+ record: strings quoted,
+# booleans TRUE or FALSE, numbers as they are.
 def tla_record:
   "[" + (to_entries | map("\(.key) |-> \(.value | tla_value)") | join(", ")) + "]";
 
