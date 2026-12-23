@@ -167,6 +167,17 @@ impl Lsockemud {
         started
     }
 
+    pub fn environment(&self) -> [(&'static str, PathBuf); 2] {
+        [
+            (rax25_wire::SOCKET_VARIABLE, self.socket.clone()),
+            ("RAX25_CONFIG_DIRECTORY", self.libax25.join("etc/ax25")),
+        ]
+    }
+
+    pub fn assignments(&self) -> String {
+        self.environment().map(|(name, value)| format!("{name}={}", value.display())).join(" ")
+    }
+
     fn remove_ports_file(&self, name: &str) {
         match std::fs::remove_file(self.libax25.join("etc/ax25").join(name)) {
             Err(why) if why.kind() != std::io::ErrorKind::NotFound => panic!("{name}: {why}"),
@@ -673,7 +684,7 @@ async fn talk<C>(
     let mut call = Command::new(ax25_apps.join("bin/call"))
         .args(arguments)
         .env("LD_PRELOAD", librax25().join("librax25.so"))
-        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .envs(near.environment())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -855,10 +866,9 @@ impl Heard {
 
 pub fn preloaded(near: &Lsockemud, program: &Path) -> String {
     format!(
-        "/usr/bin/env env LD_PRELOAD={} {}={} {}",
+        "/usr/bin/env env LD_PRELOAD={} {} {}",
         librax25().join("librax25.so").display(),
-        rax25_wire::SOCKET_VARIABLE,
-        near.socket.display(),
+        near.assignments(),
         program.display()
     )
 }
@@ -910,9 +920,11 @@ pub fn run(near: &Lsockemud, program: &Path, arguments: &[&str]) -> Exited {
 pub fn started(near: &Lsockemud, program: &Path, arguments: &[&str]) -> ChildGuard {
     let name = program.file_name().unwrap().to_str().unwrap();
     let librax25 = librax25().join("librax25.so");
+    let [socket, config] = near.environment();
     let environment = [
         ("LD_PRELOAD", librax25.to_str().unwrap()),
-        (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
+        (socket.0, socket.1.to_str().unwrap()),
+        (config.0, config.1.to_str().unwrap()),
     ];
     spawn_with(program, arguments, &near.dir.join(format!("{name}.log")), &environment)
 }
@@ -942,7 +954,7 @@ impl Background {
         let status = std::process::Command::new(program)
             .args(arguments)
             .env("LD_PRELOAD", preload)
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .env("SYSLOG_FILE", &log)
             .stdin(Stdio::null())
             .stdout(std::fs::File::create(said("stdout")).unwrap())
@@ -999,7 +1011,7 @@ impl Ax25d {
             .arg("-c")
             .arg(&conf)
             .env("LD_PRELOAD", librax25().join("librax25.so"))
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

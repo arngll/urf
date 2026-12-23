@@ -1,0 +1,115 @@
+== before a load
+sizeof(struct ax25_port_info) = 240
+ax25_config_ports_file names the file: 1
+ax25_config_get_next(NULL) = (null)
+ax25_config_kernel_ports = 0
+ax25_config_get_name(ax0) = (null)
+vhf: addr (null) dev (null) conf_dev (null) baud 0 paclen 0 window 0 desc "(null)"
+(null): addr (null) dev (null) conf_dev (null) baud 0 paclen 0 window 0 desc "(null)"
+  ax25_port_number(vhf) = -1 EADDRNOTAVAIL
+  ax25_port_info(vhf) = 0 backend 0 call "" dev "" baud 0 window 0 paclen 0 port -1 channel -1 upstream "" node "" desc ""
+ax25_config_get_port("", 00) = *
+ax25_config_get_port("KZ2X", 02) = (null)
+== the manual page's form
+ax25_config_load_ports = 4
+ax25_config_kernel_ports = 0
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF, 144.390 MHz"
+  ax25_config_port_is_kernel = 0
+hf: addr KZ2X-5 dev hf conf_dev hf baud 300 paclen 128 window 1 desc "HF"
+  ax25_config_port_is_kernel = 0
+loop: addr KZ2X-9 dev loop conf_dev loop baud 0 paclen 256 window 7 desc "the loop port"
+  ax25_config_port_is_kernel = 0
+wampes:hfb: addr KZ2X-10 dev wampes:hfb conf_dev wampes:hfb baud 9600 paclen 256 window 7 desc "a port of a node"
+  ax25_config_port_is_kernel = 0
+ax25_config_get_name(ax0) = (null)
+ax25_config_get_name(AX0) = (null)
+ax25_config_get_name(ax2) = (null)
+ax25_config_get_name(vhf) = vhf
+ax25_config_get_name(hf) = hf
+ax25_config_get_name(HF) = (null)
+ax25_config_get_name(zz) = (null)
+ax25_config_get_port("KZ2X", 02) = vhf
+ax25_config_get_port("KZ2X", e2) = vhf
+ax25_config_get_port("KZ2X", 0a) = hf
+ax25_config_get_port("KZ2X", 00) = (null)
+ax25_config_get_port("KZ2Y", 02) = (null)
+ax25_config_get_port("", 00) = *
+ax25_config_get_port("", 60) = *
+ax25_config_get_port("", 02) = (null)
+ax25_config_get_next(vhf) = hf
+ax25_config_get_next(VHF) = hf
+ax25_config_get_next(hf) = loop
+ax25_config_get_next(wampes:hfb) = (null)
+ax25_config_get_next(zz) = (null)
+VHF: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF, 144.390 MHz"
+zz: addr (null) dev (null) conf_dev (null) baud 0 paclen 0 window 0 desc "(null)"
+(null): addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF, 144.390 MHz"
+  ax25_port_number(vhf) = -1 EADDRNOTAVAIL
+  ax25_port_info(vhf) = 0 backend 0 call "KZ2X-1" dev "vhf" baud 1200 window 2 paclen 255 port -1 channel -1 upstream "" node "" desc "VHF, 144.390 MHz"
+  ax25_port_number(HF) = -1 EADDRNOTAVAIL
+  ax25_port_info(HF) = 0 backend 0 call "KZ2X-5" dev "hf" baud 300 window 1 paclen 128 port -1 channel -1 upstream "" node "" desc "HF"
+  ax25_port_number(zz) = -1 EADDRNOTAVAIL
+  ax25_port_info(zz) = 0 backend 0 call "" dev "" baud 0 window 0 paclen 0 port -1 channel -1 upstream "" node "" desc ""
+  ax25_port_number() = -1 EINVAL
+  ax25_port_info() = -1
+  ax25_port_number((null)) = -1 EINVAL
+  ax25_port_info((null)) = -1
+ax25_port_info(vhf, NULL) = -1
+== white space
+ax25_config_load_ports = 4
+ax25_config_kernel_ports = 0
+tabs: addr KZ2X-1 dev tabs conf_dev tabs baud 1200 paclen 255 window 2 desc "VHF\x09here"
+  ax25_config_port_is_kernel = 0
+leading: addr KZ2X-5 dev leading conf_dev leading baud 300 paclen 128 window 1 desc "  HF  port"
+  ax25_config_port_is_kernel = 0
+#: addr KZ2X-7 dev # conf_dev # baud 300 paclen 128 window 1 desc "an indented comment"
+  ax25_config_port_is_kernel = 0
+unended: addr KZ2X-8 dev unended conf_dev unended baud 300 paclen 128 window 1 desc "HF"
+  ax25_config_port_is_kernel = 0
+== lines that end in CR and LF
+ax25_config_load_ports = 2 reported
+ax25_config_kernel_ports = 0
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF\x0d"
+  ax25_config_port_is_kernel = 0
+hf: addr KZ2X-5 dev hf conf_dev hf baud 300 paclen 128 window 1 desc "\x0d"
+  ax25_config_port_is_kernel = 0
+== fields missing
+ax25_config_load_ports = 1 reported
+ax25_config_kernel_ports = 0
+g: addr KZ2X-7 dev g conf_dev g baud 1200 paclen 255 window 2 desc "x"
+  ax25_config_port_is_kernel = 0
+== repeated names and callsigns
+ax25_config_load_ports = 2 reported
+ax25_config_kernel_ports = 0
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "first"
+  ax25_config_port_is_kernel = 0
+uhf: addr KZ2X dev uhf conf_dev uhf baud 9600 paclen 255 window 7 desc "no SSID"
+  ax25_config_port_is_kernel = 0
+== numbers
+ax25_config_load_ports = 5 reported
+ax25_config_kernel_ports = 0
+a: addr KZ2X-1 dev a conf_dev a baud 0 paclen 1 window 1 desc "the least"
+  ax25_config_port_is_kernel = 0
+i: addr KZ2X-10 dev i conf_dev i baud 9600 paclen 256 window 7 desc "suffixes"
+  ax25_config_port_is_kernel = 0
+j: addr KZ2X-11 dev j conf_dev j baud 1200 paclen 255 window 2 desc "signs and zeros"
+  ax25_config_port_is_kernel = 0
+k: addr KZ2X-12 dev k conf_dev k baud 0 paclen 255 window 2 desc "a word"
+  ax25_config_port_is_kernel = 0
+l: addr KZ2X-13 dev l conf_dev l baud 2147483647 paclen 100000 window 1000 desc "large"
+  ax25_config_port_is_kernel = 0
+== no ports
+ax25_config_load_ports = 0 EDOM
+ax25_config_kernel_ports = 0
+ax25_config_get_port("KZ2X", 02) = (null)
+ax25_config_get_port("", 00) = *
+== the port returns
+ax25_config_load_ports = 1
+ax25_config_kernel_ports = 0
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF"
+  ax25_config_port_is_kernel = 0
+== no file
+ax25_config_load_ports = 0 ENOENT reported
+ax25_config_kernel_ports = 0
+vhf: addr (null) dev (null) conf_dev (null) baud 0 paclen 0 window 0 desc "(null)"
+(null): addr (null) dev (null) conf_dev (null) baud 0 paclen 0 window 0 desc "(null)"

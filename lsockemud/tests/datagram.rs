@@ -22,7 +22,7 @@ fn a_program_sends_a_ui_frame_the_far_station_receives_and_reads_the_one_the_far
     runtime.block_on(async {
         let mut kz2y = Unconnected::bind(&far, "KZ2Y").await;
         let mut program = Command::new(program)
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

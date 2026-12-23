@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
-#include <netax25/ax25.h>
-#include <netrose/rose.h>
+#include "shifted.h"
 
 int ax25_aton_entry(const char *text, char *address);
 int ax25_aton(const char *text, struct full_sockaddr_ax25 *path);
@@ -20,17 +19,6 @@ char *strlwr(char *text);
 extern ax25_address null_ax25_address;
 
 #define UNTOUCHED 0x55
-
-static inline ax25_address shifted(const char *call, unsigned char ssid)
-{
-	ax25_address address;
-	size_t length = strlen(call);
-
-	for (size_t i = 0; i < 6; i++)
-		address.ax25_call[i] = (i < length ? call[i] : ' ') << 1;
-	address.ax25_call[6] = ssid;
-	return address;
-}
 
 static inline void path_or_error(int result, const struct full_sockaddr_ax25 *path)
 {

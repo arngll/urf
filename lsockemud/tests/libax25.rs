@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use testkit::log_dir;
@@ -26,7 +26,7 @@ fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::Os
     let program = support::compiled(&near.dir, program, &include, &libraries);
     let output = Command::new(program)
         .args(arguments)
-        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .envs(near.environment())
         .output()
         .expect("the program starts");
     assert!(
@@ -171,12 +171,20 @@ fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
 }
 
 fn answers_of_libax25_alone(program: &str) -> String {
+    let compiled = compiled_with_libax25(program, &log_dir(), &[]);
+    answers(Command::new(compiled))
+}
+
+fn compiled_with_libax25(program: &str, dir: &Path, others: &[(PathBuf, &str)]) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../librax25/tests/c/{program}.c"));
-    let dir = log_dir();
-    let libraries = [(env_path("LIBAX25_PREFIX").join("lib"), "ax25")];
-    let program = support::compiled_from(&source, &dir, &[], &libraries);
-    let output = Command::new(program).output().expect("the program starts");
+    let mut libraries = vec![(env_path("LIBAX25_PREFIX").join("lib"), "ax25")];
+    libraries.extend_from_slice(others);
+    support::compiled_from(&source, dir, &[], &libraries)
+}
+
+fn answers(mut program: Command) -> String {
+    let output = program.output().expect("the program starts");
     assert!(output.status.success(), "{}", output.status);
     String::from_utf8(output.stdout).unwrap()
 }
@@ -193,6 +201,47 @@ fn libax25s_address_functions_give_the_answers_that_librax25s_are_tested_against
 fn libax25s_address_functions_depart_from_librax25s_as_the_design_lists() {
     let expected = include_str!("../../librax25/tests/c/convert_departures.libax25.txt");
     assert_eq!(answers_of_libax25_alone("convert_departures"), expected);
+}
+
+fn answers_from_ports(program: &str, file: &str) -> String {
+    let dir = log_dir();
+    let mut command = Command::new(compiled_with_libax25(program, &dir, &[]));
+    command.arg(env_path("LIBAX25_PREFIX").join("etc/ax25").join(file));
+    answers(command)
+}
+
+fn answers_from_ports_and_interfaces(
+    near: &support::Lsockemud,
+    program: &str,
+    file: &str,
+) -> String {
+    let librax25 = [(support::librax25(), "rax25")];
+    let mut command = Command::new(compiled_with_libax25(program, &near.dir, &librax25));
+    command.arg(near.libax25.join("etc/ax25").join(file));
+    command.envs(near.environment());
+    answers(command)
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_axports_as_librax25_is_tested_to() {
+    let expected = include_str!("../../librax25/tests/c/axports.txt");
+    assert_eq!(answers_from_ports("axports", "axports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_axports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
+    let near = support::Lsockemud::start();
+    let expected = include_str!("../../librax25/tests/c/axports.interfaces.txt");
+    assert_eq!(answers_from_ports_and_interfaces(&near, "axports", "axports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_departs_from_librax25_on_axports_as_the_design_lists() {
+    let expected = include_str!("../../librax25/tests/c/axports_departures.libax25.txt");
+    assert_eq!(answers_from_ports("axports_departures", "axports"), expected);
 }
 
 #[test]
@@ -312,7 +361,7 @@ fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnec
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let mut program = tokio::process::Command::new(axio)
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -548,7 +597,7 @@ fn connect_interrupted_by_alarm(near: &support::Lsockemud, family: &str, handler
     let output = runtime.block_on(async {
         let run = tokio::process::Command::new(program)
             .args([family, handler])
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .kill_on_drop(true)
             .output();
         timeout(PATIENCE, run).await.expect("connsig exits in time").unwrap()

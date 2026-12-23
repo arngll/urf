@@ -15,6 +15,8 @@ use crate::build;
 const PATIENCE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(1);
 
+const CONFIG_DIRECTORY: &str = "RAX25_CONFIG_DIRECTORY";
+
 pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
 
 #[derive(Debug, Clone, Copy)]
@@ -87,8 +89,15 @@ impl Program {
     }
 
     pub fn start(&self, service: &Path, arguments: &[&Path]) -> Running {
+        self.spawn(Command::new(&self.executable).args(arguments), service)
+    }
+
+    pub fn start_with_ports(&self, service: &Path, file: &Path) -> Running {
         let mut command = Command::new(&self.executable);
-        command.args(arguments);
+        self.spawn(command.arg(file).env(CONFIG_DIRECTORY, file.parent().unwrap()), service)
+    }
+
+    fn spawn(&self, command: &mut Command, service: &Path) -> Running {
         command.env(rax25_wire::SOCKET_VARIABLE, service).env_remove("LD_PRELOAD");
         if let Some(library) = &self.preload {
             command.env("LD_PRELOAD", library);

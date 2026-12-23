@@ -53,7 +53,7 @@ fn listen_shows_the_frames_of_a_call_placed_through_lsockemud_and_packetd() {
         let mut listen = Command::new(ax25_apps.join("bin/listen"))
             .args(["-a", "-t"])
             .env("LD_PRELOAD", librax25.join("librax25.so"))
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

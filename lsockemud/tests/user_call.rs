@@ -20,7 +20,7 @@ fn called_until_the_alarm(near: &support::Lsockemud, program: &str, arguments: &
             .args(["-T", "5"])
             .args(arguments)
             .env("LD_PRELOAD", support::librax25().join("librax25.so"))
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .kill_on_drop(true)
             .output();
         timeout(LATE, run).await.expect("the program exits at its alarm").unwrap()

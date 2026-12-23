@@ -34,7 +34,7 @@ impl Connected {
         let call = Command::new(env_path("AX25APPS_PREFIX").join("bin/call"))
             .args(["-r", "-S", "vhf", "KZ2Y"])
             .env("LD_PRELOAD", support::librax25().join("librax25.so"))
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

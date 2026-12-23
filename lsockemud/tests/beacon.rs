@@ -22,7 +22,7 @@ fn beacon_sends_its_text_once_to_ident_from_its_ports_address_through_lsockemud(
         let beacon = Command::new(ax25_tools.join("sbin/beacon"))
             .args(["-f", "-s", "vhf", "KZ2X-1 on 2m"])
             .env("LD_PRELOAD", support::librax25().join("librax25.so"))
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .kill_on_drop(true)
             .output();
         let output = timeout(PATIENCE, beacon).await.expect("beacon exits").unwrap();

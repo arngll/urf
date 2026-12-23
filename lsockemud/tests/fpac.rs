@@ -76,9 +76,11 @@ impl Node {
         let librax25 = support::librax25().join("librax25.so");
         let preload = format!("{} {}", librax25.display(), syslog.display());
         let path = format!("{}:/usr/bin:/bin", fpac.join("sbin").display());
+        let [socket, config] = near.environment();
         let environment = [
             ("LD_PRELOAD", preload.as_str()),
-            (rax25_wire::SOCKET_VARIABLE, near.socket.to_str().unwrap()),
+            (socket.0, socket.1.to_str().unwrap()),
+            (config.0, config.1.to_str().unwrap()),
             ("PATH", path.as_str()),
         ];
         let fpad_log = near.dir.join("fpad.log");

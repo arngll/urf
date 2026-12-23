@@ -66,6 +66,17 @@ fn only_capitals_digits_and_spaces_are_valid_in_a_callsign() {
 }
 
 #[test]
+fn an_address_without_a_callsign_or_an_ssid_is_null_whether_blank_or_zeroed() {
+    assert!(Address::NULL.is_null());
+    assert!(Address([0; 7]).is_null());
+    assert!(Address([0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0xe1]).is_null());
+    assert!(!Address([0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x02]).is_null());
+    assert!(!address("KZ2Y").is_null());
+    assert!(address("KZ2Y").has_callsign());
+    assert!(!address("*").has_callsign());
+}
+
+#[test]
 fn two_addresses_are_compared_by_callsign_and_then_by_ssid_alone() {
     let kz2y = address("KZ2Y");
     let repeated_with_reserved_bits = Address([0x96, 0xb4, 0x64, 0xb2, 0x40, 0x40, 0xe1]);

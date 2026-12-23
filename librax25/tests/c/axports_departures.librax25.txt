@@ -1,0 +1,19 @@
+== an SSID with a leading zero
+ax25_config_load_ports = 1
+vhf: addr KZ2X-7 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF"
+== words that are no callsign
+ax25_config_load_ports = 1 reported
+e: addr KZ2X-1 dev e conf_dev e baud 1200 paclen 255 window 2 desc "a callsign"
+== a digipeater's mark
+ax25_config_load_ports = 1
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF"
+== a number too large for an int
+ax25_config_load_ports = 0 EDOM reported
+== a description of 300 characters
+ax25_config_load_ports = 1
+description: 300 characters
+ax25_config_get_port(zeros) = *
+== null pointers
+ax25_config_load_ports = 1
+ax25_config_get_name(NULL) = (null) exit 0
+ax25_config_get_port(NULL) = (null) exit 0

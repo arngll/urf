@@ -23,7 +23,7 @@ fn a_program_that_listens_through_lsockemud_answers_a_call_the_far_station_place
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let mut program = Command::new(answer)
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

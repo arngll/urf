@@ -1,0 +1,24 @@
+== an SSID with a leading zero
+ax25_config_load_ports = 1
+vhf: addr KZ2X dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF"
+== words that are no callsign
+ax25_config_load_ports = 5
+a: addr KZ_X dev a conf_dev a baud 1200 paclen 255 window 2 desc "a symbol"
+b: addr KZ2X-16 dev b conf_dev b baud 1200 paclen 255 window 2 desc "the SSID"
+c: addr KZ2XABC dev c conf_dev c baud 1200 paclen 255 window 2 desc "the length"
+d: addr * dev d conf_dev d baud 1200 paclen 255 window 2 desc "no callsign"
+e: addr KZ2X-1 dev e conf_dev e baud 1200 paclen 255 window 2 desc "a callsign"
+== a digipeater's mark
+ax25_config_load_ports = 1
+vhf: addr KZ2X-1* dev vhf conf_dev vhf baud 1200 paclen 255 window 2 desc "VHF"
+== a number too large for an int
+ax25_config_load_ports = 1
+vhf: addr KZ2X-1 dev vhf conf_dev vhf baud 1200 paclen 1 window 2 desc "VHF"
+== a description of 300 characters
+ax25_config_load_ports = 1 reported
+description: 232 characters
+ax25_config_get_port(zeros) = (null)
+== null pointers
+ax25_config_load_ports = 1
+ax25_config_get_name(NULL) killed by SIGSEGV
+ax25_config_get_port(NULL) killed by SIGSEGV

@@ -97,11 +97,7 @@ async fn write_600_octets(near: &support::Lsockemud, far: &Packetd, data_packets
     let echoed = tokio::spawn(echo.echo_counting_frames());
     let output = timeout(
         PATIENCE,
-        Command::new(program)
-            .arg("600")
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
-            .stdin(Stdio::null())
-            .output(),
+        Command::new(program).arg("600").envs(near.environment()).stdin(Stdio::null()).output(),
     )
     .await
     .expect("the program exits")
@@ -131,7 +127,7 @@ fn a_program_reads_the_cause_and_diagnostic_the_far_station_cleared_its_call_wit
             PATIENCE,
             Command::new(program)
                 .args(["6", "cleared"])
-                .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+                .envs(near.environment())
                 .stdin(Stdio::null())
                 .output(),
         )
@@ -287,7 +283,7 @@ impl Answering {
         let answer = support::compiled(&near.dir, "answer", &[], &[(support::librax25(), "rax25")]);
         let mut program = Command::new(answer)
             .arg(family)
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -337,7 +333,7 @@ async fn read(near: &support::Lsockemud, path: &str) -> String {
     let output = Command::new("cat")
         .arg(path)
         .env("LD_PRELOAD", support::librax25().join("librax25.so"))
-        .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+        .envs(near.environment())
         .stdin(Stdio::null())
         .output()
         .await

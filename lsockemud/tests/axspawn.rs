@@ -24,10 +24,9 @@ fn axspawn_under_ax25d_logs_its_caller_in_as_a_guest_as_far_as_login_which_wants
     std::fs::set_permissions(bcpasswd, PermissionsExt::from_mode(0o640)).unwrap();
     let script = format!(
         "export PATH=/usr/bin:/bin\n\
-         exec fakeroot -- sh -c 'LD_PRELOAD=$LD_PRELOAD:{} {}={} exec {}'\n",
+         exec fakeroot -- sh -c 'LD_PRELOAD=$LD_PRELOAD:{} {} exec {}'\n",
         support::librax25().join("librax25.so").display(),
-        rax25_wire::SOCKET_VARIABLE,
-        near.socket.display(),
+        near.assignments(),
         ax25_tools.join("sbin/axspawn").display()
     );
     let script = write_file(&near.dir, "axspawn.sh", &script);

@@ -19,6 +19,14 @@
     "round_trip": "librax25 ax25::tests::a_path_reads_back_as_written",
     "never_panics": "librax25 ax25::tests::any_octets_are_refused_or_are_a_path_of_at_most_eight_digipeaters"
   },
+  "librax25/src/ports.rs::Entry": {
+    "round_trip": "librax25 ports::tests::a_port_line_reads_back_as_written",
+    "never_panics": "librax25 ports::tests::any_line_is_refused_or_is_a_port"
+  },
+  "librax25/src/ports.rs::Table": {
+    "round_trip": "librax25 ports::tests::a_file_of_ports_reads_back_as_written",
+    "never_panics": "librax25 ports::tests::any_text_is_a_table_with_no_name_or_address_twice"
+  },
   "librax25/src/rose.rs::Address": {
     "round_trip": "librax25 rose::tests::an_address_reads_back_as_written",
     "never_panics": "librax25 rose::tests::any_octets_are_refused_or_are_an_address_written_as_them"

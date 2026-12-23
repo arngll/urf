@@ -72,7 +72,7 @@ fn answered_over_netrom(called: Called) {
         let _far_node = Listener::netrom(&far.sessions.url(), "KZ2Y", None).await;
         let mut program = Command::new(answer)
             .arg("netrom")
-            .env(rax25_wire::SOCKET_VARIABLE, &near.socket)
+            .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

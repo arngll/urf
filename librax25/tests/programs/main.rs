@@ -15,6 +15,7 @@ mod lsockemud;
 mod monitor;
 mod netrom;
 mod port_loader;
+mod ports;
 mod proc;
 mod program;
 mod rose;
