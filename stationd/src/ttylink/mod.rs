@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use urf::circuit::Circuit;
@@ -9,7 +10,7 @@ use urf::tty::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
 use urf::types::station;
 use urf::types::time::Clock;
 
-use crate::session::{Attachment, attach};
+use crate::session::{Attachment, Terminal, attach};
 
 mod slots;
 
@@ -36,13 +37,14 @@ pub(crate) struct Port {
     operator: station::Callsign,
 }
 
-fn operator_terminal() -> urf::tty::Config {
-    urf::tty::Config {
+fn operator_terminal() -> Terminal {
+    let config = urf::tty::Config {
         echo: Some(EchoPolicy::Character),
         line_ending: LineEnding::CrLf,
         mode: Mode::Cooked,
         charset: Charset::Ascii,
-    }
+    };
+    Terminal { config, hold: Duration::ZERO }
 }
 
 async fn say(writer: &TtyWriter, text: &str) {
@@ -127,7 +129,7 @@ impl Port {
         Some(Operator { slots: self.slots.clone(), slot, attached })
     }
 
-    pub(crate) async fn answer(&self, call: Call, terminal: urf::tty::Config, circuit: Circuit) {
+    pub(crate) async fn answer(&self, call: Call, terminal: Terminal, circuit: Circuit) {
         let attached = attach(circuit, terminal);
         match self.slots.answer(attached.writer.clone()).await {
             Ok(answered) => self.talk(call, attached, answered).await,

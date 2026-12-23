@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use urf::circuit::{self, Circuit};
-use urf::station::tty::{Delivered, Terminal, Written};
-use urf::tty::{self, Change, EchoPolicy, Mode, NetworkHandle, Read, TtyReader, TtyWriter};
+use urf::station::tty::{self as station_tty, Delivered, Written};
+use urf::tty::{self, Change, EchoPolicy, Read, TtyReader, TtyWriter};
 use urf::types::circuit::Received;
+
+use super::network::Network;
 
 const CHUNK: usize = 4096;
 const REQUESTS: usize = 4;
@@ -24,7 +28,7 @@ impl From<Ended> for tonic::Status {
 }
 
 enum Request {
-    Terminal(oneshot::Sender<Terminal>),
+    Terminal(oneshot::Sender<station_tty::Terminal>),
     Apply { change: Change, after: Written, reply: oneshot::Sender<Delivered> },
     Drain { after: Written, reply: oneshot::Sender<()> },
 }
@@ -61,7 +65,7 @@ impl Discipline {
         answer.await.map_err(|_| Ended)
     }
 
-    pub(super) async fn terminal(&self) -> Result<Terminal, Ended> {
+    pub(super) async fn terminal(&self) -> Result<station_tty::Terminal, Ended> {
         self.ask(Request::Terminal).await
     }
 
@@ -74,21 +78,9 @@ impl Discipline {
     }
 }
 
-struct Network {
-    sender: circuit::Sender,
-}
-
-impl NetworkHandle for Network {
-    async fn write(&mut self, data: &[u8]) {
-        let _ = self.sender.send(Bytes::copy_from_slice(data)).await;
-    }
-
-    async fn flush(&mut self) {}
-
-    async fn set_mode(&mut self, mode: Mode) {
-        let binary = urf::types::circuit::Terminal::Binary(mode == Mode::Raw);
-        let _ = self.sender.set_terminal(binary).await;
-    }
+pub(crate) struct Terminal {
+    pub(crate) config: tty::Config,
+    pub(crate) hold: Duration,
 }
 
 pub(super) struct Bridged {
@@ -104,20 +96,21 @@ pub(crate) struct Attachment {
     pub(crate) hung_up: CancellationToken,
 }
 
-pub(crate) fn attach(circuit: Circuit, config: tty::Config) -> Attachment {
+pub(crate) fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (sender, reader) = circuit.split();
-    let (tty_reader, writer, feed) = tty::spawn(config, Network { sender: sender.clone() });
+    let (tty_reader, writer, feed) =
+        tty::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
     let hung_up = CancellationToken::new();
     tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
     Attachment { reader: tty_reader, writer, sender, hung_up }
 }
 
-pub(super) fn start<C>(circuit: Circuit, child: C, config: tty::Config) -> Bridged
+pub(super) fn start<C>(circuit: Circuit, child: C, terminal: Terminal) -> Bridged
 where
     C: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let line_ending = config.line_ending;
-    let Attachment { reader: tty_reader, writer, sender, hung_up } = attach(circuit, config);
+    let line_ending = terminal.config.line_ending;
+    let Attachment { reader: tty_reader, writer, sender, hung_up } = attach(circuit, terminal);
     let (from_child, to_child) = tokio::io::split(child);
     tokio::spawn(typed(tty_reader, to_child));
     let (requests, asked) = mpsc::channel(REQUESTS);
@@ -210,7 +203,7 @@ impl Output {
         match request {
             Request::Terminal(reply) => {
                 if let Ok(settings) = self.writer.settings().await {
-                    let _ = reply.send(Terminal {
+                    let _ = reply.send(station_tty::Terminal {
                         mode: settings.mode,
                         echo: settings.echo,
                         line_ending: self.line_ending,
@@ -245,7 +238,7 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
 mod tests {
     use super::*;
     use stationd::table::Tell;
-    use urf::tty::{Charset, LineEnding};
+    use urf::tty::{Charset, LineEnding, Mode};
 
     #[tokio::test]
     async fn a_session_is_told_something_with_its_own_line_ending() {

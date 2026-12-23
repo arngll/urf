@@ -152,7 +152,7 @@ both.
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
-| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  A full paclen is sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet and SSH circuits is not held (ubbnode). |
+| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  Once 4096 bytes are held they are sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet, SSH and web sessions is not held (stationd). |
 
 ## `tnc` (both)
 

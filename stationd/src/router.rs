@@ -3,11 +3,12 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 
 use crate::internet::{Channel, Login, Offer};
-use crate::session::{Caller, Manager, Program};
+use crate::session::{Caller, Manager, Program, Terminal};
 use urf::circuit::Circuit;
 use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
@@ -78,14 +79,28 @@ impl Components {
     }
 }
 
+pub(crate) struct Settings {
+    pub(crate) ubbnode: PathBuf,
+    pub(crate) transmit: urf::config::services::ServicesConfig,
+    pub(crate) max_data_wait: Duration,
+}
+
+impl Settings {
+    fn hold(&self, origin: Origin) -> Duration {
+        match origin {
+            Origin::Radio => self.max_data_wait,
+            Origin::Telnet { .. } | Origin::Ssh | Origin::Web => Duration::ZERO,
+        }
+    }
+}
+
 pub(crate) struct Router {
     destinations: Destinations<crate::ttylink::Port>,
     components: Components,
-    transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
     stores: urf::store::Stores,
     manager: Manager,
-    ubbnode: PathBuf,
+    settings: Settings,
 }
 
 fn caller_of(info: &Info) -> Option<station::Id> {
@@ -104,18 +119,17 @@ impl Router {
         auth: urf::auth::AuthService,
         stores: urf::store::Stores,
         manager: Manager,
-        ubbnode: PathBuf,
-        transmit: urf::config::services::ServicesConfig,
+        settings: Settings,
         components: Components,
     ) -> Self {
-        Self { destinations, components, transmit, auth, stores, manager, ubbnode }
+        Self { destinations, components, auth, stores, manager, settings }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
         let mut args: Vec<OsString> = vec![mode.into()];
         args.extend(more.iter().map(OsString::from));
         Program {
-            path: self.ubbnode.clone(),
+            path: self.settings.ubbnode.clone(),
             args,
             attach: urf::config::services::Attach::Tty,
             service: mode.to_owned(),
@@ -215,10 +229,11 @@ impl Router {
             }
             Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
         };
-        let mut terminal = arrival.origin.terminal();
+        let mut config = arrival.origin.terminal();
         if matches!(service, Service::Abtp) {
-            terminal.mode = Mode::Raw;
+            config.mode = Mode::Raw;
         }
+        let terminal = Terminal { config, hold: self.settings.hold(arrival.origin) };
         let program = match self.answerer(service) {
             Answerer::Program(program) => program,
             Answerer::TtyLink(port) => return Self::talk(port, &arrival, terminal, circuit),
@@ -231,7 +246,7 @@ impl Router {
     fn talk(
         port: crate::ttylink::Port,
         arrival: &Arrival,
-        terminal: urf::tty::Config,
+        terminal: Terminal,
         circuit: Circuit,
     ) -> Answered {
         let call =
@@ -254,7 +269,7 @@ impl Router {
             Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };
         let may_transmit =
-            authenticated || self.transmit.transmit_at(&offer.local).allows(&offer.local);
+            authenticated || self.settings.transmit.transmit_at(&offer.local).allows(&offer.local);
         let arrival = Arrival {
             caller: Caller {
                 id: offer.user,

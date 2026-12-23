@@ -187,8 +187,11 @@ async fn main() -> anyhow::Result<()> {
         auth.clone(),
         stores.clone(),
         manager,
-        ubbnode()?,
-        sc.services.clone().unwrap_or_default(),
+        router::Settings {
+            ubbnode: ubbnode()?,
+            transmit: sc.services.clone().unwrap_or_default(),
+            max_data_wait: sc.station.max_data_wait,
+        },
         components,
     ));
 

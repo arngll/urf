@@ -366,15 +366,18 @@ time-sensitive:
 
 ## Output Buffering
 
-The `NetworkHandle` for radio transports implements buffered output:
+On a circuit that came over the air, stationd's `NetworkHandle` holds
+output for a short time, so that a burst of small writes goes out in few
+packets:
 
-- `write()` appends to an internal buffer.
-- `flush()` sends the buffer contents as one or more AX.25 data
-  packets, segmented by paclen.
-- A timer flushes the buffer if no explicit flush occurs.  The delay is
+- `write()` adds to what is held.
+- `flush()` sends all of it on the circuit at once.  The circuit's
+  writer cuts it into packets of the circuit's paclen, which only it
+  knows.
+- If no flush comes, a timer sends what is held.  The delay is
   `station.max_data_wait`, 20 ms by default, counted from the first byte
-  held.  A full paclen is sent at once.  When the mode changes, what is
-  held is sent before the change.
+  held.  Once 4096 bytes are held they are sent without waiting for it.
+- When the mode changes, what is held is sent before the change.
 
 The node does not pace output by channel state.  packetd controls
 channel access (its p-persistence and RNR), and the node sees
@@ -389,11 +392,12 @@ A typical BBS interaction therefore produces minimal packets:
    the typing.
 3. Session generates multi-line output, calls `write_str()` several
    times → `NetworkHandle` buffers.
-4. Session calls `flush()` (or timer fires) → `NetworkHandle`
-   segments by paclen, paces by channel conditions.
+4. Session calls `flush()` (or timer fires) → `NetworkHandle` sends the
+   output on the circuit in one piece, and packetd's client cuts it into
+   packets.
 
-For SSH/telnet, `flush()` is a no-op and `write()` sends
-immediately (TCP Nagle handles coalescing at the transport layer).
+Output to telnet, SSH and web sessions is not held: each `write()` is
+sent at once, and `flush()` has nothing left to send.
 
 ## Line Ending Configuration
 

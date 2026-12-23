@@ -21,12 +21,13 @@ use urf::types::{port, station};
 pub(crate) mod call;
 mod discipline;
 mod forward;
+mod network;
 mod relay;
 mod socket;
 
 pub(crate) use socket::Conferencing;
 
-pub(crate) use discipline::{Attachment, attach};
+pub(crate) use discipline::{Attachment, Terminal, attach};
 
 const STATION_SOCKET: RawFd = urf::station::DESCRIPTOR;
 
@@ -137,7 +138,7 @@ impl Manager {
         &self,
         program: Program,
         caller: Caller,
-        terminal: urf::tty::Config,
+        terminal: Terminal,
         circuit: Circuit,
     ) {
         let started = attachment(program.attach).and_then(|(ours, theirs)| {
@@ -282,7 +283,7 @@ struct Bridged {
 fn bridge(
     ours: Attached,
     attach: Attach,
-    terminal: urf::tty::Config,
+    terminal: Terminal,
     circuit: Circuit,
 ) -> std::io::Result<Bridged> {
     match (ours, attach) {
