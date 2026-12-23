@@ -134,7 +134,8 @@
 \*   The channel keeps each direction in order, so a copy of a SABM(E)
 \*   always arrives before its sender's first I frame, where the rule
 \*   of the link's own kind already answers it.  The code's rule
-\*   answers again any SABM(E) of the kind it answered for two
+\*   answers again any SABM(E) of the kind it answered, or of the
+\*   link's own kind where a UA brought the link up, for two
 \*   lifetime turns, after the peer's numbered frames too and for a
 \*   fresh SABM(E) from a peer that called again, where this model
 \*   resets.

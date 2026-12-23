@@ -2108,10 +2108,10 @@ impl Connected {
     }
 
     /// Whether a SABM(E) of `kind` repeats the one that made this link:
-    /// a copy of the one it answered, which the medium can still
-    /// deliver (ukza-831.49), or, before the peer's first I frame, one
-    /// of the link's own kind sent again because the UA was lost
-    /// (ukza-831.57).
+    /// a copy of the one it answered, or the peer's that crossed its
+    /// own, which the medium can still deliver (ukza-831.49), or,
+    /// before the peer's first I frame, one of the link's own kind
+    /// sent again because the UA was lost (ukza-831.57).
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
         self.windows.tx.repeats(kind) || (!self.conditions.heard_numbered && kind == self.made_by())
     }
@@ -3148,8 +3148,9 @@ fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connecte
     answering(link, modulus)
 }
 
-/// A link that answered a SABM(E) at `modulus`, remembering it for a
-/// frame lifetime so that a copy of it is not a reset (ukza-831.49).
+/// A link that answered a SABM(E) at `modulus`, or that will answer
+/// one that crossed its own, remembering it for a frame lifetime so
+/// that a copy of it is not a reset (ukza-831.49).
 fn answering(
     (mut connected, mut effects): (Connected, WindowEffects),
     modulus: Modulus,
@@ -3483,7 +3484,7 @@ impl<M: Asked> Asking<M> {
         if self.disconnect_requested {
             return Reply::Released(AwaitingRelease::new(), ask(ctx, Unnumbered::Disc));
         }
-        let made = came_up(ctx, M::MODULUS, None);
+        let made = answering(came_up(ctx, M::MODULUS, None), M::MODULUS);
         self.up(ctx, made)
     }
 

@@ -4868,9 +4868,15 @@ never sends an XID (`V20PlusAsksNothing`).
 
 A copy of the SABM(E) that
 brought a link up is answered again and does not start it over, for
-two turns of the lifetime timer (ukza-831.49).  The caller's XID,
-which reaches an answering station right after its UA and resizes the
-windows, leaves that record and the acknowledgments counted with it: the medium holds the same copies
+two turns of the lifetime timer (ukza-831.49).  So is a SABM(E) of the
+link's own kind that reaches a link its peer's UA brought up, for as
+long after the UA.  When both ends call at once the peer's own SABM(E)
+is on the way too, and a medium that reorders frames can deliver it
+after the UA and the peer's first I frame.  Taken for a new request, it
+would start this end over while the peer went on with the numbers it
+had.  The caller's XID, which reaches an answering station right after
+its UA and resizes the windows, leaves that record and the
+acknowledgments counted with it: the medium holds the same copies
 whatever window was settled (ukza-831.96).  Whatever the port, a
 SABM(E) of the link's own kind before the peer's first I or
 supervisory frame is the peer asking again because the UA was lost,

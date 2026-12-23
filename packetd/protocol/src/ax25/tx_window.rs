@@ -35,8 +35,9 @@ use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, Unnumb
 struct Recent {
     lifetime: Duration,
     epochs: [u16; 2],
-    /// The SABM(E) this link answered, while the medium may still hold
-    /// a copy of it, and the epochs turned since (ukza-831.49).
+    /// The SABM(E) this link answered, or the peer's that crossed its
+    /// own, while the medium may still hold it or a copy of it, and
+    /// the epochs turned since (ukza-831.49).
     answered: Option<(UnnumberedKind, u8)>,
     running: bool,
 }
