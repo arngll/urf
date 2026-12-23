@@ -137,18 +137,17 @@ pub(super) async fn follow_rose(
     station: Station,
     every: Duration,
 ) {
-    let mut answering: Option<(rose::Node, JoinSet<()>)> = None;
+    let mut answering = Vec::new();
+    let mut endpoints = JoinSet::new();
     loop {
         match handle.configuration().await {
             Ok(there) => {
                 let node = there.identity.rose;
-                if answering.as_ref().map(|(node, _)| node) != node.as_ref() {
-                    answering = node.map(|node| {
-                        let mut endpoints = JoinSet::new();
-                        let names = listeners.rose(&node);
-                        answer_at::<Rose>(&mut endpoints, &handle, names, &station);
-                        (node, endpoints)
-                    });
+                let names = node.map(|node| listeners.rose(&node)).unwrap_or_default();
+                if names != answering {
+                    endpoints.shutdown().await;
+                    answer_at::<Rose>(&mut endpoints, &handle, names.clone(), &station);
+                    answering = names;
                 }
             }
             Err(why) => log::debug!("packetd's identity: {why}"),
