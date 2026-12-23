@@ -2,10 +2,11 @@
 
 use std::process::Command;
 
+use rax25_testkit::program::{FORTIFIED, Linking};
+use rax25_testkit::script::{Lsockemud, text};
 use rax25_wire::{Reply, Request};
 
-use crate::program::{FORTIFIED, Linking, Program};
-use crate::script::{Lsockemud, text};
+use crate::SOURCES;
 
 const SERVED: &str = "Inter-|   Receive\n face |bytes\n   ax0:       0\n";
 
@@ -43,8 +44,8 @@ fn done() -> Reply {
 fn files_program(linking: Linking) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("ordinary"), "ordinary text\n").unwrap();
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("files.c", linking).start(lsockemud.path(), &[directory.path()]);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("files.c", linking).start(lsockemud.path(), &[directory.path()]);
     for _ in 0..6 {
         lsockemud.asked(open("/proc/net/dev")).alone().attaching(&done(), text(SERVED));
     }
@@ -122,8 +123,8 @@ fn modes_program(linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("ordinary"), "ordinary text\n").unwrap();
     std::fs::write(directory.path().join("utf8"), "\u{e9}t\u{e9}\n").unwrap();
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("modes.c", linking).start(lsockemud.path(), &[directory.path()]);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("modes.c", linking).start(lsockemud.path(), &[directory.path()]);
     let output = program.output();
     lsockemud.heard_nothing();
     output
@@ -151,7 +152,7 @@ fn fopen_linked_statically_takes_the_modes_the_c_library_takes() {
 
 #[test]
 fn a_fortified_open_whose_flags_are_not_constant_calls_the_checking_forms_librax25_defines() {
-    let program = Program::build_with("fortified.c", Linking::Linked, &FORTIFIED);
+    let program = SOURCES.build_with("fortified.c", Linking::Linked, &FORTIFIED);
     let nm = Command::new("nm")
         .args(["--undefined-only", "--just-symbols"])
         .arg(program.executable())
@@ -164,8 +165,8 @@ fn a_fortified_open_whose_flags_are_not_constant_calls_the_checking_forms_librax
 }
 
 fn fortified_program(linking: Linking) {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build_with("fortified.c", linking, &FORTIFIED);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build_with("fortified.c", linking, &FORTIFIED);
     let running = program.start(lsockemud.path(), &[]);
     for _ in 0..5 {
         lsockemud.asked(open("/proc/net/dev")).alone().attaching(&done(), text(SERVED));

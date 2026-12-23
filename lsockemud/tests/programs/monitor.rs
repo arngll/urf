@@ -5,14 +5,15 @@ use std::process::Command;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::{FORTIFIED, Linking, Program};
 use urf::types::ax25::Frame;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
+use crate::SOURCES;
 use crate::calls::{Station, until};
-use crate::program::{FORTIFIED, Linking, Program};
 
 const HEADER: &str = "00 84 8a 82 86 9e 9c e0 96 b4 64 b0 40 40 63 03 f0";
 const SOCK_PACKET: &str = "socket(AF_PACKET, SOCK_PACKET, htons(ETH_P_AX25)): descriptor EDOM\n";
@@ -67,7 +68,7 @@ fn packet_expected() -> String {
 }
 
 fn packet_socket(linking: Linking) {
-    let program = Program::build("monitor.c", linking);
+    let program = SOURCES.build("monitor.c", linking);
     let output = monitoring(&program, "packet", &[b"one", b"two"]);
     assert_eq!(output, packet_expected());
 }
@@ -88,7 +89,7 @@ fn recvfrom_on_a_sock_packet_socket_linked_statically_gives_each_frame_with_its_
 }
 
 fn fortified_packet_socket(linking: Linking) {
-    let program = Program::build_with("monitor.c", linking, &FORTIFIED);
+    let program = SOURCES.build_with("monitor.c", linking, &FORTIFIED);
     let output = monitoring(&program, "packet", &[b"one", b"two"]);
     assert_eq!(output, packet_expected());
 }
@@ -110,7 +111,7 @@ fn a_fortified_recvfrom_linked_statically_gives_each_frame_with_its_sockaddr_pkt
 
 #[test]
 fn a_fortified_recvfrom_whose_length_is_not_constant_calls_recvfrom_chk() {
-    let program = Program::build_with("monitor.c", Linking::Linked, &FORTIFIED);
+    let program = SOURCES.build_with("monitor.c", Linking::Linked, &FORTIFIED);
     let nm = Command::new("nm")
         .args(["--undefined-only", "--just-symbols"])
         .arg(program.executable())
@@ -125,7 +126,7 @@ fn a_fortified_recvfrom_whose_length_is_not_constant_calls_recvfrom_chk() {
 fn overflowing(linking: Linking) {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build_with("monitor.c", linking, &FORTIFIED);
+    let program = SOURCES.build_with("monitor.c", linking, &FORTIFIED);
     let stderr = program.start(&missing, &[Path::new("overflow")]).aborted();
     assert_eq!(stderr, "*** buffer overflow detected ***: terminated\n");
 }
@@ -146,7 +147,7 @@ fn a_fortified_recvfrom_linked_statically_longer_than_its_buffer_ends_the_progra
 }
 
 fn raw_socket(linking: Linking) {
-    let program = Program::build("monitor.c", linking);
+    let program = SOURCES.build("monitor.c", linking);
     let output = monitoring(&program, "raw", &[b"one", b"three", b"five", b"seven"]);
     let expected = format!(
         "{SOCK_RAW}\
@@ -196,7 +197,7 @@ fn recvmsg_on_a_sock_raw_socket_linked_statically_gives_each_frame_with_a_sockad
 }
 
 fn plain_reads(linking: Linking) {
-    let program = Program::build("monitor.c", linking);
+    let program = SOURCES.build("monitor.c", linking);
     let numbered: Vec<Vec<u8>> = (0..100).map(|n| format!("{n:03}").into_bytes()).collect();
     let mut infos: Vec<&[u8]> = vec![b"one", b"two"];
     infos.extend(numbered.iter().map(Vec::as_slice));
@@ -251,7 +252,7 @@ fn raw_frame(info: &'static [u8]) -> v1::SendPktRequest {
 
 fn sending(linking: Linking) {
     let station = Station::start(None);
-    let program = Program::build("monitor.c", linking);
+    let program = SOURCES.build("monitor.c", linking);
     let running = program.start(station.lsockemud.path(), &[Path::new("send")]);
     let expected = format!(
         "{SOCK_PACKET}\

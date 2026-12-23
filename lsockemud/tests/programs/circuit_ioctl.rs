@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use rax25_testkit::program::Linking;
 
+use crate::SOURCES;
 use crate::calls::{Station, established, until};
-use crate::program::{Linking, Program};
 
 #[test]
 fn a_program_asks_its_circuit_what_waits_and_how_much_room_and_another_socket_kills_it() {
     let station = Station::start(Some(established()));
     let program =
-        Program::build("circuit_ioctl.c", Linking::Linked).start(station.lsockemud.path(), &[]);
+        SOURCES.build("circuit_ioctl.c", Linking::Linked).start(station.lsockemud.path(), &[]);
     until(|| station.recorder.connects().len() == 1);
     station.recorder.send_on(0, Bytes::from_static(b"welcome\r"));
     let expected = "socket: descriptor EDOM\n\

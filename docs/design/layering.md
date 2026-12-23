@@ -195,7 +195,15 @@ would reach the kernel's implementation, and it asks lsockemud about
 each call on one of its sockets.  Because it runs inside other people's
 programs, it depends only on the `libc` and `rustix` crates and on
 `rax25-wire`, and nothing it links may itself call one of the functions
-it replaces.  Its tests use urf's test double and lsockemud.
+it replaces.  Its tests run C programs built with the library and play
+lsockemud's side of the service socket themselves.  The tests that start
+a real lsockemud, against urf's test double of packetd, are lsockemud's.
+
+`rax25-testkit` (`librax25/testkit`) is a test-only crate for the tests
+of both.  It compiles a C program and links it with librax25, starts the
+program and reads what it prints, answers librax25's requests from a
+test's script, and sends and receives messages that carry descriptors.
+Like librax25, it depends on nothing of urf's.
 
 `rax25-wire` (`librax25/wire`) holds the messages that librax25 and
 lsockemud exchange and the names of lsockemud's sockets, and both depend

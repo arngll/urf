@@ -4,13 +4,14 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::{Linking, Running};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Caller, ClientPid, Path as Digipeaters, Version};
 use urf::wire::link::{Link, Medium};
 
+use crate::SOURCES;
 use crate::calls::{Station, established, text, until};
-use crate::program::{Linking, Program, Running};
 
 pub const LISTENING: &str = "socket: descriptor EDOM\n\
                          bind: 0 EDOM\n\
@@ -292,7 +293,7 @@ fn accept_linked_statically_on_a_socket_that_does_not_listen_is_einval_and_takes
 
 fn handed_off(linking: Linking) {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy.c", Linking::NotLinked);
+    let copier = SOURCES.build("copy.c", Linking::NotLinked);
     let arguments = [Path::new("answer-handed-off"), copier.executable()];
     let mut program = station.run(linking, &arguments);
     rung(&station, &mut program);
@@ -330,7 +331,7 @@ fn a_server_linked_statically_hands_an_accepted_socket_to_a_program_not_linked_w
 #[test]
 fn a_program_not_linked_with_the_library_reads_end_of_file_once_the_caller_disconnects() {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy_to_end.c", Linking::NotLinked);
+    let copier = SOURCES.build("copy_to_end.c", Linking::NotLinked);
     let arguments = [Path::new("answer-handed-off"), copier.executable()];
     let mut program = station.run(Linking::Linked, &arguments);
     rung(&station, &mut program);

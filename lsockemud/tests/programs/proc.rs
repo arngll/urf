@@ -2,14 +2,15 @@
 
 use std::time::Duration;
 
+use rax25_testkit::program::Linking;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::Figures;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus};
 
+use crate::SOURCES;
 use crate::calls::{Station, established};
-use crate::program::{Linking, Program};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -81,7 +82,7 @@ fn after<'a>(output: &'a str, label: &str) -> Vec<&'a str> {
 
 fn files(linking: Linking) {
     let station = station();
-    let output = Program::build("proc.c", linking).start(station.lsockemud.path(), &[]).output();
+    let output = SOURCES.build("proc.c", linking).start(station.lsockemud.path(), &[]).output();
     let [listener, caller] = after(&output, "  cookie: ")[..] else {
         panic!("two cookies printed: {output}")
     };

@@ -18,17 +18,10 @@ rax25-wire = { path = "wire" }
 rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
-bytes.workspace = true
-jiff.workspace = true
-packet-api.workspace = true
 proptest.workspace = true
-prost-types.workspace = true
-rustix = { workspace = true, features = ["event", "net"] }
+rax25-testkit = { path = "testkit" }
+rustix = { workspace = true, features = ["net"] }
 tempfile.workspace = true
-testkit-cargo.workspace = true
-tokio.workspace = true
-urf = { path = "../urf", features = ["test-util"] }
-urf-protocol.workspace = true
 
 [lints]
 workspace = true

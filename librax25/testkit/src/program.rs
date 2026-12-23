@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: ISC
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
-use crate::build;
+use crate::socket::PATIENCE;
 
-const PATIENCE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(1);
 
+const INCLUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/include");
 const CONFIG_DIRECTORY: &str = "RAX25_CONFIG_DIRECTORY";
 
 pub const FORTIFIED: [&str; 2] = ["-O2", "-D_FORTIFY_SOURCE=2"];
@@ -25,6 +27,11 @@ pub enum Linking {
     Linked,
     Preloaded,
     Static,
+}
+
+pub struct Sources {
+    pub directory: &'static str,
+    pub target_tmpdir: &'static str,
 }
 
 pub struct Program {
@@ -39,49 +46,69 @@ pub struct Running {
     printed: String,
 }
 
-impl Program {
-    pub fn build(source: &str, linking: Linking) -> Self {
-        Self::build_with(source, linking, &[])
+pub fn library(target_tmpdir: &Path) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| testkit_cargo::build(target_tmpdir, &["--package", "librax25", "--lib"]))
+}
+
+pub fn compile(source: &Path, executable: &Path, arguments: &[OsString]) {
+    let output = Command::new("cc")
+        .args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-I", INCLUDE, "-o"])
+        .arg(executable)
+        .arg(source)
+        .args(arguments)
+        .output()
+        .expect("cc runs");
+    assert!(
+        output.status.success(),
+        "cc {} {arguments:?}: {}",
+        source.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+pub fn dynamic(directory: &Path, library: &str) -> [OsString; 3] {
+    let mut search = OsString::from("-L");
+    search.push(directory);
+    let mut run_path = OsString::from("-Wl,-rpath,");
+    run_path.push(directory);
+    [search, format!("-l{library}").into(), run_path]
+}
+
+impl Sources {
+    pub fn build(&self, source: &str, linking: Linking) -> Program {
+        self.build_with(source, linking, &[])
     }
 
-    pub fn build_with(source: &str, linking: Linking, flags: &[&str]) -> Self {
-        let library = build::library();
-        let directory = tempfile::tempdir().unwrap();
+    pub fn build_with(&self, source: &str, linking: Linking, flags: &[&str]) -> Program {
+        let library = library(Path::new(self.target_tmpdir));
+        let directory = tempfile::tempdir_in(self.target_tmpdir).unwrap();
         let executable = directory.path().join(source.trim_end_matches(".c"));
-        let mut cc = Command::new("cc");
-        cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror"]).args(flags);
-        cc.arg("-o");
-        cc.arg(&executable).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c").join(source));
-        let preload = match linking {
-            Linking::NotLinked => None,
-            Linking::Linked => {
-                cc.arg("-L").arg(library).arg("-lrax25");
-                cc.arg(format!("-Wl,-rpath,{}", library.display()));
-                None
-            }
-            Linking::Preloaded => Some(library.join("librax25.so")),
+        let mut arguments: Vec<OsString> = flags.iter().map(OsString::from).collect();
+        match linking {
+            Linking::NotLinked | Linking::Preloaded => {}
+            Linking::Linked => arguments.extend(dynamic(library, "rax25")),
             Linking::Static => {
-                cc.arg("-static").arg(library.join("librax25.a"));
-                None
+                arguments.extend(["-static".into(), library.join("librax25.a").into()]);
             }
+        }
+        compile(&Path::new(self.directory).join(source), &executable, &arguments);
+        let preload = match linking {
+            Linking::Preloaded => Some(library.join("librax25.so")),
+            Linking::NotLinked | Linking::Linked | Linking::Static => None,
         };
-        let output = cc.output().expect("cc runs");
-        assert!(
-            output.status.success(),
-            "cc {source} {linking:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Self { _directory: directory, executable, preload }
+        Program { _directory: directory, executable, preload }
     }
+}
 
+impl Program {
+    #[must_use]
     pub fn setgid(self) -> Self {
-        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let executable = directory.path().join(self.executable.file_name().unwrap());
-        std::fs::copy(&self.executable, &executable).unwrap();
         let group = supplementary_group().expect("the test's user belongs to a second group");
-        std::os::unix::fs::chown(&executable, None, Some(group)).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o2755)).unwrap();
-        Self { _directory: directory, executable, preload: self.preload }
+        std::os::unix::fs::chown(&self.executable, None, Some(group)).unwrap();
+        let mode = std::fs::Permissions::from_mode(0o2755);
+        std::fs::set_permissions(&self.executable, mode).unwrap();
+        self
     }
 
     pub fn executable(&self) -> &Path {

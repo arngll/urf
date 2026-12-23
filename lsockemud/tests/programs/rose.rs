@@ -4,6 +4,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::Linking;
 use urf::codec::rose::packet::Lci;
 use urf::packet::double::Recorder;
 use urf::types::port;
@@ -23,7 +24,6 @@ use crate::calls::{
     ENDED, Station, interrupted_while_placed, read_once_readable, until,
     until_a_thread_waits_in_read, waited,
 };
-use crate::program::Linking;
 
 const ROSE0: &str = r#"interface "rose0" { rose { address "3100123456"; }; }"#;
 

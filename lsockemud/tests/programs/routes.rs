@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: ISC
 
 use packet_api::v1;
+use rax25_testkit::program::Linking;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove};
 
+use crate::SOURCES;
 use crate::calls::Station;
-use crate::program::{Linking, Program};
 
 #[test]
 fn a_program_adds_and_removes_an_ax25_route_through_lsockemud() {
     let station = Station::start(None);
     station.recorder.neighbors_as(Vec::new());
     let output =
-        Program::build("routes.c", Linking::Linked).start(station.lsockemud.path(), &[]).output();
+        SOURCES.build("routes.c", Linking::Linked).start(station.lsockemud.path(), &[]).output();
     let expected = "socket(AF_AX25, SOCK_SEQPACKET, 0): descriptor EDOM\n\
                     ioctl(SIOCADDRT, KZ2X-1): 0 EDOM\n\
                     ioctl(SIOCDELRT, KZ2X-1): 0 EDOM\n\

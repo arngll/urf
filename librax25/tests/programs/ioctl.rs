@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
+use rax25_testkit::program::Linking;
+use rax25_testkit::script::{Lsockemud, Socket};
 use rax25_wire::{Call, Family, Kind, Reply, Request};
 
-use crate::program::{Linking, Program};
-use crate::script::{Lsockemud, Socket};
+use crate::SOURCES;
 
 const SIOCGIFNAME: u64 = 0x8910;
 const SIOCGIFFLAGS: u64 = 0x8913;
@@ -36,8 +37,8 @@ fn done_with(data: Vec<u8>) -> Reply {
 
 #[test]
 fn a_socket_ioctl_of_ours_is_forwarded_and_an_interface_the_kernel_lacks_is_asked_of_lsockemud() {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("ioctl.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("ioctl.c", Linking::Linked).start(lsockemud.path(), &[]);
     let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
     let made = Request::Socket { domain: 3, kind: 5, protocol: 0 };
     lsockemud.asked(made).alone().attaching(&done_with(Vec::new()), &ours.program);
@@ -73,8 +74,8 @@ fn a_socket_ioctl_of_ours_is_forwarded_and_an_interface_the_kernel_lacks_is_aske
 
 #[test]
 fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_has_is_the_kernels() {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("attach.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("attach.c", Linking::Linked).start(lsockemud.path(), &[]);
     let rose0_address = [0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56];
     let hardware = interface(SIOCSIFHWADDR, ifreq(b"rose0", &rose0_address));
     lsockemud.asked(hardware).alone().reply(&done_with(Vec::new()));
@@ -100,8 +101,8 @@ fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_ha
 
 #[test]
 fn a_request_about_an_address_or_metric_on_a_socket_of_ours_is_einval_and_lsockemud_is_not_asked() {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("interface_address.c", Linking::Linked);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("interface_address.c", Linking::Linked);
     let program = program.start(lsockemud.path(), &[]);
     let sockets = [(3, Family::Ax25), (6, Family::Netrom), (11, Family::Rose)]
         .map(|(domain, family)| (domain, Socket::new(family, Kind::Seqpacket)));
@@ -129,8 +130,8 @@ fn a_request_about_an_address_or_metric_on_a_socket_of_ours_is_einval_and_lsocke
 }
 
 fn ipv6_address(linking: Linking, arguments: &[&Path]) -> String {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("ipv6_address.c", linking);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("ipv6_address.c", linking);
     let output = program.start(lsockemud.path(), arguments).output();
     lsockemud.heard_nothing();
     output
@@ -166,8 +167,8 @@ fn siocsifaddr_on_an_ipv6_socket_adds_the_address_in_a_namespace() {
 
 #[test]
 fn the_interface_name_functions_give_the_kernels_answer_or_lsockemuds() {
-    let lsockemud = Lsockemud::new();
-    let program = Program::build("interfaces.c", Linking::Linked).start(lsockemud.path(), &[]);
+    let lsockemud = Lsockemud::listen();
+    let program = SOURCES.build("interfaces.c", Linking::Linked).start(lsockemud.path(), &[]);
     let ax0_index = [0x00, 0x00, 0x58, 0x41];
     let rose0_index = [0x02, 0x00, 0x58, 0x41];
     let unknown_index = [0x09, 0x00, 0x58, 0x41];
@@ -198,7 +199,7 @@ fn the_interface_name_functions_give_the_kernels_answer_or_lsockemuds() {
 fn with_no_service_socket_an_interface_the_kernel_does_not_know_is_enodev() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build("interfaces.c", Linking::Linked).start(&missing, &[]);
+    let program = SOURCES.build("interfaces.c", Linking::Linked).start(&missing, &[]);
     let expected = "if_nametoindex(lo): 0x1 EDOM\n\
                     if_nametoindex(ax0): 0 ENODEV\n\
                     if_nametoindex(ax9): 0 ENODEV\n\

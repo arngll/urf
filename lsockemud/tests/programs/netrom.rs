@@ -4,6 +4,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::Linking;
 use urf::packet::double::Recorder;
 use urf::types::port;
 use urf::types::station::testing::id;
@@ -17,7 +18,6 @@ use crate::calls::{
     ENDED, Station, answered, interrupted_while_placed, read_once_readable, until,
     until_a_thread_waits_in_read, waited,
 };
-use crate::program::Linking;
 
 const NR0: &str = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
 

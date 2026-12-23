@@ -2,11 +2,11 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::thread;
-use std::time::Instant;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::{FORTIFIED, Linking, Program, Running};
+use rax25_testkit::script;
 use rax25_wire::{Family, Kind, Reply, Request};
 use tokio::runtime::Runtime;
 use urf::packet::double::{Double, Recorder, serve_at};
@@ -18,9 +18,8 @@ use urf::wire::link::{Link, Medium};
 use urf::wire::netrom::Node;
 use urf::wire::station::Identity;
 
-use crate::lsockemud::{Daemon, PATIENCE, PAUSE};
-use crate::program::{FORTIFIED, Linking, Program, Running};
-use crate::script;
+use crate::SOURCES;
+use crate::lsockemud::{Daemon, PATIENCE};
 
 pub const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
@@ -47,7 +46,7 @@ impl Station {
     }
 
     pub fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {
-        Program::build("calls.c", linking).start(self.lsockemud.path(), arguments)
+        SOURCES.build("calls.c", linking).start(self.lsockemud.path(), arguments)
     }
 }
 
@@ -57,11 +56,8 @@ pub fn at_nr0() -> Identity {
 }
 
 pub fn until(check: impl Fn() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !check() {
-        assert!(Instant::now() < deadline, "the double never recorded what was wanted");
-        thread::sleep(PAUSE);
-    }
+    testkit::wait::polled(PATIENCE, || check().then_some(()))
+        .expect("the double records what is wanted");
 }
 
 pub fn established() -> Established {
@@ -390,7 +386,7 @@ fn recvfrom_on_a_connected_socket_linked_statically_gives_the_peers_callsign_and
 #[test]
 fn a_program_not_linked_with_the_library_copies_a_line_on_the_connected_socket_as_its_stdio() {
     let station = Station::start(Some(established()));
-    let copier = Program::build("copy.c", Linking::NotLinked);
+    let copier = SOURCES.build("copy.c", Linking::NotLinked);
     let arguments = [Path::new("handed-off"), copier.executable()];
     let program = station.run(Linking::Linked, &arguments);
     until(|| station.recorder.connects().len() == 1);
@@ -448,37 +444,37 @@ fn ended(program: &Program) -> String {
 
 #[test]
 fn once_the_far_end_disconnects_each_receive_reads_what_came_first_and_then_enotconn() {
-    assert_eq!(ended(&Program::build("calls.c", Linking::Linked)), ENDED);
+    assert_eq!(ended(&SOURCES.build("calls.c", Linking::Linked)), ENDED);
 }
 
 #[test]
 fn once_the_far_end_disconnects_each_receive_preloaded_is_enotconn() {
-    assert_eq!(ended(&Program::build("calls.c", Linking::Preloaded)), ENDED);
+    assert_eq!(ended(&SOURCES.build("calls.c", Linking::Preloaded)), ENDED);
 }
 
 #[test]
 fn once_the_far_end_disconnects_each_receive_linked_statically_is_enotconn() {
-    assert_eq!(ended(&Program::build("calls.c", Linking::Static)), ENDED);
+    assert_eq!(ended(&SOURCES.build("calls.c", Linking::Static)), ENDED);
 }
 
 #[test]
 fn once_the_far_end_disconnects_each_fortified_receive_is_enotconn() {
-    assert_eq!(ended(&Program::build_with("calls.c", Linking::Linked, &FORTIFIED)), ENDED);
+    assert_eq!(ended(&SOURCES.build_with("calls.c", Linking::Linked, &FORTIFIED)), ENDED);
 }
 
 #[test]
 fn once_the_far_end_disconnects_each_fortified_receive_preloaded_is_enotconn() {
-    assert_eq!(ended(&Program::build_with("calls.c", Linking::Preloaded, &FORTIFIED)), ENDED);
+    assert_eq!(ended(&SOURCES.build_with("calls.c", Linking::Preloaded, &FORTIFIED)), ENDED);
 }
 
 #[test]
 fn once_the_far_end_disconnects_each_fortified_receive_linked_statically_is_enotconn() {
-    assert_eq!(ended(&Program::build_with("calls.c", Linking::Static, &FORTIFIED)), ENDED);
+    assert_eq!(ended(&SOURCES.build_with("calls.c", Linking::Static, &FORTIFIED)), ENDED);
 }
 
 #[test]
 fn a_fortified_read_or_recv_whose_length_is_not_constant_calls_the_checking_forms() {
-    let program = Program::build_with("calls.c", Linking::Linked, &FORTIFIED);
+    let program = SOURCES.build_with("calls.c", Linking::Linked, &FORTIFIED);
     let nm = Command::new("nm")
         .args(["--undefined-only", "--just-symbols"])
         .arg(program.executable())
@@ -501,7 +497,7 @@ fn a_fortified_read_or_recv_whose_length_is_not_constant_calls_the_checking_form
 fn overflowing(mode: &str) -> String {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build_with("calls.c", Linking::Linked, &FORTIFIED);
+    let program = SOURCES.build_with("calls.c", Linking::Linked, &FORTIFIED);
     program.start(&missing, &[Path::new(mode)]).aborted()
 }
 
@@ -606,7 +602,7 @@ const CANCELLED: &str = "pthread_join: 0 EDOM\n\
 fn cancelled_on_a_pipe(linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build("calls.c", linking);
+    let program = SOURCES.build("calls.c", linking);
     program.start(&missing, &[Path::new("cancelled-on-a-pipe")]).output()
 }
 
@@ -689,8 +685,9 @@ fn a_read_of_nothing_once_lsockemud_has_stopped_is_enotconn() {
 
 #[test]
 fn a_read_of_nothing_whose_question_lsockemud_never_answers_is_enotconn() {
-    let lsockemud = script::Lsockemud::new();
-    let program = Program::build("calls.c", Linking::Linked)
+    let lsockemud = script::Lsockemud::listen();
+    let program = SOURCES
+        .build("calls.c", Linking::Linked)
         .start(lsockemud.path(), &[Path::new("answer-lost")]);
     let socket = script::Socket::new(Family::Ax25, Kind::Seqpacket);
     let created = Request::Socket { domain: 3, kind: 5, protocol: 0 };
@@ -728,7 +725,7 @@ const TIMERS_AND_RETRIES: &str = "  n2 10 n2count 0\n\
 fn info(flags: &[&str]) -> String {
     let station = Station::start(Some(established()));
     station.recorder.figures_as(Some(Figures { unsent: 2, window: 1, ..Figures::default() }));
-    let program = Program::build_with("info.c", Linking::Linked, flags);
+    let program = SOURCES.build_with("info.c", Linking::Linked, flags);
     let output = program.start(station.lsockemud.path(), &[]).output();
     until(|| station.recorder.disconnects(0) == 1);
     output

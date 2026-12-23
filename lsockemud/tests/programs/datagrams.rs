@@ -4,13 +4,14 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::{Linking, Running};
 use urf::types::ax25::Hop;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::Received;
 
+use crate::SOURCES;
 use crate::calls::{INTERFACES, Station, established, until};
-use crate::program::{Linking, Program, Running};
 
 fn address(callsign: &str, ssid: u32) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid }
@@ -50,7 +51,7 @@ fn sent(
 }
 
 fn run(station: &Station, linking: Linking, mode: &str) -> Running {
-    Program::build("datagram.c", linking).start(station.lsockemud.path(), &[Path::new(mode)])
+    SOURCES.build("datagram.c", linking).start(station.lsockemud.path(), &[Path::new(mode)])
 }
 
 fn beacon(linking: Linking) {

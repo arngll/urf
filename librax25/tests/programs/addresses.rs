@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use crate::program::{Linking, Program};
+use rax25_testkit::program::Linking;
+
+use crate::SOURCES;
 
 const ANSWERS: &str = include_str!("../c/convert.txt");
 const DEPARTURES: &str = include_str!("../c/convert_departures.librax25.txt");
@@ -8,7 +10,7 @@ const DEPARTURES: &str = include_str!("../c/convert_departures.librax25.txt");
 fn output(source: &str, linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    Program::build(source, linking).start(&missing, &[]).output()
+    SOURCES.build(source, linking).start(&missing, &[]).output()
 }
 
 #[test]

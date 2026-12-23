@@ -2,12 +2,14 @@
 
 use std::path::Path;
 
-use crate::program::{Linking, Program};
+use rax25_testkit::program::Linking;
+
+use crate::SOURCES;
 
 fn received(arguments: &[&Path], linking: Linking) -> String {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("lsockemud.sock");
-    let program = Program::build("two_descriptors.c", linking);
+    let program = SOURCES.build("two_descriptors.c", linking);
     program.start(&missing, arguments).output()
 }
 

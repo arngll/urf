@@ -22,7 +22,8 @@ fn ran(near: &support::Lsockemud, program: &str) -> Output {
 
 fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::OsStr]) -> Output {
     let include = [near.libax25.join("include")];
-    let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
+    let libax25 = near.libax25.join("lib");
+    let libraries = [(libax25.as_path(), "ax25"), (support::librax25(), "rax25")];
     let program = support::compiled(&near.dir, program, &include, &libraries);
     let output = Command::new(program)
         .args(arguments)
@@ -176,10 +177,11 @@ fn answers_of_libax25_alone(program: &str) -> String {
     answers(Command::new(compiled))
 }
 
-fn compiled_with_libax25(program: &str, dir: &Path, others: &[(PathBuf, &str)]) -> PathBuf {
+fn compiled_with_libax25(program: &str, dir: &Path, others: &[(&Path, &str)]) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../librax25/tests/c/{program}.c"));
-    let mut libraries = vec![(env_path("LIBAX25_PREFIX").join("lib"), "ax25")];
+    let libax25 = env_path("LIBAX25_PREFIX").join("lib");
+    let mut libraries = vec![(libax25.as_path(), "ax25")];
     libraries.extend_from_slice(others);
     support::compiled_from(&source, dir, &[], &libraries)
 }
@@ -356,7 +358,7 @@ fn a_service_speaking_through_libax25io_reads_enotconn_once_its_caller_disconnec
     let include = [near.libax25.join("include")];
     let libax25 = near.libax25.join("lib");
     let libraries =
-        [(libax25.clone(), "ax25"), (libax25, "ax25io"), (support::librax25(), "rax25")];
+        [(libax25.as_path(), "ax25"), (&libax25, "ax25io"), (support::librax25(), "rax25")];
     let axio = support::compiled(&near.dir, "axio", &include, &libraries);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -592,7 +594,8 @@ const ROSE_INTERRUPTED: &str = "rose norestart: SA_RESTART clear\n\
 
 fn connect_interrupted_by_alarm(near: &support::Lsockemud, family: &str, handler: &str) -> String {
     let include = [near.libax25.join("include")];
-    let libraries = [(near.libax25.join("lib"), "ax25"), (support::librax25(), "rax25")];
+    let libax25 = near.libax25.join("lib");
+    let libraries = [(libax25.as_path(), "ax25"), (support::librax25(), "rax25")];
     let program = support::compiled(&near.dir, "connsig", &include, &libraries);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let output = runtime.block_on(async {

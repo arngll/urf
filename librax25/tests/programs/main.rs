@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: ISC
 
+use rax25_testkit::program::Sources;
+
 mod addresses;
-mod answers;
-mod associations;
-mod build;
-mod calls;
 mod cancelled;
-mod circuit_ioctl;
-mod datagrams;
-mod digipeater;
 mod files;
 mod handlers;
 mod ioctl;
-mod lsockemud;
-mod monitor;
-mod netrom;
-mod port_loader;
 mod ports;
-mod proc;
-mod program;
-mod rose;
-mod routes;
-mod script;
 mod socket;
 mod two_descriptors;
+
+const SOURCES: Sources = Sources {
+    directory: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/c"),
+    target_tmpdir: env!("CARGO_TARGET_TMPDIR"),
+};

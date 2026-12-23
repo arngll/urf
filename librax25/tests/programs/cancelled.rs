@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use crate::program::{FORTIFIED, Linking, Program};
+use rax25_testkit::program::{FORTIFIED, Linking};
+
+use crate::SOURCES;
 
 const CANCELLED: &str = "pthread_join: 0 EDOM\n\
                          \x20 cancelled: 1\n\
@@ -13,7 +15,7 @@ fn cancelled_in(call: &str, linking: Linking, flags: &[&str]) -> String {
     let missing = directory.path().join("lsockemud.sock");
     let fifo = directory.path().join("fifo");
     let listener = directory.path().join("listener");
-    let program = Program::build_with("cancelled.c", linking, flags);
+    let program = SOURCES.build_with("cancelled.c", linking, flags);
     program.start(&missing, &[Path::new(call), &fifo, &listener]).output()
 }
 

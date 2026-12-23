@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use rax25_testkit::program::Linking;
 use rustix::process::getuid;
 
+use crate::SOURCES;
 use crate::calls::Station;
-use crate::program::{Linking, Program};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 user 4000 "KZ2X"
@@ -12,7 +13,8 @@ user 4000 "KZ2X"
 #[test]
 fn a_program_binds_the_association_it_adds_and_the_address_it_asks_for_once_it_deletes_it() {
     let station = Station::serving(INTERFACES, "ax0");
-    let output = Program::build("associations.c", Linking::Linked)
+    let output = SOURCES
+        .build("associations.c", Linking::Linked)
         .start(station.lsockemud.path(), &[])
         .output();
     let uid = getuid().as_raw();

@@ -3036,19 +3036,12 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "librax25"
 version = "0.1.0"
 dependencies = [
- "bytes",
- "jiff",
  "libc",
- "packet-api",
  "proptest",
- "prost-types",
+ "rax25-testkit",
  "rax25-wire",
  "rustix 1.1.6",
  "tempfile",
- "testkit-cargo",
- "tokio",
- "urf",
- "urf-protocol",
 ]
 
 [[package]]
@@ -3205,6 +3198,7 @@ dependencies = [
  "packet-api",
  "proptest",
  "prost-types",
+ "rax25-testkit",
  "rax25-wire",
  "rustix 1.1.6",
  "strum",
@@ -4986,6 +4980,17 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "rax25-testkit"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rax25-wire",
+ "rustix 1.1.6",
+ "tempfile",
+ "testkit-cargo",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use bytes::Bytes;
+use rax25_testkit::program;
 use rustix::process::{Pid, Signal, WaitOptions};
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 use testkit::process::{ChildGuard, env_path, spawn_with};
@@ -254,16 +255,15 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
     client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
 }
 
-pub fn librax25() -> PathBuf {
-    let target_tmpdir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    testkit_cargo::build(target_tmpdir, &["--package", "librax25", "--lib"])
+pub fn librax25() -> &'static Path {
+    program::library(Path::new(env!("CARGO_TARGET_TMPDIR")))
 }
 
 pub fn compiled(
     dir: &Path,
     program: &str,
     include: &[PathBuf],
-    libraries: &[(PathBuf, &str)],
+    libraries: &[(&Path, &str)],
 ) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{program}.c"));
     compiled_from(&source, dir, include, libraries)
@@ -273,37 +273,24 @@ pub fn compiled_from(
     source: &Path,
     dir: &Path,
     include: &[PathBuf],
-    libraries: &[(PathBuf, &str)],
+    libraries: &[(&Path, &str)],
 ) -> PathBuf {
     let executable = dir.join(source.file_stem().unwrap());
-    let mut cc = std::process::Command::new("cc");
-    cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror"]);
+    let mut arguments = Vec::new();
     for directory in include {
-        cc.arg("-I").arg(directory);
+        arguments.extend(["-I".into(), directory.into()]);
     }
-    cc.arg("-o").arg(&executable).arg(source);
     for (directory, library) in libraries {
-        cc.arg("-L").arg(directory).arg(format!("-Wl,-rpath,{}", directory.display()));
-        cc.arg(format!("-l{library}"));
+        arguments.extend(program::dynamic(directory, library));
     }
-    let output = cc.output().expect("cc runs");
-    assert!(
-        output.status.success(),
-        "cc {}: {}",
-        source.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    program::compile(source, &executable, &arguments);
     executable
 }
 
 pub fn shared(dir: &Path, library: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{library}.c"));
     let shared = dir.join(format!("lib{library}.so"));
-    let mut cc = std::process::Command::new("cc");
-    cc.args(["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC"]);
-    cc.arg("-o").arg(&shared);
-    cc.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/c/{library}.c")));
-    let output = cc.output().expect("cc runs");
-    assert!(output.status.success(), "cc {library}.c: {}", String::from_utf8_lossy(&output.stderr));
+    program::compile(&source, &shared, &["-shared".into(), "-fPIC".into()]);
     shared
 }
 

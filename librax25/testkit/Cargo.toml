@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "rax25-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "What the tests of librax25 and lsockemud share: C programs built with librax25, lsockemud's side of its service socket, and messages with descriptors"
+
+[dependencies]
+libc.workspace = true
+rax25-wire = { path = "../wire" }
+rustix = { workspace = true, features = ["event", "net"] }
+tempfile.workspace = true
+testkit-cargo.workspace = true
+
+[lints]
+workspace = true

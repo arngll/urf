@@ -29,6 +29,7 @@ urf-protocol.workspace = true
 [dev-dependencies]
 jiff.workspace = true
 proptest.workspace = true
+rax25-testkit = { path = "../librax25/testkit" }
 prost-types.workspace = true
 rustix = { workspace = true, features = ["pipe"] }
 tempfile.workspace = true

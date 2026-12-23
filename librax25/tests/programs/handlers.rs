@@ -3,10 +3,11 @@
 use std::os::fd::AsFd;
 use std::path::Path;
 
+use rax25_testkit::program::{Linking, Running};
+use rax25_testkit::script::{Lsockemud, Socket, text};
 use rax25_wire::{Call, Family, Kind, Reply, Request};
 
-use crate::program::{Linking, Program, Running};
-use crate::script::{Lsockemud, Socket, text};
+use crate::SOURCES;
 
 const KZ2X_1: [u8; 16] = [
     0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -26,8 +27,8 @@ fn done(data: &[u8]) -> Reply {
 
 impl Script {
     fn start(linking: Linking, mode: &str) -> (Self, Running) {
-        let lsockemud = Lsockemud::new();
-        let program = Program::build("handlers.c", linking);
+        let lsockemud = Lsockemud::listen();
+        let program = SOURCES.build("handlers.c", linking);
         let running = program.start(lsockemud.path(), &[Path::new(mode)]);
         let ours = Socket::new(Family::Ax25, Kind::Seqpacket);
         let made = Request::Socket { domain: 3, kind: 5, protocol: 0 };

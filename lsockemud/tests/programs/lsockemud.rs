@@ -10,13 +10,11 @@ use rax25_wire::{Reply, Request};
 use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType};
 use tempfile::TempDir;
 
-use crate::build;
-use crate::ioctl::ifreq;
-
 pub const PATIENCE: Duration = Duration::from_secs(10);
-pub const PAUSE: Duration = Duration::from_millis(20);
+const PAUSE: Duration = Duration::from_millis(20);
 const SIOCGIFFLAGS: u64 = 0x8913;
 const IFF_UP: u8 = 0x01;
+const IFREQ: usize = 40;
 const FLAGS: usize = 16;
 
 pub struct Daemon {
@@ -35,7 +33,7 @@ impl Daemon {
             path.display()
         );
         std::fs::write(&config, text).unwrap();
-        let child = Command::new(build::lsockemud())
+        let child = Command::new(env!("CARGO_BIN_EXE_lsockemud"))
             .arg(&config)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -68,8 +66,9 @@ impl Daemon {
 
     fn up(&self, name: &str) -> bool {
         let Some(connection) = connected(&self.path) else { return false };
-        let request =
-            Request::Interface { request: SIOCGIFFLAGS, argument: ifreq(name.as_bytes(), &[]) };
+        let mut ifreq = vec![0; IFREQ];
+        ifreq[..name.len()].copy_from_slice(name.as_bytes());
+        let request = Request::Interface { request: SIOCGIFFLAGS, argument: ifreq };
         rustix::net::send(&connection, &request.write(), SendFlags::NOSIGNAL).unwrap();
         let mut reply = vec![0; 256];
         let received = rustix::net::recv(&connection, &mut reply, RecvFlags::empty()).unwrap();

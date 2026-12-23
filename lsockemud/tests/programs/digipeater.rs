@@ -4,6 +4,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::program::Linking;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Caller, ClientPid, Path as Digipeaters, Version};
@@ -11,7 +12,6 @@ use urf::wire::link::{Link, Medium};
 
 use crate::answers::hello_answered;
 use crate::calls::{Station, answered, established, text, until};
-use crate::program::Linking;
 
 const LISTENING: &str = "socket: descriptor EDOM\n\
                          setsockopt(SOL_AX25, AX25_IAMDIGI, 1): 0 EDOM\n\
