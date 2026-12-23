@@ -205,6 +205,25 @@ program may as well use that.
    with the C library's `syscall`, which sets `errno` as the wrapper
    would have.
 
+   glibc cancels a thread by unwinding its stack from inside the call it
+   waits in, so the unwinding passes through librax25's functions on the
+   way to the program's.  Rust aborts the program when an unwinding
+   reaches an `extern "C"` function, and allows glibc's kind to cross
+   other frames only while they hold no value with a destructor.  The
+   declarations of these glibc functions, and the functions of
+   librax25's that lead to them, `open`, `open64`, `__open_2`,
+   `__open64_2`, `fopen`, `fopen64`, `read`, `__read_chk` and `connect`,
+   are therefore `extern "C-unwind"`.  Each has dealt with everything
+   that has a destructor, such as the variable arguments of `open` and a
+   descriptor lsockemud sent, before it makes the call.  rustc knows
+   `open` and `read` as functions the standard library calls, and its
+   lint `invalid_runtime_symbol_definitions` asks for them to be
+   `extern "C"`.  The two forms are called alike and differ only in
+   whether an unwinding may leave the function, which it may in glibc's
+   own, so both definitions set the lint aside.  All of this holds only
+   while librax25 is built with `panic = "unwind"`, the default, since
+   a build with `panic = "abort"` does not let an unwinding pass.
+
    The signal calls of a blocking `connect` are the exception, and go
    through the C library's own functions: `pthread_sigmask`,
    `sigpending`, `sigaction` and `signalfd`, and the functions that make

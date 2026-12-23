@@ -10,7 +10,7 @@ use libc::{
 pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
 
 #[cfg(target_env = "gnu")]
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     fn __read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t;
     fn __open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn __open64(path: *const c_char, flags: c_int, ...) -> c_int;
@@ -70,9 +70,12 @@ pub(crate) unsafe fn bind(fd: c_int, address: *const sockaddr, length: socklen_t
 pub(crate) unsafe fn connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int {
     // SAFETY: glibc exports `__connect` as a second name for `connect`, so it
     // has the type we declared. The caller promises that `address` is valid for
-    // reads of `length` octets. We also rely on the call returning. It is a
-    // cancellation point, and cancelling the thread unwinds through it, which a
-    // function declared `extern "C"` must not do.
+    // reads of `length` octets. It is a cancellation point, and cancelling the
+    // thread unwinds its stack from inside the call. We declared the function
+    // `extern "C-unwind"`, as is every function of ours that a program calls to
+    // get here, so the unwinding may cross them. None of our frames holds a
+    // value with a destructor while the call blocks, so the unwinding skips
+    // none.
     unsafe { __connect(fd, address, length) }
 }
 
@@ -298,9 +301,11 @@ pub(crate) unsafe fn recvmmsg(
 pub(crate) unsafe fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
     // SAFETY: glibc exports `__read` as a second name for `read`, so it has the
     // type we declared. The caller promises that `buffer` is valid for writes
-    // of `length` octets. We also rely on the call returning. It is a
-    // cancellation point, and cancelling the thread unwinds through it, which a
-    // function declared `extern "C"` must not do.
+    // of `length` octets. It is a cancellation point, and cancelling the thread
+    // unwinds its stack from inside the call. We declared the function `extern
+    // "C-unwind"`, as is every function of ours that a program calls to get
+    // here, so the unwinding may cross them. None of our frames holds a value
+    // with a destructor while the call blocks, so the unwinding skips none.
     unsafe { __read(fd, buffer, length) }
 }
 
@@ -389,9 +394,11 @@ pub(crate) unsafe fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_void) -
 pub(crate) unsafe fn open(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
     // SAFETY: glibc exports `__open` as a second name for `open`, so it has the
     // type we declared. The caller promises that `path` is a null-terminated
-    // string. We also rely on the call returning. It is a cancellation point,
-    // and cancelling the thread unwinds through it, which a function declared
-    // `extern "C"` must not do.
+    // string. It is a cancellation point, and cancelling the thread unwinds its
+    // stack from inside the call. We declared the function `extern "C-unwind"`,
+    // as is every function of ours that a program calls to get here, so the
+    // unwinding may cross them. None of our frames holds a value with a
+    // destructor while the call blocks, so the unwinding skips none.
     unsafe { __open(path, flags, mode) }
 }
 
@@ -406,9 +413,12 @@ pub(crate) unsafe fn open(path: *const c_char, flags: c_int, mode: mode_t) -> c_
 pub(crate) unsafe fn open64(path: *const c_char, flags: c_int, mode: mode_t) -> c_int {
     // SAFETY: glibc exports `__open64` as a second name for `open64`, so it has
     // the type we declared. The caller promises that `path` is a
-    // null-terminated string. We also rely on the call returning. It is a
-    // cancellation point, and cancelling the thread unwinds through it, which a
-    // function declared `extern "C"` must not do.
+    // null-terminated string. It is a cancellation point, and cancelling the
+    // thread unwinds its stack from inside the call. We declared the function
+    // `extern "C-unwind"`, as is every function of ours that a program calls to
+    // get here, so the unwinding may cross them. None of our frames holds a
+    // value with a destructor while the call blocks, so the unwinding skips
+    // none.
     unsafe { __open64(path, flags, mode) }
 }
 
@@ -440,13 +450,16 @@ pub(crate) unsafe fn openat(
 
 #[cfg(target_env = "gnu")]
 pub(crate) unsafe fn fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE {
-    unsafe extern "C" {
+    unsafe extern "C-unwind" {
         fn _IO_fopen(path: *const c_char, mode: *const c_char) -> *mut libc::FILE;
     }
     // SAFETY: glibc exports `_IO_fopen` as a second name for `fopen`, so it has
     // the type we declared. The caller promises that `path` and `mode` are
-    // null-terminated strings. We also rely on the call returning. The open it
-    // makes is a cancellation point, and cancelling the thread unwinds through
-    // it, which a function declared `extern "C"` must not do.
+    // null-terminated strings. The open it makes is a cancellation point, and
+    // cancelling the thread unwinds its stack from inside the call. We declared
+    // the function `extern "C-unwind"`, as is every function of ours that a
+    // program calls to get here, so the unwinding may cross them. None of our
+    // frames holds a value with a destructor while the call blocks, so the
+    // unwinding skips none.
     unsafe { _IO_fopen(path, mode) }
 }

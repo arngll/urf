@@ -21,21 +21,22 @@ enum Served {
     Failed(Errno),
 }
 
+#[expect(invalid_runtime_symbol_definitions)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
+pub unsafe extern "C-unwind" fn open(path: *const c_char, flags: c_int, arguments: ...) -> c_int {
     // SAFETY: The caller of `open` must pass a mode after `flags` when `flags`
     // create a file, and nothing has read `arguments` yet.
-    let mode = unsafe { mode(flags, &mut arguments) };
+    let mode = unsafe { mode(flags, arguments) };
     // SAFETY: The caller of `open` must pass a null-terminated `path`, which
     // both `open_or_serve` and `kernel::open` need.
     unsafe { open_or_serve(path, flags, || kernel::open(path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn open64(path: *const c_char, flags: c_int, mut arguments: ...) -> c_int {
+pub unsafe extern "C-unwind" fn open64(path: *const c_char, flags: c_int, arguments: ...) -> c_int {
     // SAFETY: The caller of `open64` must pass a mode after `flags` when
     // `flags` create a file, and nothing has read `arguments` yet.
-    let mode = unsafe { mode(flags, &mut arguments) };
+    let mode = unsafe { mode(flags, arguments) };
     // SAFETY: The caller of `open64` must pass a null-terminated `path`, which
     // both `open_or_serve` and `kernel::open64` need.
     unsafe { open_or_serve(path, flags, || kernel::open64(path, flags, mode)) }
@@ -46,11 +47,11 @@ pub unsafe extern "C" fn openat(
     directory: c_int,
     path: *const c_char,
     flags: c_int,
-    mut arguments: ...
+    arguments: ...
 ) -> c_int {
     // SAFETY: The caller of `openat` must pass a mode after `flags` when
     // `flags` create a file, and nothing has read `arguments` yet.
-    let mode = unsafe { mode(flags, &mut arguments) };
+    let mode = unsafe { mode(flags, arguments) };
     // SAFETY: The caller of `openat` must pass a null-terminated `path`, which
     // both `open_or_serve` and `kernel::openat` need.
     unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, mode)) }
@@ -61,25 +62,25 @@ pub unsafe extern "C" fn openat64(
     directory: c_int,
     path: *const c_char,
     flags: c_int,
-    mut arguments: ...
+    arguments: ...
 ) -> c_int {
     // SAFETY: The caller of `openat64` must pass a mode after `flags` when
     // `flags` create a file, and nothing has read `arguments` yet.
-    let mode = unsafe { mode(flags, &mut arguments) };
+    let mode = unsafe { mode(flags, arguments) };
     // SAFETY: The caller of `openat64` must pass a null-terminated `path`,
     // which both `open_or_serve` and `kernel::openat` need.
     unsafe { open_or_serve(path, flags, || kernel::openat(directory, path, flags, mode)) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __open_2(path: *const c_char, flags: c_int) -> c_int {
+pub unsafe extern "C-unwind" fn __open_2(path: *const c_char, flags: c_int) -> c_int {
     // SAFETY: The C library's headers turn a call to `open` into this one, so
     // `path` is the null-terminated string `open` requires.
     unsafe { open_or_serve(path, flags, || kernel::open(path, flags, NO_MODE)) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __open64_2(path: *const c_char, flags: c_int) -> c_int {
+pub unsafe extern "C-unwind" fn __open64_2(path: *const c_char, flags: c_int) -> c_int {
     // SAFETY: The C library's headers turn a call to `open64` into this one, so
     // `path` is the null-terminated string `open64` requires.
     unsafe { open_or_serve(path, flags, || kernel::open64(path, flags, NO_MODE)) }
@@ -104,20 +105,20 @@ pub unsafe extern "C" fn __openat64_2(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
+pub unsafe extern "C-unwind" fn fopen(path: *const c_char, mode: *const c_char) -> *mut FILE {
     // SAFETY: The caller of `fopen` must pass two null-terminated strings, and
     // we pass both on unchanged.
     unsafe { fopen_or_serve(path, mode) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fopen64(path: *const c_char, mode: *const c_char) -> *mut FILE {
+pub unsafe extern "C-unwind" fn fopen64(path: *const c_char, mode: *const c_char) -> *mut FILE {
     // SAFETY: The caller of `fopen64` must pass two null-terminated strings,
     // and we pass both on unchanged.
     unsafe { fopen_or_serve(path, mode) }
 }
 
-unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
+unsafe fn mode(flags: c_int, mut arguments: VaList<'_>) -> mode_t {
     let creates = flags & libc::O_CREAT != 0 || flags & libc::O_TMPFILE == libc::O_TMPFILE;
     // SAFETY: The flags create a file, so the caller of `mode` promises that
     // the next argument is a mode. A `mode_t` is an `unsigned int`, which C
@@ -125,13 +126,26 @@ unsafe fn mode(flags: c_int, arguments: &mut VaList<'_>) -> mode_t {
     if creates { unsafe { arguments.next_arg::<mode_t>() } } else { NO_MODE }
 }
 
-unsafe fn open_or_serve(path: *const c_char, flags: c_int, real: impl FnOnce() -> c_int) -> c_int {
+unsafe fn open_or_serve(
+    path: *const c_char,
+    flags: c_int,
+    real: impl FnOnce() -> c_int + Copy,
+) -> c_int {
     // SAFETY: The caller of `open_or_serve` promises that `path` is null or a
-    // null-terminated string, which is what `serve` needs.
+    // null-terminated string, which is what `served_descriptor` needs.
+    match unsafe { served_descriptor(path, flags) } {
+        Some(fd) => fd,
+        None => real(),
+    }
+}
+
+unsafe fn served_descriptor(path: *const c_char, flags: c_int) -> Option<c_int> {
+    // SAFETY: The caller of `served_descriptor` promises that `path` is null or
+    // a null-terminated string, which is what `serve` needs.
     match unsafe { serve(path, flags) } {
-        Served::File(file) => file.into_raw(),
-        Served::Kernel => real(),
-        Served::Failed(errno) => returned(Err(errno)),
+        Served::File(file) => Some(file.into_raw()),
+        Served::Kernel => None,
+        Served::Failed(errno) => Some(returned(Err(errno))),
     }
 }
 
@@ -146,17 +160,31 @@ unsafe fn fopen_or_serve(path: *const c_char, mode: *const c_char) -> *mut FILE 
         }
     };
     // SAFETY: The caller of `fopen_or_serve` promises that `path` is null or a
-    // null-terminated string, which is what `serve` needs.
-    match unsafe { serve(path, flags) } {
-        // SAFETY: `flags_of` succeeded, so `mode` is not null, and the caller
-        // of `fopen_or_serve` promises that it is a null-terminated string.
-        Served::File(file) => unsafe { stream_from(file, mode) },
+    // null-terminated string. `flags_of` succeeded, so `mode` is not null, and
+    // the caller promises that it is a null-terminated string.
+    match unsafe { served_stream(path, mode, flags) } {
+        Some(stream) => stream,
         // SAFETY: `path` and `mode` are the strings the caller of
         // `fopen_or_serve` passed, and we pass them on unchanged.
-        Served::Kernel => unsafe { kernel_stream(path, mode, flags) },
+        None => unsafe { kernel_stream(path, mode, flags) },
+    }
+}
+
+unsafe fn served_stream(
+    path: *const c_char,
+    mode: *const c_char,
+    flags: c_int,
+) -> Option<*mut FILE> {
+    // SAFETY: The caller of `served_stream` promises that `path` is null or a
+    // null-terminated string, which is what `serve` needs.
+    match unsafe { serve(path, flags) } {
+        // SAFETY: The caller of `served_stream` promises that `mode` is a
+        // null-terminated string.
+        Served::File(file) => Some(unsafe { stream_from(file, mode) }),
+        Served::Kernel => None,
         Served::Failed(errno) => {
             errno.set();
-            ptr::null_mut()
+            Some(ptr::null_mut())
         }
     }
 }

@@ -27,8 +27,9 @@ struct Receive {
     entered: Monotonic,
 }
 
+#[expect(invalid_runtime_symbol_definitions)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
+pub unsafe extern "C-unwind" fn read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t {
     let receive = Receive::start(fd, 0);
     // SAFETY: The caller of `read` must pass a `buffer` that is valid for
     // writes of `length` octets, and we pass both on unchanged.
@@ -38,7 +39,7 @@ pub unsafe extern "C" fn read(fd: c_int, buffer: *mut c_void, length: size_t) ->
 
 #[cfg(target_env = "gnu")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __read_chk(
+pub unsafe extern "C-unwind" fn __read_chk(
     fd: c_int,
     buffer: *mut c_void,
     length: size_t,
