@@ -11,7 +11,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 /// A bounded set of recently seen frames, for deduplication.
 ///
@@ -145,7 +144,6 @@ pub fn run_channel(
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: &Arc<Mutex<ChannelTelemetry>>,
 ) {
-    let start_time = Instant::now();
     let sr = stream.sample_rate as f32;
 
     let mut receiver = match modulation {
@@ -176,12 +174,10 @@ pub fn run_channel(
             None => receiver.process(Samples::Real(audio)),
         };
 
-        let (sig_rms, noise_rms) = {
+        let (sig_rms, noise_rms, timestamp_ns) = {
             let t = shared_telemetry.lock().unwrap();
-            (t.signal_rms, t.noise_rms)
+            (t.signal_rms, t.noise_rms, t.uptime_ns())
         };
-
-        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
         emit_events(
             events,
@@ -214,7 +210,6 @@ pub fn run_reader(
     muted: Option<Arc<AtomicBool>>,
 ) {
     let sr = stream.sample_rate as f32;
-    let start_time = Instant::now();
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
     let muted = muted.unwrap_or_default();
@@ -256,9 +251,11 @@ pub fn run_reader(
 
         for carrier_detected in dcd_edges {
             dcd_active.store(carrier_detected, Ordering::Relaxed);
-            let timestamp_ns = start_time.elapsed().as_nanos() as i64;
             // The telemetry was just written from the same snapshot.
-            let snr_db = shared_telemetry.lock().unwrap().snr_db();
+            let (snr_db, timestamp_ns) = {
+                let telemetry = shared_telemetry.lock().unwrap();
+                (telemetry.snr_db(), telemetry.uptime_ns())
+            };
             let _ = dcd_tx.send(modem_api::DcdEvent {
                 channel: channel_id.to_owned(),
                 carrier_detected,
