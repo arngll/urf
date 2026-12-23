@@ -5,8 +5,9 @@ use std::mem;
 use libc::{c_int, iovec, msghdr, sockaddr, socklen_t};
 use rax25_wire::{Head, Kind};
 
+use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
-use crate::kernel::{self, Descriptor};
+use crate::kernel;
 use crate::owner::{self, Owner};
 use crate::service::{self, Rights};
 use crate::socket::{LONGEST_ADDRESS, copy_out};

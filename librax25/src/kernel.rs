@@ -17,29 +17,6 @@ unsafe extern "C-unwind" {
     fn __connect(fd: c_int, address: *const sockaddr, length: socklen_t) -> c_int;
 }
 
-pub(crate) struct Descriptor(c_int);
-
-impl Descriptor {
-    pub(crate) fn new(fd: c_int) -> Self {
-        Self(fd)
-    }
-
-    pub(crate) fn raw(&self) -> c_int {
-        self.0
-    }
-
-    pub(crate) fn into_raw(self) -> c_int {
-        self.0
-    }
-
-    pub(crate) fn close(self) {
-        // SAFETY: `close` takes no pointer. `self` owns the descriptor, since
-        // `new` is given only descriptors that were just made for us or sent to
-        // us, and both `close` and `into_raw` consume the `Descriptor`.
-        unsafe { libc::syscall(libc::SYS_close, c_long::from(self.0)) };
-    }
-}
-
 pub(crate) fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int {
     // SAFETY: `socket` takes three integers and no pointer. `syscall` reads
     // each argument as a full register, so we widen them to `c_long`.

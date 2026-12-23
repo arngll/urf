@@ -6,8 +6,9 @@ use std::ptr;
 use libc::{FILE, c_char, c_int, mode_t, off_t};
 use rax25_wire::{Head, ReplyHead};
 
+use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
-use crate::kernel::{self, Descriptor};
+use crate::kernel;
 use crate::memory;
 use crate::service::{self, OnExec};
 

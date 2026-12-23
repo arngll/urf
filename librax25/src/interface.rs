@@ -5,10 +5,11 @@ use std::{mem, ptr};
 
 use libc::{c_char, c_int, c_uint, c_ulong, ifreq};
 
+use crate::descriptor::Descriptor;
 use crate::errno::Errno;
 use crate::file;
 use crate::ioctl;
-use crate::kernel::{self, Descriptor};
+use crate::kernel;
 use crate::memory;
 use crate::ports::Interface;
 

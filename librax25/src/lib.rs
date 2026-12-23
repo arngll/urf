@@ -9,6 +9,7 @@ mod ax25;
 mod clock;
 #[cfg(not(test))]
 mod daemon;
+mod descriptor;
 #[cfg(not(test))]
 mod environment;
 mod errno;

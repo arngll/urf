@@ -8,8 +8,9 @@ use libc::{
 use rax25_wire::{Head, Kind, Monotonic};
 
 use crate::clock;
+use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
-use crate::kernel::{self, Descriptor};
+use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
 use crate::service::{self, Rights};

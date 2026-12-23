@@ -7,9 +7,10 @@ use libc::{
 };
 
 use super::{AXMON_FRAMED_NONE, AXMON_MASK_ALL, Monitor, ready};
+use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
 use crate::field::text;
-use crate::kernel::{self, Descriptor};
+use crate::kernel;
 use crate::memory;
 use crate::ports::ax25::shell::port_named;
 use crate::receive::recvfrom;

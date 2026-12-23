@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: ISC
+
+use std::{mem, ptr};
+
+use libc::{c_int, pollfd, sigset_t};
+
+use super::set::{common, empty, every, every_but, members};
+use super::{Handler, handler_of};
+use crate::descriptor::Descriptor;
+use crate::errno::Errno;
+use crate::kernel;
+
+pub(crate) struct Blocked {
+    program: sigset_t,
+    deliverable: sigset_t,
+    pending: Descriptor,
+}
+
+impl Blocked {
+    pub(crate) fn all() -> Result<Self, Errno> {
+        let program = mask()?;
+        let deliverable = every_but(&program);
+        let pending = readable_while_pending(&deliverable)?;
+        if let Err(errno) = set_mask(&every()) {
+            pending.close();
+            return Err(errno);
+        }
+        Ok(Self { program, deliverable, pending })
+    }
+
+    pub(crate) fn interrupted_before_readable(&self, fd: c_int) -> Result<Option<Handler>, Errno> {
+        while !readable_before_signal(fd, &self.pending)? {
+            if let Some(handler) = act_on_pending(&self.deliverable)? {
+                return Ok(Some(handler));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn release(self) {
+        self.pending.close();
+        let _ = set_mask(&self.program);
+    }
+}
+
+fn readable_while_pending(signals: &sigset_t) -> Result<Descriptor, Errno> {
+    // SAFETY: `signals` is a reference to an initialized `sigset_t`, which
+    // `signalfd` only reads. The -1 asks for a new descriptor.
+    let fd = unsafe { libc::signalfd(-1, signals, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK) };
+    if fd < 0 {
+        return Err(Errno::last());
+    }
+    Ok(Descriptor::new(fd))
+}
+
+fn readable_before_signal(fd: c_int, signals: &Descriptor) -> Result<bool, Errno> {
+    let mut polled = [
+        pollfd { fd, events: libc::POLLIN, revents: 0 },
+        pollfd { fd: signals.raw(), events: libc::POLLIN, revents: 0 },
+    ];
+    while kernel::ppoll(&mut polled, None) < 0 {
+        let errno = Errno::last();
+        if errno != Errno(libc::EINTR) {
+            return Err(errno);
+        }
+    }
+    let [readable, _] = polled;
+    Ok(readable.revents != 0)
+}
+
+fn act_on_pending(deliverable: &sigset_t) -> Result<Option<Handler>, Errno> {
+    let pending = pending_among(deliverable)?;
+    if let Some(handler) = first_handler(&pending)? {
+        return Ok(Some(handler));
+    }
+    deliver(&pending)?;
+    Ok(None)
+}
+
+fn pending_among(deliverable: &sigset_t) -> Result<sigset_t, Errno> {
+    let mut pending = empty();
+    // SAFETY: `pending` is an initialized `sigset_t` of our own, and
+    // `sigpending` writes one `sigset_t`.
+    if unsafe { libc::sigpending(&mut pending) } < 0 {
+        return Err(Errno::last());
+    }
+    Ok(common(&pending, deliverable))
+}
+
+fn first_handler(pending: &sigset_t) -> Result<Option<Handler>, Errno> {
+    for signal in members(pending) {
+        // SAFETY: `sigaction` holds integers, a `sigset_t` and an optional
+        // function pointer, for which zero is `None`.
+        let mut action: libc::sigaction = unsafe { mem::zeroed() };
+        // SAFETY: The null pointer says that we install no action, and `action`
+        // is a local that `sigaction` may write the current one to.
+        if unsafe { libc::sigaction(signal, ptr::null(), &mut action) } < 0 {
+            return Err(Errno::last());
+        }
+        if let Some(handler) = handler_of(action.sa_sigaction, action.sa_flags) {
+            return Ok(Some(handler));
+        }
+    }
+    Ok(None)
+}
+
+fn deliver(pending: &sigset_t) -> Result<(), Errno> {
+    set_mask(&every_but(pending))?;
+    set_mask(&every())
+}
+
+fn mask() -> Result<sigset_t, Errno> {
+    let mut mask = empty();
+    // SAFETY: The null pointer says that we change no mask, and `mask` is an
+    // initialized `sigset_t` of our own that the current one is written to.
+    match unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, ptr::null(), &mut mask) } {
+        0 => Ok(mask),
+        errno => Err(Errno(errno)),
+    }
+}
+
+fn set_mask(mask: &sigset_t) -> Result<(), Errno> {
+    // SAFETY: `mask` is a reference to an initialized `sigset_t`, which
+    // `pthread_sigmask` only reads. The null pointer says that we do not want
+    // the old mask.
+    match unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, mask, ptr::null_mut()) } {
+        0 => Ok(()),
+        errno => Err(Errno(errno)),
+    }
+}

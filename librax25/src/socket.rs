@@ -163,8 +163,7 @@ fn socket_ours(domain: c_int, kind: c_int, protocol: c_int) -> Result<c_int, Err
         Err(Failure::Absent) => return Err(Errno(libc::EAFNOSUPPORT)),
         Err(Failure::Errno(errno)) => return Err(errno),
     };
-    let ReplyHead::Done { .. } = answer.reply else { return answer.result() };
-    let socket = answer.attached.ok_or(Errno(libc::EMFILE))?;
+    let socket = answer.descriptor()?;
     if kind & libc::SOCK_NONBLOCK != 0
         && kernel::set_status_flags(socket.raw(), libc::O_NONBLOCK) < 0
     {
