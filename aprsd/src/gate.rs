@@ -54,6 +54,10 @@ pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
 mod tests {
     use super::*;
 
+    fn igate(rx_only: bool) -> AprsConfig {
+        AprsConfig { id: "N0CALL".to_owned(), rx_only, ..AprsConfig::default() }
+    }
+
     fn heard(path: &[&str], info: &str) -> Tnc2 {
         let path = path.iter().map(|call| Hop { call: (*call).to_owned(), repeated: false });
         Tnc2 {
@@ -66,15 +70,24 @@ mod tests {
 
     #[test]
     fn test_rf_to_is_normal() {
-        let result = gate_rf_to_is(heard(&["WIDE1-1"], "!4200.00N/07200.00W#"), "N0CALL");
+        let result = gate_rf_to_is(heard(&["WIDE1-1"], "!4200.00N/07200.00W#"), &igate(false));
         assert_eq!(
             result.map(|line| line.to_string()).as_deref(),
             Some("W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#")
         );
     }
 
+    #[test]
+    fn a_receive_only_igate_gates_with_qao() {
+        assert_eq!(
+            gate_rf_to_is(heard(&["WIDE1-1"], ">status"), &igate(true))
+                .map(|line| line.to_string()),
+            Some("W1AW-5>APRS,WIDE1-1,qAO,N0CALL:>status".to_owned())
+        );
+    }
+
     fn is_kept_off_is(hop: &str) -> bool {
-        gate_rf_to_is(heard(&["WIDE1-1", hop], ">status"), "N0CALL").is_none()
+        gate_rf_to_is(heard(&["WIDE1-1", hop], ">status"), &igate(false)).is_none()
     }
 
     #[test]
@@ -87,13 +100,13 @@ mod tests {
 
     #[test]
     fn test_rf_to_is_rejects_third_party() {
-        let result = gate_rf_to_is(heard(&[], "}W2XX>APRS:>status"), "N0CALL");
+        let result = gate_rf_to_is(heard(&[], "}W2XX>APRS:>status"), &igate(false));
         assert!(result.is_none());
     }
 
     #[test]
     fn test_rf_to_is_rejects_query() {
-        let result = gate_rf_to_is(heard(&[], "?APRS?"), "N0CALL");
+        let result = gate_rf_to_is(heard(&[], "?APRS?"), &igate(false));
         assert!(result.is_none());
     }
 }

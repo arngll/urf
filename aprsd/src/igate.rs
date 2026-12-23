@@ -1267,7 +1267,7 @@ mod tests {
         let mut igate = with_an_object(true);
         assert_eq!(
             heard(&mut igate, ":N7LEM-9  :hello{42"),
-            ["is: W1AW>APRS,qAR,N7LEM-9::N7LEM-9  :hello{42"]
+            ["is: W1AW>APRS,qAO,N7LEM-9::N7LEM-9  :hello{42"]
         );
         assert_eq!(
             said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
