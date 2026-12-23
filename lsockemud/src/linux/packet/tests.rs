@@ -7,7 +7,9 @@ use rustix::io::Errno;
 use urf::types::ax25::Frame;
 use urf::types::station::testing::id;
 use urf::wire::monitor::Direction;
-use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+};
 
 use super::*;
 use crate::config;
@@ -20,7 +22,13 @@ const AX0_INDEX: [u8; 4] = [0x00, 0x00, 0x58, 0x41];
 const AX1_INDEX: [u8; 4] = [0x03, 0x00, 0x58, 0x41];
 const KZ2X_1_WRITTEN: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
 const BEACON: [u8; 7] = [0x84, 0x8a, 0x82, 0x86, 0x9e, 0x9c, 0xe0];
+const BEACON_LAST: [u8; 7] = [0x84, 0x8a, 0x82, 0x86, 0x9e, 0x9c, 0xe1];
+const BEACON_NEITHER: [u8; 7] = [0x84, 0x8a, 0x82, 0x86, 0x9e, 0x9c, 0x60];
 const KZ2X_1_LAST: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x63];
+const KZ2X_1_RESPONDING_LAST: [u8; 7] = [0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0xe3];
+const N0CALL_LAST: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x61];
+const W1AW_5_COMMANDED: [u8; 7] = [0xae, 0x62, 0x82, 0xae, 0x40, 0x40, 0xea];
+const W1AW_5: [u8; 7] = [0xae, 0x62, 0x82, 0xae, 0x40, 0x40, 0x6a];
 
 fn padded<const N: usize>(octets: &[u8]) -> [u8; N] {
     let mut padded = [0; N];
@@ -48,6 +56,10 @@ fn beacon() -> Frame {
 
 fn beacon_written() -> Vec<u8> {
     [&[0x00][..], &BEACON, &KZ2X_1_LAST, &[0x03, 0xf0], b"hi"].concat()
+}
+
+fn written_as_data(frame: &[&[u8]]) -> Result<Frame, Errno> {
+    written(&[&[0x00][..], &frame.concat()[..]].concat(), 256)
 }
 
 fn membership(ifindex: [u8; 4], kind: u16, alen: u16, length: usize) -> Vec<u8> {
@@ -243,6 +255,67 @@ fn a_frame_written_longer_than_the_mtu_and_the_longest_header_is_emsgsize() {
 fn a_frame_written_that_is_no_ax25_frame_is_einval() {
     assert_eq!(written(&[0x00], 256), Err(Errno::INVAL));
     assert_eq!(written(&[0x00, 0x84, 0x8a, 0x82], 256), Err(Errno::INVAL));
+}
+
+#[test]
+fn a_response_written_is_a_frame_with_the_final_bit() {
+    let rr = ControlField::S {
+        kind: SupervisoryKind::Rr,
+        nr: Seq::new(3, Modulus::Mod8).unwrap(),
+        poll_final: PollFinal::Final(Final::Final),
+    };
+    let expected = Frame {
+        src: id("KZ2X-1"),
+        dst: id("W1AW-5"),
+        via: vec![],
+        control: rr,
+        pid: None,
+        info: Bytes::new(),
+    };
+    assert_eq!(written_as_data(&[&W1AW_5, &KZ2X_1_RESPONDING_LAST, &[0x71]]), Ok(expected));
+}
+
+#[test]
+fn a_frame_written_whose_command_bits_agree_is_einval() {
+    let both = written_as_data(&[&BEACON, &KZ2X_1_RESPONDING_LAST, &[0x03, 0xf0]]);
+    assert_eq!(both, Err(Errno::INVAL));
+    let neither = written_as_data(&[&BEACON_NEITHER, &KZ2X_1_LAST, &[0x03, 0xf0]]);
+    assert_eq!(neither, Err(Errno::INVAL));
+}
+
+#[test]
+fn an_i_frame_written_as_a_response_is_einval() {
+    let response = written_as_data(&[&W1AW_5, &KZ2X_1_RESPONDING_LAST, &[0xb4, 0xf0]]);
+    assert_eq!(response, Err(Errno::INVAL));
+}
+
+#[test]
+fn a_frame_written_with_one_address_or_with_no_end_to_its_addresses_is_einval() {
+    assert_eq!(written_as_data(&[&BEACON_LAST, &[0x03, 0xf0]]), Err(Errno::INVAL));
+    let endless = written_as_data(&[&BEACON, &KZ2X_1_WRITTEN, &[0x03, 0xf0]]);
+    assert_eq!(endless, Err(Errno::INVAL));
+}
+
+#[test]
+fn a_frame_written_with_more_than_eight_digipeaters_is_einval() {
+    let seven = KZ2X_1_WRITTEN.repeat(7);
+    let eight = [&BEACON[..], &KZ2X_1_WRITTEN, &seven[..], &N0CALL_LAST, &[0x03, 0xf0]];
+    assert_eq!(written_as_data(&eight).map(|frame| frame.via.len()), Ok(8));
+    let nine =
+        [&BEACON[..], &KZ2X_1_WRITTEN, &seven[..], &KZ2X_1_WRITTEN, &N0CALL_LAST, &[0x03, 0xf0]];
+    assert_eq!(written_as_data(&nine), Err(Errno::INVAL));
+}
+
+#[test]
+fn a_frame_written_without_a_control_field_or_an_i_or_ui_frame_without_a_pid_is_einval() {
+    assert_eq!(written_as_data(&[&BEACON, &KZ2X_1_LAST]), Err(Errno::INVAL));
+    assert_eq!(written_as_data(&[&BEACON, &KZ2X_1_LAST, &[0x03]]), Err(Errno::INVAL));
+    assert_eq!(written_as_data(&[&W1AW_5_COMMANDED, &KZ2X_1_LAST, &[0xb4]]), Err(Errno::INVAL));
+}
+
+#[test]
+fn an_unnumbered_frame_written_of_no_known_kind_is_einval() {
+    assert_eq!(written_as_data(&[&BEACON, &KZ2X_1_LAST, &[0x07]]), Err(Errno::INVAL));
 }
 
 fn any_device() -> impl Strategy<Value = Vec<u8>> {
