@@ -11,6 +11,7 @@ mod digipeater;
 mod lsockemud;
 mod monitor;
 mod netrom;
+mod pending_error;
 mod port_loader;
 mod ports;
 mod proc;

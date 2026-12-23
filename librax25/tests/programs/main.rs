@@ -14,6 +14,7 @@ mod ioctl;
 mod long_modes;
 mod monitor;
 mod negative_lengths;
+mod pending_error;
 mod ports;
 mod socket;
 mod stream;

@@ -39,6 +39,7 @@ fn any_fixed_call() -> impl Strategy<Value = Call> {
             length
         }),
         any::<i32>().prop_map(|how| Call::Shutdown { how }),
+        any::<i32>().prop_map(|errno| Call::SetError { errno }),
     ]
 }
 

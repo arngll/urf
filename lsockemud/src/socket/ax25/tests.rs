@@ -30,7 +30,9 @@ use crate::testing::addresses::{
     G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_2, KZ2X_2_WRITTEN, KZ2X_7, KZ2X_7_WRITTEN,
     N0CALL, N0CALL_WRITTEN, NULL,
 };
-use crate::testing::calls::{bind, connect, connect_nonblocking, getsockopt, ioctl, listen};
+use crate::testing::calls::{
+    bind, connect, connect_nonblocking, getsockopt, ioctl, listen, set_error,
+};
 use crate::testing::seqpacket::{decide, done, refused};
 use crate::testing::{interfaces, short_sockaddr_ax25 as short, sockaddr_ax25, to_n0call};
 
@@ -1623,6 +1625,55 @@ fn a_read_waiting_when_another_socket_killed_the_circuit_is_enetreset_once() {
     assert_eq!(socket.controlled(&kill_n0call(), at(100)), Controlled::Kill);
     assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NETRESET));
     assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+}
+
+#[test]
+fn an_error_set_on_a_socket_is_so_error_once() {
+    for mut socket in [text(), bound_on_vhf(), connected()] {
+        assert_eq!(decide(&mut socket, set_error(libc::EINVAL)), done(&[]));
+        assert_eq!(so_error(&mut socket), done(&int(22)));
+        assert_eq!(so_error(&mut socket), done(&int(0)));
+    }
+}
+
+#[test]
+fn an_error_set_after_the_circuit_ended_is_given_once_to_a_read_already_waiting() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::Disconnected), at(100));
+    assert_eq!(decide(&mut socket, set_error(libc::ETIMEDOUT)), done(&[]));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::TIMEDOUT));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::NOTCONN));
+    assert_eq!(so_error(&mut socket), done(&int(0)));
+}
+
+#[test]
+fn an_error_a_read_took_and_recvmmsg_set_again_is_left_by_a_later_read_for_so_error() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(socket.empty_read(at(50)), failed_with(Errno::TIMEDOUT));
+    assert_eq!(decide(&mut socket, set_error(libc::ETIMEDOUT)), done(&[]));
+    assert_eq!(socket.empty_read(at(150)), failed_with(Errno::NOTCONN));
+    assert_eq!(so_error(&mut socket), done(&int(110)));
+    assert_eq!(so_error(&mut socket), done(&int(0)));
+}
+
+#[test]
+fn an_error_set_on_a_socket_replaces_the_one_pending() {
+    let mut socket = connected();
+    socket.ended(&ended_by(Ended::TimedOut), at(100));
+    assert_eq!(decide(&mut socket, set_error(libc::ENOTCONN)), done(&[]));
+    assert_eq!(so_error(&mut socket), done(&int(107)));
+    assert_eq!(so_error(&mut socket), done(&int(0)));
+}
+
+#[test]
+fn a_number_that_is_no_errno_is_einval_and_leaves_the_error_pending() {
+    let mut socket = connected();
+    assert_eq!(decide(&mut socket, set_error(4095)), done(&[]));
+    for errno in [0, -1, 4096, 65_646, i32::MIN, i32::MAX] {
+        assert_eq!(decide(&mut socket, set_error(errno)), refused(Errno::INVAL), "{errno}");
+    }
+    assert_eq!(so_error(&mut socket), done(&int(4095)));
 }
 
 #[test]

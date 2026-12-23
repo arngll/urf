@@ -22,6 +22,10 @@ pub(crate) fn getsockopt(level: i32, name: i32, length: u32) -> Call {
     Call::GetSockOpt { level, name, length }
 }
 
+pub(crate) fn set_error(errno: i32) -> Call {
+    Call::SetError { errno }
+}
+
 pub(crate) fn ioctl(request: u64, argument: &[u8]) -> Call {
     Call::Ioctl { request, argument: argument.to_vec() }
 }

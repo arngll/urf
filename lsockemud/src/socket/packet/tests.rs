@@ -11,7 +11,7 @@ use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
 use crate::testing::addresses::{BEACON, KZ2X_1_LAST, KZ2X_2};
-use crate::testing::calls::{bind, getsockopt};
+use crate::testing::calls::{bind, getsockopt, set_error};
 use crate::testing::interfaces;
 
 const AF_PACKET: [u8; 2] = [0x11, 0x00];
@@ -266,6 +266,18 @@ fn so_type_so_domain_and_so_protocol_read_as_the_kernels_packet_socket_with_prot
             done(&[0, 0, 0, 0])
         );
         assert_eq!(decide(&mut socket, getsockopt(SOL_SOCKET, SO_ERROR, 4)), done(&[0, 0, 0, 0]));
+    }
+}
+
+#[test]
+fn an_error_set_on_a_packet_socket_is_so_error_once() {
+    for kind in [Type::Packet, Type::Raw, Type::Dgram] {
+        let mut socket = Packet::new(kind, Frames::All);
+        assert_eq!(decide(&mut socket, set_error(libc::EINTR)), done(&[]));
+        let so_error = getsockopt(SOL_SOCKET, SO_ERROR, 4);
+        assert_eq!(decide(&mut socket, so_error.clone()), done(&[4, 0, 0, 0]));
+        assert_eq!(decide(&mut socket, so_error), done(&[0, 0, 0, 0]));
+        assert_eq!(decide(&mut socket, set_error(0)), refused(Errno::INVAL));
     }
 }
 

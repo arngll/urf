@@ -8,7 +8,7 @@ use rax25_wire::{Kind, Monotonic};
 
 use super::{
     Attached, Empty, TimeLeft, attached, check_name_length, deadline, empty, flags_for_caller,
-    flags_of_next, read_nothing, time_left,
+    flags_of_next, found_no_message, kept_for_next_call, read_nothing, time_left,
 };
 use crate::errno::Errno;
 
@@ -143,6 +143,32 @@ fn every_message_is_waited_for_when_the_program_does_not_say() {
     assert_eq!(flags_of_next(libc::MSG_TRUNC, 0), libc::MSG_TRUNC);
     assert_eq!(flags_of_next(libc::MSG_TRUNC, 1), libc::MSG_TRUNC);
     assert_eq!(flags_of_next(libc::MSG_DONTWAIT, 1), libc::MSG_DONTWAIT);
+}
+
+#[test]
+fn an_error_after_the_first_message_is_kept_for_the_next_call() {
+    for errno in [libc::ETIMEDOUT, libc::ENOTCONN, libc::EINTR, libc::EINVAL, libc::EFAULT] {
+        assert!(kept_for_next_call(Errno(errno)), "{errno}");
+    }
+}
+
+#[test]
+fn finding_no_further_message_is_no_error_to_keep() {
+    assert!(!kept_for_next_call(Errno(libc::EAGAIN)));
+    assert!(!kept_for_next_call(Errno(libc::EWOULDBLOCK)));
+}
+
+#[test]
+fn a_pending_error_is_asked_for_when_the_first_receive_found_no_message() {
+    assert!(found_no_message(Errno(libc::EAGAIN)));
+    assert!(found_no_message(Errno(libc::ENOTCONN)));
+}
+
+#[test]
+fn any_other_error_of_the_first_receive_is_returned_as_it_is() {
+    for errno in [libc::ETIMEDOUT, libc::EINTR, libc::EINVAL, libc::EFAULT, libc::EBADF] {
+        assert!(!found_no_message(Errno(errno)), "{errno}");
+    }
 }
 
 #[test]

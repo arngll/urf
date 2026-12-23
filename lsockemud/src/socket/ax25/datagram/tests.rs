@@ -22,7 +22,7 @@ use crate::testing::addresses::{
     G4KLX, G4KLX_REPEATED_LAST, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_7_WRITTEN, N0CALL, N0CALL_WRITTEN,
     NULL,
 };
-use crate::testing::calls::{connect, getsockopt};
+use crate::testing::calls::{connect, getsockopt, set_error};
 use crate::testing::{interfaces, short_sockaddr_ax25 as short, sockaddr_ax25, to_n0call};
 
 const N0CALL_HEARD_ALONE_AS_RESPONSE: [u8; 7] = [0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0xe1];
@@ -440,6 +440,17 @@ fn the_forwarded_options_at_sol_socket_are_the_sockets_type_family_and_protocol(
             let decided = decide(&mut socket, getsockopt(SOL_SOCKET, name, 4));
             assert_eq!(decided, done(&i32::to_le_bytes(value)), "{name}");
         }
+    }
+}
+
+#[test]
+fn an_error_set_on_a_datagram_or_raw_socket_is_so_error_once() {
+    for mut socket in [dgram(), raw(0xcc)] {
+        assert_eq!(decide(&mut socket, set_error(libc::EINTR)), done(&[]));
+        let so_error = getsockopt(SOL_SOCKET, SO_ERROR, 4);
+        assert_eq!(decide(&mut socket, so_error.clone()), done(&[4, 0, 0, 0]));
+        assert_eq!(decide(&mut socket, so_error), done(&[0, 0, 0, 0]));
+        assert_eq!(decide(&mut socket, set_error(0)), refused(Errno::INVAL));
     }
 }
 

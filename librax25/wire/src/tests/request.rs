@@ -129,6 +129,11 @@ fn give_back_carries_nothing() {
 }
 
 #[test]
+fn set_error_carries_the_errno() {
+    assert_wire(Request::Call(Call::SetError { errno: 110 }), &[1, 18, 0x6e, 0, 0, 0]);
+}
+
+#[test]
 fn a_monotonic_time_is_nanoseconds_and_saturates_outside_them() {
     assert_eq!(Monotonic::from_timespec(5, 7), Monotonic { nanoseconds: 5_000_000_007 });
     assert_eq!(Monotonic::from_timespec(-1, 0), Monotonic { nanoseconds: 0 });
@@ -181,7 +186,7 @@ fn another_version_is_refused_before_anything_else() {
 #[test]
 fn an_unknown_operation_is_refused() {
     assert_eq!(Request::read(&[1, 0]), Err(Error::Operation(0)));
-    assert_eq!(Request::read(&[1, 18, 0]), Err(Error::Operation(18)));
+    assert_eq!(Request::read(&[1, 19, 0]), Err(Error::Operation(19)));
     assert_eq!(Request::read(&[1, 0xff]), Err(Error::Operation(0xff)));
 }
 
@@ -223,11 +228,12 @@ fn a_head_is_the_message_up_to_what_the_program_gives() {
     assert_eq!(Head::empty_read(true, entered).octets(), [1, 15, 1, 7, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(Head::interrupted().octets(), [1, 16]);
     assert_eq!(Head::give_back().octets(), [1, 17]);
+    assert_eq!(Head::set_error(110).octets(), [1, 18, 0x6e, 0, 0, 0]);
 }
 
 fn any_message() -> impl Strategy<Value = Vec<u8>> {
     let version = prop_oneof![Just(1u8), any::<u8>()];
-    (version, 0u8..17, vec(any::<u8>(), 0..48))
+    (version, 0u8..=18, vec(any::<u8>(), 0..48))
         .prop_map(|(version, operation, rest)| [&[version, operation][..], &rest].concat())
 }
 
