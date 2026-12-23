@@ -136,6 +136,12 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
     let raw = theirs.as_raw_fd();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args([TEST, "--exact", "--nocapture", "--test-threads", "1"]).env(CHILD, "1");
+    // SAFETY: The closure runs in the child between `fork` and `exec`, and only
+    // calls `dup2` and `close`, which are safe there. `raw` is open, because we
+    // drop `theirs` after `spawn`; the temporary `OwnedFd` closes the child's
+    // copy once it has been duplicated. Nothing establishes that descriptor 3
+    // is open or that we own it, but we use it only to name the descriptor that
+    // `dup2` replaces, and we forget `three` without closing it.
     unsafe {
         command.pre_exec(move || {
             let mut three = OwnedFd::from_raw_fd(super::DESCRIPTOR);

@@ -61,6 +61,9 @@ fn listen(path: &Path) -> io::Result<AsyncFd<OwnedFd>> {
         rustix::net::socket_with(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None)?;
     rustix::net::bind(&listener, &SocketAddrUnix::new(path)?)?;
     rustix::net::listen(&listener, BACKLOG)?;
+    // SAFETY: `listener` is an open `OwnedFd` that we give to the `AsyncFd`, so
+    // it stays open as long as the `AsyncFd` does and always names the same
+    // socket.
     Ok(unsafe { AsyncFd::register(listener) }?)
 }
 

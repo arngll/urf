@@ -135,6 +135,9 @@ impl End {
     pub(crate) fn new(fd: OwnedFd) -> io::Result<Self> {
         rustix::io::ioctl_fionbio(&fd, true)?;
         sockopt::set_socket_passcred(&fd, true)?;
+        // SAFETY: `fd` is an open `OwnedFd` that we give to the `AsyncFd`, so it
+        // stays open as long as the `AsyncFd` does and always names the same
+        // socket.
         let socket = Arc::new(unsafe { AsyncFd::register(fd) }?);
         let incoming = Incoming { socket: socket.clone(), buffer: vec![0; LONGEST_MESSAGE].into() };
         Ok(Self { incoming, outgoing: Outgoing { socket } })
@@ -226,6 +229,8 @@ fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 fn unreceived(fd: BorrowedFd<'_>) -> io::Result<u32> {
+    // SAFETY: `SIOCOUTQ` on a socket writes one `int`, which is what the
+    // `Getter` passes for a `c_int`. `fd` is borrowed, so it is open.
     let charged = unsafe { rustix::ioctl::ioctl(fd, Getter::<SIOCOUTQ, libc::c_int>::new()) }?;
     Ok(charged.cast_unsigned())
 }

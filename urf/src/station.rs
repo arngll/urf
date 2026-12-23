@@ -76,6 +76,10 @@ impl Socket {
         if TAKEN.swap(true, Ordering::SeqCst) {
             return Err(Error::Taken);
         }
+        // SAFETY: We rely on the program having been started with the station
+        // socket as descriptor 3, which is how stationd starts one. Nothing
+        // here establishes that 3 is open, or that nothing else in the program
+        // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
         let fd = unsafe { OwnedFd::from_raw_fd(DESCRIPTOR) };
         Self::over(fd).await
     }
