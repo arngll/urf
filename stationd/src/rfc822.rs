@@ -226,6 +226,24 @@ mod tests {
              Hello world"
         );
     }
+
+    #[test]
+    fn a_body_beyond_ascii_is_declared_to_be_utf_8() {
+        assert_eq!(
+            render(&header(), "Grüße", &node()),
+            "From: <vk2dot@n7lem-1>\r\n\
+             To: <w1aw@n7lem-1>\r\n\
+             Subject: Test subject\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <42@n7lem-1>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n\
+             Grüße"
+        );
+    }
+
     #[test]
     fn a_subject_with_a_line_break_cannot_add_a_header() {
         let mut header = header();

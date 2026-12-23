@@ -1451,6 +1451,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_header_and_the_size_count_the_charset_of_a_body_beyond_ascii() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "Grüße");
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 (RFC822.SIZE BODY.PEEK[HEADER])"),
+            "* 1 FETCH (RFC822.SIZE 219 BODY[HEADER] {212}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n)\r\n\
+             A2 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn fetch_body_header_fields_is_the_fields_named_in_any_case() {
         assert_fetched(
             "BODY.PEEK[HEADER.FIELDS (SUBJECT from X-Mailer)]",

@@ -507,6 +507,10 @@ mod tests {
             );
             ts.stores.messages.create_message(new, "Sunny").unwrap();
         }
+        converse(&ts, commands).await
+    }
+
+    async fn converse(ts: &urf::test_util::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None);
         let client = async move {
@@ -634,6 +638,37 @@ mod tests {
              .\r\n\
              430 No such article\r\n\
              430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_article_whose_body_is_beyond_ascii_declares_utf_8() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let bulletin = urf::test_util::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "WX",
+            "Forecast",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.stores.messages.create_message(bulletin, "Grüße").unwrap();
+        assert_eq!(
+            converse(&ts, "ARTICLE <1@n7lem>\r\nQUIT\r\n").await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             220 0 <1@n7lem> article\r\n\
+             From: <n7lem@n7lem>\r\n\
+             Newsgroups: bbs.wx\r\n\
+             Subject: Forecast\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             Lines: 1\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n\
+             Grüße\r\n\
+             .\r\n\
              205 Goodbye\r\n"
         );
     }
