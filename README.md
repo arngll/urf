@@ -80,8 +80,9 @@ The workspace's crates, from the bottom:
 * `lsockemud` and `librax25`: Linux's AX.25, NET/ROM and ROSE sockets
   without the kernel.  `librax25` is the C library that gives an
   unmodified program those sockets by asking `lsockemud`, which serves
-  them through packetd; `librax25/wire` holds the messages the two
-  exchange.
+  them through packetd.  It is also gaining the functions of the
+  `libax25` library, so that a program does not need that library too.
+  `librax25/wire` holds the messages the two exchange.
 
 One configuration, `station.kdl`, describes the station to stationd
 and ubbnode.

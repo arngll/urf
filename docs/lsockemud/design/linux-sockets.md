@@ -107,14 +107,16 @@ program may as well use that.
 
 ## Decisions
 
-1. **The library emulates the kernel, and `libax25` stays as it was.**
-   librax25 defines the C library's functions and nothing of
-   `libax25`'s.  A program keeps the `libax25` it was built with, and
+1. **The library emulates the kernel underneath `libax25`.**
+   What this document describes of librax25 is the C library's
+   functions.  A program may keep the `libax25` it was built with, and
    because that library is itself a program written for the kernel's
-   interface, it works unmodified on top of librax25.  The alternative,
-   a second implementation of `libax25`'s functions, would be more code,
-   would sit closer to LGPL text, and would still need everything below,
-   since programs make these calls directly as well.
+   interface, it works unmodified on top of librax25.  A second
+   implementation of `libax25`'s functions would not have been enough,
+   since programs make these calls directly as well.  librax25 also
+   gains such an implementation, so that a station does not need
+   `libax25`; it is a separate part of the library, and
+   [libax25-api](libax25-api.md) describes it.
 
 2. **A socket is one end of a pair that lsockemud makes.**  Every
    socket a program holds, from `socket()` or from `accept()`, is a
@@ -2193,6 +2195,11 @@ function signatures a program sees, and its source, with that of
 ax25-apps, ax25-tools and FPAC, has been read for facts about how they
 behave; `docs/design/linux-ax25-errata.md` records what that found.
 `libax25` is built, unmodified, as the library the test programs link.
+
+librax25's own versions of `libax25`'s functions are the exception.
+They are written by someone who has not read `libax25`'s source, from
+its installed headers, its manual pages and the behavior of the built
+library alone.  [libax25-api](libax25-api.md) says how.
 
 ## Testing
 

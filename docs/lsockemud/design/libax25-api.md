@@ -1,0 +1,212 @@
+# The functions of libax25 in librax25
+
+## Problem
+
+A program written for Linux's AX.25 sockets usually needs two things
+that the C library does not give it.  One is the sockets themselves,
+which librax25 provides by asking lsockemud
+([linux-sockets](linux-sockets.md)).  The other is `libax25`, a library
+of functions that turn a callsign into the octets of an AX.25 address
+and back, read the station's port files, read the kernel's tables under
+`/proc/net`, and do a few chores of a daemon.  Nearly every program in
+ax25-apps, ax25-tools and FPAC calls some of them.
+
+`libax25` is licensed under the LGPL.  This workspace is licensed under
+ISC, and a station that has librax25 should not need a second library
+to run those programs.  librax25 therefore implements the functions of
+`libax25` as well, in Rust, under the same names and with the same
+binary interface.  A program built against `libax25`'s headers can be
+linked with librax25 in its place.  A program already linked with
+`libax25.so` gets librax25's functions when librax25 is preloaded,
+because the dynamic linker takes the first definition it finds.
+
+## What is provided
+
+The interface is the set of functions that `libax25`'s installed headers
+declare.  They fall into groups by what they are about, and librax25
+gains them a whole group at a time:
+
+| Group | Declared in | In librax25 |
+|---|---|---|
+| Addresses | `axlib.h` | not yet |
+| AX.25 ports | `axconfig.h` | not yet |
+| NET/ROM ports | `nrconfig.h` | not yet |
+| ROSE ports | `rsconfig.h` | not yet |
+| The kernel's tables | `procutils.h` | not yet |
+| Daemons and serial lines | `daemon.h`, `ttyutils.h` | not yet |
+| The monitor | `axmon.h` | not yet |
+| Buffered input and output | `ax25io.h` | not yet |
+
+A program that calls a function of a group librax25 does not have needs
+`libax25` for it, and can use the two libraries together.  That is why a
+group arrives whole.  Suppose librax25 had `ax25_config_load_ports` and
+not `ax25_config_get_addr`.  A program linked with `libax25` and started
+with librax25 preloaded would load the ports into librax25's table and
+then ask `libax25`, whose own table would still be empty.
+
+Some of what the headers and manual pages mention is left out:
+
+- The functions of `agwpe.h`, `agwpe_client.h`, `agwpe_config.h` and
+  `wampes_client.h`, which reach an AGWPE server or a WAMPES node
+  without the kernel's sockets.  packetd takes the place of both.
+- `ax25common_config_load` and `ax25common_default_config`, the two
+  functions of `axcommon.h`.  They read the configuration of the socket
+  on which `ax25netd`, `libax25`'s AGWPE server, serves local programs,
+  so they configure that backend and do nothing else.
+- `libax25_version`, which `axlib.h` declares and the built library does
+  not define.  No program can have been linked with it.
+- Functions that the built library exports and no installed header
+  declares, and functions that a manual page describes and neither the
+  headers nor the library have, such as `nr_config_get_window` and
+  `rs_config_ports_file`.
+
+`ax25_port_info` and `ax25_port_number` stay, although part of what they
+report is about the backends that are left out.  They answer as
+`libax25` does on a machine where neither backend is configured: a port
+is the kernel's or nobody's, and no port has an AGWPE number.
+
+## Provenance
+
+Nothing of `libax25`'s code may be in librax25.  The functions are
+written by someone who has not read its source, from three things:
+
+- the headers `libax25` installs, for the names, the signatures, the
+  layout of structures and the values of constants;
+- its manual pages, for what each function promises;
+- the built library, used as a black box.  A C program of ours calls its
+  functions and records what they return, what they write to the
+  caller's buffers, the value of `errno`, and whether they write a
+  message.
+
+The built library is neither disassembled nor searched for strings.
+None of the headers' text is copied: the types are declared again in
+Rust from the layout, and the tests' C programs declare the prototypes
+they use.  A message is its author's expression, so librax25 writes its
+own words wherever `libax25` writes a message, and the tests check only
+that something was written.
+
+## Structure
+
+### Modules
+
+Each function has two parts.  The shell is the exported C function.  It
+turns the caller's pointers into Rust values, calls the core, and writes
+the result back.  The core is safe Rust that knows nothing of C or of
+files, and is what the unit tests and the property tests exercise.
+
+- `ax25` and `rose` are the core of the address functions.  `ax25` has
+  the seven-octet address, its reading from text and its text, the
+  comparison of two addresses, and the path of a destination and up to
+  eight digipeaters.  `rose` has the five-octet ROSE address.
+- `address` is the shell over both.
+- `ports` is the core of the port files.  A `Table` is what one file
+  says, with each port matched to its interface.  What AX.25, NET/ROM
+  and ROSE have in common, which is nearly everything, is written once.
+  What differs is described by the trait `Protocol`: the file's name,
+  the type of its interfaces, how its addresses are read, and which
+  fields a line has.  `ports::ax25`, `ports::netrom` and `ports::rose`
+  implement it, each with the shell of its own functions.
+
+librax25 does not use `urf`'s types for callsigns and ROSE addresses.
+[The layering](../../design/layering.md) keeps its dependencies to
+`libc`, `rustix` and `rax25-wire`, because it runs inside other people's
+programs.  The two also differ in what they accept: `libax25` reads the
+empty string as the null address and a trailing `*` as a digipeater that
+has repeated the frame, and `urf`'s `station::Id` refuses both.
+
+The crate's other modules replace functions of the C library, so they
+are left out when the crate is built for its unit tests, where they
+would replace the test program's own `open` and `read`.  The core
+modules are built.
+
+### Storage behind returned pointers
+
+Many of these functions return a pointer to text that the library owns.
+All of that text is in memory that lives until the process ends, and
+there are two kinds of it, because the manual pages make two promises.
+
+`ax25_ntoa` and `rose_ntoa` return a static buffer that the next call
+overwrites.  Each has one buffer, an array of atomic octets, written one
+at a time.  Two threads that call the function at once may spoil each
+other's text, as the manual page warns, but there is no data race in
+librax25, and since the last octet is always zero the text always ends.
+A buffer for each thread would prevent the spoiling, but would leave the
+pointer dangling when its thread exits, which a static buffer does not.
+
+The port functions return text that a program may keep for as long as it
+runs.  `ax25d`, for one, may hold the callsigns of several ports at
+once.  Loading a port file therefore builds a new table, publishes it
+through an atomic pointer, and never frees the one it replaces.  A table
+does not change once it is published, so a reader takes no lock.  Text
+returned from an old table stays valid and says what it said.  When the
+new table is equal to the current one it is dropped and the current one
+stays, so a daemon that loads its ports again and again uses more memory
+only when the file or the interfaces have changed.
+
+The path that `ax25_config_ports_file` returns is made on first use and
+never changed.
+
+### The directory of the port files
+
+`axports`, `nrports` and `rsports` are read from `/etc/ax25`.  `libax25`
+fixes the directory when it is built, and its manual pages give no way
+to change it afterwards.  librax25 adds one, because tests need it and a
+station may too: the environment variable `RAX25_CONFIG_DIRECTORY`
+names the directory.  A program that the kernel starts setuid, setgid or
+with file capabilities ignores it, as glibc's `secure_getenv` would, and
+as librax25 already treats `RAX25_SOCKET`.  The variable is read once,
+the first time a port file is named or loaded.
+
+### Ports and interfaces
+
+A port's line in `axports` has an address, and the interface with that
+address is the port's device.  librax25 finds the interfaces as a
+program does, from the names in `/proc/net/dev` and then
+`SIOCGIFHWADDR` and `SIOCGIFFLAGS`, through its own versions of `open`
+and `ioctl`.  It therefore sees lsockemud's interfaces beside the
+kernel's.  Only an interface that is up counts, and only one of the
+protocol's own type.
+
+If the machine has at least one such interface, an AX.25 port whose
+address matches none stays in the table without a device, and a NET/ROM
+or ROSE port is left out.  If it has none at all, every port is kept and
+its own name stands for its device.
+
+A line that cannot be read is reported on standard error with its number
+and left out, and the rest of the file is still loaded.
+
+## Differences from libax25
+
+For well-formed input librax25 does what `libax25` does.  The table
+lists the inputs for which it does not, because `libax25` misuses
+memory, accepts something it cannot have understood, or contradicts its
+own documentation.
+
+| Function | Input | `libax25` | librax25 |
+|---|---|---|---|
+
+## Testing
+
+The method is to ask both libraries the same questions.  For each group
+a C program under `librax25/tests/c` calls the functions over a table of
+inputs and prints a line for each call.  The answers are in a file
+beside it, taken from `libax25` and checked against the manual pages,
+never from librax25.  A fast test in `librax25/tests/programs` links the
+program with librax25 and compares its output with that file.  A live
+test in `lsockemud/tests/libax25.rs` links the same program with
+`libax25` and compares its output with the same file.  The two libraries
+agree when both tests pass.
+
+A second program of each group makes the calls in the table of
+differences.  It has two files of answers, one for each library.
+
+The port programs run twice.  In one run there are no interfaces.  In
+the other lsockemud serves some, and in the live test the program is
+linked with `libax25` first and librax25 after it, so that `libax25`'s
+functions are called and reach lsockemud's interfaces through librax25's
+`open` and `ioctl`.
+
+A program built against `libax25` is also run with librax25 preloaded by
+every other live test of lsockemud: `call`, `listen`, `ax25d`, the
+ax25-tools and FPAC's node all take their addresses and ports from
+librax25 there.
