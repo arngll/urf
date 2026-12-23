@@ -145,20 +145,41 @@ fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
     station.stack.shutdown();
 }
 
+fn call_to_vk2aaa() -> router::Call {
+    router::Call {
+        called: urf::wire::netrom::Called::Node(id("VK2AAA")),
+        from: None,
+        user: id("N7LEM"),
+        through: None,
+        settings: urf::wire::Settings::default(),
+    }
+}
+
+#[test]
+fn a_netrom_neighbors_link_is_placed_from_the_nodes_address_and_not_the_ports() {
+    let station = station();
+    let node = NetromNode { address: id(NODE), ..node() };
+    station.stack.configure(None, answering_on_vhf(Some(node))).expect("configured");
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
+    let router = station.stack.router().expect("running");
+    let (_circuit, placed) = router.connect(call_to_vk2aaa()).expect("the router runs");
+    placed.blocking_recv().expect("answered").expect("placed");
+    match station.management.recv_timeout(Duration::from_secs(5)).expect("a command") {
+        switch::Command::NewLink(born) => {
+            assert_eq!(born.key, switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-9"));
+        }
+        other => panic!("expected a NewLink, got {other:?}"),
+    }
+    station.stack.shutdown();
+}
+
 #[test]
 fn a_configure_that_changes_only_the_further_addresses_leaves_a_netrom_circuit_up() {
     let station = station();
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     let router = station.stack.router().expect("running");
-    let call = router::Call {
-        called: urf::wire::netrom::Called::Node(id("VK2AAA")),
-        from: None,
-        user: id("N7LEM"),
-        through: None,
-        settings: urf::wire::Settings::default(),
-    };
-    let (mut circuit, placed) = router.connect(call).expect("the router runs");
+    let (mut circuit, placed) = router.connect(call_to_vk2aaa()).expect("the router runs");
     placed.blocking_recv().expect("answered").expect("placed");
 
     let own_addresses = BTreeSet::from([id("NJ7P-5")]);

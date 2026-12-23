@@ -393,6 +393,21 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
 }
 
 #[test]
+fn a_nodes_broadcast_is_from_the_nodes_address_whatever_the_ports_is() {
+    let (mut router, _small, _large, frames) = test_router();
+    router.node = id("NJ7P-9");
+    let (_listener, _calls) = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-9")),
+        crate::listener::Ports::Every,
+    );
+    router.broadcast();
+    let sent = frames.try_recv().expect("a NODES broadcast");
+    let sent = urf::codec::ax25::Frame::parse(&sent).expect("a frame");
+    assert_eq!((*sent.src_id(), *sent.dst_id()), (id("NJ7P-9"), id("NODES")));
+}
+
+#[test]
 fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     // What the port says beats what NET/ROM says, and it is the
     // frames on the air that must fit, not only the number the

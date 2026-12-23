@@ -1671,7 +1671,7 @@ async fn the_identity_is_replaced_whole_and_read_back_as_it_was_stated() {
 }
 
 #[tokio::test]
-async fn a_node_at_an_address_no_port_answers_as_is_refused_by_that_field() {
+async fn a_node_at_an_address_that_is_no_ports_own_is_taken() {
     let station = station_with(true, false);
     let client = station.registered().await;
     let elsewhere = |name: &str| station_wire::PortIdentity {
@@ -1679,7 +1679,7 @@ async fn a_node_at_an_address_no_port_answers_as_is_refused_by_that_field() {
         digipeat: vec![],
         address: Some(id("NJ7P")),
     };
-    let unheard = station_wire::Identity {
+    let identity = station_wire::Identity {
         netrom: Some(netrom::Node {
             address: id("N7LEM-9"),
             alias: None,
@@ -1688,9 +1688,7 @@ async fn a_node_at_an_address_no_port_answers_as_is_refused_by_that_field() {
         ports: ["vhf", "uhf"].map(elsewhere).to_vec(),
         ..Default::default()
     };
-    let refused = station.configure(&client, unheard, None).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::Malformed);
-    assert_eq!(refused.message(), "identity.netrom.address: no port answers as N7LEM-9");
+    assert_eq!(station.configure(&client, identity, None).await.unwrap(), 1);
 }
 
 #[tokio::test]

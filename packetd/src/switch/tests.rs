@@ -3572,7 +3572,9 @@ fn placing_a_link_that_is_there_rides_it_or_is_refused_as_already_linked_as_aske
 
 const PEER: &str = "W2VY-1";
 
-fn beside_a_rose_node(
+fn beside_a_node(
+    taps: Taps,
+    node: crate::identity::Identity,
     uhf: &str,
 ) -> (
     Handle,
@@ -3580,37 +3582,112 @@ fn beside_a_rose_node(
     BTreeMap<port::Num, crossbeam_channel::Receiver<crate::port::Leaving>>,
 ) {
     let (handle, mgmt_rx, sent) = test_handle(&["vhf", "uhf"]);
-    let (rose, _) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    let handle = handle.with_taps(taps);
     let port = |call| crate::identity::PortIdentity { address: Some(id(call)), digipeat: vec![] };
+    let identity = crate::identity::Identity {
+        ports: BTreeMap::from([(VHF, port("KZ2X-1")), (UHF, port(uhf))]),
+        ..node
+    };
+    for port in [VHF, UHF] {
+        handle.answer_on(port, identity.answers_on(port));
+    }
+    (handle, mgmt_rx, sent)
+}
+
+fn beside_a_rose_node(
+    uhf: &str,
+) -> (
+    Handle,
+    crossbeam_channel::Receiver<Command>,
+    BTreeMap<port::Num, crossbeam_channel::Receiver<crate::port::Leaving>>,
+) {
+    let (rose, _) = crossbeam_channel::bounded(1);
     let node = crate::identity::RoseNode {
         ax25: id("KZ2X-9"),
         address: rose_address("3100123456"),
         coverage: vec![],
         far_ends: urf::wire::rose::FarEnds::new(),
     };
-    let identity = crate::identity::Identity {
-        rose: Some(node),
-        ports: BTreeMap::from([(VHF, port("KZ2X-1")), (UHF, port(uhf))]),
-        ..crate::identity::Identity::default()
-    };
-    for port in [VHF, UHF] {
-        handle.answer_on(port, identity.answers_on(port));
-    }
+    let node =
+        crate::identity::Identity { rose: Some(node), ..crate::identity::Identity::default() };
+    let (handle, mgmt_rx, sent) = beside_a_node(Taps { netrom: None, rose: Some(rose) }, node, uhf);
     handle.rose_neighbors_are([VHF, UHF].map(|port| Via { id: id(PEER), port }).into());
     (handle, mgmt_rx, sent)
 }
 
-fn listening_at_the_rose_node(handle: &Handle) -> crate::listener::Arrivals {
-    let address = crate::listener::Address::Station(id("KZ2X-9"));
+fn beside_a_netrom_node() -> (
+    Handle,
+    crossbeam_channel::Receiver<Command>,
+    BTreeMap<port::Num, crossbeam_channel::Receiver<crate::port::Leaving>>,
+) {
+    let (netrom, _) = crossbeam_channel::bounded(1);
+    let node = crate::identity::NetromNode {
+        address: id("KZ2X-5"),
+        alias: urf::types::netrom::Alias::BLANK,
+        own_addresses: BTreeSet::new(),
+    };
+    let node =
+        crate::identity::Identity { netrom: Some(node), ..crate::identity::Identity::default() };
+    let (handle, mgmt_rx, sent) =
+        beside_a_node(Taps { netrom: Some(netrom), rose: None }, node, "KZ2X-2");
+    handle.netrom_neighbors_are([VHF, UHF].map(|port| Via { id: id(PEER), port }).into());
+    (handle, mgmt_rx, sent)
+}
+
+fn listening_at(handle: &Handle, address: &str) -> crate::listener::Arrivals {
+    let address = crate::listener::Address::Station(id(address));
     let every = crate::listener::Ports::Every;
     handle.listeners().open(crate::listener::Kind::Ax25, address, every).1
 }
 
 #[test]
+fn a_netrom_neighbors_sabm_to_the_netrom_node_is_answered_on_every_port_and_rings_nobody() {
+    let (handle, mgmt_rx, sent) = beside_a_netrom_node();
+    let calls = listening_at(&handle, "KZ2X-5");
+    let managed = handle.clone();
+    let management = std::thread::spawn(move || run_management(&mgmt_rx, managed));
+    for port in [VHF, UHF] {
+        handle.route_frame(port, &sabm_to("KZ2X-5", PEER));
+        let answer = sent[&port].recv_timeout(Duration::from_secs(5)).expect("an answer");
+        assert_eq!(
+            Frame::parse(&answer).unwrap(),
+            Frame::response_u(id(PEER), id("KZ2X-5"), Unnumbered::Ua, Final::Final)
+        );
+    }
+    assert!(calls.try_take().is_none());
+    handle.shutdown();
+    drop(handle);
+    management.join().expect("management exits cleanly");
+}
+
+#[test]
+fn a_sabm_to_the_netrom_node_from_no_neighbor_is_refused_where_nobody_listens() {
+    let (handle, mgmt_rx, sent) = beside_a_netrom_node();
+    handle.route_frame(VHF, &sabm_to("KZ2X-5", "W1AW"));
+    assert_eq!(
+        Frame::parse(&sent[&VHF].try_recv().expect("a DM")).unwrap(),
+        Frame::response_u(id("W1AW"), id("KZ2X-5"), Unnumbered::Dm, Final::Final)
+    );
+    assert!(mgmt_rx.try_recv().is_err());
+    assert_eq!(handle.link_count(), 0);
+}
+
+#[test]
+fn a_netrom_neighbors_sabm_to_the_ports_own_address_rings_the_endpoint_listening_there() {
+    let (handle, mgmt_rx, sent) = beside_a_netrom_node();
+    let calls = listening_at(&handle, "KZ2X-1");
+    handle.route_frame(VHF, &sabm_to("KZ2X-1", PEER));
+    assert!(sent[&VHF].try_recv().is_err(), "nothing is sent before the endpoint answers");
+    let _session = calls.accept_held();
+    let born = born(&mgmt_rx);
+    assert_eq!(born.key, LinkKey::between(VHF, PEER, "KZ2X-1"));
+    assert_eq!(born.origin, Origin::Inbound { via: vec![], admitted: Admitted::TextService });
+}
+
+#[test]
 fn a_rose_neighbors_sabm_to_the_rose_node_is_answered_on_every_port_and_rings_nobody() {
     let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
-    let calls = listening_at_the_rose_node(&handle);
+    let calls = listening_at(&handle, "KZ2X-9");
     let managed = handle.clone();
     let management = std::thread::spawn(move || run_management(&mgmt_rx, managed));
     for port in [VHF, UHF] {
@@ -3642,7 +3719,7 @@ fn a_sabm_to_the_rose_node_from_no_neighbor_is_refused_where_nobody_listens() {
 #[test]
 fn a_sabm_to_the_rose_node_from_no_neighbor_rings_an_endpoint_listening_there() {
     let (handle, mgmt_rx, sent) = beside_a_rose_node("KZ2X-2");
-    let calls = listening_at_the_rose_node(&handle);
+    let calls = listening_at(&handle, "KZ2X-9");
     handle.route_frame(VHF, &sabm_to("KZ2X-9", "W1AW"));
     assert!(sent[&VHF].try_recv().is_err(), "nothing is sent before the endpoint answers");
     let _session = calls.accept_held();
