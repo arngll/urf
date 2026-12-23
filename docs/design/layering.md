@@ -71,8 +71,8 @@ From the bottom:
      The name by which other stations know ubbnode depends on the mode:
      the FBB SID (`[ubb-…]`), the R: line and the SMTP EHLO name say
      `ubb`, and the chat link version says `unode`.
-   - **`aprsd`** is the APRS daemon, and **`kissemud`** the TNC
-     emulator.
+   - **`aprsd`** is the APRS daemon (docs/aprsd/design/positions.md says
+     how it reads a position), and **`kissemud`** the TNC emulator.
    - **`ipgated`** carries kernel TUN and TAP devices over packet.v1.
      Like kissemud, it is a client of packetd through `urf::packet`
      (docs/ipgated/design/ip-interface.md).
