@@ -350,7 +350,7 @@ Every listening service takes `address`.  Only telnet and SSH take
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.convers.address` | an address kind, repeats | none | Where the conference answers; empty means by command from the node alone. |
-| `services.convers.host` | string | the station's callsign | This host's name, as CONVERS spells it on the wire. |
+| `services.convers.host` | string | the station's callsign | This host's name, as CONVERS spells it on the wire: one word of at most ten characters.  Any other value is refused. |
 | `services.convers.channel` | string and number, repeats | none | `channel "wx" 3`, a name the conference accepts for a channel. |
 | `services.convers.link` | station IDs, repeats | none | Another conference host to keep a link to. |
 

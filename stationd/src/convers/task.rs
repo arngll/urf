@@ -114,7 +114,7 @@ pub(crate) fn spawn(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let (requests, asked) = mpsc::channel(REQUESTS);
-    let host = Name::of_host(config.host.as_deref(), local);
+    let host = Name::of_host(config.host.as_ref(), local);
     let conference = Conference::new(host, clock.clone());
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
     for (which, dst) in config.links.iter().enumerate() {

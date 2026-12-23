@@ -26,6 +26,7 @@ use crate::config::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
+use crate::convers::protocol::{Name, NotAName};
 use crate::packet::identity;
 use crate::types::message;
 use crate::types::netrom;
@@ -241,6 +242,10 @@ fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigErro
     Ok(cfg)
 }
 
+fn convers_host(host: &str) -> Result<Name, ConfigError> {
+    host.parse().map_err(|e: NotAName| invalid("services.convers.host", host, e.to_string()))
+}
+
 fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, ConfigError> {
     let mut channels = std::collections::BTreeMap::new();
     for node in nodes_named(doc, "channel") {
@@ -269,7 +274,7 @@ fn parse_convers_config(doc: &KdlDocument) -> Result<config::ConversConfig, Conf
     }
     Ok(config::ConversConfig {
         address: parse_address_block(doc)?,
-        host: kdl_str(doc, "host")?,
+        host: kdl_str(doc, "host")?.map(|host| convers_host(&host)).transpose()?,
         channels,
         links,
     })

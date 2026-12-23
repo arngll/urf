@@ -544,7 +544,7 @@ pub struct ConversConfig {
     pub address: Vec<services::Address>,
     /// This host's name as sent on the wire.  `None` means the station's
     /// callsign.
-    pub host: Option<String>,
+    pub host: Option<crate::convers::protocol::Name>,
     /// Channel names, and the channel number each one stands for.
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.

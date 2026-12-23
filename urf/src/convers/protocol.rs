@@ -224,14 +224,26 @@ impl Name {
         Some(Self(word.chars().take(NAMELEN).collect()))
     }
 
-    pub fn of_host(configured: Option<&str>, station: &station::Id) -> Self {
+    pub fn of_host(configured: Option<&Self>, station: &station::Id) -> Self {
         configured
-            .and_then(Self::parse)
+            .cloned()
             .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase()))
     }
 
     fn folded(&self) -> impl Iterator<Item = u8> + '_ {
         self.0.bytes().map(|b| b.to_ascii_uppercase())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("must be one word of at most {} characters", NAMELEN)]
+pub struct NotAName;
+
+impl std::str::FromStr for Name {
+    type Err = NotAName;
+
+    fn from_str(text: &str) -> Result<Self, NotAName> {
+        Self::parse(text).filter(|name| name.0 == text).ok_or(NotAName)
     }
 }
 

@@ -556,7 +556,7 @@ fn chat() -> BoxedStrategy<cfg::ChatConfig> {
 fn convers() -> BoxedStrategy<cfg::ConversConfig> {
     let channels = vec((text().prop_map(|n| n.to_ascii_lowercase()), any::<u32>()), 0..2)
         .prop_map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
-    let host = "\\S{1,10}".prop_map(|name| name.parse().unwrap());
+    let host = "\\S{1,10}".prop_map(|name| name.parse::<crate::convers::protocol::Name>().unwrap());
     (addresses(), option::of(host), channels, vec(station::testing::any_id(), 0..2))
         .prop_map(|(address, host, channels, links)| cfg::ConversConfig {
             address,

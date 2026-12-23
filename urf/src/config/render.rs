@@ -485,7 +485,7 @@ fn chat(chat: &config::ChatConfig) -> KdlNode {
 
 fn convers(convers: &config::ConversConfig) -> KdlNode {
     let mut c = addresses(&convers.address);
-    c.extend(convers.host.as_deref().map(|h| value("host", h)));
+    c.extend(convers.host.as_ref().map(|h| value("host", h.to_string())));
     c.extend(convers.channels.iter().map(|(name, number)| {
         node("channel", [entry(name.as_str()), entry(KdlValue::Integer((*number).into()))])
     }));
