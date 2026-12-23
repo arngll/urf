@@ -72,7 +72,7 @@ fn a_circuit_idle_five_minutes_is_disconnected_and_a_packet_meanwhile_waits_for_
     let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Answered), Instant::now());
     circuits.packet(t0, w1aw(), NEXT, packet(1));
     circuits.connected(t0, w1aw());
-    circuits.carried(t0 + secs(60), w1aw());
+    circuits.carried(t0 + secs(60), w1aw(), 1);
     assert_eq!(circuits.deadline(), Some(t0 + secs(360)));
     assert_eq!(circuits.tick(t0 + secs(359)), vec![]);
     assert_eq!(circuits.tick(t0 + secs(360)), vec![Action::Disconnect(w1aw())]);
@@ -98,6 +98,36 @@ fn an_answered_circuit_is_used_and_disconnected_when_idle() {
     assert_eq!(circuits.answered(t0, w1aw()), Some(vec![]));
     assert_eq!(circuits.packet(t0 + secs(1), w1aw(), NEXT, packet(1)), vec![send(1)]);
     assert_eq!(circuits.tick(t0 + secs(301)), vec![Action::Disconnect(w1aw())]);
+}
+
+#[test]
+fn a_circuit_that_is_only_read_is_disconnected_when_idle() {
+    let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Placed), Instant::now());
+    circuits.read(t0, 7);
+    circuits.carried(t0 + secs(60), w1aw(), 7);
+    assert_eq!(circuits.deadline(), Some(t0 + secs(360)));
+    assert_eq!(circuits.tick(t0 + secs(359)), vec![]);
+    assert_eq!(circuits.tick(t0 + secs(360)), vec![Action::StopReading(7)]);
+    assert_eq!(circuits.deadline(), None);
+}
+
+#[test]
+fn a_packet_on_a_circuit_that_is_only_read_leaves_the_sending_circuit_idle() {
+    let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Placed), Instant::now());
+    circuits.packet(t0, w1aw(), NEXT, packet(1));
+    circuits.connected(t0, w1aw());
+    circuits.read(t0, 7);
+    circuits.carried(t0 + secs(60), w1aw(), 7);
+    assert_eq!(circuits.tick(t0 + secs(300)), vec![Action::Disconnect(w1aw())]);
+    assert_eq!(circuits.deadline(), Some(t0 + secs(360)));
+}
+
+#[test]
+fn losing_the_endpoints_forgets_the_circuits_that_are_only_read() {
+    let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Placed), Instant::now());
+    circuits.read(t0, 7);
+    circuits.lost();
+    assert_eq!(circuits.deadline(), None);
 }
 
 #[test]
@@ -188,7 +218,7 @@ impl Seen {
                 Action::Write(icmp) => {
                     prop_assert!(self.written.insert(Bytes::from(icmp)), "an error written twice");
                 }
-                Action::Drop => {}
+                Action::StopReading(_) | Action::Drop => {}
             }
         }
         Ok(())
@@ -210,7 +240,7 @@ impl Seen {
             Event::Tick => circuits.tick(now),
             Event::Carried(n) => {
                 if self.up.contains(&neighbor(n)) {
-                    circuits.carried(now, neighbor(n));
+                    circuits.carried(now, neighbor(n), u64::from(n));
                 }
                 vec![]
             }

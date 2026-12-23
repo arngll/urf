@@ -142,9 +142,10 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
         user_data: ip(),
     };
     recorder.rings_rose(0, caller);
-    assert!(matches!(next(&mut side).await, Heard::Answered { from, .. } if from == there()));
+    let Heard::Answered { from, circuit } = next(&mut side).await else { panic!("answered") };
+    assert_eq!(from, there());
     recorder.send_on(0, ipv4(40));
-    assert_eq!(next(&mut side).await, Heard::Carried { from: there(), packet: ipv4(40) });
+    assert_eq!(next(&mut side).await, Heard::Carried { from: there(), circuit, packet: ipv4(40) });
 }
 
 #[tokio::test]

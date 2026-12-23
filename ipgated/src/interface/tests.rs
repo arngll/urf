@@ -714,6 +714,21 @@ async fn a_caller_at_no_hosts_address_is_read_and_never_sent_to() {
 }
 
 #[tokio::test]
+async fn a_circuit_from_no_hosts_address_is_cleared_after_five_idle_minutes() {
+    let (running, recorder) = attached(rs0()).await;
+    recorder.rose_circuits_as(Some(rose_established()));
+    recorder.rings_rose(0, rose_caller("2403110300"));
+    until(|| (recorder.answers().len() == 1).then_some(())).await;
+    recorder.send_on(0, packet(HERE));
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
+    running.clock.step(Duration::from_secs(299));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(recorder.disconnects(0), 0);
+    running.clock.step(Duration::from_secs(1));
+    until(|| (recorder.disconnects(0) == 1).then_some(())).await;
+}
+
+#[tokio::test]
 async fn the_rose_mtu_is_rfc_1356s() {
     let (running, _recorder) = attached(rs0()).await;
     assert_eq!(running.kernel.mtu(), Some(1500));

@@ -303,12 +303,17 @@ async fn a_packet_written_goes_on_the_circuit_and_one_past_the_largest_is_droppe
     assert_eq!(side.write(id("W1AW-5"), unconnected), Err(Dropped::Unsent));
 }
 
+fn carried(heard: Heard) -> (station::Id, Bytes) {
+    let Heard::Carried { from, packet, .. } = heard else { panic!("{heard:?}") };
+    (from, packet)
+}
+
 #[tokio::test]
 async fn a_packet_on_a_circuit_is_heard_with_its_station() {
     let (mut side, recorder) = connected("N7LEM-1").await;
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.send_on(0, packet.clone());
-    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet });
+    assert_eq!(carried(next(&mut side).await), (id("N7LEM-1"), packet));
 }
 
 #[tokio::test]
@@ -357,7 +362,7 @@ async fn a_ring_under_0xcc_is_answered_with_pid_0xcc_and_carries() {
     assert_eq!(answer.options, options);
     let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.send_on(0, packet.clone());
-    assert_eq!(next(&mut side).await, Heard::Carried { from: id("W1AW-5"), packet });
+    assert_eq!(carried(next(&mut side).await), (id("W1AW-5"), packet));
 }
 
 #[tokio::test]
@@ -386,7 +391,7 @@ async fn a_circuit_answered_while_one_is_up_is_read_and_both_stay() {
     assert_eq!(recorder.written(1), Vec::<Bytes>::new());
     let heard = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.send_on(1, heard.clone());
-    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet: heard });
+    assert_eq!(carried(next(&mut side).await), (id("N7LEM-1"), heard));
 }
 
 #[tokio::test]
@@ -395,8 +400,28 @@ async fn a_readers_close_leaves_the_sending_circuit() {
     recorder.close(1);
     let heard = ipv4(Ipv4Addr::new(44, 0, 0, 1));
     recorder.send_on(0, heard.clone());
-    assert_eq!(next(&mut side).await, Heard::Carried { from: id("N7LEM-1"), packet: heard });
+    assert_eq!(carried(next(&mut side).await), (id("N7LEM-1"), heard));
     assert_eq!(side.write(id("N7LEM-1"), ipv4(Ipv4Addr::new(44, 0, 0, 9),)), Ok(()));
+}
+
+#[tokio::test]
+async fn a_packet_is_heard_with_the_circuit_it_came_on() {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    recorder.rings(0, caller_from("N7LEM-1", ClientPid::IP));
+    let Heard::Answered { from, circuit } = next(&mut side).await else { panic!("answered") };
+    let packet = ipv4(Ipv4Addr::new(44, 0, 0, 1));
+    recorder.send_on(1, packet.clone());
+    assert_eq!(next(&mut side).await, Heard::Carried { from, circuit, packet });
+}
+
+#[tokio::test]
+async fn to_stop_reading_a_circuit_disconnects_it_and_leaves_the_sending_circuit() {
+    let (mut side, recorder) = connected("N7LEM-1").await;
+    recorder.rings(0, caller_from("N7LEM-1", ClientPid::IP));
+    let Heard::Answered { circuit, .. } = next(&mut side).await else { panic!("answered") };
+    side.stop_reading(circuit);
+    until(|| (recorder.disconnects(1) == 1).then_some(())).await;
+    assert_eq!(recorder.disconnects(0), 0);
 }
 
 #[tokio::test]
