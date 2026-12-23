@@ -316,6 +316,14 @@ async fn a_ui_frame_on_the_channel_comes_out_of_the_device() {
 }
 
 #[tokio::test]
+async fn a_packet_heard_that_the_device_does_not_take_is_counted() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.refuses_writes();
+    recorder.hears(0, heard("W1AW-5", "KZ2X-7", 0xCC, packet(HERE)));
+    counted(&running.handle, Counts { unwritten: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn what_cannot_be_carried_is_counted() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     running.kernel.sends(Bytes::from_static(&[0x60, 0, 0, 0]));

@@ -131,6 +131,7 @@ pub(crate) struct Memory {
 #[cfg(test)]
 #[derive(Default)]
 struct Seen {
+    refuses_writes: bool,
     received: Vec<Bytes>,
     mtu: Option<u16>,
     carriers: Vec<bool>,
@@ -167,7 +168,11 @@ impl Device for Memory {
     }
 
     async fn write(&self, packet: &[u8]) -> io::Result<()> {
-        self.seen().received.push(Bytes::copy_from_slice(packet));
+        let mut seen = self.seen();
+        if seen.refuses_writes {
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        }
+        seen.received.push(Bytes::copy_from_slice(packet));
         Ok(())
     }
 
@@ -190,6 +195,10 @@ impl Kernel {
 
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
         self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn refuses_writes(&self) {
+        self.seen().refuses_writes = true;
     }
 
     pub(crate) fn received(&self) -> Vec<Bytes> {
