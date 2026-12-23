@@ -81,7 +81,7 @@ impl session::Io for WsIo {
     async fn send(&mut self, text: &str) -> Result<(), tty::Error>;
     async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), tty::Error>;
     async fn read_raw_bytes(&mut self, buf: &mut [u8]) -> Result<usize, tty::Error>;
-    fn set_raw(&mut self, raw: bool);
+    fn set_mode(&mut self, mode: tty::Mode);
     fn unread(&mut self, bytes: &[u8]);
 }
 ```
@@ -114,7 +114,7 @@ trait contract, not a day-one feature.
 ^W, ^U, line accumulation) is the server's responsibility for
 byte-stream transports like telnet.  With WebSocket, the
 browser's `<input>` element handles all terminal editing natively.
-`set_raw(false)` is a no-op on the input side — the browser is
+`set_mode(Mode::Cooked)` is a no-op on the input side — the browser is
 always the terminal emulator.  This is a simplification: `WsIo`
 has no character-by-character processing, no echo logic, and no
 control character handling.
