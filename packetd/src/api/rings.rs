@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::ax25::segment::SegmentSession;
 use urf::codec::rose::packet::InterruptData;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
@@ -82,7 +81,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         established.clone()
     }
 
-    fn largest_packet(established: &Self::Established) -> u32;
+    fn largest_packet(established: &Self::Established, figures: &session::Figures) -> u32;
 
     fn own(_established: &Self::Established) -> Option<Self::Setting> {
         None
@@ -264,7 +263,7 @@ impl Rings for Ax25 {
     ) -> ax25::Established {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
-                (effective(up, caller.pid, settings), largest_packet(caller.pid, up))
+                (effective(up, caller.pid, settings), largest_packet(up))
             }
             session::Established::Netrom { .. }
             | session::Established::Rose { .. }
@@ -293,13 +292,17 @@ impl Rings for Ax25 {
 
     fn current(established: &ax25::Established, figures: &session::Figures) -> ax25::Established {
         let connected = &established.effective;
+        let settled = figures.link.map(|up| effective(&up, ax25::ClientPid::TEXT, &[]));
+        let settled = settled.unwrap_or_else(|| connected.clone());
         let window = figures.sending.window.map(|window| window.get().into());
         let effective = ax25::Effective {
             window: window.unwrap_or(connected.window),
             paclen: figures.paclen.map_or(connected.paclen, Bounded::get),
-            ..connected.clone()
+            pid: connected.pid,
+            ..settled
         };
-        ax25::Established { effective, ..established.clone() }
+        let largest_packet = Self::largest_packet(established, figures);
+        ax25::Established { effective, largest_packet, ..established.clone() }
     }
 
     fn not_connected(ended: ax25::Ended) -> Cause<ax25::NotConnected> {
@@ -333,8 +336,8 @@ impl Rings for Ax25 {
         }
     }
 
-    fn largest_packet(established: &ax25::Established) -> u32 {
-        established.largest_packet
+    fn largest_packet(established: &ax25::Established, figures: &session::Figures) -> u32 {
+        figures.link.as_ref().map_or(established.largest_packet, largest_packet)
     }
 
     fn answering_as(
@@ -504,7 +507,7 @@ impl Rings for Netrom {
         }
     }
 
-    fn largest_packet(established: &netrom::Established) -> u32 {
+    fn largest_packet(established: &netrom::Established, _figures: &session::Figures) -> u32 {
         established.largest_packet
     }
 
@@ -612,7 +615,7 @@ impl Rings for Rose {
         Cause::Protocol(ended)
     }
 
-    fn largest_packet(established: &rose::Established) -> u32 {
+    fn largest_packet(established: &rose::Established, _figures: &session::Figures) -> u32 {
         established.largest_packet
     }
 
@@ -681,13 +684,6 @@ fn ended_on_the_link(why: session::Closed) -> ax25::Ended {
     }
 }
 
-fn largest_packet(pid: ax25::ClientPid, up: &session::Effective) -> u32 {
-    let largest = if pid == ax25::ClientPid::TEXT {
-        up.largest_packet
-    } else if up.segments {
-        SegmentSession::largest_unit(up.n1)
-    } else {
-        usize::from(up.n1)
-    };
-    u32::try_from(largest).unwrap_or(u32::MAX)
+fn largest_packet(up: &session::Effective) -> u32 {
+    u32::try_from(up.largest_packet).unwrap_or(u32::MAX)
 }

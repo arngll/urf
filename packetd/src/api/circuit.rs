@@ -278,7 +278,6 @@ struct Task<P: Rings> {
     accepted: Crossed,
     delivered: Crossed,
     own: Option<P::Setting>,
-    largest_packet: u32,
     number: Number,
     inbound: bool,
     since: Timestamp,
@@ -314,7 +313,6 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         accepted: Crossed::default(),
         delivered: Crossed::default(),
         own: P::own(established),
-        largest_packet: P::largest_packet(established),
         number,
         inbound,
         since: Timestamp::now(),
@@ -598,7 +596,7 @@ impl<P: Rings> Task<P> {
     }
 
     fn write(&mut self, length: usize, request: Request) {
-        let most = self.largest_packet;
+        let most = P::largest_packet(&self.established, &self.reader.figures());
         if length > most as usize {
             let why = format!("{length} bytes is more than the {most} of a packet here");
             return self.refuse(Malformed::new("data", why));

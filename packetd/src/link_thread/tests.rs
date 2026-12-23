@@ -2075,13 +2075,15 @@ impl Layer3 {
     }
 
     fn beside_text_speaking(params: LinkParams) -> Self {
-        let up = up_with(session::Effective { segments: params.segment_unnegotiated, ..v20() });
+        let segments = params.segment_unnegotiated;
+        let largest_packet = if segments { 32_639 } else { 256 };
+        let up = session::Effective { segments, ..v20() };
         let (mut lt, frame_tx, port_rx, mut text) = connected_with_session_speaking(params);
-        assert_eq!(text.try_recv(), Some(up.clone()));
+        assert_eq!(text.try_recv(), Some(up_with(up)));
         let mut owned = |owner| {
             let (attachment, mut end) = session::attach();
             lt.attach_owner(owner, attachment);
-            assert_eq!(end.try_recv(), Some(up.clone()));
+            assert_eq!(end.try_recv(), Some(up_with(session::Effective { largest_packet, ..up })));
             end
         };
         let (netrom, rose) = (owned(Owner::Netrom), owned(Owner::Rose));
@@ -3696,6 +3698,7 @@ fn a_session_is_given_the_figures_of_its_link() {
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 2, receive: 1, acknowledged: 0 },
         },
+        link: Some(v20()),
         paclen: Bounded::new(256),
         call: None,
     };
@@ -3971,7 +3974,8 @@ fn a_segmented_packet_under_a_listed_pid_arrives_whole_on_a_segmenting_link() {
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::SegmentationFragment, &first));
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::SegmentationFragment, &second));
     let (_, mut circuit) = rung_under(&calls);
-    assert_eq!(circuit.try_recv(), Some(segmenting_up()));
+    let longer = session::Effective { largest_packet: 32_639, segments: true, ..v20() };
+    assert_eq!(circuit.try_recv(), Some(up_with(longer)));
     assert_eq!(
         circuit.try_recv(),
         Some(Received::Data { pid: Pid::from(0xCC), data: packet.into() })
@@ -4598,7 +4602,7 @@ fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_agai
     lt.serve(switch::Served::Circuit(ip(), attachment, None));
     let (attachment, rose) = session::attach();
     lt.attach_owner(Owner::Rose, attachment);
-    stepped(&mut lt, Instant::now());
+    step_now(&mut lt);
     let link = |ends: [&session::Session; 3]| ends.map(|end| end.figures().link);
     let v22 = session::Effective {
         modulus: Modulus::Mod128,
@@ -4620,7 +4624,7 @@ fn on_a_v20_link_that_segments_only_text_is_held_to_n1() {
     lt.serve(switch::Served::Circuit(ip(), attachment, None));
     let longer = session::Effective { largest_packet: 32_639, segments: true, ..v20() };
     assert_eq!(circuit.try_recv(), Some(up_with(longer)));
-    stepped(&mut lt, Instant::now());
+    step_now(&mut lt);
     let largest = |end: &session::Session| end.figures().link.map(|link| link.largest_packet);
     assert_eq!([&text, &circuit].map(largest), [Some(256), Some(32_639)]);
 }

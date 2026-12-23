@@ -635,6 +635,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
         },
+        link: None,
         paclen: None,
         call: None,
     });

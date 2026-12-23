@@ -59,7 +59,7 @@ fn a_netrom_circuits_largest_packet_is_the_one_it_was_established_with() {
         largest_packet: 1_000,
         through: w1aw(),
     };
-    assert_eq!(Netrom::largest_packet(&established), 1_000);
+    assert_eq!(Netrom::largest_packet(&established, &session::Figures::default()), 1_000);
 }
 
 #[test]
@@ -100,12 +100,4 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
     let t1 = rose::Setting::T1(Duration::from_secs(100));
     assert!(!Rose::LIVE.contains(&t1.name()));
     assert_eq!(Rose::takes(&caller, &[t1]), Ok(()));
-}
-
-#[test]
-fn a_clients_largest_packet_is_n1_on_a_link_that_does_not_segment() {
-    let pid = ax25::ClientPid::try_from(0xCC).unwrap();
-    assert_eq!(largest_packet(pid, &up_at_mod8(false)), 256);
-    assert_eq!(largest_packet(ax25::ClientPid::TEXT, &up_at_mod8(false)), 256);
-    assert_eq!(largest_packet(pid, &up_at_mod8(true)), 32_639);
 }

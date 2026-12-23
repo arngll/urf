@@ -4302,9 +4302,11 @@ ten retries.
 Direwolf segments a message longer than N1 on every modulo 128 link,
 whether or not XID was exchanged.  After an exchange packetd reassembles
 the segments, and 600 octets sent in fields of 256, 256 and 92 arrive as
-one packet.  What packetd's client writes on that link still goes in
-plain pieces of N1: the circuit was reported at the UA, before the
-exchange, and its largest packet stays the N1 it had then (urf-73c.6).
+one packet.  The exchange raises the circuit's largest packet too, and a
+packet longer than N1 then goes out in segments.  `Connected` was sent
+at the UA, before the exchange, and gave N1 as the largest packet.  A
+client that cuts what it writes by that figure, as `urf` does, still
+sends plain pieces of N1; `CircuitStat` gives the larger figure.
 On a `v20+` link there has been no exchange, so packetd acknowledges the
 segments and drops them, and the message is lost with no more than a
 debug line in the log (urf-73c.7).  Direwolf's entry as a neighbor
@@ -5587,6 +5589,17 @@ option, so a client that has read the answer finds the new value in
 Paclen is reported for an AX.25 circuit, on a link or within the
 station; what a NET/ROM circuit or a ROSE call established does not
 include one.
+
+What an AX.25 link itself is made of travels with them too: its version
+and modulus, its N1, whether it compresses, and the largest packet each
+circuit on it may write.  An XID exchange on a live link can change
+these, and so can a SABM or SABME that starts the link over at the other
+modulus, and the circuit stays up through both.  `CircuitStat` gives
+them as they are now, and packetd holds a client's write to the largest
+packet as it is now.  The link thread reports them before it tells a
+session that the link was started over, so a client that has read of the
+reset finds the new values.  A link that is going down keeps the last it
+had, as it does its window.
 
 The ROSE thread reports with a call's figures the state of the call and
 the instants at which its own timer (T1, T2, T3 or the hold-back) and

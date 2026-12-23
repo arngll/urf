@@ -213,6 +213,18 @@ enum Writer {
     Client(ClientPid),
 }
 
+impl Writer {
+    fn carried_by(self, link: session::Effective) -> session::Effective {
+        let plainly = self == Self::Text && link.modulus == Modulus::Mod8;
+        let largest_packet = if link.segments && !plainly {
+            SegmentSession::largest_unit(link.n1)
+        } else {
+            usize::from(link.n1)
+        };
+        session::Effective { largest_packet, ..link }
+    }
+}
+
 #[derive(Clone)]
 struct Written {
     by: Writer,
@@ -1169,7 +1181,12 @@ impl LinkThread {
             unacknowledged: self.link.outstanding().into(),
             sequence: self.link.sequence(),
         };
+        self.figures.link = self.effective_while_up().or(self.figures.link);
         self.give_figures();
+    }
+
+    fn effective_while_up(&self) -> Option<session::Effective> {
+        self.is_up().then(|| self.effective(Writer::Text))
     }
 
     fn give_figures(&self) {
@@ -1179,6 +1196,11 @@ impl LinkThread {
         for (&pid, circuit) in &self.circuits {
             circuit.end.report_figures(self.figures_of(Writer::Client(pid), circuit.taken));
         }
+        for owner in Owner::ALL {
+            if let Some(end) = self.owner(owner) {
+                end.report_figures(self.figures_of(Writer::Layer3(owner), 0));
+            }
+        }
     }
 
     fn figures_of(&self, by: Writer, taken: u64) -> session::Figures {
@@ -1187,6 +1209,7 @@ impl LinkThread {
             taken,
             sending: session::Sending { unsent, ..self.figures.sending },
             paclen: self.paclen_in_force(by),
+            link: self.figures.link.map(|link| by.carried_by(link)),
             ..self.figures
         }
     }
@@ -1479,7 +1502,7 @@ impl LinkThread {
             return;
         }
         if let Ok(Some(slot)) = attachment.room() {
-            slot.send(session::Received::Connected(self.established()));
+            slot.send(session::Received::Connected(self.established(Writer::Client(pid))));
         }
         self.circuits.insert(pid, Circuit::new(attachment, true, None));
     }
@@ -1672,6 +1695,7 @@ impl LinkThread {
     /// The link is up, with the parameters XID settled on: what sits
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
+        self.report_figures();
         self.cut_short();
         self.queued.for_a_new_link();
     }
@@ -1904,25 +1928,21 @@ impl LinkThread {
         true
     }
 
-    fn effective(&self) -> session::Effective {
+    fn effective(&self, by: Writer) -> session::Effective {
         let modulus = self.ctx.modulus();
         let n1 = self.ctx.max_info_len();
-        let segments = self.ctx.segments();
-        session::Effective {
+        by.carried_by(session::Effective {
             modulus,
             window: self.link.window(&self.ctx),
             n1,
             compression: self.ctx.compression(),
-            largest_packet: match (modulus, segments) {
-                (Modulus::Mod128, true) => SegmentSession::largest_unit(n1),
-                (Modulus::Mod8, _) | (Modulus::Mod128, false) => usize::from(n1),
-            },
-            segments,
-        }
+            largest_packet: usize::from(n1),
+            segments: self.ctx.segments(),
+        })
     }
 
-    fn established(&self) -> session::Established {
-        session::Established::Ax25(self.effective())
+    fn established(&self, by: Writer) -> session::Established {
+        session::Established::Ax25(self.effective(by))
     }
 
     fn progress(&self, progress: session::Progress) {
@@ -1939,7 +1959,7 @@ impl LinkThread {
             return;
         }
         if negotiating && !matches!(self.link, Link::SabmeTried(_)) {
-            self.progress(session::Progress::Negotiated(self.effective()));
+            self.progress(session::Progress::Negotiated(self.effective(Writer::Text)));
         }
         self.progress(session::Progress::Attempt { number, of });
     }
@@ -1958,15 +1978,17 @@ impl LinkThread {
     /// Tell the router and ROSE the link is up, if they have room to
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
-        let up = self.established();
-        self.tell_circuits_connected(up);
+        self.tell_circuits_connected();
         for owner in Owner::ALL {
-            self.tell_owner_connected(owner, up);
+            self.tell_owner_connected(owner, self.established(Writer::Layer3(owner)));
         }
     }
 
-    fn tell_circuits_connected(&mut self, up: session::Established) {
-        for circuit in self.circuits.values_mut().filter(|circuit| !circuit.told_up) {
+    fn tell_circuits_connected(&mut self) {
+        let up = |pid| self.established(Writer::Client(pid));
+        let ups: Vec<_> = self.circuits.keys().map(|&pid| up(pid)).collect();
+        let told = self.circuits.values_mut().zip(ups);
+        for (circuit, up) in told.filter(|(circuit, _)| !circuit.told_up) {
             if let Ok(Some(slot)) = circuit.end.room() {
                 slot.send(session::Received::Connected(up));
                 circuit.told_up = true;
@@ -2011,7 +2033,7 @@ impl LinkThread {
         };
         match slot {
             Ok(Some(slot)) => {
-                slot.send(session::Received::Connected(self.established()));
+                slot.send(session::Received::Connected(self.established(Writer::Text)));
                 self.session_connected = true;
             }
             Ok(None) => warn!(

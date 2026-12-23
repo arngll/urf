@@ -2598,6 +2598,7 @@ fn a_session_is_given_the_figures_of_its_call() {
     };
     let all_out = Figures {
         taken: 3,
+        link: None,
         paclen: None,
         call: Some(quiet),
         frames: Frames { sent: 4, again: 0, received: 1, rejects: 0, heard: Some(start) },

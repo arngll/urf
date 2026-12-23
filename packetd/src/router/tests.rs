@@ -1535,6 +1535,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
             unacknowledged: 2,
             sequence: SequenceNumbers { send: 2, receive: 0, acknowledged: 0 },
         },
+        link: None,
         paclen: None,
         call: None,
     };

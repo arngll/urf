@@ -331,6 +331,7 @@ pub(crate) struct Figures {
     pub(crate) frames: Frames,
     pub(crate) sending: Sending,
     pub(crate) paclen: Option<Bounded<1, 65_535>>,
+    pub(crate) link: Option<Effective>,
     pub(crate) call: Option<RoseCall>,
 }
 

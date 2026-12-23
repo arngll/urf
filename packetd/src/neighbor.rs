@@ -53,6 +53,11 @@ impl<T> Link<T> {
         }
     }
 
+    fn largest_unit(&self) -> Option<usize> {
+        let now = self.reader.figures().link;
+        now.and_then(|link| largest_unit(&session::Established::Ax25(link))).or(self.largest_unit)
+    }
+
     fn used(&mut self) {
         self.quiet_since = None;
         self.let_go = false;
@@ -252,7 +257,7 @@ impl<T> Links<T> {
     }
 
     pub(crate) fn largest_unit(&self, via: Via<port::Num>) -> Option<usize> {
-        self.links.get(&via).and_then(|link| link.largest_unit)
+        self.links.get(&via).and_then(Link::largest_unit)
     }
 
     /// How much waits for the link to `via`.
