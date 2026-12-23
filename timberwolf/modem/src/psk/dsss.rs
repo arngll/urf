@@ -136,6 +136,17 @@ mod tests {
         }
     }
 
+    fn sent(nibble: u8) -> String {
+        spread(nibble).map(|chip| if chip { '1' } else { '0' }).iter().collect()
+    }
+
+    #[test]
+    fn the_chips_of_ieee_802_15_4s_table_are_sent_from_c0_to_c31() {
+        assert_eq!(sent(0), "11011001110000110101001000101110");
+        assert_eq!(sent(1), "11101101100111000011010100100010");
+        assert_eq!(sent(8), "10001100100101100000011101111011");
+    }
+
     #[test]
     fn spread_byte_round_trip() {
         for byte in [0x00, 0x55, 0xAA, 0xFF, 0x0F, 0xF0, 0x42] {

@@ -18,8 +18,10 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
         0x22ed9c35, 0xc3522ed9, 0x22ed9c35, 0x9c3522ed, 0x22ed9c35, 0x8c96077b, 0x22ed9c35,
         0xb8c96077, 0x22ed9c35, 0xb8c96077, 0x2ed9c352, 0xed9c3522, 0x77b8c960,
     ];
-    let chips: Vec<bool> =
-        sequences.iter().flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0)).collect();
+    let chips: Vec<bool> = sequences
+        .iter()
+        .flat_map(|word| (0..32).rev().map(move |bit| word & (1 << bit) != 0))
+        .collect();
     let expected = build_encoders(std::slice::from_ref(&modulation), stream_for(&modulation))
         .remove(&Modulation::Oqpsk)
         .unwrap()

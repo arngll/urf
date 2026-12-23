@@ -250,7 +250,7 @@ mod tests {
     fn an_ieee802154_frame_keys_up_and_holds_with_zero_octets() {
         let zero_octet: Vec<bool> = [0xd9c3522e_u32; 2]
             .iter()
-            .flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0))
+            .flat_map(|word| (0..32).rev().map(move |bit| word & (1 << bit) != 0))
             .collect();
         let octet = Some(Duration::from_millis(2));
         let framing = Framing::Ieee802154;

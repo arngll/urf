@@ -5,7 +5,9 @@ use super::*;
 fn chips(words: &[u32]) -> Vec<f32> {
     words
         .iter()
-        .flat_map(|&word| (0..32).map(move |bit| if word & (1 << bit) == 0 { -1.0 } else { 1.0 }))
+        .flat_map(|&word| {
+            (0..32).rev().map(move |bit| if word & (1 << bit) == 0 { -1.0 } else { 1.0 })
+        })
         .collect()
 }
 
