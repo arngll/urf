@@ -97,7 +97,7 @@ store has.  The schema and migrations at open run as batches.
 
 stationd is the station.  It reads the station configuration and:
 
-1. **Configures packetd** at boot and on reload, with
+1. **Configures packetd** at boot, with
    `Station.Configure` and `Route*`.  The identity comes from the
    station configuration: the NET/ROM node is `netrom.id` with
    `netrom.alias`, and the `rose`, `arngll` and `port` blocks give the
@@ -157,10 +157,10 @@ beside its `command` and `address` lines
 (`urf::config::services::SpawnServiceConfig`):
 
 ```kdl
-spawn "NODE" {
-    command "/usr/libexec/urf/ubbnode"
-    address ax25 "N7LEM" ports="vhf"
-    address tcp "*" 23
+spawn "WX" {
+    command "/usr/local/bin/wx" "--raw"
+    address ax25 "N7LEM-4" ports="vhf"
+    address tcp "*" 8023
     attach "tty"
 }
 spawn "TIP" {
@@ -170,8 +170,9 @@ spawn "TIP" {
 }
 ```
 
-The node, BBS and chat services are spawn services for ubbnode with
-`attach "tty"`; ubbnode's arguments say which it starts in.
+The node, BBS and chat services are not `spawn` blocks.  They have
+blocks of their own, and stationd runs ubbnode for them, attached `tty`
+(below, "Which program").
 
 **What the discipline does where.**  stationd sets each session's
 initial terminal from its origin:
@@ -182,7 +183,13 @@ initial terminal from its origin:
 | web terminal | `Character` | `Lf` |
 | AX.25, NET/ROM, ROSE | none (the caller's terminal echoes) | `Cr` |
 
-The mode starts `Cooked`, and the character set is the service's.
+A telnet caller whose client says at the start that it echoes its own
+typing gets no echo instead of `Character`.
+
+The mode starts `Cooked`, except for the ABTP service, which starts
+`Raw`.  The character set starts `Ascii`, and the program may change it
+with `SetCharset`.
+
 Backspace and DEL, word kill (^W) and line kill (^U) matter on
 full-duplex telnet and SSH, where the station receives what the caller
 types a character at a time.  On half-duplex RF a line arrives whole, so
@@ -326,7 +333,7 @@ session ends.  The services:
 - **`Forward`**: the requests that need the schedule: `ReceiveMessage`,
   `Dispositions`, `Reached`, `SessionEnded`, `ForwardNow`,
   `RoutePending`, `RunHousekeeping`, `Partners`, `Partner`, `TxQueue`,
-  `Offer`.  An inbound forward session in ubbnode (one the BBS starts
+  `Offer`, `ConfirmSent`, `QueueFor`, `Reroute`, `IsPartner`.  An inbound forward session in ubbnode (one the BBS starts
   when it receives a SID, or an ABTP one) speaks the protocol itself and
   asks through `Forward` for whatever the schedule decides.
 - **`Sessions`**: the session table, for USERS, STATS, DUMP, LINKED and
@@ -398,8 +405,8 @@ the component itself publishes.
 | `Invite{to, topic}` | CONVERS: invite a member to a channel |
 | `SetTopic{topic, text}` | CONVERS: set a channel's topic |
 | `Members{topic}` → `Joined` | who is on the topic now |
-| `History{topic}` → `HistoryReply` | chat: the room's past lines |
-| `Topics{conference}` → `TopicList` | chat: every topic and who is on each (`/T` alone) |
+| `History{topic}` → `HistoryReply` | the room's or channel's past lines |
+| `Topics{conference}` → `TopicList` | every topic of the conference and who is on each (chat's `/T` alone) |
 | `Nodes` → `NodeList` | chat: this node and every node known over the links (`/K`, BPQ's `show_nodes`) |
 | `Links` → `LinkList` | chat: each configured link and its state (`/P`, BPQ's `show_circuits`) |
 | `Relink` | chat: wake every link waiting to dial again (`/F`, BPQ's `makelinks`) |
