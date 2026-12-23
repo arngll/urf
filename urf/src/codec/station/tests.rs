@@ -108,7 +108,6 @@ fn wireid_decode_destination_with_ssid_7() {
     assert!(!ext);
 }
 
-/// A decoded SSID is the number in bits 1–4 of the SSID byte.
 #[test]
 fn a_lowercase_subfield_decodes_folded_to_uppercase() {
     let mut bytes = [0u8; 7];
@@ -126,6 +125,7 @@ fn a_lowercase_subfield_with_stray_low_bits_encodes_back_uppercase_with_them_cle
     assert_eq!(wire.encode(extension), [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0xE3]);
 }
 
+/// A decoded SSID is the number in bits 1–4 of the SSID byte.
 #[test]
 fn a_decoded_ssid_is_the_number_in_bits_one_to_four() {
     let (wire, _) = WireId::decode(DST7_BYTES).unwrap();

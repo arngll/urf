@@ -327,7 +327,6 @@ pub fn decode_retransmit_request(payload: &[u8]) -> Result<Vec<u16>, FrameError>
 // HMAC helper
 // ---------------------------------------------------------------------------
 
-/// Compute truncated HMAC-SHA256 (first 16 bytes) over the given data.
 fn tag_verifies(key: &Key, data: &[u8], tag: &[u8]) -> bool {
     let mut mac =
         HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");
@@ -335,6 +334,7 @@ fn tag_verifies(key: &Key, data: &[u8], tag: &[u8]) -> bool {
     mac.verify_truncated_left(tag).is_ok()
 }
 
+/// Compute truncated HMAC-SHA256 (first 16 bytes) over the given data.
 pub fn compute_hmac(key: &Key, data: &[u8]) -> [u8; HMAC_TAG_LEN] {
     let mut mac =
         HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC key length is always valid");

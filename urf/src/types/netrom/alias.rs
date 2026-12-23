@@ -33,15 +33,14 @@ pub enum Error {
     InvalidCharacter(char),
 }
 
-/// A NET/ROM node alias: one to six uppercase alphanumerics.
-///
-/// Parsing uppercases, so `"lemhub"` and `"LEMHUB"` are the same
-/// alias.  Comparison is over the parsed value, so a configured
-/// alias matches one received on the air regardless of padding.
 /// What an alias may hold: printable ASCII up to `z`.
 const ALIAS_BYTES: std::ops::RangeInclusive<u8> = 0x20..=0x7A;
 
 /// A node's alias: six bytes, space padded, as it is on the wire.
+///
+/// Parsing uppercases, so `"lemhub"` and `"LEMHUB"` are the same
+/// alias.  Comparison is over the parsed value, so a configured
+/// alias matches one received on the air regardless of padding.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Alias([u8; WIDTH]);

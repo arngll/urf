@@ -5,7 +5,6 @@ use crate::types::station::Callsign;
 
 // --- Spec test vectors ---
 
-// N6DRC → 5CAC-70F8
 #[test]
 fn an_address_is_known_by_its_first_chunk_as_the_specification_says() {
     assert_eq!(HamAddr::EMPTY.kind(), Kind::Empty);
@@ -67,6 +66,7 @@ fn a_group_is_the_end_of_its_ip_address_reversed_behind_its_family() {
     assert_eq!(Group::of(HamAddr::try_from_callsign("N6DRC").unwrap()), None);
 }
 
+// N6DRC → 5CAC-70F8
 #[test]
 fn encode_n6drc() {
     let call = Callsign::try_from("N6DRC").unwrap();

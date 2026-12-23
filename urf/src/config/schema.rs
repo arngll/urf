@@ -258,8 +258,6 @@ static FORWARD_REMOTE: Section = Section {
     ],
 };
 
-/// `services { bbs { … } }` — where the BBS answers, and its
-/// protocol services.
 static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
 /// `services { bbs { … } }` — the BBS: its settings, its forwarding

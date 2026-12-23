@@ -60,9 +60,9 @@ impl<T> Service<T> {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Two services cannot answer to the same station ID.
     #[error("{first} and {second} are both configured as {name}")]
     NameConflict { name: String, first: String, second: String },
+    /// Two services cannot answer to the same station ID.
     #[error("{first} and {second} are both configured at {id}")]
     Conflict {
         /// The station ID claimed twice.

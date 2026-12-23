@@ -482,10 +482,6 @@ enum Edited {
     Short,
 }
 
-/// Edit input into the current line, taking bytes from `input` only
-/// until the CR that completes it.  The bytes behind that CR are not
-/// this read's: they stay in `input`, unprocessed, for whatever read
-/// comes next, cooked or raw.  Returns the echo for the bytes taken.
 async fn echo_characters(state: &TtyState, network: &mut impl NetworkHandle, echo: &[u8]) {
     if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
         network.write(echo).await;
@@ -500,6 +496,10 @@ async fn echo_line(state: &TtyState, network: &mut impl NetworkHandle, line: &[u
     }
 }
 
+/// Edit input into the current line, taking bytes from `input` only
+/// until the CR that completes it.  The bytes behind that CR are not
+/// this read's: they stay in `input`, unprocessed, for whatever read
+/// comes next, cooked or raw.  Returns the echo for the bytes taken.
 fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
     let mut echo = Vec::new();
     let mut taken = 0;

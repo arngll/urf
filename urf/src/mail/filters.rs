@@ -26,7 +26,6 @@ pub struct Message<'a> {
     pub length: usize,
 }
 
-/// A forwarding filter rule, as the mail engine applies it.
 impl FbbFilterConfig {
     fn matches(&self, message: &Message<'_>) -> bool {
         let named = |pattern: &Option<String>, text: &str| {
@@ -52,7 +51,6 @@ fn any(patterns: &[String], text: &str) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
 }
 
-/// What the station's mail filters say to do with a message.
 impl MailFilterConfig {
     fn rejects(&self, message: &Message<'_>) -> bool {
         any(&self.rej_from, message.from)

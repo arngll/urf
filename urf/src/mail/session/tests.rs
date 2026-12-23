@@ -108,7 +108,6 @@ fn step_line(phase: LinePhase, line: &str) -> (Vec<FwdAction>, Transition) {
     phase.process_line(line)
 }
 
-/// Assert that a transition is a `LinePhase` and return it.
 /// Accept every proposal the partner made.
 fn accept_all(transition: Transition) -> Transition {
     let deciding = expect_decide(transition);
@@ -130,6 +129,7 @@ fn expect_line_ref(transition: &Transition) -> &LinePhase {
     }
 }
 
+/// Assert that a transition is a `LinePhase` and return it.
 fn expect_line(transition: Transition) -> LinePhase {
     match transition {
         Transition::Line(lp) => lp,

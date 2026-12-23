@@ -86,12 +86,12 @@ impl<'a> ParserError<Input<'a>> for NodesError {
     }
 }
 
-/// Seven bytes as a node, if they decode as one.
 /// An entry's alias, or `None` for six bytes that are not one.
 fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
     wire::array::<6, _>.map(|bytes| Alias::try_from(bytes).ok()).parse_next(input)
 }
 
+/// Seven bytes as a node, if they decode as one.
 fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
     token::take(7usize)
         .map(|bytes| {

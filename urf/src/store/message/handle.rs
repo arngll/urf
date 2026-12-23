@@ -233,7 +233,6 @@ impl Handle {
         self.db.write(move |conn| do_unhold(conn, id))
     }
 
-    /// Mark a message as read by its recipient.
     #[cfg(any(test, feature = "test-util"))]
     pub fn set_times(
         &self,
@@ -254,6 +253,7 @@ impl Handle {
         })
     }
 
+    /// Mark a message as read by its recipient.
     pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
         self.db.write(move |conn| {
             let now = crate::store::db_timestamp(now);

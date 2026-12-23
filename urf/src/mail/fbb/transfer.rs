@@ -24,13 +24,13 @@
 //! The end-of-transfer checksum is the two's-complement negation of the running
 //! sum of ALL data bytes across ALL blocks in the session.
 
-/// Marker byte for the header frame.
 use winnow::binary::{length_take, u8 as byte};
 use winnow::combinator::terminated;
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::token::{take, take_till};
 
+/// Marker byte for the header frame.
 const MARKER_HEADER: u8 = 0x01;
 /// Marker byte for a data block frame.
 const MARKER_DATA: u8 = 0x02;

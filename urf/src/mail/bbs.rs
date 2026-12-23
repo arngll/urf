@@ -565,12 +565,6 @@ pub enum SendResult {
     Rejected,
 }
 
-/// A live forward task for tests, with one partner and nothing to
-/// connect to.
-///
-/// The BBS creates messages through the forward task, so a test that
-/// sends needs a real one; `Unattached` refuses the outgoing call it
-/// will eventually try to place, which is all a store-level test needs.
 /// `subject` under `tag` (`Re:` or `FW:`), unless it already is.
 pub fn prefixed(subject: &str, tag: &str) -> String {
     if subject.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag)) {
