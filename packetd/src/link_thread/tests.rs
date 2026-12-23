@@ -4516,3 +4516,77 @@ fn a_message_to_a_peer_that_redialed_with_xid_on_a_link_still_up_goes_out_in_seg
     peer.lt.process_requests();
     assert_eq!(i_frames(&peer.port_rx, Modulus::Mod128), pieces);
 }
+
+fn beside_a_pid_circuit()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, [session::Session; 2]) {
+    let (mut lt, frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
+    let (attachment, mut text) = session::attach();
+    lt.attach(attachment);
+    assert_eq!(rest(&mut text), vec![up()]);
+    (lt, frame_tx, port_rx, [text, circuit])
+}
+
+#[test]
+fn each_circuit_on_a_link_has_the_links_figures_and_counts_its_own_writes() {
+    let (mut lt, frame_tx, _port_rx, [text, circuit]) = beside_a_pid_circuit();
+    text.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    text.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
+    circuit.send(Pid::from(0xCC), Bytes::from_static(b"ip")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let of_text = text.figures();
+    assert_eq!((of_text.taken, of_text.sending.unacknowledged), (2, 3));
+    assert_eq!(circuit.figures(), session::Figures { taken: 1, ..of_text });
+    assert_eq!(circuit.figures().sending.window, NonZeroU8::new(4));
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 3)).unwrap();
+    circuit.send(Pid::from(0xCC), Bytes::from_static(b"held")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let waiting = [&text, &circuit].map(|end| end.figures()).map(|f| (f.taken, f.sending.unsent));
+    assert_eq!(waiting, [(2, 0), (2, 1)]);
+}
+
+#[test]
+fn a_text_circuit_that_follows_another_on_a_link_counts_its_writes_from_none() {
+    let (mut lt, _frame_tx, _port_rx, text, _rose) = link_rose_and_text_use();
+    text.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(text.figures().taken, 1);
+    drop(text);
+    stepped(&mut lt, Instant::now());
+    let (attachment, later) = session::attach();
+    lt.attach(attachment);
+    later.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(later.figures().taken, 1);
+}
+
+fn asked_by(lt: &mut LinkThread, by: Writer, ask: Ask<Setting>) -> Option<Setting> {
+    let (tuning, mut replied) = session::Tuning::new(ask);
+    lt.handle_request(session::Request::Ax25(tuning), by);
+    replied.try_recv().expect("every option asked about is answered")
+}
+
+#[test]
+fn a_paclen_set_on_a_pid_circuit_cuts_what_it_writes_and_not_the_text() {
+    let (mut lt, _frame_tx, port_rx, text) = connected_at(Modulus::Mod128, false);
+    let (attachment, circuit) = session::attach();
+    lt.serve(switch::Served::Circuit(ip(), attachment));
+    let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
+    let set = asked_by(&mut lt, Writer::Client(ip()), Ask::Set(paclen(4)));
+    assert_eq!(set, Some(paclen(4)));
+    let read = [Writer::Client(ip()), Writer::Text]
+        .map(|by| asked_by(&mut lt, by, Ask::Get(OptionName::Paclen)));
+    assert_eq!(read, [Some(paclen(4)), Some(paclen(256))]);
+    assert_eq!([&text, &circuit].map(|end| end.figures().paclen), [256, 4].map(Bounded::new));
+
+    circuit.send(Pid::from(0xCC), Bytes::from_static(b"abcde")).unwrap();
+    stepped(&mut lt, Instant::now());
+    text.send(Pid::NoLayer3, Bytes::from_static(b"abcde")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let sent = [
+        segment(&[0x81, 0xCC], b"ab"),
+        segment(&[0x00], b"cde"),
+        (Pid::NoLayer3, Bytes::from_static(b"abcde")),
+    ];
+    assert_eq!(i_frames(&port_rx, Modulus::Mod128), sent);
+}

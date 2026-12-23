@@ -180,6 +180,49 @@ async fn a_window_set_on_a_live_circuit_passes_the_one_its_call_was_placed_with(
 }
 
 #[tokio::test]
+async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_listed_pid() {
+    let station = station();
+    let client = station.registered().await;
+    let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
+    let pid = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
+    let version = ax25::Setting::Version(ax25::Version::V2_0);
+    let options = Settings::new(vec![version.clone(), pid, paclen(64)]).unwrap();
+    let dial = ax25::Dial { options, ..to_w1aw() };
+    let mut events = station.connect_ax25(&client, &ip.endpoint, dial).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&response(Unnumbered::Ua, "KZ2X-7"));
+    let up = connected(outcome(&mut events).await);
+    let status = station
+        .until("the link reports", async || {
+            let status = station.status(&client, &up.circuit).await.unwrap();
+            (status.figures.frames_received == 1).then_some(status)
+        })
+        .await;
+    assert_eq!((status.figures.frames_sent, status.figures.window), (1, 4));
+    assert_eq!(status.established.effective.paclen, 64);
+
+    let mut attached = station.attach_ax25(&client, &up.circuit).await.unwrap();
+    attached.sets(paclen(100)).await;
+    let status = station.status(&client, &up.circuit).await.unwrap();
+    assert_eq!(status.established.effective.paclen, 100);
+
+    let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let options = Settings::new(vec![version]).unwrap();
+    let dial = ax25::Dial { options, ..to_w1aw() };
+    let mut events = station.connect_ax25(&client, &text.endpoint, dial).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    let text = connected(outcome(&mut events).await);
+    let status = station
+        .until("the link reports", async || {
+            let status = station.status(&client, &text.circuit).await.unwrap();
+            (status.figures.frames_received == 1).then_some(status)
+        })
+        .await;
+    assert_eq!(status.established.effective.paclen, 256);
+}
+
+#[tokio::test]
 async fn a_call_is_placed_with_no_larger_a_window_than_its_port_gives() {
     let station = station();
     let client = station.registered().await;
