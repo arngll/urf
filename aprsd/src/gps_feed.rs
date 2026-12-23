@@ -55,7 +55,7 @@ mod tests {
             let (mut gps, _) = listener.accept().await.unwrap();
             gps.write_all(
                 b"$GPGSV,3,1,11,03,03,111,00,04,15,270,00,06,01,010,00,13,06,292,00*74\r\n\
-                  garbage\r\n\
+                  garbage\xFF\r\n\
                   $GPRMC,123520,A,4736.000,N,12218.000,W,070.0,090.0,150127,,,A*65\r\n",
             )
             .await
