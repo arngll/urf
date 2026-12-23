@@ -35,9 +35,9 @@ const GRACE: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
 const CONFERENCES: &str = "conferences.sock";
 
-fn engine_state(sc: &urf::config::Config) -> String {
+fn packetd_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
-        Some(engine) => format!("packetd at {}", engine.address),
+        Some(packetd) => format!("packetd at {}", packetd.address),
         None => "packetd not attached".to_owned(),
     }
 }
@@ -244,7 +244,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     listeners.publish(invocation.port_file.as_deref())?;
-    log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
+    log::info!("stationd daemon up: {my_id} — {}", packetd_state(sc));
     signals.received().await;
     log::info!("Shutdown signal received");
     cancel.cancel();

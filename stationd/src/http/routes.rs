@@ -82,12 +82,12 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
 
 async fn handle_index(State(state): State<HttpState>) -> Html {
     let session_count = state.table.list().await.len();
-    let engine = state.packetd.status().await;
+    let packetd = state.packetd.status().await;
     pages::page_index(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
         session_count,
-        engine.as_ref(),
+        packetd.as_ref(),
     )
 }
 
@@ -109,13 +109,13 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCod
 async fn handle_stats(State(state): State<HttpState>) -> Html {
     let session_count = state.table.list().await.len();
     let uptime = state.uptime(state.clock.now());
-    let engine = state.packetd.status().await;
+    let packetd = state.packetd.status().await;
     pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
         uptime,
         session_count,
-        engine.as_ref(),
+        packetd.as_ref(),
     )
 }
 
@@ -601,7 +601,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn engine_pages_are_absent() {
+    async fn packetd_pages_are_absent() {
         // stationd has no pages for packetd's ports, nodes, routes and
         // links.
         for path in ["/ports", "/nodes", "/routes", "/links"] {

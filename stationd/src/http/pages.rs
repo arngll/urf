@@ -29,22 +29,22 @@ pub(crate) fn page_index(
     id: &urf::types::station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     session_count: usize,
-    engine: Result<&Status, &ProtocolError>,
+    packetd: Result<&Status, &ProtocolError>,
 ) -> Html {
-    let engine = engine_summary(engine);
+    let packetd = packetd_summary(packetd);
     let body = html! {
         h1 { (urf::types::netrom::label(id, alias)) }
         p { (super::SOFTWARE) }
         table {
             tr { td { "Sessions" } td { (session_count) } }
-            tr { td { "packetd" } td { (engine) } }
+            tr { td { "packetd" } td { (packetd) } }
         }
     };
     layout::page("Home", id, &body)
 }
 
-fn engine_summary(engine: Result<&Status, &ProtocolError>) -> String {
-    urf::packetd::Attachment::from(engine).to_string()
+fn packetd_summary(packetd: Result<&Status, &ProtocolError>) -> String {
+    urf::packetd::Attachment::from(packetd).to_string()
 }
 
 pub(crate) fn page_users(call: &station::Id, sessions: &[Session]) -> Html {
@@ -106,7 +106,7 @@ pub(crate) fn page_stats(
     alias: Option<&urf::types::netrom::Alias>,
     uptime: std::time::Duration,
     session_count: usize,
-    engine: Result<&Status, &ProtocolError>,
+    packetd: Result<&Status, &ProtocolError>,
 ) -> Html {
     let uptime = urf::types::duration::friendly(uptime);
 
@@ -117,7 +117,7 @@ pub(crate) fn page_stats(
             tr { td { "Version" } td { (super::SOFTWARE) } }
             tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
-            tr { td { "packetd" } td { (engine_summary(engine)) } }
+            tr { td { "packetd" } td { (packetd_summary(packetd)) } }
         }
     };
     layout::page("Stats", id, &body)
@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn index_page_says_what_the_engine_is_doing() {
+    fn index_page_says_what_packetd_is_doing() {
         let attached =
             page_index(&n7lem(), Some(&test_alias()), 0, Ok(&Status::default())).into_string();
         assert!(attached.contains("attached: 0 listener(s), 0 circuit(s)"), "{attached}");
@@ -553,13 +553,13 @@ mod tests {
         assert!(body.contains("TEST"), "alias");
         assert!(body.contains(">7<"), "sessions count");
         assert!(body.contains("Sessions"), "Sessions label");
-        assert!(body.contains("not attached"), "engine absence is stated");
+        assert!(body.contains("not attached"), "packetd absence is stated");
         assert!(body.contains("<p>stationd 0.1.0</p>"), "{body}");
         assert!(!body.contains("usrv"), "{body}");
     }
 
     #[test]
-    fn stats_page_names_the_version_uptime_sessions_and_engine() {
+    fn stats_page_names_the_version_uptime_sessions_and_packetd() {
         let body = page_stats(
             &n7lem(),
             Some(&test_alias()),

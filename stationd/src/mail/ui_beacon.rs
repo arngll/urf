@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_beacon_goes_out_on_a_port_the_engine_names_after_it_starts() {
+    async fn a_beacon_goes_out_on_a_port_packetd_names_after_it_starts() {
         let store = message_store::Handle::open(
             std::path::Path::new(":memory:"),
             &urf::test_util::test_call(),

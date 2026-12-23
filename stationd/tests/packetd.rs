@@ -21,13 +21,13 @@ fn rose_node(
     }
 }
 
-/// Config for a stationd attached to the packetd at `engine`, with chat
+/// Config for a stationd attached to the packetd at `packetd`, with chat
 /// answering on N7LEM-2, advertised as LEMCHT.
-fn station_config(data_dir: &Path, engine: &str) -> String {
+fn station_config(data_dir: &Path, packetd: &str) -> String {
     station_config_for(
         "N7LEM",
         data_dir,
-        engine,
+        packetd,
         "",
         r#"
 chat {
@@ -44,7 +44,7 @@ chat {
 fn station_config_for(
     callsign: &str,
     data_dir: &Path,
-    engine: &str,
+    packetd: &str,
     mail: &str,
     blocks: &str,
 ) -> String {
@@ -62,7 +62,7 @@ station {{
     }}
 }}
 tnc {{
-    address {engine}
+    address {packetd}
 }}
 services {{
     telnet {{
@@ -83,7 +83,7 @@ struct Stations {
     children: Vec<ChildGuard>,
     /// Each packetd's session port, in the order spawned.
     sessions: Vec<u16>,
-    ubbnodes: Vec<ChildGuard>,
+    stationds: Vec<ChildGuard>,
 }
 
 impl Stations {
@@ -93,7 +93,7 @@ impl Stations {
             dir: tempfile::tempdir().unwrap(),
             children: Vec::new(),
             sessions: Vec::new(),
-            ubbnodes: Vec::new(),
+            stationds: Vec::new(),
         }
     }
 
@@ -138,28 +138,28 @@ impl Stations {
         at.port()
     }
 
-    /// Start stationd attached to the packetd on `engine_port`.  Returns
+    /// Start stationd attached to the packetd on `packetd_port`.  Returns
     /// its telnet port.
-    fn ubbnode(&mut self, engine_port: u16) -> u16 {
-        self.ubbnode_over(&format!("url \"http://127.0.0.1:{engine_port}\""))
+    fn stationd(&mut self, packetd_port: u16) -> u16 {
+        self.stationd_over(&format!("url \"http://127.0.0.1:{packetd_port}\""))
     }
 
-    /// Start stationd attached to the packetd at `engine`, which is
+    /// Start stationd attached to the packetd at `packetd`, which is
     /// `url "…"` or `unix "…"`.  Returns its telnet port.
-    fn ubbnode_over(&mut self, engine: &str) -> u16 {
+    fn stationd_over(&mut self, packetd: &str) -> u16 {
         let data_dir = self.dir.path().join("data");
         let config =
-            write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, engine));
-        self.stationd(&config)
+            write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, packetd));
+        self.spawn(&config)
     }
 
     /// Start a stationd named `callsign` attached to the packetd on
-    /// `engine_port`, with these mail services and blocks.  Returns its
+    /// `packetd_port`, with these mail services and blocks.  Returns its
     /// telnet port.
-    fn ubbnode_as(
+    fn stationd_as(
         &mut self,
         callsign: &str,
-        engine_port: u16,
+        packetd_port: u16,
         mail_services: &str,
         blocks: &str,
     ) -> u16 {
@@ -171,18 +171,18 @@ impl Stations {
             &station_config_for(
                 callsign,
                 &data_dir,
-                &format!("url \"http://127.0.0.1:{engine_port}\""),
+                &format!("url \"http://127.0.0.1:{packetd_port}\""),
                 mail_services,
                 blocks,
             ),
         );
-        self.stationd(&config)
+        self.spawn(&config)
     }
 
-    fn stationd(&mut self, config: &Path) -> u16 {
+    fn spawn(&mut self, config: &Path) -> u16 {
         let mut stationd = support::spawn_stationd(config, &[], &[]);
         let telnet_port = stationd.bound("telnet", Duration::from_secs(20)).port();
-        self.ubbnodes.push(stationd);
+        self.stationds.push(stationd);
         telnet_port
     }
 
@@ -215,8 +215,8 @@ impl Stations {
             }
             if Instant::now() >= deadline {
                 panic!(
-                    "no call {over} answered with {expected:?} within {within:?}\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nubbnode said:\n{}\n{}",
-                    self.ubbnode_log(),
+                    "no call {over} answered with {expected:?} within {within:?}\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nstationd said:\n{}\n{}",
+                    self.stationd_log(),
                     self.packetd_logs()
                 );
             }
@@ -224,8 +224,8 @@ impl Stations {
         }
     }
 
-    fn ubbnode_log(&self) -> String {
-        let stationd = self.ubbnodes.iter().map(ChildGuard::output_so_far);
+    fn stationd_log(&self) -> String {
+        let stationd = self.stationds.iter().map(ChildGuard::output_so_far);
         let sessions = std::fs::read_to_string(self.dir.path().join("ubbnode.log"));
         stationd.chain(sessions).collect::<Vec<_>>().join("\n----\n")
     }
@@ -249,7 +249,7 @@ fn pair(
     let modem = stations.ether(&["2m"]);
     let a = stations.packetd("N7LEM", "2m", &modem, a_with);
     stations.packetd("VK2DOT", "2m", &modem, b_with);
-    stations.ubbnode(a);
+    stations.stationd(a);
     stations
 }
 
@@ -281,12 +281,12 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
 /// TCP: attached that way, the node's PORTS lists packetd's port.
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
-fn ubbnode_attaches_to_its_engine_over_a_socket() {
+fn stationd_attaches_to_packetd_over_a_socket() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let socket = stations.packetd_at_socket("N7LEM", "2m", &modem);
-    let telnet = stations.ubbnode_over(&format!("unix \"{}\"", socket.display()));
+    let telnet = stations.stationd_over(&format!("unix \"{}\"", socket.display()));
 
     let mut node = Telnet::connect(telnet, Duration::from_secs(10));
     node.expect("user: ", Duration::from_secs(10));
@@ -299,20 +299,20 @@ fn ubbnode_attaches_to_its_engine_over_a_socket() {
         if seen.lines().any(|line| line.trim_end() == "  1 vhf") {
             break;
         }
-        assert!(Instant::now() < deadline, "the engine's port never showed: {seen}");
+        assert!(Instant::now() < deadline, "packetd's port never showed: {seen}");
         std::thread::sleep(Duration::from_millis(250));
     }
 }
 
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
-fn ubbnode_answers_again_once_its_engine_restarts() {
+fn stationd_answers_again_once_packetd_restarts() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let socket = stations.packetd_at_socket("N7LEM", "2m", &modem);
     stations.packetd("VK2DOT", "2m", &modem, |s| s);
-    stations.ubbnode_over(&format!("unix \"{}\"", socket.display()));
+    stations.stationd_over(&format!("unix \"{}\"", socket.display()));
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
             &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
@@ -341,8 +341,8 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
         .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
     let b = stations
         .packetd("VK2DOT", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
-    stations.ubbnode(a);
-    stations.ubbnode_as("VK2DOT", b, "", "");
+    stations.stationd(a);
+    stations.stationd_as("VK2DOT", b, "", "");
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -408,8 +408,8 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let b = stations.packetd("VK2DOT", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_alias("DOTNOD")
     });
-    let telnet = stations.ubbnode(a);
-    stations.ubbnode_as(
+    let telnet = stations.stationd(a);
+    stations.stationd_as(
         "VK2DOT",
         b,
         "",
@@ -459,9 +459,9 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
-    stations.ubbnode(a);
-    stations.ubbnode_as("VK2DOT", b, "", "");
-    stations.ubbnode_as("VK3XX", c, "", "");
+    stations.stationd(a);
+    stations.stationd_as("VK2DOT", b, "", "");
+    stations.stationd_as("VK3XX", c, "", "");
 
     let (stdout, _) = stations.call_until(
         &[
@@ -518,7 +518,7 @@ fn a_rose_call_reaches_the_node_prompt() {
 
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
-fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
+fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_packetd() {
     let bin = Bins::from_env();
     let stations = pair(bin, |s| s, |s| s);
     let (ok, stdout, stderr) = stations.call(&[
@@ -557,7 +557,7 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         });
     let a = stations.packetd("N7LEM", "2m", &a_modem, |s| s);
     stations.packetd("VK2DOT", "2m", &b_modem, |s| s);
-    stations.ubbnode(a);
+    stations.stationd(a);
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -589,13 +589,13 @@ fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
 
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
-fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
+fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations.packetd("N7LEM", "2m", &modem, |s| s);
     let b = stations.packetd("VK2DOT", "2m", &modem, |s| s);
-    let a_telnet = stations.ubbnode_as(
+    let a_telnet = stations.stationd_as(
         "N7LEM",
         a,
         &format!(
@@ -613,7 +613,7 @@ fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
         ),
         "",
     );
-    let b_telnet = stations.ubbnode_as(
+    let b_telnet = stations.stationd_as(
         "VK2DOT",
         b,
         r#"
@@ -651,8 +651,8 @@ fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
         }
         assert!(
             Instant::now() < deadline,
-            "the message never arrived; last listing:\n{listing}\nubbnode said:\n{}\n{}",
-            stations.ubbnode_log(),
+            "the message never arrived; last listing:\n{listing}\nstationd said:\n{}\n{}",
+            stations.stationd_log(),
             stations.packetd_logs()
         );
         std::thread::sleep(Duration::from_millis(500));
@@ -662,7 +662,7 @@ fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
     assert!(shown.contains("From: N7LEM"), "{shown}");
     assert!(shown.contains("To: VK2DOT"), "{shown}");
     assert!(shown.contains("The first message to travel by ABTP."), "{shown}");
-    let logs = stations.ubbnode_log();
+    let logs = stations.stationd_log();
     assert!(
         logs.contains("ABTP N7LEM: authenticated"),
         "VK2DOT did not authenticate N7LEM:\n{logs}"

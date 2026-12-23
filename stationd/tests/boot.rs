@@ -100,9 +100,9 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
 /// that is not there yet does not stop the daemon booting or shutting
 /// down cleanly.
 #[test]
-fn daemon_attaches_to_an_engine_that_is_not_answering() {
+fn daemon_attaches_to_a_packetd_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
-    let engine_port =
+    let packetd_port =
         std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let config = write_config(
         dir.path(),
@@ -112,7 +112,7 @@ station {{
     id "N7LEM"
 }}
 tnc {{
-    address url "http://127.0.0.1:{engine_port}"
+    address url "http://127.0.0.1:{packetd_port}"
 }}
 "#
         ),

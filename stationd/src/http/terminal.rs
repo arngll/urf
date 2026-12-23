@@ -23,9 +23,9 @@ use urf::types::station;
 use super::HttpState;
 use super::auth::SysopAuth;
 
-/// Build the WebSocket terminal sub-router.
 const CIRCUIT_QUEUE: usize = 32;
 
+/// Build the WebSocket terminal sub-router.
 pub(crate) fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_terminal_page))
