@@ -7,6 +7,9 @@ use libc::{c_int, pollfd, sigset_t};
 use crate::errno::Errno;
 use crate::kernel::{self, Descriptor};
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) struct Blocked {
     program: sigset_t,
     deliverable: sigset_t,

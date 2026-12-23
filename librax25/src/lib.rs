@@ -38,9 +38,7 @@ mod rose;
 #[cfg(not(test))]
 mod send;
 mod serial;
-#[cfg(not(test))]
 mod service;
-#[cfg(not(test))]
 mod signal;
 #[cfg(not(test))]
 mod socket;

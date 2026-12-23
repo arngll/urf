@@ -14,6 +14,9 @@ use crate::kernel::{self, Descriptor};
 use crate::signal::{Blocked, Handler};
 use crate::{environment, memory};
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const MOST_DATA_BUFFERS: usize = 16;
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 const LONGEST_WAIT_SECONDS: i64 = 5;
