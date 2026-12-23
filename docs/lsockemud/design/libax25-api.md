@@ -239,9 +239,10 @@ and left out, and the rest of the file is still loaded.
 For well-formed input librax25 does what `libax25` does.  The table
 lists the inputs for which it does not, because `libax25` misuses
 memory, accepts something it cannot have understood, contradicts its own
-documentation, or keeps ports that are no longer in the file.  In one
-case they agree against the documentation.  A line in `rsports` has no
-packet length, so there is none to look up.
+documentation, keeps ports that are no longer in the file, or was built
+without a function that its header declares.  In one case they agree
+against the documentation.  A line in `rsports` has no packet length, so
+there is none to look up.
 
 | Function | Input | `libax25` | librax25 |
 |---|---|---|---|
@@ -262,6 +263,7 @@ packet length, so there is none to look up.
 | `nr_config_get_port` | an address of seven zero octets, or a blank callsign | finds no port, although the manual page says the same of all three protocols | returns `*`, as `ax25_config_get_port` does |
 | `rs_config_get_paclen` | a name that is no port's | returns 128, as for every port, although the header says 0 | the same |
 | The functions that find a port by its device or its address | a null pointer | crashes | finds no port |
+| `axio_compr` | any call | returns -1, and the stream stays uncompressed: the build looks for zlib but never defines the macro that the stream code tests, so compression is compiled out | returns 0, and compresses both directions once the flag is 1 |
 
 ## Answers the documentation leaves open
 
@@ -342,8 +344,10 @@ the streams ask about calls whose answer from `libax25` is not recorded,
 and only librax25 is asked.  In a live test, though, one program for
 each of the readers of `/proc/net`, `daemon_start` and the streams runs
 once with `libax25`'s functions and once with librax25's, and must print
-the same.  In another, a program linked with `libax25io` and one linked
-with librax25 send each other compressed lines.
+the same.  In two others, one program that turns on compression and
+writes three lines is linked with `libax25io`, whose lines arrive as
+plain text, and with librax25, whose lines a second stream of librax25's
+must decompress.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.
