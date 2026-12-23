@@ -441,6 +441,33 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
 }
 
 #[test]
+fn a_goodbye_to_a_far_end_that_acknowledges_nothing_waits_with_no_timer_running() {
+    let (mut a, _b) = connected();
+    let sent = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(sent.timers, Timers::default());
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+
+    for body in [PacketBody::Rr { nr: seq(0) }, PacketBody::Rnr { nr: seq(0) }] {
+        assert_eq!(a.on_packet(&Packet { lci: lci(1), body }), Effects::default());
+    }
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_goodbye_to_a_far_end_that_acknowledges_nothing_ends_on_the_idle_timer_where_one_is_set() {
+    let idle = Duration::from_secs(600);
+    let (mut a, _b) = connected_with(Params { idle: Some(idle), ..Params::default() });
+    let sent = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(sent.timers, Timers { timer: None, idle: Some(TimerChange::Start(idle)) });
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+
+    let cause = Cause::DteOriginated;
+    let body = PacketBody::ClearRequest { cause, diagnostic: 0, facilities: Bytes::new() };
+    assert_eq!(a.idle_expired().transmit, vec![Packet { lci: lci(1), body }]);
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
+
+#[test]
 fn a_goodbye_with_nothing_owed_clears_at_once() {
     let (mut a, _b) = connected();
     let clearing = a.goodbye(Cause::DteOriginated, 0);
