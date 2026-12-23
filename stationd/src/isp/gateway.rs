@@ -353,30 +353,16 @@ fn collect_queued_outbound(
                 }
             };
 
-            let attachments: Vec<urf::mail::Attachment> = header
-                .attachments
-                .iter()
-                .enumerate()
-                .filter_map(|(i, att)| {
-                    messages
-                        .read_attachment(header.id, i)
-                        .map(|data| {
-                            urf::mail::Attachment::new(
-                                att.name.clone(),
-                                att.content_type.clone(),
-                                data,
-                            )
-                        })
-                        .map_err(|e| {
-                            log::error!(
-                                "ISP store error reading attachment {} for message #{}: {e}",
-                                att.name,
-                                header.id,
-                            );
-                        })
-                        .ok()
-                })
-                .collect();
+            let attachments = match attachments(messages, &header) {
+                Ok(attachments) => attachments,
+                Err(e) => {
+                    log::error!(
+                        "ISP store error reading an attachment of message #{}, kept queued: {e}",
+                        header.id,
+                    );
+                    continue;
+                }
+            };
 
             let domain = &config.my_domain;
             let from_email = from_email(&header.from, domain);
@@ -405,6 +391,25 @@ fn collect_queued_outbound(
             Vec::new()
         }
     }
+}
+
+fn attachments(
+    messages: &urf::store::message::Handle,
+    header: &message::Header,
+) -> Result<Vec<urf::mail::Attachment>, StoreError> {
+    header
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(index, attachment)| {
+            let data = messages.read_attachment(header.id, index)?;
+            Ok(urf::mail::Attachment::new(
+                attachment.name.clone(),
+                attachment.content_type.clone(),
+                data,
+            ))
+        })
+        .collect()
 }
 
 /// Confirm successful SMTP delivery via the send queue.

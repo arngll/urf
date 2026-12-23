@@ -53,8 +53,9 @@ The gateway also sends packet mail for one BBS name, the one that
 A message leaves the send queue when the ISP's SMTP server has accepted
 it.  If the server refuses the login, the sender, the recipient or the
 message, or the connection drops first, the gateway logs the reason and
-keeps the message queued, and it tries again at the next poll.  A
-personal message still queued when its lifetime ends is reported to its
+keeps the message queued, and it tries again at the next poll.  It does
+the same with a message whose body or attachments it cannot read from
+the store, so mail never goes out with a part missing.  A personal message still queued when its lifetime ends is reported to its
 sender as undelivered by housekeeping, as it is for any other partner.
 
 Mail fetched by POP3 is stored one message at a time, and a message is
