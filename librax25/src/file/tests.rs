@@ -120,6 +120,30 @@ fn letters_that_are_not_about_opening_change_nothing() {
     assert_eq!(flags("r,ccs=UTF-8"), Ok(READ));
 }
 
+#[cfg(target_env = "gnu")]
+#[test]
+fn glibc_reads_six_letters_after_the_first() {
+    assert_eq!(flags("rbbbbbe"), Ok(READ | libc::O_CLOEXEC));
+    assert_eq!(flags("rbbbbbbe"), Ok(READ));
+    assert_eq!(flags("rbbbbb+"), Ok(libc::O_RDWR));
+    assert_eq!(flags("rbbbbbb+"), Ok(READ));
+}
+
+#[cfg(target_env = "gnu")]
+#[test]
+fn glibc_reads_no_letter_after_a_comma() {
+    assert_eq!(flags("rb+e"), Ok(libc::O_RDWR | libc::O_CLOEXEC));
+    assert_eq!(flags("r,+e"), Ok(READ));
+    assert_eq!(flags("rb+,e"), Ok(libc::O_RDWR));
+}
+
+#[cfg(not(target_env = "gnu"))]
+#[test]
+fn every_letter_of_a_mode_is_read_with_another_c_library() {
+    assert_eq!(flags("rbbbbbbe"), Ok(READ | libc::O_CLOEXEC));
+    assert_eq!(flags("r,+e"), Ok(libc::O_RDWR | libc::O_CLOEXEC));
+}
+
 #[test]
 fn a_mode_that_does_not_begin_with_a_known_letter_is_invalid() {
     for mode in ["", "z", "+r", "br", "R", " r"] {
@@ -157,6 +181,24 @@ proptest! {
             mode.push('+');
         }
         prop_assert_eq!(flags(&mode), Ok(expected));
+    }
+
+    #[cfg(target_env = "gnu")]
+    #[test]
+    fn what_follows_the_seventh_letter_of_a_mode_changes_nothing(
+        mode in "[rwa][bmctxe+]{6}",
+        rest in "[a-z+,=]{0,16}",
+    ) {
+        prop_assert_eq!(flags(&format!("{mode}{rest}")), flags(&mode));
+    }
+
+    #[cfg(target_env = "gnu")]
+    #[test]
+    fn what_follows_a_comma_in_a_mode_changes_nothing(
+        mode in "[rwa][bmctxe+]{0,5}",
+        rest in "[a-z+,=]{0,16}",
+    ) {
+        prop_assert_eq!(flags(&format!("{mode},{rest}")), flags(&mode));
     }
 
     #[test]

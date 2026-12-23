@@ -10,6 +10,8 @@ mod handlers;
 mod headers;
 mod install;
 mod ioctl;
+#[cfg(target_env = "gnu")]
+mod long_modes;
 mod monitor;
 mod negative_lengths;
 mod ports;
