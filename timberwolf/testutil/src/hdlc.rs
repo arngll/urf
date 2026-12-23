@@ -15,13 +15,8 @@ impl Receiver {
     }
 
     pub fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
-        match self.decoder.push_bit(bit, &mut self.buffer) {
-            Ok(frame) => frame.map(|frame| frame.to_vec()),
-            Err(_) => {
-                self.decoder = HdlcDecoder::new();
-                None
-            }
-        }
+        let frame = self.decoder.push_bit(bit, &mut self.buffer).ok().flatten();
+        frame.map(|frame| frame.to_vec())
     }
 }
 

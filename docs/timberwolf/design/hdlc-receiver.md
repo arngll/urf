@@ -48,9 +48,10 @@ receiver that has just started treats the line as idle, and the first
 flag it sees needs its own leading zero.
 
 For the rule to hold in the modem, the code that feeds the decoder must
-keep it after an error.  `twmodem`'s `Frames` and the `decode` tool both
-report the error and go on with the same decoder; a new decoder would
-have forgotten the abort and would wait for a whole flag.
+keep it after an error.  `twmodem`'s `Frames`, the `decode` tool and the
+`Receiver` that the other tools and tests in `testutil` share all go on
+with the same decoder; a new decoder would have forgotten the abort and
+would wait for a whole flag.
 
 ## Where it is tested
 
