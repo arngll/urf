@@ -18,10 +18,13 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use bytes::Bytes;
 use sha2_11::{Digest, Sha256};
-use urf::packet::Closed;
+use urf::packet::{Circuit, Closed};
 use urf::types::ax25::Frame;
 use urf::types::netrom::routing::{Destination, Word};
 use urf::wire::Bounded;
@@ -32,10 +35,10 @@ use urf_protocol::ax25::{ControlField, Pid};
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, ax25_dial, bins, bpq_config,
-    client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin, listening, log_dir,
-    log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up, serve_netrom,
-    station, tail, unnumbered, until, until_async, watch,
+    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, Taken, ax25_dial, bins,
+    bpq_config, client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin, listening,
+    log_dir, log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up,
+    serve_netrom, station, tail, unnumbered, until, until_async, watch,
 };
 use testkit::linbpq;
 
@@ -81,7 +84,7 @@ fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) ->
 struct Setup<'a> {
     neighbor: Option<Neighbor<'a>>,
     loss: Option<Loss>,
-    loses_from_linbpq: Option<u8>,
+    loses_from_linbpq: Option<Lost<'a>>,
     port: &'a str,
     globals: &'a [&'a str],
     info: Option<&'a str>,
@@ -91,6 +94,27 @@ struct Setup<'a> {
 enum Neighbor<'a> {
     Netrom(&'a str),
     Inp3(&'a str),
+}
+
+#[derive(Clone, Copy)]
+enum Lost<'a> {
+    Numbered(u8),
+    While(&'a Arc<AtomicBool>),
+}
+
+impl Lost<'_> {
+    fn test(self) -> Box<dyn FnMut(u8) -> bool + Send> {
+        match self {
+            Self::Numbered(ns) => {
+                let mut lost = Some(ns << 1);
+                Box::new(move |control| lost.take_if(|lost| *lost == control & 0x0F).is_some())
+            }
+            Self::While(losing) => {
+                let losing = Arc::clone(losing);
+                Box::new(move |_| losing.load(Ordering::SeqCst))
+            }
+        }
+    }
 }
 
 fn axip_port(neighbors: &[Option<Neighbor>]) -> &'static [&'static str] {
@@ -129,8 +153,8 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
     let relayed = setup.loss.is_some() || setup.loses_from_linbpq.is_some();
     let (packetd_sends_to, bpq_sends_to) =
         if relayed { (ether_udp, ether_udp) } else { (bpq_udp, packetd_udp) };
-    if let Some(ns) = setup.loses_from_linbpq {
-        relay_all_but(ns, ether_udp, bpq_udp, packetd_udp);
+    if let Some(lost) = setup.loses_from_linbpq {
+        relay_all_but(lost.test(), ether_udp, bpq_udp, packetd_udp);
     }
 
     let cfg = bpq_config(&linbpq::Config {
@@ -183,17 +207,19 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
     Pair { dir, sessions, telnet, _children: children }
 }
 
-fn relay_all_but(lost: u8, at: u16, linbpq: u16, packetd: u16) {
+fn relay_all_but(
+    mut lost: impl FnMut(u8) -> bool + Send + 'static,
+    at: u16,
+    linbpq: u16,
+    packetd: u16,
+) {
     const CONTROL: usize = 14;
     let socket = std::net::UdpSocket::bind(("127.0.0.1", at)).expect("the relay's port");
     std::thread::spawn(move || {
-        let mut lost = Some(lost << 1);
         let mut octets = [0; 4096];
         while let Ok((length, from)) = socket.recv_from(&mut octets) {
             let from_linbpq = from.port() == linbpq;
-            let control = octets[CONTROL] & 0x0F;
-            if from_linbpq && Some(control) == lost {
-                lost = None;
+            if from_linbpq && lost(octets[CONTROL]) {
                 continue;
             }
             let to = if from_linbpq { packetd } else { linbpq };
@@ -605,7 +631,7 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
         "N7LEM",
         "G8BPQ-1",
         Setup {
-            loses_from_linbpq: Some(1),
+            loses_from_linbpq: Some(Lost::Numbered(1)),
             port: "window-size 4",
             info: Some(info.trim_end()),
             ..Setup::default()
@@ -1436,27 +1462,23 @@ fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
     );
 }
 
-fn text_crosses_compressed_to_linbpq(paclen: Option<Setting>) -> Vec<Option<Pid>> {
-    let lines = hashed_lines();
-    let text = format!("{}\r", lines.join("\r"));
-    let pair = compressing_pair(None);
+fn crosses_compressed_to_linbpq<S, F>(pair: &Pair, lines: &[String], say: S) -> Vec<Option<Pid>>
+where
+    S: FnOnce(Taken<Ax25>) -> F + Send + 'static,
+    F: Future<Output = Taken<Ax25>> + Send,
+{
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
     let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(async move {
-        let mut taken = listener.accept().await;
-        if let Some(paclen) = paclen {
-            let answer = taken.circuit.writer().set(paclen.clone()).await.unwrap();
-            assert_eq!(answer, Ok(paclen));
-        }
-        taken.write(&text).await;
+        let mut taken = say(listener.accept().await).await;
         taken.read_to_end().await;
         taken.circuit.established().effective.compression
     });
 
     let mut node = Node::login(pair.telnet);
     node.say("NC 1 N7LEM");
-    let last = lines.last().expect("thirteen lines");
+    let last = lines.last().expect("some lines");
     let heard = node.expect(last, Duration::from_secs(60));
     let sent = pids_from(&drain(&runtime, &mut frames), "N7LEM");
     drop(node);
@@ -1475,18 +1497,72 @@ fn text_crosses_compressed_to_linbpq(paclen: Option<Setting>) -> Vec<Option<Pid>
     sent
 }
 
+async fn set(circuit: &Circuit<Ax25>, setting: Setting) {
+    let answer = circuit.writer().set(setting.clone()).await.unwrap();
+    assert_eq!(answer, Ok(setting));
+}
+
+fn text_crosses_compressed_to_linbpq(paclen: u16) -> Vec<Option<Pid>> {
+    let paclen = Setting::Paclen(Bounded::new(paclen.into()).expect("a paclen"));
+    let lines = hashed_lines();
+    let text = Bytes::from(format!("{}\r", lines.join("\r")));
+    crosses_compressed_to_linbpq(&compressing_pair(None), &lines, async move |taken| {
+        for write in text.chunks(256) {
+            set(&taken.circuit, paclen.clone()).await;
+            taken.circuit.send(text.slice_ref(write)).await.unwrap();
+        }
+        taken
+    })
+}
+
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
-    let sent = text_crosses_compressed_to_linbpq(None);
+    let sent = text_crosses_compressed_to_linbpq(256);
     assert_eq!(sent, [Some(Pid::CompressedFinal); 4]);
 }
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn four_batches_packetd_cuts_into_two_frames_each_arrive_whole_at_linbpq() {
-    let paclen = Setting::Paclen(Bounded::new(100).expect("a paclen"));
-    let sent = text_crosses_compressed_to_linbpq(Some(paclen));
+    let sent = text_crosses_compressed_to_linbpq(100);
     let batch = [Some(Pid::CompressedMore), Some(Pid::CompressedFinal)];
     assert_eq!(sent, [batch; 4].concat());
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn text_written_while_the_window_is_full_reaches_linbpq_in_one_batch() {
+    let losing = Arc::new(AtomicBool::new(false));
+    let setup = Setup {
+        port: "compression #true\nwindow-size 1",
+        globals: &["L2Compress=1"],
+        loses_from_linbpq: Some(Lost::While(&losing)),
+        ..Setup::default()
+    };
+    let pair = pair_over(&linbpq_bin(), "N7LEM", "G8BPQ-1", setup);
+    let mut lines = hashed_lines()[..9].to_vec();
+    lines[0].truncate("line 00".len());
+    let writes = [0..1, 1..4, 4..7, 7..8, 8..9].map(|at| format!("{}\r", lines[at].join("\r")));
+    let sent = crosses_compressed_to_linbpq(&pair, &lines, async move |taken| {
+        losing.store(true, Ordering::SeqCst);
+        let paclen = Setting::Paclen(Bounded::new(240).expect("a paclen"));
+        let [first, behind @ ..] = writes;
+        taken.circuit.send(first.into()).await.unwrap();
+        set(&taken.circuit, paclen).await;
+        for write in behind {
+            taken.circuit.send(write.into()).await.unwrap();
+        }
+        let four_wait = async {
+            while taken.circuit.status().await.unwrap().figures.unsent != 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), four_wait)
+            .await
+            .expect("four writes should wait for the window");
+        losing.store(false, Ordering::SeqCst);
+        taken
+    });
+    assert_eq!(sent, [Some(Pid::NoLayer3), Some(Pid::CompressedFinal), Some(Pid::CompressedFinal)]);
 }
