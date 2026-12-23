@@ -36,14 +36,18 @@ fn one_line(text: &str) -> String {
 /// Format an XOVER line for a message.
 ///
 /// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
-pub(crate) fn format_xover_line(header: &message::Header, node_id: &station::Id) -> String {
+pub(crate) fn format_xover_line(
+    header: &message::Header,
+    group_name: &str,
+    node_id: &station::Id,
+) -> String {
+    let headers = format_headers(header, group_name, node_id);
+    let fields = ["Subject", "From", "Date", "Message-ID", "References"]
+        .map(|name| field_value(&headers, name));
     format!(
-        "{}\t{}\t{}\t{}\t{}\t\t{}\t{}",
+        "{}\t{}\t{}\t{}",
         header.id,
-        one_line(&header.subject),
-        rfc822::sender_address(&header.from, node_id),
-        rfc822::date(header.created),
-        rfc822::message_id(header.id, node_id),
+        fields.join("\t"),
         header.body_length,
         body_line_count(header.body_length),
     )
@@ -57,7 +61,7 @@ pub(crate) fn format_listing_line(
 ) -> String {
     match listing {
         Listing::Numbers => header.id.to_string(),
-        Listing::Overview => format_xover_line(header, node_id),
+        Listing::Overview => format_xover_line(header, group_name, node_id),
         Listing::Field(name) => {
             format!("{} {}", header.id, format_field(header, group_name, node_id, name))
         }
@@ -125,7 +129,7 @@ mod tests {
     #[test]
     fn an_xover_line_is_tab_separated() {
         assert_eq!(
-            format_xover_line(&make_header(message::Id(42), "WX"), &node("N7LEM")),
+            format_xover_line(&make_header(message::Id(42), "WX"), "bbs.wx", &node("N7LEM")),
             "42\tWeather Report\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<42@n7lem>\t\t120\t2"
         );
     }
