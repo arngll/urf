@@ -4,12 +4,15 @@
 //! LISTEN command, the monitor page and the packet log.
 
 mod layer3;
+mod xid;
+
+use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::codec::layer3::Layer3;
 use crate::types::ax25::Frame;
 use crate::types::port;
 use crate::wire::arngll;
-use crate::wire::monitor::{self, Direction, Event, Observed};
+use crate::wire::monitor::{self, Direction, Event, Observed, Seen};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
@@ -28,7 +31,7 @@ impl DecodedFrame {
     pub fn read(seen: &Observed) -> Option<Self> {
         let (path, frame_type, lines) = match &seen.frame {
             monitor::Frame::Ax25(heard) => {
-                (path(&heard.frame), heard.frame.frame_type(), said_lines(&heard.frame))
+                (path(&heard.frame), ax25_type(heard), information_lines(&heard.frame))
             }
             monitor::Frame::Arngll(frame) => {
                 (arngll_path(frame), arngll_type(frame), text_lines(&frame.payload))
@@ -54,6 +57,16 @@ impl DecodedFrame {
             port: seen.port.clone(),
             direction,
         })
+    }
+}
+
+fn ax25_type(heard: &Seen) -> String {
+    let said = heard.frame.frame_type();
+    match heard.frame.control {
+        ControlField::I { nr, .. } | ControlField::S { nr, .. } if !heard.modulus_known => {
+            format!("{said} modulo {} assumed", nr.modulus().value())
+        }
+        ControlField::I { .. } | ControlField::S { .. } | ControlField::U { .. } => said,
     }
 }
 
@@ -94,6 +107,15 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(|line| line.iter().map(printable).collect())
         .collect()
+}
+
+fn information_lines(frame: &Frame) -> Vec<String> {
+    match frame.control {
+        ControlField::U { kind: UnnumberedKind::Xid, .. } => xid::lines(&frame.info),
+        ControlField::I { .. } | ControlField::S { .. } | ControlField::U { .. } => {
+            said_lines(frame)
+        }
+    }
 }
 
 fn said_lines(frame: &Frame) -> Vec<String> {
@@ -333,9 +355,7 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use jiff::Timestamp;
-    use urf_protocol::ax25::{
-        ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
-    };
+    use urf_protocol::ax25::{Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind};
     use urf_protocol::netrom::Opcode;
 
     use crate::codec::netrom::frame::Frame as Circuit;
@@ -349,7 +369,7 @@ mod tests {
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
     use crate::types::{rose, station};
-    use crate::wire::monitor::{How, Seen};
+    use crate::wire::monitor::How;
 
     #[tokio::test]
     async fn the_capture_is_one_per_station_whoever_toggles_it() {

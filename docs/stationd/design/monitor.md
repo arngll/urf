@@ -33,8 +33,9 @@ before it sends it to those watching, so the monitor page's log, the
 heard list, the capture to file and each session's `LISTEN` keep no
 state of their own, and a `LISTEN` begun in the middle of a link reads
 it correctly.  packetd reads the frames of a link whose modulus it does
-not know modulo 8 and marks them so (`modulus_known`).  The line does
-not show that mark.
+not know modulo 8 and marks them so (`modulus_known`).  The numbers of
+such a frame are then a guess, and the first line ends by saying so: `RR
+r5 modulo 8 assumed`.
 
 Text is printed under the line, indented four spaces, one line per line
 of the text.  Any character that is not printable is shown as a dot.
@@ -96,8 +97,25 @@ IP unreadable, 19 octets
 
 For any other protocol identifier only the length is printed: `41
 octets`.  A frame with no protocol identifier that still carries
-information, such as an `XID`, prints it as text, so the parameters of
-an `XID` are not decoded.
+information, such as a `TEST`, prints it as text.
+
+An **XID** prints one line with the parameters its station offers or
+agrees to: the modulus, the largest window and the longest information
+field it receives, how it asks for a lost frame, its T1, its N2, and
+`compression` if it can compress:
+
+```
+14:32:11 rx vhf0  N7LEM>W1AW  XID p
+    modulo 128 window 32 paclen 256 reject REJ/SREJ/multi-SREJ T1 3000 ms N2 10
+```
+
+A command may offer more than one modulus or way of rejecting, and those
+it offers are separated by `/`; `multi-SREJ` is an SREJ that can name
+several frames, and `none` means that the XID offers none of them.  A
+parameter that the XID leaves out is printed at the value AX.25 2.2 gives
+it then (6.3.2), which is what the station that receives the XID goes by.
+If the information cannot be decoded, the line is `XID unreadable` and
+its length.
 
 ## ARNGLL frames
 
