@@ -1004,8 +1004,10 @@ Resetting the survivors at the start of each keying would not help, as
 it would only change which turned keyings decode to frames.
 
 Noise also fits the decoder's path fairly well.  Over 400000 steps of
-symbols drawn at random, the agreement has a median of 0.855 and a
-maximum of 0.879, whatever the scale of the symbols.  In a stretch with
+symbols drawn at random, the agreement had a median of 0.855 and a
+maximum of 0.879, whatever the scale of the symbols.  These are measured
+values and not bounds: noise can exceed any limit below 1 by chance, and
+20000 random symbols of one fixed seed do pass 0.88.  In a stretch with
 no keying, the agreement is therefore above 0.85 more often than not,
 and a frame completed then is accepted if its FCS checks by chance.
 Seed 58 of QPSK 16000's K=7 HDLC drift case at -6 dB decoded such a
@@ -1020,7 +1022,7 @@ bit does not work either: it lost 3837 genuine frames.
 Each K=7 decoder therefore reports with each bit one of three degrees of
 fit (`coding::Fit`).  At 0.85 or below, the path fits no better than a
 quarter turn of a codeword would.  Up to 0.88 it fits as well as noise
-does, and above that it fits as a codeword does.  In the first case the
+usually does, and above that it fits as a codeword does.  In the first case the
 path refuses every frame that it completes, and in the second it refuses
 an HDLC frame that was opened by a single flag.  The number of flags
 separates noise from a keying because a keying sends two flags or more
