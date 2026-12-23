@@ -1,17 +1,16 @@
 //! Turbo code encoder and iterative BCJR decoder.
 //!
-//! CCSDS-style turbo code with two K=4 RSC constituent encoders
+//! Turbo code with two K=4 RSC constituent encoders
 //! connected through a pseudo-random interleaver.  The decoder
 //! runs iterative MAP (BCJR) on each constituent, exchanging
 //! extrinsic soft information between iterations.
 //!
 //! Rate 1/3 native (systematic + 2 parity), puncturable to 1/2.
-//! Provides ~2-3 dB coding gain over K=7 Viterbi at BER 10^-5.
 
 /// Constituent RSC encoder: K=4, feedback poly = 13₈, feedforward poly = 15₈.
 /// 8 states (3 memory elements).
-const NUM_STATES: usize = 8;
-const STATE_MASK: u8 = 0x07;
+const MEMORY: usize = 3;
+const NUM_STATES: usize = 1 << MEMORY;
 
 /// Feedback polynomial (octal 13 = binary 001 011).
 const FB_POLY: u8 = 0o13;
@@ -26,11 +25,10 @@ fn rsc_step(state: u8, input: bool) -> (u8, bool) {
     // Input to shift register is input XOR feedback.
     let reg_input = input ^ fb;
     // Parity: XOR of (reg_input, state bits) selected by FF_POLY.
-    let augmented = (state << 1) | u8::from(reg_input);
-    let parity = (augmented & FF_POLY).count_ones() & 1 != 0;
+    let register = (u8::from(reg_input) << MEMORY) | state;
+    let parity = (register & FF_POLY).count_ones() & 1 != 0;
     // Next state: shift in reg_input.
-    let next = ((state << 1) | u8::from(reg_input)) & STATE_MASK;
-    (next, parity)
+    (register >> 1, parity)
 }
 
 /// Build a deterministic pseudo-random interleaver.

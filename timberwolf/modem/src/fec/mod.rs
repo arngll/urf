@@ -1,6 +1,6 @@
 //! Forward error correction codecs.
 //!
-//! - `turbo`: CCSDS-style turbo code with K=4 RSC constituents and BCJR decoder.
+//! - `turbo`: Turbo code with K=4 RSC constituents and BCJR decoder.
 //! - `ldpc`: CCSDS LDPC codes via the `labrador-ldpc` crate (bit-flip decoder).
 //! - `ldpc_bp`: Min-sum belief propagation LDPC decoder with CSR parity check matrix.
 //!
