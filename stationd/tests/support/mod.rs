@@ -8,13 +8,16 @@ use std::time::Duration;
 
 use testkit::{ChildGuard, Telnet, write_file};
 
-pub mod build;
-
 pub const WITHIN: Duration = Duration::from_secs(20);
 
 pub fn ubbnode() -> &'static Path {
     static UBBNODE: OnceLock<PathBuf> = OnceLock::new();
-    UBBNODE.get_or_init(|| build::built("ubbnode", build::Artifact::Bin("ubbnode")))
+    UBBNODE
+        .get_or_init(|| cargo_build(&["--package", "ubbnode", "--bin", "ubbnode"]).join("ubbnode"))
+}
+
+pub fn cargo_build(arguments: &[&str]) -> PathBuf {
+    testkit_cargo::build(Path::new(env!("CARGO_TARGET_TMPDIR")), arguments)
 }
 
 pub fn station(storage: &Path) -> String {

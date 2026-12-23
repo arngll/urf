@@ -427,30 +427,3 @@ fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
         "the error names what the operator wrote: {stderr}"
     );
 }
-
-#[test]
-fn a_build_that_says_more_than_a_pipe_holds_on_stderr_still_finishes() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let cargo = write_file(
-        dir.path(),
-        "cargo",
-        "#!/bin/sh\nhead -c 1048576 /dev/zero >&2\necho '{\"reason\":\"build-finished\"}'\n",
-    );
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let profile = dir.path().join("debug");
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let built = support::build::cargo_build(
-            &cargo,
-            &profile,
-            "ubbnode",
-            support::build::Artifact::Bin("ubbnode"),
-        );
-        let _ = done.send(built);
-    });
-    assert_eq!(
-        finished.recv_timeout(support::WITHIN).expect("the build finishes"),
-        dir.path().join("debug").join("ubbnode")
-    );
-}

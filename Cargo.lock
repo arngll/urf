@@ -3045,6 +3045,7 @@ dependencies = [
  "rax25-wire",
  "rustix 1.1.6",
  "tempfile",
+ "testkit-cargo",
  "tokio",
  "urf",
  "urf-protocol",
@@ -3209,6 +3210,7 @@ dependencies = [
  "strum",
  "tempfile",
  "testkit",
+ "testkit-cargo",
  "tokio",
  "tracing",
  "urf",
@@ -6145,6 +6147,7 @@ dependencies = [
  "strum",
  "tempfile",
  "testkit",
+ "testkit-cargo",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -6338,6 +6341,13 @@ dependencies = [
  "tempfile",
  "tokio",
  "urf",
+]
+
+[[package]]
+name = "testkit-cargo"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

@@ -17,7 +17,8 @@ const ANY_PORT: &str = "tcp \"127.0.0.1\" 0";
 fn fixture() -> &'static Path {
     static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        support::build::built("stationd", support::build::Artifact::Example("station_fixture"))
+        support::cargo_build(&["--package", "stationd", "--example", "station_fixture"])
+            .join("examples/station_fixture")
     })
 }
 

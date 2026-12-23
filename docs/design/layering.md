@@ -181,6 +181,11 @@ packetd, stationd, ubbnode, aprsd, kissemud, ipgated and lsockemud
 share: guarded processes, ports, logs, a telnet client and packetd
 fixtures.  No program depends on it outside its tests.
 
+`testkit-cargo` (`testkit/cargo`) runs `cargo build` for a test that
+starts another package's program or links a C program with librax25, and
+says which directory the result is in.  It is separate from `testkit`
+because librax25's tests use it and depend on nothing of urf's.
+
 `librax25` (library `rax25`) is a C library for programs outside the
 workspace that were written for the kernel's sockets, and no crate of
 the workspace depends on it.  Such a program is linked with the library

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 fn cargo_build(arguments: &[&str]) -> PathBuf {
-    urf::test_util::cargo::build(Path::new(env!("CARGO_TARGET_TMPDIR")), arguments)
+    testkit_cargo::build(Path::new(env!("CARGO_TARGET_TMPDIR")), arguments)
 }
 
 pub fn library() -> &'static Path {

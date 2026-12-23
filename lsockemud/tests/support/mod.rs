@@ -256,7 +256,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
 
 pub fn librax25() -> PathBuf {
     let target_tmpdir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    urf::test_util::cargo::build(target_tmpdir, &["--package", "librax25", "--lib"])
+    testkit_cargo::build(target_tmpdir, &["--package", "librax25", "--lib"])
 }
 
 pub fn compiled(

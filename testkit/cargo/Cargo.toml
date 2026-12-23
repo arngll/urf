@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "testkit-cargo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Builds the artifacts of other packages that a test runs or links with"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

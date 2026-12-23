@@ -33,4 +33,5 @@ prost-types.workspace = true
 rustix = { workspace = true, features = ["pipe"] }
 tempfile.workspace = true
 testkit.workspace = true
+testkit-cargo.workspace = true
 urf = { path = "../urf", features = ["test-util"] }
