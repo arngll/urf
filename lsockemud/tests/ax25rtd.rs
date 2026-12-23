@@ -37,7 +37,11 @@ fn ax25rtd_finds_an_ax25_port_and_lists_the_routes_it_hears_and_is_given() {
 
     let ax25rtd = Background::start(&near, &ax25_apps.join("sbin/ax25rtd"), &[]);
     assert_eq!(ax25rtd.started, Exited::succeeded(""));
-    assert_eq!(ax25rtctl(&["--list", "ip"]), Exited::succeeded(NO_IP_ROUTES));
+    let served = polled(PATIENCE, || {
+        let listed = ax25rtctl(&["--list", "ip"]);
+        (listed.code == Some(0)).then_some(listed)
+    });
+    assert_eq!(served, Some(Exited::succeeded(NO_IP_ROUTES)));
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let sender = Unconnected::bind(&far, "KZ2Y").await;
