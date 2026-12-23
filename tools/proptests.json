@@ -227,6 +227,43 @@
     "round_trip": "urf codec::arp::tests::arp_in_ethernets_form_parses_back",
     "never_panics": "urf codec::arp::tests::any_bytes_are_ethernet_arp_or_are_refused"
   },
+  "urf/src/codec/igmp.rs::parse": {
+    "decode_only": "IGMP reports are read from the kernel, and nothing here writes one",
+    "never_panics": "urf codec::igmp::tests::any_octets_parse_or_are_refused"
+  },
+  "urf/src/codec/ip.rs::parse": {
+    "decode_only": "the header is read from packets the kernel or another station wrote, and none is written from it",
+    "never_panics": "urf codec::ip::tests::any_octets_parse_or_are_refused"
+  },
+  "urf/src/codec/ipv6.rs::header": {
+    "covered_by": "urf/src/codec/ipv6.rs::write_header"
+  },
+  "urf/src/codec/ipv6.rs::parse": {
+    "covered_by": "urf/src/codec/ipv6.rs::write"
+  },
+  "urf/src/codec/ipv6.rs::write": {
+    "round_trip": "urf codec::ipv6::tests::a_packet_parses_back",
+    "never_panics": "urf codec::ipv6::tests::any_bytes_parse_or_are_refused"
+  },
+  "urf/src/codec/ipv6.rs::write_header": {
+    "round_trip": "urf codec::ipv6::tests::a_fixed_header_parses_back",
+    "never_panics": "urf codec::ipv6::tests::any_bytes_have_a_fixed_header_or_are_refused"
+  },
+  "urf/src/codec/mld.rs::parse": {
+    "decode_only": "MLD reports are read from the kernel, and nothing here writes one",
+    "never_panics": "urf codec::mld::tests::any_octets_parse_or_are_refused"
+  },
+  "urf/src/codec/nd.rs::parse": {
+    "covered_by": "urf/src/codec/nd.rs::write"
+  },
+  "urf/src/codec/nd.rs::relink": {
+    "round_trip": "urf codec::nd::tests::a_rewrite_and_its_reverse_give_the_packet_back",
+    "never_panics": "urf codec::nd::tests::any_packet_is_relinked_or_refused"
+  },
+  "urf/src/codec/nd.rs::write": {
+    "round_trip": "urf codec::nd::tests::a_message_parses_back",
+    "never_panics": "urf codec::nd::tests::any_bytes_are_a_message_or_are_refused"
+  },
   "urf/src/codec/netrom/frame.rs::Frame": {
     "round_trip": "urf codec::netrom::property_tests::a_frame_parses_back",
     "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
@@ -278,6 +315,9 @@
   "urf/src/codec/netrom/nodes.rs::NodesEntry": {
     "covered_by": "urf/src/codec/netrom/nodes.rs::Nodes"
   },
+  "urf/src/codec/netrom/nodes.rs::header": {
+    "covered_by": "urf/src/codec/netrom/nodes.rs::Nodes"
+  },
   "packetd/protocol/src/rose/access.rs::Access": {
     "round_trip": "protocol rose::property_tests::an_address_written_after_a_switch_reads_back",
     "never_panics": "protocol rose::property_tests::any_fields_after_a_switch_are_read_or_refused"
@@ -311,6 +351,15 @@
   "urf/src/codec/arp.rs::encode_arngll": {
     "round_trip": "urf codec::arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
     "never_panics": "urf codec::arp::tests::arngll_form::no_input_panics"
+  },
+  "urf/src/codec/arp.rs::parse": {
+    "covered_by": "urf/src/codec/arp.rs::encode"
+  },
+  "urf/src/codec/arp.rs::parse_arngll": {
+    "covered_by": "urf/src/codec/arp.rs::encode_arngll"
+  },
+  "urf/src/codec/arp.rs::parse_ethernet": {
+    "covered_by": "urf/src/codec/arp.rs::encode_ethernet"
   },
   "urf/src/codec/station.rs::WireId": {
     "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
@@ -448,6 +497,9 @@
   },
   "timberwolf/l2/src/il2p/header.rs::encode": {
     "covered_by": "timberwolf/l2/src/il2p_encode.rs::il2p_encode"
+  },
+  "timberwolf/l2/src/il2p/header.rs::parse": {
+    "covered_by": "timberwolf/l2/src/il2p.rs::Il2pDecoder"
   },
   "timberwolf/l2/src/il2p_encode.rs::il2p_encode": {
     "round_trip": "twl2::il2p_round_trip every_encodable_packet_decodes_to_itself",
@@ -600,6 +652,9 @@
   "urf/src/mail/fbb/transfer.rs::encode": {
     "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
   },
+  "urf/src/mail/fbb/transfer.rs::header": {
+    "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
+  },
   "stationd/src/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "stationd rfc822::tests::properties::any_text_is_content"
@@ -747,6 +802,14 @@
   "urf/src/types/arngll.rs::Address": {
     "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
     "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
+  },
+  "urf/src/types/arngll/eui.rs::Eui48": {
+    "round_trip": "urf types::arngll::eui::tests::a_callsign_of_eight_or_fewer_reads_back_from_its_eui48_padded_in_its_eui64",
+    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
+  },
+  "urf/src/types/arngll/eui.rs::Eui64": {
+    "round_trip": "urf types::arngll::eui::tests::a_callsign_with_a_form_reads_back_from_its_eui64",
+    "never_panics": "urf types::arngll::eui::tests::any_octets_are_a_form_or_are_refused"
   },
   "urf/src/types/arngll/ham_addr.rs::HamAddr": {
     "round_trip": "urf types::arngll::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",

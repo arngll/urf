@@ -1,7 +1,8 @@
 # proptests-codecs.yml — what tools/proptests.sh calls a codec: a type
 # with a method that reads or writes it by one of these names, or a
-# free function that encodes, decodes, scrambles, descrambles or
-# corrects.  Every one it finds must be in tools/proptests.json, keyed
+# free function that encodes, decodes, scrambles, descrambles, corrects,
+# parses, writes or relinks, or a type made from octets that gives them
+# back.  Every one it finds must be in tools/proptests.json, keyed
 # FILE::TYPE for a method and FILE::FUNCTION for a free function.  A
 # test, proof or loom model module is not searched.
 id: codec-fn
@@ -56,6 +57,82 @@ rule:
           has:
             field: name
             regex: '^(tests|proofs|loom_models)$'
+---
+id: codec-bytes-fn
+language: Rust
+rule:
+  kind: function_item
+  has:
+    field: name
+    pattern: $T
+    regex: '^(parse|header|write|relink)(_|$)'
+  any:
+    - has:
+        field: return_type
+        regex: 'Vec<u8>|\[u8'
+    - has:
+        field: parameters
+        has:
+          kind: parameter
+          has:
+            field: type
+            regex: '&mut (Vec<u8>|BytesMut)'
+    - all:
+        - has:
+            field: parameters
+            has:
+              kind: parameter
+              has:
+                field: type
+                regex: "\\[u8|Packet<'"
+        - has:
+            field: return_type
+            not:
+              regex: '^Result<\(\)'
+  not:
+    any:
+      - inside:
+          kind: impl_item
+          stopBy: end
+      - inside:
+          kind: mod_item
+          stopBy: end
+          has:
+            field: name
+            regex: '^(tests|proofs|loom_models)$'
+---
+id: codec-octets
+language: Rust
+rule:
+  kind: impl_item
+  pattern: 'impl From<[u8; $N]> for $T { $$$ }'
+  inside:
+    kind: source_file
+    has:
+      kind: impl_item
+      all:
+        - has:
+            field: type
+            pattern: $T
+        - has:
+            kind: function_item
+            stopBy: end
+            all:
+              - has:
+                  field: name
+                  regex: '^octets$'
+              - has:
+                  field: return_type
+                  pattern:
+                    context: 'type A = [u8; $N];'
+                    selector: array_type
+  not:
+    inside:
+      kind: mod_item
+      stopBy: end
+      has:
+        field: name
+        regex: '^(tests|proofs|loom_models)$'
 ---
 id: codec-conversion
 language: Rust
