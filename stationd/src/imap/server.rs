@@ -870,14 +870,19 @@ mod tests {
     }
 
     fn create_message(ts: &urf::test_util::TestStation) -> message::Id {
-        let new = urf::test_util::new_message(
-            message::Type::Personal,
-            "N7LEM",
-            "W1AW",
-            "Clock",
-            jiff::Timestamp::constant(1_700_000_000, 0),
-        );
-        ts.stores.messages.create_message(new, "text").unwrap()
+        create(ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text")
+    }
+
+    fn create(
+        ts: &urf::test_util::TestStation,
+        (from, to): (&str, &str),
+        subject: &str,
+        second: i64,
+        body: &str,
+    ) -> message::Id {
+        let created = jiff::Timestamp::from_second(second).unwrap();
+        let new = urf::test_util::new_message(message::Type::Personal, from, to, subject, created);
+        ts.stores.messages.create_message(new, body).unwrap()
     }
 
     fn read_at(ts: &urf::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
@@ -1064,16 +1069,14 @@ mod tests {
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        let mut header = urf::test_util::header(
+        urf::test_util::header(
             id,
             message::Type::Personal,
             from,
             to,
             subject,
             jiff::Timestamp::constant(1_700_000_000, 0),
-        );
-        header.body_length = 42;
-        header
+        )
     }
 
     fn node() -> station::Id {
@@ -1177,8 +1180,6 @@ mod tests {
     #[test]
     fn expand_fetch_refuses_items_it_does_not_serve() {
         for name in [
-            MessageDataItemName::BodyStructure,
-            MessageDataItemName::Rfc822Header,
             MessageDataItemName::Binary { section: vec![], partial: None, peek: false },
             MessageDataItemName::BinarySize { section: vec![] },
         ] {
@@ -1282,14 +1283,6 @@ mod tests {
     }
 
     #[test]
-    fn build_fetch_rfc822_size_without_body() {
-        let msg = test_msg(10);
-        // Without body, should fall back to header.body_length.
-        let items = build_fetch_response(&msg, None, &[FetchItem::Rfc822Size], false, &node());
-        assert_eq!(items, vec![MessageDataItem::Rfc822Size(42)]);
-    }
-
-    #[test]
     fn build_fetch_envelope_fields() {
         let msg = test_msg(10);
         let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
@@ -1329,7 +1322,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_body_with_an_empty_section_is_the_whole_message() {
         assert_fetched(
-            "BODY[]",
+            "BODY.PEEK[]",
             "BODY[] {123}\r\n\
              From: <n7lem@n7lem>\r\n\
              To: <w1aw@n7lem>\r\n\
@@ -1360,7 +1353,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_body_header_fields_is_the_fields_named_in_any_case() {
         assert_fetched(
-            "BODY[HEADER.FIELDS (SUBJECT from X-Mailer)]",
+            "BODY.PEEK[HEADER.FIELDS (SUBJECT from X-Mailer)]",
             "BODY[HEADER.FIELDS (SUBJECT from X-Mailer)] {39}\r\n\
              From: <n7lem@n7lem>\r\n\
              Subject: Clock\r\n\
@@ -1372,7 +1365,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_body_header_fields_not_is_the_other_fields() {
         assert_fetched(
-            "BODY[HEADER.FIELDS.NOT (Date Message-ID To)]",
+            "BODY.PEEK[HEADER.FIELDS.NOT (Date Message-ID To)]",
             "BODY[HEADER.FIELDS.NOT (Date Message-ID To)] {39}\r\n\
              From: <n7lem@n7lem>\r\n\
              Subject: Clock\r\n\
@@ -1383,26 +1376,205 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_body_text_and_part_one_are_the_body() {
-        assert_fetched("BODY[TEXT]", "BODY[TEXT] {4}\r\ntext").await;
-        assert_fetched("BODY[1]", "BODY[1] {4}\r\ntext").await;
+        assert_fetched("BODY.PEEK[TEXT]", "BODY[TEXT] {4}\r\ntext").await;
+        assert_fetched("BODY.PEEK[1]", "BODY[1] {4}\r\ntext").await;
     }
 
     #[tokio::test]
     async fn fetch_of_a_part_the_message_does_not_have_is_nil() {
-        assert_fetched("BODY[2]", "BODY[2] NIL").await;
-        assert_fetched("BODY[1.HEADER]", "BODY[1.HEADER] NIL").await;
+        assert_fetched("BODY.PEEK[2]", "BODY[2] NIL").await;
+        assert_fetched("BODY.PEEK[1.HEADER]", "BODY[1.HEADER] NIL").await;
     }
 
     #[tokio::test]
     async fn fetch_of_a_partial_body_names_the_octet_it_starts_at() {
-        assert_fetched("BODY[TEXT]<1.2>", "BODY[TEXT]<1> {2}\r\nex").await;
-        assert_fetched("BODY[TEXT]<2.100>", "BODY[TEXT]<2> {2}\r\nxt").await;
-        assert_fetched("BODY[TEXT]<9.1>", "BODY[TEXT]<9> {0}\r\n").await;
+        assert_fetched("BODY.PEEK[TEXT]<1.2>", "BODY[TEXT]<1> {2}\r\nex").await;
+        assert_fetched("BODY.PEEK[TEXT]<2.100>", "BODY[TEXT]<2> {2}\r\nxt").await;
+        assert_fetched("BODY.PEEK[TEXT]<9.1>", "BODY[TEXT]<9> {0}\r\n").await;
     }
 
     #[tokio::test]
     async fn fetch_rfc822_text_is_the_body_under_its_own_name() {
-        assert_fetched("RFC822.TEXT", "RFC822.TEXT \"text\"").await;
+        assert_fetched("RFC822.TEXT", "RFC822.TEXT \"text\" FLAGS (\\Seen)").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_rfc822_header_is_the_header_and_its_blank_line() {
+        assert_fetched(
+            "RFC822.HEADER",
+            "RFC822.HEADER {119}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             \r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_rfc822_size_is_the_size_of_the_whole_message() {
+        assert_fetched("RFC822.SIZE", "RFC822.SIZE 123").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_bodystructure_is_the_structure_of_the_message() {
+        assert_fetched(
+            "BODYSTRUCTURE",
+            "BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_body_is_sent_and_counted_with_crlf_at_the_end_of_each_line() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create(&ts, ("N7LEM", "W1AW"), "Lines", 1_700_000_000, "one\ntwo\r\n");
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 (RFC822.SIZE BODY BODY.PEEK[TEXT])"),
+            "* 1 FETCH (RFC822.SIZE 129 \
+             BODY (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 10 2) \
+             BODY[TEXT] {10}\r\none\r\ntwo\r\n)\r\n\
+             A2 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetching_a_body_without_peek_sets_seen() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 FETCH 1 (BODY.PEEK[] RFC822.HEADER RFC822.SIZE BODY BODYSTRUCTURE)");
+        assert_eq!(read_at(&ts, id), None);
+        assert_eq!(
+            answer(&mut conn, "A3 FETCH 1 (FLAGS BODY[TEXT])"),
+            "* 1 FETCH (FLAGS (\\Seen) BODY[TEXT] {4}\r\ntext)\r\nA3 OK FETCH completed\r\n"
+        );
+        assert_eq!(read_at(&ts, id), Some(NOW));
+        assert_eq!(
+            answer(&mut conn, "A4 FETCH 1 BODY[TEXT]"),
+            "* 1 FETCH (BODY[TEXT] {4}\r\ntext)\r\nA4 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetching_a_body_from_a_mailbox_opened_with_examine_leaves_it_unseen() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_message(&ts);
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 EXAMINE INBOX");
+        assert_eq!(
+            answer(&mut conn, "A3 FETCH 1 BODY[TEXT]"),
+            "* 1 FETCH (BODY[TEXT] {4}\r\ntext)\r\nA3 OK FETCH completed\r\n"
+        );
+        assert_eq!(read_at(&ts, id), None);
+    }
+
+    #[tokio::test]
+    async fn a_bulletin_is_seen_only_in_the_session_that_read_it() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_bulletin(&ts);
+        let mut conn = connection(&ts);
+        let selected = "* 1 EXISTS\r\n\
+                        * 0 RECENT\r\n\
+                        * FLAGS (\\Seen \\Deleted)\r\n\
+                        * OK [UIDVALIDITY 1] UIDs valid\r\n\
+                        * OK [UIDNEXT 2] Predicted next UID\r\n\
+                        * OK [UNSEEN 1] Unseen messages\r\n\
+                        * OK [PERMANENTFLAGS (\\Deleted)] Permanent flags\r\n";
+        assert_eq!(
+            answer(&mut conn, "A2 SELECT Bulletins/WX"),
+            format!("{selected}A2 OK [READ-WRITE] SELECT completed\r\n")
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 FETCH 1 BODY[TEXT]"),
+            "* 1 FETCH (BODY[TEXT] {5}\r\nSunny FLAGS (\\Seen))\r\nA3 OK FETCH completed\r\n"
+        );
+        assert_eq!(read_at(&ts, id), None);
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_could_not_read_a_message_is_no() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let id = create_message(&ts);
+        create_message(&ts);
+        ts.stores.messages.drop_body_for_tests(id).unwrap();
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1:2 RFC822.SIZE"),
+            "* 2 FETCH (RFC822.SIZE 123)\r\nA2 NO Some messages could not be read\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_answers_with_the_messages_that_match_every_key() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
+        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text");
+        let seen = create(&ts, ("VK2DOT", "W1AW"), "Übung", 1_700_172_800, "Guten Morgen\nund Tag");
+        create(&ts, ("N7LEM", "W1AW"), "Lunch", 1_700_518_400, "At noon");
+        ts.stores.messages.mark_read(seen, EARLIER).unwrap();
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 STORE 3 +FLAGS (\\Deleted)");
+        for (keys, found) in [
+            ("ALL", " 1 2 3"),
+            ("SEEN", " 2"),
+            ("UNSEEN", " 1 3"),
+            ("DELETED", " 3"),
+            ("UNSEEN UNDELETED", " 1"),
+            ("ANSWERED", ""),
+            ("UNANSWERED", " 1 2 3"),
+            ("NEW", ""),
+            ("OLD", " 1 2 3"),
+            ("FROM vk2DOT", " 2"),
+            ("TO w1aw", " 1 2 3"),
+            ("CC w1aw", ""),
+            ("SUBJECT CLOCK", " 1"),
+            ("SUBJECT bung", " 2"),
+            ("HEADER Message-ID \"<4@\"", " 3"),
+            ("HEADER X-Mailer \"\"", ""),
+            ("BODY morgen", " 2"),
+            ("BODY lunch", ""),
+            ("TEXT lunch", " 3"),
+            ("BEFORE 16-Nov-2023", " 1"),
+            ("ON 16-Nov-2023", " 2"),
+            ("SINCE 16-Nov-2023", " 2 3"),
+            ("SENTSINCE 20-Nov-2023", " 3"),
+            ("SMALLER 126", " 1"),
+            ("LARGER 126", " 2"),
+            ("NOT SEEN", " 1 3"),
+            ("OR SEEN SUBJECT clock", " 1 2"),
+            ("(SEEN SUBJECT clock)", ""),
+            ("2:*", " 2 3"),
+            ("UID 2", " 1"),
+        ] {
+            assert_eq!(
+                answer(&mut conn, &format!("A3 SEARCH {keys}")),
+                format!("* SEARCH{found}\r\nA3 OK SEARCH completed\r\n"),
+                "{keys}"
+            );
+        }
+        assert_eq!(
+            answer(&mut conn, "A4 UID SEARCH UNSEEN"),
+            "* SEARCH 2 4\r\nA4 OK SEARCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_in_a_charset_the_server_does_not_know_is_no() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 SEARCH CHARSET KOI8-R ALL"),
+            "A2 NO [BADCHARSET (US-ASCII UTF-8)] SEARCH charset not supported\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 SEARCH CHARSET utf-8 ALL"),
+            "* SEARCH 1\r\nA3 OK SEARCH completed\r\n"
+        );
     }
 
     #[tokio::test]
@@ -1427,16 +1599,16 @@ mod tests {
         );
     }
 
-    // ── is_body_item ─────────────────────────────────────────
+    // ── needs_body ─────────────────────────────────────────
 
     #[test]
-    fn is_body_item_checks() {
-        assert!(is_body_item(&FetchItem::Body(BodyItem::Structure)));
-        assert!(is_body_item(&FetchItem::Body(BodyItem::Rfc822)));
-        assert!(!is_body_item(&FetchItem::Flags));
-        assert!(!is_body_item(&FetchItem::Uid));
-        assert!(!is_body_item(&FetchItem::Envelope));
-        assert!(!is_body_item(&FetchItem::InternalDate));
-        assert!(!is_body_item(&FetchItem::Rfc822Size));
+    fn a_body_item_and_the_size_need_the_body() {
+        assert!(needs_body(&FetchItem::Body(BodyItem::Structure)));
+        assert!(needs_body(&FetchItem::Body(BodyItem::Rfc822)));
+        assert!(!needs_body(&FetchItem::Flags));
+        assert!(!needs_body(&FetchItem::Uid));
+        assert!(!needs_body(&FetchItem::Envelope));
+        assert!(!needs_body(&FetchItem::InternalDate));
+        assert!(needs_body(&FetchItem::Rfc822Size));
     }
 }
