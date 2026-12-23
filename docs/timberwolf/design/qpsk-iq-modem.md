@@ -545,7 +545,8 @@ The search was tested over clean flags, K=7 flags and 0xdd at 1600 and
 phases including ±45 degrees, and from several start samples.  It gives
 the carrier within 2 degrees and the instant within a thirty-second of a
 symbol, which are the steps of its grid.  On 0xdd at 16000 symbols a
-second and 6 dB it gives the carrier within 10 degrees.
+second and 6 dB, with the carrier 25 Hz off, half of 4000 noise seeds
+give the carrier within 4.3 degrees and 92% within 10 degrees.
 
 The result of the search is used only when its opening exceeds 0.9 and
 is also at least 0.03 greater than the opening of the least open
