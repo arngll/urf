@@ -6,7 +6,9 @@ pub mod forward;
 pub mod sessions;
 pub mod tty;
 
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +19,7 @@ use tonic::transport::{Channel, Endpoint, Uri};
 
 use crate::transport::Protocol;
 
-pub const DESCRIPTOR: i32 = 3;
+const DESCRIPTOR: i32 = 3;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
@@ -123,6 +125,40 @@ impl Socket {
     pub fn channel(&self) -> Channel {
         self.channel.clone()
     }
+}
+
+pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {
+    let socket = if socket.as_raw_fd() == DESCRIPTOR {
+        socket
+    } else {
+        rustix::io::fcntl_dupfd_cloexec(&socket, DESCRIPTOR)?
+    };
+    // SAFETY: The closure runs in the child between `fork` and `exec`, so it
+    // may make only calls that are safe in a signal handler. `inherit` makes
+    // system calls through rustix and allocates nothing.
+    unsafe {
+        command.pre_exec(move || inherit(&socket));
+    }
+    Ok(())
+}
+
+fn inherit(socket: &OwnedFd) -> std::io::Result<()> {
+    if socket.as_raw_fd() == DESCRIPTOR {
+        return Ok(rustix::io::fcntl_setfd(socket, rustix::io::FdFlags::empty())?);
+    }
+    let mut inherited = rustix::io::fcntl_dupfd_cloexec(socket, DESCRIPTOR)?;
+    if inherited.as_raw_fd() != DESCRIPTOR {
+        // SAFETY: Descriptor 3 is open, because `fcntl_dupfd_cloexec` returns
+        // the lowest free descriptor from 3 up and it returned a higher one. We
+        // are in the child, between `fork` and `exec`, so the code that owns 3
+        // in the parent does not run here, and this `OwnedFd` is the only one
+        // in use for the child's copy of it.
+        inherited = unsafe { OwnedFd::from_raw_fd(DESCRIPTOR) };
+        rustix::io::dup2(socket, &mut inherited)?;
+    }
+    rustix::io::fcntl_setfd(&inherited, rustix::io::FdFlags::empty())?;
+    std::mem::forget(inherited);
+    Ok(())
 }
 
 #[cfg(test)]

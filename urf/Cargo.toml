@@ -67,6 +67,7 @@ full = [
     "dep:rand",
     "dep:rcgen",
     "dep:rusqlite",
+    "dep:rustix",
     "dep:rustls",
     "dep:rustls-pki-types",
     "dep:serde_json",
@@ -134,6 +135,7 @@ aprs-api = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-pki-types = { workspace = true, optional = true }
 serde.workspace = true

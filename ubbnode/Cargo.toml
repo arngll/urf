@@ -37,7 +37,6 @@ tonic = { workspace = true }
 tokio-stream = { workspace = true, features = ["net"] }
 prost-types = { workspace = true }
 rcgen.workspace = true
-rustix = { workspace = true, features = ["fs"] }
 tempfile = { workspace = true }
 testkit = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }

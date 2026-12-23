@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::{Read, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -92,8 +91,6 @@ fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
     let (mut session, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
     let (station, station_theirs) = std::os::unix::net::UnixStream::pair().unwrap();
     let theirs = OwnedFd::from(theirs);
-    let station_theirs = OwnedFd::from(station_theirs);
-    let raw = station_theirs.as_raw_fd();
     let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_ubbnode")));
     command
         .arg("node")
@@ -104,22 +101,8 @@ fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
         .stdin(Stdio::from(theirs.try_clone().unwrap()))
         .stdout(Stdio::from(theirs.try_clone().unwrap()))
         .stderr(Stdio::from(theirs));
-    // SAFETY: The closure runs in the child between `fork` and `exec`, and only
-    // calls `dup2`, which is safe there. `raw` is open, because we drop
-    // `station_theirs` after `spawn`. Nothing establishes that descriptor 3 is
-    // open or that we own it, but we use it only to name the descriptor that
-    // `dup2` replaces, and we forget `three` without closing it.
-    unsafe {
-        command.pre_exec(move || {
-            let mut three = OwnedFd::from_raw_fd(3);
-            let duped =
-                rustix::io::dup2(rustix::fd::BorrowedFd::borrow_raw(raw).as_fd(), &mut three);
-            std::mem::forget(three);
-            duped.map_err(std::io::Error::from)
-        });
-    }
+    urf::station::pass(station_theirs.into(), &mut command).unwrap();
     let mut child = command.spawn().unwrap();
-    drop(station_theirs);
     drop(command);
     let _server = serve(station);
 
