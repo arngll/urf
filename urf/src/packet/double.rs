@@ -961,6 +961,12 @@ impl Recorder {
         }
     }
 
+    pub fn tells_rose(&self, endpoint: usize, event: v1::rose::listen_event::Event) {
+        if let Some(feed) = self.recorded().rose.get(endpoint) {
+            let _ = feed.events.send(Ok(v1::rose::ListenEvent { event: Some(event) }));
+        }
+    }
+
     pub fn netrom_circuits_as(&self, established: Option<netrom::Established>) {
         self.recorded().netrom_circuits_as = established;
     }

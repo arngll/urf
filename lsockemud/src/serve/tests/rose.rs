@@ -837,6 +837,67 @@ async fn a_deferred_socket_closed_unanswered_rejects_the_call_with_the_cause_sio
     assert_eq!(recorder.answers(), Vec::new());
 }
 
+fn abandoned(number: u8, cleared: Cleared) -> v1::rose::listen_event::Event {
+    v1::rose::listen_event::Event::Abandoned(v1::rose::Abandoned {
+        ringing: Some(ringing(number)),
+        cause: Some(v1::rose::abandoned::Cause::Rose(cleared.into())),
+    })
+}
+
+#[tokio::test]
+async fn a_deferred_call_the_caller_clears_ends_the_socket_with_the_cause_the_caller_gave() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    recorder.tells_rose(0, abandoned(3, number_busy()));
+    assert_eq!(read(&accepted, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.empty_read(&accepted, false, WAITING).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSACCEPT, &[])).await, done(&[]));
+    assert_eq!(recorder.answers(), Vec::new());
+    assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0x01, 0x30]));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_deferred_call_packetd_gives_up_on_is_so_error_etimedout_once() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    let unanswered = v1::rose::Unanswered { ringing: Some(ringing(3)) };
+    recorder.tells_rose(0, v1::rose::listen_event::Event::Unanswered(unanswered));
+    assert_eq!(read(&accepted, 1).await, [Vec::<u8>::new()]);
+    let timed_out = libc::ETIMEDOUT.to_le_bytes();
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&timed_out));
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&[0, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0, 0]));
+}
+
+#[tokio::test]
+async fn a_deferred_call_cleared_while_siocrsaccept_answers_it_ends_as_a_cleared_circuit() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    recorder.rose_circuits_as(None);
+    assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSACCEPT, &[])).await, done(&[]));
+    assert_eq!(answers(&recorder, 1).await, vec![answered_with(3, Vec::new())]);
+    let cleared =
+        Cleared { cause: Cause { cause: 0x09, diagnostic: 0x00 }, local: false, failed_at: None };
+    recorder.tells_rose(0, abandoned(3, cleared));
+    assert_eq!(read(&accepted, 1).await, [Vec::<u8>::new()]);
+    assert_eq!(lsockemud.call(&accepted, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0x09, 0x00]));
+    assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, failed(libc::ENOTCONN));
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
+#[tokio::test]
+async fn a_deferred_call_lost_with_packetd_is_so_error_enetdown_once() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 1).await;
+    recorder.end_registration();
+    assert_eq!(read(&accepted, 1).await, [Vec::<u8>::new()]);
+    let down = libc::ENETDOWN.to_le_bytes();
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&down));
+    assert_eq!(lsockemud.call(&accepted, so_error()).await, done(&[0, 0, 0, 0]));
+}
+
 #[tokio::test]
 async fn without_rose_defer_siocrsaccept_on_an_accepted_socket_does_nothing() {
     let (lsockemud, recorder) = recorded().await;
