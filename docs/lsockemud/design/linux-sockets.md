@@ -835,6 +835,12 @@ function, so librax25 calls `_IO_fopen` from the shared library and the
 archive alike.  musl has no such name, and with musl librax25 opens any
 other file itself and makes it a stream with `fdopen`.
 
+librax25 reads the mode itself to learn whether a file is only to be
+read and whether its descriptor is close-on-exec.  With glibc it reads
+as much of the mode as glibc does: the first letter and at most six
+more, stopping at a comma.  An `e` or a `+` after that has no effect.
+With another C library it reads the whole mode.
+
 `ioctl`, `open`, `open64`, `openat` and `openat64` are variadic in C.
 librax25 defines `ioctl` with its arguments fixed, which the supported
 targets pass in the same registers as a variadic call's.  It defines the

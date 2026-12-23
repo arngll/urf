@@ -15,6 +15,7 @@ mod tests;
 pub(crate) use shell::contents;
 
 const SERVED: [&[u8]; 2] = [b"/proc/net/", b"/proc/sys/net/"];
+const MODIFIERS_GLIBC_READS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
@@ -53,7 +54,18 @@ fn served(asked: Result<Answer, Failure>) -> Served {
 
 fn flags_of(mode: Option<&[u8]>) -> Result<c_int, Errno> {
     let (access, rest) = mode.and_then(<[u8]>::split_first).ok_or(Errno(libc::EINVAL))?;
-    Ok(rest.iter().copied().fold(access_flags(*access)?, modified))
+    Ok(modifiers(rest).iter().copied().fold(access_flags(*access)?, modified))
+}
+
+fn modifiers(rest: &[u8]) -> &[u8] {
+    if !cfg!(target_env = "gnu") {
+        return rest;
+    }
+    let read = &rest[..rest.len().min(MODIFIERS_GLIBC_READS)];
+    match read.iter().position(|octet| *octet == b',') {
+        Some(comma) => &read[..comma],
+        None => read,
+    }
 }
 
 fn access_flags(access: u8) -> Result<c_int, Errno> {
