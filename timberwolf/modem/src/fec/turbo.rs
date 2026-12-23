@@ -325,6 +325,15 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_one_bit_gives_the_parity_of_feedback_13_and_feedforward_15() {
+        let mut data = [false; 14];
+        data[0] = true;
+        let parity: String =
+            turbo_encode(&data).parity1.iter().map(|&bit| if bit { '1' } else { '0' }).collect();
+        assert_eq!(parity, "11110010111001");
+    }
+
+    #[test]
     fn encode_decode_clean() {
         let data: Vec<bool> = (0..64).map(|i| (i * 7 + 3) % 5 < 2).collect();
 
