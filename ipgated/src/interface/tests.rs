@@ -1645,6 +1645,17 @@ async fn the_kernels_arp_for_an_address_that_is_no_host_goes_unanswered() {
     running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &packet(HOST)));
     assert_eq!(sent(&recorder, 1).await, vec![datagram_to("K1ABC-4", packet(HOST))]);
     assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+    counted(&running.handle, Counts { unrouted: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn the_kernels_arp_for_an_address_that_is_no_rose_host_goes_unanswered() {
+    let (running, _recorder) = attached(tapped(rs0())).await;
+    let own = [0x06, 0, 0, 0, 0, 1];
+    let asked = ethernet_arp(Operation::Request, (own, HERE), (None, Ipv4Addr::new(44, 0, 2, 77)));
+    running.kernel.sends(frame(EVERYONE, own, 0x0806, &asked));
+    counted(&running.handle, Counts { unrouted: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
 }
 
 #[tokio::test]
