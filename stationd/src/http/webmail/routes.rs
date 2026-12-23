@@ -541,6 +541,15 @@ fn addressed(to: &str, bbs: &Bbs) -> Result<message::Destination, String> {
     Ok(dst)
 }
 
+fn given_bid(text: &str) -> Result<Option<message::Bid>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    message::Bid::new(text)
+        .map(Some)
+        .ok_or_else(|| "A BID is at most twelve characters and has no spaces".to_owned())
+}
+
 fn guessed_kind(dst: &message::Destination) -> message::Type {
     match dst {
         // If the form did not say, guess that a short name with only
@@ -569,13 +578,13 @@ async fn handle_compose_submit(
         }
     };
 
-    let dst = match addressed(&fields.to, &bbs) {
-        Ok(dst) => dst,
+    let named = addressed(&fields.to, &bbs).and_then(|dst| Ok((dst, given_bid(&fields.bid)?)));
+    let (dst, bid) = match named {
+        Ok(named) => named,
         Err(why) => return Ok(pages::page_error(&state.node_id, &why).into_response()),
     };
     let subject = fields.subject;
     let body = fields.body;
-    let bid = message::Bid::new(&fields.bid);
 
     // Use the type from the form, or guess it from the recipient.
     let msg_type = fields.msg_type.unwrap_or_else(|| guessed_kind(&dst));

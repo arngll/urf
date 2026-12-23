@@ -87,18 +87,9 @@ impl Handle {
     }
 
     fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
-        let bbs = self.bbs.to_string();
+        let bbs = self.bbs;
         self.db.write(move |tx| {
-            tx.prepare_cached(
-                "INSERT OR IGNORE INTO msg_bids (bid, created) \
-                 SELECT id || '_' || ?1, created FROM message_headers \
-                 WHERE bid = '' OR bid IS NULL",
-            )?
-            .execute(params![bbs])?;
-            tx.prepare_cached(
-                "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
-            )?
-            .execute(params![bbs])?;
+            do_give_missing_bids(tx, &bbs)?;
             let version: i64 =
                 tx.prepare_cached("PRAGMA user_version")?.query_row([], |row| row.get(0))?;
             if version < BIDS_RECORDED {
@@ -601,6 +592,27 @@ fn do_next_id(conn: &Reader<'_>) -> Result<message::Id, StoreError> {
 }
 
 // -- Transactional write operations -----------------------------------------
+
+fn do_give_missing_bids(tx: &Transaction<'_>, bbs: &station::Id) -> rusqlite::Result<()> {
+    let without: Vec<u32> = tx
+        .prepare_cached(
+            "SELECT id FROM message_headers \
+             WHERE bid = '' OR bid IS NULL OR length(CAST(bid AS BLOB)) > ?1",
+        )?
+        .query_map(params![param_usize(message::Bid::MAX_LEN)], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in without {
+        let bid = message::Bid::assigned(message::Id(id), bbs);
+        tx.prepare_cached("UPDATE message_headers SET bid = ?1 WHERE id = ?2")?
+            .execute(params![bid.as_str(), id])?;
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO msg_bids (bid, created) \
+             SELECT bid, created FROM message_headers WHERE id = ?1",
+        )?
+        .execute(params![id])?;
+    }
+    Ok(())
+}
 
 fn do_create_message(
     tx: &Transaction<'_>,

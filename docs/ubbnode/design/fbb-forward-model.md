@@ -138,10 +138,21 @@ address and size.
 In our code, `proposal::Message` and `Proposal::Encapsulated` therefore
 hold a `Bid`, not an `Option`.  The parser refuses a proposal line that
 has no BID field, and the session ends.  A new message (`message::New`)
-made without a BID is given `<number>_<BBS call>` as it is stored, and
-the BID is recorded, as LinBPQ gives its own messages one when they are
-made (`BBSUtilities.c` 6233).  When a store that holds messages without
-a BID is opened, each is given one.  A stored message
+made without a BID is given one as it is stored, and the BID is recorded,
+as LinBPQ gives its own messages one when they are made
+(`BBSUtilities.c` 6233).
+
+LinBPQ also ends the session when a proposal's BID is longer than twelve
+characters, so a `Bid` holds at most twelve octets, and the parser
+refuses a longer one as it does a missing one.  The BID a new message is
+given is `<number>_<BBS call>`, as in `1234_N7LEM-1`.  Once the number is
+too long for that to fit, it is `BBS_` and eight characters of a hash of
+the number and the BBS call: message 12345 at N7LEM-1 is `BBS_ENFG8KVZ`.
+The whole call, with its SSID, is in both forms, so that two BBSes of one
+operator do not give the same BID to two messages.
+
+When a store is opened, each message in it that has no BID, or one that
+is longer than twelve octets, is given a new one.  A stored message
 (`message::Header`) therefore also holds a `Bid`, not an `Option`, and a
 row read back without one is refused as corrupt.  If this BBS is offered
 a message that it once forwarded, it refuses the message by its BID.

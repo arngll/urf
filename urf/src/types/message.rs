@@ -60,6 +60,7 @@ impl std::str::FromStr for Id {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
+    Bbs,
     Didadit,
     Isp,
     Nntp,
@@ -69,6 +70,7 @@ pub enum Origin {
 impl Origin {
     const fn prefix(self) -> &'static str {
         match self {
+            Self::Bbs => "BBS_",
             Self::Didadit => "DIDA",
             Self::Isp => "ISP_",
             Self::Nntp => "NNTP",
@@ -81,16 +83,20 @@ impl Origin {
 pub struct Bid(String);
 
 impl Bid {
+    pub const MAX_LEN: usize = 12;
     const HASH_DIGITS: usize = 8;
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
     pub fn new(text: &str) -> Option<Self> {
         let text = text.trim();
-        (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| Self(text.to_owned()))
+        ((1..=Self::MAX_LEN).contains(&text.len()) && !text.contains(char::is_whitespace))
+            .then(|| Self(text.to_owned()))
     }
 
     pub fn assigned(id: Id, bbs: &station::Id) -> Self {
-        Self(format!("{id}_{bbs}"))
+        let (id, bbs) = (id.to_string(), bbs.to_string());
+        Self::new(&format!("{id}_{bbs}"))
+            .unwrap_or_else(|| Self::hashed(Origin::Bbs, &[id.as_bytes(), bbs.as_bytes()]))
     }
 
     pub fn hashed(origin: Origin, parts: &[&[u8]]) -> Self {
