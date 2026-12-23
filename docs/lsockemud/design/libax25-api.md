@@ -235,6 +235,17 @@ five ends of line of `ax25io.h`, such as `AX25_EOL`, are in
 name `ax25io` mean nothing to librax25's own code and are declared in
 the files of `librax25/cbindgen`.
 
+### The shared library's name
+
+The shared library carries the name `librax25.so` in its `SONAME` entry,
+which `librax25/build.rs` passes to the linker.  A linker copies that
+entry, and not the name of the file it opened, into the list of
+libraries a program needs.  A program linked with `-lax25`, through a
+symbolic link `libax25.so` that leads to librax25, therefore needs
+`librax25.so` when it runs, and the link matters only while the program
+is being built.  Preloading does not use the entry, and the static
+archive has none.
+
 ### Storage behind returned pointers
 
 Many of these functions return a pointer to text that the library owns.
