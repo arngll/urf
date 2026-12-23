@@ -157,6 +157,31 @@ mod tests {
         }
     }
 
+    fn text(data: &[u8]) -> Option<String> {
+        match parse_message(data) {
+            Ok(Payload::Message(message)) => Some(message.text),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn text_that_only_starts_with_ack_or_rej_is_a_message() {
+        assert_eq!(text(b"W1AW     :acknowledged").as_deref(), Some("acknowledged"));
+        assert_eq!(text(b"W1AW     :rejoin the net").as_deref(), Some("rejoin the net"));
+        assert_eq!(text(b"W1AW     :ack").as_deref(), Some("ack"));
+        assert_eq!(text(b"W1AW     :ack 12").as_deref(), Some("ack 12"));
+    }
+
+    #[test]
+    fn the_number_of_an_ack_is_read_without_its_reply_ack_or_line_end() {
+        for data in [&b"W1AW     :ack12}34"[..], b"W1AW     :ack12}", b"W1AW     :ack12\r"] {
+            assert_eq!(
+                parse_message(data).ok(),
+                Some(Payload::MessageAck { addressee: "W1AW".to_owned(), msg_no: "12".to_owned() })
+            );
+        }
+    }
+
     #[test]
     fn test_parse_message_too_short() {
         assert!(parse_message(b"short").is_err());
