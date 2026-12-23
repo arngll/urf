@@ -125,6 +125,7 @@ impl Stack {
             return Ok(Outcome { applied, netrom_restarted: false });
         }
         let new = inner.configured.identity().clone();
+        inner.switch.rose_neighbors_are(inner.rose_neighbors());
         for port in inner.switch.radio_ports() {
             inner.switch.answer_on(port, new.answers_on(port));
         }
@@ -284,18 +285,14 @@ impl Inner {
     fn restart_rose(&mut self) {
         let node = self.configured.identity().rose.clone();
         let routes = self.routes.rose_table();
-        let neighbors: BTreeSet<Via<port::Num>> =
-            self.routes.rose().iter().map(RoseRoute::via).collect();
         let switch = self.switch.clone();
         let Some((rose, running)) = &mut self.rose else {
             return;
         };
         stop(running.take(), "rose", rose::Handle::shutdown);
         let Some(node) = node else {
-            switch.rose_neighbors_are(BTreeSet::new());
             return;
         };
-        switch.rose_neighbors_are(neighbors);
         let setup = rose::Setup {
             switch,
             address: node.address,
@@ -350,15 +347,18 @@ impl Inner {
         }
     }
 
+    fn rose_neighbors(&self) -> BTreeSet<Via<port::Num>> {
+        if self.configured.identity().rose.is_none() {
+            return BTreeSet::new();
+        }
+        self.routes.rose().iter().map(RoseRoute::via).collect()
+    }
+
     fn rose_routes_changed(&mut self) {
-        let neighbors: BTreeSet<Via<port::Num>> =
-            self.routes.rose().iter().map(RoseRoute::via).collect();
-        let table = self.routes.rose_table();
-        let Some((_, Some((handle, _)))) = &self.rose else {
-            return;
-        };
-        handle.route(table);
-        self.switch.rose_neighbors_are(neighbors);
+        self.switch.rose_neighbors_are(self.rose_neighbors());
+        if let Some((_, Some((handle, _)))) = &self.rose {
+            handle.route(self.routes.rose_table());
+        }
     }
 }
 
