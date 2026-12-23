@@ -149,6 +149,10 @@ impl SegmentSession {
         self.reassembly.is_some()
     }
 
+    pub fn pid_under_way(&self) -> Option<Pid> {
+        self.reassembly.as_ref().map(|reassembly| reassembly.pid)
+    }
+
     /// Clear reassembly state.  Call on disconnect or link reset.
     pub fn reset(&mut self) {
         self.reassembly = None;

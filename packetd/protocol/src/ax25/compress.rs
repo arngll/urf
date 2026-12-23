@@ -136,6 +136,12 @@ impl CompressSession {
         !self.buf.is_empty()
     }
 
+    pub fn pid_under_way(&self) -> Option<Pid> {
+        let mut first = Vec::with_capacity(1);
+        Decompress::new(true).decompress_vec(&self.buf, &mut first, FlushDecompress::None).ok()?;
+        first.first().copied().map(Pid::from)
+    }
+
     /// Clear accumulated state.  Call on disconnect, link reset, SABM.
     pub fn reset(&mut self) {
         self.buf.clear();

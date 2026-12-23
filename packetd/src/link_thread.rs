@@ -346,6 +346,10 @@ fn rejects(control: ControlField) -> bool {
     matches!(kind, SupervisoryKind::Rej | SupervisoryKind::Srej)
 }
 
+fn carries_text(pid: Pid) -> bool {
+    matches!(pid, Pid::NoLayer3 | Pid::CompressedMore | Pid::CompressedFinal)
+}
+
 /// What the session is told of a compressed batch that could not be
 /// read.
 fn loss_of(error: &compress::Error) -> session::Loss {
@@ -1290,7 +1294,7 @@ impl LinkThread {
         self.session_connected = false;
         self.queued.drop_text();
         self.take_the_window();
-        self.cut_short();
+        self.cut_text_short();
         let unread = std::mem::take(&mut self.pending.text);
         let Some(attached) = self.session.take() else {
             return;
@@ -1705,13 +1709,36 @@ impl LinkThread {
     }
 
     fn cut_short(&mut self) {
-        let segments = self.segments.is_accumulating().then_some(session::Loss::Reassembly);
-        let batch = self.compression.is_accumulating().then_some(session::Loss::Interleaved);
-        self.segments.reset();
-        self.compression.reset();
+        self.cut_segments_short();
+        self.cut_batch_short();
+    }
+
+    fn cut_text_short(&mut self) {
+        if self.segments.pid_under_way().is_some_and(carries_text) {
+            self.cut_segments_short();
+        }
+        if self.compression.pid_under_way().is_none_or(carries_text) {
+            self.cut_batch_short();
+        }
+    }
+
+    fn cut_segments_short(&mut self) {
+        if self.segments.is_accumulating() {
+            self.segments.reset();
+            self.text_is_lost(session::Loss::Reassembly);
+        }
+    }
+
+    fn cut_batch_short(&mut self) {
+        if self.compression.is_accumulating() {
+            self.compression.reset();
+            self.text_is_lost(session::Loss::Interleaved);
+        }
+    }
+
+    fn text_is_lost(&mut self, loss: session::Loss) {
         if self.session.is_some() {
-            let lost = segments.into_iter().chain(batch).map(session::Received::Lost);
-            self.pending.text.extend(lost);
+            self.pending.text.push_back(session::Received::Lost(loss));
         }
     }
 

@@ -1681,6 +1681,15 @@ does a link that comes up.  Whether to compress a write is asked of the
 link's parameters when the write is cut into frames, so an XID that
 settles it on a link that is up takes effect with the next write.
 
+A text circuit can end while the link stays up for a network layer, and
+the batch or the segmented unit then arriving may be either's.  The
+first octet a batch inflates to is its PID, and a unit's first segment
+gives its PID, so what is text is dropped, and the circuit is told it is
+lost, while a NET/ROM or ROSE packet goes on being put together
+(`LinkThread::cut_text_short`).  A batch of which too little has arrived
+to inflate one octet is taken for text, the only thing that LinBPQ and
+packetd compress.
+
 **Why peek-ahead is unsound:**
 
 An alternative design would defer V(R) advancement until the
