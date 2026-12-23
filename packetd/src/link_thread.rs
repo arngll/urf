@@ -1466,19 +1466,21 @@ impl LinkThread {
     }
 
     fn let_go_of_a_quiet_peer(&mut self) {
-        let Some(heard) = self.timing.held_for_a_peer else { return };
-        if self.session.is_some() || !self.circuits.is_empty() {
-            self.timing.held_for_a_peer = None;
+        let quiet = self.timing.held_for_a_peer.is_some_and(|heard| {
+            self.timing.now.saturating_duration_since(heard) >= crate::neighbor::QUIET
+        });
+        if !quiet {
             return;
         }
-        if self.timing.now.saturating_duration_since(heard) >= crate::neighbor::QUIET {
-            info!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                "a peer's link quiet for five minutes; disconnecting"
-            );
-            self.timing.held_for_a_peer = None;
-            self.handle_event(Event::DisconnectRequest);
+        self.timing.held_for_a_peer = None;
+        if self.still_used() {
+            return;
         }
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "a peer's link quiet for five minutes; disconnecting"
+        );
+        self.handle_event(Event::DisconnectRequest);
     }
 
     fn ring_if_new(&mut self, pid: Pid) {

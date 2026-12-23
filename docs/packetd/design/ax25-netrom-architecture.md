@@ -5784,8 +5784,8 @@ uses its link ends alone and sends no DISC; the last thing on a link
 to end takes the link down with it.  A link accepted for a peer
 under DP1a, with no circuit on it yet, is in use until no frame under a
 PID a client may list has gone either way on it for five minutes, the
-measure the router uses; once a circuit has been on it, the rest of
-this rule governs.
+measure the router uses.  Once a circuit has been on it, or a network
+layer has begun to use it, the rest of this rule governs.
 
 The network layers judge for themselves whether they use a link.  The
 router finishes with one when none of this node's NET/ROM circuits is
