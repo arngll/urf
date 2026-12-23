@@ -148,9 +148,7 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
     assert_eq!(next(&mut side).await, Heard::Carried { from: there(), circuit, packet: ipv4(40) });
 }
 
-#[tokio::test]
-async fn a_circuit_is_read_while_a_packet_waits_to_be_sent_on_it() {
-    let (mut side, recorder) = connected(32_639).await;
+async fn filled(side: &Side, recorder: &Recorder) {
     recorder.hold_writes();
     let filled = async {
         while side.write(there(), ipv4(32_000)) == Ok(()) {
@@ -158,6 +156,27 @@ async fn a_circuit_is_read_while_a_packet_waits_to_be_sent_on_it() {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), filled).await.expect("full in time");
+}
+
+#[tokio::test]
+async fn each_packet_that_waits_when_its_circuit_closes_is_lost() {
+    let (mut side, recorder) = connected(32_639).await;
+    filled(&side, &recorder).await;
+    recorder.close(0);
+    let (mut lost, mut closed) = (0, 0);
+    while (lost, closed) != (9, 1) {
+        match next(&mut side).await {
+            Heard::Lost(packets) => lost += packets,
+            Heard::Closed(from) if from == there() => closed += 1,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_circuit_is_read_while_a_packet_waits_to_be_sent_on_it() {
+    let (mut side, recorder) = connected(32_639).await;
+    filled(&side, &recorder).await;
     recorder.send_on(0, ipv4(40));
     let Heard::Carried { from, packet, .. } = next(&mut side).await else { panic!("carried") };
     assert_eq!((from, packet), (there(), ipv4(40)));
