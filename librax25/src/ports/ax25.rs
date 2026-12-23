@@ -6,6 +6,7 @@ use libc::{c_char, c_int, sa_family_t};
 
 use super::{Fields, HARDWARE_ADDRESS, NotAPort, Port, Protocol};
 use crate::ax25::{Address, Difference};
+use crate::field::text;
 
 #[cfg(not(test))]
 mod shell;
@@ -102,9 +103,9 @@ impl PortInfo {
         if port.has_interface() {
             info.backend = KERNEL;
         }
-        copy_text(&mut info.call, port.entry.address_text.to_bytes());
-        copy_text(&mut info.device, port.configured_device().to_bytes());
-        copy_text(&mut info.description, port.entry.description.to_bytes());
+        info.call = text(port.entry.address_text.to_bytes());
+        info.device = text(port.configured_device().to_bytes());
+        info.description = text(port.entry.description.to_bytes());
         info.baud = port.entry.settings.baud;
         info.window = port.entry.settings.window;
         info.paclen = port.entry.settings.paclen;
@@ -126,11 +127,4 @@ pub(super) fn parse_station(field: &[u8]) -> Result<Address, NotAPort> {
 pub(super) fn station_address(octets: [u8; HARDWARE_ADDRESS]) -> Address {
     let [a, b, c, d, e, f, ssid, ..] = octets;
     Address([a, b, c, d, e, f, ssid])
-}
-
-fn copy_text(field: &mut [c_char], text: &[u8]) {
-    let room = field.len() - 1;
-    for (slot, octet) in field[..room].iter_mut().zip(text) {
-        *slot = *octet as c_char;
-    }
 }

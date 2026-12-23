@@ -4,10 +4,14 @@ use libc::{c_char, c_int};
 
 use super::Netrom;
 use crate::ax25::Address;
-use crate::ports::Port;
 use crate::ports::loaded::{Loaded, returned};
+use crate::ports::{Port, Table};
 
 static PORTS: Loaded<Netrom> = Loaded::from("nrports");
+
+pub(crate) fn ports() -> &'static [Port<Netrom>] {
+    PORTS.table().map_or(&[], Table::ports)
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn nr_config_load_ports() -> c_int {

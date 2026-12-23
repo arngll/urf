@@ -52,7 +52,8 @@ fn a_circuit_without_a_socket_has_no_queues_and_no_inode() {
 
 #[test]
 fn a_digipeater_that_has_repeated_keeps_its_star_and_a_source_that_digipeats_does_not() {
-    let line = "1 ax0 KZ2XYZ-15* KZ2Y-0,RELAY-15*,WIDE 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 7";
+    let line =
+        "1 ax0 KZ2XYZ-15* KZ2Y-0,RELAY-15*,WIDE 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 0 0 7";
     let link: ax25::Link = only(line);
     assert_eq!(link.src_addr, text(b"KZ2XYZ-15"));
     assert_eq!(link.dest_addr, text(b"KZ2Y-0"));

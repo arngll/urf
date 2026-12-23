@@ -9,7 +9,7 @@ use super::{Fields, HARDWARE_ADDRESS, NotAPort, Protocol, c_string};
 use crate::ax25::{Address, Difference};
 
 #[cfg(not(test))]
-mod shell;
+pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 

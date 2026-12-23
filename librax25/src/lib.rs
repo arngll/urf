@@ -11,6 +11,7 @@ mod clock;
 mod environment;
 #[cfg(not(test))]
 mod errno;
+mod field;
 #[cfg(not(test))]
 mod file;
 #[cfg(not(test))]
@@ -26,6 +27,7 @@ mod message;
 #[cfg(not(test))]
 mod owner;
 mod ports;
+mod procnet;
 #[cfg(not(test))]
 mod receive;
 mod rose;
@@ -37,3 +39,5 @@ mod service;
 mod signal;
 #[cfg(not(test))]
 mod socket;
+#[cfg(not(test))]
+mod static_text;

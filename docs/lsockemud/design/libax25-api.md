@@ -32,7 +32,7 @@ gains them a whole group at a time:
 | AX.25 ports | `axconfig.h` | yes |
 | NET/ROM ports | `nrconfig.h` | yes |
 | ROSE ports | `rsconfig.h` | yes |
-| The kernel's tables | `procutils.h` | not yet |
+| The kernel's tables | `procutils.h` | yes |
 | Daemons and serial lines | `daemon.h`, `ttyutils.h` | not yet |
 | The monitor | `axmon.h` | not yet |
 | Buffered input and output | `ax25io.h` | not yet |
@@ -107,6 +107,14 @@ files, and is what the unit tests and the property tests exercise.
   `ports::ax25`, `ports::netrom` and `ports::rose` implement it, each
   with the shell of its own functions.  `ports::loaded` is what those
   shells share: it reads a port file and holds the table made from it.
+- `procnet` is the core of the functions that read `/proc/net`.  The
+  trait `Entry` describes one kind of line: which fields it has, how many
+  lines of heading come before the first, and whether the list runs from
+  the first line or the last.  `procnet::ax25`, `procnet::netrom` and
+  `procnet::rose` have the structures of `procutils.h`, and
+  `procnet::shell` makes the linked lists a C program walks and frees.
+- `field` puts text in the fixed character fields of these structures
+  and takes it out again.
 
 librax25 does not use `urf`'s types for callsigns and ROSE addresses.
 [The layering](../../design/layering.md) keeps its dependencies to
@@ -146,6 +154,14 @@ only when the file or the interfaces have changed.
 
 The path that `ax25_config_ports_file` returns is made on first use and
 never changed.
+
+A list that a `read_proc` function returns belongs to the program until
+it passes the list to the matching `free_proc` function.  `find_link`,
+and `find_neigh` and `find_node` when they are given no list, return one
+entry in a static structure instead, one for each function, and the next
+call overwrites it.  `get_call` returns static text in the same way.
+Only one thread at a time writes such a structure, but a program must not
+read it while another thread calls the function.
 
 ### The directory of the port files
 
@@ -211,6 +227,15 @@ table says.  The tests ask only librax25 about these calls.
 | `nr_config_load_ports` | whether an alias may be longer than six characters or in small letters | reports the line with the longer alias and leaves it out; folds letters to capitals, as for a callsign |
 | `nr_config_get_port` | what the null address gives, since only `axconfig.h` and the manual page's text for all three protocols mention it | `*`, as `ax25_config_get_port` does |
 | `rs_config_get_port` | what the null address gives | the port with that address, as for any other |
+| The functions that read `/proc/net` | what happens when the file is absent | they return null with the `errno` of the failed `open`, and write no message |
+| The same | what a line that cannot be read does | it is left out, without a message |
+| The same | what a number gives that its field has no room for | the nearest number the field can hold |
+| `read_proc_ax25` | what a source address with a trailing `*` gives | the address without it; a digipeater keeps its `*` |
+| `read_proc_nr`, `read_proc_nr_nodes` and those for ROSE | the order of the list | the order of the file; `read_proc_ax25` and `read_proc_nr_neigh` are recorded, and run from the last line to the first |
+| `read_proc_nr_nodes` | how the station's own ports, which come first in the list, are written | the callsign always with its SSID, as in `KZ2X-0`, which is how the kernel writes a node |
+| `find_link`, `find_node` | whether small letters match capitals | they do in a callsign and in an alias, and not in the name of a device |
+| `find_link`, `find_neigh`, `find_node` | how long an entry lasts when the function was given no list | until the next call of the same function |
+| `get_call` | whether the callsign has an SSID of zero | it is as the kernel's file writes it |
 
 ## Testing
 

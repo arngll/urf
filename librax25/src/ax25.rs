@@ -132,7 +132,7 @@ impl Address {
         [a, b, c, d, e, f].map(|octet| octet >> 1)
     }
 
-    fn ssid(self) -> u8 {
+    pub(crate) fn ssid(self) -> u8 {
         (self.0[SSID] & SSID_BITS) >> 1
     }
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use libc::{c_char, c_int, sa_family_t};
 
@@ -9,31 +8,15 @@ use crate::ax25::{self, Difference, FullSockaddr, Path};
 use crate::memory;
 use crate::message::report;
 use crate::rose;
+use crate::static_text::StaticText;
 
 const NULL_POINTER: &str = "an address function was given a null pointer";
 
-static AX25_TEXT: Text<{ ax25::Address::LONGEST_TEXT + 1 }> = Text::new();
-static ROSE_TEXT: Text<{ rose::Address::LONGEST_TEXT + 1 }> = Text::new();
+static AX25_TEXT: StaticText<{ ax25::Address::LONGEST_TEXT + 1 }> = StaticText::new();
+static ROSE_TEXT: StaticText<{ rose::Address::LONGEST_TEXT + 1 }> = StaticText::new();
 
 #[unsafe(no_mangle)]
 pub static null_ax25_address: [u8; 7] = ax25::Address::NULL.0;
-
-struct Text<const N: usize>([AtomicU8; N]);
-
-impl<const N: usize> Text<N> {
-    const fn new() -> Self {
-        Self([const { AtomicU8::new(0) }; N])
-    }
-
-    fn set(&self, text: &str) -> *mut c_char {
-        let (_, characters) = self.0.split_last().expect("a text has room for its null");
-        let octets = text.bytes().chain(std::iter::repeat(0));
-        for (slot, octet) in characters.iter().zip(octets) {
-            slot.store(octet, Ordering::Relaxed);
-        }
-        self.0.as_ptr().cast_mut().cast()
-    }
-}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ax25_aton_entry(text: *const c_char, address: *mut c_char) -> c_int {
@@ -89,7 +72,7 @@ pub unsafe extern "C" fn ax25_ntoa(address: *const ax25::Address) -> *mut c_char
     // SAFETY: The caller of `ax25_ntoa` must pass null or an AX.25 address,
     // which is seven octets of any value.
     let address = unsafe { address.as_ref() };
-    AX25_TEXT.set(&address.map_or_default(ToString::to_string))
+    AX25_TEXT.set(address.map_or_default(ToString::to_string).as_bytes())
 }
 
 #[unsafe(no_mangle)]
@@ -128,7 +111,7 @@ pub unsafe extern "C" fn rose_ntoa(address: *const rose::Address) -> *mut c_char
     // SAFETY: The caller of `rose_ntoa` must pass null or a ROSE address, which
     // is five octets of any value.
     let address = unsafe { address.as_ref() };
-    ROSE_TEXT.set(&address.map_or_default(ToString::to_string))
+    ROSE_TEXT.set(address.map_or_default(ToString::to_string).as_bytes())
 }
 
 #[unsafe(no_mangle)]
