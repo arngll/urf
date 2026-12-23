@@ -72,6 +72,31 @@ proptest! {
             prop_assert_eq!(ax25.station(address), Some(station));
         }
     }
+
+    #[test]
+    fn a_frame_written_reads_back(
+        destination in any::<[u8; 6]>().prop_map(Address),
+        source in any::<[u8; 6]>().prop_map(Address),
+        kind in prop_oneof![Just(Kind::Ipv4), Just(Kind::Arp), Just(Kind::Ipv6)],
+        payload in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let bytes = Frame::write(destination, source, kind, &payload);
+        let frame = Frame { destination, source, kind, payload: &payload };
+        prop_assert_eq!(Frame::read(&bytes), Some(frame));
+    }
+
+    #[test]
+    fn any_bytes_are_a_frame_or_are_refused(
+        addresses in proptest::collection::vec(any::<u8>(), 0..=12),
+        number in prop_oneof![Just(IPV4), Just(ARP), Just(IPV6), any::<u16>()],
+        payload in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let bytes = [&addresses[..], &number.to_be_bytes(), &payload].concat();
+        if let Some(frame) = Frame::read(&bytes) {
+            let Frame { destination, source, kind, payload } = frame;
+            prop_assert_eq!(Frame::write(destination, source, kind, payload), bytes);
+        }
+    }
 }
 
 #[test]

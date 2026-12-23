@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
+use proptest::prelude::*;
 use urf::types::port;
 use urf::types::station::testing::id;
 
@@ -352,4 +353,42 @@ fn tap_true_makes_the_device_a_tap_device() {
     assert!(!parse(AR4).unwrap().interfaces[0].tap);
     let worded = AR4.replace("interface \"ar4\" {\n", "interface \"ar4\" {\n    tap \"yes\"\n");
     assert!(parse(&worded).is_err());
+}
+
+fn setting() -> impl Strategy<Value = String> {
+    let name = "(port|id|mode|neighbor|via|arp|host|address|family|encapsulation|[a-z]{1,6})";
+    let value = prop_oneof![
+        "\"(44\\.0\\.0\\.[0-9]{1,3}|KZ2X-7|W1AW|K1RLY|vhf|2403110100)\"",
+        "\"(ipv4|ipv6|6lowpan|plain|vc|datagram)\"",
+        "(mode|relay|via)=\"(vc|datagram|K1RLY|[ -!#-Z]{0,8})\"",
+        "\"[ -!#-Z]{0,12}\"",
+        "[0-9]{1,11}",
+        "#(true|false|null)",
+    ];
+    (name, proptest::collection::vec(value, 0..4))
+        .prop_map(|(name, values)| format!("{name} {}\n", values.join(" ")))
+}
+
+fn interface_like() -> impl Strategy<Value = String> {
+    let link = prop::sample::select(vec!["ax25", "netrom", "rose", "arngll", "tap", "x"]);
+    ("[a-z0-9:/ ]{0,16}", link, proptest::collection::vec(setting(), 0..6)).prop_map(
+        |(name, link, settings)| {
+            format!("interface \"{name}\" {{\n{link} {{\n{}}}\n}}\n", settings.concat())
+        },
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_text_is_a_configuration_or_is_refused(
+        text in prop_oneof![
+            4 => proptest::collection::vec(interface_like(), 0..3).prop_map(|some| some.concat()),
+            1 => any::<String>(),
+        ],
+    ) {
+        let _ = Config::parse(&text);
+        let _ = parse(&text);
+    }
 }

@@ -1,4 +1,39 @@
 {
+  "ipgated/src/arngll.rs::Ipv4Addr": {
+    "decode_only": "read tells an IPv4 packet from ARP and hands the packet on as it came; urf/src/codec/arp.rs writes the ARP",
+    "never_panics": "ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
+  },
+  "ipgated/src/arngll.rs::Ipv6Addr": {
+    "decode_only": "read tells an IPv6 packet from neighbor discovery and hands the packet on as it came; urf/src/codec/nd.rs writes the messages",
+    "never_panics": "ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
+  },
+  "ipgated/src/config.rs::Arngll": {
+    "covered_by": "ipgated/src/config.rs::Config"
+  },
+  "ipgated/src/config.rs::Ax25": {
+    "covered_by": "ipgated/src/config.rs::Config"
+  },
+  "ipgated/src/config.rs::Config": {
+    "decode_only": "the configuration file is written by hand, and nothing here writes one",
+    "never_panics": "ipgated config::tests::any_text_is_a_configuration_or_is_refused"
+  },
+  "ipgated/src/config.rs::Interface": {
+    "covered_by": "ipgated/src/config.rs::Config"
+  },
+  "ipgated/src/config.rs::Netrom": {
+    "covered_by": "ipgated/src/config.rs::Config"
+  },
+  "ipgated/src/config.rs::Rose": {
+    "covered_by": "ipgated/src/config.rs::Config"
+  },
+  "ipgated/src/ethernet.rs::Frame<'a>": {
+    "round_trip": "ipgated ethernet::tests::a_frame_written_reads_back",
+    "never_panics": "ipgated ethernet::tests::any_bytes_are_a_frame_or_are_refused"
+  },
+  "ipgated/src/resolve.rs::Ipv6Addr": {
+    "round_trip": "ipgated resolve::tests::a_station_reads_back_from_its_link_local_address",
+    "never_panics": "ipgated resolve::tests::any_address_is_the_one_made_for_its_station_or_names_none"
+  },
   "ipgated/src/sixlowpan/fragment.rs::cut": {
     "round_trip": "ipgated sixlowpan::fragment::tests::any_packet_cut_for_any_frame_comes_out_whole_in_any_order",
     "never_panics": "ipgated sixlowpan::fragment::tests::any_frame_is_part_of_a_datagram_or_is_refused"
@@ -7,9 +42,18 @@
     "round_trip": "ipgated sixlowpan::tests::a_header_compressed_decompresses_to_itself",
     "never_panics": "ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
   },
-  "ipgated/src/sixlowpan.rs::compress_udp": {
+  "ipgated/src/sixlowpan.rs::compress_header": {
+    "covered_by": "ipgated/src/sixlowpan.rs::compress"
+  },
+  "ipgated/src/sixlowpan.rs::decompress": {
+    "covered_by": "ipgated/src/sixlowpan.rs::compress"
+  },
+  "ipgated/src/sixlowpan.rs::udp_compressed": {
     "round_trip": "ipgated sixlowpan::tests::a_udp_datagram_compressed_decompresses_to_itself",
     "never_panics": "ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
+  },
+  "ipgated/src/sixlowpan.rs::unpack": {
+    "covered_by": "ipgated/src/sixlowpan.rs::compress"
   },
   "librax25/src/ax25.rs::Address": {
     "round_trip": "librax25 ax25::tests::an_address_reads_back_as_written",
@@ -186,8 +230,12 @@
   "packetd/protocol/src/arngll/frame.rs::Mic": {
     "covered_by": "packetd/protocol/src/arngll/frame.rs::FrameInfo"
   },
-  "packetd/protocol/src/arngll/relay.rs::Ack": {
-    "not_a_codec": "asked_by checksums a frame already encoded and decodes nothing; FrameInfo writes and reads the Ack frame"
+  "packetd/protocol/src/ax25/compress.rs::compress": {
+    "round_trip": "protocol ax25::property_tests::what_is_compressed_decompresses_to_what_was_sent",
+    "never_panics": "protocol ax25::property_tests::any_segments_or_compressed_pieces_are_taken_or_refused"
+  },
+  "packetd/protocol/src/ax25/compress.rs::decompress": {
+    "covered_by": "packetd/protocol/src/ax25/compress.rs::compress"
   },
   "packetd/protocol/src/ax25/frame.rs::Addressed": {
     "round_trip": "protocol ax25::frame::tests::properties::a_frame_read_to_its_addresses_encodes_as_it_came",
@@ -627,6 +675,13 @@
     "round_trip": "urf mail::fbb::b2::tests::properties::container_round_trip",
     "never_panics": "urf mail::fbb::b2::tests::properties::arbitrary_input"
   },
+  "urf/src/mail/fbb/lzhuf.rs::compress": {
+    "round_trip": "urf mail::fbb::lzhuf::tests::what_is_compressed_comes_back_as_it_was",
+    "never_panics": "urf mail::fbb::lzhuf::tests::properties::arbitrary_input"
+  },
+  "urf/src/mail/fbb/lzhuf.rs::decompress": {
+    "covered_by": "urf/src/mail/fbb/lzhuf.rs::compress"
+  },
   "urf/src/mail/fbb/proposal.rs::Disposition": {
     "round_trip": "urf mail::fbb::proposal::properties::dispositions_round_trip",
     "never_panics": "urf mail::fbb::proposal::properties::dispositions_arbitrary_input"
@@ -741,21 +796,12 @@
     "round_trip": "stationd::bin/stationd rhp::types::tests::properties::response_round_trip",
     "never_panics": "stationd::bin/stationd rhp::types::tests::properties::response_arbitrary_input"
   },
-  "ubbnode/src/session/mod.rs::Loopback": {
-    "not_a_codec": "write hands bytes to the other end of a test loopback; it parses nothing"
-  },
   "ubbnode/src/program.rs::Mode": {
     "not_a_codec": "parse reads the command line stationd started the program with, not bytes from a station or a client"
-  },
-  "stationd/src/sftp.rs::SftpSession": {
-    "not_a_codec": "read and write are SFTP file operations the russh-sftp server decodes"
   },
   "stationd/src/isp/pop3_client.rs::ReceivedEmail": {
     "decode_only": "parse reads mail fetched from the ISP's POP3 server, which nothing here writes back",
     "never_panics": "stationd::bin/stationd isp::pop3_client::tests::properties::any_text_is_a_received_email"
-  },
-  "stationd/src/session/discipline.rs::Network": {
-    "not_a_codec": "write sends a session's bytes to its network side; it parses nothing"
   },
   "stationd/src/telnet/codec.rs::Decode": {
     "round_trip": "stationd telnet::codec::tests::properties::data_with_its_iacs_doubled_decodes_to_itself",
@@ -783,13 +829,6 @@
   "urf/src/monitor.rs::DecodedFrame": {
     "decode_only": "the monitor shows the frames packetd decoded and writes none",
     "never_panics": "urf monitor::tests::properties::any_frame_observed_is_shown"
-  },
-  "urf/src/tty.rs::TtyReader": {
-    "not_a_codec": "read takes what a circuit delivered through the line discipline; it parses nothing",
-    "model": "urf tty::model_tests::the_line_discipline_reads_and_echoes_as_its_model_does"
-  },
-  "urf/src/tty.rs::TtyWriter": {
-    "not_a_codec": "write sends bytes on a circuit; it parses nothing"
   },
   "urf/src/types/abtp.rs::Password": {
     "round_trip": "urf types::abtp::tests::password_serde_agrees_with_construction",
@@ -1279,9 +1318,6 @@
   "urf/src/packet/circuit.rs::Attachment<P>": {
     "not_a_codec": "write sends a client's bytes to the circuit; it parses nothing"
   },
-  "urf/src/packet/circuit.rs::Writer<P>": {
-    "not_a_codec": "write sends a client's bytes to the circuit; it parses nothing"
-  },
   "urf/src/packet/identity.rs::File": {
     "decode_only": "packetctl's file is written by hand",
     "never_panics": "urf packet::identity::tests::any_text_is_a_packetctl_file_or_is_refused"
@@ -1289,9 +1325,6 @@
   "urf/src/station.rs::Protocol": {
     "round_trip": "urf station::properties::a_protocol_a_conference_and_a_kind_come_back",
     "never_panics": "urf station::properties::only_an_unspecified_protocol_conference_or_kind_is_refused"
-  },
-  "urf/src/station/conference.rs::Address": {
-    "not_a_codec": "frame names the topic a line is published under, which subscriptions match; nothing parses it"
   },
   "urf/src/station/conference.rs::Conference": {
     "round_trip": "urf station::properties::a_protocol_a_conference_and_a_kind_come_back",
@@ -1307,8 +1340,5 @@
   },
   "urf/src/store/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"
-  },
-  "urf/src/tty/remote.rs::Remote<I, O, C>": {
-    "not_a_codec": "read and write carry a session's bytes through its line discipline; they parse nothing"
   }
 }

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+use proptest::prelude::*;
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::arngll::{Address, Group, Protocol};
 use urf::types::arp::{Operation, Packet};
@@ -210,4 +211,48 @@ async fn the_groups_are_replaced_keeping_all_hosts() {
     let expected: Vec<v1::arngll::Group> =
         [Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 251])].into_iter().map(Into::into).collect();
     assert_eq!(groups[0].groups, expected);
+}
+
+const HOSTS: [Ipv4Addr; 2] = [Ipv4Addr::new(44, 0, 0, 1), Ipv4Addr::new(44, 0, 0, 2)];
+const HOSTS6: [Ipv6Addr; 2] =
+    [Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1), Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 2)];
+
+fn is_from_a_payload<V>(heard: &Heard<V>) -> bool {
+    matches!(heard, Heard::Packet { .. } | Heard::Neighbor { .. } | Heard::Unreadable)
+}
+
+fn on_air() -> impl Strategy<Value = Bytes> {
+    let (_, arp) = Ipv4Addr::ask(ham("NA1SS"), HOSTS[0], HOSTS[1]);
+    let (_, solicitation) = Ipv6Addr::ask(ham("NA1SS"), HOSTS6[0], HOSTS6[1]);
+    let written = prop::sample::select(vec![Bytes::new(), arp, solicitation, ipv4(HOSTS[0])]);
+    let changes = proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4);
+    let rest = proptest::collection::vec(any::<u8>(), 0..8);
+    (written, changes, rest).prop_map(|(written, changes, rest)| {
+        let mut octets = [&written[..], &rest].concat();
+        for (index, octet) in changes {
+            if !octets.is_empty() {
+                *index.get_mut(&mut octets) = octet;
+            }
+        }
+        Bytes::from(octets)
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_payload_is_a_packet_a_neighbors_message_or_unreadable(payload in on_air()) {
+        prop_assert!(is_from_a_payload(&Ipv4Addr::read(heard(payload.clone()))));
+        prop_assert!(is_from_a_payload(&Ipv6Addr::read(heard(payload.clone()))));
+        let compressed = wire::Received { protocol: Protocol::new(LOWPAN), ..heard(payload.clone()) };
+        prop_assert_eq!(
+            Ipv6Addr::read(compressed),
+            Heard::Compressed {
+                source: ham("NA1SS"),
+                destination: Destination::Station(ham("N6DRC")),
+                frame: payload,
+            }
+        );
+    }
 }

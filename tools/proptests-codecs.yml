@@ -1,10 +1,11 @@
 # proptests-codecs.yml — what tools/proptests.sh calls a codec: a type
 # with a method that reads or writes it by one of these names, or a
 # free function that encodes, decodes, scrambles, descrambles, corrects,
-# parses, writes or relinks, or a type made from octets that gives them
-# back.  Every one it finds must be in tools/proptests.json, keyed
-# FILE::TYPE for a method and FILE::FUNCTION for a free function.  A
-# test, proof or loom model module is not searched.
+# parses, writes, relinks, compresses, decompresses, cuts or unpacks, or
+# a type made from octets that gives them back.  Every one it finds must
+# be in tools/proptests.json, keyed FILE::TYPE for a method and
+# FILE::FUNCTION for a free function.  A test, proof or loom model
+# module is not searched.
 id: codec-fn
 language: Rust
 rule:
@@ -31,12 +32,46 @@ rule:
       field: type
       pattern: $T
   not:
-    inside:
-      kind: mod_item
-      stopBy: end
-      has:
-        field: name
-        regex: '^(tests|proofs|loom_models)$'
+    any:
+      - inside:
+          kind: mod_item
+          stopBy: end
+          has:
+            field: name
+            regex: '^(tests|proofs|loom_models)$'
+      - all:
+          - has:
+              kind: function_modifiers
+              regex: '\basync\b'
+          - has:
+              field: parameters
+              has:
+                kind: self_parameter
+      - all:
+          - has:
+              field: name
+              regex: '^write$'
+          - has:
+              field: parameters
+              all:
+                - has:
+                    kind: self_parameter
+                - has:
+                    kind: parameter
+                    has:
+                      field: type
+                      regex: '^Bytes$'
+          - has:
+              field: return_type
+              regex: '^Result<\(\)'
+      - all:
+          - has:
+              field: name
+              regex: '^frame$'
+          - has:
+              field: return_type
+              not:
+                regex: 'u8|Bytes'
 ---
 id: codec-free-fn
 language: Rust
@@ -65,7 +100,7 @@ rule:
   has:
     field: name
     pattern: $T
-    regex: '^(parse|header|write|relink)(_|$)'
+    regex: '^(parse|header|write|relink|compress|decompress|cut|unpack)(_|$)|_compressed$'
   any:
     - has:
         field: return_type

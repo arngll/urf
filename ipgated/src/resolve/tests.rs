@@ -406,4 +406,19 @@ proptest! {
         prop_assert_eq!(at.segments()[..4].to_vec(), vec![0xFE80, 0, 0, 0]);
         prop_assert_eq!(station_at(at), Some(address));
     }
+
+    #[test]
+    fn any_address_is_the_one_made_for_its_station_or_names_none(
+        callsign in "[A-Z0-9/-]{1,11}|[A-Z0-9/-]{11}[1-4]",
+        changed in proptest::option::of((any::<prop::sample::Index>(), any::<u8>())),
+    ) {
+        let mut octets = link_local(arngll(&callsign).ham_addr().eui64().unwrap()).octets();
+        if let Some((index, octet)) = changed {
+            *index.get_mut(&mut octets) = octet;
+        }
+        let at = Ipv6Addr::from(octets);
+        if let Some(station) = station_at(at) {
+            prop_assert_eq!(link_local(station.ham_addr().eui64().unwrap()), at);
+        }
+    }
 }
