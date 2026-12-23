@@ -131,8 +131,10 @@ files, and is what the unit tests and the property tests exercise.
 - `serial` is the core of the lock files of `ttyutils.h`, and its shell
   also sets the modes and the speed of a line.
 - `loop_port` is the core of the functions that read `ax25common.conf`.
-- `daemon` has `daemon_start`, which is the C library's `daemon` and one
-  signal's disposition, so it has no core.
+- `daemon` has `daemon_start`, which is a few system calls in a row, so it
+  has no core.  It does not use the C library's `daemon`, because that
+  points the standard descriptors at `/dev/null`, and what a program that
+  `ax25d` started writes to its standard error must reach `ax25d`'s.
 - `monitor` has the structure of `axmon.h` and what can be learned from
   it without a system call.  Its shell makes the packet socket through
   librax25's own `socket` and `bind`, so lsockemud serves it.
@@ -275,7 +277,9 @@ table says.  The tests ask only librax25 about these calls.
 | `read_proc_nr_nodes` | how the station's own ports, which come first in the list, are written | the callsign always with its SSID, as in `KZ2X-0`, which is how the kernel writes a node |
 | `find_link`, `find_node` | whether small letters match capitals | they do in a callsign and in an alias, and not in the name of a device |
 | `find_link`, `find_neigh`, `find_node` | how long an entry lasts when the function was given no list | until the next call of the same function |
-| `daemon_start` | what else the new process gets, and what 0 and 1 mean when `libax25_util(3)` contradicts `daemon.h` | its own session, the root directory, and `/dev/null` for the three standard descriptors; it returns 1 in that process, as recorded, and 0 if it cannot start it |
+| `daemon_start` | what else the new process gets, and what 0 and 1 mean when `libax25_util(3)` contradicts `daemon.h` | its own session, the root directory, a file mode creation mask of 0, and `SIGTTOU`, `SIGTTIN` and `SIGTSTP` ignored; the standard descriptors stay as they were; it returns 1 in that process, as recorded, and 0 if it cannot start it |
+| The same | what it does in a process whose parent is init | it makes no new process and no new session, and leaves those three signals alone; the rest is the same |
+| The same | whether the process that ends runs its exit handlers and flushes its streams | it does neither, since the new process has copies of both |
 | `tty_raw` | the modes of a raw line beyond the handshake | those of `cfmakeraw`, with the receiver on and the modem's lines ignored |
 | `tty_speed` | which speeds are accepted | any above zero that the line's driver takes, for input and output alike |
 | `tty_is_locked`, `tty_lock`, `tty_unlock` | where the lock file is and what is in it | `/var/lock/LCK..` and the last part of the line's name, with the process ID in ten characters and a newline, as the Filesystem Hierarchy Standard says |
