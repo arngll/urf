@@ -761,8 +761,9 @@ descriptor, `CMSG_LEN(sizeof(int))`, without the padding that follows
 it, in which a second would fit.  The kernel discards the rest.  When
 the program has set `SO_PASSPIDFD` on the socket, the kernel puts a
 descriptor for the sending process in that room if the message carries
-no other, and `recv` closes that one too.  `read` and `readv` cannot receive a descriptor, so a call they remove from the
-queue is disconnected, as the section on departures says.
+no other, and `recv` closes that one too.  `read` and `readv` cannot
+receive a descriptor, so a call they remove from the queue is
+disconnected, as the section on departures says.
 
 A receiving function reads `CLOCK_MONOTONIC` before it makes the real
 call.  When that call returns 0, the caller asked for at least one octet
@@ -991,7 +992,7 @@ that address, and lsockemud sorts frames by PID itself.
 | `connect` on a datagram or raw socket | Sets the socket's peer to the address and its digipeaters at once, placing no call |
 | `sendto` on a datagram or raw socket, or `write` on a connected one | Sends one unconnected packet from the bound address on the socket's port to the address through its digipeaters, under the socket's protocol or, with `AX25_PIDINCL`, the first octet written. Under a PID that packetd keeps for its own protocols, sends a raw UI frame |
 | A raw socket | Receives the UI frames for its address under its protocol: the PID and then the information, or with `AX25_PIDINCL` the control field, the PID and the information |
-| A datagram socket | Receives the text frames that come from its peer, as the kernel delivered them |
+| A datagram socket | Receives the text frames that come from its peer: the whole information of each, without the first octet when the peer is a neighbor with `drop-first-datagram-octet` and the socket has no `AX25_PIDINCL` |
 | `sendto` on a sequenced-packet socket | Sends a packet on the circuit as a `write` does when the address is the peer's callsign, whatever digipeaters it names; with another address, fails with `EISCONN` |
 | `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE`, `AX25_PACLEN`, `AX25_EXTSEQ` | The circuit's window, timers, retries, idle timeout, paclen and version, in the kernel's units: seconds from 1 for the timers, and minutes for the idle timeout, 0 for none. Any such value of a timer or the idle timeout is accepted and read back as the kernel's were. packetd is given each option set, with the call or the answer, and on a live circuit where it allows the change, but at most five minutes for T1 and T2, and a day for T3 and the idle timeout |
 | `SO_BINDTODEVICE` | Sets the socket's port, by its interface's name |
@@ -1828,9 +1829,17 @@ is the same code for each.
   `EADDRNOTAVAIL`, `EMSGSIZE` or the error of its send.  A `sendto` is a
   request and gets the kernel's answer.
 * A datagram socket without `AX25_PIDINCL` reads the whole information
-  of a frame, where the kernel removed its first octet; a frame from a
+  of a frame, where the kernel removed its first octet.  A frame from a
   neighbor with the `drop-first-datagram-octet` option loses that octet
-  as it did in the kernel.
+  once, when it is queued for the program.  The kernel removed an octet
+  from the queued frame at every call that read it, so a frame looked at
+  first with `MSG_PEEK` lost one octet to that call and another to the
+  read.
+* `AX25_PIDINCL` on a datagram or raw socket applies to the frames that
+  arrive after it is set.  lsockemud puts a frame in the form the program
+  reads when the frame arrives, where the kernel did so when the program
+  read it.  A frame that was waiting when the program set the option is
+  therefore read in the form it had without it.
 * A datagram written with `AX25_PIDINCL` and no octets has no PID,
   and is refused with `EINVAL`, where the kernel sent a UI frame that
   ended at its control field.
@@ -2187,7 +2196,10 @@ is the same code for each.
   address with no callsign named.
 * A ROSE `write` longer than the call's paclen goes as a sequence of
   DATA packets joined with the M bit, and a sequence that arrives is
-  read as one record.  The kernel's code for sending a sequence was
+  read as one record of up to 32639 octets, the most packetd puts
+  together.  packetd discards a longer sequence whole, and the program is
+  told nothing: the loss appears only in lsockemud's log, at the debug
+  level.  The kernel's code for sending a sequence was
   never compiled, and each write went as one DATA packet of up to 65535
   octets; the kernel read each DATA packet as a record, whatever its M
   bit.  When a `write` is longer than the circuit's largest packet,
@@ -2321,19 +2333,19 @@ commits it was built from, so a build from other commits is never used
 by mistake.
 
 From ax25-apps the programs are `call`, `listen`, `ax25mond`, `ax25rtd`
-and `ax25rtctl`.  From ax25-tools they are those
-that open an AX.25, NET/ROM, ROSE or packet socket or change an
-interface, and those `ax25d` starts on a socket it accepted.  The
-programs that work on kernel devices and line disciplines, such as
-`kissattach`, are left out.  A program of ours, linked with that
-`libax25` and with librax25, lists the ports `ax25_config_load_ports`
-loads from an `axports` the test writes.  `libax25` loads every entry,
-and it must give a device name only for those whose interface lsockemud
-serves and whose port the live packetd has.  `call` connects through lsockemud and packetd to another
-station, over AX.25, NET/ROM and ROSE, and exchanges text with it, and
-`listen` shows the frames of that exchange.  A program of ours that
-listens answers a call placed by the other station through its own
-packetd, and prints the caller's address that `accept` gave it.
+and `ax25rtctl`.  From ax25-tools they are those that open an AX.25,
+NET/ROM, ROSE or packet socket or change an interface, and those `ax25d`
+starts on a socket it accepted.  The programs that work on kernel
+devices and line disciplines, such as `kissattach`, are left out.  A
+program of ours, linked with that `libax25` and with librax25, lists the
+ports `ax25_config_load_ports` loads from an `axports` the test writes.
+`libax25` loads every entry, and it must give a device name only for
+those whose interface lsockemud serves and whose port the live packetd
+has.  `call` connects through lsockemud and packetd to another station,
+over AX.25, NET/ROM and ROSE, and exchanges text with it, and `listen`
+shows the frames of that exchange.  A program of ours that listens
+answers a call placed by the other station through its own packetd, and
+prints the caller's address that `accept` gave it.
 
 `libax25`'s functions that reach the system are tested in groups.  For
 each group a program of ours calls each function and prints what it
@@ -2379,14 +2391,14 @@ and `rose`, which show the near station's one route, its neighbor
 numbered 1, and the call's socket naming that neighbor.
 
 A program of ours writes 600 octets in one `write` on a ROSE socket, and
-the far station reads one packet of 600 octets, which its circuit counts
-as three DATA packets received.  When the near packetd's neighbor has
-`segment-unnegotiated` and `message-per-packet`, and the far packetd's
-has `segment-unnegotiated` and `long-data-packets`, each given before
-the route that names it, the same write is one DATA packet.  `call`
-cannot show either, since it writes a ROSE socket 128 octets at a time.
-After the far station clears its call with a cause, the same program
-reads `ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`,
+the far station reads one record of 600 octets, which reaches it in
+three DATA packets of 253, 253 and 94 octets.  When the near packetd's
+neighbor has `segment-unnegotiated` and `message-per-packet`, and the
+far packetd's has `segment-unnegotiated` and `long-data-packets`, each
+given before the route that names it, the same write is one DATA packet.
+`call` cannot show either, since it writes a ROSE socket 128 octets at a
+time.  After the far station clears its call with a cause, the same
+program reads `ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`,
 `ENOTCONN` from `getpeername` and `EPIPE` from a `write`.
 
 With no association for the test's user, the listening program binds
