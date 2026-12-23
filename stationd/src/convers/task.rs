@@ -15,13 +15,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::conference::{Conference, Id, Say};
 use crate::backlog::{self, Limits, Overrun};
-use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
+use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service};
 use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
 use urf::convers::protocol::Host;
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
-use urf::station::conference::{Conference as Which, Down, Event, Member, Node as Where, Topic};
+use urf::station::conference::{Conference as Which, Down, Event, Topic};
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
 use urf::types::station;
@@ -216,48 +216,38 @@ impl Convers {
         let mut said = Vec::new();
         for here in self.hub.serve(request) {
             said.extend(match here {
-                Here::Down(down) | Here::Posted(down) => self.heard(&down).0,
-                Here::Moved(arrived) => self.moved(&arrived),
+                Here::Down(client, down) => self.heard(client, &down),
+                Here::Moved(client, arrived) => self.moved(client, &arrived),
+                Here::Posted(_) => Vec::new(),
             });
         }
         (said, None)
     }
 
-    fn moved(&mut self, arrived: &Down) -> Vec<Say> {
+    fn moved(&mut self, client: ClientId, arrived: &Down) -> Vec<Say> {
         match &arrived.event {
-            Event::Arrived { topic: Topic::Convers(to), member } => {
-                self.conference.moved(&member.callsign, *to)
-            }
+            Event::Arrived { topic: Topic::Convers(to), .. } => self.conference.moved(client, *to),
             _ => Vec::new(),
         }
     }
 
-    fn heard(&mut self, down: &Down) -> (Vec<Say>, Option<Id>) {
-        let here = |member: &Member| (member.node == Where::Here).then(|| member.callsign.clone());
-        let said = match &down.event {
-            Event::Arrived { topic: Topic::Convers(to), member } => match here(member) {
-                Some(callsign) => self.conference.joined(&callsign, &member.attributes, *to),
-                None => Vec::new(),
-            },
-            Event::Departed { topic: Topic::Convers(from), member } => match here(member) {
-                Some(callsign) => self.conference.left(&callsign, *from),
-                None => Vec::new(),
-            },
-            Event::Changed { member, .. } => match here(member) {
-                Some(callsign) => self.conference.changed(&callsign, &member.attributes),
-                None => Vec::new(),
-            },
-            Event::Said { from, kind, text, to, .. } => match here(from) {
-                Some(callsign) => self.conference.said(&callsign, *kind, text, to.as_deref()),
-                None => Vec::new(),
-            },
-            Event::Invited { topic: Topic::Convers(channel), from, to } => match here(from) {
-                Some(callsign) => self.conference.invited(&callsign, to, *channel),
-                None => Vec::new(),
-            },
+    fn heard(&mut self, client: ClientId, down: &Down) -> Vec<Say> {
+        match &down.event {
+            Event::Arrived { topic: Topic::Convers(to), member } => {
+                self.conference.joined(client, &member.attributes, *to)
+            }
+            Event::Departed { topic: Topic::Convers(from), .. } => {
+                self.conference.left(client, *from)
+            }
+            Event::Changed { member, .. } => self.conference.changed(client, &member.attributes),
+            Event::Said { kind, text, to, .. } => {
+                self.conference.said(client, *kind, text, to.as_deref())
+            }
+            Event::Invited { topic: Topic::Convers(channel), to, .. } => {
+                self.conference.invited(client, to, *channel)
+            }
             _ => Vec::new(),
-        };
-        (said, None)
+        }
     }
 
     fn deliver(&mut self, (said, from): (Vec<Say>, Option<Id>)) {
@@ -451,6 +441,7 @@ mod tests {
 
     use crate::hub::listening::{self, Listener};
     use urf::convers::protocol::Channel;
+    use urf::station::conference::Node as Where;
 
     const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
     const WITHIN: Duration = Duration::from_secs(5);

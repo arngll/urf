@@ -72,6 +72,12 @@ addressed by name.  A circuit that reaches the conference at the conference's
 own address is asked for a name instead, unless its caller is one of the
 hosts in `services.convers.link`, which gets a link and no prompt.
 
+A member here is one session.  Two sessions of the same address are two
+members, each with a name and a channel of its own, and either can leave
+without the other.  The other hosts know a member only by name, so a
+caller who has not given one yet is not announced to them.  Giving the
+first name announces the caller, on the channel they are on by then.
+
 JNOS takes `name` only before a caller has one, and the wire has no
 command for a rename.  Here `name` can be used again, and the change is
 sent as the old name leaving the channel and the new one joining it.

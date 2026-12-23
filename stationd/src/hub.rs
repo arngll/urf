@@ -12,7 +12,7 @@ use urf::types::station;
 use urf::types::time::Clock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ClientId(u64);
+pub(crate) struct ClientId(pub(crate) u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Published {
@@ -61,8 +61,8 @@ pub(crate) struct Hub {
 }
 
 pub(crate) enum Here {
-    Down(Down),
-    Moved(Down),
+    Down(ClientId, Down),
+    Moved(ClientId, Down),
     Posted(Down),
 }
 
@@ -94,7 +94,7 @@ impl Hub {
     pub(crate) fn unseat(&mut self, client: ClientId) -> Vec<Here> {
         let topics = self.joined(client);
         let left = topics.iter().filter_map(|topic| self.leave(client, topic));
-        let left = left.map(Here::Down).collect();
+        let left = left.map(|down| Here::Down(client, down)).collect();
         self.seats.remove(&client);
         left
     }
@@ -129,8 +129,8 @@ impl Hub {
         self.publish(&arrived);
         let members = Some(self.members(topic));
         match left {
-            Some(_) => (vec![Here::Moved(arrived)], members),
-            None => (vec![Here::Down(arrived)], members),
+            Some(_) => (vec![Here::Moved(client, arrived)], members),
+            None => (vec![Here::Down(client, arrived)], members),
         }
     }
 
@@ -198,7 +198,7 @@ impl Hub {
         let changed = topics.iter().filter_map(|topic| {
             self.change(client, topic, |member| member.attributes.name = name.to_owned())
         });
-        changed.map(Here::Down).collect()
+        changed.map(|down| Here::Down(client, down)).collect()
     }
 
     pub(crate) fn set_topic(
@@ -406,7 +406,9 @@ pub(crate) enum Request {
 
 impl Hub {
     pub(crate) fn serve(&mut self, request: Request) -> Vec<Here> {
-        let one = |down: Option<Down>| down.map(Here::Down).into_iter().collect();
+        let one = |client: ClientId, down: Option<Down>| {
+            down.map(|down| Here::Down(client, down)).into_iter().collect()
+        };
         match request {
             Request::Seat { caller, reply } => {
                 let _ = reply.send(self.seat(caller));
@@ -418,16 +420,18 @@ impl Hub {
                 let _ = reply.send(members);
                 here
             }
-            Request::Leave { client, topic } => one(self.leave(client, &topic)),
+            Request::Leave { client, topic } => one(client, self.leave(client, &topic)),
             Request::Say { client, topic, kind, text, to } => {
-                one(self.say(client, topic, kind, text, to))
+                one(client, self.say(client, topic, kind, text, to))
             }
             Request::Update { client, topic, attributes } => {
-                one(self.change(client, &topic, |member| member.attributes = attributes))
+                one(client, self.change(client, &topic, |member| member.attributes = attributes))
             }
             Request::Rename { client, name } => self.rename(client, &name),
-            Request::Invite { client, to, topic } => one(self.invite(client, &to, &topic)),
-            Request::SetTopic { client, topic, text } => one(self.set_topic(client, topic, text)),
+            Request::Invite { client, to, topic } => one(client, self.invite(client, &to, &topic)),
+            Request::SetTopic { client, topic, text } => {
+                one(client, self.set_topic(client, topic, text))
+            }
             Request::Members { topic, reply } => {
                 let _ = reply.send(self.members(&topic));
                 Vec::new()

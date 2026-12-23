@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::hub::ClientId;
 use urf::convers::protocol::{Change, Channel, Host, Name};
 use urf::station::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
 use urf::types::time::Clock;
@@ -25,12 +26,6 @@ pub(crate) struct Member {
 }
 
 impl Member {
-    fn with(&self, attributes: &Attributes) -> Self {
-        let given = Name::new(attributes.name.trim());
-        let name = if given.is_empty() || given == self.name { self.name.clone() } else { given };
-        Self { name, personal: attributes.personal.clone(), ..self.clone() }
-    }
-
     fn data(&self) -> Host {
         Host::Data { user: self.name.clone(), host: self.host.clone(), text: self.personal.clone() }
     }
@@ -38,6 +33,37 @@ impl Member {
     fn data_if_any(&self) -> Option<Host> {
         if self.personal.is_empty() { None } else { Some(self.data()) }
     }
+}
+
+struct Caller {
+    name: Option<Name>,
+    channel: Channel,
+    personal: String,
+}
+
+impl Caller {
+    fn new(attributes: &Attributes, channel: Channel) -> Self {
+        Self { name: given(attributes), channel, personal: attributes.personal.clone() }
+    }
+
+    fn with(&self, attributes: &Attributes) -> Self {
+        let name = given(attributes).filter(|given| self.name.as_ref() != Some(given));
+        Self {
+            name: name.or_else(|| self.name.clone()),
+            channel: self.channel,
+            personal: attributes.personal.clone(),
+        }
+    }
+
+    fn member(&self, host: &Name) -> Option<Member> {
+        let name = self.name.clone()?;
+        let (channel, personal) = (self.channel, self.personal.clone());
+        Some(Member { name, host: host.clone(), channel, personal })
+    }
+}
+
+fn given(attributes: &Attributes) -> Option<Name> {
+    Some(Name::new(&attributes.name)).filter(|name| !name.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,8 +117,8 @@ fn seen(member: &Member) -> Seen {
 pub(crate) struct Conference {
     /// This host's name, as it goes on the wire.
     host: Name,
-    /// Members at this host, keyed by callsign.
-    local: BTreeMap<String, Member>,
+    /// Members at this host, keyed by session.
+    local: BTreeMap<ClientId, Caller>,
     /// Members at other hosts, keyed by name.
     remote: BTreeMap<Name, Remote>,
     /// The hosts we are linked to, keyed by link.
@@ -126,85 +152,87 @@ impl Conference {
         })
     }
 
+    fn local_member(&self, client: ClientId) -> Option<Member> {
+        self.local.get(&client)?.member(&self.host)
+    }
+
+    fn local_members(&self) -> impl Iterator<Item = Member> + '_ {
+        self.local.values().filter_map(|caller| caller.member(&self.host))
+    }
+
+    fn announced(&self, member: &Member) -> Vec<Say> {
+        std::iter::once(self.user(member, Change::Joined(member.channel)))
+            .chain(member.data_if_any().map(Say::Hosts))
+            .collect()
+    }
+
     pub(crate) fn joined(
         &mut self,
-        callsign: &str,
+        client: ClientId,
         attributes: &Attributes,
         to: Channel,
     ) -> Vec<Say> {
-        let name = match attributes.name.trim() {
-            "" => Name::new(&callsign.to_ascii_lowercase()),
-            given => Name::new(given),
-        };
-        let member = Member {
-            name,
-            host: self.host.clone(),
-            channel: to,
-            personal: attributes.personal.clone(),
-        };
-        let mut said = vec![self.user(&member, Change::Joined(to))];
-        said.extend(member.data_if_any().map(Say::Hosts));
-        self.local.insert(callsign.to_ascii_uppercase(), member);
-        said
+        self.local.insert(client, Caller::new(attributes, to));
+        self.local_member(client).map(|member| self.announced(&member)).unwrap_or_default()
     }
 
-    pub(crate) fn left(&mut self, callsign: &str, from: Channel) -> Vec<Say> {
-        let key = callsign.to_ascii_uppercase();
-        if self.local.get(&key).is_none_or(|member| member.channel != from) {
+    pub(crate) fn left(&mut self, client: ClientId, from: Channel) -> Vec<Say> {
+        if self.local.get(&client).is_none_or(|caller| caller.channel != from) {
             return Vec::new();
         }
-        let Some(gone) = self.local.remove(&key) else { return Vec::new() };
-        vec![self.user(&gone, Change::Left(from))]
+        let gone = self.local.remove(&client).and_then(|caller| caller.member(&self.host));
+        gone.map(|member| self.user(&member, Change::Left(from))).into_iter().collect()
     }
 
-    pub(crate) fn moved(&mut self, callsign: &str, to: Channel) -> Vec<Say> {
-        let Some(member) = self.local.get_mut(&callsign.to_ascii_uppercase()) else {
-            return Vec::new();
-        };
-        let from = std::mem::replace(&mut member.channel, to);
-        let member = member.clone();
-        vec![self.user(&member, Change::Moved { from, to })]
+    pub(crate) fn moved(&mut self, client: ClientId, to: Channel) -> Vec<Say> {
+        let Some(caller) = self.local.get_mut(&client) else { return Vec::new() };
+        let from = std::mem::replace(&mut caller.channel, to);
+        let member = self.local_member(client);
+        member.map(|member| self.user(&member, Change::Moved { from, to })).into_iter().collect()
     }
 
-    pub(crate) fn changed(&mut self, callsign: &str, attributes: &Attributes) -> Vec<Say> {
-        let Some(member) = self.local.get_mut(&callsign.to_ascii_uppercase()) else {
-            return Vec::new();
-        };
-        let now = member.with(attributes);
-        let was = std::mem::replace(member, now.clone());
-        if now.name != was.name {
-            let mut said = vec![
-                self.user(&was, Change::Left(was.channel)),
-                self.user(&now, Change::Joined(now.channel)),
-            ];
-            said.extend(now.data_if_any().map(Say::Hosts));
-            return said;
+    pub(crate) fn changed(&mut self, client: ClientId, attributes: &Attributes) -> Vec<Say> {
+        let was = self.local_member(client);
+        let Some(caller) = self.local.get_mut(&client) else { return Vec::new() };
+        *caller = caller.with(attributes);
+        let Some(now) = self.local_member(client) else { return Vec::new() };
+        match was {
+            Some(was) if was.name == now.name => {
+                if now.personal == was.personal {
+                    Vec::new()
+                } else {
+                    vec![Say::Hosts(now.data())]
+                }
+            }
+            Some(was) => {
+                let mut said = vec![self.user(&was, Change::Left(was.channel))];
+                said.extend(self.announced(&now));
+                said
+            }
+            None => self.announced(&now),
         }
-        if now.personal == was.personal { Vec::new() } else { vec![Say::Hosts(now.data())] }
     }
 
     pub(crate) fn said(
         &self,
-        callsign: &str,
+        client: ClientId,
         kind: Kind,
         text: &str,
         to: Option<&str>,
     ) -> Vec<Say> {
-        let Some(member) = self.local.get(&callsign.to_ascii_uppercase()) else {
-            return Vec::new();
-        };
+        let Some(member) = self.local_member(client) else { return Vec::new() };
         if kind == Kind::Notice {
             return Vec::new();
         }
         match to {
             None => vec![Say::Hosts(Host::Channel {
-                user: member.name.clone(),
+                user: member.name,
                 channel: member.channel,
                 text: text.to_owned(),
             })],
             Some(to) if self.remote.contains_key(&Name::new(to)) => {
                 vec![Say::Hosts(Host::Personal {
-                    from: member.name.clone(),
+                    from: member.name,
                     to: Name::new(to),
                     text: text.to_owned(),
                 })]
@@ -213,15 +241,13 @@ impl Conference {
         }
     }
 
-    pub(crate) fn invited(&self, callsign: &str, to: &str, channel: Channel) -> Vec<Say> {
-        let Some(member) = self.local.get(&callsign.to_ascii_uppercase()) else {
-            return Vec::new();
-        };
+    pub(crate) fn invited(&self, client: ClientId, to: &str, channel: Channel) -> Vec<Say> {
+        let Some(member) = self.local_member(client) else { return Vec::new() };
         let to = Name::new(to);
         if !self.remote.contains_key(&to) {
             return Vec::new();
         }
-        vec![Say::Hosts(Host::Invite { from: member.name.clone(), to, channel })]
+        vec![Say::Hosts(Host::Invite { from: member.name, to, channel })]
     }
 
     /// The links on which the conference reports what happens here, which
@@ -295,18 +321,16 @@ impl Conference {
 
     fn members_for(&self, link: Id) -> impl Iterator<Item = Host> + '_ {
         let at = self.at();
-        self.local
-            .values()
-            .chain(self.remote.values().filter(move |r| r.via != link).map(|r| &r.member))
-            .flat_map(move |m| {
-                let joined = Host::User {
-                    user: m.name.clone(),
-                    host: m.host.clone(),
-                    timestamp: at,
-                    change: Change::Joined(m.channel),
-                };
-                std::iter::once(joined).chain(m.data_if_any())
-            })
+        let elsewhere = self.remote.values().filter(move |r| r.via != link);
+        self.local_members().chain(elsewhere.map(|r| r.member.clone())).flat_map(move |m| {
+            let joined = Host::User {
+                user: m.name.clone(),
+                host: m.host.clone(),
+                timestamp: at,
+                change: Change::Joined(m.channel),
+            };
+            std::iter::once(joined).chain(m.data_if_any())
+        })
     }
 
     fn sender(&self, link: Id, name: &Name) -> Member {
@@ -505,8 +529,8 @@ impl Conference {
             .collect()
     }
 
-    fn local_named(&self, name: &Name) -> Option<&Member> {
-        self.local.values().find(|m| m.name == *name)
+    fn local_named(&self, name: &Name) -> Option<Member> {
+        self.local_members().find(|member| member.name == *name)
     }
 }
 

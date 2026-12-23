@@ -236,8 +236,8 @@ impl Chat {
 
     fn here(&mut self, here: &Here) {
         match here {
-            Here::Down(down) => self.heard(down),
-            Here::Moved(arrived) => self.moved(arrived),
+            Here::Down(_, down) => self.heard(down),
+            Here::Moved(_, arrived) => self.moved(arrived),
             Here::Posted(said) => self.posted(said),
         }
     }
