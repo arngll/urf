@@ -1193,7 +1193,10 @@ pub(crate) enum Rejected {
     Nothing,
     /// REJ has been sent, awaiting retransmission.
     Rej,
-    Srej(Vec<Seq>),
+    Srej {
+        asked: Vec<Seq>,
+        dropped: Vec<Seq>,
+    },
 }
 
 impl Rejected {
@@ -1208,25 +1211,38 @@ impl Rejected {
     fn srej(&mut self, missing: &[Seq]) {
         match self {
             Rejected::Rej => {}
-            Rejected::Nothing => *self = Rejected::Srej(missing.to_vec()),
-            Rejected::Srej(asked) => {
+            Rejected::Nothing => {
+                *self = Rejected::Srej { asked: missing.to_vec(), dropped: Vec::new() };
+            }
+            Rejected::Srej { asked, .. } => {
                 asked.retain(|ns| !missing.contains(ns));
                 asked.extend_from_slice(missing);
             }
         }
     }
 
-    fn arrived(&mut self, ns: Seq, in_sequence: bool) {
+    fn dropped(&mut self, ns: Seq) {
+        match self {
+            Rejected::Srej { dropped, .. } if !dropped.contains(&ns) => dropped.push(ns),
+            Rejected::Srej { .. } | Rejected::Rej | Rejected::Nothing => {}
+        }
+    }
+
+    fn arrived(&mut self, ns: Seq, in_sequence: bool) -> Vec<Seq> {
         match self {
             Rejected::Rej if in_sequence => *self = Rejected::Nothing,
-            Rejected::Srej(asked) => {
+            Rejected::Srej { asked, dropped } => {
                 asked.retain(|&missing| missing != ns);
+                dropped.retain(|&missing| missing != ns);
                 if asked.is_empty() {
+                    let never_asked_for = std::mem::take(dropped);
                     *self = Rejected::Nothing;
+                    return never_asked_for;
                 }
             }
             Rejected::Rej | Rejected::Nothing => {}
         }
+        vec![]
     }
 }
 
@@ -1784,7 +1800,7 @@ impl Connected {
         let modulus = self.modulus().value() as usize;
         let ahead = ns.distance_from(self.windows.rx.vr()) as usize;
         if ahead >= modulus - window_size && ahead < window_size {
-            self.reject_out_of_sequence(ctx);
+            self.reject_dropped(ctx, ns);
             return WindowEffects::NONE;
         }
 
@@ -1800,7 +1816,7 @@ impl Connected {
             // Above window — peer skipped sequence numbers (Error P).
             // Sequencing error, not flow control.  Trigger reject
             // recovery (REJ per §4.3.2.4), not RxBusy.
-            self.reject_out_of_sequence(ctx);
+            self.reject_dropped(ctx, ns);
             return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
                 ..WindowEffects::NONE
@@ -1831,7 +1847,7 @@ impl Connected {
 
         // The frame V(R) waited for ends the reject exception, so the
         // next loss is rejected in its turn (4.3.2.3, SDL C4.4c).
-        self.conditions.rejected.arrived(ns, in_sequence);
+        self.end_reject(ctx, ns, in_sequence);
 
         // Check for gaps requiring reject.
         self.reject_response(ctx, ns, in_sequence, old_high);
@@ -1846,6 +1862,18 @@ impl Connected {
             timers: Timers::start(TimerId::T2, ctx.params.resp_delay),
             ..WindowEffects::NONE
         }
+    }
+
+    fn end_reject(&mut self, ctx: &LinkContext, ns: Seq, in_sequence: bool) {
+        let never_asked_for = self.conditions.rejected.arrived(ns, in_sequence);
+        if !never_asked_for.is_empty() {
+            self.reject_out_of_sequence(ctx);
+        }
+    }
+
+    fn reject_dropped(&mut self, ctx: &LinkContext, ns: Seq) {
+        self.conditions.rejected.dropped(ns);
+        self.reject_out_of_sequence(ctx);
     }
 
     fn reaffirm(&mut self, ctx: &LinkContext) {

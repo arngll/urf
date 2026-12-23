@@ -39,9 +39,14 @@
 \* describes: a frame an SREJ has drawn since the poll is not sent
 \* again for the next SREJ with F set (sent_since_enquiry).
 \*
-\* What it leaves out.  Sequence numbers are counted, not taken
-\* modulo M, which is exact while k <= M/2, where state.rs's
-\* ambiguous band is empty.  Data goes one way, so no I frame of
+\* A frame is told from an old copy by its number modulo Modulus.
+\* With k past half of that, a frame at least Modulus - k ahead of V(R)
+\* may be an old one, and the receiver drops it (InBand).  It asks for
+\* a frame dropped while an SREJ stands by REJ, once every frame asked
+\* for by SREJ has arrived (urf-73c.20).
+\*
+\* What it leaves out.  Apart from that, sequence numbers are counted,
+\* not taken modulo M.  Data goes one way, so no I frame of
 \* ours carries N(R).  T1 runs out only when nothing is in flight or
 \* waiting, as in ax25_rej_recovery.tla.  An I frame sent again has
 \* P clear, where LinBPQ sets it.  No window here reaches the limit
@@ -96,6 +101,7 @@
 \*   ax25_srej_recovery_cost.cfg           the cost, multi-frame form
 \*   ax25_srej_recovery_cost_single.cfg    the cost, an SREJ for each
 \*   ax25_srej_recovery_progress.cfg       a count progress restarts
+\*   ax25_srej_recovery_band.cfg           k past half the modulus
 \* and these, each of which is expected to violate what it names:
 \*   ax25_srej_recovery_f_clear.cfg        NothingLost
 \*   ax25_srej_recovery_f_past_vr.cfg      FinalSrejIsTrue
@@ -110,6 +116,7 @@ EXTENDS Integers, Sequences, FiniteSets
 CONSTANTS
     Total,          \* I frames the peer's session writes
     Window,         \* k at both ends: frames outstanding, and room to receive
+    Modulus,        \* the modulus of the sequence numbers
     N2,             \* T1 expiries, and REJ bursts in a row, before giving up
     RestartsOnProgress,     \* T1 expiries are counted again from the last
                             \* frame that acknowledged something new
@@ -131,6 +138,7 @@ CONSTANTS
 
 ASSUME Total \in Nat \ {0}
 ASSUME Window \in Nat \ {0}
+ASSUME Modulus \in Nat /\ Modulus > Window
 ASSUME N2 \in Nat \ {0}
 ASSUME RestartsOnProgress \in BOOLEAN
 ASSUME MaxFaults \in Nat
@@ -162,6 +170,8 @@ VARIABLES
                 \*   buf         what it holds and the session has not taken
                 \*   rej         the reject exception: a REJ stands
                 \*   asked       frames asked for by SREJ and still missing
+                \*   dropped     frames dropped while `asked` was not empty,
+                \*               and not held since
                 \*   ack         an acknowledgment is owed, which T2 sends
                 \*   busy        its buffer filled, and has had no room since
                 \*   out         frames waiting to be sent
@@ -199,7 +209,7 @@ Init ==
             recovering |-> FALSE, rc |-> 0, requeued |-> FALSE,
             selected |-> {}, gaveup |-> FALSE]
     /\ r = [read |-> 0, vr |-> 0, buf |-> {}, rej |-> FALSE, asked |-> {},
-            ack |-> FALSE, busy |-> FALSE, out |-> <<>>]
+            dropped |-> {}, ack |-> FALSE, busy |-> FALSE, out |-> <<>>]
     /\ given = <<>>
     /\ to_r = <<>> /\ to_s = <<>>
     /\ faults = 0 /\ lost = 0 /\ again = 0 /\ rejected = 0
@@ -359,6 +369,23 @@ SayRej(rx) == Say([rx EXCEPT !.rej = TRUE], S("REJ", rx.vr, FALSE))
 OutOfSequence(rx) ==
     IF rx.rej \/ (KeepsApart /\ rx.asked # {}) THEN rx ELSE SayRej(rx)
 
+\* Whether frame `ns` may be an old one come again, by its number.
+InBand(rx, ns) ==
+    LET ahead == (ns - rx.vr) % Modulus
+    IN ahead >= Modulus - Window /\ ahead < Window
+
+\* A frame out of sequence that is not held.
+Drop(rx, ns) ==
+    OutOfSequence([rx EXCEPT !.dropped =
+        IF rx.asked # {} THEN @ \cup {ns} ELSE @])
+
+\* Once every frame asked for by SREJ has arrived, those dropped in the
+\* meantime are asked for by REJ.
+AskForDropped(rx) ==
+    IF rx.asked = {} /\ rx.dropped # {}
+    THEN OutOfSequence([rx EXCEPT !.dropped = {}])
+    ELSE rx
+
 \* What frame `ns`, now held, calls for.  Under selective reject that
 \* is the gap it revealed between the last frame held before it, `high`
 \* being one past that, and itself; a frame that fills a gap draws
@@ -377,7 +404,8 @@ Reject(rx, ns, inseq, high) ==
                     /\ ~(KeepsApart /\ rx.asked # {}) -> SayRej(rx)
               [] OTHER -> Select(rx, high..(ns - 1))
 
-\* An I frame arrives.  A full receiver drops it.  One taken already is
+\* An I frame arrives.  A full receiver drops it, and so does one that
+\* cannot tell it from an old one.  One taken already is
 \* answered RR at V(R), one above the window is out of sequence, and a
 \* copy of one held past V(R) is out of sequence in REJ mode and draws
 \* nothing otherwise.
@@ -385,13 +413,17 @@ Hear(rx, ns) ==
     LET buf == rx.buf \cup {ns}
         inseq == ns = rx.vr
         held == [rx EXCEPT !.buf = buf, !.vr = VrOf(rx, buf), !.ack = TRUE,
-                           !.rej = @ /\ ~inseq, !.asked = @ \ {ns}]
-        asked == Reject(held, ns, inseq, High(rx))
+                           !.rej = @ /\ ~inseq, !.asked = @ \ {ns},
+                           !.dropped = @ \ {ns}]
+        asked == Reject(AskForDropped(held), ns, inseq, High(rx))
     IN
     CASE Full(rx) -> rx
-      [] ~Full(rx) /\ ns < rx.vr -> Say(rx, S("RR", rx.vr, FALSE))
-      [] ~Full(rx) /\ ns >= rx.read + Window -> OutOfSequence(rx)
-      [] ~Full(rx) /\ ns \in rx.buf /\ ns > rx.vr ->
+      [] ~Full(rx) /\ InBand(rx, ns) -> Drop(rx, ns)
+      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns < rx.vr ->
+            Say(rx, S("RR", rx.vr, FALSE))
+      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns >= rx.read + Window ->
+            Drop(rx, ns)
+      [] ~Full(rx) /\ ~InBand(rx, ns) /\ ns \in rx.buf /\ ns > rx.vr ->
             IF Selective THEN rx ELSE OutOfSequence(rx)
       [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked)]
 
@@ -548,6 +580,11 @@ FinalSrejIsTrue ==
 \* missing.  Were this to fail, the sender would go back for a frame
 \* and everything after it, and send the same frame for the SREJ too.
 RejectsApart == ~(r.rej /\ r.asked # {})
+
+\* A frame is remembered as dropped only while a frame asked for by SREJ
+\* is missing: after that the REJ has asked for it.  Were this to fail, a
+\* dropped frame that was the last sent would wait for the sender's T1.
+DroppedAskedFor == r.dropped # {} => r.asked # {}
 
 \* Selective reject sends again no more I frames than the channel lost,
 \* where I frames are all it loses.  What counts is each frame an SREJ

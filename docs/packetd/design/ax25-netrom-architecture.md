@@ -4517,8 +4517,8 @@ After processing N(R) to acknowledge outgoing frames:
    frame's place, which the reordering ether showed (ukza-06x): lines
    heard twice and others never.  It is treated as out of sequence
    and answered with REJ(V(R)) once, whatever reject mode was settled
-   (unless a frame asked for by SREJ is still missing, when it draws
-   nothing), right either way: the sender
+   (or, where a frame asked for by SREJ is still missing, once that
+   one has arrived), right either way: the sender
    goes back to V(R), and a stale copy's data is acknowledged by the
    N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
    and mod 8 the link is go-back-N, as AX.25 2.0 is.
@@ -4636,9 +4636,17 @@ While a REJ stands, a newly revealed gap draws nothing, because the frames
 the REJ has sent again fill it.  While a selectively rejected frame is
 missing, no REJ goes: a gap too wide for SREJ is asked for by SREJ after
 all, since the alternative is to leave every frame of it to a timer, and a
-frame past the window or in the ambiguous band draws nothing.  A frame in
-the band is not kept, so where nothing follows it the peer's T1 is what
-brings it back (urf-73c.20).
+frame past the window or in the ambiguous band draws nothing when it
+comes.  Such a frame is not kept, and it may be the last the peer sent, so
+that no later frame shows it missing.  The record of what SREJ asked for
+therefore also names the frames dropped meanwhile, each until it comes
+again and is kept.  When the last selectively rejected frame has arrived,
+4.3.2.4 no longer holds REJ back, and if a dropped frame is still missing
+then, REJ goes at V(R).  With a window of five at modulo 8, frames 0, 2, 3
+and 4 draw SREJ(1), 4 being dropped, and frame 1 then draws REJ(4).  It is
+REJ and not SREJ because a frame in the band may be an old one come again:
+a peer can always go back to V(R), and an SREJ for a frame it has not sent
+would be error J there (urf-73c.20).
 
 A poll heard while a frame is missing, whether it comes in an enquiry or in
 an I frame, is answered with one SREJ whose N(R) is V(R) and whose F bit is
@@ -4675,9 +4683,11 @@ it is.
 
 `docs/packetd/formal/ax25_srej_recovery.tla` models this recovery, checked
 with TLC in all three reject modes over a channel that loses and copies
-frames.  It states that no frame leaves the send window before the
+frames, and in the multi-frame form with a window past half the modulus
+as well.  It states that no frame leaves the send window before the
 receiver has it, that an SREJ with F set is true, that a REJ and an SREJ
-never stand together, that recovery ends, and that where only I frames are
+never stand together, that a frame dropped while an SREJ stands is
+remembered only until it is asked for or comes again, that recovery ends, and that where only I frames are
 lost no more of them go again by SREJ than were lost.  With N2 small it also
 shows a sender giving up with nothing lost, and the same sender recovering
 with `n2-restarts-on-progress` on (urf-73c.11).
