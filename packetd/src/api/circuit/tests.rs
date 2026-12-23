@@ -641,6 +641,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         link: None,
         paclen: None,
         call: None,
+        through: None,
     });
     up.says(text("73"));
     assert_eq!(client.reads().await, read("73"));
