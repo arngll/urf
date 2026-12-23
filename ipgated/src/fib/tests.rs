@@ -102,6 +102,14 @@ fn an_address_says_whether_another_is_its_subnets_broadcast() {
     assert!(!here6().broadcast_is(Ipv4Addr::new(44, 0, 0, 255)));
 }
 
+#[test]
+fn a_subnet_of_31_or_32_bits_has_no_broadcast() {
+    let at = |prefix| Address { address: IpAddr::V4(Ipv4Addr::new(44, 0, 0, 0)), prefix };
+    assert!(at(30).broadcast_is(Ipv4Addr::new(44, 0, 0, 3)));
+    assert!(!at(31).broadcast_is(Ipv4Addr::new(44, 0, 0, 1)));
+    assert!(!at(32).broadcast_is(Ipv4Addr::new(44, 0, 0, 0)));
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
