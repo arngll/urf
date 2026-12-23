@@ -4434,6 +4434,34 @@ fn an_xid_asked_twice_and_then_a_sabme_on_a_recovering_link_make_one_with_what_t
 }
 
 #[test]
+fn a_copy_of_the_sabme_that_made_the_link_keeps_what_an_xid_after_it_agreed() {
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let call = remote_to_local::u_command(Unnumbered::Sabme, Poll::Poll);
+    let frames = vec![call.clone(), xid_command(&XID_128)];
+    let (link, sent) = hears(Link::Disconnected(Disconnected), &mut ctx, frames);
+    assert_eq!(sent, vec![ua_answer(), xid_answer(&XID_128)]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(call));
+    assert_eq!(effects, Effects { transmit: vec![ua_answer()], ..Effects::EMPTY });
+    assert_eq!(ctx.params, agreed_at(Modulus::Mod128));
+    assert_eq!(capacity(&link), 2);
+    assert!(ctx.segments());
+}
+
+#[test]
+fn a_copy_of_the_sabm_that_made_the_link_keeps_what_an_xid_after_it_agreed() {
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let call = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let frames = vec![call.clone(), xid_command(&XID_8)];
+    let (link, sent) = hears(Link::Disconnected(Disconnected), &mut ctx, frames);
+    assert_eq!(sent, vec![ua_answer(), xid_answer(&XID_8)]);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(call));
+    assert_eq!(effects, Effects { transmit: vec![ua_answer()], ..Effects::EMPTY });
+    assert_eq!(ctx.params, agreed_at(Modulus::Mod8));
+    assert_eq!(capacity(&link), 2);
+    assert!(ctx.segments());
+}
+
+#[test]
 fn the_reset_an_xid_came_just_before_is_reported_as_any_reset_is() {
     let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
     let link = up_by(&mut ctx, Unnumbered::Sabme);
