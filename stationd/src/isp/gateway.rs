@@ -584,6 +584,49 @@ mod tests {
         assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
     }
 
+    #[test]
+    fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.db");
+        let messages =
+            urf::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        let map = urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
+        let mut new = urf::test_util::new_message(
+            message::Type::Personal,
+            "W1AW",
+            "N7LEM",
+            "Map",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
+        new.attachments = vec![map.descriptor()];
+        let id =
+            messages.create_message_with_attachments(new, "text", &[map.data.to_vec()]).unwrap();
+        let config = IspConfig {
+            smtp: None,
+            pop3: None,
+            gmail_mode: false,
+            my_domain: "example.org".into(),
+            poll_interval: std::time::Duration::from_secs(60),
+            remote_email: None,
+        };
+        let isp = isp_remote_id();
+        enqueue_isp_messages(&messages, &config, &isp, jiff::Timestamp::UNIX_EPOCH);
+        let to_send = || -> Vec<(message::Id, Vec<urf::mail::Attachment>)> {
+            collect_queued_outbound(&messages, &config, &isp)
+                .into_iter()
+                .map(|outbound| (outbound.msg_id, outbound.email.attachments))
+                .collect()
+        };
+        assert_eq!(to_send(), [(id, vec![map])]);
+
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("DELETE FROM attachment_data", []).unwrap();
+
+        assert!(to_send().is_empty());
+        assert_eq!(messages.pending_for_remote(&isp).unwrap(), [id]);
+    }
+
     enum Step {
         Say(&'static str),
         Expect(&'static str),
