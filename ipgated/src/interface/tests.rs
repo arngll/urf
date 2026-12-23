@@ -1608,6 +1608,48 @@ async fn a_rose_interface_in_tap_mode_answers_for_its_hosts_and_calls_their_stat
     until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
 }
 
+#[tokio::test]
+async fn a_failed_call_in_tap_mode_writes_nothing_and_is_counted() {
+    let vc = in_vc_mode(interface("KZ2X-7", "ax0", vhf()));
+    let (running, recorder) = attached(tapped(vc)).await;
+    recorder.circuits_as(None);
+    running.kernel.sends(frame(W1AW_5_MAC, KZ2X_7_MAC, 0x0800, &packet(W1AW_AT)));
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn a_cleared_rose_call_in_tap_mode_writes_nothing_and_is_counted() {
+    let (running, recorder) = attached(tapped(rs0())).await;
+    recorder.rose_circuits_as(None);
+    let own = [0x06, 0, 0, 0, 0, 1];
+    let host = [0x06, 0, 0, 0, 0, 2];
+    let asked = ethernet_arp(Operation::Request, (own, HERE), (None, ROSE_HOST));
+    running.kernel.sends(frame(EVERYONE, own, 0x0806, &asked));
+    assert_eq!(written(&running.kernel).await.len(), 1);
+    running.kernel.sends(frame(host, own, 0x0800, &packet(ROSE_HOST)));
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn a_node_with_no_route_in_tap_mode_writes_nothing_and_is_counted() {
+    let (running, recorder) = attached(tapped(nr0())).await;
+    recorder.no_route_to(vec![id("K1ABC-4")]);
+    running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &packet(HOST)));
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
+async fn an_unacknowledged_packet_in_tap_mode_writes_nothing_and_is_counted() {
+    let (running, recorder) = on_arngll_tapped(4, 200).await;
+    recorder.acknowledges(false);
+    running.kernel.sends(frame(NA1SS_MAC, N6DRC_MAC, 0x0800, &packet(W1AW_AT)));
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
 async fn pacing(interface: config::Interface) -> (Handle, Paced, Arc<Kernel>) {
     let (double, _recorder) = Double::recording();
     let address = serve_at(double).await;
