@@ -40,9 +40,10 @@ impl Rose {
         let Ok(asked) = urf::codec::arp::parse_ethernet(payload) else {
             return shell.count(Why::Unreadable);
         };
-        if let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) {
-            shell.write(&answer).await;
-        }
+        let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) else {
+            return shell.count(Why::Unrouted);
+        };
+        shell.write(&answer).await;
     }
 
     async fn framed_ipv4(

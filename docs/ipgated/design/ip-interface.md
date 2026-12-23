@@ -858,8 +858,8 @@ address, which the kernel accepts.
 On a NET/ROM or ROSE interface nothing is sent on the air to resolve an
 address.  ipgated answers the kernel's ARP itself from the `host`
 entries, with the Ethernet address of the host's station.  If an address
-is in no `host` entry, ipgated does not answer, and the kernel gives up
-on it when its own ARP times out.  A TUN interface would have written
+is in no `host` entry, ipgated drops and counts the request, and the
+kernel gives up on it when its own ARP times out.  A TUN interface would have written
 host unreachable at once.
 
 ### Failure
