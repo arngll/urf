@@ -351,6 +351,7 @@ struct Attaching {
 impl Attaching {
     async fn run(self, router: watch::Receiver<Option<Arc<dyn session::Router>>>) {
         let handle = self.register().await;
+        let mut registrations = handle.registration();
         self.configure(&handle).await;
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
@@ -360,7 +361,6 @@ impl Attaching {
             let offered = self.ports.offered();
             listening::answer(&handle, listeners, self.identity.as_ref(), offered, station).await;
         };
-        let mut registrations = handle.registration();
         let reconfiguring = async {
             while registrations.changed().await.is_ok() {
                 self.configure(&handle).await;
