@@ -140,7 +140,7 @@ fn at(call: &str) -> Via<port::Num> {
 fn rose(neighbor: &str) -> RoseRoute {
     RoseRoute {
         prefix: Address::parse_str("3100000000").unwrap(),
-        mask: Mask::new(4).unwrap(),
+        digits: urf::wire::Bounded::new(4).unwrap(),
         neighbor: id(neighbor),
         port: port::num(1),
     }

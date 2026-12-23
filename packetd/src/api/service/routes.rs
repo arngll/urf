@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use packet_api::v1::ErrorReason;
-use protocol::rose::route::Mask;
 use tonic::Status;
 use urf::types::netrom::routing::{self, Word};
 use urf::types::station;
 use urf::wire::station::{Loopback, RouteRemove, Routes};
-use urf::wire::{Bounded, Malformed, ax25, netrom, rose, status};
+use urf::wire::{ax25, netrom, rose, status};
 
 use super::{Service, not_offered, stopping};
 use crate::identity::RoseRoute;
@@ -18,10 +17,9 @@ fn not_found(what: &str) -> Status {
 
 impl Service {
     pub(super) fn rose_route(&self, route: &rose::Route) -> Result<RoseRoute, Status> {
-        let mask = u8::try_from(route.digits.get()).ok().and_then(Mask::new);
         Ok(RoseRoute {
             prefix: route.prefix,
-            mask: mask.ok_or_else(|| Malformed::new("rose.digits", "not 0 to 10"))?,
+            digits: route.digits,
             neighbor: route.neighbor,
             port: self.port_named(&route.port, "rose.port")?,
         })
@@ -72,7 +70,7 @@ impl Service {
         let given = |route: &RoseRoute| {
             Some(rose::Route {
                 prefix: route.prefix,
-                digits: Bounded::new(u32::try_from(route.mask.digits()).ok()?)?,
+                digits: route.digits,
                 neighbor: route.neighbor,
                 port: self.port_name(route.port)?,
             })

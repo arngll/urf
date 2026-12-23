@@ -386,11 +386,7 @@ fn rose_setup(
     let mut table = protocol::rose::route::Routes::default();
     for (to, through) in routes {
         for neighbor in *through {
-            table.add(
-                x121(to),
-                protocol::rose::route::Mask::new(10).expect("a mask"),
-                via(neighbor),
-            );
+            table.add(x121(to).prefix(10), via(neighbor));
         }
     }
     rose::Setup {

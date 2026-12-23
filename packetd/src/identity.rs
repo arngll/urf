@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::netrom::routing::Via;
-use protocol::rose::route::Mask;
 use urf::types::arngll;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
-use urf::types::rose::Address;
+use urf::types::rose::{Address, Prefix};
 use urf::types::station;
+use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
@@ -144,12 +144,12 @@ impl StaticRoute {
     }
 }
 
-/// A static ROSE route: addresses whose first `mask` digits are the
+/// A static ROSE route: addresses whose first `digits` digits are the
 /// prefix's are reached through `neighbor` on `port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseRoute {
     pub(crate) prefix: Address,
-    pub(crate) mask: Mask,
+    pub(crate) digits: Bounded<0, 10>,
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Num,
 }
@@ -159,10 +159,12 @@ impl RoseRoute {
         Via { id: self.neighbor, port: self.port }
     }
 
+    fn counted(&self) -> Prefix {
+        self.prefix.prefix(self.digits.get())
+    }
+
     fn same_as(&self, other: &Self) -> bool {
-        self.mask == other.mask
-            && self.prefix.agrees_with(&other.prefix, self.mask.digits())
-            && self.via() == other.via()
+        self.counted() == other.counted() && self.via() == other.via()
     }
 }
 
@@ -249,7 +251,7 @@ impl Routes {
     pub(crate) fn rose_table(&self) -> protocol::rose::route::Routes<Via<port::Num>> {
         let mut routes = protocol::rose::route::Routes::default();
         for route in &self.rose {
-            routes.add(route.prefix, route.mask, route.via());
+            routes.add(route.counted(), route.via());
         }
         routes
     }

@@ -12,7 +12,7 @@ use super::{
     options, port_name, reasons, required, required_pair, span,
 };
 use crate::codec::rose::packet::Lci;
-use crate::types::rose::{Address, DIGITS, Digit, Prefix};
+use crate::types::rose::{Address, Digit, Prefix};
 use crate::types::{port, station, time};
 
 pub const DIGIPEATERS: usize = 6;
@@ -324,9 +324,12 @@ pub struct Route {
 }
 
 impl Route {
+    fn counted(&self) -> Prefix {
+        self.prefix.prefix(self.digits.get())
+    }
+
     pub(crate) fn is_alternate_of(&self, other: &Self) -> bool {
-        let digits = usize::try_from(self.digits.get()).unwrap_or(DIGITS);
-        self.digits == other.digits && self.prefix.agrees_with(&other.prefix, digits)
+        self.counted() == other.counted()
     }
 
     pub fn same_as(&self, other: &Self) -> bool {

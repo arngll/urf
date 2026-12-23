@@ -155,10 +155,6 @@ fn address(digits: &str) -> Address {
     Address::parse_str(digits).expect("an address")
 }
 
-fn all_digits() -> protocol::rose::route::Mask {
-    protocol::rose::route::Mask::new(10).expect("a mask")
-}
-
 fn far_end(prefix: &str, digits: u32, workarounds: Workarounds) -> protocol::rose::far_end::Table {
     [(address(prefix).prefix(digits), workarounds)].into_iter().collect()
 }
@@ -529,9 +525,8 @@ fn switching() -> (super::Rose, Neighbor, Neighbor) {
     let (mut rose, _switch) = rose_at(HERE);
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    rose.routes.add(address(THERE).prefix(10), l.via);
     (rose, l, r)
 }
 
@@ -804,8 +799,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
 #[test]
 fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     let (mut rose, l, r) = switching();
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address("2080123456"), all, l.via);
+    rose.routes.add(address("2080123456").prefix(10), l.via);
     r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
     assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
     r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
@@ -1122,8 +1116,7 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     rose.on_tapped(
         r.tapped(Some(session), &Packet { lci: lci(9), body: PacketBody::ClearConfirmation }),
     );
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
 
     let (mut reader, _writer) = place_call(&mut rose);
     assert_eq!(r.heard(), vec![restart_request()], "ours, asked for the call");
@@ -1144,10 +1137,9 @@ fn switching_three() -> (super::Rose, Neighbor, Neighbor, Neighbor) {
     let (mut rose, l, r) = switching();
     let m = Neighbor::linked(&mut rose, "N0M");
     rose.routes = protocol::rose::route::Routes::default();
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, m.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    rose.routes.add(address(THERE).prefix(10), m.via);
+    rose.routes.add(address(THERE).prefix(10), l.via);
     (rose, l, r, m)
 }
 
@@ -1401,10 +1393,9 @@ fn a_neighbor_that_answers_out_of_order_is_not_marked() {
 fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
     let (mut rose, l, r, _m) = switching_three();
     let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
-    rose.routes.add(address(THERE), all, unlinked);
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE).prefix(10), unlinked);
+    rose.routes.add(address(THERE).prefix(10), r.via);
     let call = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
@@ -1419,10 +1410,9 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
 fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
     let (mut rose, l, r, _m) = switching_three();
     let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
-    rose.routes.add(address(THERE), all, unlinked);
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE).prefix(10), unlinked);
+    rose.routes.add(address(THERE).prefix(10), r.via);
     let marked = rose.now;
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
     assert!(rose.is_out_of_order(unlinked));
@@ -1841,8 +1831,7 @@ fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
 fn a_call_for_an_address_this_switch_covers_is_its_own() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
     rose.coverage = vec![address("2043651009")];
-    let all = protocol::rose::route::Mask::new(4).expect("a mask");
-    rose.routes.add(address("2043000000"), all, r.via);
+    rose.routes.add(address("2043000000").prefix(4), r.via);
     r.sends(&mut rose, &call_for_a_user(THERE, "2043651009"));
     settle(&mut rose);
     assert_eq!(r.heard(), vec![], "not switched back");
@@ -1873,8 +1862,7 @@ fn a_call_from_this_node_to_its_own_address_is_put_through_to_the_user_on_the_us
     for to in [HERE, covered] {
         let (mut rose, r, mgmt_rx) = user_port_switch();
         rose.coverage = vec![address(covered)];
-        let all = protocol::rose::route::Mask::new(4).expect("a mask");
-        rose.routes.add(address("2043000000"), all, r.via);
+        rose.routes.add(address("2043000000").prefix(4), r.via);
         let mut caller = connected_here(&mut rose, to);
         let (key, origin, link) = link_to_the_user(&mgmt_rx);
         assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
@@ -2244,8 +2232,7 @@ fn a_clear_that_says_where_the_call_failed_tells_its_session() {
 fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     let (mut rose, _r, _mgmt_rx) = user_port_switch();
     let via = super::Via { id: id("N0L"), port: crate::port::num(1) };
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, via);
+    rose.routes.add(address(THERE).prefix(10), via);
     let (mut reader, _writer) = place_call(&mut rose);
     assert_eq!(told(&mut reader), vec![requested_on(via, 50)]);
     rose.link_up(via);
@@ -2977,7 +2964,7 @@ fn a_switched_call_sent_to_the_next_alternative_keeps_its_far_ends_options() {
 fn a_switched_call_sent_to_the_next_alternative_leaves_the_first_neighbors_options_behind() {
     let (mut rose, l, r) = switching_through_n0r_with(call_option(Workaround::LongDataPackets));
     let m = Neighbor::linked(&mut rose, "N0M");
-    rose.routes.add(address(THERE), all_digits(), m.via);
+    rose.routes.add(address(THERE).prefix(10), m.via);
     moved_from_r_to_m(&mut rose, &l, &r, &m);
     is_reset_for_a_long_data_packet(&mut rose, (&m, lci(1)), (&l, lci(7)));
 }
@@ -3007,8 +2994,7 @@ fn over_vhf() -> (super::Rose, Neighbor) {
 
 fn over_vhf_not_yet_reported() -> (super::Rose, Neighbor) {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
     (rose, r)
 }
 
@@ -3114,9 +3100,8 @@ fn routes_through(
     neighbors: &[super::Via<crate::port::Num>],
 ) -> protocol::rose::route::Routes<super::Via<crate::port::Num>> {
     let mut routes = protocol::rose::route::Routes::default();
-    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
     for &neighbor in neighbors {
-        routes.add(Address::parse_str("5050000000").expect("an address"), mask, neighbor);
+        routes.add(Address::parse_str("5050000000").expect("an address").prefix(4), neighbor);
     }
     routes
 }
@@ -3178,9 +3163,8 @@ fn a_rose_neighbors_link_is_placed_at_start_and_restarted_once_up() {
 #[test]
 fn a_link_is_placed_at_start_to_every_neighbor_of_every_route_once() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l(), named("N0R")]);
-    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
-    rose.routes.add(address("3100000000"), mask, named("N0M"));
-    rose.routes.add(address("3100000000"), mask, n0l());
+    rose.routes.add(address("3100000000").prefix(4), named("N0M"));
+    rose.routes.add(address("3100000000").prefix(4), n0l());
     rose.begin();
     assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L"), id("N0M"), id("N0R")]);
 }
@@ -3191,8 +3175,7 @@ fn a_change_of_routes_places_a_link_to_each_neighbor_named_first_by_any_of_them(
     rose.begin();
     assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L")]);
     let mut routes = routes_through(&[n0l(), named("N0R")]);
-    let mask = protocol::rose::route::Mask::new(4).expect("a mask");
-    routes.add(address("3100000000"), mask, named("N0M"));
+    routes.add(address("3100000000").prefix(4), named("N0M"));
     let now = rose.now;
     assert!(rose.step(Picked::Command(super::Command::Routes(routes)), now));
     assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0M"), id("N0R")]);
@@ -3365,9 +3348,8 @@ fn switching_through_n0r_with(options: NeighborOptions) -> (super::Rose, Neighbo
     let (_handle, mut rose) = super::build(super::Setup { switch, ..setup }, Instant::now());
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
-    rose.routes.add(address(THERE), all, l.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    rose.routes.add(address(THERE).prefix(10), l.via);
     (rose, l, r)
 }
 
@@ -3464,8 +3446,7 @@ fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, 
     let (_handle, mut rose) = super::build(super::Setup { switch, ..setup }, Instant::now());
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
-    let all = protocol::rose::route::Mask::new(10).expect("a mask");
-    rose.routes.add(address(THERE), all, r.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
     (rose, l, r)
 }
 
@@ -4212,7 +4193,7 @@ fn switching_through(
     let (mut rose, l, r) = switching();
     rose.routes = protocol::rose::route::Routes::default();
     for neighbor in neighbors {
-        rose.routes.add(address(THERE), all_digits(), *neighbor);
+        rose.routes.add(address(THERE).prefix(10), *neighbor);
     }
     (rose, l, r)
 }
@@ -4222,7 +4203,7 @@ fn switching_one_call_at_a_time() -> (super::Rose, Neighbor, Neighbor) {
     rose.max_calls = protocol::rose::neighbor::MaxCalls::try_from(1).expect("a limit");
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
-    rose.routes.add(address(THERE), all_digits(), r.via);
+    rose.routes.add(address(THERE).prefix(10), r.via);
     (rose, l, r)
 }
 

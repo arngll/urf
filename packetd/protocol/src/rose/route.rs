@@ -10,40 +10,21 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-use urf::types::rose::Address;
+use urf::types::rose::{Address, Prefix};
 
-/// How many digits of a prefix a route matches on: none, for a
-/// route that takes everything, to all ten of an X.121 address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Mask(u8);
-
-impl Mask {
-    /// `digits` as a mask, while it is no more than an address has.
-    pub fn new(digits: u8) -> Option<Self> {
-        (digits <= 10).then_some(Self(digits))
-    }
-
-    /// How many digits it matches on.
-    pub fn digits(self) -> usize {
-        usize::from(self.0)
-    }
-}
-
-/// A route: the addresses whose first `mask` digits are `prefix`'s
-/// are reached through `neighbors`.
+/// A route: the addresses `prefix` begins are reached through
+/// `neighbors`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route<N> {
     /// The address prefix.
-    pub prefix: Address,
-    /// How many digits of the prefix count.
-    pub mask: Mask,
+    pub prefix: Prefix,
     /// The neighbors that reach them.
     pub neighbors: Vec<N>,
 }
 
 impl<N> Route<N> {
     fn matches(&self, address: &Address) -> bool {
-        self.prefix.agrees_with(address, self.mask.digits())
+        self.prefix == address.prefix(self.prefix.digits())
     }
 }
 
@@ -60,19 +41,17 @@ impl<N> Default for Routes<N> {
 }
 
 impl<N: PartialEq> Routes<N> {
-    /// Reach `prefix` under `mask` digits through `neighbor`; a
-    /// route already there for that prefix and mask gains the
-    /// neighbor, after those it has.
-    pub fn add(&mut self, prefix: Address, mask: Mask, neighbor: N) {
-        let there = |r: &&mut Route<N>| r.mask == mask && r.matches(&prefix);
-        if let Some(route) = self.routes.iter_mut().find(there) {
+    /// Reach `prefix` through `neighbor`; a route already there for
+    /// that prefix gains the neighbor, after those it has.
+    pub fn add(&mut self, prefix: Prefix, neighbor: N) {
+        if let Some(route) = self.routes.iter_mut().find(|r| r.prefix == prefix) {
             if !route.neighbors.contains(&neighbor) {
                 route.neighbors.push(neighbor);
             }
             return;
         }
-        let at = self.routes.partition_point(|r| r.mask >= mask);
-        self.routes.insert(at, Route { prefix, mask, neighbors: vec![neighbor] });
+        let at = self.routes.partition_point(|r| r.prefix.digits() >= prefix.digits());
+        self.routes.insert(at, Route { prefix, neighbors: vec![neighbor] });
     }
 
     /// The neighbors `address` is reached through, best route first,

@@ -302,7 +302,7 @@ fn rose_has_taken_every_command(station: &Station) {
 fn route_through(neighbor: &str) -> RoseRoute {
     RoseRoute {
         prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
-        mask: protocol::rose::route::Mask::new(4).expect("a mask"),
+        digits: urf::wire::Bounded::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
     }

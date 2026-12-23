@@ -98,7 +98,7 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
     station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
     let route = crate::identity::RoseRoute {
         prefix: urf::types::rose::Address::parse_str("3100000000").unwrap(),
-        mask: protocol::rose::route::Mask::new(4).unwrap(),
+        digits: urf::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,
     };
@@ -120,7 +120,7 @@ async fn a_neighbor_a_rose_route_names_is_listed_with_its_rose_state_and_another
     }
     let route = crate::identity::RoseRoute {
         prefix: urf::types::rose::Address::parse_str("3100000000").unwrap(),
-        mask: protocol::rose::route::Mask::new(4).unwrap(),
+        digits: urf::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,
     };

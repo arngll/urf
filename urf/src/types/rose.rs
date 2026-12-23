@@ -126,10 +126,6 @@ impl Address {
         digits
     }
 
-    pub fn agrees_with(&self, other: &Self, digits: usize) -> bool {
-        self.nibbles().iter().zip(other.nibbles().iter()).take(digits).all(|(a, b)| a == b)
-    }
-
     pub fn prefix(&self, digits: u32) -> Prefix {
         let digits = digits.min(DIGITS as u32);
         let mut counted = [Digit(0); DIGITS];
