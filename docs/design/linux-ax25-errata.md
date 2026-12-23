@@ -35,12 +35,14 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  All of them were then confirmed on a running kernel by the
-tests in `packetd/tests/linux/errata.rs`, which run the out-of-tree
-modules, at the commit named under Sources, in a virtual machine whose
-AX.25 port is linked to packetd over AXUDP.  The kernel did what each R
-entry and A1 says, and each of those entries names the test that showed
-it.
+standards.  For each R entry and A1, the steps under "To reproduce" were
+then run on a kernel by the tests in `packetd/tests/linux/errata.rs`,
+which run the out-of-tree modules, at the commit named under Sources, in
+a virtual machine.  Where an entry needs the kernel's AX.25 port on the
+air, that port is linked over AXUDP either to packetd or to the test
+itself, which then plays the neighbor.  Each of those entries names its
+test and says what the test saw.  Whatever else an entry says of the
+kernel comes from the source alone.
 
 The libax25 and ax25-tools entries were found by reading the source at
 the commits named under Sources, which were the newest in each
@@ -65,8 +67,8 @@ By default urf follows the standard, or the documentation of the
 interface where that is what applies.  Where the kernel does otherwise
 and a station has to match it to interoperate, Linux's behavior is a
 setting that an operator turns on.  Each setting is scoped as narrowly
-as it can be: to a neighbor declared to be a Linux node, a range of ROSE
-addresses that Linux nodes serve, a call, or a socket.  Nothing in
+as it can be: to one neighbor, or to the ROSE addresses that begin with
+one prefix.  Nothing in
 packetd, in stationd (the daemon that runs the station's services) or in
 timberwolf (the modem) follows Linux for a station that has not asked
 for it.
@@ -409,7 +411,8 @@ that names the neighbor, the port and the option below.
 
 With the `segment-unnegotiated` option set for a neighbor, packetd does
 as Linux does on that neighbor's links: it segments its own layer 3
-traffic and its clients' packets, and reassembles the segments it
+traffic and its clients' packets, except that text on a modulo-8 link
+still goes in plain I frames, and it reassembles the segments it
 receives.  The alternative would be to split one ROSE or NET/ROM packet
 into several I frames, which the far end would read as several packets.
 The segments that packetd accepts are still subject to the length limit
@@ -509,7 +512,9 @@ messages (R4).  If the neighbor or far end of a client's call has the
 `message-per-packet` option, packetd sends each message as one DATA
 packet with the M bit clear, whatever its length.  Such a call reports
 as its largest packet the most that one DATA packet can carry on the
-link, and a longer write is refused.  A client can also achieve this on
+link, and packetd refuses a longer message.  lsockemud divides a longer
+write from a program that it serves into messages of that size.  A
+client can also achieve this on
 any call by raising the call's `paclen` option.  lsockemud does not set
 a paclen on a ROSE socket, so writes from a program that it serves are
 split at the call's paclen unless the call's neighbor or far end has
