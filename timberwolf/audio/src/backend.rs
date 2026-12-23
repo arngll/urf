@@ -110,49 +110,6 @@ pub enum BackendError {
     Other(String),
 }
 
-/// A backend that needs no sound card, for tests.
-///
-/// Its streams are not connected to each other: an input reads silence and
-/// an output discards what is written to it. [`loopback_pair`] returns an
-/// output and an input that are connected.
-pub struct LoopbackBackend {
-    _buffer_size: usize,
-}
-
-impl LoopbackBackend {
-    pub fn new(buffer_size: usize) -> Self {
-        Self { _buffer_size: buffer_size }
-    }
-}
-
-impl AudioBackend for LoopbackBackend {
-    fn open_input(
-        &self,
-        _device: &str,
-        _config: &StreamConfig,
-    ) -> Result<Box<dyn AudioInput>, BackendError> {
-        // The input is not connected to any output, so it reads silence.
-        Ok(Box::new(SilenceInput))
-    }
-
-    fn open_output(
-        &self,
-        _device: &str,
-        _config: &StreamConfig,
-    ) -> Result<Box<dyn AudioOutput>, BackendError> {
-        Ok(Box::new(NullOutput))
-    }
-
-    fn list_devices(&self) -> Vec<DeviceInfo> {
-        vec![DeviceInfo {
-            id: "loopback".into(),
-            name: "Loopback (test)".into(),
-            is_input: true,
-            is_output: true,
-        }]
-    }
-}
-
 /// Returns a connected output and input: samples written to the output can
 /// be read from the input. They share a ring buffer of `buffer_size`
 /// samples.
@@ -188,29 +145,6 @@ pub struct LoopbackInput {
 impl AudioInput for LoopbackInput {
     fn read(&mut self, buf: &mut [f32]) -> usize {
         self.cons.pop_slice(buf)
-    }
-}
-
-/// An input that produces silence.
-struct SilenceInput;
-
-impl AudioInput for SilenceInput {
-    fn read(&mut self, buf: &mut [f32]) -> usize {
-        buf.fill(0.0);
-        buf.len()
-    }
-}
-
-/// An output that discards its samples.
-struct NullOutput;
-
-impl AudioOutput for NullOutput {
-    fn write(&mut self, buf: &[f32]) -> usize {
-        buf.len()
-    }
-
-    fn unplayed(&self) -> Duration {
-        Duration::ZERO
     }
 }
 

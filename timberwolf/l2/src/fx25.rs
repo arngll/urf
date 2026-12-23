@@ -18,10 +18,6 @@
 
 use bytes::Bytes;
 
-/// RS field polynomial: GF(2^8) with primitive polynomial 0x11d, as in
-/// IL2P.
-const _GF_POLY: u32 = 0x11d;
-
 /// A correlation tag, and the RS code that it stands for.
 ///
 /// `n_radio` and `k_radio` are the block and data sizes as transmitted. The

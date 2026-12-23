@@ -452,12 +452,6 @@
   "timberwolf/audio/src/backend.rs::LoopbackOutput": {
     "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
   },
-  "timberwolf/audio/src/backend.rs::NullOutput": {
-    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
-  },
-  "timberwolf/audio/src/backend.rs::SilenceInput": {
-    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
-  },
   "timberwolf/audio/src/cpal_backend.rs::CpalInput": {
     "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
   },

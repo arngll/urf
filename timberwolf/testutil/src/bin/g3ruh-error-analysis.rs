@@ -29,7 +29,6 @@ fn decode_with_positions(
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = Vec::new();
     let mut sample_pos = 0usize;
-    let mut last_frame_pos = 0usize;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
         let symbols = demod.process(chunk);
@@ -40,7 +39,6 @@ fn decode_with_positions(
                 Ok(Some(frame)) => {
                     let time = sample_pos as f64 / f64::from(sr);
                     frames.push((time, frame.to_vec()));
-                    last_frame_pos = sample_pos;
                 }
                 Ok(None) => {}
                 Err(_) => hdlc = HdlcDecoder::new(),
@@ -48,7 +46,6 @@ fn decode_with_positions(
         }
         sample_pos += chunk.len();
     }
-    let _ = last_frame_pos;
     frames
 }
 

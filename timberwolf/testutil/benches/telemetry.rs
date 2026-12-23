@@ -217,7 +217,7 @@ fn bench_batched_lock(c: &mut Criterion) {
     let mut group = c.benchmark_group("telemetry/batched_lock");
 
     // At 48 kHz with 1024-sample chunks, a batch of 4 leaves about 85 ms
-    // between locks. That is the recommended size.
+    // between locks.
     for &batch_size in &[1, 4, 8, 16] {
         group.bench_function(format!("batch_{batch_size}_1reader"), |b| {
             let state = Arc::new(Mutex::new(TelemetryState::new()));

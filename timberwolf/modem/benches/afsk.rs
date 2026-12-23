@@ -136,10 +136,10 @@ fn bench_pipeline(c: &mut Criterion) {
     });
 
     // Every path of the production diversity configuration.
-    let six_paths = afsk_diversity_specs(SR);
+    let every_path = afsk_diversity_specs(SR);
 
-    c.bench_function("afsk/pipeline_6path_1024", |b| {
-        let mut p = Pipeline::from_specs(&six_paths, SR);
+    c.bench_function("afsk/pipeline_every_path_1024", |b| {
+        let mut p = Pipeline::from_specs(&every_path, SR);
         b.iter(|| {
             let r = p.process(black_box(&samples));
             black_box(r.iter().map(|v| v.len()).sum::<usize>())

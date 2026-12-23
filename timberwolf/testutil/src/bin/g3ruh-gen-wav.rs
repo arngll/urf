@@ -7,7 +7,6 @@
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::env;
 use twl2::hdlc_encode::hdlc_encode;
-use twmodem::g3ruh::descrambler::G3ruhScrambler;
 use twmodem::g3ruh::tx::G3ruh9600Tx;
 
 const SAMPLE_RATE: u32 = 48000;
@@ -28,20 +27,6 @@ fn main() {
         for bit_idx in (0..8).rev() {
             hdlc_bits.push((byte >> bit_idx) & 1 != 0);
         }
-    }
-
-    let mut scrambler = G3ruhScrambler::new();
-    // Preamble: scrambled zeros for clock sync.
-    let mut tx_bits: Vec<bool> = Vec::new();
-    for _ in 0..200 {
-        tx_bits.push(scrambler.scramble_bit(false));
-    }
-    for &bit in &hdlc_bits {
-        tx_bits.push(scrambler.scramble_bit(bit));
-    }
-    // Postamble.
-    for _ in 0..100 {
-        tx_bits.push(scrambler.scramble_bit(false));
     }
 
     // G3ruh9600Tx scrambles its input itself, so it is given the HDLC bits
