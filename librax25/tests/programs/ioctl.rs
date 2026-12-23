@@ -98,6 +98,36 @@ fn a_change_to_an_interface_the_kernel_lacks_is_asked_of_lsockemud_and_one_it_ha
     lsockemud.heard_nothing();
 }
 
+#[test]
+fn a_request_about_an_address_or_metric_on_a_socket_of_ours_is_einval_and_lsockemud_is_not_asked() {
+    let lsockemud = Lsockemud::new();
+    let program = Program::build("interface_address.c", Linking::Linked);
+    let program = program.start(lsockemud.path(), &[]);
+    let sockets = [(3, Family::Ax25), (6, Family::Netrom), (11, Family::Rose)]
+        .map(|(domain, family)| (domain, Socket::new(family, Kind::Seqpacket)));
+    for (domain, ours) in &sockets {
+        let made = Request::Socket { domain: *domain, kind: 5, protocol: 0 };
+        lsockemud.asked(made).alone().attaching(&done_with(Vec::new()), &ours.program);
+    }
+    let refused = "\x20 ioctl(SIOCGIFADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCSIFADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCGIFDSTADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCSIFDSTADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCGIFBRDADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCSIFBRDADDR): -1 EINVAL\n\
+                   \x20 ioctl(SIOCGIFNETMASK): -1 EINVAL\n\
+                   \x20 ioctl(SIOCSIFNETMASK): -1 EINVAL\n\
+                   \x20 ioctl(SIOCGIFMETRIC): -1 EINVAL\n\
+                   \x20 ioctl(SIOCSIFMETRIC): -1 EINVAL\n";
+    let expected = format!(
+        "socket(AF_AX25, SOCK_SEQPACKET, 0): descriptor EDOM\n{refused}\
+         socket(AF_NETROM, SOCK_SEQPACKET, 0): descriptor EDOM\n{refused}\
+         socket(AF_ROSE, SOCK_SEQPACKET, 0): descriptor EDOM\n{refused}"
+    );
+    assert_eq!(program.output(), expected);
+    lsockemud.heard_nothing();
+}
+
 fn ipv6_address(linking: Linking, arguments: &[&Path]) -> String {
     let lsockemud = Lsockemud::new();
     let program = Program::build("ipv6_address.c", linking);
