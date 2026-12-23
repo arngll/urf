@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tonic::Status;
 use urf::types::netrom::Alias;
@@ -26,6 +26,7 @@ pub(crate) fn stated(
         netrom: stated.netrom.map(|node| NetromNode {
             address: node.address,
             alias: node.alias.unwrap_or(Alias::BLANK),
+            own_addresses: node.own_addresses,
         }),
         rose: stated.rose.map(|node| RoseNode {
             ax25: node.ax25,
@@ -46,7 +47,7 @@ pub(crate) fn in_force(
         netrom: identity.netrom.map(|node| netrom::Node {
             address: node.address,
             alias: (!node.alias.is_blank()).then_some(node.alias),
-            own_addresses: BTreeSet::new(),
+            own_addresses: node.own_addresses,
         }),
         rose: identity.rose.map(|node| rose::Node {
             ax25: node.ax25,

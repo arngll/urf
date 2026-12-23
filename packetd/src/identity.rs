@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::netrom::routing::Via;
 use protocol::rose::route::Mask;
@@ -21,6 +21,13 @@ use crate::port;
 pub(crate) struct NetromNode {
     pub(crate) address: station::Id,
     pub(crate) alias: Alias,
+    pub(crate) own_addresses: BTreeSet<station::Id>,
+}
+
+impl NetromNode {
+    pub(crate) fn differs_only_in_own_addresses(&self, other: &Self) -> bool {
+        *self == Self { own_addresses: self.own_addresses.clone(), ..other.clone() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

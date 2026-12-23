@@ -165,7 +165,7 @@ pub(crate) enum Command {
         session: Attachment,
         placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
-    Advertising(Advertising),
+    Addresses(Addresses),
     Routes {
         reply: tokio::sync::oneshot::Sender<Snapshot>,
     },
@@ -179,9 +179,10 @@ pub(crate) enum Command {
     Shutdown,
 }
 
-pub(crate) enum Advertising {
+pub(crate) enum Addresses {
     Advertise { address: station::Id, alias: Alias, quality: Quality },
     Withdraw { address: station::Id, alias: Alias },
+    Own(BTreeSet<station::Id>),
 }
 
 pub(crate) enum RouteCommand {
@@ -243,13 +244,17 @@ impl Handle {
     /// Advertise `address` as an application of this node, under
     /// `alias`, at `quality`.
     pub(crate) fn advertise(&self, address: station::Id, alias: Alias, quality: Quality) {
-        let advertise = Advertising::Advertise { address, alias, quality };
-        let _ = self.commands.send(Command::Advertising(advertise));
+        let advertise = Addresses::Advertise { address, alias, quality };
+        let _ = self.commands.send(Command::Addresses(advertise));
     }
 
     pub(crate) fn withdraw(&self, address: station::Id, alias: Alias) {
-        let withdraw = Advertising::Withdraw { address, alias };
-        let _ = self.commands.send(Command::Advertising(withdraw));
+        let withdraw = Addresses::Withdraw { address, alias };
+        let _ = self.commands.send(Command::Addresses(withdraw));
+    }
+
+    pub(crate) fn own_are(&self, own_addresses: BTreeSet<station::Id>) {
+        let _ = self.commands.send(Command::Addresses(Addresses::Own(own_addresses)));
     }
 
     /// The table as it stands.
@@ -307,6 +312,7 @@ pub(crate) struct Setup {
     /// The name this node is known by, from its configuration.  An
     /// application that advertises one of its own replaces it.
     pub(crate) alias: Alias,
+    pub(crate) own_addresses: BTreeSet<station::Id>,
     pub(crate) config: NetromConfig,
     pub(crate) routes: Vec<StaticRoute>,
     /// Each port's NET/ROM policy.
@@ -491,6 +497,7 @@ impl Router {
                 ..Inp3Params::default()
             }),
         });
+        table.own_are(setup.own_addresses);
         let mut inp3_neighbors = BTreeSet::new();
         for route in &setup.routes {
             let via = route.via();
@@ -1057,13 +1064,14 @@ impl Router {
         self.table.heard_nodes(via, policy, &nodes);
     }
 
-    fn on_advertising(&mut self, advertising: &Advertising) {
-        match *advertising {
-            Advertising::Advertise { address, alias, quality } => {
+    fn on_addresses(&mut self, addresses: Addresses) {
+        match addresses {
+            Addresses::Advertise { address, alias, quality } => {
                 info!(%address, %alias, %quality, "advertising");
                 self.table.advertise(address, alias, quality);
             }
-            Advertising::Withdraw { address, alias } => self.table.withdraw(address, alias),
+            Addresses::Withdraw { address, alias } => self.table.withdraw(address, alias),
+            Addresses::Own(own_addresses) => self.table.own_are(own_addresses),
         }
     }
 
@@ -1072,7 +1080,7 @@ impl Router {
             Command::Connect { call, session, placed } => {
                 let _ = placed.send(self.connect(&call, session));
             }
-            Command::Advertising(advertising) => self.on_advertising(&advertising),
+            Command::Addresses(addresses) => self.on_addresses(addresses),
             Command::Routes { reply } => {
                 let _ = reply.send(self.snapshot());
             }

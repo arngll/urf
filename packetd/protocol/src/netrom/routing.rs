@@ -41,7 +41,7 @@
 mod aliases;
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
 
@@ -258,6 +258,14 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     /// reaches it, a circuit is up to it, or the operator locked it.
     fn is_kept(&self) -> bool {
         !self.routes.is_empty() || !self.inp3.is_empty() || self.active || self.locked
+    }
+
+    fn keep_only_what_is_configured(&mut self) {
+        *self = Self {
+            locked: self.locked,
+            routes: self.routes.iter().filter(|route| route.is_locked()).copied().collect(),
+            ..Self::new(self.id)
+        };
     }
 
     fn new(id: station::Id) -> Self {
@@ -499,6 +507,7 @@ pub struct Table<P> {
     /// Callsigns this node answers to itself, with their aliases and
     /// the quality each is advertised at.
     applications: BTreeMap<(station::Id, Alias), Quality>,
+    own_addresses: BTreeSet<station::Id>,
     /// This node's own entry, or an application's, has changed since
     /// the neighbors were last told what is new.
     own_new: bool,
@@ -512,12 +521,30 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
             applications: BTreeMap::new(),
+            own_addresses: BTreeSet::new(),
             own_new: false,
         }
     }
 
     pub fn advertise(&mut self, address: station::Id, alias: Alias, quality: Quality) {
         self.own_new |= self.applications.insert((address, alias), quality) != Some(quality);
+    }
+
+    pub fn own_are(&mut self, own_addresses: BTreeSet<station::Id>) {
+        self.own_addresses = own_addresses;
+        self.drop_routes_to_ourselves();
+    }
+
+    fn drop_routes_to_ourselves(&mut self) {
+        let ours: Vec<_> =
+            self.destinations.keys().copied().filter(|&id| self.is_our_own(id)).collect();
+        for id in ours {
+            if !self.forget(id)
+                && let Some(configured) = self.destinations.get_mut(&id)
+            {
+                configured.keep_only_what_is_configured();
+            }
+        }
     }
 
     /// What was new has been told to every neighbor.
@@ -553,7 +580,18 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
     /// Whether a frame for `callsign` is for this node.
     pub fn is_local(&self, callsign: station::Id) -> bool {
-        callsign == self.params.node || self.aliases_of(callsign).next().is_some()
+        self.is_our_own(callsign) || self.aliases_of(callsign).next().is_some()
+    }
+
+    pub fn is_our_own(&self, callsign: station::Id) -> bool {
+        callsign == self.params.node || self.own_addresses.contains(&callsign)
+    }
+
+    fn make_destination(&mut self, id: station::Id) -> Option<&mut Destination<P>> {
+        if self.is_local(id) {
+            return None;
+        }
+        reach(&mut self.destinations, id, self.params.max_destinations)
     }
 
     /// What the node is.
@@ -660,7 +698,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
         let quality = neighbor.quality;
         let obsolescence = Obsolescence::Count(self.params.obsolescence_init);
-        if let Some(d) = reach(&mut self.destinations, node, self.params.max_destinations)
+        if let Some(d) = self.make_destination(node)
             && !d.locked
         {
             d.offer(Route { via, quality, obsolescence });
@@ -669,7 +707,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
     /// A NODES broadcast heard from `from` on a port with this policy.
     /// A sender not yet a neighbor becomes one at the port's quality;
-    /// a sender is always a destination reachable through itself.  Our
+    /// a sender is a destination reachable through itself.  Our
     /// own broadcast, heard again through a digipeater, is nothing.
     pub fn heard_nodes(&mut self, from: Via<P>, port: Port, nodes: &Nodes) {
         let node = self.params.node;
@@ -703,8 +741,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// The sender of a broadcast is a destination reachable through
     /// itself, at the neighbor's quality, under the alias it gives.
     fn sender_reachable(&mut self, from: Via<P>, alias: Alias, neighbor_quality: Quality) {
-        let Params { obsolescence_init, max_destinations, .. } = self.params;
-        let Some(sender) = reach(&mut self.destinations, from.id, max_destinations) else {
+        let Params { obsolescence_init, .. } = self.params;
+        let Some(sender) = self.make_destination(from.id) else {
             return;
         };
         if !sender.locked {
@@ -770,15 +808,14 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// the sender's route when the entry withdraws it.  A withdrawal
     /// of what we never had is nothing.
     fn offer_or_withdraw(&mut self, from: Via<P>, entry: &NodesEntry, quality: Option<Quality>) {
-        let Params { obsolescence_init, max_destinations, .. } = self.params;
+        let Params { obsolescence_init, .. } = self.params;
         let Some(quality) = quality else {
             if let Some(destination) = self.destinations.get_mut(&entry.destination) {
                 destination.withdraw(from);
             }
             return;
         };
-        let Some(destination) = reach(&mut self.destinations, entry.destination, max_destinations)
-        else {
+        let Some(destination) = self.make_destination(entry.destination) else {
             return;
         };
         if !destination.locked {
@@ -841,9 +878,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn route(&mut self, frame: Frame) -> Routed<P> {
         let origin = frame.network.origin().id();
         let destination = frame.network.destination().id();
-        if !self.is_local(origin) {
-            reach(&mut self.destinations, origin, self.params.max_destinations);
-        }
+        self.make_destination(origin);
         if self.is_local(destination) {
             return Routed::Local(frame);
         }
@@ -932,7 +967,6 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let Some(peer) = self.neighbors.get(&from).and_then(|n| n.inp3) else {
             return;
         };
-        let max_destinations = self.params.max_destinations;
         for rip in &rif.rips {
             if self.is_local(rip.node) {
                 continue;
@@ -949,7 +983,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 continue;
             }
             let known = self.destinations.contains_key(&rip.node);
-            let Some(d) = reach(&mut self.destinations, rip.node, max_destinations) else {
+            let Some(d) = self.make_destination(rip.node) else {
                 continue;
             };
             // A lock is the NET/ROM route's (LinBPQ locks by

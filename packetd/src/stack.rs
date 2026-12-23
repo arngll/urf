@@ -8,7 +8,7 @@ use urf::types::station;
 
 use crate::config::{NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{
-    Applied, Configured, Identity, Neighbor, NotRemoved, RoseNode, RoseRoute, Routes,
+    Applied, Configured, Identity, Neighbor, NetromNode, NotRemoved, RoseNode, RoseRoute, Routes,
     UnknownNeighbor,
 };
 use crate::port;
@@ -128,10 +128,7 @@ impl Stack {
         for port in inner.switch.radio_ports() {
             inner.switch.answer_on(port, new.answers_on(port));
         }
-        let netrom_restarted = old.netrom != new.netrom;
-        if netrom_restarted {
-            inner.restart_netrom();
-        }
+        let netrom_restarted = inner.netrom_changed(old.netrom.as_ref(), new.netrom.as_ref());
         inner.rose_changed(old.rose.as_ref(), new.rose.as_ref());
         Ok(Outcome { applied, netrom_restarted })
     }
@@ -272,6 +269,7 @@ impl Inner {
             switch,
             node: node.address,
             alias: node.alias,
+            own_addresses: node.own_addresses,
             config: netrom.config.clone(),
             routes,
             ports: netrom.ports.clone(),
@@ -317,6 +315,22 @@ impl Inner {
         match rose::start(setup) {
             Ok(started) => *running = Some(started),
             Err(e) => tracing::error!(error = %e, "ROSE: the switch did not start"),
+        }
+    }
+
+    fn netrom_changed(&mut self, old: Option<&NetromNode>, new: Option<&NetromNode>) -> bool {
+        match (old, new) {
+            (old, new) if old == new => false,
+            (Some(old), Some(new)) if new.differs_only_in_own_addresses(old) => {
+                if let Some(router) = self.router() {
+                    router.own_are(new.own_addresses.clone());
+                }
+                false
+            }
+            _ => {
+                self.restart_netrom();
+                true
+            }
         }
     }
 
