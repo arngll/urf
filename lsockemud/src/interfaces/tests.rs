@@ -232,6 +232,46 @@ interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
     assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
 }
 
+fn node(address: &str, own_addresses: &[&str]) -> Node {
+    Node {
+        address: id(address),
+        alias: None,
+        own_addresses: own_addresses.iter().map(|&address| id(address)).collect(),
+    }
+}
+
+fn missing(node: Option<&Node>) -> Option<(String, station::Id)> {
+    let interfaces = interfaces();
+    interfaces.not_at(node).map(|(interface, at)| (interface.name.as_str().to_owned(), at))
+}
+
+#[test]
+fn a_netrom_interface_is_at_the_nodes_address_or_one_of_its_further_ones() {
+    assert_eq!(missing(Some(&node("KZ2X-2", &[]))), None);
+    assert_eq!(missing(Some(&node("KZ2X", &["KZ2X-5", "KZ2X-2"]))), None);
+}
+
+#[test]
+fn a_netrom_interface_at_any_other_address_is_named_with_it() {
+    let nr0 = Some(("nr0".to_owned(), id("KZ2X-2")));
+    assert_eq!(missing(None), nr0);
+    assert_eq!(missing(Some(&node("KZ2X", &["KZ2X-1", "KZ2X-3"]))), nr0);
+}
+
+#[test]
+fn ax25_and_rose_interfaces_need_no_netrom_address() {
+    let config = Config::parse(
+        r#"daemon { address unix "/run/packetd/sessions.sock"; }
+interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+interface "rose0" { rose { address "3100123456"; }; }
+"#,
+    )
+    .unwrap();
+    let interfaces = Interfaces::new(config.interfaces);
+    assert!(!interfaces.has_netrom());
+    assert_eq!(interfaces.not_at(None), None);
+}
+
 #[test]
 fn interfaces_the_kernel_has_none_of_are_not_shadowed() {
     assert_eq!(names(interfaces().shadowed().unwrap()), None);
