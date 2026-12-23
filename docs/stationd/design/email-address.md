@@ -44,6 +44,10 @@ in a B2 or ABTP header, which hold only station addresses.  The ISP
 gateway sends the message, and `resolve_outbound_email` gives SMTP the
 address as it was written.
 
+The gateway also sends packet mail for one BBS name, the one that
+`isp.remote_email` gives.  With `remote_email "ampr.org"`, a message to
+`VK2DOT @ AMPR.ORG` goes to `vk2dot@ampr.org`.
+
 ## What the ISP gateway does when a transfer fails
 
 A message leaves the send queue when the ISP's SMTP server has accepted
@@ -96,9 +100,9 @@ with 550 when the station runs no ISP gateway.
 
 Any other `user@domain` is TO `USER` at BBS `DOMAIN`, routed as packet
 mail.  The exception is a domain whose first label is this node's
-callsign.  It names this BBS, so the @ is dropped and the message stays
-here: `vk2dot@n7lem` and `vk2dot@n7lem.ampr.org` are both VK2DOT here at
-N7LEM.
+callsign, with any SSID or none.  It names this BBS, so the @ is dropped
+and the message stays here: `vk2dot@n7lem`, `vk2dot@n7lem-1` and
+`vk2dot@n7lem.ampr.org` are all VK2DOT here at N7LEM.
 
 A message that the SMTP server accepts is a `Delivery`, whose
 destination is the same `Destination` that a header holds.

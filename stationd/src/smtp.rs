@@ -313,7 +313,10 @@ fn recipient(
 }
 
 fn here(at: &message::At, node_id: &station::Id) -> bool {
-    at.split('.').next().is_some_and(|first| first.eq_ignore_ascii_case(&node_id.to_string()))
+    at.split('.')
+        .next()
+        .and_then(|first| station::Id::parse(first).ok())
+        .is_some_and(|bbs| bbs.operator() == node_id.operator())
 }
 
 // --- Server wiring ---
