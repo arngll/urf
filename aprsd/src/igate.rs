@@ -1187,6 +1187,38 @@ mod tests {
         assert_eq!(said(igate.process_is_packet(message, T + 1)), Vec::<String>::new());
     }
 
+    fn relayed(igate: &mut Igate, relay: &str, packet: &str) -> Vec<String> {
+        let info = format!("}}{packet}");
+        let path = Path::default();
+        said(igate.process_rf_frame(relay, "APRS", &path, info.as_bytes(), &port("vhf"), T))
+    }
+
+    #[test]
+    fn a_message_to_us_that_another_igate_relays_is_acknowledged_to_its_author_once() {
+        let mut igate = with_an_object(false);
+        let message = "W2XX>APRS,TCPIP,W1AW*::N7LEM-9  :hello{42";
+        assert_eq!(relayed(&mut igate, "W1AW", message), ["vhf: :W2XX     :ack42"]);
+        let again = "W2XX>APRS,TCPIP,W3XX*::N7LEM-9  :hello{42";
+        assert_eq!(relayed(&mut igate, "W3XX", again), Vec::<String>::new());
+        assert_eq!(
+            said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_ack_that_another_igate_relays_delivers_our_message() {
+        let mut igate = with_an_object(false);
+        assert_eq!(igate.queue_message("W2XX", "hello", T), Ok("1".to_owned()));
+        let ack = |addressee: &str| format!("W2XX>APRS,TCPIP,W1AW*::{addressee:<9}:ack1");
+        assert_eq!(relayed(&mut igate, "W1AW", &ack("W3XX")), Vec::<String>::new());
+        assert_eq!(
+            relayed(&mut igate, "W1AW", &ack("N7LEM-9")),
+            [r#"MessageDelivered { msg_no: "1" }"#]
+        );
+        assert_eq!(igate.messages.pending_count(), 0);
+    }
+
     #[test]
     fn an_ack_from_aprs_is_delivers_our_message() {
         let mut igate = with_an_object(false);
