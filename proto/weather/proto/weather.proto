@@ -15,7 +15,7 @@ service Weather {
 message CurrentRequest {}
 
 // The conditions at one time.  A field the station does not measure
-// is absent.  Units are SI.
+// is absent.
 message Report {
   // The direction the wind blows from, in degrees from true north.
   optional double wind_direction_deg = 1;
@@ -24,10 +24,11 @@ message Report {
   // The highest gust in the last five minutes, in meters per second.
   optional double wind_gust_m_s = 3;
   optional double temperature_c = 4;
-  // Rain, in millimeters: in the last hour, in the last 24 hours, and
-  // since local midnight.
+  // Rain in the last hour, in millimeters.
   optional double rain_last_hour_mm = 5;
+  // Rain in the last 24 hours, in millimeters.
   optional double rain_last_24h_mm = 6;
+  // Rain since local midnight, in millimeters.
   optional double rain_since_midnight_mm = 7;
   // Relative humidity, 0 to 100.
   optional double humidity_percent = 8;

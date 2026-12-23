@@ -69,7 +69,7 @@ message SignalReport {
   float snr_db = 3;
 
   // Number of RS symbol errors corrected (FX.25, IL2P).
-  // Zero for HDLC (no FEC). -1 if not applicable.
+  // Zero for HDLC (no FEC).
   int32 rs_corrections = 4;
 }
 
@@ -214,8 +214,8 @@ enum Modulation {
   MODULATION_UNKNOWN   = 0;
   MODULATION_AFSK1200  = 1;  // Bell 202 AFSK, 1200 baud
   MODULATION_G3RUH9600 = 2;  // G3RUH scrambled GFSK, 9600 baud
-  MODULATION_QPSK      = 3;  // QPSK (rate/application TBD)
-  MODULATION_OQPSK     = 4;  // Offset QPSK (rate/application TBD)
+  MODULATION_QPSK      = 3;  // QPSK
+  MODULATION_OQPSK     = 4;  // Offset QPSK
 }
 
 enum Framing {
