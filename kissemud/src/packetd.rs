@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use urf::packet;
 use urf::types::{port, station};
 use urf::wire::ax25::{self, ClientPid};
-use urf::wire::calls::{Ax25, Cause};
+use urf::wire::calls::{Ax25, Cause, Figures};
 use urf::wire::monitor::{Ax25Filter, Direction, Watch, Watched};
 use urf::wire::{Bounded, Settings};
 
@@ -100,7 +100,17 @@ pub(crate) async fn dial(address: &urf::dial::Address) -> Client {
 pub(crate) struct Outstanding {
     pub(crate) unsent: u32,
     pub(crate) unacked: u32,
-    pub(crate) tries: u32,
+    pub(crate) sent_again: u64,
+}
+
+impl From<Figures> for Outstanding {
+    fn from(figures: Figures) -> Self {
+        Self {
+            unsent: figures.unsent,
+            unacked: figures.unacknowledged,
+            sent_again: figures.retransmissions,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,6 +129,10 @@ pub(crate) struct Uplink {
 impl Uplink {
     pub(crate) async fn send(&self, data: Vec<u8>) {
         let _ = self.writer.write(data.into(), self.paclen).await;
+    }
+
+    pub(crate) async fn outstanding(&self) -> Result<Outstanding, Error> {
+        Ok(self.writer.status().await?.figures.into())
     }
 
     pub(crate) async fn disconnect(&self) {

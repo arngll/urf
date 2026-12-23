@@ -7,7 +7,7 @@ use urf::wire::ax25;
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::config::Streams;
-use crate::packetd;
+use crate::packetd::{self, Outstanding};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
 
@@ -50,7 +50,18 @@ struct Channel {
     link: Link,
     status: VecDeque<String>,
     data: VecDeque<Vec<u8>>,
-    outstanding: packetd::Outstanding,
+}
+
+impl Channel {
+    fn status_line(&self, outstanding: Outstanding) -> String {
+        let state = match self.link {
+            Link::Down => 0,
+            Link::Calling(_) => 1,
+            Link::Up(_) => 4,
+        };
+        let Outstanding { unsent, unacked, sent_again } = outstanding;
+        format!("{} {} {unsent} {unacked} {sent_again} {state}", self.status.len(), self.data.len())
+    }
 }
 
 struct Heard {
@@ -88,7 +99,6 @@ impl Session {
                     link: Link::Down,
                     status: VecDeque::new(),
                     data: VecDeque::new(),
-                    outstanding: packetd::Outstanding::default(),
                 })
                 .collect(),
             unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: ax25::Path::DIRECT },
@@ -276,15 +286,10 @@ impl Session {
         let Some(c) = self.channel(channel) else {
             return reply(channel, Code::Error, "INVALID CHANNEL NUMBER");
         };
-        let state = match c.link {
-            Link::Down => 0,
-            Link::Calling(_) => 1,
-            Link::Up(_) => 4,
-        };
-        let packetd::Outstanding { unsent, unacked, tries } = c.outstanding;
-        let text =
-            format!("{} {} {unsent} {unacked} {tries} {state}", c.status.len(), c.data.len());
-        reply(channel, Code::Message, &text)
+        if matches!(c.link, Link::Up(_)) {
+            return vec![Action::Outstanding { stream: channel - 1 }];
+        }
+        reply(channel, Code::Message, &c.status_line(Outstanding::default()))
     }
 
     fn mycall(&mut self, channel: u8, args: &str) -> Vec<Action> {
@@ -345,7 +350,6 @@ impl Session {
             return reply(channel, Code::Error, "CHANNEL NOT CONNECTED");
         };
         c.link = Link::Down;
-        c.outstanding = packetd::Outstanding::default();
         c.status.push_back(format!("({channel}) DISCONNECTED fm {remote}"));
         let mut actions = reply(channel, Code::Ok, "");
         actions.push(Action::Disconnect { stream: channel - 1 });
@@ -504,6 +508,13 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
+    fn on_outstanding(&mut self, stream: u8, outstanding: Outstanding) -> Vec<Action> {
+        let channel = stream + 1;
+        let Some(c) = self.channel(channel) else { return Vec::new() };
+        let text = c.status_line(outstanding);
+        reply(channel, Code::Message, &text)
+    }
+
     fn on_reset(&mut self, stream: u8) -> Vec<Action> {
         self.tell(stream, |channel, remote| format!("({channel}) LINK RESET fm {remote}"));
         Vec::new()
@@ -518,7 +529,6 @@ impl FrontEnd for Session {
         self.tell(stream, |channel, remote| format!("({channel}) DISCONNECTED fm {remote}"));
         if let Some(c) = self.channel(stream + 1) {
             c.link = Link::Down;
-            c.outstanding = packetd::Outstanding::default();
         }
         Vec::new()
     }
@@ -679,7 +689,7 @@ mod tests {
         assert_eq!(said(&mut s, 2, "C 1234567890"), reply(2, 2, "INVALID CALLSIGN"));
         assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "0 0 0 0 0 1"));
         assert_eq!(s.on_connected(0), []);
-        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 0 0 0 4"));
+        assert_eq!(command(&mut s, 1, "L"), [Action::Outstanding { stream: 0 }]);
         assert_eq!(said(&mut s, 1, "G"), reply(1, 3, "(1) CONNECTED to W1AW"));
         assert_eq!(said(&mut s, 1, "G"), [1, 0]);
         assert_eq!(said(&mut s, 1, "C"), reply(1, 1, "W1AW"));
@@ -714,7 +724,7 @@ mod tests {
         assert_eq!(s.on_data_received(0, b"hello\r"), []);
         let long = [b'x'; 300];
         s.on_data_received(0, &long);
-        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 3 0 0 0 4"));
+        assert_eq!(sent(&s.on_outstanding(0, Outstanding::default())), reply(1, 1, "1 3 0 0 0 4"));
         assert_eq!(said(&mut s, 1, "G0"), counted(1, 7, b"hello\r"));
         assert_eq!(said(&mut s, 1, "G1"), reply(1, 3, "(1) CONNECTED to KZ2X"));
         assert_eq!(said(&mut s, 1, "G1"), [1, 0]);
@@ -736,11 +746,13 @@ mod tests {
     }
 
     #[test]
-    fn l_reports_a_channel_up_with_nothing_outstanding() {
+    fn l_asks_packetd_what_is_outstanding_only_on_a_channel_that_is_up() {
         let mut s = host_session();
         command(&mut s, 1, "C KZ2X");
         s.on_connected(0);
-        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 0 0 0 4"));
+        assert_eq!(command(&mut s, 1, "L"), [Action::Outstanding { stream: 0 }]);
+        let outstanding = Outstanding { unsent: 3, unacked: 2, sent_again: 5 };
+        assert_eq!(sent(&s.on_outstanding(0, outstanding)), reply(1, 1, "1 0 3 2 5 4"));
         assert_eq!(said(&mut s, 2, "L"), reply(2, 1, "0 0 0 0 0 0"));
         s.on_disconnected(0);
         assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "2 0 0 0 0 0"));

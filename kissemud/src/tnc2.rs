@@ -518,6 +518,10 @@ impl FrontEnd for Session {
         actions
     }
 
+    fn on_outstanding(&mut self, _stream: u8, _outstanding: packetd::Outstanding) -> Vec<Action> {
+        Vec::new()
+    }
+
     fn on_unproto_sent(&mut self) -> Vec<Action> {
         Vec::new()
     }

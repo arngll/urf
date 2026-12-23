@@ -158,6 +158,11 @@ impl<P: Calls> Writer<P> {
         self.largest.known()
     }
 
+    pub async fn status(&self) -> Result<CircuitStatus<P>, Error> {
+        let descriptor = self.descriptor.upgrade().ok_or(Gone::Ended)?;
+        descriptor.status().await
+    }
+
     async fn largest_for(&self, length: usize) -> u32 {
         if self.largest.still_covers(length) {
             return self.largest.known();

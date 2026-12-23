@@ -2,7 +2,10 @@
 
 use std::io::Read;
 
-use urf::types::station;
+use urf::types::{port, station};
+use urf::wire::ax25::{Effective, Established, Path, Version};
+use urf::wire::calls::Figures;
+use urf::wire::link::{Link, Medium};
 
 use super::*;
 use crate::config::Streams;
@@ -83,5 +86,65 @@ async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall
         called.push(what);
     }
     assert_eq!(called, ["register", "monitor"]);
+    emulating.abort();
+}
+
+fn established() -> Established {
+    Established {
+        remote: station::Id::parse("W1AW").unwrap(),
+        local: station::Id::parse("N7LEM-7").unwrap(),
+        via: Path::DIRECT,
+        effective: Effective {
+            version: Some(Version::V2_0),
+            modulus: None,
+            window: 4,
+            n1: 256,
+            paclen: 256,
+            pid: 0xF0,
+            compression: false,
+        },
+        largest_packet: 256,
+        link: Link {
+            port: port::Name::parse("vhf").unwrap(),
+            medium: Medium::Wire,
+            bit_rate: 1200,
+            largest_frame: 330,
+        },
+    }
+}
+
+async fn host_command(mut terminal: std::fs::File, command: &str) -> (std::fs::File, String) {
+    let mut frame = vec![1, 1, u8::try_from(command.len() - 1).unwrap()];
+    frame.extend_from_slice(command.as_bytes());
+    std::io::Write::write_all(&mut terminal, &frame).unwrap();
+    read_until(terminal, "\0").await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn host_modes_l_reports_what_packetd_says_is_outstanding_on_the_call() {
+    let (double, recorder) = urf::packet::double::Double::recording();
+    recorder.circuits_as(Some(established()));
+    recorder.figures_as(Some(Figures {
+        unsent: 3,
+        unacknowledged: 2,
+        retransmissions: 5,
+        ..Figures::default()
+    }));
+    let address = urf::packet::double::serve_at(double).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (master, config) = tnc(dir.path());
+    let config = Port { mode: Mode::Wa8ded, ..config };
+    let mut terminal = open(&config.pty_path);
+    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+
+    std::io::Write::write_all(&mut terminal, b"\x1bJHOST1\r").unwrap();
+    let (mut terminal, mut reply) = host_command(terminal, "C W1AW").await;
+    assert_eq!(reply, "\x01\0");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !reply.ends_with(" 4\0") {
+        assert!(tokio::time::Instant::now() < deadline, "the call is not up; L says {reply:?}");
+        (terminal, reply) = host_command(terminal, "L").await;
+    }
+    assert_eq!(reply, "\x01\x011 0 3 2 5 4\0");
     emulating.abort();
 }

@@ -74,7 +74,9 @@ paclen, so its calls use packetd's own.
 
 For a channel with a call on it, host mode's `L` command reports the
 number of frames packetd has not sent, the number the far end has not
-acknowledged, and the link's tries, all as packetd counts them.
+acknowledged, and the number packetd has sent again since the call
+connected.  A WA8DED TNC gives the tries of the current frame in the
+last place, which packetd does not report.
 
 If packetd refuses to monitor or to send an UNPROTO frame, the program
 is told.  In TNC2 command mode it sees `*** MONITOR FAILED: ` or

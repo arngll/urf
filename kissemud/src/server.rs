@@ -18,7 +18,7 @@ use tracing::{debug, error, info, trace, warn};
 use urf::wire::monitor;
 
 use crate::config::{Mode, Port};
-use crate::packetd::{self, Circuit, Event, Paclen, Uplink};
+use crate::packetd::{self, Circuit, Event, Outstanding, Paclen, Uplink};
 use crate::pty::{PtyConfig, open_pty};
 use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
@@ -240,6 +240,14 @@ impl Emulator {
         }
     }
 
+    async fn outstanding(&self, stream: u8) -> Outstanding {
+        let Some(up) = self.uplinks.get(&stream) else { return Outstanding::default() };
+        up.outstanding().await.unwrap_or_else(|e| {
+            warn!("TNC stream {stream}: packetd does not say what is outstanding: {e}");
+            Outstanding::default()
+        })
+    }
+
     /// Carry out the actions produced by the state machine.
     async fn dispatch(&mut self, actions: Vec<Action>) -> Result<(), Error> {
         for action in actions {
@@ -268,6 +276,11 @@ impl Emulator {
                     if let Some(up) = self.uplinks.get(&stream) {
                         up.send(data).await;
                     }
+                }
+                Action::Outstanding { stream } => {
+                    let outstanding = self.outstanding(stream).await;
+                    let actions = self.session.on_outstanding(stream, outstanding);
+                    Box::pin(self.dispatch(actions)).await?;
                 }
                 Action::Paclen(paclen) => self.paclen = Some(paclen),
                 Action::Monitor(true) => self.monitor().await?,
