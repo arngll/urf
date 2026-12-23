@@ -1235,6 +1235,26 @@ fn a_call_comes_from_the_address_it_is_placed_at_if_that_is_the_stations_own_els
 }
 
 #[test]
+fn a_call_names_the_link_its_first_neighbor_placed_to_another_of_our_addresses() {
+    let (mut router, small, _large, _frames) = test_router();
+    let key = LinkKey::between(small, "VK2AAA", "NJ7P-5");
+    let (_link, session) = session::attach();
+    let data = Bytes::from_static(&[inp3::RIF_SIGNATURE]);
+    let tapped = Tapped { key, data, session: Some(session) };
+    assert!(router.step(Picked::Tap(tapped), router.now));
+    let (placed, mut caller) = places(&mut router, calling(id("VK2AAA"), id("N7LEM")));
+    assert_eq!(placed, Ok(id("VK2AAA")));
+    let told: Vec<Received> = std::iter::from_fn(|| caller.try_recv()).collect();
+    assert_eq!(
+        told,
+        [
+            Received::Progress(Progress::Linked(key)),
+            Received::Progress(Progress::Attempt { number: 1, of: 6 }),
+        ]
+    );
+}
+
+#[test]
 fn a_call_goes_by_the_first_neighbor_it_names_whatever_the_table_says() {
     let (mut router, small, large, _frames) = test_router();
     let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });

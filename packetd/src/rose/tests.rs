@@ -2219,6 +2219,29 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     assert_eq!(told(&mut reader), vec![linked(via)]);
 }
 
+#[test]
+fn a_call_names_the_link_its_neighbor_placed_to_another_of_our_addresses() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (r, session) = Neighbor::new("N0R");
+    let through = crate::switch::LinkKey::between(crate::port::num(1), "N0R", "NJ7P-5");
+    rose.on_tapped(crate::switch::Tapped {
+        key: through,
+        data: restart_request().encode().into(),
+        session: Some(session),
+    });
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, r.via);
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(
+        told(&mut reader),
+        [
+            crate::session::Progress::Requested { through, lci: lci(1) },
+            crate::session::Progress::Linked(through),
+        ]
+        .map(crate::session::Received::Progress)
+    );
+}
+
 fn asked_for() -> urf::wire::Settings<Setting> {
     let settings = vec![
         Setting::T1(Duration::from_secs(10)),

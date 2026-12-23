@@ -78,12 +78,23 @@ async fn a_call_is_dialed_in_the_mode_of_the_neighbor_it_goes_to_first() {
 #[tokio::test]
 async fn a_link_to_a_neighbor_is_described_in_the_mode_it_was_set_up_in() {
     let station = station();
-    let neighbor = protocol::netrom::routing::Via { id: id("N7LEM"), port: VHF };
-    let beneath = switch::Beneath::Neighbor(neighbor);
-    assert_eq!(station.switch.link_on(beneath), vhf());
     let key = switch::LinkKey::between(VHF, "N7LEM", "KZ2X");
+    let beneath = switch::Beneath::Neighbor(key);
+    assert_eq!(station.switch.link_on(beneath), vhf());
     let _session = station.switch.dial(key, vec![], Some(IL2P), &[]).unwrap();
     assert_eq!(station.switch.link_on(beneath), il2p());
+}
+
+#[tokio::test]
+async fn each_of_two_links_to_one_neighbor_is_described_in_its_own_mode() {
+    let station = station();
+    let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    let first = switch::LinkKey::between(VHF, "N7LEM", "KZ2X");
+    let second = switch::LinkKey::between(VHF, "N7LEM", "KZ2X-7");
+    let _first = station.switch.dial(first, vec![], Some(default), &[]).unwrap();
+    let _second = station.switch.dial(second, vec![], Some(IL2P), &[]).unwrap();
+    assert_eq!(station.switch.link_on(switch::Beneath::Neighbor(first)), vhf());
+    assert_eq!(station.switch.link_on(switch::Beneath::Neighbor(second)), il2p());
 }
 
 fn offering(modes: &[Mode]) -> link::Port {
