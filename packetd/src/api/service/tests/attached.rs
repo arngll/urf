@@ -379,7 +379,14 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     assert_eq!(there.iter().map(|of| of.neighbor.address).collect::<Vec<_>>(), [id("N7LEM")]);
     assert_eq!(client.routes().await.unwrap().rose, [route(4, "N7LEM")]);
     let node = client.configuration().await.unwrap().identity.netrom;
-    assert_eq!(node, Some(netrom::Node { address: id("KZ2X-3"), alias: Alias::new("OZARK") }));
+    assert_eq!(
+        node,
+        Some(netrom::Node {
+            address: id("KZ2X-3"),
+            alias: Alias::new("OZARK"),
+            own_addresses: Default::default()
+        })
+    );
 
     let tables = attached.protocol.routes().await.unwrap();
     let neighbor = urf::types::netrom::routing::Neighbor {

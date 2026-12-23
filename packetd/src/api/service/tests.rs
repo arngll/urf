@@ -1574,7 +1574,11 @@ async fn an_alias_is_advertised_for_one_callsign_and_never_the_nodes_own() {
 
 fn identity() -> station_wire::Identity {
     station_wire::Identity {
-        netrom: Some(netrom::Node { address: id("NJ7P"), alias: Alias::new("OZARK") }),
+        netrom: Some(netrom::Node {
+            address: id("NJ7P"),
+            alias: Alias::new("OZARK"),
+            own_addresses: Default::default(),
+        }),
         rose: Some(rose::Node {
             ax25: id("NJ7P-1"),
             address: X121::parse_str("2043651001").unwrap(),
@@ -1659,7 +1663,11 @@ async fn a_node_at_an_address_no_port_answers_as_is_refused_by_that_field() {
         address: Some(id("NJ7P")),
     };
     let unheard = station_wire::Identity {
-        netrom: Some(netrom::Node { address: id("N7LEM-9"), alias: None }),
+        netrom: Some(netrom::Node {
+            address: id("N7LEM-9"),
+            alias: None,
+            own_addresses: Default::default(),
+        }),
         ports: ["vhf", "uhf"].map(elsewhere).to_vec(),
         ..Default::default()
     };
@@ -1732,7 +1740,11 @@ async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
     let chat = [entry("KZ2X-8", "CHAT")];
     assert_eq!(station.broadcast_as("OZARK", "CHAT").await, chat);
 
-    let node = netrom::Node { address: id("NJ7P"), alias: Alias::new("PINES") };
+    let node = netrom::Node {
+        address: id("NJ7P"),
+        alias: Alias::new("PINES"),
+        own_addresses: Default::default(),
+    };
     let renamed = station_wire::Identity { netrom: Some(node), ..identity() };
     station.configure(&client, renamed, None).await.unwrap();
     let both = [entry("KZ2X-7", "OZARK"), entry("KZ2X-8", "CHAT")];

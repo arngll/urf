@@ -93,6 +93,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         netrom: Some(netrom::Node {
             address: id("N7LEM-3"),
             alias: Some(Alias::parse("LEMNOD").unwrap()),
+            own_addresses: Default::default(),
         }),
         rose: Some(rose::Node {
             ax25: id("N7LEM-3"),

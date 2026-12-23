@@ -27,6 +27,7 @@ message Advertisement {
 message Node {
   packet.v1.ax25.Address address = 1;   // used on its links, as origin and in NODES
   optional Alias alias = 2;             // NODEALIAS; if unset, the node advertises none
+  repeated packet.v1.ax25.Address own_addresses = 3;
 }
 
 // A learned destination to forget (RT3).

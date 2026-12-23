@@ -2,6 +2,8 @@
 
 pub(crate) mod parse;
 
+use std::collections::BTreeSet;
+
 use crate::packet::{Error, Handle};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
@@ -104,7 +106,11 @@ impl Identity {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
             station: station::Identity {
-                netrom: netrom.map(|n| netrom::Node { address: n.id, alias: n.alias }),
+                netrom: netrom.map(|n| netrom::Node {
+                    address: n.id,
+                    alias: n.alias,
+                    own_addresses: BTreeSet::new(),
+                }),
                 rose: rose.map(|rose| rose.node.clone()),
                 arngll,
                 ports: ports.iter().map(|port| port.identity.clone()).collect(),

@@ -89,10 +89,11 @@ impl From<Advertisement> for v1::netrom::Advertisement {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub address: station::Id,
     pub alias: Option<Alias>,
+    pub own_addresses: BTreeSet<station::Id>,
 }
 
 impl TryFrom<v1::netrom::Node> for Node {
@@ -102,13 +103,18 @@ impl TryFrom<v1::netrom::Node> for Node {
         Ok(Self {
             address: required(node.address, "address")?,
             alias: optional(node.alias, "alias")?,
+            own_addresses: each(node.own_addresses, "own_addresses")?.into_iter().collect(),
         })
     }
 }
 
 impl From<Node> for v1::netrom::Node {
     fn from(node: Node) -> Self {
-        Self { address: Some(node.address.into()), alias: node.alias.map(Into::into) }
+        Self {
+            address: Some(node.address.into()),
+            alias: node.alias.map(Into::into),
+            own_addresses: node.own_addresses.into_iter().map(Into::into).collect(),
+        }
     }
 }
 

@@ -116,6 +116,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
                 netrom: Some(netrom::Node {
                     address: id("KZ2X-1"),
                     alias: Some(Alias::new("KZ2X").unwrap()),
+                    own_addresses: Default::default(),
                 }),
                 rose: Some(rose::Node {
                     ax25: id("KZ2X-7"),

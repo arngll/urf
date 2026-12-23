@@ -1120,8 +1120,9 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 }
 
 fn identity() -> impl Strategy<Value = Identity> {
-    let netrom = (any_id(), prop::option::of(node_alias()))
-        .prop_map(|(address, alias)| netrom::Node { address, alias });
+    let own_addresses = few(any_id()).prop_map(BTreeSet::from_iter);
+    let netrom = (any_id(), prop::option::of(node_alias()), own_addresses)
+        .prop_map(|(address, alias, own_addresses)| netrom::Node { address, alias, own_addresses });
     let far_ends = few(any_far_end())
         .prop_map(|listed| listed.into_iter().map(|end| (end.prefix, end.options)).collect());
     let rose = (any_id(), rose_address(), few(rose_address()), far_ends).prop_map(

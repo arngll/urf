@@ -33,7 +33,11 @@ fn vk2dot(inp3: bool) -> Neighbor {
 }
 
 fn lemnod() -> netrom::Node {
-    netrom::Node { address: id("N7LEM-3"), alias: Some(Alias::parse("LEMNOD").unwrap()) }
+    netrom::Node {
+        address: id("N7LEM-3"),
+        alias: Some(Alias::parse("LEMNOD").unwrap()),
+        own_addresses: Default::default(),
+    }
 }
 
 #[test]
@@ -112,5 +116,12 @@ fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
 #[test]
 fn a_netrom_block_without_an_alias_gives_the_node_none() {
     let identity = super::identity(&config("netrom {\n    id \"N7LEM-3\"\n}\n")).unwrap();
-    assert_eq!(identity.station.netrom, Some(netrom::Node { address: id("N7LEM-3"), alias: None }));
+    assert_eq!(
+        identity.station.netrom,
+        Some(netrom::Node {
+            address: id("N7LEM-3"),
+            alias: None,
+            own_addresses: Default::default()
+        })
+    );
 }

@@ -1033,6 +1033,31 @@ fn an_identity_names_the_field_that_is_wrong_in_it() {
 }
 
 #[test]
+fn a_netrom_node_lists_each_further_address_of_the_stations_once() {
+    let given = v1::netrom::Node {
+        address: Some(wire_id("KZ2X", 3)),
+        alias: None,
+        own_addresses: vec![wire_id("KZ2X", 5), wire_id("KZ2X", 3), wire_id("KZ2X", 5)],
+    };
+    let node = netrom::Node::try_from(given).unwrap();
+    assert_eq!(node.own_addresses, BTreeSet::from([id("KZ2X-3"), id("KZ2X-5")]));
+    assert_eq!(
+        v1::netrom::Node::from(node).own_addresses,
+        [wire_id("KZ2X", 3), wire_id("KZ2X", 5)]
+    );
+}
+
+#[test]
+fn a_netrom_node_says_which_further_address_is_wrong() {
+    let given = v1::netrom::Node {
+        address: Some(wire_id("KZ2X", 3)),
+        alias: None,
+        own_addresses: vec![wire_id("KZ2X", 5), wire_id("", 0)],
+    };
+    assert_eq!(netrom::Node::try_from(given).unwrap_err().field(), "own_addresses[1].callsign");
+}
+
+#[test]
 fn descriptors_are_not_shown() {
     let circuit = Circuit::<Ax25>::new(Bytes::from_static(b"secret"));
     assert_eq!(format!("{circuit:?}"), "Circuit");
