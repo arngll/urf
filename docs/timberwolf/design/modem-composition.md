@@ -85,6 +85,17 @@ same four with their rails re-paired one rail back
 ([qpsk-iq-modem.md](qpsk-iq-modem.md)).  When DSSS framing is enabled,
 it includes chip acquisition and the byte decoder.
 
+IL2P v0.6's differential BPSK and QPSK have a receiver of their own,
+`receive::Differential`.  Their bits are in the change from one symbol
+to the next, so the carrier loop may lock at any rotation of the
+constellation, and no hypotheses are needed.  The receiver runs two
+paths over the same samples, each with its own demodulator and frame
+state.  They differ only in the bandwidth of the timing loop, which is
+wider in the second.  Both may decode the same frame, and then both
+return it.  The decode check uses this receiver for its IL2P recordings.
+The daemon's configuration does not offer these modulations, and the
+channel matrix below has no profile for them.
+
 Processing a slice of samples returns events for the frames that were
 decoded or rejected, without reading clocks or updating the daemon's
 telemetry.  A decoded event carries the framing, the validated payload
@@ -105,12 +116,14 @@ and framing is recovered without loss on a clean channel.
 
 ## Deterministic channel measurements
 
-testutil's `channel` binary generates four 48-byte AX.25 payloads with
-ChaCha8 seed 42, and each profile transmits those payloads through the
-shared modem composition.  The complete bursts are concatenated before
-the channel conditions are applied.  The receiver processes the result
-in slices of 1024 samples and keeps its state across all four frames.
-Clean controls bypass the channel transformations.
+testutil's `channel` binary sends six AX.25 frames.  Four are UI frames
+of 48 bytes whose contents are generated with ChaCha8 seed 42, and two
+are RR frames of 15 bytes, which IL2P sends as header-only packets.
+Each profile transmits those frames through the shared modem
+composition.  The complete bursts are concatenated before the channel
+conditions are applied.  The receiver processes the result in slices of
+1024 samples and keeps its state across all six frames.  Clean controls
+bypass the channel transformations.
 
 The fixed matrix contains 43 profiles and 1140 cases. The six legacy
 profiles combine AFSK/G3RUH with HDLC/FX.25/IL2P. The 36 PSK profiles
@@ -124,7 +137,7 @@ Every profile has one clean control.  It also has cases at SNR values of
 
 The 37 profiles that transmit I/Q also have a phase condition, which
 consists of a second clean control and a case at each SNR.  In these,
-each of the four keyings is turned by its own carrier phase.  The phases
+each of the six keyings is turned by its own carrier phase.  The phases
 are uniform in [0, 2 pi), drawn from stream 1 of a ChaCha8 generator
 seeded with the run's noise seed.  The noise is drawn from stream 0, so
 the noise for a given seed is the same with and without the phases.
@@ -170,14 +183,14 @@ Tests of the seeded noise specify that it is repeatable, and set
 tolerances for its zero mean and its component power over 65536 samples.
 Full-sweep tests require the exact matrix and payload identities,
 repeated reports that are byte-identical, no unknown decoded payloads,
-and all four payloads at every clean control.
+and all six frames at every clean control.
 
 The analytic-signal convention follows the [SciPy Hilbert
 definition](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.hilbert.html);
 transform normalization follows
 [RustFFT](https://docs.rs/rustfft/6.4.1/rustfft/).
 
-## Channel gate
+## Channel check
 
 `tools/channel.sh` measures the matrix once for each noise seed 1
 through 20, running at most `CHANNEL_JOBS` measurements at once (8 when
