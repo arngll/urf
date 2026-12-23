@@ -4,7 +4,7 @@ use super::*;
 use proptest::prelude::*;
 
 fn name() -> impl Strategy<Value = Name> {
-    "\\S{1,10}".prop_map(|text| Name::new(&text))
+    "\\S{1,10}".prop_map(|text| called(&text))
 }
 
 fn text() -> impl Strategy<Value = String> {
@@ -53,7 +53,7 @@ fn leading_separators_are_not_text() {
     assert_eq!(
         host(&line("CMSG n7lem 3   hello  there  \r")),
         Some(Host::Channel {
-            user: Name::new("n7lem"),
+            user: called("n7lem"),
             channel: Channel(3),
             text: "hello  there  ".to_owned()
         })
@@ -69,6 +69,17 @@ proptest! {
         let decoded = host(&encoded);
         prop_assert_eq!(decoded.as_ref().map(Host::encode), Some(encoded));
         prop_assert_eq!(decoded, Some(original));
+    }
+
+    #[test]
+    fn a_name_is_one_word_the_wire_can_hold(text in any::<String>()) {
+        match Name::parse(&text).map(|name| name.to_string()) {
+            Some(name) => {
+                prop_assert!(!name.is_empty() && name.chars().count() <= 10);
+                prop_assert!(!name.contains(char::is_whitespace));
+            }
+            None => prop_assert_eq!(text.trim(), ""),
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use urf::convers::protocol::Channel;
+use urf::convers::protocol::{Channel, Name};
 use urf::station::conference::{Attributes, Conference as Which, Event, Kind, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
@@ -16,13 +16,18 @@ use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, said, shown};
+use crate::session::mode::relay::{Relay, Then};
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
 }
 
+fn called(name: &str) -> Name {
+    Name::parse(name).unwrap()
+}
+
 fn conference() -> Conference {
-    Conference { host: "n7lem".into(), names: BTreeMap::from([("wx".to_owned(), Channel(5))]) }
+    Conference { host: called("n7lem"), names: BTreeMap::from([("wx".to_owned(), Channel(5))]) }
 }
 
 fn channel(n: u32) -> Topic {
@@ -151,6 +156,31 @@ async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name()
     );
 }
 
+async fn answered(mode: &mut ConversMode, line: &str) -> String {
+    match mode.typed(line).await {
+        Then::Show(Some(shown)) => shown,
+        _ => panic!("{line} shows something"),
+    }
+}
+
+#[tokio::test]
+async fn a_name_of_two_words_or_of_more_than_ten_characters_is_cut_to_what_the_hosts_can_carry() {
+    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
+    assert_eq!(answered(&mut mode, "/name Hiram Percy").await, "*** You are Hiram on channel 0.\n");
+    assert_eq!(
+        answered(&mut mode, "/name HiramPercyMaxim").await,
+        "*** You are HiramPercy on channel 0.\n"
+    );
+
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: channel(0), attributes: named("") });
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    assert_eq!(asked(&mut fake).await, Asked::Rename { name: "Hiram".into() });
+    assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
+    assert_eq!(asked(&mut fake).await, Asked::Rename { name: "HiramPercy".into() });
+}
+
 #[test]
 fn a_command_answers_to_any_prefix_of_its_name() {
     assert_eq!(command("who"), Ok(ConversCommands::Who));
@@ -167,7 +197,7 @@ fn a_prefix_two_commands_share_is_the_first_in_jnos_order() {
     assert_eq!(command("w"), Ok(ConversCommands::Who), "who is before write");
     assert_eq!(
         command("wr N7LEM hi"),
-        Ok(ConversCommands::Message { who: "N7LEM".into(), text: "hi".into() })
+        Ok(ConversCommands::Message { who: called("N7LEM"), text: "hi".into() })
     );
     assert_eq!(command(""), Ok(ConversCommands::Help), "the empty prefix is the first, ?");
 }
@@ -192,7 +222,8 @@ fn channel_with_nothing_asks_and_with_a_word_moves() {
 
 #[test]
 fn a_message_is_a_name_and_the_rest_of_the_line() {
-    let copy = ConversCommands::Message { who: "N7LEM".into(), text: "how copy? [over] /k".into() };
+    let copy =
+        ConversCommands::Message { who: called("N7LEM"), text: "how copy? [over] /k".into() };
     assert_eq!(command("msg N7LEM how copy? [over] /k"), Ok(copy.clone()));
     assert_eq!(command("write N7LEM how copy? [over] /k"), Ok(copy), "write is msg");
 }
@@ -201,18 +232,18 @@ fn a_message_is_a_name_and_the_rest_of_the_line() {
 fn an_invitation_names_who_and_may_name_the_channel() {
     assert_eq!(
         command("invite n7lem"),
-        Ok(ConversCommands::Invite { who: "n7lem".into(), channel: None })
+        Ok(ConversCommands::Invite { who: called("n7lem"), channel: None })
     );
     assert_eq!(
         command("i n7lem 3"),
-        Ok(ConversCommands::Invite { who: "n7lem".into(), channel: Some(Channel(3)) })
+        Ok(ConversCommands::Invite { who: called("n7lem"), channel: Some(Channel(3)) })
     );
 }
 
 #[test]
-fn a_name_is_the_rest_of_the_line_or_nothing() {
-    assert_eq!(command("name"), Ok(ConversCommands::Name(String::new())));
-    assert_eq!(command("n Hiram Percy"), Ok(ConversCommands::Name("Hiram Percy".into())));
+fn a_name_is_the_first_word_after_the_command_or_nothing() {
+    assert_eq!(command("name"), Ok(ConversCommands::Name(None)));
+    assert_eq!(command("n Hiram Percy"), Ok(ConversCommands::Name(Some(called("Hiram")))));
 }
 
 #[test]

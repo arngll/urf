@@ -308,6 +308,10 @@ mod tests {
 
     mod properties;
 
+    fn called(name: &str) -> Name {
+        Name::parse(name).unwrap()
+    }
+
     fn line(text: &str) -> Vec<u8> {
         let mut out = b"/".to_vec();
         out.extend_from_slice(&MARK);
@@ -319,7 +323,7 @@ mod tests {
     fn a_host_line_needs_the_two_bytes_no_terminal_sends() {
         assert_eq!(
             host(&line("HOST kz2x 1.0")),
-            Some(Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() })
+            Some(Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() })
         );
         assert_eq!(host(b"/HOST kz2x 1.0"), None, "a user typing /HOST is not another host");
     }
@@ -329,8 +333,8 @@ mod tests {
         assert_eq!(
             host(&line("USER n7lem kz2x 1700000000 0 3")),
             Some(Host::User {
-                user: Name::new("n7lem"),
-                host: Name::new("kz2x"),
+                user: called("n7lem"),
+                host: called("kz2x"),
                 timestamp: 1_700_000_000,
                 change: Change::Moved { from: Channel(0), to: Channel(3) },
             })
@@ -352,7 +356,7 @@ mod tests {
         assert_eq!(
             host(&line("CMSG n7lem 3 hello everyone, how copy?")),
             Some(Host::Channel {
-                user: Name::new("n7lem"),
+                user: called("n7lem"),
                 channel: Channel(3),
                 text: "hello everyone, how copy?".to_owned()
             })
@@ -364,8 +368,8 @@ mod tests {
         assert_eq!(
             host(&line("UMSG n7lem vk2dot are you there?")),
             Some(Host::Personal {
-                from: Name::new("n7lem"),
-                to: Name::new("vk2dot"),
+                from: called("n7lem"),
+                to: called("vk2dot"),
                 text: "are you there?".to_owned()
             })
         );
@@ -373,8 +377,7 @@ mod tests {
 
     #[test]
     fn personal_data_of_nothing_is_an_at_sign() {
-        let none =
-            Host::Data { user: Name::new("n7lem"), host: Name::new("kz2x"), text: String::new() };
+        let none = Host::Data { user: called("n7lem"), host: called("kz2x"), text: String::new() };
         assert_eq!(none.encode(), line("UDAT n7lem kz2x @\r"));
         assert_eq!(host(&line("UDAT n7lem kz2x @\r")), Some(none));
     }
@@ -388,37 +391,29 @@ mod tests {
     #[test]
     fn what_is_written_is_what_is_read() {
         let sent = [
-            Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() },
+            Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() },
             Host::User {
-                user: Name::new("n7lem"),
-                host: Name::new("kz2x"),
+                user: called("n7lem"),
+                host: called("kz2x"),
                 timestamp: 17,
                 change: Change::Moved { from: Channel(0), to: Channel(3) },
             },
             Host::User {
-                user: Name::new("n7lem"),
-                host: Name::new("kz2x"),
+                user: called("n7lem"),
+                host: called("kz2x"),
                 timestamp: 17,
                 change: Change::Joined(Channel(0)),
             },
             Host::User {
-                user: Name::new("n7lem"),
-                host: Name::new("kz2x"),
+                user: called("n7lem"),
+                host: called("kz2x"),
                 timestamp: 17,
                 change: Change::Left(Channel(3)),
             },
-            Host::Channel {
-                user: Name::new("n7lem"),
-                channel: Channel(3),
-                text: "hello".to_owned(),
-            },
-            Host::Personal { from: Name::new("a"), to: Name::new("b"), text: "hi".to_owned() },
-            Host::Invite { from: Name::new("a"), to: Name::new("b"), channel: Channel(9) },
-            Host::Loop {
-                host: Name::new("kz2x"),
-                looped: Name::new("k0far"),
-                via: Name::new("vk2dot"),
-            },
+            Host::Channel { user: called("n7lem"), channel: Channel(3), text: "hello".to_owned() },
+            Host::Personal { from: called("a"), to: called("b"), text: "hi".to_owned() },
+            Host::Invite { from: called("a"), to: called("b"), channel: Channel(9) },
+            Host::Loop { host: called("kz2x"), looped: called("k0far"), via: called("vk2dot") },
             Host::Ping,
         ];
         for message in sent {
@@ -429,9 +424,34 @@ mod tests {
 
     #[test]
     fn a_name_longer_than_the_wire_holds_is_cut() {
-        assert_eq!(Name::new("ABCDEFGHIJKLMNOP").to_string(), "ABCDEFGHIJ");
-        assert_eq!(Name::new("n7lem-abcdefgh").to_string(), "n7lem-abcd", "kept as given");
-        assert_eq!(Name::new("n7lem"), Name::new("N7LEM"), "the same name in any case");
-        assert!(Name::new("kz2x") < Name::new("N7LEM"), "ordered without regard to case");
+        assert_eq!(called("ABCDEFGHIJKLMNOP").to_string(), "ABCDEFGHIJ");
+        assert_eq!(called("n7lem-abcdefgh").to_string(), "n7lem-abcd", "kept as given");
+        assert_eq!(called("n7lem"), called("N7LEM"), "the same name in any case");
+        assert!(called("kz2x") < called("N7LEM"), "ordered without regard to case");
+    }
+
+    #[test]
+    fn a_name_is_the_first_word_given_and_never_empty() {
+        assert_eq!(Name::parse(" Hiram Percy "), Some(called("Hiram")));
+        assert_eq!(Name::parse(""), None);
+        assert_eq!(Name::parse(" \t\r"), None);
+    }
+
+    #[test]
+    fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
+        let station = crate::types::station::Id::parse("KZ2X-7").unwrap();
+        assert_eq!(Name::of_host(Some("newington"), &station).to_string(), "newington");
+        assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
+        assert_eq!(Name::of_host(Some(" "), &station).to_string(), "kz2x");
+    }
+
+    #[test]
+    fn a_host_line_without_a_name_it_needs_is_not_a_command() {
+        assert_eq!(host(&line("HOST")), None);
+        assert_eq!(host(&line("USER n7lem")), None);
+        assert_eq!(host(&line("CMSG")), None);
+        assert_eq!(host(&line("UMSG n7lem")), None);
+        assert_eq!(host(&line("UDAT n7lem")), None);
+        assert_eq!(host(&line("INVI n7lem")), None);
     }
 }

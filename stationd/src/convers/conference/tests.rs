@@ -10,8 +10,12 @@ const OTHER: ClientId = ClientId(2);
 
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 
+fn called(name: &str) -> Name {
+    Name::parse(name).unwrap()
+}
+
 fn conference() -> Conference {
-    Conference::new("kz2x", Clock::fixed(NOW))
+    Conference::new(called("kz2x"), Clock::fixed(NOW))
 }
 
 fn named(name: &str) -> Attributes {
@@ -27,11 +31,11 @@ fn far(name: &str, host: &str) -> Seen {
 }
 
 fn user(user: &str, host: &str, change: Change) -> Host {
-    Host::User { user: Name::new(user), host: Name::new(host), timestamp: 0, change }
+    Host::User { user: called(user), host: called(host), timestamp: 0, change }
 }
 
 fn user_now(user: &str, host: &str, change: Change) -> Host {
-    Host::User { user: Name::new(user), host: Name::new(host), timestamp: 1_700_000_000, change }
+    Host::User { user: called(user), host: called(host), timestamp: 1_700_000_000, change }
 }
 
 fn between() -> Conference {
@@ -93,6 +97,28 @@ fn a_caller_with_no_name_is_told_to_the_hosts_only_once_they_give_one() {
 }
 
 #[test]
+fn a_member_here_is_told_to_the_hosts_under_the_first_word_of_their_name() {
+    let mut c = conference();
+    assert_eq!(
+        to_hosts(&c.joined(LEM, &described("Hiram Percy", "Newington"), Channel(3))),
+        vec![
+            b"/\xff\x80USER Hiram kz2x 1700000000 -1 3\r".to_vec(),
+            b"/\xff\x80UDAT Hiram kz2x Newington\r".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn a_line_from_someone_unknown_on_a_link_that_has_not_greeted_us_is_ignored() {
+    let mut c = conference();
+    c.answered(LINK);
+    assert_eq!(c.heard(LINK, b"/\xff\x80CMSG VK2DOT 0 hello\r"), Vec::new());
+    c.heard(LINK, b"/\xff\x80HOST vk2dot 1.0\r");
+    let said = c.heard(LINK, b"/\xff\x80CMSG VK2DOT 0 hello\r");
+    assert_eq!(to_hosts(&said), vec![b"/\xff\x80CMSG VK2DOT 0 hello\r".to_vec()]);
+}
+
+#[test]
 fn a_caller_who_leaves_before_giving_a_name_is_never_told_to_the_hosts() {
     let mut c = conference();
     c.joined(LEM, &named(""), Channel(0));
@@ -133,7 +159,7 @@ fn what_a_member_here_says_goes_to_the_hosts_on_their_channel() {
     assert_eq!(
         c.said(LEM, Kind::Line, "how copy?", None),
         vec![Say::Hosts(Host::Channel {
-            user: Name::new("N7LEM"),
+            user: called("N7LEM"),
             channel: Channel(0),
             text: "how copy?".to_owned()
         })]
@@ -244,14 +270,14 @@ fn personal_data_from_another_host_is_published_and_an_at_sign_clears_it() {
     described.attributes.personal = "Dot, Sydney".to_owned();
     assert_eq!(
         said.first(),
-        Some(&Say::Bus(Name::new("vk2dot"), Event::Changed { topic: on(0), member: described }))
+        Some(&Say::Bus(called("vk2dot"), Event::Changed { topic: on(0), member: described }))
     );
 
     let cleared = c.heard(LINK, b"/\xff\x80UDAT VK2DOT vk2dot @\r");
     assert_eq!(
         cleared.first(),
         Some(&Say::Bus(
-            Name::new("vk2dot"),
+            called("vk2dot"),
             Event::Changed { topic: on(0), member: far("VK2DOT", "vk2dot") }
         ))
     );
@@ -268,7 +294,7 @@ fn a_member_elsewhere_who_moves_keeps_their_personal_data() {
     described.attributes.personal = "Dot, Sydney".to_owned();
     assert_eq!(
         said.get(1),
-        Some(&Say::Bus(Name::new("vk2dot"), Event::Arrived { topic: on(3), member: described }))
+        Some(&Say::Bus(called("vk2dot"), Event::Arrived { topic: on(3), member: described }))
     );
 }
 
@@ -281,16 +307,16 @@ fn a_personal_message_or_invitation_to_a_member_elsewhere_goes_to_the_hosts() {
     assert_eq!(
         c.said(LEM, Kind::Line, "are you there?", Some("vk2dot")),
         vec![Say::Hosts(Host::Personal {
-            from: Name::new("N7LEM"),
-            to: Name::new("VK2DOT"),
+            from: called("N7LEM"),
+            to: called("VK2DOT"),
             text: "are you there?".to_owned()
         })]
     );
     assert_eq!(
         c.invited(LEM, "VK2DOT", Channel(3)),
         vec![Say::Hosts(Host::Invite {
-            from: Name::new("N7LEM"),
-            to: Name::new("VK2DOT"),
+            from: called("N7LEM"),
+            to: called("VK2DOT"),
             channel: Channel(3)
         })]
     );
@@ -306,7 +332,7 @@ fn what_another_host_says_is_published_on_its_channel_and_told_to_the_others() {
         c.heard(LINK, b"/\xff\x80CMSG VK2DOT 0 hello from afar\r"),
         vec![
             Say::Bus(
-                Name::new("vk2dot"),
+                called("vk2dot"),
                 Event::Said {
                     topic: on(0),
                     from: far("VK2DOT", "vk2dot"),
@@ -316,7 +342,7 @@ fn what_another_host_says_is_published_on_its_channel_and_told_to_the_others() {
                 }
             ),
             Say::Hosts(Host::Channel {
-                user: Name::new("VK2DOT"),
+                user: called("VK2DOT"),
                 channel: Channel(0),
                 text: "hello from afar".to_owned()
             }),
@@ -325,8 +351,8 @@ fn what_another_host_says_is_published_on_its_channel_and_told_to_the_others() {
     assert_eq!(
         c.heard(LINK, b"/\xff\x80UMSG VK2DOT W1AW just you\r"),
         vec![Say::Hosts(Host::Personal {
-            from: Name::new("VK2DOT"),
-            to: Name::new("W1AW"),
+            from: called("VK2DOT"),
+            to: called("W1AW"),
             text: "just you".to_owned()
         })]
     );
@@ -339,7 +365,7 @@ fn a_member_one_host_announces_is_published_and_told_to_the_others() {
         c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r"),
         vec![
             Say::Bus(
-                Name::new("vk2dot"),
+                called("vk2dot"),
                 Event::Arrived { topic: on(0), member: far("VK2DOT", "vk2dot") }
             ),
             Say::Hosts(user("VK2DOT", "vk2dot", Change::Joined(Channel(0)))),
@@ -350,11 +376,11 @@ fn a_member_one_host_announces_is_published_and_told_to_the_others() {
         c.heard(LINK, b"/\xff\x80USER VK2DOT vk2dot 0 0 3\r"),
         vec![
             Say::Bus(
-                Name::new("vk2dot"),
+                called("vk2dot"),
                 Event::Departed { topic: on(0), member: far("VK2DOT", "vk2dot") }
             ),
             Say::Bus(
-                Name::new("vk2dot"),
+                called("vk2dot"),
                 Event::Arrived { topic: on(3), member: far("VK2DOT", "vk2dot") }
             ),
             Say::Hosts(user(
@@ -374,7 +400,7 @@ fn a_personal_message_or_invitation_from_afar_to_a_member_here_is_published_to_t
     assert_eq!(
         c.heard(LINK, b"/\xff\x80UMSG VK2DOT lem just you\r"),
         vec![Say::Bus(
-            Name::new("vk2dot"),
+            called("vk2dot"),
             Event::Said {
                 topic: on(2),
                 from: far("VK2DOT", "vk2dot"),
@@ -387,7 +413,7 @@ fn a_personal_message_or_invitation_from_afar_to_a_member_here_is_published_to_t
     assert_eq!(
         c.heard(LINK, b"/\xff\x80INVI VK2DOT lem 3\r"),
         vec![Say::Bus(
-            Name::new("vk2dot"),
+            called("vk2dot"),
             Event::Invited { topic: on(3), from: far("VK2DOT", "vk2dot"), to: "lem".to_owned() }
         )]
     );
@@ -403,12 +429,12 @@ fn a_link_going_down_takes_everyone_heard_through_it_and_the_others_are_told() {
         c.unlinked(LINK),
         vec![
             Say::Bus(
-                Name::new("k0far"),
+                called("k0far"),
                 Event::Departed { topic: on(3), member: far("N0CALL", "k0far") }
             ),
             Say::Hosts(user_now("N0CALL", "k0far", Change::Left(Channel(3)))),
             Say::Bus(
-                Name::new("vk2dot"),
+                called("vk2dot"),
                 Event::Departed { topic: on(0), member: far("VK2DOT", "vk2dot") }
             ),
             Say::Hosts(user_now("VK2DOT", "vk2dot", Change::Left(Channel(0)))),
@@ -460,8 +486,8 @@ fn a_link_going_down_while_its_spare_stands_keeps_that_host_and_speaks_on_the_sp
     assert_eq!(
         c.said(LEM, Kind::Line, "still there?", Some("VK2DOT")),
         vec![Say::Hosts(Host::Personal {
-            from: Name::new("N7LEM"),
-            to: Name::new("VK2DOT"),
+            from: called("N7LEM"),
+            to: called("VK2DOT"),
             text: "still there?".to_owned()
         })]
     );
@@ -506,13 +532,10 @@ fn a_link_we_open_greets_the_far_end_and_is_a_host_at_once() {
     let mut c = conference();
     assert_eq!(
         c.linked(LINK),
-        vec![Say::ToHost(
-            LINK,
-            Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() }
-        )]
+        vec![Say::ToHost(LINK, Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() })]
     );
     assert_eq!(c.hosts(), vec![LINK]);
-    let theirs = Host::Hello { name: Name::new("vk2dot"), revision: "1.0".to_owned() };
+    let theirs = Host::Hello { name: called("vk2dot"), revision: "1.0".to_owned() };
     assert_eq!(c.heard(LINK, &theirs.encode()), Vec::new());
 }
 
@@ -520,27 +543,24 @@ fn a_link_we_open_greets_the_far_end_and_is_a_host_at_once() {
 fn a_host_that_calls_us_is_told_our_name_once_in_answer() {
     let mut c = conference();
     c.answered(LINK);
-    let hello = Host::Hello { name: Name::new("vk2dot"), revision: "1.0".to_owned() };
+    let hello = Host::Hello { name: called("vk2dot"), revision: "1.0".to_owned() };
     assert_eq!(
         c.heard(LINK, &hello.encode()),
-        vec![Say::ToHost(
-            LINK,
-            Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() }
-        )]
+        vec![Say::ToHost(LINK, Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() })]
     );
     assert_eq!(c.heard(LINK, &hello.encode()), Vec::new());
 }
 
 #[test]
 fn the_spare_of_two_links_to_one_host_falls_silent_at_both_ends() {
-    let hello = |name: &str| Host::Hello { name: Name::new(name), revision: "1.0".to_owned() };
+    let hello = |name: &str| Host::Hello { name: called(name), revision: "1.0".to_owned() };
 
     let mut here = conference();
     here.linked(Id(1));
     here.heard(Id(1), &hello("vk2dot").encode());
     here.heard(Id(2), &hello("vk2dot").encode());
 
-    let mut there = Conference::new("vk2dot", Clock::fixed(NOW));
+    let mut there = Conference::new(called("vk2dot"), Clock::fixed(NOW));
     there.linked(Id(2));
     there.heard(Id(2), &hello("kz2x").encode());
     there.heard(Id(1), &hello("kz2x").encode());
@@ -552,17 +572,13 @@ fn the_spare_of_two_links_to_one_host_falls_silent_at_both_ends() {
 #[test]
 fn our_own_name_coming_back_is_a_cycle() {
     let mut c = conference();
-    let said = c.told(LINK, Host::Hello { name: Name::new("kz2x"), revision: "1.0".to_owned() });
+    let said = c.told(LINK, Host::Hello { name: called("kz2x"), revision: "1.0".to_owned() });
     assert_eq!(
         said,
         vec![
             Say::ToHost(
                 LINK,
-                Host::Loop {
-                    host: Name::new("kz2x"),
-                    looped: Name::new("kz2x"),
-                    via: Name::new("kz2x")
-                }
+                Host::Loop { host: called("kz2x"), looped: called("kz2x"), via: called("kz2x") }
             ),
             Say::Close(LINK),
         ]
