@@ -519,6 +519,26 @@ fn an_option_packetd_does_not_have_is_refused_naming_it() {
 }
 
 #[test]
+fn a_neighbors_option_listed_twice_is_refused_naming_it() {
+    let refused = File::parse(
+        "port \"vhf\" {\n    neighbor \"K2ABC\" {\n        options {\n            nointerrupts\n            nointerrupts\n        }\n    }\n}\n",
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "invalid value for port vhf neighbor options: 'nointerrupts' (listed twice)"
+    );
+}
+
+#[test]
+fn a_prefixs_option_listed_twice_is_refused_naming_it() {
+    assert_eq!(
+        prefixes_given("prefix \"2080\" { options { nointerrupts; nointerrupts; }; }").unwrap_err(),
+        "invalid value for rose prefix 2080 options: 'nointerrupts' (listed twice)"
+    );
+}
+
+#[test]
 fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
     let refused = |line: &str| {
         File::parse(&format!("port \"vhf\" {{\n    {line}\n}}\n")).unwrap_err().to_string()

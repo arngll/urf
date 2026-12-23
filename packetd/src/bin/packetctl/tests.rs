@@ -293,6 +293,14 @@ fn an_option_packetd_does_not_have_is_refused_naming_it() {
 }
 
 #[test]
+fn an_option_given_twice_is_refused_naming_it() {
+    assert_eq!(
+        changed("neighbor add W2XYZ vhf --option nointerrupts --option nointerrupts"),
+        Err("nointerrupts: listed twice".into())
+    );
+}
+
+#[test]
 fn netrom_settings_need_netrom() {
     let missing = "one or more required arguments were not provided";
     assert_eq!(changed("neighbor add W2XYZ vhf --quality 192"), Err(missing.into()));
