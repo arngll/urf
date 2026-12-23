@@ -189,6 +189,29 @@ mod tests {
     }
 
     #[test]
+    fn an_object_or_item_leaves_the_position_of_its_sender_alone() {
+        let mut db = db();
+        db.process_packet("W1AW", &pos_payload(41.71, -72.73), Some(&vhf0()), 1000);
+        let object = Object {
+            name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
+            state: crate::types::ObjState::Live,
+            pos: Position::new(47.6, -122.3),
+            symbol: Symbol::try_from(*b"/E").unwrap(),
+            comment: "Hamfest".to_string(),
+        };
+        db.process_packet("W1AW", &Payload::Object(object.clone()), Some(&vhf0()), 1001);
+        db.process_packet("W1AW", &Payload::Item(object), Some(&vhf0()), 1002);
+        let mut expected = Station::new("W1AW", 1002);
+        expected.pos = Some(Position::new(41.71, -72.73));
+        expected.symbol = Some(Symbol::try_from(*b"/k").unwrap());
+        expected.last_comment = "test".to_string();
+        expected.packet_count = 3;
+        expected.last_port = Some(vhf0());
+        expected.position_history.push_back((1000, Position::new(41.71, -72.73)));
+        assert_eq!(db.get("W1AW"), Some(&expected));
+    }
+
+    #[test]
     fn test_update_station() {
         let mut db = db();
         db.process_packet("W1AW", &pos_payload(41.71, -72.73), Some(&vhf0()), 1000);
