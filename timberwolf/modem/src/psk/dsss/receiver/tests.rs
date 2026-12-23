@@ -67,3 +67,25 @@ fn a_delimiter_after_fewer_than_four_preamble_symbols_starts_nothing() {
         short_packet().into_iter().filter_map(|chip| receiver.push(chip)).collect();
     assert_eq!(events, []);
 }
+
+fn delimited(words: [u32; 3]) -> Vec<Event> {
+    let [zero, seven, ten] = words;
+    let mut receiver = Receiver::default();
+    chips(&[zero, zero, zero, zero, seven, ten])
+        .into_iter()
+        .filter_map(|chip| receiver.push(chip))
+        .collect()
+}
+
+#[test]
+fn a_delimiter_with_four_chips_in_each_32_inverted_starts_a_frame() {
+    assert_eq!(delimited([0xd9c35221, 0x9c35221d, 0x748c9607]), [Event::Start]);
+}
+
+#[test]
+fn a_delimiter_with_ten_chips_in_each_32_inverted_starts_nothing() {
+    let words = [0xd9c351d1, 0x9c351d1d, 0x848c9604];
+    let nibbles = words.map(|word| despread_soft(&chips(&[word]).try_into().unwrap()));
+    assert_eq!(nibbles, [(0, 12.0), (7, 12.0), (10, 12.0)]);
+    assert_eq!(delimited(words), []);
+}
