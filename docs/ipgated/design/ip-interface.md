@@ -536,8 +536,8 @@ kernel answers for its own addresses, so `fib` is not used.
 `resolve` finds the station for a next hop, and holds the neighbor
 table.  For each IP address the table has the station, when it was
 learned, and whether it is fixed by configuration.  While an address is
-being resolved, one packet for it waits, and a later packet replaces it;
-the kernel's ARP queue was also short.
+being resolved, one packet for it waits, and a later packet replaces it,
+which drops and counts the first; the kernel's ARP queue was also short.
 
 If an address does not answer three requests five seconds apart, it is
 treated as unreachable for a minute.  The packet that was waiting is

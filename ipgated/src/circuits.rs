@@ -16,6 +16,7 @@ pub(crate) enum Action<K> {
     Send { to: K, packet: Bytes },
     Disconnect(K),
     Write(Vec<u8>),
+    Drop,
 }
 
 #[derive(Debug, Clone)]
@@ -62,8 +63,8 @@ impl<K: Ord + Copy> Circuits<K> {
     ) -> Vec<Action<K>> {
         match self.table.get_mut(&to) {
             Some(State::Connecting { held } | State::Closing { held }) => {
-                *held = Some(Held { via, packet });
-                vec![]
+                let replaced = held.replace(Held { via, packet });
+                replaced.map(|_| Action::Drop).into_iter().collect()
             }
             Some(State::Up { last }) => {
                 *last = now;

@@ -95,6 +95,7 @@ impl Rose {
                 },
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                circuits::Action::Drop => shell.count(Why::Unsent),
             }
         }
     }

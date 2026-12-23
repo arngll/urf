@@ -222,6 +222,7 @@ impl Ax25 {
                     shell.unreachable(&unreachable).await;
                     Ok(())
                 }
+                resolve::Action::Drop => Err(Dropped::Unsent),
             };
             sent(shell, done);
         }
@@ -249,6 +250,7 @@ impl Ax25 {
                 circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                circuits::Action::Drop => shell.count(Why::Unsent),
             }
         }
     }

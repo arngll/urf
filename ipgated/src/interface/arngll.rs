@@ -291,6 +291,7 @@ impl<V: Family> Arngll<V> {
                     }
                 }
                 resolve::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                resolve::Action::Drop => shell.count(Why::Unsent),
             }
         }
     }

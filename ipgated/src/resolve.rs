@@ -46,6 +46,7 @@ pub(crate) enum Action<P, H> {
     Answer { target: P, asker: Option<(P, H)> },
     Send { to: H, via: P, packet: Bytes },
     Write(Vec<u8>),
+    Drop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +178,7 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
     fn wait(&mut self, now: Instant, ours: &[P], at: P, packet: Bytes) -> Vec<Action<P, H>> {
         if let Some(waiting) = self.waiting.get_mut(&at) {
             waiting.packet = packet;
-            return Vec::new();
+            return vec![Action::Drop];
         }
         self.waiting.insert(at, Waiting { packet, asked: 1, next: now + ASK_EVERY });
         ask(ours, at).into_iter().collect()
