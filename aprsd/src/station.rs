@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use urf::types::aprs::Station;
 
-use crate::types::{Extension, Located, Object, Payload};
+use crate::types::{Extension, Located, Payload};
 use urf::types::geo::Position;
 use urf::types::port;
 
@@ -74,17 +74,12 @@ impl StationDb {
                 }
                 station.last_comment = comment.clone();
             }
-            Payload::Object(Object { pos, symbol, comment, .. })
-            | Payload::Item(Object { pos, symbol, comment, .. }) => {
-                record_pos(station, pos, now);
-                station.pos = Some(*pos);
-                station.symbol = Some(*symbol);
-                station.last_comment = comment.clone();
-            }
             Payload::Status { text } => {
                 station.status = text.clone();
             }
-            Payload::Message { .. }
+            Payload::Object(_)
+            | Payload::Item(_)
+            | Payload::Message { .. }
             | Payload::MessageAck { .. }
             | Payload::MessageRej { .. }
             | Payload::Weather { .. }
@@ -192,7 +187,7 @@ mod tests {
     fn an_object_or_item_leaves_the_position_of_its_sender_alone() {
         let mut db = db();
         db.process_packet("W1AW", &pos_payload(41.71, -72.73), Some(&vhf0()), 1000);
-        let object = Object {
+        let object = crate::types::Object {
             name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
             state: crate::types::ObjState::Live,
             pos: Position::new(47.6, -122.3),
