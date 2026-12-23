@@ -66,6 +66,9 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     let said = Rose::progress(Progress::Linked(through), &to_address, link);
     assert_eq!(said, Some(rose::Progress::Linked(linked.clone())));
     let lci = Lci::try_from(9).unwrap();
-    let said = Rose::progress(Progress::Requested { through, lci }, &to_address, link);
-    assert_eq!(said, Some(rose::Progress::Requested(rose::Requested { through: linked, lci })));
+    let random_number = Some(0x01A5);
+    let requested = Progress::Requested { through, lci, random_number };
+    let said = Rose::progress(requested, &to_address, link);
+    let expected = rose::Requested { through: linked, lci, random_number };
+    assert_eq!(said, Some(rose::Progress::Requested(expected)));
 }

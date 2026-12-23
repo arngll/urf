@@ -286,6 +286,7 @@ fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> In
         called_via: vec![],
         through: LinkKey::between(port::num(1), "VK2DOT", "NJ7P"),
         lci: urf::codec::rose::packet::Lci::ZERO,
+        random_number: None,
         held: crate::served::Held::new(drop).0,
         user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),
     }

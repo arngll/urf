@@ -705,6 +705,7 @@ fn rose_caller(digits: &str) -> urf::wire::rose::Caller {
         called_via: urf::wire::rose::Path::DIRECT,
         through: rose_through(),
         lci: urf::codec::rose::packet::Lci::ZERO,
+        random_number: None,
         user_data: urf::wire::rose::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),
     }
 }

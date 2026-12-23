@@ -612,21 +612,29 @@ impl Sample for Rose {
     }
 
     fn progress() -> BoxedStrategy<rose::Progress> {
-        let requested = (neighbor_linked(), lci())
-            .prop_map(|(through, lci)| rose::Progress::Requested(rose::Requested { through, lci }));
+        let requested = (neighbor_linked(), lci(), any::<Option<u16>>()).prop_map(
+            |(through, lci, random_number)| {
+                rose::Progress::Requested(rose::Requested { through, lci, random_number })
+            },
+        );
         prop_oneof![neighbor_linked().prop_map(rose::Progress::Linked), requested].boxed()
     }
 
     fn caller() -> BoxedStrategy<rose::Caller> {
-        (rose_party(), rose_party(), via(), via(), neighbor_linked(), lci(), user_data())
-            .prop_map(|(remote, local, via, called_via, through, lci, user_data)| rose::Caller {
-                remote,
-                local,
-                via,
-                called_via,
-                through,
-                lci,
-                user_data,
+        let link = (neighbor_linked(), lci());
+        (rose_party(), rose_party(), via(), via(), link, any::<Option<u16>>(), user_data())
+            .prop_map(|(remote, local, via, called_via, link, random_number, user_data)| {
+                let (through, lci) = link;
+                rose::Caller {
+                    remote,
+                    local,
+                    via,
+                    called_via,
+                    through,
+                    lci,
+                    random_number,
+                    user_data,
+                }
             })
             .boxed()
     }

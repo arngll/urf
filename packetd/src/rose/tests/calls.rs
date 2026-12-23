@@ -77,12 +77,12 @@ fn a_session_is_told_the_neighbor_and_channel_of_each_request_and_t1_starts_agai
     let (mut rose, _l, r, m) = switching_three();
     let _other = place_call(&mut rose);
     let (mut reader, _writer) = place_call(&mut rose);
-    assert_eq!(told(&mut reader), vec![requested_on(r.via, 2), linked(r.via)]);
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 2, 0x01A5), linked(r.via)]);
     assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
 
     rose.now += SECOND;
     r.sends(&mut rose, &on(lci(2), clear_request(Cause::OutOfOrder)));
-    assert_eq!(told(&mut reader), vec![requested_on(m.via, 1), linked(m.via)]);
+    assert_eq!(told(&mut reader), vec![requested_on(m.via, 1, 0x01A5), linked(m.via)]);
     assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
 }
 
@@ -96,4 +96,41 @@ fn a_call_that_arrives_is_offered_with_its_channel() {
         panic!("no call was offered");
     };
     assert_eq!(on, lci(9));
+}
+
+#[test]
+fn a_call_that_arrives_is_offered_with_the_random_number_it_gives() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let calls = answering(&rose, address_alone(HERE));
+    let facilities = Facilities {
+        called: Party { address: address(HERE), call: None, digis: vec![] },
+        calling: Party { address: address(THERE), call: Some(id("VK2DOT")), digis: vec![] },
+        rand: Some(0x1234),
+        failed: None,
+    };
+    let request = PacketBody::CallRequest {
+        dest: address(HERE),
+        src: address(THERE),
+        facilities: facilities.encode().into(),
+    };
+    r.sends(&mut rose, &on(lci(9), request));
+    let Some(crate::listener::Incoming::Rose { random_number, held: _ringing, .. }) =
+        calls.try_take()
+    else {
+        panic!("no call was offered");
+    };
+    assert_eq!(random_number, Some(0x1234));
+}
+
+#[test]
+fn a_call_that_arrives_without_a_random_number_is_offered_without_one() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let calls = answering(&rose, address_alone(HERE));
+    r.sends(&mut rose, &call_without(None, Some("VK2DOT")));
+    let Some(crate::listener::Incoming::Rose { random_number, held: _ringing, .. }) =
+        calls.try_take()
+    else {
+        panic!("no call was offered");
+    };
+    assert_eq!(random_number, None);
 }

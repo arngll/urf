@@ -139,6 +139,7 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
         called_via: Path::DIRECT,
         through: through(),
         lci: urf::codec::rose::packet::Lci::ZERO,
+        random_number: None,
         user_data: ip(),
     };
     recorder.rose_rings(0, caller);

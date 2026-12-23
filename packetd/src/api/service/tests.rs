@@ -1256,6 +1256,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         called_via: vec![id("W7CCC"), id("W7DDD")],
         through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
+        random_number: Some(0x01A5),
         held,
         user_data: Default::default(),
     };
@@ -1268,6 +1269,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         called_via: Via::new(vec![id("W7CCC"), id("W7DDD")]).unwrap(),
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         lci: Lci::try_from(9).unwrap(),
+        random_number: Some(0x01A5),
         user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
@@ -1312,6 +1314,7 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         called_via: vec![],
         through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
+        random_number: None,
         held,
         user_data: Default::default(),
     };
@@ -1324,6 +1327,7 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         called_via: Via::DIRECT,
         through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         lci: Lci::try_from(9).unwrap(),
+        random_number: None,
         user_data: Default::default(),
     };
     assert_eq!(ring.caller, expected);
@@ -1350,6 +1354,7 @@ async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
         called_via: vec![],
         through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
+        random_number: None,
         held,
         user_data: Default::default(),
     };
@@ -1518,6 +1523,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
             called_via: vec![],
             through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
             lci: Lci::try_from(9).unwrap(),
+            random_number: None,
             held,
             user_data: Default::default(),
         };

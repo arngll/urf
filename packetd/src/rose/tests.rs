@@ -964,12 +964,19 @@ fn linked(via: super::Via<crate::port::Num>) -> crate::session::Received {
 }
 
 fn requested(via: super::Via<crate::port::Num>) -> crate::session::Received {
-    requested_on(via, 1)
+    requested_on(via, 1, 0x00A5)
 }
 
-fn requested_on(via: super::Via<crate::port::Num>, on: u16) -> crate::session::Received {
-    let request = crate::session::Progress::Requested { through: link_to(via), lci: lci(on) };
-    crate::session::Received::Progress(request)
+fn requested_on(
+    via: super::Via<crate::port::Num>,
+    on: u16,
+    random_number: u16,
+) -> crate::session::Received {
+    crate::session::Received::Progress(crate::session::Progress::Requested {
+        through: link_to(via),
+        lci: lci(on),
+        random_number: Some(random_number),
+    })
 }
 
 fn call_up(through: super::Via<crate::port::Num>) -> crate::session::Received {
@@ -1126,7 +1133,7 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     assert_eq!(heard[0], restart_confirmation());
     assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
     assert_eq!(heard[1].lci, lci(50));
-    assert_eq!(told(&mut reader), vec![requested_on(r.via, 50), linked(r.via)]);
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 50, 0x00A5), linked(r.via)]);
 }
 
 // --- alternative routes ---
@@ -1263,11 +1270,11 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     assert_eq!(
         told(&mut reader),
         vec![
-            requested(r.via),
+            requested_on(r.via, 1, 0x01A5),
             linked(r.via),
-            requested_on(m.via, 2),
+            requested_on(m.via, 2, 0x01A5),
             linked(m.via),
-            requested(l.via),
+            requested_on(l.via, 1, 0x01A5),
             linked(l.via),
             crate::session::Received::Closed(crate::session::Closed::Cleared {
                 cause: 0x09,
@@ -2234,7 +2241,7 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     let via = super::Via { id: id("N0L"), port: crate::port::num(1) };
     rose.routes.add(address(THERE).prefix(10), via);
     let (mut reader, _writer) = place_call(&mut rose);
-    assert_eq!(told(&mut reader), vec![requested_on(via, 50)]);
+    assert_eq!(told(&mut reader), vec![requested_on(via, 50, 0x00A5)]);
     rose.link_up(via);
     assert_eq!(told(&mut reader), vec![linked(via)]);
 }

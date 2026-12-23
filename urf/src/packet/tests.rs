@@ -879,6 +879,7 @@ mod rose_calls {
             called_via: Path::DIRECT,
             through: through(),
             lci: crate::codec::rose::packet::Lci::try_from(9).unwrap(),
+            random_number: Some(0x01A5),
             user_data: user_data(),
         };
         recorder.rose_rings(0, caller.clone());

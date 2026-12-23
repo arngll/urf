@@ -714,13 +714,15 @@ fn a_rose_request_names_its_neighbor_and_channel_both_ways_and_no_channel_above_
         }),
     };
     let wire = |lci| {
-        let requested = v1::rose::Requested { through: Some(through.clone()), lci };
+        let requested =
+            v1::rose::Requested { through: Some(through.clone()), lci, random_number: None };
         let progress = Some(v1::rose::progress::Progress::Requested(requested));
         v1::rose::Progress { progress }
     };
     let requested = rose::Progress::Requested(rose::Requested {
         through: through.clone().try_into().unwrap(),
         lci: Lci::try_from(4095).unwrap(),
+        random_number: None,
     });
     assert_eq!(rose::Progress::try_from(wire(4095)), Ok(requested.clone()));
     assert_eq!(v1::rose::Progress::from(requested), wire(4095));
@@ -736,6 +738,32 @@ fn a_rose_callers_channel_is_the_same_both_ways_and_none_is_above_4095() {
     assert_eq!(v1::rose::Caller::from(caller), wire);
     let beyond = v1::rose::Caller { lci: 4096, ..wire };
     assert_eq!(refused::<rose::Caller, _>(beyond), named("lci", "4096 is not 0 to 4095"));
+}
+
+#[test]
+fn a_rose_request_gives_its_random_number_both_ways_and_none_above_65535() {
+    let through = rose_caller_through(&[]).through;
+    let wire =
+        |random_number| v1::rose::Requested { through: through.clone(), lci: 9, random_number };
+    let largest = rose::Requested::try_from(wire(Some(65_535))).unwrap();
+    assert_eq!(largest.random_number, Some(65_535));
+    assert_eq!(v1::rose::Requested::from(largest), wire(Some(65_535)));
+    let without = rose::Requested::try_from(wire(None)).unwrap();
+    assert_eq!(without.random_number, None);
+    assert_eq!(v1::rose::Requested::from(without), wire(None));
+    let beyond = named("random_number", "65536 is not 0 to 65535");
+    assert_eq!(refused::<rose::Requested, _>(wire(Some(65_536))), beyond);
+}
+
+#[test]
+fn a_rose_callers_random_number_is_the_same_both_ways_and_none_is_above_65535() {
+    let wire = v1::rose::Caller { random_number: Some(0x01A5), ..rose_caller_through(&[]) };
+    let caller = rose::Caller::try_from(wire.clone()).unwrap();
+    assert_eq!(caller.random_number, Some(0x01A5));
+    assert_eq!(v1::rose::Caller::from(caller), wire);
+    let beyond = v1::rose::Caller { random_number: Some(65_536), ..wire };
+    let refusal = named("random_number", "65536 is not 0 to 65535");
+    assert_eq!(refused::<rose::Caller, _>(beyond), refusal);
 }
 
 #[test]
@@ -1337,6 +1365,7 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
         }),
         user_data: Bytes::new(),
         lci: 9,
+        random_number: None,
         called_via: called.iter().map(|hop| wire_id(hop, 0)).collect(),
     }
 }

@@ -95,6 +95,7 @@ fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
         called_via: rose::Path::DIRECT,
         through: w1aw(),
         lci: Lci::ZERO,
+        random_number: None,
         user_data: Default::default(),
     };
     let t1 = rose::Setting::T1(Duration::from_secs(100));
