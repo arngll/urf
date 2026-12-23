@@ -49,7 +49,8 @@ Some of what the headers and manual pages mention is left out:
 
 - The functions of `agwpe.h`, `agwpe_client.h`, `agwpe_config.h` and
   `wampes_client.h`, which reach an AGWPE server or a WAMPES node
-  without the kernel's sockets.  packetd takes the place of both.
+  without the kernel's sockets.  packetd takes the place of both.  The
+  headers themselves are there, empty.
 - `libax25_version`, which `axlib.h` declares and the built library does
   not define.  No program can have been linked with it.
 - Functions that the built library exports and no installed header
@@ -188,6 +189,13 @@ headers, and the same functions, structures and constants, but for the
 AGWPE and WAMPES interfaces that are left out.  The address structures
 themselves come from `netax25/ax25.h` and `netrose/rose.h`, which are the
 C library's.
+
+Four more headers, `agwpe.h`, `agwpe_client.h`, `agwpe_config.h` and
+`wampes_client.h`, declare nothing, because librax25 has no functions
+for an AGWPE server or a WAMPES node.  They exist because a program may
+include one and use nothing from it.  `ax25d` does this with `agwpe.h`,
+and would not compile if the file were missing.  A program that does
+call one of those functions fails to compile or to link.
 
 The headers are written by cbindgen from librax25's Rust declarations
 and are checked in, so compiling a program needs neither Rust nor
