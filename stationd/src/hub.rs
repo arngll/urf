@@ -63,6 +63,7 @@ pub(crate) struct Hub {
 pub(crate) enum Here {
     Down(Down),
     Moved(Down),
+    Posted(Down),
 }
 
 impl Hub {
@@ -159,14 +160,23 @@ impl Hub {
     }
 
     pub(crate) fn post(&mut self, caller: station::Id, topic: Topic, text: String) -> Down {
-        let from = Member {
-            callsign: caller.to_string(),
-            node: Node::Here,
-            attributes: Attributes::default(),
-        };
+        let (topic, from) = self.present(&caller).unwrap_or_else(|| {
+            let attributes = Attributes::default();
+            (topic, Member { callsign: caller.to_string(), node: Node::Here, attributes })
+        });
         let down = self.here(Event::Said { topic, from, kind: Kind::Line, text, to: None });
         self.deliver_said(&down);
+        self.forget_if_empty(down.event.topic());
         down
+    }
+
+    fn present(&self, caller: &station::Id) -> Option<(Topic, Member)> {
+        let (topic, member) = self
+            .seats
+            .values()
+            .filter(|seat| seat.caller == *caller)
+            .find_map(|seat| seat.joined.first_key_value())?;
+        Some((topic.clone(), member.clone()))
     }
 
     pub(crate) fn change(
@@ -431,7 +441,7 @@ impl Hub {
                 Vec::new()
             }
             Request::Post { caller, topic, text } => {
-                vec![Here::Down(self.post(caller, topic, text))]
+                vec![Here::Posted(self.post(caller, topic, text))]
             }
         }
     }

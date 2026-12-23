@@ -204,3 +204,70 @@ fn a_neighbor_heard_of_on_an_earlier_link_is_kept_there_with_the_users_joined_af
     assert!(!server.nodes.contains_key(&id("VK2RZA")));
     assert!(server.may_dial(LinkId(1)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_web_poster_is_told_to_have_left_no_sooner_than_three_seconds_after_it_joined() {
+    let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
+    let (node, poster) = (id("N7LEM"), id("K9WEB"));
+    let keepalive = framed(protocol::frame_keepalive(&node, &id("VK2DOT"), VERSION));
+
+    server.posted(&poster, Room::default(), "hello");
+    server.posted(&poster, Room::default(), "again");
+    assert_eq!(
+        drain(&mut rx0),
+        vec![
+            framed(protocol::frame_join(&node, &poster, "K9WEB", "")),
+            framed(protocol::frame_topic(&node, &poster, "General")),
+            framed(protocol::frame_data(&node, &poster, "hello")),
+            framed(protocol::frame_data(&node, &poster, "again")),
+        ]
+    );
+
+    tokio::time::advance(std::time::Duration::from_millis(2_999)).await;
+    server.timer_tick();
+    assert_eq!(drain(&mut rx0), vec![keepalive.clone()]);
+
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    server.timer_tick();
+    assert_eq!(
+        drain(&mut rx0),
+        vec![framed(protocol::frame_leave(&node, &poster, "K9WEB", "")), keepalive]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_web_poster_who_joins_chat_stays_when_the_timer_comes_round() {
+    let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
+    let (node, poster) = (id("N7LEM"), id("K9WEB"));
+    server.posted(&poster, Room::default(), "hello");
+    drain(&mut rx0);
+
+    server.arrived(&poster, &named("Ned", "ME"), Room::new("DX"));
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
+    server.timer_tick();
+
+    assert_eq!(
+        drain(&mut rx0),
+        vec![
+            framed(protocol::frame_user_info(&node, &poster, "Ned", "ME")),
+            framed(protocol::frame_topic(&node, &poster, "DX")),
+            framed(protocol::frame_keepalive(&node, &id("VK2DOT"), VERSION)),
+        ]
+    );
+}
+
+#[test]
+fn a_web_post_from_a_user_in_chat_is_that_users_line_and_joins_no_one() {
+    let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
+
+    server.posted(&id("K1LOC"), Room::default(), "hello");
+    server.timer_tick();
+
+    assert_eq!(
+        drain(&mut rx0),
+        vec![
+            framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hello")),
+            framed(protocol::frame_keepalive(&id("N7LEM"), &id("VK2DOT"), VERSION)),
+        ]
+    );
+}

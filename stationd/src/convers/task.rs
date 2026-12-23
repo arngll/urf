@@ -216,7 +216,7 @@ impl Convers {
         let mut said = Vec::new();
         for here in self.hub.serve(request) {
             said.extend(match here {
-                Here::Down(down) => self.heard(&down).0,
+                Here::Down(down) | Here::Posted(down) => self.heard(&down).0,
                 Here::Moved(arrived) => self.moved(&arrived),
             });
         }

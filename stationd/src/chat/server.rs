@@ -41,6 +41,8 @@ const MAX_DUP_CACHE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 /// Duplicate cache TTL in seconds.
 const DUP_TTL_SECS: u64 = 5;
 
+const POSTER_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Configuration for the chat system.
 #[derive(Debug, Clone)]
 pub(crate) struct Config {
@@ -78,6 +80,7 @@ pub(crate) struct Server {
 
     /// All known users, keyed by (id, node).
     users: Roster,
+    posters: HashMap<station::Id, Instant>,
     /// All known remote nodes, keyed by node id.
     nodes: BTreeMap<station::Id, Node>,
     heard_of: BTreeSet<station::Id>,
@@ -124,6 +127,7 @@ impl Server {
         Self {
             config,
             users: Roster::default(),
+            posters: HashMap::new(),
             nodes: BTreeMap::new(),
             heard_of: BTreeSet::new(),
             links,
@@ -218,6 +222,8 @@ impl Server {
             );
             return;
         }
+        self.posters.remove(who);
+        self.changed(who, attributes);
         let user = User {
             id: *who,
             name: attributes.name.clone(),
@@ -228,6 +234,30 @@ impl Server {
         };
         self.users.insert(self.here(who), user);
         self.tell_links();
+    }
+
+    pub(crate) fn posted(&mut self, who: &station::Id, room: Room, text: &str) {
+        if self.posters.contains_key(who) {
+            self.moved(who, room);
+        } else if !self.users.contains_key(&self.here(who)) {
+            let attributes = Attributes { name: who.to_string(), ..Attributes::default() };
+            self.arrived(who, &attributes, room);
+            self.posters.insert(*who, Instant::now() + POSTER_STAYS);
+        }
+        self.said(who, Kind::Line, text, None);
+    }
+
+    fn posters_leave(&mut self) {
+        let now = Instant::now();
+        let gone: Vec<station::Id> = self
+            .posters
+            .extract_if(|_, stays_until| *stays_until <= now)
+            .map(|(who, _)| who)
+            .collect();
+        for who in gone {
+            let key = self.here(&who);
+            self.users.remove(&key);
+        }
     }
 
     pub(crate) fn departed_here(&mut self, who: &station::Id, topic: &Room) {
@@ -837,6 +867,7 @@ impl Server {
     /// calls this about every 10 seconds.  It does not check for links
     /// that are down, because each link task reconnects its own link.
     pub(crate) fn timer_tick(&mut self) {
+        self.posters_leave();
         self.tell_links();
         self.send_keepalives();
     }

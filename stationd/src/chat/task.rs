@@ -230,10 +230,22 @@ impl Chat {
 
     fn serve(&mut self, request: Request) {
         for here in self.hub.serve(request) {
-            match here {
-                Here::Down(down) => self.heard(&down),
-                Here::Moved(arrived) => self.moved(&arrived),
-            }
+            self.here(&here);
+        }
+    }
+
+    fn here(&mut self, here: &Here) {
+        match here {
+            Here::Down(down) => self.heard(down),
+            Here::Moved(arrived) => self.moved(arrived),
+            Here::Posted(said) => self.posted(said),
+        }
+    }
+
+    fn posted(&mut self, said: &Down) {
+        let Event::Said { topic: Topic::Chat(room), from, text, .. } = &said.event else { return };
+        if let Ok(who) = station::Id::parse(&from.callsign) {
+            self.server.posted(&who, room.clone(), text);
         }
     }
 
