@@ -10,6 +10,7 @@ mod circuit_ioctl;
 mod datagrams;
 mod digipeater;
 mod files;
+mod handlers;
 mod ioctl;
 mod lsockemud;
 mod monitor;

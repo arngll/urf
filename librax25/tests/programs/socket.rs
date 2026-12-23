@@ -196,25 +196,25 @@ fn reply_length_program(linking: Linking) {
     let expected = "socket: descriptor EDOM\n\
          getsockopt: 0 EDOM\n  4 octets, 4 as sent, 0 allocated for the reply\n\
          getsockopt: 0 EDOM\n  246 octets, 246 as sent, 0 allocated for the reply\n\
-         getsockopt: 0 EDOM\n  247 octets, 247 as sent, 257 allocated for the reply\n\
-         getsockopt: 0 EDOM\n  5000 octets, 5000 as sent, 5010 allocated for the reply\n\
-         getsockopt: 0 EDOM\n  65526 octets, 65526 as sent, 65536 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  247 octets, 247 as sent, 0 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  5000 octets, 5000 as sent, 0 allocated for the reply\n\
+         getsockopt: 0 EDOM\n  65526 octets, 65526 as sent, 0 allocated for the reply\n\
          getsockopt: -1 EPROTO\n  65536 octets, 0 as sent, 0 allocated for the reply\n";
     assert_eq!(program.output(), expected);
 }
 
 #[test]
-fn a_reply_linked_is_allocated_for_only_when_long_and_at_its_length() {
+fn a_reply_of_any_length_linked_is_read_without_allocating() {
     reply_length_program(Linking::Linked);
 }
 
 #[test]
-fn a_reply_preloaded_is_allocated_for_only_when_long_and_at_its_length() {
+fn a_reply_of_any_length_preloaded_is_read_without_allocating() {
     reply_length_program(Linking::Preloaded);
 }
 
 #[test]
-fn a_reply_linked_statically_is_allocated_for_only_when_long_and_at_its_length() {
+fn a_reply_of_any_length_linked_statically_is_read_without_allocating() {
     reply_length_program(Linking::Static);
 }
 
