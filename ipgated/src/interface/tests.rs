@@ -364,19 +364,21 @@ async fn the_mtu_is_the_ports_largest_ui_field_and_follows_it() {
     until(|| (running.kernel.mtu() == Some(256)).then_some(())).await;
 }
 
-fn reserved() -> std::net::SocketAddr {
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    reserved.local_addr().unwrap()
+fn reserved() -> tokio::net::TcpSocket {
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    reserved
 }
 
 #[tokio::test]
 async fn the_carrier_is_off_until_the_endpoints_are_held_and_off_again_when_packetd_goes() {
-    let at = reserved();
+    let reserved = reserved();
+    let at = reserved.local_addr().unwrap();
     let running = start_at(&at.into(), interface("KZ2X-7", "ax0", vhf()));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(running.kernel.carriers(), [false]);
     let (double, recorder) = Double::recording();
-    serve_on(double, tokio::net::TcpListener::bind(at).await.unwrap());
+    serve_on(double, reserved.listen(16).unwrap());
     until(|| (running.kernel.carriers() == [false, true]).then_some(())).await;
     recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
     recorder.end_registration();
@@ -387,7 +389,9 @@ async fn the_carrier_is_off_until_the_endpoints_are_held_and_off_again_when_pack
 
 #[tokio::test]
 async fn a_packet_from_the_device_while_detached_is_counted() {
-    let running = start_at(&reserved().into(), interface("KZ2X-7", "ax0", vhf()));
+    let reserved = reserved();
+    let at = reserved.local_addr().unwrap();
+    let running = start_at(&at.into(), interface("KZ2X-7", "ax0", vhf()));
     running.kernel.sends(packet(W1AW_AT));
     let expected = Some(Counts { detached: 1, ..Counts::default() });
     let handle = &running.handle;

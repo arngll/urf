@@ -145,13 +145,13 @@ async fn a_client_attaches_to_a_packetd_that_starts_after_it() {
     use crate::packet::double::{Double, serve_on};
     use crate::types::port;
 
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let at = reserved.local_addr().unwrap();
-    drop(reserved);
     let attaching = tokio::spawn(Handle::attach(crate::dial::dial_lazy(&at.into())));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!attaching.is_finished());
-    serve_on(Double::default(), tokio::net::TcpListener::bind(at).await.unwrap());
+    serve_on(Double::default(), reserved.listen(16).unwrap());
     let client = tokio::time::timeout(Duration::from_secs(10), attaching).await.unwrap().unwrap();
     let ports = client.ports().await.unwrap().into_iter().map(|port| port.name);
     assert_eq!(ports.collect::<Vec<_>>(), [port::Name::parse("vhf").unwrap(), port::Name::local()]);
