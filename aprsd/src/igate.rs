@@ -242,11 +242,7 @@ impl Igate {
             return actions;
         }
 
-        let kept_off_rf = |hop: &Hop| {
-            let call = hop.call.to_uppercase();
-            ["TCPXX", "NOGATE", "RFONLY"].iter().any(|word| call.contains(word))
-        };
-        if path.0.iter().any(kept_off_rf) {
+        if gate::names_any(&path, &["TCPXX", "NOGATE", "RFONLY"]) {
             return actions;
         }
 

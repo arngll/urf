@@ -2,16 +2,24 @@
 
 //! Rules for gating packets from RF to APRS-IS.
 //!
-//! Every packet is gated except third-party traffic, queries and telemetry
-//! definitions.
+//! Every packet is gated except third-party traffic, queries, telemetry
+//! definitions, and packets with TCPIP, TCPXX, NOGATE or RFONLY in the path.
 
-use urf::types::aprs::{Hop, Tnc2};
+use urf::types::aprs::{Hop, Path, Tnc2};
+
+pub(crate) fn names_any(path: &Path, words: &[&str]) -> bool {
+    path.0.iter().any(|hop| words.iter().any(|word| hop.call.eq_ignore_ascii_case(word)))
+}
 
 /// Prepare a packet heard on RF for sending to APRS-IS.
 ///
 /// Returns the packet with the qAR construct and `my_id` added to its path,
 /// or `None` if it should not be gated.
 pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
+    if names_any(&heard.path, &["TCPIP", "TCPXX", "NOGATE", "RFONLY"]) {
+        return None;
+    }
+
     let info = heard.info.as_str();
     // Don't gate third-party traffic, which already came from APRS-IS.
     if info.starts_with('}') {
@@ -45,7 +53,6 @@ pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::aprs::Path;
 
     fn heard(path: &[&str], info: &str) -> Tnc2 {
         let path = path.iter().map(|call| Hop { call: (*call).to_owned(), repeated: false });
