@@ -7,11 +7,13 @@ type, serialized").
 ## How a file is checked
 
 **The schema is data.**  `urf/src/config/schema.rs` declares every
-section and, for each key, what it takes: a value, a value with an
-optional block, a block, repeated blocks, dash items with values, dash
-items with blocks, or free-form keys.  `parse_kdl_station_config` calls
-`schema::validate`, which walks the parsed document against that
-declaration before the parser builds anything.
+section and, for each key, what it takes: a value, a value that may
+repeat, a value with an optional block, a value or a block in its place,
+a block, repeated blocks, dash items with values, dash items with
+blocks, or an address of one of the kinds the section allows.
+`parse_kdl_station_config` calls `schema::validate`, which walks the
+parsed document against that declaration before the parser builds
+anything.
 
 The parser could instead record each key as it looks it up, but the
 accepted key set would then depend on the parser's control flow.  When
@@ -27,8 +29,8 @@ The audit reports the following, each with the offending line number:
   suggested.  Otherwise it is the nearest spelling by
   optimal-string-alignment distance, which counts a transposition as one
   error;
-* a service written where services are not read, with a note that it
-  belongs at the top level or under `services`;
+* a service written at the top level or in another section, with the
+  note that services belong under `services`;
 * a block after a key that takes a value, and a key that takes a
   block written without one;
 * a section configured twice where one is allowed, without reporting the
@@ -45,10 +47,10 @@ hand-written and checked against the schema, below.
 
 **Repeats, names and counts.**  A key that may appear once and appears
 twice is reported: `"id" is already set in station`.  The keys that
-repeat by design are `tcp` bindings, the `ax25` and `netrom` entries of
-an address block, and repeated blocks.  They are declared as such
-(`Type::Values`, `Type::Addresses`, `Type::Blocks`), so the audit
-accepts them.  The parser matches a node name by its value, so a quoted
+repeat by design are the `address` lines, a few keys whose values may be
+given on several lines, such as `wp_broadcast_to`, and repeated blocks.
+They are declared as such (`Type::Addresses`, `Type::Values`,
+`Type::Blocks`), so the audit accepts them.  The parser matches a node name by its value, so a quoted
 `"id"` is the key `id`.
 
 Every key declares how many values it takes and which properties it
@@ -87,9 +89,8 @@ binary would read, not a second reading of the file.
 
 **The reference.**  `docs/stationd/config.md` is hand-written.  It gives
 every section and key with its type, default and meaning, the binary
-that reads each section, the presence-means-enabled rule stated once
-with its two exceptions (`isp` and `upnp` also need `enabled #true`),
-and one complete example station config.  A section that is used in
+that uses each section, the presence-means-enabled rule stated once, and
+one complete example station config.  A section that is used in
 several places is described once, where it first appears, and every key
 is named as `section.key`.
 
