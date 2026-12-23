@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <netax25/daemon.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -7,8 +8,6 @@
 #include "programs.h"
 
 #define DESCRIPTORS 3
-
-extern int daemon_start(int ignore_children);
 
 static void files_named(char names[DESCRIPTORS][64])
 {

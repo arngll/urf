@@ -5,7 +5,7 @@
 #include "programs.h"
 #include "tables.h"
 
-static void ax25_link(const struct ax25_link *link)
+static void ax25_link(const struct proc_ax25 *link)
 {
 	printf("magic %lx dev %s src %s dest %s", link->magic, link->dev, link->src_addr,
 	    link->dest_addr);
@@ -19,12 +19,12 @@ static void ax25_link(const struct ax25_link *link)
 	    link->paclen, link->sndq, link->rcvq, link->inode);
 }
 
-static void ax25_route(const struct ax25_route *route)
+static void ax25_route(const struct proc_ax25_route *route)
 {
 	printf("call %s dev %s cnt %d t %ld\n", route->call, route->dev, route->cnt, route->t);
 }
 
-static void netrom_socket(const struct netrom_socket *socket)
+static void netrom_socket(const struct proc_nr *socket)
 {
 	printf("user %s dest %s src %s dev %s my %s ur %s", socket->user_addr, socket->dest_node,
 	    socket->src_node, socket->dev, socket->my_circuit, socket->ur_circuit);
@@ -36,21 +36,21 @@ static void netrom_socket(const struct netrom_socket *socket)
 	    socket->rcvq, socket->inode);
 }
 
-static void netrom_neighbor(const struct netrom_neighbor *neighbor)
+static void netrom_neighbor(const struct proc_nr_neigh *neighbor)
 {
 	printf("addr %d call %s dev %s qual %d lock %d cnt %d\n", neighbor->addr, neighbor->call,
 	    neighbor->dev, neighbor->qual, neighbor->lock, neighbor->cnt);
 }
 
-static void netrom_node(const struct netrom_node *node)
+static void netrom_node(const struct proc_nr_nodes *node)
 {
 	printf("call %s alias %s w %u n %u", node->call, node->alias, node->w, node->n);
-	for (int i = 0; i < 3; i++)
-		printf(" | qual %u obs %u addr %d", node->qual[i], node->obs[i], node->addr[i]);
-	putchar('\n');
+	printf(" | qual %u obs %u addr %d", node->qual1, node->obs1, node->addr1);
+	printf(" | qual %u obs %u addr %d", node->qual2, node->obs2, node->addr2);
+	printf(" | qual %u obs %u addr %d\n", node->qual3, node->obs3, node->addr3);
 }
 
-static void rose_socket(const struct rose_socket *socket)
+static void rose_socket(const struct proc_rs *socket)
 {
 	printf("dest %s %s src %s %s dev %s lci %03X neigh %u", socket->dest_addr,
 	    socket->dest_call, socket->src_addr, socket->src_call, socket->dev, socket->lci,
@@ -60,20 +60,20 @@ static void rose_socket(const struct rose_socket *socket)
 	    socket->t3, socket->hb, socket->sndq, socket->rcvq);
 }
 
-static void rose_neighbor(const struct rose_neighbor *neighbor)
+static void rose_neighbor(const struct proc_rs_neigh *neighbor)
 {
 	printf("addr %d call %s dev %s count %u use %u mode %s restart %s t0 %u tf %u\n",
 	    neighbor->addr, neighbor->call, neighbor->dev, neighbor->count, neighbor->use,
 	    neighbor->mode, neighbor->restart, neighbor->t0, neighbor->tf);
 }
 
-static void rose_node(const struct rose_node *node)
+static void rose_node(const struct proc_rs_nodes *node)
 {
 	printf("address %s mask %u n %u neigh %u %u %u\n", node->address, node->mask, node->n,
-	    node->neigh[0], node->neigh[1], node->neigh[2]);
+	    node->neigh1, node->neigh2, node->neigh3);
 }
 
-static void rose_route(const struct rose_route *route)
+static void rose_route(const struct proc_rs_route *route)
 {
 	printf("%03X %s %s %u to %03X %s %s %u\n", route->lci1, route->address1, route->call1,
 	    route->neigh1, route->lci2, route->address2, route->call2, route->neigh2);
@@ -105,8 +105,8 @@ static void called(int uid)
 
 static void in_a_list(void)
 {
-	struct netrom_neighbor *neighbors = read_proc_nr_neigh();
-	struct netrom_node *nodes = read_proc_nr_nodes();
+	struct proc_nr_neigh *neighbors = read_proc_nr_neigh();
+	struct proc_nr_nodes *nodes = read_proc_nr_nodes();
 
 	printf("find_neigh is the list's own entry: %d\n", find_neigh(10, neighbors) == neighbors);
 	printf("find_node is the list's own entry: %d\n", find_node("KZNODE", nodes) == nodes);
@@ -118,25 +118,25 @@ static void in_a_list(void)
 
 int main(void)
 {
-	TABLE(ax25_link, ax25_link, read_proc_ax25, free_proc_ax25);
+	TABLE(proc_ax25, ax25_link, read_proc_ax25, free_proc_ax25);
 	FOUND(ax25_link, "find_link(KZ2X-1, KZ2Y-0, ax0)", find_link("KZ2X-1", "KZ2Y-0", "ax0"));
 	FOUND(ax25_link, "find_link(KZ2X-1, KZ2Y-0, ax1)", find_link("KZ2X-1", "KZ2Y-0", "ax1"));
-	TABLE(ax25_route, ax25_route, read_proc_ax25_route, free_proc_ax25_route);
+	TABLE(proc_ax25_route, ax25_route, read_proc_ax25_route, free_proc_ax25_route);
 	called(1000);
 	called(1001);
-	TABLE(netrom_socket, netrom_socket, read_proc_nr, free_proc_nr);
-	TABLE(netrom_neighbor, netrom_neighbor, read_proc_nr_neigh, free_proc_nr_neigh);
-	TABLE(netrom_node, netrom_node, read_proc_nr_nodes, free_proc_nr_nodes);
+	TABLE(proc_nr, netrom_socket, read_proc_nr, free_proc_nr);
+	TABLE(proc_nr_neigh, netrom_neighbor, read_proc_nr_neigh, free_proc_nr_neigh);
+	TABLE(proc_nr_nodes, netrom_node, read_proc_nr_nodes, free_proc_nr_nodes);
 	printf("nr_config_load_ports = %d\n", nr_config_load_ports());
-	TABLE(netrom_node, netrom_node, read_proc_nr_nodes, free_proc_nr_nodes);
+	TABLE(proc_nr_nodes, netrom_node, read_proc_nr_nodes, free_proc_nr_nodes);
 	in_a_list();
 	FOUND(netrom_neighbor, "find_neigh(10, NULL)", find_neigh(10, NULL));
 	FOUND(netrom_node, "find_node(KZ2Y-0, NULL)", find_node("KZ2Y-0", NULL));
 	FOUND(netrom_node, "find_node(kzynod, NULL)", find_node("kzynod", NULL));
-	TABLE(rose_socket, rose_socket, read_proc_rs, free_proc_rs);
-	TABLE(rose_neighbor, rose_neighbor, read_proc_rs_neigh, free_proc_rs_neigh);
-	TABLE(rose_node, rose_node, read_proc_rs_nodes, free_proc_rs_nodes);
-	TABLE(rose_route, rose_route, read_proc_rs_routes, free_proc_rs_routes);
-	TABLE(rose_route, rose_route, read_proc_rs_routes, free_proc_rs_routes);
+	TABLE(proc_rs, rose_socket, read_proc_rs, free_proc_rs);
+	TABLE(proc_rs_neigh, rose_neighbor, read_proc_rs_neigh, free_proc_rs_neigh);
+	TABLE(proc_rs_nodes, rose_node, read_proc_rs_nodes, free_proc_rs_nodes);
+	TABLE(proc_rs_route, rose_route, read_proc_rs_routes, free_proc_rs_routes);
+	TABLE(proc_rs_route, rose_route, read_proc_rs_routes, free_proc_rs_routes);
 	return 0;
 }

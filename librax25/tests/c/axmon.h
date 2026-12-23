@@ -1,24 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
-struct axmon {
-	int fd[3];
-	int framed[3];
-	int kind[3];
-	unsigned char mask;
-	int nfd;
-};
-
-int axmon_framed(int fd);
-int axmon_open(int protocol, const char *port, struct axmon *monitor);
-int axmon_open_mask(int protocol, const char *port, unsigned char payloads,
-    struct axmon *monitor);
-int axmon_poll(struct axmon *monitor, int timeout, unsigned *ready);
-int axmon_alive(const struct axmon *monitor);
-const char *axmon_source_name(const struct axmon *monitor, int index);
-int axmon_retire(struct axmon *monitor, int index);
-void axmon_close(struct axmon *monitor);
-ssize_t axmon_read(int fd, int framed, void *buffer, size_t room, struct sockaddr *address,
-    socklen_t *length);
+#include <netax25/axmon.h>
 
 static inline void monitor_is(const struct axmon *monitor)
 {

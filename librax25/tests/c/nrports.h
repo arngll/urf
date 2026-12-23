@@ -1,14 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
-int nr_config_load_ports(void);
-char *nr_config_get_next(char *name);
-char *nr_config_get_name(char *device);
-char *nr_config_get_addr(char *name);
-char *nr_config_get_dev(char *name);
-char *nr_config_get_port(ax25_address *address);
-char *nr_config_get_alias(char *name);
-int nr_config_get_paclen(char *name);
-char *nr_config_get_desc(char *name);
+#include <netax25/nrconfig.h>
 
 static inline void show(char *name)
 {

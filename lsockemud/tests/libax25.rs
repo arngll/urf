@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use rax25_testkit::program;
 use testkit::log_dir;
 use testkit::packetd::{Netrom, Packetd, Station};
 use testkit::process::env_path;
@@ -22,6 +23,13 @@ enum Linking {
     Librax25,
 }
 
+fn include_directory(near: &support::Lsockemud, linking: Linking) -> PathBuf {
+    match linking {
+        Linking::Libax25ThenLibrax25 => near.libax25.join("include"),
+        Linking::Librax25 => PathBuf::from(program::INCLUDE),
+    }
+}
+
 fn ran(near: &support::Lsockemud, linking: Linking, program: &str) -> Output {
     ran_with(near, linking, program, &[])
 }
@@ -32,14 +40,14 @@ fn ran_with(
     program: &str,
     arguments: &[&std::ffi::OsStr],
 ) -> Output {
-    let include = [near.libax25.join("include")];
     let libax25 = near.libax25.join("lib");
     let librax25 = (support::librax25(), "rax25");
     let libraries = match linking {
         Linking::Libax25ThenLibrax25 => vec![(libax25.as_path(), "ax25"), librax25],
         Linking::Librax25 => vec![librax25],
     };
-    let program = support::compiled(&near.dir, program, &include, &libraries);
+    let include = include_directory(near, linking);
+    let program = support::compiled(&near.dir, program, &[include], &libraries);
     let output = Command::new(program)
         .args(arguments)
         .envs(near.environment())
@@ -201,10 +209,11 @@ fn answers_of_libax25_alone(program: &str) -> String {
 fn compiled_with_libax25(program: &str, dir: &Path, others: &[(&Path, &str)]) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../librax25/tests/c/{program}.c"));
-    let libax25 = env_path("LIBAX25_PREFIX").join("lib");
+    let prefix = env_path("LIBAX25_PREFIX");
+    let libax25 = prefix.join("lib");
     let mut libraries = vec![(libax25.as_path(), "ax25")];
     libraries.extend_from_slice(others);
-    support::compiled_from(&source, dir, &[], &libraries)
+    support::compiled_from(&source, dir, &[prefix.join("include")], &libraries)
 }
 
 fn answers(mut program: Command) -> String {
@@ -438,7 +447,6 @@ fn a_service_reads_enotconn_once_its_caller_disconnects(linking: Linking) {
     let near = support::Lsockemud::start();
     let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
     let far = Packetd::start(&near.bins, &near.dir, "kz2y", &station);
-    let include = [near.libax25.join("include")];
     let libax25 = near.libax25.join("lib");
     let librax25 = (support::librax25(), "rax25");
     let libraries = match linking {
@@ -447,7 +455,8 @@ fn a_service_reads_enotconn_once_its_caller_disconnects(linking: Linking) {
         }
         Linking::Librax25 => vec![librax25],
     };
-    let axio = support::compiled(&near.dir, "axio", &include, &libraries);
+    let include = include_directory(&near, linking);
+    let axio = support::compiled(&near.dir, "axio", &[include], &libraries);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
@@ -500,10 +509,9 @@ fn a_service_speaking_through_librax25s_streams_reads_enotconn_once_its_caller_d
     a_service_reads_enotconn_once_its_caller_disconnects(Linking::Librax25);
 }
 
-fn compressing_program(dir: &Path, library: (&Path, &str)) -> PathBuf {
-    let include = [env_path("LIBAX25_PREFIX").join("include")];
+fn compressing_program(dir: &Path, include: PathBuf, library: (&Path, &str)) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c/compressed.c");
-    support::compiled_from(&source, dir, &include, &[library])
+    support::compiled_from(&source, dir, &[include], &[library])
 }
 
 fn spoken(program: &Path) -> Output {
@@ -516,8 +524,9 @@ fn spoken(program: &Path) -> Output {
 #[ignore = "builds libax25: tools/interop.sh"]
 fn libax25io_refuses_to_compress_and_sends_plain_text() {
     let dir = log_dir();
-    let libax25 = env_path("LIBAX25_PREFIX").join("lib");
-    let program = compressing_program(&dir, (&libax25, "ax25io"));
+    let libax25 = env_path("LIBAX25_PREFIX");
+    let library = libax25.join("lib");
+    let program = compressing_program(&dir, libax25.join("include"), (&library, "ax25io"));
 
     let output = spoken(&program);
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "axio_compr=-1\n");
@@ -528,7 +537,8 @@ fn libax25io_refuses_to_compress_and_sends_plain_text() {
 #[ignore = "builds libax25: tools/interop.sh"]
 fn librax25_compresses_what_libax25io_sends_as_plain_text() {
     let dir = log_dir();
-    let program = compressing_program(&dir, (support::librax25(), "rax25"));
+    let include = PathBuf::from(program::INCLUDE);
+    let program = compressing_program(&dir, include, (support::librax25(), "rax25"));
 
     let output = spoken(&program);
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "axio_compr=0\n");

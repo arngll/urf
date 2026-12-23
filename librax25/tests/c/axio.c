@@ -1,54 +1,11 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <netax25/ax25io.h>
 #include <stdlib.h>
 
 #include "programs.h"
 
-#define TEXT 0
-#define BINARY 1
-#define GATEWAY 2
-#define END_OF_LINE 021271
-
 #define SEND(fd, literal) send_octets(fd, literal, sizeof literal - 1)
-
-struct ax25io {
-	int ifd;
-	int ofd;
-	char eol[4];
-	int eolmode;
-	int telnetmode;
-	int tn_echo;
-	int tn_linemode;
-	int size;
-	int paclen;
-	unsigned char ibuf[4096];
-	unsigned char obuf[4096];
-	unsigned char gbuf[4096];
-	int gbuf_usage;
-	int iptr;
-	int optr;
-	void *zptr;
-	struct ax25io *next;
-};
-
-struct ax25io *axio_init(int in, int out, int paclen, char *eol);
-void axio_end(struct ax25io *io);
-void axio_end_all(void);
-int axio_compr(struct ax25io *io, int on);
-int axio_paclen(struct ax25io *io, int paclen);
-int axio_eolmode(struct ax25io *io, int mode);
-int axio_cmpeol(struct ax25io *one, struct ax25io *other);
-int axio_tnmode(struct ax25io *io, int on);
-int axio_flush(struct ax25io *io);
-int axio_getc(struct ax25io *io);
-int axio_putc(int character, struct ax25io *io);
-char *axio_getline(struct ax25io *io);
-int axio_gets(char *buffer, int room, struct ax25io *io);
-int axio_puts(const char *text, struct ax25io *io);
-int axio_printf(struct ax25io *io, const char *format, ...);
-int axio_tn_do_linemode(struct ax25io *io);
-int axio_tn_will_echo(struct ax25io *io);
-int axio_tn_wont_echo(struct ax25io *io);
 
 static void send_octets(int fd, const char *data, size_t length)
 {
@@ -69,7 +26,7 @@ static void arrived(int fd)
 		octets("far", packet, length);
 }
 
-static void got_string(struct ax25io *io, int room)
+static void got_string(ax25io *io, int room)
 {
 	char text[64];
 
@@ -78,7 +35,7 @@ static void got_string(struct ax25io *io, int room)
 	octets("text", text, strlen(text));
 }
 
-static void got_line(struct ax25io *io)
+static void got_line(ax25io *io)
 {
 	char *line;
 
@@ -87,9 +44,9 @@ static void got_line(struct ax25io *io)
 	printf("axio_getline: %s %s\n", line == NULL ? "(null)" : line, strerrorname_np(errno));
 }
 
-static struct ax25io *connected(int *far, int paclen, char *eol)
+static ax25io *connected(int *far, int paclen, char *eol)
 {
-	struct ax25io *io;
+	ax25io *io;
 	int pair[2];
 
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) < 0)
@@ -110,9 +67,9 @@ static void refused(const char *what, int paclen, char *eol)
 
 static void output(void)
 {
-	struct ax25io *closed = axio_init(-1, -1, 256, "\r");
+	ax25io *closed = axio_init(-1, -1, 256, "\r");
 	int far;
-	struct ax25io *io = connected(&far, 256, "\r");
+	ax25io *io = connected(&far, 256, "\r");
 
 	printf("== output\n");
 	CALL("axio_puts", axio_puts("one\ntwo\n", io));
@@ -121,7 +78,7 @@ static void output(void)
 	arrived(far);
 	CALL("axio_flush", axio_flush(io));
 	CALL("axio_putc", axio_putc('x', io));
-	CALL("axio_putc", axio_putc(END_OF_LINE, io));
+	CALL("axio_putc", axio_putc(INTERNAL_EOL, io));
 	CALL("axio_printf", axio_printf(io, "%s=%d\n", "n", 42));
 	CALL("axio_flush", axio_flush(io));
 	arrived(far);
@@ -141,32 +98,32 @@ static void output(void)
 static void modes(void)
 {
 	int far;
-	struct ax25io *io = connected(&far, 256, "\r");
+	ax25io *io = connected(&far, 256, "\r");
 
 	printf("== modes\n");
-	CALL("axio_eolmode", axio_eolmode(io, BINARY));
+	CALL("axio_eolmode", axio_eolmode(io, EOLMODE_BINARY));
 	SEND(far, "\r\n");
 	CALL("axio_getc", axio_getc(io));
 	CALL("axio_getc", axio_getc(io));
 	axio_puts("a\n", io);
 	CALL("axio_flush", axio_flush(io));
 	arrived(far);
-	CALL("axio_eolmode", axio_eolmode(io, GATEWAY));
+	CALL("axio_eolmode", axio_eolmode(io, EOLMODE_GW));
 	SEND(far, "\r\n");
 	CALL("axio_getc", axio_getc(io));
 	CALL("axio_getc", axio_getc(io));
 	axio_putc('\n', io);
-	axio_putc(END_OF_LINE, io);
+	axio_putc(INTERNAL_EOL, io);
 	CALL("axio_flush", axio_flush(io));
 	arrived(far);
 	CALL("axio_eolmode", axio_eolmode(io, 3));
-	CALL("axio_eolmode", axio_eolmode(io, TEXT));
+	CALL("axio_eolmode", axio_eolmode(io, EOLMODE_TEXT));
 }
 
 static void input(void)
 {
 	int far;
-	struct ax25io *io = connected(&far, 256, "\r");
+	ax25io *io = connected(&far, 256, "\r");
 
 	printf("== input\n");
 	SEND(far, "hello\rlongline\r\r");
@@ -192,8 +149,8 @@ static void telnet(void)
 {
 	int plain_far;
 	int far;
-	struct ax25io *plain = connected(&plain_far, 256, "\r");
-	struct ax25io *io = connected(&far, 256, "\r\n");
+	ax25io *plain = connected(&plain_far, 256, "\r");
+	ax25io *io = connected(&far, 256, "\r\n");
 
 	printf("== telnet\n");
 	printf("axio_cmpeol: %s %s\n", axio_cmpeol(io, io) == 0 ? "the same" : "different",
@@ -225,12 +182,12 @@ static void telnet(void)
 	CALL("axio_flush", axio_flush(plain));
 }
 
-static void compressing(const struct ax25io *io)
+static void compressing(const ax25io *io)
 {
 	printf("  zptr is %s\n", io->zptr == NULL ? "null" : "set");
 }
 
-static void flushed(struct ax25io *io)
+static void flushed(ax25io *io)
 {
 	int length;
 
@@ -240,7 +197,7 @@ static void flushed(struct ax25io *io)
 	    strerrorname_np(errno));
 }
 
-static void got_characters(struct ax25io *io, int count)
+static void got_characters(ax25io *io, int count)
 {
 	printf("axio_getc:");
 	for (int i = 0; i < count; i++)
@@ -251,8 +208,8 @@ static void got_characters(struct ax25io *io, int count)
 static void compression(void)
 {
 	int fd;
-	struct ax25io *one = connected(&fd, 256, "\r");
-	struct ax25io *other = axio_init(fd, fd, 256, "\r");
+	ax25io *one = connected(&fd, 256, "\r");
+	ax25io *other = axio_init(fd, fd, 256, "\r");
 
 	if (other == NULL)
 		exit(1);
@@ -276,11 +233,11 @@ static void compression(void)
 	CALL("axio_puts", axio_puts("answer\n", other));
 	flushed(other);
 	got_string(one, 64);
-	CALL("axio_eolmode", axio_eolmode(other, BINARY));
+	CALL("axio_eolmode", axio_eolmode(other, EOLMODE_BINARY));
 	axio_puts("a\nb\n", one);
 	flushed(one);
 	got_characters(other, 4);
-	CALL("axio_eolmode", axio_eolmode(other, TEXT));
+	CALL("axio_eolmode", axio_eolmode(other, EOLMODE_TEXT));
 	CALL("axio_paclen", axio_paclen(one, 16));
 	axio_puts("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\n", one);
 	flushed(one);
@@ -297,7 +254,7 @@ static void failed(const char *call, int result)
 static void corruption(void)
 {
 	int far;
-	struct ax25io *io = connected(&far, 256, "\r");
+	ax25io *io = connected(&far, 256, "\r");
 
 	printf("== corruption\n");
 	CALL("axio_compr", axio_compr(io, 1));
@@ -319,8 +276,8 @@ static void corruption(void)
 static void ended(void)
 {
 	int far[2];
-	struct ax25io *one = connected(&far[0], 256, "\r");
-	struct ax25io *other = connected(&far[1], 256, "\r");
+	ax25io *one = connected(&far[0], 256, "\r");
+	ax25io *other = connected(&far[1], 256, "\r");
 	int fd = one->ofd;
 
 	printf("== end\n");
@@ -339,7 +296,7 @@ static void ended(void)
 int main(void)
 {
 	signal(SIGPIPE, SIG_IGN);
-	printf("sizeof %zu\n", sizeof(struct ax25io));
+	printf("sizeof %zu\n", sizeof(ax25io));
 	refused("a length of 0", 0, "\r");
 	refused("a length of 4097", 4097, "\r");
 	refused("no end of line", 256, NULL);

@@ -1,15 +1,10 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <netax25/ttyutils.h>
 #include <stdlib.h>
 #include <termios.h>
 
 #include "programs.h"
-
-extern int tty_raw(int fd, int handshake);
-extern int tty_speed(int fd, int speed);
-extern int tty_is_locked(char *tty);
-extern int tty_lock(char *tty);
-extern int tty_unlock(char *tty);
 
 static const char *set(int flag)
 {

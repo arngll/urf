@@ -1,13 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 
-int rs_config_load_ports(void);
-char *rs_config_get_next(char *name);
-char *rs_config_get_name(char *device);
-char *rs_config_get_addr(char *name);
-char *rs_config_get_dev(char *name);
-char *rs_config_get_port(rose_address *address);
-int rs_config_get_paclen(char *name);
-char *rs_config_get_desc(char *name);
+#include <netax25/rsconfig.h>
 
 static inline void show(char *name)
 {

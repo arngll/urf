@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <netax25/daemon.h>
 #include <stdio.h>
-
-extern int daemon_start(int ignore_children);
 
 int main(void)
 {

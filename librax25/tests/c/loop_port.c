@@ -1,20 +1,8 @@
 /* SPDX-License-Identifier: ISC */
 
-#include <sys/types.h>
+#include <netax25/axcommon.h>
 
 #include "programs.h"
-
-struct ax25common {
-	char loop_socket[108];
-	int loop_tcp_enabled;
-	int loop_tcp_port;
-	int group_mode;
-	char group_name[64];
-	mode_t loop_mode;
-};
-
-extern int ax25common_config_load(const char *path, struct ax25common *config);
-extern const char *ax25common_default_config(void);
 
 static void loaded(const char *path)
 {

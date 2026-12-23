@@ -1,22 +1,8 @@
 /* SPDX-License-Identifier: ISC */
 
-#include "shifted.h"
+#include <netax25/axlib.h>
 
-int ax25_aton_entry(const char *text, char *address);
-int ax25_aton(const char *text, struct full_sockaddr_ax25 *path);
-int ax25_aton_arglist(const char **words, struct full_sockaddr_ax25 *path);
-void ax25_aton_entry_or_exit(const char *text, char *address);
-void ax25_aton_or_exit(const char *text, struct full_sockaddr_ax25 *path);
-void ax25_aton_arglist_or_exit(const char **words, struct full_sockaddr_ax25 *path);
-char *ax25_ntoa(const ax25_address *address);
-int ax25_cmp(const ax25_address *one, const ax25_address *other);
-int ax25_validate(const char *address);
-int rose_aton(const char *text, char *address);
-char *rose_ntoa(const rose_address *address);
-int rose_cmp(const rose_address *one, const rose_address *other);
-char *strupr(char *text);
-char *strlwr(char *text);
-extern ax25_address null_ax25_address;
+#include "shifted.h"
 
 #define UNTOUCHED 0x55
 

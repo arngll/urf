@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: ISC */
 
+#include <netax25/ax25.h>
+#include <netax25/axconfig.h>
 #include <stdio.h>
-
-const char *ax25_config_ports_file(void);
 
 int main(void)
 {

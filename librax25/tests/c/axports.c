@@ -7,7 +7,7 @@
 
 static void inform(const char *name)
 {
-	struct port_info info;
+	struct ax25_port_info info;
 	int number;
 	int result;
 
@@ -52,7 +52,7 @@ static void after(char *name)
 static void before_a_load(void)
 {
 	printf("== before a load\n");
-	printf("sizeof(struct ax25_port_info) = %zu\n", sizeof(struct port_info));
+	printf("sizeof(struct ax25_port_info) = %zu\n", sizeof(struct ax25_port_info));
 	printf("ax25_config_ports_file names the file: %d\n",
 	    strcmp(ax25_config_ports_file(), ports_file) == 0);
 	printf("ax25_config_get_next(NULL) = %s\n", text(ax25_config_get_next(NULL)));
