@@ -75,7 +75,7 @@ use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::subscribers::{Subscription, Told};
-use crate::switch::{self, Owner, Tapped};
+use crate::switch::{self, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
 /// The most frames held for a neighbor whose link is not ready.
@@ -697,7 +697,7 @@ impl Router {
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
         if let Some(session) = tapped.session {
-            self.links.adopt(via, session, || None);
+            self.links.adopt(tapped.key, session, || None);
             self.flush(via);
             if self.inp3_neighbors.contains(&via) {
                 self.start_probe(via);
@@ -1135,7 +1135,7 @@ impl Router {
             && self.links.is_up(via)
             && let Some(served) = self.served.get(&id)
         {
-            served.progress(Progress::Linked(via));
+            served.progress(Progress::Linked(self.links.key(via)));
         }
         self.apply(id, origin, node, effects);
         Ok(reached)
@@ -1185,7 +1185,7 @@ impl Router {
         session: Attachment,
         asked: Settings<Setting>,
     ) {
-        let (neighbor, window) = (self.node, window.get());
+        let through = LinkKey { port: port::LOCAL, remote: self.node, local: self.node };
         let refused = session::Closed::Normal;
         crate::loopback::hand_over(
             self.switch.listeners(),
@@ -1194,12 +1194,11 @@ impl Router {
             refused,
             asked,
             |held| Incoming::Circuit {
-                port: port::LOCAL,
                 node: origin,
                 user,
                 dialled: node,
-                window,
-                neighbor,
+                window: window.get(),
+                through,
                 held,
             },
         );
@@ -1208,6 +1207,10 @@ impl Router {
     fn hop(&self, id: CircuitId, remote: station::Id) -> Option<Via<port::Num>> {
         let given = self.first_hops.get(&id).copied();
         given.or_else(|| self.table.hop(remote).map(|hop| hop.via()))
+    }
+
+    fn link_beneath(&self, id: CircuitId, remote: station::Id) -> Option<LinkKey> {
+        self.hop(id, remote).map(|via| self.links.key(via))
     }
 
     fn on_route(&mut self, command: RouteCommand) {
@@ -1322,7 +1325,7 @@ impl Router {
             match indication {
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
-                    let through = self.hop(id, remote);
+                    let through = self.link_beneath(id, remote);
                     let window = window.into();
                     self.deliver(id, Received::Connected(Established::Netrom { window, through }));
                 }
@@ -1365,7 +1368,7 @@ impl Router {
 
     fn established(&self, id: CircuitId) -> Option<Established> {
         let circuit = self.circuits.get(id)?;
-        let through = self.hop(id, circuit.remote_node());
+        let through = self.link_beneath(id, circuit.remote_node());
         Some(Established::Netrom { window: circuit.window().into(), through })
     }
 
@@ -1409,12 +1412,11 @@ impl Router {
     ) {
         let held = self.holding.hold(id, ());
         let call = Incoming::Circuit {
-            port: via.port,
             node,
             user,
             dialled,
             window: window.get(),
-            neighbor: via.id,
+            through: self.links.key(via),
             held,
         };
         match self.switch.listeners().offer(call) {
@@ -1668,7 +1670,8 @@ impl Linked<Option<Probe>> for Router {
 
     fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "link to neighbor up");
-        self.asking(via).for_each(|served| served.progress(Progress::Linked(via)));
+        let linked = Progress::Linked(self.links.key(via));
+        self.asking(via).for_each(|served| served.progress(linked));
         self.flush(via);
         if self.inp3_neighbors.contains(&via) {
             self.start_probe(via);

@@ -32,7 +32,8 @@ fn open(links: &mut Links<u8>, via: Via<port::Num>, switch: &switch::Handle, own
 }
 
 fn adopt(links: &mut Links<u8>, via: Via<port::Num>, session: session::Session, own: u8) {
-    links.adopt(via, session, move || own);
+    let key = LinkKey { port: via.port, remote: via.id, local: us() };
+    links.adopt(key, session, move || own);
 }
 
 #[derive(Clone, Default)]
@@ -106,7 +107,7 @@ async fn polling_hears_a_link_come_up_and_go() {
 fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
     let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
-    links.links.insert(via(), Link::new(session, false, 0));
+    links.links.insert(via(), Link::new(us(), session, false, 0));
     assert!(!links.is_up(via()), "placed, and not yet up");
     attachment
         .room()
@@ -224,14 +225,14 @@ fn a_link_is_placed_from_the_address_its_owner_said() {
     for local in [us(), node] {
         assert!(open(&mut Links::new(Owner::Rose, local), via(), &switch, 0));
     }
-    let placed: Vec<switch::LinkKey> = mgmt
+    let placed: Vec<LinkKey> = mgmt
         .try_iter()
         .map(|command| match command {
             switch::Command::NewLink(born) => born.key,
             other => panic!("expected a NewLink, got {other:?}"),
         })
         .collect();
-    let from = |local| switch::LinkKey::between(via().port, "N7LEM", local);
+    let from = |local| LinkKey::between(via().port, "N7LEM", local);
     assert_eq!(placed, [from("NJ7P"), from("NJ7P-9")]);
 }
 

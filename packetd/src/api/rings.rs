@@ -17,7 +17,7 @@ use crate::listener::{Answer, Incoming, Kind, Through};
 use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
-use crate::switch::Beneath;
+use crate::switch::{Beneath, LinkKey};
 
 pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const KIND: Kind;
@@ -176,6 +176,13 @@ fn with_ours(mut effective: ax25::Effective, settings: &[ax25::Setting]) -> ax25
 pub(crate) fn path<const MOST: usize>(mut hops: Vec<station::Id>) -> Via<MOST> {
     hops.truncate(MOST);
     Via::new(hops).unwrap_or(Via::DIRECT)
+}
+
+pub(super) fn neighbor_linked(
+    through: LinkKey,
+    link: impl Fn(Beneath) -> Link,
+) -> ax25::NeighborLinked {
+    ax25::NeighborLinked { neighbor: through.remote, link: link(Beneath::Neighbor(through)) }
 }
 
 fn behind(through: Option<Through>) -> Vec<station::Id> {
@@ -415,21 +422,14 @@ impl Rings for Netrom {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(netrom::Caller, Answer<netrom::Setting>)> {
-        let Incoming::Circuit { port, node, user, dialled, window, neighbor, held, .. } = call
-        else {
+        let Incoming::Circuit { node, user, dialled, window, through, held } = call else {
             return None;
         };
         let caller = netrom::Caller {
             remote: netrom::Address { node, user },
             local: dialled,
             window: u32::from(window),
-            through: ax25::NeighborLinked {
-                neighbor,
-                link: link(Beneath::Neighbor(protocol::netrom::routing::Via {
-                    id: neighbor,
-                    port,
-                })),
-            },
+            through: neighbor_linked(through, link),
         };
         Some((caller, Answer::Held(held)))
     }
@@ -441,9 +441,7 @@ impl Rings for Netrom {
         link: impl Fn(Beneath) -> Link,
     ) -> netrom::Established {
         let (window, through) = match up {
-            session::Established::Netrom { window, through } => {
-                (u32::from(window.get()), through.as_ref())
-            }
+            session::Established::Netrom { window, through } => (u32::from(window.get()), *through),
             session::Established::Ax25(_)
             | session::Established::Rose { .. }
             | session::Established::Loopback => (caller.window, None),
@@ -453,13 +451,8 @@ impl Rings for Netrom {
             local: netrom::Address { node: caller.local, user: caller.local },
             window,
             largest_packet: LARGEST_PACKET,
-            through: through.map_or_else(
-                || caller.through.clone(),
-                |via| ax25::NeighborLinked {
-                    neighbor: via.id,
-                    link: link(Beneath::Neighbor(*via)),
-                },
-            ),
+            through: through
+                .map_or_else(|| caller.through.clone(), |through| neighbor_linked(through, link)),
         }
     }
 
@@ -544,14 +537,13 @@ impl Rings for Rose {
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
         let Incoming::Rose {
-            port,
             called,
             ax25,
             calling,
             user,
             via,
             called_via,
-            neighbor,
+            through,
             lci,
             held,
             user_data,
@@ -566,13 +558,7 @@ impl Rings for Rose {
             called_via: path(called_via),
             lci,
             user_data,
-            through: ax25::NeighborLinked {
-                neighbor,
-                link: link(Beneath::Neighbor(protocol::netrom::routing::Via {
-                    id: neighbor,
-                    port,
-                })),
-            },
+            through: neighbor_linked(through, link),
         };
         Some((caller, Answer::Held(held)))
     }
@@ -585,9 +571,7 @@ impl Rings for Rose {
     ) -> rose::Established {
         let (lci, through, largest_packet) = match up {
             session::Established::Rose { lci, through, largest_packet } => {
-                let link = link(Beneath::Neighbor(*through));
-                let through = ax25::NeighborLinked { neighbor: through.id, link };
-                (u32::from(lci.value()), through, *largest_packet)
+                (u32::from(lci.value()), neighbor_linked(*through, link), *largest_packet)
             }
             session::Established::Ax25(_)
             | session::Established::Netrom { .. }

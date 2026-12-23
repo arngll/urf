@@ -483,7 +483,7 @@ struct Ringing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Beneath {
     Port(port::Num, Option<Mode>),
-    Neighbor(Via<port::Num>),
+    Neighbor(LinkKey),
 }
 
 struct Held {
@@ -1092,7 +1092,7 @@ impl Handle {
     pub(crate) fn link_on(&self, beneath: Beneath) -> urf::wire::link::Link {
         let (port, mode) = match beneath {
             Beneath::Port(port, mode) => (port, mode),
-            Beneath::Neighbor(via) => (via.port, self.mode_with(via)),
+            Beneath::Neighbor(key) => (key.port, self.mode_of(&key)),
         };
         self.mac(port).map_or_else(port::loopback_link, |mac| mac.link(mode))
     }
@@ -1115,10 +1115,10 @@ impl Handle {
         }
     }
 
-    fn mode_with(&self, via: Via<port::Num>) -> Option<Mode> {
+    fn mode_of(&self, key: &LinkKey) -> Option<Mode> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let linked = table.iter().find(|(key, _)| key.far_end() == via);
-        linked.map_or_else(|| self.mode_to(via.port, via.id, None), |(_, entry)| entry.mode)
+        let linked = table.get(key);
+        linked.map_or_else(|| self.mode_to(key.port, key.remote, None), |entry| entry.mode)
     }
 
     pub(crate) fn mode_to(

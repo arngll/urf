@@ -158,8 +158,6 @@ pub(crate) enum Incoming {
     /// A NET/ROM circuit a node asked for, offered before it is
     /// accepted: taking it is accepting.
     Circuit {
-        /// The port its frames arrived on.
-        port: port::Num,
         /// The node asking.
         node: station::Id,
         /// The operator at that node the circuit is for.
@@ -167,15 +165,13 @@ pub(crate) enum Incoming {
         /// What was dialled: our node, or an application it advertises.
         dialled: station::Id,
         window: u8,
-        neighbor: station::Id,
+        through: LinkKey,
         /// The session's end of the circuit.
         held: Held<netrom::Setting>,
     },
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
     Rose {
-        /// The port its packets arrived on.
-        port: port::Num,
         /// What was dialled: this node's address.
         called: rose::Address,
         ax25: Option<station::Id>,
@@ -185,7 +181,7 @@ pub(crate) enum Incoming {
         user: Option<station::Id>,
         via: Vec<station::Id>,
         called_via: Vec<station::Id>,
-        neighbor: station::Id,
+        through: LinkKey,
         lci: Lci,
         /// The session's end of the call.
         held: Held<urf::wire::rose::Setting>,

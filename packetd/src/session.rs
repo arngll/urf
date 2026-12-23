@@ -37,7 +37,6 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
-use protocol::netrom::routing::Via;
 use urf::codec::rose::facility::Failed;
 use urf::codec::rose::packet::{InterruptData, Lci};
 use urf::types::station;
@@ -45,7 +44,7 @@ use urf::wire::calls::SequenceNumbers;
 use urf::wire::{Bounded, Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
-use crate::port;
+use crate::switch::LinkKey;
 
 /// How many messages a link may have in flight toward its session.
 ///
@@ -198,15 +197,15 @@ pub(crate) enum Progress {
     Attempt { number: u16, of: u16 },
     Negotiated(Effective),
     RepeatedBy(station::Id),
-    Linked(Via<port::Num>),
-    Requested { via: Via<port::Num>, lci: Lci },
+    Linked(LinkKey),
+    Requested { through: LinkKey, lci: Lci },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Established {
     Ax25(Effective),
-    Netrom { window: NonZeroU8, through: Option<Via<port::Num>> },
-    Rose { lci: Lci, through: Via<port::Num>, largest_packet: u32 },
+    Netrom { window: NonZeroU8, through: Option<LinkKey> },
+    Rose { lci: Lci, through: LinkKey, largest_packet: u32 },
     Loopback,
 }
 

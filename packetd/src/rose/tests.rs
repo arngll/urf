@@ -90,12 +90,12 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let user = id("N7LEM");
     rose.connect(from(user), dial(here, id("NJ7P-3")), attachment);
 
-    let crate::listener::Incoming::Rose { port, called, held, .. } =
+    let crate::listener::Incoming::Rose { through, called, held, .. } =
         calls.try_take().expect("offered to the listener for our address")
     else {
         panic!("a ROSE call over the loopback is a Rose");
     };
-    assert_eq!(port, crate::port::LOCAL, "it arrived on the loopback");
+    assert_eq!(through.port, crate::port::LOCAL, "it arrived on the loopback");
     assert_eq!(called, Address::parse_str(here).expect("an address"));
 
     // And the caller is connected, not refused.
@@ -193,6 +193,10 @@ fn invalid_for_state_p1() -> PacketBody {
     }
 }
 
+fn link_to(via: super::Via<crate::port::Num>) -> crate::switch::LinkKey {
+    crate::switch::LinkKey { port: via.port, remote: via.id, local: node() }
+}
+
 /// A neighbor this node has a link with: where it is, and the far end
 /// of that link, which reads what the ROSE thread sends it.
 struct Neighbor {
@@ -228,16 +232,12 @@ impl Neighbor {
         session: Option<crate::session::Session>,
         packet: &Packet,
     ) -> crate::switch::Tapped {
-        crate::switch::Tapped {
-            key: crate::switch::LinkKey { port: self.via.port, remote: self.via.id, local: node() },
-            data: packet.encode().into(),
-            session,
-        }
+        crate::switch::Tapped { key: link_to(self.via), data: packet.encode().into(), session }
     }
 
     fn sends_octets(&self, rose: &mut super::Rose, octets: &[u8]) {
         rose.on_tapped(crate::switch::Tapped {
-            key: crate::switch::LinkKey { port: self.via.port, remote: self.via.id, local: node() },
+            key: link_to(self.via),
             data: bytes::Bytes::copy_from_slice(octets),
             session: None,
         });
@@ -932,7 +932,7 @@ fn a_new_call_on_a_called_channel_not_yet_accepted_moves_the_old_call_on() {
 /// Place a call from this node to VK2DOT at `THERE`, through R; the
 /// session's two ends.
 fn linked(via: super::Via<crate::port::Num>) -> crate::session::Received {
-    crate::session::Received::Progress(crate::session::Progress::Linked(via))
+    crate::session::Received::Progress(crate::session::Progress::Linked(link_to(via)))
 }
 
 fn requested(via: super::Via<crate::port::Num>) -> crate::session::Received {
@@ -940,14 +940,14 @@ fn requested(via: super::Via<crate::port::Num>) -> crate::session::Received {
 }
 
 fn requested_on(via: super::Via<crate::port::Num>, on: u16) -> crate::session::Received {
-    let request = crate::session::Progress::Requested { via, lci: lci(on) };
+    let request = crate::session::Progress::Requested { through: link_to(via), lci: lci(on) };
     crate::session::Received::Progress(request)
 }
 
 fn call_up(through: super::Via<crate::port::Num>) -> crate::session::Received {
     crate::session::Received::Connected(crate::session::Established::Rose {
         lci: lci(1),
-        through,
+        through: link_to(through),
         largest_packet: 32_639,
     })
 }
@@ -2033,13 +2033,12 @@ fn a_name_bound_at_another_address_is_called_there() {
         crate::listener::Ports::Every,
     );
     r.sends(&mut rose, &call_through(THERE, ELSEWHERE, "NJ7P-5", &["W7AAA", "W7BBB"]));
-    let Some(crate::listener::Incoming::Rose { called, ax25, via, neighbor, .. }) =
-        calls.try_take()
+    let Some(crate::listener::Incoming::Rose { called, ax25, via, through, .. }) = calls.try_take()
     else {
         panic!("the call is offered");
     };
     assert_eq!((called, ax25), (address(ELSEWHERE), Some(id("NJ7P-5"))));
-    assert_eq!((via, neighbor), (ids(&["W7BBB", "W7AAA"]), r.via.id));
+    assert_eq!((via, through), (ids(&["W7BBB", "W7AAA"]), link_to(r.via)));
 }
 
 fn address_alone(at: &str) -> crate::listener::Address {
@@ -3048,7 +3047,8 @@ fn connected_with_largest_packet(
     r: &Neighbor,
     largest_packet: u32,
 ) -> Vec<crate::session::Received> {
-    let up = crate::session::Established::Rose { lci: lci(1), through: r.via, largest_packet };
+    let up =
+        crate::session::Established::Rose { lci: lci(1), through: link_to(r.via), largest_packet };
     vec![requested(r.via), linked(r.via), crate::session::Received::Connected(up)]
 }
 
@@ -3376,7 +3376,7 @@ fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_d
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let up = crate::session::Received::Connected(crate::session::Established::Rose {
         lci: lci(1),
-        through: r.via,
+        through: link_to(r.via),
         largest_packet: 32_636,
     });
     assert_eq!(told(&mut reader).last(), Some(&up));
@@ -3782,7 +3782,7 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let up = crate::session::Received::Connected(crate::session::Established::Rose {
         lci: lci(1),
-        through: r.via,
+        through: link_to(r.via),
         largest_packet: 32_639,
     });
     assert_eq!(told(&mut reader).last(), Some(&up));

@@ -190,12 +190,11 @@ fn a_listener_answers_the_callsign_it_registered() {
 
 fn circuit_to(dialled: &str) -> Incoming {
     Incoming::Circuit {
-        port: port::num(1),
         node: id("N7LEM"),
         user: id("N7LEM-5"),
         dialled: id(dialled),
         window: 4,
-        neighbor: id("N7LEM"),
+        through: LinkKey::between(port::num(1), "N7LEM", "NJ7P"),
         held: crate::served::Held::new(drop).0,
     }
 }
@@ -290,14 +289,13 @@ fn rose_call_with(called: &str, callsign: &str, user_data: &[u8]) -> Incoming {
 
 fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> Incoming {
     Incoming::Rose {
-        port: port::num(1),
         called: x121(called),
         ax25,
         calling: x121("5050-294455"),
         user: Some(id("VK2DOT")),
         via: vec![],
         called_via: vec![],
-        neighbor: id("VK2DOT"),
+        through: LinkKey::between(port::num(1), "VK2DOT", "NJ7P"),
         lci: urf::codec::rose::packet::Lci::ZERO,
         held: crate::served::Held::new(drop).0,
         user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),

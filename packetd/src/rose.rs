@@ -64,7 +64,7 @@ use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
-use crate::switch::{self, Owner, Tapped};
+use crate::switch::{self, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
 mod splice;
@@ -829,7 +829,7 @@ impl Rose {
         let via = tapped.key.far_end();
         if let Some(session) = tapped.session.take() {
             let max_calls = self.max_calls;
-            self.links.adopt(via, session, || Neighbor::new(max_calls));
+            self.links.adopt(tapped.key, session, || Neighbor::new(max_calls));
             self.out_of_order.remove(&via);
             debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
@@ -1351,14 +1351,13 @@ impl Rose {
         let (attachment, session) = session::attach();
         let held = self.holding.hold(key, session);
         let offered = self.switch.listeners().offer(Incoming::Rose {
-            port: via.port,
             called: facilities.called.address,
             ax25: facilities.called.call,
             calling: facilities.calling.address,
             user: facilities.calling.call,
             via: facilities.calling.digis.iter().rev().copied().collect(),
             called_via: facilities.called.digis.clone(),
-            neighbor: via.id,
+            through: self.links.key(via),
             lci,
             held,
             user_data,
@@ -1877,7 +1876,7 @@ impl Rose {
         let Station { address: dst, ax25 } = placing.called;
         let Station { address: calling, ax25: user } = placing.calling;
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
-        let node = self.node;
+        let through = LinkKey { port: port::LOCAL, remote: self.node, local: self.node };
         crate::loopback::hand_over(
             self.switch.listeners(),
             attachment,
@@ -1885,14 +1884,13 @@ impl Rose {
             UNWANTED.into(),
             placing.options,
             |held| crate::listener::Incoming::Rose {
-                port: crate::port::LOCAL,
                 called: dst,
                 ax25: Some(ax25),
                 calling,
                 user: Some(user),
                 via: placing.calling_digis.into_iter().rev().collect(),
                 called_via: placing.called_digis,
-                neighbor: node,
+                through,
                 lci: Lci::ZERO,
                 held,
                 user_data: placing.user_data,
@@ -1968,15 +1966,16 @@ impl Rose {
     fn report_requested(&self, key: CallKey) {
         let Some(served) = self.calls.get(&key) else { return };
         let (via, lci) = key;
-        served.session.progress(Progress::Requested { via, lci });
+        let through = self.links.key(via);
+        served.session.progress(Progress::Requested { through, lci });
         if self.links.is_up(via) {
-            served.session.progress(Progress::Linked(via));
+            served.session.progress(Progress::Linked(through));
         }
     }
 
     fn deliver_connected(&mut self, key: CallKey) {
-        let (through, lci) = key;
-        let carried = self.paclen_link_carries(through);
+        let (via, lci) = key;
+        let carried = self.paclen_link_carries(via);
         let shortened = self.fit_paclen_to_link(key);
         let one_packet = self
             .calls
@@ -1987,6 +1986,7 @@ impl Rose {
         } else {
             LARGEST_PACKET
         };
+        let through = self.links.key(via);
         self.deliver(key, Received::Connected(Established::Rose { lci, through, largest_packet }));
     }
 
@@ -2437,10 +2437,11 @@ impl Linked<Neighbor> for Rose {
     /// A link that comes up is restarted.
     fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
+        let linked = Progress::Linked(self.links.key(via));
         self.calls
             .iter()
             .filter(|((asked, _), served)| *asked == via && served.asking())
-            .for_each(|(_, served)| served.session.progress(Progress::Linked(via)));
+            .for_each(|(_, served)| served.session.progress(linked));
         self.out_of_order.remove(&via);
         self.restart(via);
         self.flush(via);

@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use urf::types::station::{self, Pattern, Ssid};
-use urf::wire::ax25::{self, NeighborLinked};
+use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Cause, ConnectEvent, Netrom, Outcome, Protocol, Rose};
 use urf::wire::link::{Attempt, Link};
 use urf::wire::{Local, Malformed, netrom, rose};
@@ -16,7 +16,7 @@ use urf::wire::{Local, Malformed, netrom, rose};
 use super::calls::Table;
 use super::circuit::Up;
 use super::descriptor::Names;
-use super::rings::{self, Rings};
+use super::rings::{self, Rings, neighbor_linked};
 use super::{Number, Refused};
 use crate::session::{self, Clear, Received, Session};
 use crate::switch::{self, Beneath};
@@ -115,9 +115,8 @@ impl Dials for Netrom {
             session::Progress::Attempt { number, of } => {
                 Some(netrom::Progress::Attempt(attempt(number, of)))
             }
-            session::Progress::Linked(via) => {
-                let link = link(Beneath::Neighbor(via));
-                Some(netrom::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
+            session::Progress::Linked(through) => {
+                Some(netrom::Progress::Linked(neighbor_linked(through, link)))
             }
             session::Progress::Negotiated(_)
             | session::Progress::RepeatedBy(_)
@@ -148,13 +147,11 @@ impl Dials for Rose {
         link: impl Fn(Beneath) -> Link,
     ) -> Option<rose::Progress> {
         match said {
-            session::Progress::Linked(via) => {
-                let link = link(Beneath::Neighbor(via));
-                Some(rose::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
+            session::Progress::Linked(through) => {
+                Some(rose::Progress::Linked(neighbor_linked(through, link)))
             }
-            session::Progress::Requested { via, lci } => {
-                let link = link(Beneath::Neighbor(via));
-                let through = NeighborLinked { neighbor: via.id, link };
+            session::Progress::Requested { through, lci } => {
+                let through = neighbor_linked(through, link);
                 Some(rose::Progress::Requested(rose::Requested { through, lci }))
             }
             session::Progress::Attempt { .. }

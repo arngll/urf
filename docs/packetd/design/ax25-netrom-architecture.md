@@ -3574,15 +3574,19 @@ its frames go to its node by the best route, under a network header
 from this node with the configured TTL; its timers T1 and T2 are
 kept by circuit; its indications go to its session.  An inbound
 `ConnectRequest` is offered to the listeners as `Incoming::Circuit`
-(node, user, what was dialled, the session's end) before it is
-accepted: taken, `accept` sends the acknowledgment and the session is
-told `Connected`; not, `refuse` sends the acknowledgment with choke.
-Data is written to the session while it has room, and kept, with the
-circuit choked, while it has none; a session that catches up unchokes
-it.  A session that lets go brings its circuit down.  `Closed` ends
-the session with why: `Timeout` as such, the rest as `Normal`.  The
-router takes a circuit's session's writes only while the circuit
-has fewer than 8 pieces waiting for its window.
+(node, user, what was dialled, the link it came by, the session's end)
+before it is accepted: taken, `accept` sends the acknowledgment and the
+session is told `Connected`; not, `refuse` sends the acknowledgment with
+choke.  Data is written to the session while it has room, and kept, with
+the circuit choked, while it has none; a session that catches up
+unchokes it.  The link beneath a circuit is named to its session by a
+`LinkKey`, with the address at each end, because a neighbor may have
+links to several of the station's addresses and each may be in a mode of
+its own; ROSE names the link beneath a call the same way.  A session
+that lets go brings its circuit down.  `Closed` ends the session with
+why: `Timeout` as such, the rest as `Normal`.  The router takes a
+circuit's session's writes only while the circuit has fewer than 8
+pieces waiting for its window.
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every

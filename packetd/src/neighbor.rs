@@ -19,13 +19,14 @@ use urf::types::station;
 
 use crate::port;
 use crate::session::{self, NotTaken, Received};
-use crate::switch::{self, Owner};
+use crate::switch::{self, LinkKey, Owner};
 
 pub(crate) const QUIET: Duration = Duration::from_secs(300);
 
 /// A link to a neighbor: the owner's end of it, what waits for it,
 /// and what the protocol keeps of its own.
 struct Link<T> {
+    local: station::Id,
     reader: session::Reader,
     writer: session::Writer,
     /// The link is up: what is queued may go.
@@ -38,10 +39,11 @@ struct Link<T> {
 }
 
 impl<T> Link<T> {
-    fn new(session: session::Session, up: bool, own: T) -> Self {
+    fn new(local: station::Id, session: session::Session, up: bool, own: T) -> Self {
         let (reader, writer) = session.split();
         let queued = VecDeque::new();
         Self {
+            local,
             reader,
             writer,
             up,
@@ -168,7 +170,7 @@ impl<T> Links<T> {
             Ok(session) => {
                 info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
                     "placing a link to a neighbor");
-                self.links.insert(via, Link::new(session, false, own()));
+                self.links.insert(via, Link::new(self.local, session, false, own()));
                 true
             }
             Err(why) => {
@@ -184,20 +186,27 @@ impl<T> Links<T> {
     /// it queued and what the protocol keeps of it.
     pub(crate) fn adopt(
         &mut self,
-        via: Via<port::Num>,
+        key: LinkKey,
         session: session::Session,
         own: impl FnOnce() -> T,
     ) {
+        let via = key.far_end();
         match self.links.get_mut(&via) {
             Some(link) => {
+                link.local = key.local;
                 (link.reader, link.writer) = session.split();
                 link.up = true;
                 link.used();
             }
             None => {
-                self.links.insert(via, Link::new(session, true, own()));
+                self.links.insert(via, Link::new(key.local, session, true, own()));
             }
         }
+    }
+
+    pub(crate) fn key(&self, via: Via<port::Num>) -> LinkKey {
+        let local = self.links.get(&via).map_or(self.local, |link| link.local);
+        LinkKey { port: via.port, remote: via.id, local }
     }
 
     /// Queue `bytes` for the link to `via`; whether there is one.

@@ -30,6 +30,7 @@ use super::*;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
+use crate::switch::LinkKey;
 
 mod attached;
 mod calls_only;
@@ -928,7 +929,7 @@ fn riding(session: session::Session) -> Incoming {
 
 fn riding_under(session: session::Session, pid: ax25::ClientPid) -> Incoming {
     Incoming::Link {
-        key: switch::LinkKey::between(VHF, "N7LEM", "KZ2X-7"),
+        key: LinkKey::between(VHF, "N7LEM", "KZ2X-7"),
         mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
@@ -1209,12 +1210,11 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
     let mut events = listening.await.unwrap().into_inner();
     let (held, abandoning) = held();
     let call = Incoming::Circuit {
-        port: VHF,
         node: id("N7LEM"),
         user: id("VK2DOT-5"),
         dialled: id("KZ2X-7"),
         window: 4,
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
@@ -1248,14 +1248,13 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let calling = X121::parse_str("3100201002").unwrap();
     let (held, abandoning) = held();
     let call = Incoming::Rose {
-        port: VHF,
         called: address,
         ax25: Some(id("KZ2X-7")),
         calling,
         user: Some(id("VK2DOT")),
         via: vec![id("W7BBB")],
         called_via: vec![id("W7CCC"), id("W7DDD")],
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
@@ -1305,14 +1304,13 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
     let calling = X121::parse_str("3100201002").unwrap();
     let (held, _abandoning) = held();
     let call = Incoming::Rose {
-        port: VHF,
         called: address,
         ax25: Some(id("KZ2X-9")),
         calling,
         user: Some(id("VK2DOT")),
         via: vec![],
         called_via: vec![],
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
@@ -1344,14 +1342,13 @@ async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
     let calling = X121::parse_str("3100201002").unwrap();
     let (held, _abandoning) = held();
     let call = Incoming::Rose {
-        port: VHF,
         called: address,
         ax25: None,
         calling,
         user: None,
         via: vec![],
         called_via: vec![],
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         lci: Lci::try_from(9).unwrap(),
         held,
         user_data: Default::default(),
@@ -1431,12 +1428,11 @@ async fn a_netrom_call_is_answered_with_the_options_its_answer_gives() {
     let mut events = listening.await.unwrap().into_inner();
     let (held, abandoning, decisions) = decided();
     let call = Incoming::Circuit {
-        port: VHF,
         node: id("N7LEM"),
         user: id("VK2DOT-5"),
         dialled: id("KZ2X-7"),
         window: 4,
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
@@ -1468,12 +1464,11 @@ async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() 
     let mut events = listening.await.unwrap().into_inner();
     let (held, _abandoning, decisions) = decided();
     let call = Incoming::Circuit {
-        port: VHF,
         node: id("N7LEM"),
         user: id("VK2DOT-5"),
         dialled: id("KZ2X-7"),
         window: 4,
-        neighbor: id("W7AAA"),
+        through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
@@ -1482,7 +1477,7 @@ async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() 
         decisions,
         session::Established::Netrom {
             window: std::num::NonZeroU8::new(2).unwrap(),
-            through: Some(protocol::netrom::routing::Via { port: VHF, id: id("W7BBB") }),
+            through: Some(LinkKey::between(VHF, "W7BBB", "KZ2X")),
         },
     );
     let answer = calls::Answer { ringing: ring.ringing, options: Settings::default() };
@@ -1515,14 +1510,13 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let mut events = listening.await.unwrap().into_inner();
     let ringing = async |held: Held<rose::Setting>, events: &mut Events<v1::rose::ListenEvent>| {
         let call = Incoming::Rose {
-            port: VHF,
             called: address,
             ax25: Some(id("KZ2X-7")),
             calling,
             user: Some(id("VK2DOT")),
             via: vec![],
             called_via: vec![],
-            neighbor: id("W7AAA"),
+            through: LinkKey::between(VHF, "W7AAA", "KZ2X"),
             lci: Lci::try_from(9).unwrap(),
             held,
             user_data: Default::default(),
@@ -1549,7 +1543,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let (held, _abandoning, decisions) = decided();
     let ringing = ringing(held, &mut events).await;
     let lci = urf::codec::rose::packet::Lci::try_from(5).unwrap();
-    let through = protocol::netrom::routing::Via { port: VHF, id: id("W7AAA") };
+    let through = LinkKey::between(VHF, "W7AAA", "KZ2X");
     let up = session::Established::Rose { lci, through, largest_packet: 32_636 };
     let accepting = accepts(decisions, up);
     let answer = calls::Answer { ringing, options: Settings::default() };
