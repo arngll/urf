@@ -5,7 +5,7 @@
 //! maps to one of 16 PN sequences.  At the receiver, the despreader
 //! correlates against all 16 sequences and selects the best match.
 //!
-//! Chip rate: 2 Mchip/s (at 2.4 GHz) or 62.5 kchip/s (sub-GHz).
+//! Chip rate: 2 Mchip/s (at 2.4 GHz), which is 62.5 ksymbol/s.
 //! Data rate: 250 kbps at 2 Mchip/s.
 //!
 //! The spreading/despreading sits between the O-QPSK modem (which
@@ -17,7 +17,7 @@ pub mod receiver;
 pub(crate) const SPREAD_QPSK_SYMBOLS: f32 = 16.0;
 
 /// The 16 spreading sequences from IEEE 802.15.4, Table 22.
-/// Each sequence is 32 chips, stored as a u32 (LSB first).
+/// Each sequence is 32 chips, stored as a u32 (first chip in the MSB).
 const CHIP_SEQUENCES: [u32; 16] = [
     0b11011001110000110101001000101110, // symbol 0
     0b11101101100111000011010100100010, // symbol 1
@@ -37,14 +37,16 @@ const CHIP_SEQUENCES: [u32; 16] = [
     0b11001001011000000111011110111000, // symbol 15
 ];
 
+const FIRST_CHIP: u32 = 1 << 31;
+
 /// Spread a 4-bit nibble into 32 chips.
 ///
-/// Returns the chips as booleans (true = 1, false = 0), LSB first.
+/// Returns the chips as booleans (true = 1, false = 0), first chip first.
 pub fn spread(nibble: u8) -> [bool; 32] {
     let seq = CHIP_SEQUENCES[(nibble & 0x0F) as usize];
     let mut chips = [false; 32];
     for (i, chip) in chips.iter_mut().enumerate() {
-        *chip = (seq >> i) & 1 != 0;
+        *chip = seq & (FIRST_CHIP >> i) != 0;
     }
     chips
 }
@@ -67,7 +69,7 @@ pub fn despread_hard(chips: &[bool; 32]) -> (u8, u32) {
     let mut received = 0u32;
     for (i, &chip) in chips.iter().enumerate() {
         if chip {
-            received |= 1 << i;
+            received |= FIRST_CHIP >> i;
         }
     }
 
@@ -99,7 +101,7 @@ pub fn despread_soft(soft_chips: &[f32; 32]) -> (u8, f32) {
         let mut score = 0.0f32;
         for (i, &soft) in soft_chips.iter().enumerate() {
             // Expected chip: +1 or -1.
-            let expected = if (seq >> i) & 1 != 0 { 1.0 } else { -1.0 };
+            let expected = if seq & (FIRST_CHIP >> i) != 0 { 1.0 } else { -1.0 };
             score += soft * expected;
         }
         if score > best_score {

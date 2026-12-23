@@ -110,8 +110,9 @@ For IEEE 802.15.4 framing, the transmitter uses the modem's DSSS codec
 to expand every encoded byte into 64 chips before O-QPSK modulation.
 This includes the preamble, SFD, length, payload and FCS.  The low
 nibble of each byte is sent first, and each nibble selects a 32-chip
-sequence.  Other framings are not spread, and have their own bit
-serialization and preambles.
+sequence, whose chips are sent in the order in which the standard's
+table lists them, c0 first.  Other framings are not spread, and have
+their own bit serialization and preambles.
 
 The transmit test captures the output of a real transmit request through
 in-memory audio, and compares every sample with the modulation of
