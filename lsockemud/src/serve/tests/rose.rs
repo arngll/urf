@@ -814,7 +814,7 @@ async fn a_call_is_answered_with_the_listeners_options_and_accept_gives_the_call
     let Message { data, attached } = accept(&listener).await;
     assert_eq!(data, callers_name());
     let accepted = attached.unwrap();
-    assert_eq!(String::from_utf8(name_of(&accepted)).unwrap(), named(&accepted, "rose/seqpacket"));
+    assert_eq!(name_of(&accepted), named(&accepted, "rose/seqpacket"));
     let called = rose_sockaddr(ROSE0, KZ2X_1_WRITTEN, &[G4KLX_WRITTEN, N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&called));
     assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&callers_name()));

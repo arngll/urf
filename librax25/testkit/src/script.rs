@@ -168,7 +168,7 @@ impl Asked {
     }
 
     fn send(&self, reply: &Reply, attached: Option<BorrowedFd<'_>>) {
-        send(&self.connection, &reply.write(), attached.as_slice());
+        send(&self.connection, &reply.write(), attached);
     }
 }
 
@@ -195,7 +195,7 @@ impl Socket {
     }
 
     pub fn offer(&self, caller: &[u8], accepted: Option<BorrowedFd<'_>>) {
-        send(&self.ours, caller, accepted.as_slice());
+        send(&self.ours, caller, accepted);
     }
 
     pub fn waiting(&self) -> Vec<Vec<u8>> {

@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use packet_api::v1;
+use rax25_testkit::socket::{
+    Message, PATIENCE, name_of, receive, send, send_attaching, set_receive_timeout,
+};
 use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::net::SendFlags;
@@ -28,10 +31,7 @@ use crate::linux::ax25::FULL;
 use crate::names;
 use crate::pair::Charge;
 use crate::socket::Host;
-use crate::testing::{
-    Message, PATIENCE, bind_request, close_request, interfaces, name_of, pipe, receive, send,
-    send_attaching, set_receive_timeout, sockaddr_ax25, until,
-};
+use crate::testing::{bind_request, close_request, interfaces, pipe, sockaddr_ax25, until};
 
 const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
 const LATER: Monotonic = Monotonic { nanoseconds: u64::MAX };
@@ -221,7 +221,7 @@ impl Lsockemud {
         let Asking { connection: gave_up } = self.asking(socket, call);
         rustix::net::shutdown(&gave_up, rustix::net::Shutdown::Write).unwrap();
         let closed = tokio::task::spawn_blocking(move || receive(&gave_up)).await.unwrap();
-        assert_eq!(closed.data, bytes::Bytes::new());
+        assert_eq!(closed.data, b"");
     }
 
     async fn until_answered(&self, socket: &OwnedFd, call: Call, expected: &Reply) {
@@ -264,7 +264,7 @@ impl Lsockemud {
         let answer = self.socket(domain, kind, protocol).await;
         assert_eq!(Reply::read(&answer.data), Ok(Reply::Done { result: 0, data: Vec::new() }));
         let socket = answer.attached.unwrap();
-        let name = String::from_utf8(name_of(&socket)).unwrap();
+        let name = name_of(&socket);
         (socket, name)
     }
 }
@@ -473,7 +473,7 @@ fn heard_from(message: Message) -> Heard {
     let mut address = Vec::new();
     let attached = message.attached.expect("an address beside the frame");
     std::fs::File::from(attached).read_to_end(&mut address).unwrap();
-    Heard { frame: message.data.to_vec(), address }
+    Heard { frame: message.data, address }
 }
 
 async fn heard(socket: &OwnedFd, count: usize) -> Vec<Heard> {
@@ -500,7 +500,7 @@ async fn read(socket: &OwnedFd, count: usize) -> Vec<Vec<u8>> {
     let socket = socket.try_clone().unwrap();
     tokio::task::spawn_blocking(move || {
         set_receive_timeout(&socket);
-        (0..count).map(|_| receive(&socket).data.to_vec()).collect()
+        (0..count).map(|_| receive(&socket).data).collect()
     })
     .await
     .unwrap()
@@ -1854,7 +1854,7 @@ async fn a_call_that_rings_a_listening_socket_is_answered_and_its_socket_waits_t
     let Message { data, attached } = accept(&listener).await;
     assert_eq!(data, sockaddr_ax25(N0CALL_WRITTEN, 1, &[G4KLX_WRITTEN]));
     let accepted = attached.unwrap();
-    assert_eq!(String::from_utf8(name_of(&accepted)).unwrap(), named(&accepted, "ax25/seqpacket"));
+    assert_eq!(name_of(&accepted), named(&accepted, "ax25/seqpacket"));
     assert_ne!(Cookie::of(&accepted), Cookie::of(&listener));
     assert_eq!(recorder.rejects(), Vec::new());
 }

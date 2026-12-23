@@ -28,7 +28,11 @@ pub fn name_of(socket: impl AsFd) -> String {
     String::from_utf8(address.abstract_name().unwrap_or_default().to_vec()).unwrap()
 }
 
-pub fn send(socket: impl AsFd, data: &[u8], attached: &[BorrowedFd<'_>]) {
+pub fn send(socket: impl AsFd, data: &[u8], attached: Option<BorrowedFd<'_>>) {
+    send_attaching(socket, data, attached.as_slice());
+}
+
+pub fn send_attaching(socket: impl AsFd, data: &[u8], attached: &[BorrowedFd<'_>]) {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     if !attached.is_empty() {

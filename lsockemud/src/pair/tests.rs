@@ -4,12 +4,13 @@ use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::Duration;
 
+use rax25_testkit::socket::{self, PATIENCE, name_of, receive, send, set_receive_timeout};
 use rax25_wire::{Family, Kind};
 use rustix::io::{Errno, FdFlags};
 use rustix::net::{SocketType, sockopt};
 
 use super::*;
-use crate::testing::{self, PATIENCE, name_of, pipe, receive, send, set_receive_timeout};
+use crate::testing::pipe;
 
 fn message(received: Received) -> Message {
     match received {
@@ -33,7 +34,7 @@ fn ax25() -> Pair {
 async fn the_programs_end_is_a_sequenced_packet_socket_named_for_its_cookie() {
     let pair = Pair::new(Family::Rose, Kind::Seqpacket).unwrap();
     let cookie = sockopt::socket_cookie(&pair.program).unwrap();
-    assert_eq!(name_of(&pair.program), format!("rax25/rose/seqpacket/{cookie:x}").into_bytes());
+    assert_eq!(name_of(&pair.program), format!("rax25/rose/seqpacket/{cookie:x}"));
     assert_eq!(pair.cookie, Cookie(cookie));
     assert_eq!(sockopt::socket_type(&pair.program).unwrap(), SocketType::SEQPACKET);
     assert_eq!(rustix::io::fcntl_getfd(&pair.program).unwrap(), FdFlags::CLOEXEC);
@@ -90,11 +91,11 @@ async fn a_message_to_the_program_carries_the_descriptor_attached_to_it() {
     pair.ours.outgoing.send(b"alone", None).await.unwrap();
     drop(write_end);
     set_receive_timeout(&pair.program);
-    let testing::Message { data, attached } = receive(&pair.program);
+    let socket::Message { data, attached } = receive(&pair.program);
     assert_eq!(data, &b"reply"[..]);
     assert_eq!(through(attached.unwrap(), read_end), "through");
     let alone = receive(&pair.program);
-    assert_eq!((alone.data, alone.attached.is_none()), (Bytes::from_static(b"alone"), true));
+    assert_eq!((alone.data, alone.attached.is_none()), (b"alone".to_vec(), true));
 }
 
 #[tokio::test]

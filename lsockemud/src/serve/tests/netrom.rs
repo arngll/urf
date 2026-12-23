@@ -571,10 +571,7 @@ async fn a_call_is_answered_with_the_listeners_options_and_accept_gives_the_call
     let caller = sockaddr_netrom(G4KLX_WRITTEN, 1, &[N0CALL_WRITTEN]);
     assert_eq!(data, caller);
     let accepted = attached.unwrap();
-    assert_eq!(
-        String::from_utf8(name_of(&accepted)).unwrap(),
-        named(&accepted, "netrom/seqpacket")
-    );
+    assert_eq!(name_of(&accepted), named(&accepted, "netrom/seqpacket"));
     assert_eq!(lsockemud.call(&accepted, Call::GetSockName).await, done(&nr0_name()));
     assert_eq!(lsockemud.call(&accepted, Call::GetPeerName).await, done(&caller));
     let n2 = lsockemud.call(&accepted, netrom_option_of(NETROM_N2)).await;

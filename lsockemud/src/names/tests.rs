@@ -2,6 +2,7 @@
 
 use bytes::Bytes;
 use packet_api::v1;
+use rax25_testkit::socket::PATIENCE;
 use rustix::io::Errno;
 use tokio::sync::watch;
 use urf::packet;
@@ -15,7 +16,7 @@ use urf::wire::{Settings, Via};
 
 use super::*;
 use crate::socket::ax25::{Name, Ports, Role};
-use crate::testing::{PATIENCE, bind_request, close_request, digipeater_bind_request, until};
+use crate::testing::{bind_request, close_request, digipeater_bind_request, until};
 
 fn on(port: &str, address: &str) -> Name {
     Name {
