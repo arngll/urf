@@ -208,11 +208,15 @@ async fn carry<P: Calls<Drops: Drops>, K: Copy>(
                     Received::Qualified(_) | Received::Interrupt(_) => Told::Unreadable(with),
                     Received::Reset(_) | Received::Lost(_) => Told::Lost(1),
                     Received::Dropped(drops) => Told::Lost(drops.packets()),
-                    Received::Closed(_) => return drop(told.send(Told::Closed(with, number))),
+                    Received::Closed(_) => break,
                 };
                 let _ = told.send(heard);
             }
         }
+    }
+    let _ = told.send(Told::Closed(with, number));
+    if !written {
+        writing.await;
     }
 }
 
