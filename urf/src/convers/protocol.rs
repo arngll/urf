@@ -137,10 +137,6 @@ fn after_mark(line: &[u8]) -> Option<&[u8]> {
     line.strip_prefix(b"/")?.strip_prefix(&MARK[..])
 }
 
-pub fn marked(line: &[u8]) -> bool {
-    after_mark(line).is_some()
-}
-
 /// Parse a line another host sent, if it is a host command.
 pub fn host(line: &[u8]) -> Option<Host> {
     let rest = after_mark(line)?;
