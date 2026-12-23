@@ -460,6 +460,86 @@ mod tests {
         assert_eq!(shown(frame("N7LEM", "W1AW", &[], rr, None, &[])).frame_type, "RR r5");
     }
 
+    fn assumed(frame: Frame) -> String {
+        let seen = monitor::Frame::Ax25(Seen { frame: frame.clone(), modulus_known: false });
+        DecodedFrame::read(&Observed { frame: seen, ..on("vhf0", frame) }).unwrap().frame_type
+    }
+
+    #[test]
+    fn a_numbered_frame_of_a_link_whose_modulus_is_not_known_says_what_it_was_read_at() {
+        let quiet = PollFinal::Poll(Poll::NoPoll);
+        let nr = Seq::new(5, Modulus::Mod8).unwrap();
+        let i = ControlField::I { ns: Seq::new(3, Modulus::Mod8).unwrap(), nr, poll: Poll::NoPoll };
+        let i = frame("N7LEM", "W1AW", &[], i, Some(0xF0), b"Hi");
+        assert_eq!(assumed(i), "I s3 r5 pid=F0 len=2 modulo 8 assumed");
+        let rr = ControlField::S { kind: SupervisoryKind::Rr, nr, poll_final: quiet };
+        assert_eq!(assumed(frame("N7LEM", "W1AW", &[], rr, None, &[])), "RR r5 modulo 8 assumed");
+        assert_eq!(assumed(unnumbered(UnnumberedKind::Disc, quiet)), "DISC");
+        assert_eq!(assumed(ui("N7LEM", "W1AW", &[], 0xF0, b"x")), "UI pid=F0 len=1");
+    }
+
+    fn xid(info: &[u8]) -> DecodedFrame {
+        let polled = PollFinal::Poll(Poll::Poll);
+        let control = ControlField::U { kind: UnnumberedKind::Xid, poll_final: polled };
+        shown(frame("N7LEM", "W1AW", &[], control, None, info))
+    }
+
+    #[test]
+    fn an_xid_says_the_parameters_it_carries() {
+        let packetds = [
+            0x82, 0x80, 0x00, 0x1B, //
+            0x02, 0x02, 0x21, 0x00, //
+            0x03, 0x03, 0x86, 0xA8, 0x22, //
+            0x06, 0x04, 0x00, 0x00, 0x08, 0x00, //
+            0x08, 0x01, 0x20, //
+            0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+            0x0A, 0x01, 0x0A,
+        ];
+        assert_eq!(
+            xid(&packetds).full_text,
+            "12:34:56 rx vhf0  N7LEM>W1AW  XID p\n    \
+             modulo 128 window 32 paclen 256 reject REJ/SREJ/multi-SREJ T1 3000 ms N2 10"
+        );
+        let jnos2s = [
+            0x82, 0x80, 0x00, 0x1E, //
+            0x02, 0x02, 0x21, 0x00, //
+            0x03, 0x03, 0x82, 0xA8, 0x02, //
+            0x05, 0x02, 0x08, 0x00, //
+            0x06, 0x02, 0x40, 0x00, //
+            0x07, 0x01, 0x01, //
+            0x08, 0x01, 0x01, //
+            0x09, 0x02, 0x0F, 0xA0, //
+            0x0A, 0x01, 0x0A,
+        ];
+        assert_eq!(
+            xid(&jnos2s).body,
+            "modulo 128 window 1 paclen 2048 reject REJ T1 4000 ms N2 10"
+        );
+    }
+
+    #[test]
+    fn an_xid_that_offers_both_moduli_and_compression_says_so() {
+        let offer = [0x82, 0x80, 0x00, 0x07, 0x03, 0x03, 0x22, 0xAC, 0x86, 0x10, 0x00];
+        assert_eq!(
+            xid(&offer).body,
+            "modulo 8/128 window 32 paclen 256 reject REJ/SREJ/multi-SREJ T1 3000 ms N2 10 compression"
+        );
+    }
+
+    #[test]
+    fn a_parameter_an_xid_leaves_out_is_shown_at_its_default() {
+        assert_eq!(
+            xid(&[0x82, 0x80, 0x00, 0x00]).body,
+            "modulo 128 window 32 paclen 256 reject SREJ T1 3000 ms N2 10"
+        );
+    }
+
+    #[test]
+    fn an_xid_that_does_not_parse_says_how_long_it_is_and_an_empty_one_says_nothing() {
+        assert_eq!(xid(&[0x82, 0x80, 0x00, 0x0A, 0x00]).body, "XID unreadable, 5 octets");
+        assert_eq!(xid(&[]).body, "");
+    }
+
     const NETROM: u8 = 0xCF;
     const ROSE: u8 = 0x01;
     const IP: u8 = 0xCC;
