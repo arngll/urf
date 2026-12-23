@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use crate::message::{Reader, Writer};
-use crate::{Error, Monotonic};
-
-const SOCKET: u8 = 1;
-const BIND: u8 = 2;
-const CONNECT: u8 = 3;
-const FILLED: u8 = 4;
-const LISTEN: u8 = 5;
-const GET_SOCK_NAME: u8 = 6;
-const GET_PEER_NAME: u8 = 7;
-const SET_SOCK_OPT: u8 = 8;
-const GET_SOCK_OPT: u8 = 9;
-const IOCTL: u8 = 10;
-const SHUTDOWN: u8 = 11;
-const SEND_TO: u8 = 12;
-const OPEN: u8 = 13;
-const INTERFACE: u8 = 14;
-const EMPTY_READ: u8 = 15;
-const INTERRUPTED: u8 = 16;
-const GIVE_BACK: u8 = 17;
+use crate::head::{
+    BIND, CONNECT, EMPTY_READ, FILLED, GET_PEER_NAME, GET_SOCK_NAME, GET_SOCK_OPT, GIVE_BACK,
+    INTERFACE, INTERRUPTED, IOCTL, LISTEN, OPEN, SEND_TO, SET_SOCK_OPT, SHUTDOWN, SOCKET,
+};
+use crate::message::Reader;
+use crate::{Error, Head, Monotonic};
 
 #[derive(Debug, Clone, PartialEq, Eq, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
@@ -32,21 +18,19 @@ pub enum Request {
     Call(Call),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, strum::EnumDiscriminants)]
-#[strum_discriminants(name(Operation), vis(pub(crate)))]
-#[repr(u8)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
-    Bind { address: Vec<u8> } = BIND,
-    Connect { nonblocking: bool, address: Vec<u8> } = CONNECT,
-    Filled { count: u32 } = FILLED,
-    Listen { backlog: i32 } = LISTEN,
-    GetSockName = GET_SOCK_NAME,
-    GetPeerName = GET_PEER_NAME,
-    SetSockOpt { level: i32, name: i32, value: Vec<u8> } = SET_SOCK_OPT,
-    GetSockOpt { level: i32, name: i32, length: u32 } = GET_SOCK_OPT,
-    Ioctl { request: u64, argument: Vec<u8> } = IOCTL,
-    Shutdown { how: i32 } = SHUTDOWN,
-    SendTo { flags: i32, address: Vec<u8>, payload: Vec<u8> } = SEND_TO,
+    Bind { address: Vec<u8> },
+    Connect { nonblocking: bool, address: Vec<u8> },
+    Filled { count: u32 },
+    Listen { backlog: i32 },
+    GetSockName,
+    GetPeerName,
+    SetSockOpt { level: i32, name: i32, value: Vec<u8> },
+    GetSockOpt { level: i32, name: i32, length: u32 },
+    Ioctl { request: u64, argument: Vec<u8> },
+    Shutdown { how: i32 },
+    SendTo { flags: i32, address: Vec<u8>, payload: Vec<u8> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +46,7 @@ impl Interrupted {
     }
 
     pub fn write(self) -> Vec<u8> {
-        Writer::new(INTERRUPTED).finish()
+        Head::interrupted().octets().to_vec()
     }
 }
 
@@ -101,30 +85,16 @@ impl Request {
     pub fn write(&self) -> Vec<u8> {
         match self {
             Self::Socket { domain, kind, protocol } => {
-                let mut writer = Writer::new(SOCKET);
-                writer.i32(*domain);
-                writer.i32(*kind);
-                writer.i32(*protocol);
-                writer.finish()
+                Head::socket(*domain, *kind, *protocol).octets().to_vec()
             }
-            Self::Open { path } => {
-                let mut writer = Writer::new(OPEN);
-                writer.rest(path);
-                writer.finish()
-            }
+            Self::Open { path } => Head::open().followed_by(path),
             Self::Interface { request, argument } => {
-                let mut writer = Writer::new(INTERFACE);
-                writer.u64(*request);
-                writer.rest(argument);
-                writer.finish()
+                Head::interface(*request).followed_by(argument)
             }
             Self::EmptyRead { peeked, entered } => {
-                let mut writer = Writer::new(EMPTY_READ);
-                writer.bool(*peeked);
-                writer.u64(entered.nanoseconds);
-                writer.finish()
+                Head::empty_read(*peeked, *entered).octets().to_vec()
             }
-            Self::GiveBack => Writer::new(GIVE_BACK).finish(),
+            Self::GiveBack => Head::give_back().octets().to_vec(),
             Self::Call(call) => call.write(),
         }
     }
@@ -183,36 +153,27 @@ impl Call {
     }
 
     fn write(&self) -> Vec<u8> {
-        let mut writer = Writer::new(Operation::from(self) as u8);
         match self {
-            Self::Bind { address } => writer.rest(address),
+            Self::Bind { address } => Head::bind().followed_by(address),
             Self::Connect { nonblocking, address } => {
-                writer.bool(*nonblocking);
-                writer.rest(address);
+                Head::connect(*nonblocking).followed_by(address)
             }
-            Self::Filled { count } => writer.u32(*count),
-            Self::Listen { backlog: value } | Self::Shutdown { how: value } => writer.i32(*value),
-            Self::GetSockName | Self::GetPeerName => {}
+            Self::Filled { count } => Head::filled(*count).octets().to_vec(),
+            Self::Listen { backlog } => Head::listen(*backlog).octets().to_vec(),
+            Self::GetSockName => Head::get_sock_name().octets().to_vec(),
+            Self::GetPeerName => Head::get_peer_name().octets().to_vec(),
             Self::SetSockOpt { level, name, value } => {
-                writer.i32(*level);
-                writer.i32(*name);
-                writer.rest(value);
+                Head::set_sock_opt(*level, *name).followed_by(value)
             }
             Self::GetSockOpt { level, name, length } => {
-                writer.i32(*level);
-                writer.i32(*name);
-                writer.u32(*length);
+                Head::get_sock_opt(*level, *name, *length).octets().to_vec()
             }
-            Self::Ioctl { request, argument } => {
-                writer.u64(*request);
-                writer.rest(argument);
-            }
+            Self::Ioctl { request, argument } => Head::ioctl(*request).followed_by(argument),
+            Self::Shutdown { how } => Head::shutdown(*how).octets().to_vec(),
             Self::SendTo { flags, address, payload } => {
-                writer.i32(*flags);
-                writer.bytes(address);
-                writer.rest(payload);
+                let head = Head::send_to(*flags, address.len() as u32);
+                [head.octets(), address, payload].concat()
             }
         }
-        writer.finish()
     }
 }

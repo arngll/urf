@@ -2,8 +2,8 @@
 
 use rustix::io::Errno;
 
-use crate::Error;
-use crate::message::{Reader, Writer};
+use crate::message::Reader;
+use crate::{Error, Head};
 
 const DONE: u8 = 1;
 const FAILED: u8 = 2;
@@ -14,6 +14,29 @@ pub enum Reply {
     Done { result: i64, data: Vec<u8> },
     Failed { errno: i32 },
     Fill,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyHead {
+    Done { result: i64 },
+    Failed { errno: i32 },
+    Fill,
+}
+
+impl ReplyHead {
+    pub const LONGEST: usize = 2 + size_of::<i64>();
+
+    pub fn read(message: &[u8]) -> Result<Self, Error> {
+        let mut reader = Reader::new(message)?;
+        let head = match reader.u8()? {
+            DONE => return Ok(Self::Done { result: reader.i64()? }),
+            FAILED => Self::Failed { errno: reader.i32()? },
+            FILL => Self::Fill,
+            kind => return Err(Error::Reply(kind)),
+        };
+        reader.end()?;
+        Ok(head)
+    }
 }
 
 impl Reply {
@@ -33,31 +56,22 @@ impl Reply {
     }
 
     pub fn read(message: &[u8]) -> Result<Self, Error> {
-        let mut reader = Reader::new(message)?;
-        let reply = match reader.u8()? {
-            DONE => Self::Done { result: reader.i64()?, data: reader.rest().to_vec() },
-            FAILED => Self::Failed { errno: reader.i32()? },
-            FILL => Self::Fill,
-            kind => return Err(Error::Reply(kind)),
-        };
-        reader.end()?;
-        Ok(reply)
+        match ReplyHead::read(message)? {
+            ReplyHead::Done { result } => {
+                Ok(Self::Done { result, data: message[ReplyHead::LONGEST..].to_vec() })
+            }
+            ReplyHead::Failed { errno } => Ok(Self::Failed { errno }),
+            ReplyHead::Fill => Ok(Self::Fill),
+        }
     }
 
     pub fn write(&self) -> Vec<u8> {
         match self {
             Self::Done { result, data } => {
-                let mut writer = Writer::new(DONE);
-                writer.i64(*result);
-                writer.rest(data);
-                writer.finish()
+                Head::new(DONE).with(result.to_le_bytes()).followed_by(data)
             }
-            Self::Failed { errno } => {
-                let mut writer = Writer::new(FAILED);
-                writer.i32(*errno);
-                writer.finish()
-            }
-            Self::Fill => Writer::new(FILL).finish(),
+            Self::Failed { errno } => Head::new(FAILED).with(errno.to_le_bytes()).octets().to_vec(),
+            Self::Fill => Head::new(FILL).octets().to_vec(),
         }
     }
 }
