@@ -193,9 +193,7 @@ impl Igate {
         }
 
         // Handle messages addressed to us
-        if self.is_addressee(&payload) {
-            actions.extend(self.process_message(source, &payload, Some(port)));
-        }
+        actions.extend(self.process_rf_message(source, &payload, port, now));
 
         // Gate RF → IS
         let heard = Tnc2 {
@@ -318,6 +316,25 @@ impl Igate {
         }
 
         actions
+    }
+
+    fn process_rf_message(
+        &mut self,
+        source: &str,
+        payload: &Payload,
+        port: &port::Name,
+        now: u64,
+    ) -> Vec<Action> {
+        match payload {
+            Payload::ThirdParty { packet, inner } if self.is_addressee(inner) => {
+                if self.dupe.is_duplicate(&packet.src, packet.info.as_bytes(), now) {
+                    return Vec::new();
+                }
+                self.process_message(&packet.src, inner, Some(port))
+            }
+            _ if self.is_addressee(payload) => self.process_message(source, payload, Some(port)),
+            _ => Vec::new(),
+        }
     }
 
     fn is_addressee(&self, payload: &Payload) -> bool {

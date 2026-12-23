@@ -2,7 +2,7 @@
 
 //! APRS data types.
 
-use urf::types::aprs::{CourseSpeed, Symbol};
+use urf::types::aprs::{CourseSpeed, Symbol, Tnc2};
 use urf::types::geo::Position;
 
 /// Power-Height-Gain descriptor.
@@ -139,7 +139,7 @@ pub enum Payload {
     /// Query (`?`).
     Query { query_type: String },
     /// Third-party traffic (`}`).
-    ThirdParty { source: String, dst: String, inner: Box<Payload> },
+    ThirdParty { packet: Tnc2, inner: Box<Payload> },
     /// User-defined or unrecognized.
     UserDefined { raw: String },
 }
