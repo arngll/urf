@@ -70,6 +70,23 @@ pub fn ax25_frames(seen: &[Observed]) -> std::vec::Vec<Frame> {
         .collect()
 }
 
+/// Every frame the monitor reports until it has been quiet for two
+/// seconds.
+pub fn drain(
+    runtime: &tokio::runtime::Runtime,
+    frames: &mut tokio::sync::mpsc::Receiver<Observed>,
+) -> std::vec::Vec<Frame> {
+    let mut seen = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            seen.push(frame);
+        }
+    });
+    ax25_frames(&seen)
+}
+
 /// The unnumbered frames in order, as the monitor saw them, each with
 /// whether it was a command.
 pub fn unnumbered(seen: &[Observed]) -> std::vec::Vec<(UnnumberedKind, bool)> {

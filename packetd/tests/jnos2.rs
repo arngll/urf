@@ -27,8 +27,8 @@ use urf::wire::calls::Ax25;
 mod support;
 use support::ax25_listen;
 use support::{
-    Axinetd, Netrom, Packetd, SerialLine, Station, ax25_frames, bins, listening, log_dir,
-    netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
+    Axinetd, Netrom, Packetd, SerialLine, Station, bins, drain, listening, log_dir, netrom_listen,
+    spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
@@ -179,23 +179,6 @@ async fn say_then_hear(
     }
     taken.hang_up().await;
     String::from_utf8_lossy(&heard).into_owned()
-}
-
-/// Every frame the monitor reports until it has been quiet for two
-/// seconds.
-fn drain(
-    runtime: &tokio::runtime::Runtime,
-    frames: &mut tokio::sync::mpsc::Receiver<urf::wire::monitor::Observed>,
-) -> Vec<Frame> {
-    let mut seen = Vec::new();
-    runtime.block_on(async {
-        while let Ok(Some(frame)) =
-            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
-        {
-            seen.push(frame);
-        }
-    });
-    ax25_frames(&seen)
 }
 
 /// Whether `frame` went from `src` to `dst`.

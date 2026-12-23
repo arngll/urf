@@ -69,8 +69,6 @@ a peer that the tests drive:
 
 - **DAMA slave.**  Neither LinBPQ nor the Linux kernel is a DAMA
   master, so no real master has polled it.
-- **AX.25 data compression**, which LinBPQ also negotiates.  No live
-  test checks that a compressed batch crosses.
 - **ARNGLL**.
 
 ### A TNC that sends an N(R) nobody can account for

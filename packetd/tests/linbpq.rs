@@ -20,18 +20,21 @@
 use std::path::Path;
 use std::time::Duration;
 
+use sha2_11::{Digest, Sha256};
 use urf::packet::Closed;
+use urf::types::ax25::Frame;
 use urf::types::netrom::routing::{Destination, Word};
 use urf::wire::ax25;
 use urf::wire::calls::{self, Ax25, Cause};
+use urf_protocol::ax25::{ControlField, Pid};
 
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, bins, bpq_config, client_at,
-    connected, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_dial,
-    netrom_listen, plain, port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered,
-    until, until_async, watch,
+    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, ax25_dial, bins, bpq_config,
+    client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin, listening, log_dir,
+    log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up, serve_netrom,
+    station, tail, unnumbered, until, until_async, watch,
 };
 use testkit::linbpq;
 
@@ -58,6 +61,16 @@ struct Pair {
     _children: Vec<support::ChildGuard>,
 }
 
+impl Pair {
+    fn logs(&self) -> String {
+        format!(
+            "linbpq:\n{}\npacketd:\n{}",
+            tail(&self.dir.join("linbpq.log")),
+            tail(&self.dir.join("packetd.log"))
+        )
+    }
+}
+
 fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
     let neighbor = netrom.map(Neighbor::Netrom);
     pair_over(bin, packetd_call, nodecall, Setup { neighbor, ..Setup::default() })
@@ -69,6 +82,7 @@ struct Setup<'a> {
     loss: Option<Loss>,
     loses_from_linbpq: Option<u8>,
     port: &'a str,
+    globals: &'a [&'a str],
     info: Option<&'a str>,
 }
 
@@ -124,6 +138,7 @@ fn pair_over(bin: &Path, packetd_call: &str, nodecall: &str, setup: Setup) -> Pa
         peers: &[(packetd_call, bpq_sends_to)],
         udp: bpq_udp,
         telnet,
+        globals: setup.globals,
         axip_port: axip_port(&[setup.neighbor]),
         ..linbpq::Config::default()
     });
@@ -1363,4 +1378,95 @@ fn linbpq_and_packetd_learn_nodes_from_each_others_rifs_and_a_circuit_crosses_th
     });
     assert_eq!((remote, user), (station("N7LEM"), Some(station("N7LEM-5"))));
     assert_eq!(heard, b"hello from N7LEM-5\r");
+}
+
+fn compressing_pair(info: Option<&str>) -> Pair {
+    let setup =
+        Setup { port: "compression #true", globals: &["L2Compress=1"], info, ..Setup::default() };
+    pair_over(&linbpq_bin(), "N7LEM", "G8BPQ-1", setup)
+}
+
+fn hashed_lines() -> Vec<String> {
+    (0_u8..13).map(|n| format!("line {n:02} {}", hex::encode(Sha256::digest([n])))).collect()
+}
+
+fn pids_from(frames: &[Frame], src: &str) -> Vec<Option<Pid>> {
+    frames
+        .iter()
+        .filter(|f| f.src == station(src) && matches!(f.control, ControlField::I { .. }))
+        .map(|f| f.pid)
+        .collect()
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
+    let lines = hashed_lines();
+    let pair = compressing_pair(Some(&lines.join("\n")));
+    let expected = format!("BPQNOD:G8BPQ-1}} {}\r", lines.join("\r"));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+
+    let (compression, heard) = runtime.block_on(async {
+        let dial = ax25_dial("G8BPQ-1", "N7LEM", "udp");
+        let mut link = connected::<Ax25>(&pair.sessions, dial).await;
+        link.say("INFO").await;
+        let mut heard = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while heard.len() < expected.len() {
+            match tokio::time::timeout_at(deadline, link.hear()).await {
+                Ok(Some(data)) => heard.extend(data),
+                Ok(None) | Err(_) => break,
+            }
+        }
+        let compression = link.circuit.established().effective.compression;
+        link.hang_up().await;
+        (compression, heard)
+    });
+
+    let logs = pair.logs();
+    assert!(compression, "the XIDs did not agree on compression\n{logs}");
+    assert_eq!(String::from_utf8_lossy(&heard), expected, "{logs}");
+    assert_eq!(
+        pids_from(&drain(&runtime, &mut frames), "G8BPQ-1"),
+        [Some(Pid::CompressedMore), Some(Pid::CompressedMore), Some(Pid::CompressedFinal)],
+        "{logs}"
+    );
+}
+
+#[test]
+#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
+fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
+    let lines = hashed_lines();
+    let text = format!("{}\r", lines.join("\r"));
+    let pair = compressing_pair(None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
+    let server = runtime.spawn(async move {
+        let mut taken = listener.accept().await;
+        taken.write(&text).await;
+        taken.read_to_end().await;
+        taken.circuit.established().effective.compression
+    });
+
+    let mut node = Node::login(pair.telnet);
+    node.say("NC 1 N7LEM");
+    let last = lines.last().expect("thirteen lines");
+    let heard = node.expect(last, Duration::from_secs(60));
+    let sent = pids_from(&drain(&runtime, &mut frames), "N7LEM");
+    drop(node);
+    let compression = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), server)
+            .await
+            .expect("the listener should finish once LinBPQ disconnects")
+            .unwrap()
+    });
+
+    let logs = pair.logs();
+    assert!(compression, "the XIDs did not agree on compression\n{logs}");
+    let arrived: Vec<&str> =
+        heard.split(['\r', '\n']).filter(|line| line.starts_with("line ")).collect();
+    assert_eq!(arrived, lines, "{logs}");
+    assert_eq!(sent, [Some(Pid::CompressedFinal); 4], "{logs}");
 }
