@@ -298,13 +298,11 @@ fn libax25_answers_from_rsports_and_lsockemuds_interfaces_as_librax25_is_tested_
     assert_eq!(answers_from_ports_and_interfaces(&near, "rsports", "rsports"), expected);
 }
 
-#[test]
-#[ignore = "builds libax25: tools/interop.sh"]
-fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_the_child() {
+fn a_daemon_binds_an_ax25_socket(linking: Linking) {
     let near = support::Lsockemud::start();
     let written = near.dir.join("daemon.out");
 
-    let output = ran_with(&near, Linking::Libax25ThenLibrax25, "daemon", &[written.as_os_str()]);
+    let output = ran_with(&near, linking, "daemon", &[written.as_os_str()]);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     let child = polled(PATIENCE, || std::fs::read_to_string(&written).ok())
@@ -318,6 +316,18 @@ fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_th
          getsockname: KZ2X-1 via KZ2X-1 (72 octets)\n\
          close=0\n"
     );
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_that_calls_libax25s_daemon_start_binds_an_ax25_socket_in_the_child() {
+    a_daemon_binds_an_ax25_socket(Linking::Libax25ThenLibrax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn a_program_that_calls_librax25s_daemon_start_binds_an_ax25_socket_in_the_child() {
+    a_daemon_binds_an_ax25_socket(Linking::Librax25);
 }
 
 fn a_circuit_and_a_listener_are_read(linking: Linking) {

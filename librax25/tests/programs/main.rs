@@ -4,6 +4,7 @@ use rax25_testkit::program::Sources;
 
 mod addresses;
 mod cancelled;
+mod chores;
 mod files;
 mod handlers;
 mod ioctl;
