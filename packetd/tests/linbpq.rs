@@ -1403,7 +1403,8 @@ fn pids_from(frames: &[Frame], src: &str) -> Vec<Option<Pid>> {
 fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
     let lines = hashed_lines();
     let pair = compressing_pair(Some(&lines.join("\n")));
-    let expected = format!("BPQNOD:G8BPQ-1}} {}\r", lines.join("\r"));
+    let (first, rest) = lines.split_first().expect("thirteen lines");
+    let expected = format!("BPQNOD:G8BPQ-1}} {first} \r{}\r", rest.join("\r"));
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
 
