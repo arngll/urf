@@ -257,6 +257,45 @@ fn the_first_reflection_establishes_the_interlink_and_measures_it() {
     assert_eq!(probe.srtt(), Some(Duration::from_millis(340)));
 }
 
+fn smoothed_over(round_trips: &[u64]) -> Vec<Duration> {
+    let mut at = Instant::now();
+    let mut probe = Probe::new(params(), at);
+    let mut smoothed = Vec::new();
+    for ticks in round_trips {
+        let message = sent(&probe.tick(at));
+        probe.reflected(at + Duration::from_millis(10 * ticks), &message);
+        smoothed.push(probe.srtt().expect("measured"));
+        at += Duration::from_secs(60);
+    }
+    smoothed
+}
+
+#[test]
+fn a_steady_round_trip_stays_where_it_is() {
+    for ticks in 1..=5 {
+        assert_eq!(smoothed_over(&[ticks; 10]), [Duration::from_millis(10 * ticks); 10]);
+    }
+}
+
+#[test]
+fn a_changing_round_trip_is_smoothed_by_eighty_and_twenty_parts_and_stays_measured() {
+    let expected = [2, 3, 3, 2, 1, 1].map(|ticks| Duration::from_millis(10 * ticks));
+    assert_eq!(smoothed_over(&[2, 7, 7, 1, 1, 1]), expected);
+}
+
+#[test]
+fn the_message_after_a_steady_round_trip_of_two_ticks_says_two() {
+    let t0 = Instant::now();
+    let mut probe = Probe::new(params(), t0);
+    for n in 0..10 {
+        let at = t0 + Duration::from_secs(60 * n);
+        let message = sent(&probe.tick(at));
+        probe.reflected(at + Duration::from_millis(20), &message);
+    }
+    let next = sent(&probe.tick(t0 + Duration::from_secs(600)));
+    assert_eq!((next.srtt, next.last), (2, 2));
+}
+
 #[test]
 fn a_big_change_in_transport_time_is_told_once() {
     let t0 = Instant::now();
