@@ -407,6 +407,6 @@ fn the_link_to_a_neighbor_a_rose_route_names_is_kept_past_the_kill_timeout() {
 }
 
 #[test]
-fn the_link_to_a_netrom_neighbor_with_no_circuits_is_disconnected_after_five_quiet_minutes() {
-    assert_eq!(first_link_down_after_a_call(Protocol::Netrom, 7200), Some(300));
+fn the_link_to_a_neighbor_a_netrom_route_names_is_kept_past_the_kill_timeout() {
+    assert_eq!(first_link_down_after_a_call(Protocol::Netrom, 7200), None);
 }

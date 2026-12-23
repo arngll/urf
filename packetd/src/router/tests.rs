@@ -824,6 +824,19 @@ struct Inp3Node {
 }
 
 fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
+    node_with_route(node, StaticRoute { inp3: true, ..route_to(neighbor) })
+}
+
+fn route_to(neighbor: &str) -> StaticRoute {
+    StaticRoute {
+        neighbor: id(neighbor),
+        port: port::num(2),
+        quality: Some(quality(200)),
+        inp3: false,
+    }
+}
+
+fn node_with_route(node: &str, route: StaticRoute) -> Inp3Node {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let port = port::Num::new(2).expect("a port");
     let (tx, _rx) = crossbeam_channel::unbounded();
@@ -851,12 +864,7 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
             ack_delay: Duration::from_millis(1000),
             inp3: Some(Inp3Config::default()),
         },
-        routes: vec![StaticRoute {
-            neighbor: call(neighbor),
-            port,
-            quality: Some(Quality::new(200).expect("a quality")),
-            inp3: true,
-        }],
+        routes: vec![route],
         ports: BTreeMap::from([(port, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
@@ -1058,6 +1066,61 @@ fn an_inp3_neighbor_removed_after_its_link_goes_is_not_called_again() {
     assert!(c.router.step(Picked::Command(Command::Route(removed)), start));
     assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(30)));
     assert_eq!(calls_placed(&c), vec![]);
+}
+
+#[test]
+fn a_neighbor_a_route_names_is_called_with_two_tries_at_start_and_30_s_after_its_link_goes() {
+    let two = std::num::NonZeroU8::new(2);
+    let mut c = node_with_route("VK3XX", route_to("VK2DOT"));
+    let start = c.router.now;
+    c.router.begin();
+    assert_eq!(calls_placed(&c), vec![two]);
+    assert!(c.router.step(Picked::Nothing, start));
+    assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(29)));
+    assert_eq!(calls_placed(&c), vec![]);
+    assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(30)));
+    assert_eq!(calls_placed(&c), vec![two]);
+}
+
+#[test]
+fn a_neighbor_a_route_first_names_while_the_router_runs_is_called_at_once() {
+    let mut c = inp3_node("VK3XX", "VK2DOT");
+    let (told, _switch_told) = crossbeam_channel::bounded(1);
+    c.router.on_command(Command::Route(RouteCommand::Lock { route: route_to("N0L"), told }));
+    assert_eq!(calls_placed(&c), vec![std::num::NonZeroU8::new(2)]);
+}
+
+#[test]
+fn a_neighbor_whose_route_is_removed_is_let_go_after_five_quiet_minutes() {
+    let mut c = node_with_route("VK3XX", route_to("VK2DOT"));
+    let start = c.router.now;
+    let at = |seconds| start + Duration::from_secs(seconds);
+    c.router.begin();
+    c.placed();
+    assert!(c.router.step(Picked::Nothing, at(0)));
+    assert!(c.router.step(Picked::Nothing, at(3600)));
+    assert_eq!(c.written(), vec![]);
+
+    let removed = RouteCommand::Unlock(Via { id: id("VK2DOT"), port: port::num(2) });
+    assert!(c.router.step(Picked::Command(Command::Route(removed)), at(3600)));
+    assert!(c.router.step(Picked::Nothing, at(3899)));
+    assert_eq!(c.written(), vec![]);
+    assert!(c.router.step(Picked::Nothing, at(3900)));
+    assert_eq!(c.written(), [Request::Disconnect(None)]);
+}
+
+#[test]
+fn a_neighbor_whose_route_no_longer_asks_for_inp3_is_kept_up_all_the_same() {
+    let mut c = inp3_node("VK3XX", "VK2DOT");
+    let (vk2dot, session) = session::attach();
+    c.router.links.adopt(c.key(id("VK2DOT")), session, || None);
+    let (told, _switch_told) = crossbeam_channel::bounded(1);
+    c.router.on_command(Command::Route(RouteCommand::Lock { route: route_to("VK2DOT"), told }));
+    left_quiet(&mut c.router);
+    assert!(!let_go(&vk2dot));
+    let known: Vec<_> =
+        c.router.snapshot().neighbors.iter().map(|n| (n.station, n.locked, n.inp3)).collect();
+    assert_eq!(known, [(id("VK2DOT"), true, false)]);
 }
 
 #[test]
@@ -1798,7 +1861,7 @@ fn a_link_no_circuit_rides_is_let_go_once_quiet_and_its_neighbor_is_not_derated(
 #[test]
 fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: id("VK2AAA"), port: small };
+    let via = Via { id: id("VK2EEE"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
     let start = router.now;
@@ -1807,7 +1870,7 @@ fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
     let network = NetworkHeader::new(via.id.into(), id("W1AW").into(), 7);
     let header = TransportHeader::new(5, 9, 0, 0, Opcode::InformationAck);
     let tapped = Tapped {
-        key: LinkKey::between(small, "VK2AAA", "NJ7P-1"),
+        key: link_to(via),
         data: Bytes::from(Frame::new(network, &header, b"").encode()),
         session: None,
     };
@@ -1821,7 +1884,9 @@ fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
 #[test]
 fn a_link_a_circuit_rides_is_kept_however_quiet_it_is() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: id("VK2AAA"), port: small };
+    let via = Via { id: id("VK2EEE"), port: small };
+    let policy = router.policy(small).expect("NET/ROM on the port");
+    router.table.learn(via.id, via, policy);
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
     let circuit = router
@@ -1839,10 +1904,9 @@ fn a_link_a_circuit_rides_is_kept_however_quiet_it_is() {
 }
 
 #[test]
-fn a_link_inp3_measures_is_kept_however_quiet_it_is() {
+fn a_link_to_a_neighbor_a_route_names_is_kept_however_quiet_it_is() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
-    router.links.keep(via);
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
     left_quiet(&mut router);

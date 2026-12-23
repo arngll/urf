@@ -101,10 +101,13 @@ fn sabm_from_vk2aaa(station: &Station) {
     station.switch.route_frame(VHF, &sabm.encode());
 }
 
-fn new_links(station: &Station) -> usize {
+fn new_links(station: &Station) -> Vec<switch::LinkKey> {
     std::iter::from_fn(|| station.management.try_recv().ok())
-        .filter(|command| matches!(command, switch::Command::NewLink(_)))
-        .count()
+        .filter_map(|command| match command {
+            switch::Command::NewLink(born) => Some(born.key),
+            _ => None,
+        })
+        .collect()
 }
 
 fn answered_dm(station: &Station) -> bool {
@@ -127,9 +130,12 @@ fn a_former_neighbor_is_refused_once_the_node_does_no_netrom() {
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     station.stack.configure(None, answering_on_vhf(None)).expect("configured");
+    for ended_with_the_router in new_links(&station) {
+        station.switch.remove_link(&ended_with_the_router);
+    }
 
     sabm_from_vk2aaa(&station);
-    assert_eq!(new_links(&station), 0, "no link for a network layer that is not running");
+    assert_eq!(new_links(&station), [], "no link for a network layer that is not running");
     assert!(answered_dm(&station), "the SABM is refused");
     station.stack.shutdown();
 }
@@ -141,7 +147,8 @@ fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
 
     sabm_from_vk2aaa(&station);
-    assert_eq!(new_links(&station), 1, "a link for the network layer");
+    let from_the_node = switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-1");
+    assert_eq!(new_links(&station), [from_the_node], "a link for the network layer");
     station.stack.shutdown();
 }
 
@@ -314,7 +321,7 @@ fn a_neighbor_a_rose_route_first_names_has_its_link_placed_by_running_rose() {
     station.stack.configure(None, rose_node()).expect("configured");
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
     rose_has_taken_every_command(&station);
-    assert_eq!(new_links(&station), 0, "no route names it");
+    assert_eq!(new_links(&station), [], "no route names it");
     station.stack.add_rose(route_through("VK2AAA")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
     station.stack.shutdown();
@@ -325,7 +332,7 @@ fn a_neighbor_a_rose_route_names_has_its_link_placed_when_rose_starts() {
     let station = rose_station();
     station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
     station.stack.add_rose(route_through("VK2AAA")).unwrap();
-    assert_eq!(new_links(&station), 0, "ROSE is not running");
+    assert_eq!(new_links(&station), [], "ROSE is not running");
     station.stack.configure(None, rose_node()).expect("configured");
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2AAA")));
     station.stack.shutdown();
@@ -340,7 +347,7 @@ fn a_neighbor_no_rose_route_names_has_no_link_placed_whatever_its_options() {
     station.stack.add_rose(route_through("VK2BBB")).unwrap();
     assert_eq!(link_placed_by_rose(&station), Some(id("VK2BBB")));
     rose_has_taken_every_command(&station);
-    assert_eq!(new_links(&station), 0, "no route names VK2AAA");
+    assert_eq!(new_links(&station), [], "no route names VK2AAA");
     station.stack.shutdown();
 }
 
