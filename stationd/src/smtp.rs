@@ -857,6 +857,16 @@ mod tests {
     }
 
     #[test]
+    fn a_bbs_named_by_this_stations_callsign_is_this_one_whatever_the_ssid() {
+        let node = station::Id::parse("N7LEM-1").unwrap();
+        let station = urf::test_util::station;
+        assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem-1", &node, false), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("w1aw@w1aw-1", &node, false), Ok(station("W1AW", "W1AW-1")));
+    }
+
+    #[test]
     fn an_email_recipient_needs_the_isp_gateway() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");
