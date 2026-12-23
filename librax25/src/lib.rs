@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-#[cfg(not(test))]
 mod accept;
 #[cfg(not(test))]
 mod address;

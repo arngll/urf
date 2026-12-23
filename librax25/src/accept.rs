@@ -12,6 +12,9 @@ use crate::owner::{self, Owner};
 use crate::service::{self, Rights};
 use crate::socket::{LONGEST_ADDRESS, copy_out};
 
+#[cfg(test)]
+mod tests;
+
 const FLAGS: c_int = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
 
 struct Accepted {
