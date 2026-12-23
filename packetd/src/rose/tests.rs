@@ -3173,6 +3173,36 @@ fn a_rose_neighbor_that_never_answers_is_called_once_each_out_of_order_period() 
     assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), Some(n0l()));
 }
 
+fn call_tries_of_link_placed(
+    mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
+) -> Option<u8> {
+    match mgmt_rx.try_recv() {
+        Ok(crate::switch::Command::NewLink(born)) => {
+            born.link_params.call_tries.map(std::num::NonZeroU8::get)
+        }
+        other => panic!("expected a NewLink, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_rose_neighbor_is_first_called_with_every_try_the_port_allows() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    assert_eq!(call_tries_of_link_placed(&mgmt_rx), None);
+}
+
+#[test]
+fn a_rose_neighbor_called_again_after_the_out_of_order_period_is_sent_two_setup_frames() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    unanswered.link.send_closed(crate::session::Closed::Timeout);
+    let start = rose.now;
+    step_at(&mut rose, start);
+    step_at(&mut rose, start + crate::config::OUT_OF_ORDER);
+    assert_eq!(call_tries_of_link_placed(&mgmt_rx), Some(2));
+}
+
 #[test]
 fn a_neighbor_a_route_first_names_while_rose_runs_has_its_link_placed_and_kept() {
     let (mut rose, mgmt_rx) = with_routes_through(&[]);
