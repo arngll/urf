@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::mem::offset_of;
+
 use libc::{c_char, c_int, sa_family_t};
 
 use super::{Fields, HARDWARE_ADDRESS, NotAPort, Port, Protocol};
@@ -38,6 +40,21 @@ pub(crate) struct PortInfo {
     pub(crate) upstream: [c_char; 24],
     pub(crate) node: [c_char; 32],
 }
+
+const _: () = {
+    assert!(size_of::<PortInfo>() == 240);
+    assert!(offset_of!(PortInfo, backend) == 0);
+    assert!(offset_of!(PortInfo, call) == 4);
+    assert!(offset_of!(PortInfo, device) == 20);
+    assert!(offset_of!(PortInfo, description) == 84);
+    assert!(offset_of!(PortInfo, baud) == 164);
+    assert!(offset_of!(PortInfo, window) == 168);
+    assert!(offset_of!(PortInfo, paclen) == 172);
+    assert!(offset_of!(PortInfo, port) == 176);
+    assert!(offset_of!(PortInfo, channel) == 180);
+    assert!(offset_of!(PortInfo, upstream) == 184);
+    assert!(offset_of!(PortInfo, node) == 208);
+};
 
 impl Protocol for Ax25 {
     const INTERFACE_TYPE: sa_family_t = libc::ARPHRD_AX25;

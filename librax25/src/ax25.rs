@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::fmt::{self, Write as _};
+use std::mem::offset_of;
 
 use libc::{c_int, sa_family_t};
 
@@ -56,6 +57,16 @@ pub(crate) struct FullSockaddr {
     pub(crate) ndigis: c_int,
     pub(crate) digipeaters: [Address; MAX_DIGIPEATERS],
 }
+
+const _: () = {
+    assert!(size_of::<Address>() == 7);
+    assert!(align_of::<Address>() == 1);
+    assert!(size_of::<FullSockaddr>() == 72);
+    assert!(offset_of!(FullSockaddr, family) == 0);
+    assert!(offset_of!(FullSockaddr, call) == 2);
+    assert!(offset_of!(FullSockaddr, ndigis) == 12);
+    assert!(offset_of!(FullSockaddr, digipeaters) == 16);
+};
 
 impl Address {
     pub(crate) const NULL: Self = Self([

@@ -190,7 +190,6 @@ own documentation.
 | `ax25_aton` | white space after the last word, as in `"KZ2Y VIA RELAY  "` or a line that ends in CR and LF | adds a digipeater with a blank callsign, unless the white space is one character | takes only the digipeaters that are there |
 | `ax25_aton_arglist` | a list with no words | returns 72, with an address it has not written and a count of -1 digipeaters | returns -1 with a message |
 | All but `strupr` and `strlwr` | a null pointer | crashes | returns -1 with a message where the function reads text; `ax25_ntoa` and `rose_ntoa` return the empty string, `ax25_cmp` and `rose_cmp` return 1, and `ax25_validate` returns 0 |
-
 | The functions that load a port file | a callsign with a leading zero in its SSID, `KZ2X-07` | gives the port's address as `KZ2X` | gives it as `KZ2X-7` |
 | The same | a word that is no callsign, such as `KZ_X`, `KZ2X-16`, `KZ2XABC` or `*` | loads the port with that word as its address | reports the line and leaves it out |
 | The same | a callsign with a digipeater's mark, `KZ2X-1*` | gives the port's address as `KZ2X-1*` | gives it as `KZ2X-1` |

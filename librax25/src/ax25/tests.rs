@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use std::mem::offset_of;
-
 use proptest::collection::vec;
 use proptest::prelude::*;
 
-use super::{Address, Difference, FullSockaddr, NotAPath, NotAnAddress, Path};
+use super::{Address, Difference, NotAPath, NotAnAddress, Path};
 
 fn address(text: &str) -> Address {
     Address::parse(text.as_bytes()).unwrap()
@@ -116,17 +114,6 @@ fn text_without_a_word_is_the_null_address_and_a_list_without_one_is_refused() {
 fn a_path_names_the_word_that_is_no_address() {
     let refused = NotAPath::Word { word: b"RELAY-16".to_vec(), why: NotAnAddress::Ssid };
     assert_eq!(Path::parse(b"KZ2Y VIA RELAY-16"), Err(refused));
-}
-
-#[test]
-fn full_sockaddr_ax25_is_72_octets() {
-    assert_eq!(size_of::<Address>(), 7);
-    assert_eq!(align_of::<Address>(), 1);
-    assert_eq!(size_of::<FullSockaddr>(), 72);
-    assert_eq!(offset_of!(FullSockaddr, family), 0);
-    assert_eq!(offset_of!(FullSockaddr, call), 2);
-    assert_eq!(offset_of!(FullSockaddr, ndigis), 12);
-    assert_eq!(offset_of!(FullSockaddr, digipeaters), 16);
 }
 
 fn written_address() -> impl Strategy<Value = (String, String)> {

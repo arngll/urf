@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::ffi::CStr;
-use std::mem::offset_of;
 
 use libc::c_char;
 
@@ -12,22 +11,6 @@ use crate::ports::{Interface, Table};
 fn text(field: &[c_char]) -> String {
     let octets: Vec<u8> = field.iter().map(|&octet| octet as u8).collect();
     CStr::from_bytes_until_nul(&octets).unwrap().to_str().unwrap().to_owned()
-}
-
-#[test]
-fn ax25_port_info_is_240_octets() {
-    assert_eq!(size_of::<PortInfo>(), 240);
-    assert_eq!(offset_of!(PortInfo, backend), 0);
-    assert_eq!(offset_of!(PortInfo, call), 4);
-    assert_eq!(offset_of!(PortInfo, device), 20);
-    assert_eq!(offset_of!(PortInfo, description), 84);
-    assert_eq!(offset_of!(PortInfo, baud), 164);
-    assert_eq!(offset_of!(PortInfo, window), 168);
-    assert_eq!(offset_of!(PortInfo, paclen), 172);
-    assert_eq!(offset_of!(PortInfo, port), 176);
-    assert_eq!(offset_of!(PortInfo, channel), 180);
-    assert_eq!(offset_of!(PortInfo, upstream), 184);
-    assert_eq!(offset_of!(PortInfo, node), 208);
 }
 
 #[test]
