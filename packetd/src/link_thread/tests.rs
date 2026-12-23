@@ -4746,3 +4746,61 @@ fn a_peers_link_a_network_layer_uses_is_not_ended_by_the_quiet_time() {
     stepped(&mut lt, t0 + Duration::from_secs(600));
     assert!(controls(&port_rx).iter().any(is_disc));
 }
+
+fn text_beside_a_tap(
+    owner: Owner,
+    compression: bool,
+) -> (Peer, session::Session, crossbeam_channel::Receiver<switch::Tapped>) {
+    let mut peer = Peer::connected(compression);
+    let (tap, tapped) = crossbeam_channel::unbounded();
+    match owner {
+        Owner::Netrom => peer.lt.taps.netrom = Some(tap),
+        Owner::Rose => peer.lt.taps.rose = Some(tap),
+    }
+    let (attachment, end) = session::attach();
+    peer.lt.attach_owner(owner, attachment);
+    (peer, end, tapped)
+}
+
+fn hangs_up(peer: &mut Peer) -> Vec<Received> {
+    peer.session.disconnect().unwrap();
+    peer.lt.process_requests();
+    rest(&mut peer.session)
+}
+
+#[test]
+fn a_text_circuit_that_ends_leaves_a_packet_arriving_in_segments_for_rose_whole() {
+    let (mut peer, _rose, rose_rx) = text_beside_a_tap(Owner::Rose, false);
+    let segments = segments_of_700_octets();
+    assert_eq!(peer.sends(&segments[..2]), vec![]);
+    assert_eq!(hangs_up(&mut peer), vec![Received::Closed(Closed::Normal)]);
+    peer.sends(&segments[2..]);
+    let packet: Bytes = (0..700u32).map(|n| (n % 251) as u8).collect();
+    assert_eq!(tapped(&rose_rx), vec![packet]);
+}
+
+#[test]
+fn a_text_circuit_that_ends_leaves_a_compressed_batch_arriving_for_netrom_whole() {
+    let (mut peer, _netrom, netrom_rx) = text_beside_a_tap(Owner::Netrom, true);
+    let data = counted_lines(2_000);
+    let batch = compressed_batch_under(Pid::NetRom, &data);
+    assert_eq!(peer.sends(&batch[..1]), vec![]);
+    assert_eq!(hangs_up(&mut peer), vec![Received::Closed(Closed::Normal)]);
+    peer.sends(&batch[1..]);
+    assert_eq!(tapped(&netrom_rx), vec![data]);
+}
+
+#[test]
+fn a_text_circuit_that_ends_part_way_through_a_message_of_its_own_is_told_it_is_lost() {
+    let (mut peer, _rose, _rose_rx) = text_beside_a_tap(Owner::Rose, false);
+    let (_, segments) = segments_of(b'z');
+    assert_eq!(peer.sends(&segments[..1]), vec![]);
+    let told = [Received::Lost(session::Loss::Reassembly), Received::Closed(Closed::Normal)];
+    assert_eq!(hangs_up(&mut peer), told);
+
+    let (mut peer, _netrom, _netrom_rx) = text_beside_a_tap(Owner::Netrom, true);
+    let batch = compressed_batch_under(Pid::NoLayer3, &counted_lines(2_000));
+    assert_eq!(peer.sends(&batch[..1]), vec![]);
+    let told = [Received::Lost(session::Loss::Interleaved), Received::Closed(Closed::Normal)];
+    assert_eq!(hangs_up(&mut peer), told);
+}
