@@ -4,6 +4,7 @@ use std::path::Path;
 
 use urf::packet::double::{Double, serve_at};
 
+use crate::calls::at_nr0;
 use crate::lsockemud::Daemon;
 use crate::program::{Linking, Program};
 
@@ -22,7 +23,9 @@ fn answers(source: &str, file: &str) -> String {
 
 fn answers_with_interfaces(source: &str, file: &str) -> String {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let packetd = runtime.block_on(serve_at(Double::default()));
+    let (double, recorder) = Double::recording();
+    recorder.identity_as(at_nr0());
+    let packetd = runtime.block_on(serve_at(double));
     let lsockemud = Daemon::start(&packetd, INTERFACES, "ax0");
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join(file);
