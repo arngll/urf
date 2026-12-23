@@ -86,7 +86,7 @@ pub(crate) enum Response {
         listing: Listing,
     },
     /// Post a bulletin message.
-    PostMessage(Posting),
+    PostMessage(Box<Posting>),
     /// List active groups.
     ListActive,
     NewGroups,
@@ -400,14 +400,14 @@ impl Session {
             .as_ref()
             .map_or_else(|| crate::rfc822::Content::unparsed(&raw), crate::rfc822::Content::of);
 
-        vec![Response::PostMessage(Posting {
+        vec![Response::PostMessage(Box::new(Posting {
             categories,
             message_id,
             subject,
             body,
             attachments,
             from: operator.as_str().into(),
-        })]
+        }))]
     }
 
     /// NEWNEWS wildmat date time — list article IDs newer than date/time.
@@ -674,14 +674,14 @@ mod tests {
         }
         assert_eq!(
             session.process_line(".", NOW),
-            vec![Response::PostMessage(Posting {
+            vec![Response::PostMessage(Box::new(Posting {
                 categories: vec!["WX".into()],
                 message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
                 attachments: Vec::new(),
                 from: "SYSOP".into(),
-            })]
+            }))]
         );
     }
 
@@ -694,14 +694,14 @@ mod tests {
         }
         assert_eq!(
             session.process_line(".", NOW),
-            vec![Response::PostMessage(Posting {
+            vec![Response::PostMessage(Box::new(Posting {
                 categories: vec!["WX".into()],
                 message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
                 attachments: Vec::new(),
                 from: "SYSOP".into(),
-            })]
+            }))]
         );
     }
 
@@ -734,7 +734,7 @@ mod tests {
                 "AQID",
                 "--B--",
             ]),
-            vec![Response::PostMessage(Posting {
+            vec![Response::PostMessage(Box::new(Posting {
                 categories: vec!["WX".into(), "ALL".into()],
                 message_id: Some("one@client.example".into()),
                 subject: "Map".into(),
@@ -745,7 +745,7 @@ mod tests {
                     vec![1, 2, 3]
                 )],
                 from: "SYSOP".into(),
-            })]
+            }))]
         );
     }
 

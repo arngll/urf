@@ -77,7 +77,7 @@ where
                     conn.fetch_range(&category, low..=high, &listing).await?;
                 }
                 Response::FetchField { msg_id, name } => conn.fetch_field(msg_id, &name).await?,
-                Response::PostMessage(posting) => conn.post(posting).await?,
+                Response::PostMessage(posting) => conn.post(*posting).await?,
                 Response::ListActive => conn.list_active("215 List of newsgroups follows").await?,
                 Response::NewGroups => {
                     conn.list_active("231 List of new newsgroups follows").await?;
