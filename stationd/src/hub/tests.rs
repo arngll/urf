@@ -100,6 +100,18 @@ fn a_private_line_goes_to_the_addressee_and_the_sender_and_is_not_kept() {
 }
 
 #[test]
+fn a_private_line_between_two_sessions_of_one_address_is_sent_to_that_address_once() {
+    let mut hub = hub();
+    let first = hub.seat(id("W1AW"));
+    let second = hub.seat(id("W1AW"));
+    hub.join(first, &general(), named("Hiram"));
+    hub.join(second, &dx(), named("Percy"));
+    hub.take_sent();
+    let said = hub.say(first, general(), Kind::Line, "psst".into(), Some("percy".into())).unwrap();
+    assert_eq!(hub.take_sent(), [to_station("PERCY", said.clone()), to_station("W1AW", said)]);
+}
+
+#[test]
 fn the_history_keeps_the_last_public_lines_up_to_its_bound() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));

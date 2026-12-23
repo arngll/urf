@@ -12,6 +12,7 @@ use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
 use crate::session::mode::conference_tests::{asked, down, here, said, shown};
+use crate::session::mode::relay::Relay;
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -78,6 +79,17 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
         "Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n  KZ2X\n\
          KZ2X: hi Hiram\nPrivate to KZ2X: see you\n*** Private from KZ2X: bye now\n"
     );
+}
+
+#[tokio::test]
+async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_from_theirs() {
+    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    let dx = Topic::Chat(urf::chat::message::Topic::new("DX"));
+    let mut heard = |to| mode.heard(&down(said(&dx, here("KZ2X", "Dan"), "psst", to)));
+    assert_eq!(heard(Some("hiram")), Some("*** Private from KZ2X: psst\n".to_owned()));
+    assert_eq!(heard(None), None);
 }
 
 #[tokio::test]

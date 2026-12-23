@@ -182,6 +182,16 @@ async fn a_name_of_two_words_or_of_more_than_ten_characters_is_cut_to_what_the_h
 }
 
 #[tokio::test]
+async fn a_private_line_reaches_a_caller_from_any_channel_and_a_public_one_only_from_theirs() {
+    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
+    let mut heard = |to| mode.heard(&down(said(&channel(3), here("KZ2X", "dan"), "psst", to)));
+    assert_eq!(heard(Some("w1aw")), Some("*dan* psst\n".to_owned()));
+    assert_eq!(heard(None), None);
+}
+
+#[tokio::test]
 async fn a_member_who_changes_only_their_personal_data_is_not_said_to_have_a_new_name() {
     let (conferences, fake) = urf::test_util::fake_conferences().await;
     fake.members(vec![here("KZ2X", "dan")]);
