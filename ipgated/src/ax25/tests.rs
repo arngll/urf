@@ -116,7 +116,7 @@ async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
     assert_eq!(side.ask(request).await, Ok(()));
     let reply =
         Packet { operation: Operation::Reply, target_hardware: Some(id("N7LEM-1")), ..request };
-    assert_eq!(side.answer(id("N7LEM-1"), reply).await, Ok(()));
+    assert_eq!(side.arp(id("N7LEM-1"), reply).await, Ok(()));
     let arp = |packet: &Packet| Bytes::from(urf::codec::arp::encode(packet));
     assert_eq!(
         recorder.sent(),

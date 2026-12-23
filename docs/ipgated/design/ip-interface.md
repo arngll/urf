@@ -793,7 +793,9 @@ have to solicit for it.
 When a frame is sent, the Ethernet destination names the station, a
 broadcast or multicast destination is mapped as on a TUN device, and the
 frame's type determines the PID or protocol.  ARP packets are rewritten
-between Ethernet's form and the link's in both directions.  The same is
+between Ethernet's form and the link's in both directions, and go where
+the Ethernet destination says, so when the kernel probes a neighbor that
+it already knows, the request goes to that station alone.  The same is
 done with the link-layer address options of router solicitations and
 advertisements, neighbor solicitations and advertisements, and
 redirects, which are six octets for Ethernet and sixteen when they hold

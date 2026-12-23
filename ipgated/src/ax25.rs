@@ -153,12 +153,11 @@ impl Side {
     }
 
     pub(crate) async fn ask(&self, request: arp::Packet) -> Result<(), Dropped> {
-        self.ui(station::Id::QST, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&request)))
-            .await
+        self.arp(station::Id::QST, request).await
     }
 
-    pub(crate) async fn answer(&self, to: station::Id, reply: arp::Packet) -> Result<(), Dropped> {
-        self.ui(to, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&reply))).await
+    pub(crate) async fn arp(&self, to: station::Id, packet: arp::Packet) -> Result<(), Dropped> {
+        self.ui(to, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&packet))).await
     }
 
     async fn ui(&self, to: station::Id, pid: ClientPid, info: Bytes) -> Result<(), Dropped> {

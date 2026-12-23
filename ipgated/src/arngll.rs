@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, watch};
 use urf::codec::nd::{self, Advertisement, Message, Solicitation};
 use urf::packet::{Endpoint, Handle};
 use urf::types::arngll::{Address, Group, Protocol};
-use urf::types::port;
+use urf::types::{arp, port};
 use urf::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::wire::link::Port;
 
@@ -357,6 +357,12 @@ impl<V: Carried> Side<V> {
             }
             told = self.telling.recv() => told,
         }
+    }
+}
+
+impl Side<Ipv4Addr> {
+    pub(crate) fn arp(&self, to: Destination, packet: &arp::Packet<Address>) {
+        self.transmit(to, &Bytes::from(urf::codec::arp::encode_arngll(packet)));
     }
 }
 

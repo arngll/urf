@@ -99,18 +99,36 @@ impl Ax25 {
         sent(shell, done);
     }
 
-    async fn framed_arp(&mut self, shell: &mut impl Services, payload: &[u8]) {
+    async fn framed_arp(
+        &mut self,
+        shell: &mut impl Services,
+        destination: Address,
+        payload: &[u8],
+    ) {
+        let Some(tap) = &mut self.tap else { return };
         let Ok(asked) = urf::codec::arp::parse_ethernet(payload) else {
             return shell.count(Why::Unreadable);
         };
-        if let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) {
+        if let Some(answer) = tap.answer(&asked) {
             return shell.write(&answer).await;
         }
-        let on_air = self.tap.as_ref().and_then(|tap| ethernet::to_link(&tap.stations, &asked));
-        let Some(on_air) = on_air else { return shell.count(Why::Unrouted) };
-        let done = match (on_air.operation, on_air.target_hardware) {
-            (Operation::Reply, Some(to)) => self.side.answer(to, on_air).await,
-            _ => self.side.ask(on_air).await,
+        let Some(on_air) = ethernet::to_link(&tap.stations, &asked) else {
+            return shell.count(Why::Unrouted);
+        };
+        let to = tap.stations.bound(destination);
+        self.send_arp(shell, to, on_air).await;
+    }
+
+    async fn send_arp(
+        &self,
+        shell: &mut impl Services,
+        to: Bound<station::Id>,
+        packet: arp::Packet,
+    ) {
+        let done = match to {
+            Bound::Station(to) => self.side.arp(to, packet).await,
+            Bound::Everyone => self.side.ask(packet).await,
+            Bound::Nobody => return shell.count(Why::Unrouted),
         };
         sent(shell, done);
     }
@@ -190,7 +208,7 @@ impl Ax25 {
                     self.side.ask(resolve::request(local, from, target)).await
                 }
                 resolve::Action::Answer { target, asker: Some(asker) } => {
-                    self.side.answer(asker.1, resolve::reply_to(local, target, asker)).await
+                    self.side.arp(asker.1, resolve::reply_to(local, target, asker)).await
                 }
                 resolve::Action::Answer { asker: None, .. } => Ok(()),
                 resolve::Action::Send { to, via, packet }
@@ -276,7 +294,7 @@ impl Carry for Ax25 {
         let Some(frame) = Frame::read(&bytes) else { return shell.count(Why::Unreadable) };
         match frame.kind {
             Kind::Ipv4 => self.framed_ipv4(shell, frame.destination, frame.payload).await,
-            Kind::Arp => self.framed_arp(shell, frame.payload).await,
+            Kind::Arp => self.framed_arp(shell, frame.destination, frame.payload).await,
             Kind::Ipv6 => shell.count(Why::NotIpv4),
         }
     }

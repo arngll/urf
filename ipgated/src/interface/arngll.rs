@@ -8,6 +8,7 @@ use bytes::Bytes;
 use urf::packet::Handle;
 use urf::types::arngll::Address;
 use urf::types::ip::Membership;
+use urf::wire::arngll::Destination;
 use urf::wire::link::Port;
 
 use super::{Carry, Services, Version, Why, addresses};
@@ -46,7 +47,11 @@ pub(super) trait Family: Carried + resolve::Family<Address> + Version {
         everyone: bool,
         payload: &[u8],
     ) -> Option<Vec<u8>>;
-    fn arp_frame(side: &Side<Self>, stations: &Addresses<Address>, payload: &[u8]) -> bool;
+    fn arp_frame(
+        side: &Side<Self>,
+        stations: &Addresses<Address>,
+        frame: &Frame<'_>,
+    ) -> Result<(), Why>;
 }
 
 fn tap_frame<V: Family>(
@@ -95,16 +100,20 @@ impl Family for Ipv4Addr {
         Some(Frame::write(destination, tap.stations.of(heard.sender_hardware), Kind::Arp, &written))
     }
 
-    fn arp_frame(side: &Side<Self>, stations: &Addresses<Address>, payload: &[u8]) -> bool {
-        let asked = urf::codec::arp::parse_ethernet(payload).ok();
-        let Some(on_air) = asked.and_then(|asked| ethernet::to_link(stations, &asked)) else {
-            return false;
+    fn arp_frame(
+        side: &Side<Self>,
+        stations: &Addresses<Address>,
+        frame: &Frame<'_>,
+    ) -> Result<(), Why> {
+        let asked = urf::codec::arp::parse_ethernet(frame.payload).map_err(|_| Why::Unreadable)?;
+        let on_air = ethernet::to_link(stations, &asked).ok_or(Why::Unrouted)?;
+        let to = match stations.bound(frame.destination) {
+            Bound::Station(to) => Destination::Station(to),
+            Bound::Everyone => Destination::AllStations,
+            Bound::Nobody => return Err(Why::Unrouted),
         };
-        match on_air.operation {
-            urf::types::arp::Operation::Request => side.ask(on_air.target, on_air.sender),
-            _ => side.answer(on_air.sender, on_air.target_hardware.map(|to| (on_air.target, to))),
-        }
-        true
+        side.arp(to, &on_air);
+        Ok(())
     }
 
     fn carriage(protocol: Option<u32>, largest: u32, _plain: bool) -> Option<(u32, Under)> {
@@ -170,8 +179,12 @@ impl Family for Ipv6Addr {
         tap_frame::<Self>(tap, from, everyone, payload)
     }
 
-    fn arp_frame(_side: &Side<Self>, _stations: &Addresses<Address>, _payload: &[u8]) -> bool {
-        false
+    fn arp_frame(
+        _side: &Side<Self>,
+        _stations: &Addresses<Address>,
+        _frame: &Frame<'_>,
+    ) -> Result<(), Why> {
+        Err(Why::NotIpv6)
     }
 
     fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)> {
@@ -319,7 +332,7 @@ impl<V: Family> Arngll<V> {
         &mut self,
         shell: &mut impl Services,
         source: Address,
-        destination: urf::wire::arngll::Destination,
+        destination: Destination,
         frame: &[u8],
     ) {
         match self.reassembly.heard(shell.now(), frame, source, destination) {
@@ -487,16 +500,14 @@ impl<V: Family> Carry for Arngll<V> {
 
     async fn framed(&mut self, shell: &mut impl Services, bytes: Bytes) {
         let Some(frame) = Frame::read(&bytes) else { return shell.count(Why::Unreadable) };
-        let arp = frame.kind == Kind::Arp;
-        let stations = self.tap.as_ref().map(|tap| &tap.stations);
-        if arp
-            && !stations.is_some_and(|stations| V::arp_frame(&self.side, stations, frame.payload))
-        {
-            return shell.count(V::NOT);
-        }
-        if frame.kind == V::KIND {
+        let Some(tap) = &self.tap else { return };
+        if frame.kind == Kind::Arp {
+            if let Err(why) = V::arp_frame(&self.side, &tap.stations, &frame) {
+                shell.count(why);
+            }
+        } else if frame.kind == V::KIND {
             self.framed_packet(shell, frame.destination, frame.payload).await;
-        } else if !arp {
+        } else {
             shell.count(V::NOT);
         }
     }
