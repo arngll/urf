@@ -832,6 +832,10 @@
     "round_trip": "urf types::aprs::tests::properties::a_tnc2_line_round_trips",
     "never_panics": "urf types::aprs::tests::properties::any_text_is_a_tnc2_line_or_is_refused"
   },
+  "urf/src/types/aprs.rs::Tnc2": {
+    "round_trip": "urf types::aprs::tests::properties::a_tnc2_line_round_trips",
+    "never_panics": "urf types::aprs::tests::properties::any_octets_are_a_tnc2_line_or_are_refused"
+  },
   "urf/src/types/arngll.rs::Address": {
     "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
     "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
