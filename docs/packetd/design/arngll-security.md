@@ -98,8 +98,9 @@ was changed opens only under the key that it now names.
 use, and a frame with a counter below it is a replay.  A station's own
 counter must not repeat across restarts, so it is reserved ahead in a
 file.  On start the port reads the reservation and writes one that is a
-block further on, and it writes again before that block is used up.  A
-crash therefore loses the rest of a block and never repeats a counter.
+block further on.  When that block is used up, it writes the next
+reservation before it uses another counter.  A crash therefore loses the
+rest of a block and never repeats a counter.
 A port whose counter reaches `0xFFFFFFFF` sends no more secured frames.
 
 **Wiring.**  A port's `arngll` block may contain a `security` block.  It
@@ -118,17 +119,19 @@ uses the key shared with the station that the frame goes to on this hop,
 or, if there is none, the index key that the port names.  If it has
 neither, the frame is not sent.  There are two exceptions.  An Ack has a
 frame control field of only one octet and no security header, so it has
-no room for a MIC, and it is sent and accepted as it is.  A beacon is
-sent unsecured if the port names no index key, so that a station with no
-key can still be found.
+no room for a MIC, and it is sent and accepted as it is.  A beacon or a
+beacon request for which the port has no key is sent unsecured, and
+either is accepted unsecured, so that stations that share no key can
+still find each other.
 
-Every other frame that is heard must open and must be fresh.  An
-unsecured data frame or MAC command is dropped, and so is a frame whose
-MIC does not check or whose counter its sender has already used.  A
-beacon request is accepted even if its counter is below the one expected
-from its sender, as the specification says, but it never sets the
-expected counter back.  If it did, replaying one request would open the
-way to replaying every frame after it.
+Any other frame that is heard unsecured, whether it carries data or a
+MAC command, is dropped.  A secured frame of any type must open and must
+be fresh: it is dropped if its MIC does not check, or if its sender has
+already used its counter.  Besides the beacon described below, only a
+beacon request is excused from being fresh.  It is accepted even if its
+counter is below the one expected from its sender, as the specification
+says, but it never sets the expected counter back.  If it did, replaying
+one request would open the way to replaying every frame after it.
 
 What does set a peer's counter is a beacon that echoes a nonce we sent.
 When a peer's frame is refused as a replay, because the peer lost its
@@ -141,13 +144,15 @@ echoes a nonce that this station chose, so it cannot be a recording of
 an older exchange.  And a nonce can be used only once, so the same
 beacon heard twice is a replay like any other.
 
-Nonces come from past the station's own counter reservation, which no
-restart repeats.  A peer that has been asked is not asked again until it
-answers, so a station whose counter went back is asked once and not once
-per frame.  packetd forgets a request that nobody answers within a
-minute.  What it has to remember is therefore bounded by the requests it
-made recently, and not by every address from which a holder of the index
-key has ever sent.
+A nonce is eight random octets from the operating system.  If a nonce
+could be predicted, someone could obtain the peer's answer to it ahead
+of time and use that answer later to set the peer's counter back.  A
+peer that has been asked is not asked again until it answers, so a
+station whose counter went back is asked once and not once per frame.
+packetd forgets a request that nobody answers within a minute.  What it
+has to remember is therefore bounded by the requests it made recently,
+and not by every address from which a holder of the index key has ever
+sent.
 
 Because an Ack cannot be sealed, it does not prove who sent it.  Any
 station that heard the frame can send an Ack for it, since the checksum
@@ -168,8 +173,9 @@ acknowledgment says that the frame is going on.
 
 The counter file holds the first counter that no frame has used, as
 decimal text.  A port reads it on start, reserves a block of a thousand
-past it, and stores the reservation before it seals anything.  It stores
-the next block before the last counter of the current one is sent.  If a
+past it, and stores the reservation before it seals anything.  When the
+last counter of a block has been used, it reserves the next block and
+stores that reservation before it seals another frame.  If a
 reservation cannot be stored, the counter is not used and the frame is
 not sent.  The file is written beside the old one and renamed over it,
 and the directory is synced, so that after a crash the file is always
