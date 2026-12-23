@@ -59,7 +59,23 @@ to get wrong.
   (REJ).
 - `turn` is what a link sends when a DAMA master polls it: the answers
   that are in the outbox, then every piece from V(A) in N(S) order, in
-  place of any copies that were already queued.
+  place of any copies that were already queued.  When the peer has sent
+  RNR the link calls `answers` instead, which sends the answers alone.
+  Both also return how many of the unacknowledged pieces have been sent
+  before.
+
+`TransmitWindow` also remembers which pieces it has sent again for an
+SREJ since the link last enquired.  A link in timer recovery sends an
+enquiry, which is an RR command with P set.  The peer may answer it with
+an SREJ that names pieces which another SREJ, heard since the enquiry,
+has already had sent again.  Those pieces are on their way, so the link
+asks `sent_since_enquiry` and leaves them out.  `enquire` queues an
+enquiry and clears the list, and an acknowledgment removes the pieces it
+covers.
+
+For the figures that a link reports, the window counts the I-frames that
+leave the outbox for a second or later time.  `take_sent_again` returns
+the count and sets it back to zero.
 
 ## Suppression Rules
 
@@ -86,6 +102,11 @@ to get wrong.
    is our own enquiry, is not suppressed either: without it the link
    would wait another T1 in recovery and use up one of its N2 tries.
 
+These rules apply when a frame is pushed.  The link also withdraws a
+queued REJ or SREJ when it answers a poll with a frame that makes the
+same request: `withdraw_rej` removes a REJ with the given N(R), and
+`withdraw_srejs` the SREJs whose N(R) the caller selects.
+
 ## API
 
 ```rust
@@ -97,13 +118,20 @@ impl TransmitWindow {
     fn acknowledge_up_to(&mut self, nr: Seq);
     fn retransmit_from(&mut self, local, remote, vr, nr: Seq);
     fn retransmit_one(&mut self, local, remote, vr, ns: Seq);
+    fn sent_since_enquiry(&self, ns: Seq) -> bool;  // for an SREJ
+    fn take_sent_again(&mut self) -> u64;           // the count, which starts over
 
     // Output queue (S/U frames + drained I-frames)
     fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
+    fn enquire(&mut self, enquiry: Frame);  // push it, and clear what SREJs had sent again
+    fn withdraw_rej(&mut self, nr: Seq) -> bool;
+    fn withdraw_srejs(&mut self, withdrawn: impl Fn(Seq) -> bool);
     fn take_frames(&mut self) -> Vec<Frame>;  // Link::handle drains into Effects
+    fn holding(&self) -> bool;                // whether anything is queued
 
-    // A DAMA master's turn
+    // A DAMA master's turn, and one while the peer is busy
     fn turn(&mut self, local, remote, vr) -> (Vec<Frame>, usize);
+    fn answers(&mut self) -> (Vec<Frame>, usize);
 
     // Accessors
     fn vs(&self) -> Seq;       // high watermark
@@ -119,6 +147,7 @@ impl TransmitWindow {
     fn start_lifetime(&mut self) -> Option<Duration>;       // a new frame: start the timer?
     fn turn_lifetime_epoch(&mut self) -> Option<Duration>;  // the timer: run on?
     fn answered(&mut self, kind: UnnumberedKind) -> Option<Duration>;  // a SABM(E) answered: start the timer?
+    fn repeats(&self, kind: UnnumberedKind) -> bool;  // may be a copy of the SABM(E) answered
 }
 ```
 
