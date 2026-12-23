@@ -10,7 +10,8 @@ gRPC, such as [timberwolf](../timberwolf) or one of the two programs in
 this crate, `ether` and `axinetd`, that present the same interface as a
 modem.
 
-The live tests start LinBPQ and JNOS2 and talk to them.
+The live tests start LinBPQ, JNOS2 and Direwolf and talk to them, and
+talk to the Linux kernel's AX.25, NET/ROM and ROSE in a virtual machine.
 `docs/packetd/interop-gaps.md` compares the implementation with JNOS,
 the Linux kernel AX.25 stack, Direwolf and others, and records what
 remains to be done.
@@ -45,11 +46,14 @@ The tools emit JSON and exit 0 when clean, 2 when blocked.
 tools/check.sh          # compile
 tools/test.sh           # build and test the workspace
 tools/verify-build.sh   # format, clippy, doc, test: run before every commit
-tools/interop.sh        # build LinBPQ and JNOS2, run the live tests
+tools/interop.sh        # build LinBPQ, JNOS2 and Direwolf, run the live tests
 ```
 
-`tools/verify-build.sh` names the test binaries it did not run; those
-are the live ones, and only `tools/interop.sh` runs them.
+`tools/verify-build.sh` names the test binaries that have ignored tests
+it did not run.  In packetd those are the live tests, which
+`tools/interop.sh` runs, and the simulation's seeds, which
+`tools/sim.sh` runs.  Over the whole workspace they also include
+timberwolf's GPU tests, which `tools/gpu.sh` runs.
 
 ## Configuration
 
@@ -111,9 +115,11 @@ before changing what they govern.
 * `docs/packetd/design/flexnet.md` and `protocol-lore.md`: how FlexNet
   routes, and protocol behavior that no specification states, with what
   packetd does about each.
-* `docs/packetd/formal/`: TLA+ models of the AX.25 link, its collisions,
-  frame lifetime and compression, with the configurations that check
-  them.
+* `docs/packetd/formal/`: TLA+ models of the AX.25 link, its version
+  negotiation, collisions, recovery, frame lifetime and compression, of
+  digipeating, of the NET/ROM circuit, of the ROSE call, transit
+  switching and user access, and of the life of a session interface
+  circuit, with the configurations that check them.
 * `docs/packetd/netrom1.pdf`: the NET/ROM specification.
   `docs/packetd/specs/`: the FlexNet, INP3, XNet and ROSE papers.
 

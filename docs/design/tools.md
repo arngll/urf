@@ -12,70 +12,97 @@ flat and holds one script for each check.
 
 ### Conventions
 
-Every check script:
+The check scripts have these conventions in common:
 
-- Runs from the workspace root: `cd "$(git rev-parse --show-toplevel)"`.
-- Covers the whole workspace by default.  `-p CRATE`, which can be
-  repeated, limits it to the crates named, and is passed through to
-  cargo where cargo does the work.
-- Writes JSON to stdout, and nothing else there.
-- Exits 0 when clean, 2 when the check is blocked (it found something,
-  or it could not run what it was asked to run), and 1 when the tool
-  itself failed.
-- Keeps shared jq in `tools/*.jq`, included with `jq -L tools`.
-- Has a self-test, `tools/NAME-test.sh`, that runs in seconds against
-  fixtures in `tools/testdata/NAME/` and touches no cargo build.
+- A script runs from the workspace root, whatever directory it is
+  started in.  It takes the root from its own path, or from `jj root`
+  or, failing that, `git rev-parse --show-toplevel`.
+- It covers every crate it applies to by default.  A script that can be
+  limited to some crates takes `-p CRATE`, which can be repeated, and
+  passes it through to cargo where cargo does the work.  In `tla.sh`,
+  `-p` names a project under `docs/` instead.  The modem's checks,
+  `gpu.sh`, `quality.sh` and `daily.sh` have no `-p`.
+- It writes JSON to stdout, and nothing else there.
+- It exits 0 when clean, 2 when the check is blocked (it found
+  something, or it could not run what it was asked to run), and 1 when
+  the tool itself failed.  Arguments that a script does not accept give
+  1 from some scripts and 2 from others.
+- Shared jq is kept in `tools/*.jq`, and included with `jq -L tools`.
 
-Each check keeps its baseline in one file and its allow-list in another
-(`tools/NAME-baseline.json`, `tools/NAME-allowed.json`).  Entries are
-keyed by workspace-relative path (`ubbnode/src/bbs/mode.rs`), or by
-crate where the check counts per crate.  The real-time check's baseline
+A script's self-test is `tools/NAME-test.sh`, and `verify-build.sh` runs
+all of them.  `inventory-test.sh` tests the comparison that `kani.sh` and
+`loom.sh` share.  Most self-tests make their fixtures as they run; those
+of `bench.sh`, `coverage.sh`, `fuzz.sh` and `metrics.sh` also read some
+from `tools/testdata/`.  Where a script calls cargo, its self-test
+usually puts a stub in cargo's place and finishes in seconds.  The
+self-tests of `lint.sh`, `test.sh` and `interop.sh` run the real cargo on
+small crates that they make, and can take minutes.  `check.sh`,
+`commit.sh`, `verify-summary.sh`, `kani.sh`'s own handling of Kani's
+output, and the modem's decode, channel, IL2P and RS checks have no
+self-test.
+
+A check that compares with an earlier measurement keeps it in
+`tools/NAME-baseline.json`, and one that allows named exceptions lists
+them in `tools/NAME-allowed.json`.  Entries are keyed by what the check
+measures: a workspace-relative path (`ubbnode/src/bbs/mode.rs`), a
+function or mutant in one, a crate where the check counts per crate, or
+a track or channel case for the modem.  The real-time check's baseline
 is keyed by machine instead, because a margin depends on the machine as
 much as on the code.  Its key is the host name, and each entry records
-the CPU and the conditions in which the margins were measured.  When a
-baseline was recorded under a layout that no longer exists, the daily
-run rebases it; nobody does so by hand.
+the CPU and the conditions in which the margins were measured.
+
+A baseline changes only when someone runs the script with
+`--rebaseline`, in a commit of its own.  The daily run compares with the
+baselines and never writes one, so after a change of layout that leaves
+a baseline behind, the check stays blocked until it is recorded again.
 
 ### Two loops
 
-- **The edit/compile/test loop** uses `tools/check.sh` (compile and
-  clippy diagnostics), `tools/lint.sh` (formatting and clippy) and
-  `tools/test.sh -p CRATE…` (the tests of the crates that a change
-  touches).  `tools/verify-build.sh -p CRATE…` runs the three, and
-  `tools/commit.sh` commits only when it passes.
+- **The edit/compile/test loop** uses `tools/check.sh` (the compiler's
+  diagnostics), `tools/lint.sh` (formatting, clippy, rustdoc and unused
+  dependencies) and `tools/test.sh -p CRATE…` (the tests of the crates
+  that a change touches).  `tools/verify-build.sh -p CRATE…` runs
+  `lint.sh`, `test.sh` and the scripts' self-tests.  It leaves out
+  `check.sh`, because clippy reports the same diagnostics.
+  `tools/commit.sh` commits only when `verify-build.sh` passes.
 - **The daily run**, `tools/daily.sh`, runs everything that takes long,
   once a day: the whole workspace's tests, the live interop tests, Kani,
-  loom, TLA+, the simulation seeds, property-test depth, the GPU
+  loom, TLA+, the simulation seeds, the codecs' property tests, the GPU
   shaders' agreement with their CPU implementations, mutation testing,
-  coverage, metrics and fuzzing, and the modem's decode, channel, IL2P,
-  RS and real-time checks.  It writes one JSON report,
-  `target/daily/YYYY-MM-DD.json`, and exits 2 if any check is blocked.
+  coverage, metrics and fuzzing, and the modem's decode, channel,
+  every-phase channel, IL2P, RS and real-time checks.  Mutation testing
+  takes one crate a day, in turn.  Each check has a time limit.  The run
+  writes one JSON report, `target/daily/YYYY-MM-DD.json`, keeps each
+  check's own report and log in `target/daily/YYYY-MM-DD/`, and exits 2
+  if any check is not clean.
 
 ### Checks
 
 | Script | What it checks |
 |---|---|
-| `check.sh` | There are no compiler or clippy diagnostics. |
-| `lint.sh` | Formatting and clippy are clean.  It fixes what they can fix. |
-| `test.sh` | The tests pass, run through nextest. |
-| `verify-build.sh` | Runs check, lint and test, for the edit/compile/test loop. |
+| `check.sh` | `cargo check` gives no errors or warnings. |
+| `lint.sh` | rustfmt, clippy, rustdoc and cargo-machete find nothing.  It fixes what rustfmt and clippy can fix, or, with `--check`, fixes nothing. |
+| `test.sh` | The tests pass, run through nextest, and so do the doctests. |
+| `verify-build.sh` | Runs lint, test and the self-tests, for the edit/compile/test loop. |
+| `verify-summary.sh` | Runs `verify-build.sh` and gives a shorter report. |
 | `commit.sh` | Makes a jj commit if `verify-build.sh` passes. |
 | `daily.sh` | Runs every long check, once a day. |
-| `coverage.sh` | Coverage does not fall below its baseline. |
-| `metrics.sh` | Function size and complexity do not rise above their baseline. |
-| `tla.sh` | TLC passes every model's configurations.  With `--traces`, the traces that the paired AX.25 tests take of the code match `ax25_connected.tla`. |
+| `coverage.sh` | With `--check`, coverage does not fall below its baseline.  Without it, the script reports coverage and compares it with nothing. |
+| `metrics.sh` | No function's complexity and no crate's count of exact clones rises above its baseline, and a new function is within the limits on complexity and length. |
+| `tla.sh` | Every model's configurations have a current result from TLC, and it is the one that `manifest.json` expects.  `--run` runs TLC.  With `--traces`, the traces that the paired AX.25 tests take of the code match `ax25_connected.tla`. |
 | `tla-traces.sh` | Runs `tla.sh --traces`, so that the daily run has it as a check of its own. |
-| `interop.sh` | The live tests pass: against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, and between the workspace's daemons. |
+| `interop.sh` | The live tests pass: against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons. |
 | `linux-vm.sh` | Reports whether the QEMU guest that the live tests against the Linux kernel run on is up, starts it, and stops it. |
-| `fuzz.sh` | Every fuzz target runs for its time box without a finding. |
+| `fuzz.sh` | Every fuzz target runs the number of executions that `fuzz.json` gives it, within its time limit and without a finding. |
 | `kani.sh` | The Kani proofs listed in `kani.json` hold. |
 | `loom.sh` | The loom models listed in `loom.json` pass. |
-| `mutants.sh` | The proportion of mutants caught does not fall below its baseline. |
-| `proptests.sh` | The property tests pass when run at depth. |
+| `mutants.sh` | The tests catch the mutants of the lines that the working change touches.  With `--run`, the proportion caught in each crate does not fall below its baseline. |
+| `proptests.sh` | Every codec that the rules in `proptests-codecs.yml` find is registered in `proptests.json` with the property tests that cover it, those tests exist, and every property runs at least 1024 cases.  It does not run them; `test.sh` does. |
 | `gpu.sh` | Every shader in `gpu.json` agrees with its CPU implementation.  On a machine with no GPU, each is reported as skipped, not as passed. |
 | `sim.sh` | The deterministic simulations pass on their seeds.  There are two: packetd's stations, and stationd's two stations forwarding mail. |
-| `quality.sh` | Runs the checks one after another and combines their reports. |
+| `quality.sh` | Runs the checks one after another and combines their reports.  `daily.sh` runs them through it. |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | The modem decodes its corpora and holds its channel minimums, and IL2P and RS agree with their references. |
+| `channel-every-phase.sh` | Runs `channel.sh --every-phase`, which has a baseline and an allow-list of its own, so that the daily run has it as a check of its own. |
 | `bench.sh` | Each receiver's real-time margin holds within 10% of this machine's baseline, measured on a preferred core of a cool, idle machine. |
 
 `metrics.sh` counts exact clones by crate.  A clone whose two copies are
@@ -84,6 +111,10 @@ when every crate is measured.  A run narrowed with `-p` counts the clones
 inside each crate that it measures, so naming a second crate does not
 change the first one's count, and only a run of the whole workspace finds
 a clone between two crates.
+
+`helper-target.sh` is not run on its own.  The scripts that build a
+helper program with cargo source it, so that a helper built during a
+coverage run goes to the coverage target directory.
 
 `linux-vm.sh status|start|stop` is not a check itself; `interop.sh`
 calls it.  The guest is kept in the directory that `LINUX_VM` names,

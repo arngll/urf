@@ -32,8 +32,11 @@ tools/verify-build.sh   # format, clippy, doc, test: run before every commit
 tools/interop.sh        # build packetd and run the live tests against it
 ```
 
-`tools/verify-build.sh` names the test binaries it did not run; those
-are the live ones, and only `tools/interop.sh` runs them.
+`tools/verify-build.sh` names the test binaries that have ignored tests
+it did not run.  In stationd those are the live tests, which
+`tools/interop.sh` runs, and the simulation's seeds, which
+`tools/sim.sh` runs.  Over the whole workspace they also include
+timberwolf's GPU tests, which `tools/gpu.sh` runs.
 
 ## Configuration
 
