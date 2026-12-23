@@ -4499,3 +4499,95 @@ fn a_sabme_after_an_xid_that_cannot_be_read_starts_the_link_over_with_what_the_p
     assert_eq!(capacity(&link), 7);
     assert!(!ctx.segments());
 }
+
+const EACH_CALL: [(Unnumbered, Modulus, &[u8]); 2] =
+    [(Unnumbered::Sabm, Modulus::Mod8, &XID_8), (Unnumbered::Sabme, Modulus::Mod128, &XID_128)];
+
+#[test]
+fn a_caller_that_asks_for_the_modulus_our_answer_did_not_name_never_had_the_answer() {
+    for ((call, modulus, _), (_, _, xid)) in
+        [(EACH_CALL[0], EACH_CALL[1]), (EACH_CALL[1], EACH_CALL[0])]
+    {
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let link = Link::Disconnected(Disconnected);
+        let (link, sent) = hears(link, &mut ctx, xid_then(call, xid));
+        assert_eq!(sent, vec![xid_answer(xid), ua_answer()]);
+        assert_eq!(ctx.params, configured_at(modulus));
+        assert_eq!(capacity(&link), 7);
+        assert!(!ctx.segments());
+    }
+}
+
+#[test]
+fn the_peers_call_after_an_xid_that_crossed_ours_makes_the_link_our_answer_said() {
+    for (call, modulus, xid) in EACH_CALL {
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let link = negotiating(&mut ctx);
+        let (link, sent) = hears(link, &mut ctx, xid_then(call, xid));
+        assert_eq!(sent, vec![xid_answer(xid), ua_answer()]);
+        assert_eq!(ctx.params, agreed_at(modulus));
+        assert_eq!(capacity(&link), 2);
+        assert!(ctx.segments());
+    }
+}
+
+#[test]
+fn the_peers_call_while_our_xid_is_out_makes_the_ports_link_where_our_answer_did_not_name_it() {
+    for ((call, modulus, _), (_, _, xid)) in
+        [(EACH_CALL[0], EACH_CALL[1]), (EACH_CALL[1], EACH_CALL[0])]
+    {
+        for frames in [xid_then(call, xid), vec![remote_to_local::u_command(call, Poll::Poll)]] {
+            let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+            let link = negotiating(&mut ctx);
+            let (link, _) = hears(link, &mut ctx, frames);
+            assert_eq!(ctx.params, configured_at(modulus));
+            assert_eq!(capacity(&link), 7);
+            assert!(!ctx.segments());
+        }
+    }
+}
+
+#[test]
+fn a_link_asked_for_again_after_an_frmr_is_the_one_the_port_gives_and_settles_nothing() {
+    for acknowledged in [false, true] {
+        let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+        let frames = xid_then(Unnumbered::Sabm, &XID_8);
+        let (link, _) = hears(Link::Disconnected(Disconnected), &mut ctx, frames);
+        assert!(ctx.segments());
+        let mut answers = vec![frmr_response(), ua_response(), ua_response()];
+        let link = if acknowledged {
+            answers.pop();
+            let (link, _) = send(link, &mut ctx);
+            let rr = remote_to_local::s_response(SupervisoryKind::Rr, 1, Final::NotFinal);
+            link.handle(&mut ctx, Event::FrameReceived(rr)).0
+        } else {
+            link
+        };
+        let (link, _) = hears(link, &mut ctx, answers);
+        assert_eq!(ctx.params, configured_at(Modulus::Mod8));
+        assert_eq!(capacity(&link), 7);
+        assert!(!ctx.segments());
+    }
+}
+
+#[test]
+fn a_call_offers_what_the_port_gives_whatever_the_link_before_it_agreed() {
+    const OFFER: [u8; 31] = [
+        0x82, 0x80, 0x00, 0x1B, //
+        0x02, 0x02, 0x21, 0x00, //
+        0x03, 0x03, 0x86, 0xA8, 0x22, //
+        0x06, 0x04, 0x00, 0x00, 0x10, 0x00, //
+        0x08, 0x01, 0x07, //
+        0x09, 0x04, 0x00, 0x00, 0x0B, 0xB8, //
+        0x0A, 0x01, 0x0A,
+    ];
+    let mut ctx = port_with_a_window_of_7_and_an_n1_of_512();
+    let mut frames = xid_then(Unnumbered::Sabm, &XID_8);
+    frames.push(disc_command());
+    let (link, _) = hears(Link::Disconnected(Disconnected), &mut ctx, frames);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    let (_, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    let offer = Frame::command_u(remote(), local(), Unnumbered::Xid, Poll::Poll)
+        .with_info(Bytes::from_static(&OFFER));
+    assert_eq!(effects.transmit, vec![offer]);
+}

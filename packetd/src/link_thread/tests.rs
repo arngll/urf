@@ -1778,6 +1778,8 @@ fn xid_offering(parameters: &[u8]) -> Frame {
     Frame::parse(&xid).expect("an XID")
 }
 
+const AT_MODULO_8: [u8; 9] = [0x03, 0x03, 0x82, 0xA4, 0x02, 0x06, 0x02, 0x08, 0x00];
+
 fn held_across_a_reset(
     configured: protocol::ax25::state::Configured,
     xid: &[u8],
@@ -1818,7 +1820,7 @@ fn a_write_held_across_a_reset_goes_out_uncompressed_on_a_new_link_that_agreed_n
     let data = Bytes::from(vec![b'a'; 300]);
     let (lt, sent) = held_across_a_reset(
         protocol::ax25::state::Configured { compression: true, ..Default::default() },
-        &[0x10, 0x00],
+        &[0x03, 0x03, 0x82, 0xA4, 0x02, 0x10, 0x00],
         session::Effective { compression: true, segments: true, ..v20() },
         &data,
     );
@@ -1835,7 +1837,7 @@ fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
             max_info_len: std::num::NonZeroU16::new(512).unwrap(),
             ..Default::default()
         },
-        &[0x06, 0x02, 0x08, 0x00],
+        &AT_MODULO_8,
         session::Effective { segments: true, ..v20() },
         &data,
     );
@@ -4513,7 +4515,7 @@ fn a_link_whose_peers_xid_was_answered_segments_a_layer_3_packet_longer_than_n1(
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
     lt.taps.rose = Some(rose_tx);
-    deliver(&mut lt, &frame_tx, &xid_offering(&[0x06, 0x02, 0x08, 0x00]));
+    deliver(&mut lt, &frame_tx, &xid_offering(&AT_MODULO_8));
     deliver(&mut lt, &frame_tx, &sabm_frame());
     let _answers = controls(&port_rx);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
@@ -4528,7 +4530,7 @@ fn a_link_whose_peers_xid_was_answered_puts_segments_back_together() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
     lt.taps.rose = Some(rose_tx);
-    deliver(&mut lt, &frame_tx, &xid_offering(&[0x06, 0x02, 0x08, 0x00]));
+    deliver(&mut lt, &frame_tx, &xid_offering(&AT_MODULO_8));
     deliver(&mut lt, &frame_tx, &sabm_frame());
     let _answers = controls(&port_rx);
     let pieces = segments_of_700_octets();
