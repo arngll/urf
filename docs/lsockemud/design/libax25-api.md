@@ -24,7 +24,7 @@ because the dynamic linker takes the first definition it finds.
 
 The interface is the set of functions that `libax25`'s installed headers
 declare.  They fall into groups by what they are about, and librax25
-gains them a whole group at a time:
+has every group:
 
 | Group | Declared in | In librax25 |
 |---|---|---|
@@ -35,14 +35,13 @@ gains them a whole group at a time:
 | The kernel's tables | `procutils.h` | yes |
 | Daemons, serial lines and the loop port | `daemon.h`, `ttyutils.h`, `axcommon.h` | yes |
 | The monitor | `axmon.h` | yes, for the kernel's packet socket |
-| Buffered input and output | `ax25io.h` | not yet |
+| Buffered input and output | `ax25io.h` | yes, without compression |
 
-A program that calls a function of a group librax25 does not have needs
-`libax25` for it, and can use the two libraries together.  That is why a
-group arrives whole.  Suppose librax25 had `ax25_config_load_ports` and
-not `ax25_config_get_addr`.  A program linked with `libax25` and started
-with librax25 preloaded would load the ports into librax25's table and
-then ask `libax25`, whose own table would still be empty.
+A program can use the two libraries together, so a group must be whole.
+Suppose librax25 had `ax25_config_load_ports` and not
+`ax25_config_get_addr`.  A program linked with `libax25` and started with
+librax25 preloaded would load the ports into librax25's table and then
+ask `libax25`, whose own table would still be empty.
 
 Some of what the headers and manual pages mention is left out:
 
@@ -70,6 +69,11 @@ packet socket, `ax25netd` and a WAMPES node.  librax25 opens the first
 alone, which lsockemud serves.  `axmon_open` therefore gives a program
 one source or none, the mask of `axmon_open_mask` has no effect, as the
 header says of a packet socket, and `axmon_framed` always answers 0.
+
+`axio_compr` turns on compression of a stream.  Neither the header nor
+the manual pages say what the compressed stream looks like, and a guess
+would produce octets that the far end cannot read.  librax25 therefore
+fails the call with `EOPNOTSUPP`, and the stream goes on uncompressed.
 
 ## Provenance
 
@@ -127,6 +131,14 @@ files, and is what the unit tests and the property tests exercise.
 - `monitor` has the structure of `axmon.h` and what can be learned from
   it without a system call.  Its shell makes the packet socket through
   librax25's own `socket` and `bind`, so lsockemud serves it.
+- `stream` is the core of the functions of `ax25io.h`.  It turns the
+  octets that arrive into characters, taking out telnet's commands and
+  recognizing the end of a line even when its octets arrive in two
+  packets, and it decides how each character is written.
+  `stream::telnet` has telnet's commands and the answers to them, and the
+  shell has the buffers and the calls to `read` and `write`.  The
+  structure that `ax25io.h` declares is the first part of a larger one,
+  which also holds what the core remembers between two octets.
 - `field` puts text in the fixed character fields of these structures
   and takes it out again.
 
@@ -176,6 +188,11 @@ entry in a static structure instead, one for each function, and the next
 call overwrites it.  `get_call` returns static text in the same way.
 Only one thread at a time writes such a structure, but a program must not
 read it while another thread calls the function.
+
+A stream that `axio_init` returns belongs to the program until
+`axio_end` or `axio_end_all` frees it.  librax25 keeps a list of the
+streams that are open, through the `next` field that the header
+declares, and `axio_end` does nothing with a pointer that is not in it.
 
 ### The directory of the port files
 
@@ -266,6 +283,22 @@ table says.  The tests ask only librax25 about these calls.
 | `axmon_retire` | what an index gives that is no source's | the number of sources left, with nothing closed |
 | `axmon_source_name` | the same | the text `no source` |
 | `axmon_close` | whether it returns a value, since `libax25_monitor(3)` says it does | none, as in the header |
+| `axio_init` | which arguments it refuses | with `EINVAL`, an end of line that is null, empty or longer than three octets, and a packet length outside 1 to 4096 |
+| `axio_paclen`, `axio_eolmode`, `axio_tnmode` | what they return | the value there was before; `axio_paclen` and `axio_eolmode` return -1 with `EINVAL` for one they do not accept, and change nothing |
+| `axio_eolmode` | what the modes do | `EOLMODE_TEXT` gives a newline for the end of a line and writes the end of a line for a newline; `EOLMODE_BINARY` changes nothing; `EOLMODE_GW` gives and takes `INTERNAL_EOL`, so that a newline is an octet like any other |
+| `axio_putc` | what it returns for an octet, and what `INTERNAL_EOL` does outside `EOLMODE_GW` | the octet as an unsigned number; it writes the end of a line in every mode |
+| `axio_puts`, `axio_printf` | what they return, and whether `axio_puts` adds a newline | the number of characters given, before translation, or -1; it adds none |
+| `axio_flush`, and the functions that write | what happens to output that cannot be written | it stays in the buffer, and the call returns -1 with the `errno` of `write` |
+| The functions that write | when a packet is sent | when the program flushes, or when it writes one more octet than the packet length |
+| `axio_getc`, `axio_getline` | what the end of the input gives | -1 and null, with `ENOTCONN`, which is what `axio_gets` is recorded to leave; a last line that has no end is returned first |
+| `axio_getline` | what happens to part of a line when a non-blocking read finds no more | it is kept, and the next call goes on from there |
+| `axio_gets`, `axio_getline` | what a line longer than the buffer gives | as much as fits, and the rest at the next call |
+| `axio_gets` | how an error is told from an empty line, since both return 0 | by `errno`, which is unchanged after a line |
+| `axio_tnmode` | which telnet options are accepted | echo, after `axio_tn_will_echo`, and line mode, after `axio_tn_do_linemode`; every other is refused at once |
+| The same | what a carriage return and a null octet mean | the end of a line, as a telnet client may send for the return key |
+| `axio_tn_will_echo`, `axio_tn_wont_echo`, `axio_tn_do_linemode` | what they do before `axio_tnmode`, and when the command is sent | they write nothing and return 0; the command waits in the buffer with the rest of the output |
+| `axio_cmpeol` | what it returns | 0 when the two ends of line are the same, and otherwise -1 or 1 |
+| `axio_end`, `axio_end_all` | what happens to waiting output and to the descriptors | the output is written if it can be, and the descriptors stay open |
 | `get_call` | whether the callsign has an SSID of zero | it is as the kernel's file writes it |
 
 ## Testing
@@ -280,8 +313,18 @@ test in `lsockemud/tests/libax25.rs` links the same program with
 `libax25` and compares its output with the same file.  The two libraries
 agree when both tests pass.
 
-A second program of each group makes the calls in the table of
-differences.  It has two files of answers, one for each library.
+A second program of the address functions and of the AX.25 port
+functions makes the calls in the table of differences.  It has two files
+of answers, one for each library.  The second programs of the NET/ROM
+and ROSE port functions, and the programs of the kernel's tables, the
+daemon, the serial lines, `ax25common.conf`, the monitor and the streams,
+ask about calls whose answer from `libax25` is not recorded, and only
+librax25 is asked.  In a live test, though, one program for each of the
+readers of `/proc/net`, `daemon_start` and the streams runs once with
+`libax25`'s functions and once with librax25's, and must print the same.
+
+The lock files of serial lines are tested in a directory of the test's
+own, not in `/var/lock`.
 
 The port programs run twice.  In one run there are no interfaces.  In
 the other lsockemud serves some, and in the live test the program is

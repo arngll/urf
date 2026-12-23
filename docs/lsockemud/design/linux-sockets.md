@@ -223,8 +223,9 @@ program may as well use that.
    other frames only while they hold no value with a destructor.  The
    declarations of these glibc functions, and the functions of
    librax25's that lead to them, `open`, `open64`, `__open_2`,
-   `__open64_2`, `fopen`, `fopen64`, `read`, `__read_chk` and `connect`,
-   are therefore `extern "C-unwind"`.  Each has dealt with everything
+   `__open64_2`, `fopen`, `fopen64`, `read`, `__read_chk`, `connect`,
+   `axio_getc`, `axio_gets` and `axio_getline`, are therefore
+   `extern "C-unwind"`.  Each has dealt with everything
    that has a destructor, such as the variable arguments of `open` and a
    descriptor lsockemud sent, before it makes the call.  rustc knows
    `open` and `read` as functions the standard library calls, and its
@@ -2403,9 +2404,11 @@ reads `ENOTCONN` once its caller disconnects.  The fourth is
 process that goes on.  `libax25`'s address functions use nothing of
 ours, and a program shows that they work beside librax25.  Each of these
 programs is linked with `libax25` ahead of librax25, so it calls
-`libax25`'s functions where librax25 has the same ones.  The serial
+`libax25`'s functions where librax25 has the same ones.  Each is then
+linked with librax25 alone and must print the same.  `libax25`'s serial
 line functions act on a device and on lock files under `/var/lock`, and
-have no test.
+have no test; [libax25-api](libax25-api.md) says how librax25's are
+tested.
 
 For NET/ROM both stations' packetds are nodes that broadcast NODES.
 Each holds a listener at its node's callsign, since a node that nothing

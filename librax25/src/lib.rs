@@ -47,3 +47,4 @@ mod signal;
 mod socket;
 #[cfg(not(test))]
 mod static_text;
+mod stream;
