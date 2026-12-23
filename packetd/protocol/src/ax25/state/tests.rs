@@ -2915,7 +2915,8 @@ fn connected_sabm_while_connected_resets() {
     assert_eq!(conn.vs().value(), 1);
 
     // SABM received while connected → link reset.
-    let (mut reset, effects) = conn.on_sabm_while_connected(
+    let (mut reset, effects) = conn.on_sabm_after(
+        None,
         &mut ctx,
         &remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll),
     );
@@ -2952,7 +2953,8 @@ fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() 
     ctx.params = ctx.params.settled(NegotiatedParams::defaults_at(Modulus::Mod128));
     let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
 
-    let (reset, effects) = conn.on_sabm_while_connected(
+    let (reset, effects) = conn.on_sabm_after(
+        None,
         &mut ctx,
         &remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll),
     );

@@ -20,7 +20,7 @@
 \*     on_peer_same, on_peer_other, on_dm, on_t1_expired and
 \*     on_refusal_waited.
 \*   Connected: sabm_on (repeats, answer_again,
-\*     on_sabm_while_connected), refuse_connection for a SABME to a
+\*     on_sabm_after), refuse_connection for a SABME to a
 \*     link that does not speak v2.2, the unexpected UA (error C),
 \*     on_peer_dm, on_xid_command, and the reading of an I frame.
 \* The code says with types what this says with the state Asking and

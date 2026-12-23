@@ -2135,15 +2135,6 @@ impl Connected {
     /// SDL's "set version" has a reset do; what an XID settled on the
     /// old link goes with it.  The reset is reported (error F), after
     /// what the peer sent on the old link that the session had not taken.
-    pub(crate) fn on_sabm_while_connected(
-        self,
-        ctx: &mut LinkContext,
-        frame: &Frame,
-    ) -> (Connected, WindowEffects) {
-        let made = accepted(ctx, frame, modulus_asked_by(frame));
-        self.started_over(made)
-    }
-
     pub(crate) fn on_sabm_after(
         self,
         xid: Option<NegotiatedParams>,
@@ -2531,7 +2522,7 @@ pub enum Retry<S, E = Effects> {
 ///
 /// Holds identity and negotiated parameters, separate from protocol
 /// state.  Connection-establishing transitions (accept_connection,
-/// on_ua, on_sabm_while_connected) update `params` to reflect the
+/// on_ua, on_sabm_after) update `params` to reflect the
 /// negotiated mode — this is intentional mutation via `&mut self`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkContext {

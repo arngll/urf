@@ -1601,7 +1601,7 @@ the peer's later XIDs offer it, and an XID that does not ends it
 (`Connected::compressing_as_it_may`).  Receiving needs no agreement,
 since the PID says which frames are compressed.  A bare SABM(E) with no link up starts the
 parameters over from the port's (`Disconnected::on_sabm`, as
-`on_sabm_while_connected` already did, and as SDL C4.1 sets the
+`Connected::on_sabm_after` does, and as SDL C4.1 sets the
 version's defaults), so what an XID agreed for an earlier link,
 compression above all, is not carried into one the peer opened
 without negotiating; a link thread kept alive by a session still
