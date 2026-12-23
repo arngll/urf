@@ -74,13 +74,13 @@ bitflags::bitflags! {
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
 
-const PACKET_TOO_LONG: u8 = 39;
+pub const PACKET_TOO_LONG: u8 = 39;
 
 const UNAUTHORIZED_INTERRUPT_CONFIRMATION: u8 = 43;
 
-const INVALID_PS: u8 = 1;
+pub const INVALID_PS: u8 = 1;
 
-const INVALID_PR: u8 = 2;
+pub const INVALID_PR: u8 = 2;
 
 const UNIDENTIFIABLE: u8 = 33;
 

@@ -420,6 +420,21 @@ pub enum Kind {
     Other(u8),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Numbered {
+    Data { ns: Seq<Mod8>, nr: Seq<Mod8> },
+    Acknowledgment { nr: Seq<Mod8> },
+    Reject { nr: Seq<Mod8> },
+}
+
+impl Numbered {
+    pub fn nr(self) -> Seq<Mod8> {
+        match self {
+            Self::Data { nr, .. } | Self::Acknowledgment { nr } | Self::Reject { nr } => nr,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
     pub lci: Lci,
@@ -436,6 +451,30 @@ impl Unread {
         let lci = Lci::from_wire(byte0.lci_hi(), *lci_lo);
         let kind = kind(byte0, *type_byte, rest);
         Some(Self { lci, kind, octets })
+    }
+
+    pub fn numbered(&self) -> Option<Numbered> {
+        let [byte0, _, type_byte, ..] = self.octets[..] else {
+            return None;
+        };
+        if Byte0::from_bits(byte0).modulo() != MODULO_8 {
+            return None;
+        }
+        match self.kind {
+            Kind::Data { .. } => {
+                let data = DataByte::from_bits(type_byte);
+                Some(Numbered::Data { ns: three_bits(data.ns()), nr: three_bits(data.nr()) })
+            }
+            Kind::FlowControl => {
+                let supervisory = SupervisoryByte::from_bits(type_byte);
+                let nr = three_bits(supervisory.nr());
+                match supervisory.kind() {
+                    REJ => Some(Numbered::Reject { nr }),
+                    _ => Some(Numbered::Acknowledgment { nr }),
+                }
+            }
+            _ => None,
+        }
     }
 
     pub fn on(self, lci: Lci) -> Bytes {

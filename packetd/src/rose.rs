@@ -45,11 +45,12 @@ use protocol::rose::far_end;
 use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
+use protocol::seq::Unacknowledged;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{
-    Cause, DATA_HEADER, Error, Kind, Lci, Packet, PacketBody, Refused, ResetCause, Unread,
+    Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
 };
 use urf::types::rose::Address;
 use urf::types::station;
@@ -58,6 +59,7 @@ use urf::wire::rose::{
     Workaround,
 };
 use urf::wire::{Settings, ax25};
+use urf_protocol::seq::Mod8;
 
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links, NeighborLink};
@@ -346,7 +348,8 @@ struct Transit {
     /// On the side toward the neighbor a call was sent on to, until
     /// it accepts: what to ask the next alternative should it refuse.
     attempt: Option<Attempt>,
-    resetting: bool,
+    resetting: Resetting,
+    unacknowledged: Unacknowledged<Mod8, ()>,
     calling_address: Address,
     calling_call: Option<station::Id>,
     called_call: Option<station::Id>,
@@ -371,8 +374,20 @@ enum Side {
 
 impl Transit {
     fn passes_data(&self) -> bool {
-        self.attempt.is_none() && !self.clearing.out() && !self.resetting
+        self.attempt.is_none() && !self.clearing.out() && self.resetting == Resetting::No
     }
+
+    fn reset(&mut self, resetting: Resetting) {
+        self.resetting = resetting;
+        self.unacknowledged.restart();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resetting {
+    No,
+    Forwarded,
+    Here,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -904,36 +919,84 @@ impl Rose {
     /// clear ends the trying of alternatives, and all but a refusal
     /// taken here crosses the pairing.
     fn onward(&mut self, key: CallKey, other: CallKey, packet: Unread) {
-        if self.taken_here(key, packet.kind) {
+        if self.taken_here(key, &packet) {
             return;
         }
         let packet = self.exhausted(key, packet);
         if matches!(packet.kind, Kind::CallAccepted | Kind::ClearRequest { .. }) {
             self.transits.entry(key).and_modify(|transit| transit.attempt = None);
         }
+        self.follow_reset(key, other, packet.kind);
         self.forward(key, other, packet);
     }
 
-    fn taken_here(&mut self, key: CallKey, kind: Kind) -> bool {
+    fn follow_reset(&mut self, key: CallKey, other: CallKey, kind: Kind) {
+        let answers = self.resetting(key) == Resetting::Forwarded;
         match kind {
+            Kind::ResetRequest | Kind::ResetConfirmation if answers => {
+                for side in [key, other] {
+                    self.transits.entry(side).and_modify(|transit| transit.reset(Resetting::No));
+                }
+            }
+            Kind::ResetRequest => {
+                let asked = |transit: &mut Transit| transit.resetting = Resetting::Forwarded;
+                self.transits.entry(other).and_modify(asked);
+            }
+            _ => {}
+        }
+    }
+
+    fn resetting(&self, key: CallKey) -> Resetting {
+        self.transits.get(&key).map_or(Resetting::No, |transit| transit.resetting)
+    }
+
+    fn taken_here(&mut self, key: CallKey, packet: &Unread) -> bool {
+        match packet.kind {
             Kind::ClearRequest { cause } if tries_next(cause) => self.switch_to_next(key),
             Kind::ClearConfirmation if self.refused_here(key) => {
                 self.refusal_confirmed(key);
                 true
             }
-            _ => self.taken_by_switched_reset(key, kind),
+            _ => self.taken_by_switched_reset(key, packet),
         }
     }
 
-    fn taken_by_switched_reset(&mut self, key: CallKey, kind: Kind) -> bool {
-        match kind {
-            Kind::Data { length }
-                if self.switches_data(key) && self.too_long_to_switch(key, length) =>
-            {
-                self.reset_switched(key, PACKET_TOO_LONG);
-                true
+    fn taken_by_switched_reset(&mut self, key: CallKey, packet: &Unread) -> bool {
+        if self.switches_data(key)
+            && let Some(diagnostic) = self.invalid_to_switch(key, packet)
+        {
+            self.reset_switched(key, diagnostic);
+            return true;
+        }
+        self.held_by_switched_reset(key, packet.kind)
+    }
+
+    fn invalid_to_switch(&mut self, key: CallKey, packet: &Unread) -> Option<u8> {
+        if let Kind::Data { length } = packet.kind
+            && self.too_long_to_switch(key, length)
+        {
+            return Some(state::PACKET_TOO_LONG);
+        }
+        self.invalid_number(key, packet.numbered()?)
+    }
+
+    fn invalid_number(&mut self, key: CallKey, numbered: Numbered) -> Option<u8> {
+        let other = self.transits.get(&key)?.other;
+        let sent_to_it = &mut self.transits.get_mut(&other)?.unacknowledged;
+        if sent_to_it.acknowledge(numbered.nr()).is_err() {
+            return Some(state::INVALID_PR);
+        }
+        match numbered {
+            Numbered::Acknowledgment { .. } => None,
+            Numbered::Reject { .. } => {
+                sent_to_it.withdraw();
+                None
             }
-            _ => self.held_by_switched_reset(key, kind),
+            Numbered::Data { ns, .. } => {
+                let sent_by_it = &mut self.transits.get_mut(&key)?.unacknowledged;
+                let taken = ns == sent_by_it.vs() && sent_by_it.send(()).is_ok();
+                if taken { None } else { Some(state::INVALID_PS) }
+            }
         }
     }
 
@@ -941,11 +1004,12 @@ impl Rose {
         let Some(transit) = self.transits.get(&key) else {
             return false;
         };
-        let (here, clearing) = (transit.resetting, transit.clearing.out());
-        let there = self.transits.get(&transit.other).is_some_and(|other| other.resetting);
+        let clearing = transit.clearing.out();
+        let here = transit.resetting == Resetting::Here;
+        let there = self.resetting(transit.other) == Resetting::Here;
         match kind {
             Kind::ResetConfirmation | Kind::ResetRequest if here => {
-                self.transits.entry(key).and_modify(|transit| transit.resetting = false);
+                self.transits.entry(key).and_modify(|transit| transit.resetting = Resetting::No);
                 true
             }
             Kind::ResetRequest if there && clearing => true,
@@ -977,7 +1041,7 @@ impl Rose {
         for (side, cause) in
             [(key, ResetCause::LocalProcedure), (other, ResetCause::RemoteProcedure)]
         {
-            self.transits.entry(side).and_modify(|transit| transit.resetting = true);
+            self.transits.entry(side).and_modify(|transit| transit.reset(Resetting::Here));
             let body = PacketBody::ResetRequest { cause, diagnostic };
             self.send_on(side.0, &Packet { lci: side.1, body });
         }
@@ -1375,7 +1439,7 @@ impl Rose {
         }
         let Some(user_data) = UserData::new(Bytes::copy_from_slice(user_data)) else {
             warn!(neighbor = %via.id, %lci, "ROSE: CALL REQUEST with more call user data than sixteen octets");
-            self.refuse_with(key, Cause::LocalProcedure, PACKET_TOO_LONG);
+            self.refuse_with(key, Cause::LocalProcedure, state::PACKET_TOO_LONG);
             return;
         };
         let (attachment, session) = session::attach();
@@ -1558,7 +1622,9 @@ impl Rose {
             other: there,
             clearing: Clearing::No,
             attempt: None,
-            resetting: false,
+            resetting: Resetting::No,
+            unacknowledged: Unacknowledged::new(Mod8, state::Window::MAX.into())
+                .expect("seven is less than the modulus"),
             calling_address: src,
             calling_call: facilities.calling.call,
             called_call: facilities.called.call,
@@ -2448,7 +2514,6 @@ fn clear(lci: Lci, cause: Cause, diagnostic: u8) -> Packet {
 }
 
 const NOBODY_LISTENS: u8 = 120;
-const PACKET_TOO_LONG: u8 = 39;
 const UNWANTED: Clear = Clear { cause: 0x05, diagnostic: NOBODY_LISTENS };
 
 /// A CLEAR REQUEST that says where the call failed: this node, since

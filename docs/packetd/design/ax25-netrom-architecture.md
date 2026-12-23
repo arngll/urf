@@ -3149,17 +3149,37 @@ whatever options either neighbor has.  X.25 would have the node reset
 the call for the first two (table C.4), but a switch that refuses what
 it does not know stops two stations from using what they both do.  The
 switch acts on a CLEAR REQUEST, a CLEAR CONFIRMATION, a CALL ACCEPTED,
-a CALL REQUEST, a DATA packet that is too long and the packets of its
-own reset, each described here, and drops a packet too short to have a
-type.
+a CALL REQUEST, a DATA packet that is too long, a packet whose P(S) or
+P(R) is not valid and the packets of a reset, each described here, and
+drops a packet too short to have a type.
+
+The ends number the packets of a switched call, and the switch passes
+the numbers on as they came.  It checks them as X.25 has the network
+check them (table C.4, item d; section 7.6 of the descriptive
+specification), and for that each half of the pairing holds what its
+neighbor has sent and the other has not acknowledged
+(`Transit::unacknowledged`).  A P(S) is valid when it is the one after
+the last DATA packet that neighbor sent and fewer than seven are
+unacknowledged.  Seven is the most any window can be modulo 8, and the
+window the two ends keep is not known here, so one that is smaller and
+is exceeded is left to them.  A P(R) is valid when it is no earlier than
+that neighbor's last and no later than the P(S) that follows the last
+DATA packet sent to it.  A REJ takes the numbering back to its P(R),
+since the packets from there are sent again.  A packet numbered modulo
+128 is not checked.
 
 A reset that one end asks for crosses the pairing, and so does its
-confirmation.  The switch also resets a call itself, once it has been
-accepted and while no clear is out on either half, for a DATA packet
-longer than the paclen in force (`Rose::reset_switched`).  It sends
-RESET REQUEST on both halves with diagnostic 39.  The cause is local
-procedure error toward the neighbor that sent the packet and remote
-procedure error toward the other.  Each half is then marked as resetting (`Transit::resetting`)
+answer, a RESET CONFIRMATION or a RESET REQUEST that crossed it.  Until
+the answer comes, packets sent before the reset may still arrive with
+the old numbers, so nothing is checked, and with the answer both halves
+are numbered from 0 again (`Rose::follow_reset`).  The switch also
+resets a call itself, once it has been accepted and while no clear or
+end's reset is out on either half (`Rose::reset_switched`): for a DATA
+packet longer than the paclen in force with diagnostic 39, for a P(S)
+that is not valid with 1 and for a P(R) that is not with 2.  It sends
+RESET REQUEST on both halves.  The cause is local procedure error toward
+the neighbor that sent the packet and remote procedure error toward the
+other.  Each half is then marked as resetting (`Transit::resetting`)
 until its neighbor sends RESET CONFIRMATION, or a RESET REQUEST that
 crossed this node's and counts as one, and neither is forwarded.  While
 either half is resetting, DATA, RR, RNR, REJ and the two interrupt
