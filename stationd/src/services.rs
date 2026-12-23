@@ -91,7 +91,7 @@ pub(crate) fn start(
         running.push(crate::isp::gateway::start_isp_gateway(
             isp.clone(),
             station.stores.messages.clone(),
-            Some(forward.clone()),
+            forward.clone(),
             cancel.clone(),
         ));
         log::info!("ISP gateway started");

@@ -7,6 +7,7 @@
 //!
 //! Design: [email-address](/docs/stationd/design/email-address.md)
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use winnow::ascii::Caseless;
 use winnow::combinator::{alt, preceded};
@@ -26,12 +27,13 @@ use urf::config::IspConfig;
 use urf::config::Pop3Account;
 use urf::config::Security;
 use urf::config::SmtpAccount;
+use urf::mail::forward::{self, Rejection};
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
 
 use super::pop3_client::{
-    Action as Pop3Action, Client as Pop3Client, ReceivedEmail, State as Pop3State,
+    Action as Pop3Action, Client as Pop3Client, ReceivedEmail, ServerCopy, State as Pop3State,
 };
 use super::smtp_client::{
     Action as SmtpAction, Client as SmtpClient, OutboundEmail, State as SmtpState,
@@ -45,7 +47,7 @@ use super::smtp_client::{
 pub fn start_isp_gateway(
     config: IspConfig,
     messages: urf::store::message::Handle,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: forward::Handle,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     if let Some(smtp) = &config.smtp {
@@ -65,15 +67,10 @@ pub fn start_isp_gateway(
     tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {
-            if let Some(pop3) = &config.pop3 {
-                match poll_pop3(pop3, &tls).await {
-                    Ok(emails) => {
-                        for email in emails {
-                            deliver_inbound(forward.as_ref(), &email, config.gmail_mode).await;
-                        }
-                    }
-                    Err(e) => log::warn!("ISP POP3 poll error: {e}"),
-                }
+            if let Some(pop3) = &config.pop3
+                && let Err(e) = poll_pop3(pop3, &tls, &forward, config.gmail_mode).await
+            {
+                log::warn!("ISP POP3 poll error: {e}");
             }
 
             if let Some(smtp) = &config.smtp {
@@ -84,7 +81,7 @@ pub fn start_isp_gateway(
                     if let Err(e) = send_smtp(smtp, email, &tls).await {
                         log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
                     } else {
-                        confirm_isp_sent(forward.as_ref(), email.msg_id, &isp_id).await;
+                        confirm_isp_sent(&forward, email.msg_id, &isp_id).await;
                     }
                 }
             }
@@ -133,6 +130,10 @@ pub(crate) enum Error {
     Read { what: &'static str, source: tokio_util::codec::LinesCodecError },
     #[error("{what} write: {source}")]
     Write { what: &'static str, source: std::io::Error },
+    #[error("{what} {host}: {reason}")]
+    Refused { what: &'static str, host: String, reason: String },
+    #[error("{what} {host}: the server closed the connection before the session was over")]
+    Closed { what: &'static str, host: String },
 }
 
 async fn connect(
@@ -178,25 +179,29 @@ async fn start_tls(
     Ok(lines(Box::new(secured)))
 }
 
-/// Poll POP3 server and return received emails.
-async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, Error> {
+/// Poll POP3 server and deliver received emails.
+async fn poll_pop3(
+    pop3: &Pop3Account,
+    tls: &TlsConnector,
+    forward: &forward::Handle,
+    gmail_mode: bool,
+) -> Result<(), Error> {
     let mut framed = connect("POP3", &pop3.host, pop3.port, pop3.security, tls).await?;
     let mut client = Pop3Client::new(
         &pop3.login.name,
         &pop3.login.password,
         pop3.security == Security::StartTls,
     );
-    let mut emails = Vec::new();
 
     loop {
         let line = match framed.next().await {
             Some(Ok(l)) => l,
             Some(Err(source)) => return Err(Error::Read { what: "POP3", source }),
-            None => break,
+            None => return Err(Error::Closed { what: "POP3", host: pop3.host.clone() }),
         };
 
-        let actions = client.process_line(&line);
-        for action in actions {
+        let mut actions = VecDeque::from(client.process_line(&line));
+        while let Some(action) = actions.pop_front() {
             match action {
                 Pop3Action::Send(cmd) => {
                     framed
@@ -209,20 +214,20 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
                 Pop3Action::MessageReceived(email) => {
-                    emails.push(email);
+                    let copy = deliver_inbound(forward, &email, gmail_mode).await;
+                    actions.extend(client.settle(copy));
                 }
                 Pop3Action::Close => {
-                    return Ok(emails);
+                    let Pop3State::Error(reason) = client.state() else { return Ok(()) };
+                    return Err(Error::Refused {
+                        what: "POP3",
+                        host: pop3.host.clone(),
+                        reason: reason.clone(),
+                    });
                 }
             }
         }
-
-        if matches!(client.state(), Pop3State::Done | Pop3State::Error(_)) {
-            break;
-        }
     }
-
-    Ok(emails)
 }
 
 /// Deliver an inbound email to the BBS message store through the forward
@@ -231,10 +236,10 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
 /// The destination callsign and the message type come from the To:
 /// address.  `receive_message` handles BID dedup, filtering, and storage.
 async fn deliver_inbound(
-    forward: Option<&urf::mail::forward::Handle>,
+    forward: &forward::Handle,
     email: &ReceivedEmail,
     gmail_mode: bool,
-) {
+) -> ServerCopy {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
     let from_call = message::Sender::from(stationd::rfc822::local_part(&email.from));
@@ -252,11 +257,6 @@ async fn deliver_inbound(
         routing.msg_type,
     );
 
-    let Some(fwd) = forward else {
-        log::warn!("ISP: inbound message received but forwarding is disabled");
-        return;
-    };
-
     let delivery = urf::mail::Delivery {
         msg_type: routing.msg_type,
         from: message::Originator::Station(from_call),
@@ -266,12 +266,20 @@ async fn deliver_inbound(
         body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
         attachments,
     };
-    match fwd.receive_message(delivery).await {
+    match forward.receive_message(delivery).await {
         Ok(msg_id) => {
             log::info!("ISP: delivered inbound message #{msg_id}");
+            ServerCopy::Delete
         }
-        Err(reason) => {
-            log::warn!("ISP: inbound message rejected: {reason}");
+        Err(forward::Error::Rejected(
+            refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)),
+        )) => {
+            log::warn!("ISP: inbound message rejected: {refusal}");
+            ServerCopy::Delete
+        }
+        Err(e) => {
+            log::warn!("ISP: inbound message not stored, left on the POP3 server: {e}");
+            ServerCopy::Keep
         }
     }
 }
@@ -400,17 +408,8 @@ fn collect_queued_outbound(
 }
 
 /// Confirm successful SMTP delivery via the send queue.
-async fn confirm_isp_sent(
-    forward: Option<&urf::mail::forward::Handle>,
-    msg_id: message::Id,
-    isp_id: &station::Id,
-) {
-    let Some(fwd) = forward else {
-        log::debug!("ISP: skipping confirmation for #{msg_id} (forwarding disabled)");
-        return;
-    };
-
-    match fwd.confirm_sent(msg_id, *isp_id).await {
+async fn confirm_isp_sent(forward: &forward::Handle, msg_id: message::Id, isp_id: &station::Id) {
+    match forward.confirm_sent(msg_id, *isp_id).await {
         Ok(()) => log::info!("ISP: confirmed delivery of message #{msg_id}"),
         Err(e) => log::warn!("ISP: failed to confirm delivery of #{msg_id}: {e}"),
     }
@@ -429,7 +428,7 @@ async fn send_smtp(
         let line = match framed.next().await {
             Some(Ok(l)) => l,
             Some(Err(source)) => return Err(Error::Read { what: "SMTP", source }),
-            None => break,
+            None => return Err(Error::Closed { what: "SMTP", host: smtp.host.clone() }),
         };
 
         let actions = client.process_line(&line);
@@ -445,16 +444,17 @@ async fn send_smtp(
                 SmtpAction::StartTls => {
                     framed = start_tls("SMTP", framed, &smtp.host, tls).await?;
                 }
-                SmtpAction::Close => return Ok(()),
+                SmtpAction::Close => {
+                    let SmtpState::Error(reason) = client.state() else { return Ok(()) };
+                    return Err(Error::Refused {
+                        what: "SMTP",
+                        host: smtp.host.clone(),
+                        reason: reason.clone(),
+                    });
+                }
             }
         }
-
-        if matches!(client.state(), SmtpState::Done | SmtpState::Error(_)) {
-            break;
-        }
     }
-
-    Ok(())
 }
 
 /// An outbound message with its BBS message ID for tracking.
@@ -463,11 +463,6 @@ struct IspOutbound {
     email: OutboundEmail,
 }
 
-/// Resolve whether a message should be sent via ISP email.
-///
-/// Returns the destination email address, or `None` if not an email destination.
-/// Messages addressed to the `remote_email` domain or with an `@` in the AT field
-/// are candidates for ISP forwarding.
 fn from_email(from: &message::Originator, domain: &str) -> String {
     match from {
         message::Originator::Station(sender) => format!("{}@{domain}", sender.to_ascii_lowercase()),
@@ -475,6 +470,11 @@ fn from_email(from: &message::Originator, domain: &str) -> String {
     }
 }
 
+/// Resolve whether a message should be sent via ISP email.
+///
+/// Returns the destination email address, or `None` if not an email destination.
+/// Messages addressed to the `remote_email` domain or with an `@` in the AT field
+/// are candidates for ISP forwarding.
 fn resolve_outbound_email(
     dst: &message::Destination,
     remote_email: Option<&str>,
@@ -547,7 +547,6 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
     use urf::config::Credentials;
-    use urf::mail::forward::Rejection;
 
     #[test]
     fn isp_queue_records_the_poll_time() {

@@ -44,6 +44,21 @@ in a B2 or ABTP header, which hold only station addresses.  The ISP
 gateway sends the message, and `resolve_outbound_email` gives SMTP the
 address as it was written.
 
+## What the ISP gateway does when a transfer fails
+
+A message leaves the send queue when the ISP's SMTP server has accepted
+it.  If the server refuses the login, the sender, the recipient or the
+message, or the connection drops first, the gateway logs the reason and
+keeps the message queued, and it tries again at the next poll.  A
+personal message still queued when its lifetime ends is reported to its
+sender as undelivered by housekeeping, as it is for any other partner.
+
+Mail fetched by POP3 is stored one message at a time, and a message is
+deleted from the server only once it is in the store.  A message that
+the mail filters reject, or that the store already holds, is deleted too,
+since fetching it again would change nothing.  When the store fails, the
+message stays on the server for the next poll.
+
 ## The store and the list
 
 An email destination is stored in the `to_call` and `at_bbs` columns as

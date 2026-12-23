@@ -18,6 +18,7 @@ pub(crate) enum State {
     WaitStat,
     WaitRetr,
     CollectingBody,
+    WaitDelivery,
     WaitDele,
     Done,
     Error(String),
@@ -30,6 +31,12 @@ pub(crate) enum Action {
     StartTls,
     MessageReceived(ReceivedEmail),
     Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerCopy {
+    Delete,
+    Keep,
 }
 
 /// A received email parsed from POP3.
@@ -185,8 +192,22 @@ impl Client {
 
             State::CollectingBody => self.collect_body_line(line),
 
-            // Terminal states produce no actions
-            State::Done | State::Error(_) => Vec::new(),
+            // These states produce no actions
+            State::WaitDelivery | State::Done | State::Error(_) => Vec::new(),
+        }
+    }
+
+    pub(crate) fn settle(&mut self, copy: ServerCopy) -> Vec<Action> {
+        match copy {
+            ServerCopy::Delete => {
+                self.state = State::WaitDele;
+                vec![Action::Send(format!("DELE {}\r\n", self.current_msg))]
+            }
+            ServerCopy::Keep => {
+                let mut actions = Vec::new();
+                self.advance_to_next_message(&mut actions);
+                actions
+            }
         }
     }
 
@@ -199,11 +220,8 @@ impl Client {
         if line == "." {
             // End of message
             let email = ReceivedEmail::parse(&self.body_lines.join("\r\n"));
-            let mut actions = vec![Action::MessageReceived(email)];
-
-            self.state = State::WaitDele;
-            actions.push(Action::Send(format!("DELE {}\r\n", self.current_msg)));
-            return actions;
+            self.state = State::WaitDelivery;
+            return vec![Action::MessageReceived(email)];
         }
 
         self.body_lines.push(stationd::wire::unstuffed(line).to_owned());

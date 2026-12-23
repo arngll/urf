@@ -149,7 +149,7 @@ impl Client {
                 let rcpt = format!("RCPT TO:<{to}>\r\n");
                 self.advance(State::Waiting(Wait::RcptTo), vec![Action::Send(rcpt)])
             }
-            (Wait::RcptTo, Some(250), _) => {
+            (Wait::RcptTo, Some(250 | 251), _) => {
                 self.advance(State::Waiting(Wait::Data), vec![Action::Send("DATA\r\n".into())])
             }
             (Wait::Data, Some(354), _) => {
