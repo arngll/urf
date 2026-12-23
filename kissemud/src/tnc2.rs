@@ -656,6 +656,22 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_fails_in_converse_or_transparent_mode_is_reported_without_a_prompt() {
+        for (command, mode) in [("CONV\r", Mode::Converse), ("TRANS\r", Mode::Transparent)] {
+            let mut s = make_session();
+            s.process_input(b"ECHO OFF\r");
+            s.process_input(b"C W1AW\r");
+            s.process_input(command.as_bytes());
+            let failure = packetd::Error::Failed("FAILURE_REASON_TIMEOUT".into());
+            assert_eq!(
+                collect_output(&s.on_connect_failed(0, &failure)),
+                b"*** CONNECT FAILED: the call failed: FAILURE_REASON_TIMEOUT\r\n"
+            );
+            assert_eq!(*s.mode(), mode);
+        }
+    }
+
+    #[test]
     fn a_call_being_placed_holds_its_stream() {
         let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
         s.process_input(b"ECHO OFF\r");
