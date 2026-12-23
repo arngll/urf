@@ -484,10 +484,12 @@ systems provide:
 | illumos | the `tun` driver | the `tap` driver | routing socket |
 | macOS | `utun` | none of its own; a pair of `feth` interfaces | routing socket |
 
-On a TUN device, OpenBSD and macOS put the address family ahead of each
-packet, and `device` hides that.  On Linux, `device` opens the device
-without the packet information header (`IFF_NO_PI`), so each read and
-write is one bare packet or frame.
+`device` opens it through the `tun-rs` crate, except for a TAP device on
+illumos, and asks for no packet information header, so each read and
+write is one bare packet or frame.  On Linux this is the kernel's
+`IFF_NO_PI`.  On FreeBSD, OpenBSD and macOS the address family goes
+ahead of each packet of a TUN device, and `tun-rs` removes it from what
+it reads and adds it to what it writes.
 
 ipgated opens the device named in its configuration, or makes it if it
 does not exist, then sets its MTU and brings it up once.  All of this
