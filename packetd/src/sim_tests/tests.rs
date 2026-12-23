@@ -110,6 +110,16 @@ fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_call_completes_over_air_that_loses_a_fifth_of_the_frames_and_delays_the_rest() {
+    let air = Impairments { loss: 0.2, delay: Duration::from_millis(20), ..Impairments::default() };
+    let outcome = run(7, Plan { air, ..clean(40) });
+    assert_eq!(outcome.heard[1], (0..40).collect::<Vec<u32>>());
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_040).collect::<Vec<u32>>());
+    assert!(outcome.lost > 0, "the air lost nothing, so nothing was retried");
+    assert_eq!(check(7, &outcome), Ok(()));
+}
+
+#[test]
 fn a_seed_runs_the_same_way_every_time() {
     for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
         let protocol = plan.protocol;

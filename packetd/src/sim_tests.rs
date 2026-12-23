@@ -583,6 +583,7 @@ struct Air {
     impairments: Impairments,
     arriving: BTreeMap<(Instant, u64), (usize, Bytes)>,
     sent: Vec<u64>,
+    lost: u64,
     order: u64,
 }
 
@@ -593,6 +594,7 @@ impl Air {
         let nth = self.sent[from];
         self.sent[from] += 1;
         if self.impairments.lost(self.seed, channel, nth) {
+            self.lost += 1;
             return;
         }
         for copy in 0..self.impairments.copies(self.seed, channel, nth) {
@@ -633,6 +635,7 @@ pub(crate) struct Outcome {
     /// Calls the stations still had switched through them, or channels
     /// held for a clear's confirmation, once the call was over.
     pub(crate) pairings: usize,
+    pub(crate) lost: u64,
     /// Everything that happened, and when, hashed.
     pub(crate) trace: u64,
 }
@@ -689,6 +692,7 @@ impl Run {
                 impairments: plan.air,
                 arriving: BTreeMap::new(),
                 sent: vec![0; names.len()],
+                lost: 0,
                 order: 0,
             },
             resets: (0..names.len() as u64).map(reset_at).collect(),
@@ -989,6 +993,7 @@ impl Run {
             modem_resets: self.modem_resets,
             left: self.stations.iter().map(left).collect(),
             pairings: self.pairings,
+            lost: self.air.lost,
             trace: self.trace.finish(),
         }
     }
