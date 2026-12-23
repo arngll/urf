@@ -1306,6 +1306,19 @@ async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
 }
 
 #[tokio::test]
+async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_seconds() {
+    let (running, recorder) = on_arngll6(6, 128).await;
+    let reply = urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]);
+    let frames =
+        crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
+    recorder.hears_arngll(0, heard_under(6, "N6DRC", Bytes::from(frames[0].clone())));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(running.handle.counts().await, Some(Counts::default()));
+    running.clock.step(Duration::from_secs(60));
+    counted(&running.handle, Counts { lost: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn a_frame_under_protocol_5_is_still_read_where_6_is_sent() {
     let (running, recorder) = on_arngll6(6, 1500).await;
     let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));

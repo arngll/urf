@@ -108,6 +108,7 @@ fn a_differing_overlap_starts_the_datagram_again() {
     assert_eq!(heard(&mut reassembly, now, &frames[1]), Ok(None));
     assert_eq!(heard(&mut reassembly, now, &frames[2]), Ok(None));
     assert_eq!(heard(&mut reassembly, now, &frames[0]), Ok(Some(packet)));
+    assert_eq!(reassembly.take_dropped(), 1);
 }
 
 #[test]
@@ -116,8 +117,11 @@ fn a_datagram_not_whole_in_sixty_seconds_is_dropped() {
     let (mut reassembly, t0) = (Reassembly::default(), Instant::now());
     heard(&mut reassembly, t0, &frames[0]).unwrap();
     assert_eq!(reassembly.deadline(), Some(t0 + Duration::from_secs(60)));
+    assert_eq!(reassembly.take_dropped(), 0);
     reassembly.tick(t0 + Duration::from_secs(60));
     assert_eq!(reassembly.deadline(), None);
+    assert_eq!(reassembly.take_dropped(), 1);
+    assert_eq!(reassembly.take_dropped(), 0);
     heard(&mut reassembly, t0 + Duration::from_secs(61), &frames[1]).unwrap();
     assert_eq!(heard(&mut reassembly, t0 + Duration::from_secs(61), &frames[2]), Ok(None));
 }
@@ -142,6 +146,7 @@ fn the_oldest_datagram_gives_way_past_eight() {
     for datagram in &frames {
         heard(&mut reassembly, now, &datagram[0]).unwrap();
     }
+    assert_eq!(reassembly.take_dropped(), 1);
     heard(&mut reassembly, now, &frames[0][1]).unwrap();
     assert_eq!(heard(&mut reassembly, now, &frames[0][2]), Ok(None));
     heard(&mut reassembly, now, &frames[8][1]).unwrap();
