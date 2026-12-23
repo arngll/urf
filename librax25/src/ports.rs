@@ -26,6 +26,10 @@ pub(crate) trait Protocol: fmt::Debug + Eq + 'static {
     fn parse_settings(fields: &mut Fields<'_>) -> Result<Self::Settings, NotAPort>;
     fn hardware_address(octets: [u8; HARDWARE_ADDRESS]) -> Self::Address;
     fn is_same_address(one: Self::Address, other: Self::Address) -> bool;
+
+    fn repeated_setting(_: &Self::Settings, _: &Self::Settings) -> Option<NotAPort> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +41,7 @@ pub(crate) enum NotAPort {
     Number(&'static str),
     RepeatedName,
     RepeatedAddress,
+    RepeatedAlias,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +96,7 @@ impl fmt::Display for NotAPort {
             Self::Number(field) => write!(f, "the {field} is out of range"),
             Self::RepeatedName => f.write_str("an earlier port has the same name"),
             Self::RepeatedAddress => f.write_str("an earlier port has the same address"),
+            Self::RepeatedAlias => f.write_str("an earlier port has the same alias"),
         }
     }
 }
@@ -137,7 +143,7 @@ impl<P: Protocol> Entry<P> {
         } else if P::is_same_address(self.address, earlier.address) {
             Some(NotAPort::RepeatedAddress)
         } else {
-            None
+            P::repeated_setting(&self.settings, &earlier.settings)
         }
     }
 }

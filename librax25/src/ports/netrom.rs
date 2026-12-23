@@ -52,4 +52,8 @@ impl Protocol for Netrom {
     fn is_same_address(one: Address, other: Address) -> bool {
         one.difference(other) == Difference::None
     }
+
+    fn repeated_setting(one: &Settings, earlier: &Settings) -> Option<NotAPort> {
+        (one.alias == earlier.alias).then_some(NotAPort::RepeatedAlias)
+    }
 }

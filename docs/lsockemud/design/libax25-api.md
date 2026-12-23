@@ -118,7 +118,8 @@ files, and is what the unit tests and the property tests exercise.
   says, with each port matched to its interface.  What AX.25, NET/ROM
   and ROSE have in common, which is nearly everything, is written once.
   What differs is described by the trait `Protocol`: the type of its
-  interfaces, how its addresses are read, and which fields a line has.
+  interfaces, how its addresses are read, which fields a line has, and
+  which of them no two ports may share.
   `ports::ax25`, `ports::netrom` and `ports::rose` implement it, each
   with the shell of its own functions.  `ports::loaded` is what those
   shells share: it reads a port file and holds the table made from it.
@@ -262,7 +263,7 @@ there is none to look up.
 | The same | a callsign with a digipeater's mark, `KZ2X-1*` | gives the port's address as `KZ2X-1*` | gives it as `KZ2X-1` |
 | The same | a number too large for an `int`, such as a packet length of 4294967297 | loads the port with a different number, here 1 | reports the line and leaves it out |
 | The same | a line longer than about 250 characters | reads it as two lines, so the description is cut and the rest is reported as a bad line | reads the whole line |
-| `nr_config_load_ports`, `rs_config_load_ports` | a second load in one process | adds to the ports of the first: a line whose name or address is already loaded is refused as a repeat, a port that has left the file stays, and the result counts only the lines this call accepted | replaces the ports, as `ax25_config_load_ports` does in both libraries |
+| `nr_config_load_ports`, `rs_config_load_ports` | a second load in one process | adds to the ports of the first: a line whose name, address or alias is already loaded is refused as a repeat, a port that has left the file stays, and the result counts only the lines this call accepted | replaces the ports, as `ax25_config_load_ports` does in both libraries |
 | `ax25_config_get_port` | an address of seven zero octets | finds no port, although the manual page says that a zeroed address gives `*` | returns `*`, as for a blank callsign |
 | `nr_config_get_port` | an address of seven zero octets, or a blank callsign | finds no port, although the manual page says the same of all three protocols | returns `*`, as `ax25_config_get_port` does |
 | `rs_config_get_paclen` | a name that is no port's | returns 128, as for every port, although the header says 0 | the same |
