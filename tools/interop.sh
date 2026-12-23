@@ -346,7 +346,7 @@ fi
 
 linux_vm_missing=
 linux_vm_started=false
-vm=$(tools/linux-vm.sh start 2>/dev/null)
+vm=$(LINUX_VM_FOR=$$ tools/linux-vm.sh start 2>/dev/null)
 if [ "$(printf '%s' "$vm" | jq -r '.blocked' 2>/dev/null)" = false ]; then
   linux_vm_started=$(printf '%s' "$vm" | jq -r .started)
   LINUX_VM=$(printf '%s' "$vm" | jq -r .dir)
@@ -355,7 +355,7 @@ else
   linux_vm_missing=$(printf '%s' "$vm" | jq -r '.error' 2>/dev/null)
   [ -n "$linux_vm_missing" ] || linux_vm_missing="tools/linux-vm.sh start failed: $vm"
 fi
-trap '[ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
+trap '[ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$direwolf_missing" ] || unset DIREWOLF_BIN
@@ -383,7 +383,7 @@ target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) 
 export PACKETD_BIN="$target/debug"
 
 log=$(mktemp) || exit 1
-trap 'rm -f "$log"; [ "$linux_vm_started" != true ] || tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
+trap 'rm -f "$log"; [ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 
 # list FILTER REASON [NEEDS]: the ignored tests FILTER selects, as
 # {reason, test, needs} records.

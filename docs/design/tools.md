@@ -121,22 +121,37 @@ coverage run goes to the coverage target directory.
 
 `linux-vm.sh status|start|stop` is not a check itself; `interop.sh`
 calls it.  The guest is kept in the directory that `LINUX_VM` names,
-`/home/cross/tmp/linux-vm` by default.  The README there says how the
-image was built and how QEMU runs it; the script does not build it.
+`/home/cross/tmp/linux-vm` by default.  The README there says what the
+image holds and how QEMU runs it; the script does not build it.
 
-`status` reports whether the directory is there, whether the QEMU whose
-process id is in `qemu.pid` is running, and whether the guest answers
-ssh.  It exits 0 only when the guest answers.
+`status` reports whether the directory is there, whether the guest's
+QEMU is running, and whether the guest answers ssh.  It exits 0 only when
+the guest answers.  The guest's QEMU is the process whose id is in
+`qemu.pid`, provided that it is a QEMU and has the directory's
+`disk.qcow2` open.
 
 `start` starts QEMU if none is running, and waits for the guest to
 answer.  It then runs the guest's `up.sh` unless `ax0` is already there,
-so it is safe to use on a guest that is up.  If the guest does not
-answer within `LINUX_VM_BOOT_SECONDS`, 180 by default, `start` reports
-blocked and stops the QEMU it started.
+so it is safe to use on a guest that is up.  In its report `started`
+says whether it started QEMU, and `up` whether it ran `up.sh`.  `start`
+reports blocked when the guest does not answer within
+`LINUX_VM_BOOT_SECONDS`, 180 by default, when `up.sh` fails, and when a
+signal ends it.  It then stops QEMU if it had started it, and leaves a
+guest that was already running as it was.
 
-`stop` stops the QEMU that `qemu.pid` names and waits for it to exit.
-If the process that the file names is not QEMU, the script treats the
-guest as not running, and `stop` leaves that process alone.
+`stop` stops the guest's QEMU and waits for it to exit.  If the process
+that `qemu.pid` names is not the guest's QEMU, the script treats the
+guest as not running, and `stop` leaves that process alone.  A QEMU that
+has not exited after `LINUX_VM_STOP_SECONDS`, 30 by default, is reported
+as an error with exit status 1.
+
+There is one guest, and one run uses it at a time.  A script that uses
+the guest passes its process id to `start` in `LINUX_VM_FOR`, and while
+that process lives `start` and `stop` report blocked to any caller that
+does not pass the same id.  `interop.sh` does this, so a second run
+reports the guest as a missing dependency, and cannot stop it under the
+first.  `start` and `stop` hold a lock on the directory while they work,
+so two that are begun together take turns.
 
 `linux-vm-test.sh` is the script's specification.  It runs the script on
 a fixture directory with stubs for QEMU and ssh, and starts no guest.

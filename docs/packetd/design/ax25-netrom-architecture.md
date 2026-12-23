@@ -4330,11 +4330,12 @@ AX.25 case into the VARA one.
 `tests/linux` puts packetd against the Linux kernel's AX.25, NET/ROM
 and ROSE: the out-of-tree modules at the commit that
 `docs/design/linux-ax25-errata.md` names, in a QEMU guest whose
-directory `LINUX_VM` names, with a README there saying how the image
-was built.  `tools/linux-vm.sh` reports, starts and stops the guest.
+directory `LINUX_VM` names, with a README there saying what the image
+holds.  `tools/linux-vm.sh` reports, starts and stops the guest.
 `tools/interop.sh` starts it when it is down, names it to the tests,
-and stops it at the end if it started it; a guest that is not there or
-does not come up is a missing dependency, as LinBPQ is.  The guest's
+and stops it at the end if it started it; a guest that is not there,
+does not come up or is in use by another run is a missing dependency, as
+LinBPQ is.  The guest's
 ax25ipd sends every frame to `axinetd` on the host at UDP port 10294
 and takes frames at 10193, so packetd reaches the kernel over AXUDP as
 it reaches LinBPQ.  There is one guest with one set of ports, so these
