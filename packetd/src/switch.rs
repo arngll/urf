@@ -365,10 +365,10 @@ pub(crate) enum Origin {
     /// link layer was in service on the station ID it dialled, since
     /// that is what let the link exist.
     Inbound { route: Route, admitted: Admitted },
-    /// A user called a ROSE address through this node, a ROSE switch,
-    /// which answers the link as its far end (W2VY, "The ROSE X.25
-    /// Packet Switch", Addressing): its frames go back by `route`.
-    /// The link is ROSE's from birth.
+    /// A user called a ROSE address through this node, a ROSE switch
+    /// (W2VY, "The ROSE X.25 Packet Switch", Addressing), or a peer
+    /// called through a client's digipeater endpoint.  This node
+    /// answers the link as its far end: its frames go back by `route`.
     Access { route: Route },
     /// We are calling out, by `route`: through the digipeaters the
     /// caller named, or, for a ROSE switch putting a call through to a
