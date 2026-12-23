@@ -32,7 +32,7 @@ const ENCODE_OVERHEAD: usize = PREAMBLE_LEN + 1 + 1 + FCS_LEN;
 pub enum Ieee802154Error {
     /// The length field is out of the valid range [3, 127].
     #[error("invalid 802.15.4 length field: {len}")]
-    InvalidLength { len: u8 },
+    InvalidLength { len: usize },
 
     /// FCS (CRC-16/CCITT-FALSE) check failed.
     #[error("802.15.4 FCS mismatch")]
@@ -116,7 +116,7 @@ impl Ieee802154Decoder {
             State::Length => {
                 if !(MIN_PHY_LEN..=MAX_PHY_LEN).contains(&byte) {
                     self.reset();
-                    return Err(Ieee802154Error::InvalidLength { len: byte });
+                    return Err(Ieee802154Error::InvalidLength { len: usize::from(byte) });
                 }
                 let needed = usize::from(byte);
                 if buf.len() < needed {
@@ -191,7 +191,7 @@ impl Ieee802154Encoder {
         if phy_len < usize::from(MIN_PHY_LEN) || phy_len > usize::from(MAX_PHY_LEN) {
             // The payload is too large, or empty (0 payload + 2 FCS = 2 <
             // 3).
-            return Err(Ieee802154Error::InvalidLength { len: phy_len as u8 });
+            return Err(Ieee802154Error::InvalidLength { len: phy_len });
         }
 
         let total = ENCODE_OVERHEAD + payload.len();
