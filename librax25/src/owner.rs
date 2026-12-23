@@ -8,6 +8,9 @@ use rax25_wire::Name;
 use crate::errno::preserving_errno;
 use crate::kernel;
 
+#[cfg(test)]
+mod tests;
+
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 
 pub(crate) enum Owner {
