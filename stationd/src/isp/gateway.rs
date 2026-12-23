@@ -17,6 +17,7 @@ use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
 use rustls_pki_types::ServerName;
+use stationd::bid;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
@@ -244,10 +245,6 @@ async fn deliver_inbound(
 
     let from_call = message::Sender::from(stationd::rfc822::local_part(&email.from));
 
-    let bid = isp_bid(email);
-
-    let attachments = email.attachments.clone();
-
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
         from_call,
@@ -261,10 +258,10 @@ async fn deliver_inbound(
         msg_type: routing.msg_type,
         from: message::Originator::Station(from_call),
         dst: message::Destination::Station { to: routing.to, at: routing.at },
-        bid: Some(bid),
+        bid: Some(isp_bid(email)),
         subject: email.subject.clone(),
         body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
-        attachments,
+        attachments: email.attachments.clone(),
     };
     match forward.receive_message(delivery).await {
         Ok(msg_id) => {
@@ -495,16 +492,26 @@ fn resolve_outbound_email(
 
 /// Generate a BID for an ISP-received message.
 ///
-/// The BID contains a hash of the sender, subject and body, so that the
+/// The BID contains a hash of every field of the email, so that the
 /// same email always gets the same BID and a duplicate is recognized.
-/// The format is `ISP_XXXXXXXX`, where the X's are the hash in hex.
-fn isp_bid(email: &ReceivedEmail) -> urf::types::message::Bid {
-    let mut crc = crc32fast::Hasher::new();
-    crc.update(email.from.as_bytes());
-    crc.update(email.subject.as_bytes());
-    crc.update(email.body.as_bytes());
-    urf::types::message::Bid::new(&format!("ISP_{:08X}", crc.finalize()))
-        .expect("a BID the gateway makes has no spaces")
+/// The format is `ISP_XXXXXXXX`, where the X's are the hash in base 32.
+fn isp_bid(email: &ReceivedEmail) -> message::Bid {
+    let mut parts: Vec<&[u8]> = vec![
+        email.message_id.as_deref().unwrap_or_default().as_bytes(),
+        email.date.as_deref().unwrap_or_default().as_bytes(),
+        email.from.as_bytes(),
+        email.to.as_bytes(),
+        email.subject.as_bytes(),
+        email.body.as_bytes(),
+    ];
+    for attachment in &email.attachments {
+        parts.extend([
+            attachment.name.as_bytes(),
+            attachment.content_type.as_bytes(),
+            &attachment.data[..],
+        ]);
+    }
+    bid::of(bid::Via::Isp, &parts)
 }
 
 /// Parsed routing information from an email address.

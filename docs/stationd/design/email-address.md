@@ -55,14 +55,21 @@ it.  If the server refuses the login, the sender, the recipient or the
 message, or the connection drops first, the gateway logs the reason and
 keeps the message queued, and it tries again at the next poll.  It does
 the same with a message whose body or attachments it cannot read from
-the store, so mail never goes out with a part missing.  A personal message still queued when its lifetime ends is reported to its
-sender as undelivered by housekeeping, as it is for any other partner.
+the store, so mail never goes out with a part missing.  A personal
+message still queued when its lifetime ends is reported to its sender as
+undelivered by housekeeping, as it is for any other partner.
 
 Mail fetched by POP3 is stored one message at a time, and a message is
 deleted from the server only once it is in the store.  A message that
 the mail filters reject, or that the store already holds, is deleted too,
 since fetching it again would change nothing.  When the store fails, the
 message stays on the server for the next poll.
+
+The store recognizes a message it already holds by its BID, which is
+`ISP_` and a hash of the `Message-ID`, the date, the sender, the
+recipient, the subject, the body and the attachments.  Two emails that
+differ in any of these are two messages, so neither is taken for a copy
+of the other and deleted unread.
 
 ## The store and the list
 

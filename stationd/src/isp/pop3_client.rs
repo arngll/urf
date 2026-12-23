@@ -42,6 +42,8 @@ pub(crate) enum ServerCopy {
 /// A received email parsed from POP3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReceivedEmail {
+    pub message_id: Option<String>,
+    pub date: Option<String>,
     pub from: String,
     pub to: String,
     pub subject: String,
@@ -58,11 +60,21 @@ impl ReceivedEmail {
         let Some(message) = MessageParser::default().parse(raw) else {
             let stationd::rfc822::Content { subject, body, attachments, .. } =
                 stationd::rfc822::Content::unparsed(raw);
-            return Self { from: String::new(), to: String::new(), subject, body, attachments };
+            return Self {
+                message_id: None,
+                date: None,
+                from: String::new(),
+                to: String::new(),
+                subject,
+                body,
+                attachments,
+            };
         };
-        let stationd::rfc822::Content { subject, body, attachments, .. } =
+        let stationd::rfc822::Content { message_id, subject, body, attachments } =
             stationd::rfc822::Content::of(&message);
         Self {
+            message_id,
+            date: message.date().map(|date| date.to_rfc3339()),
             from: first_address(message.from()),
             to: first_address(message.to()),
             subject,

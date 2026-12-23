@@ -6108,7 +6108,6 @@ dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
  "bytes",
- "crc32fast",
  "form_urlencoded",
  "futures-util",
  "hex",
