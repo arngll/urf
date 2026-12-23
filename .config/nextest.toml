@@ -22,7 +22,7 @@ slow-timeout = { period = "60s", terminate-after = 60 }
 # `free_ports`, so the filter is every packetd integration test: one
 # added later is covered without anyone remembering to add it.
 # nextest rejects a filter naming no package; tools/test-test.sh, which
-# runs this file on a fixture, renames packetd to the fixture.
+# runs this file on a fixture, renames every package to the fixture.
 
 [test-groups]
 stations = { max-threads = 4 }

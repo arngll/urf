@@ -1,14 +1,16 @@
 #!/bin/sh
 # interop.sh — the live tests: build the workspace's binaries, build or
-# find LinBPQ, JNOS2 and Direwolf, then run every `#[ignore]`d test that
-# stands them up -- packetd against LinBPQ, JNOS2 and Direwolf, and the
-# workspace's daemons (stationd, ubbnode, kissemud, aprsd) against a
-# live packetd.
+# find LinBPQ, JNOS2, Direwolf, libax25, ax25-apps, ax25-tools and FPAC,
+# then run every `#[ignore]`d test that stands them up -- packetd
+# against LinBPQ, JNOS2, Direwolf and Linux in a virtual machine,
+# lsockemud against programs built with libax25, and the workspace's
+# daemons (stationd, ubbnode, kissemud, aprsd, ipgated) against a live
+# packetd.
 #
 #   tools/interop.sh [-p CRATE]...
 #
 # Emits the same JSON shape as test.sh, nextest's status included, with
-# where it found packetd, LinBPQ, JNOS2 and Direwolf.  Exit 0 = clean,
+# where it found packetd and each of the others.  Exit 0 = clean,
 # 2 = blocked: an error, a failed test, no test run, nextest exiting
 # nonzero, or a dependency missing; 1 = this script failed.
 #
@@ -47,7 +49,7 @@
 # serial locks, and it runs headless, with no console to take a
 # terminal.
 #
-# A LinBPQ, JNOS2 or Direwolf that is not there -- no source, a
+# Any of these programs that is not there -- no source, a
 # LINBPQ_BIN, JNOS2_BIN or DIREWOLF_BIN that names nothing built, or a
 # build that fails -- is a missing dependency, not a failure: the tests
 # that need it ($needs_* below) are not run, the reason is under
