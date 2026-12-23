@@ -84,16 +84,21 @@ The AX.25 connected-link configurations at modulus 8 and 128 do not run
 long enough for V(S) and V(R) to act across the wrap.  They therefore
 cannot find a comparison that is not taken modulo M, ring slots that
 alias, or a mistake in the rules that are written in terms of half the
-modulus: the RR supersession, the stale-copy test, the ambiguous band,
-and N(R) validity across 0.  `ax25_connected_mod4.cfg`,
-`ax25_combined_mod4.cfg`, `ax25_outbox_mod4.cfg` and
-`ax25_tx_window_mod4.cfg` check those by running the same models at
-modulus 4, which the code never uses.  With a window of 2 (3 for the
-transmit window, which has no receive side) and the same event bounds,
-they reach the wrap with events to spare.  `netrom_circuit.cfg` and
-`ax25_frame_lifetime.cfg` use modulus 4 for the same reason.  At a
-window of M/2 the ambiguous band is empty, as it is in the modulus-8
-configurations, whose window is 4.
+modulus: the RR supersession, the stale-copy test, and N(R) validity
+across 0.  `ax25_connected_mod4.cfg`, `ax25_combined_mod4.cfg`,
+`ax25_outbox_mod4.cfg` and `ax25_tx_window_mod4.cfg` check those by
+running the same models at modulus 4, which the code never uses.  Their
+window is 2, or 3 for the transmit window, which has no receive side.
+Their event bounds are those of the modulus-8 configurations, except that
+`ax25_combined_mod4.cfg` runs to 10 events where `ax25_combined.cfg`
+runs to 8.  With these bounds they reach the wrap with events to spare.
+`netrom_circuit.cfg` and `ax25_frame_lifetime.cfg` use modulus 4 for the
+same reason.
+
+None of the connected-link configurations reaches the ambiguous band, at
+any modulus.  The band is empty when the window is at most half the
+modulus, and theirs is never more than 4 at modulus 8, nor more than 2
+at modulus 4 or 128.
 
 These configurations check the models.  They check the code only through
 trace validation, although all of the code's arithmetic goes through
