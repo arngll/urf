@@ -258,7 +258,7 @@ async fn a_call_the_far_end_ends_with_dm_when_all_we_sent_is_acknowledged_ends_a
     let up = tokio_stream::wrappers::ReceiverStream::new(rx);
     let mut down = client.connect(up).await.unwrap().into_inner();
     assert_eq!(down.message().await.unwrap(), Some(connected("KZ2X-8")));
-    recorder.ends_ax25(0, Cause::Protocol(ax25::Ended::DmAllAcknowledged));
+    recorder.ends(0, Cause::Protocol(ax25::Ended::DmAllAcknowledged));
     let ended = v1::Ended { reason: v1::ended::Reason::Disconnected.into() };
     assert_eq!(
         down.message().await.unwrap(),

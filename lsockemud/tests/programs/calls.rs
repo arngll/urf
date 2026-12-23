@@ -580,19 +580,19 @@ fn an_orderly_disconnect_is_enotconn_to_a_read_begun_after_it_and_leaves_no_erro
 
 #[test]
 fn a_circuit_that_times_out_is_etimedout_once_to_a_read_already_waiting() {
-    let timed_out = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::TimedOut));
+    let timed_out = |recorder: &Recorder| recorder.ends(0, Cause::Protocol(Ended::TimedOut));
     assert_eq!(ended_while_waiting(timed_out), waited("ETIMEDOUT"));
 }
 
 #[test]
 fn a_circuit_that_times_out_is_enotconn_to_a_read_begun_after_and_so_error_etimedout_once() {
-    let timed_out = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::TimedOut));
+    let timed_out = |recorder: &Recorder| recorder.ends(0, Cause::Protocol(Ended::TimedOut));
     assert_eq!(ended_before_reading(timed_out), read_once_readable("ETIMEDOUT"));
 }
 
 #[test]
 fn a_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
-    let reset = |recorder: &Recorder| recorder.ends_ax25(0, Cause::Protocol(Ended::Reset));
+    let reset = |recorder: &Recorder| recorder.ends(0, Cause::Protocol(Ended::Reset));
     assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
 }
 

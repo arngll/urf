@@ -345,7 +345,7 @@ async fn each_packet_that_packetd_says_it_dropped_is_counted() {
     recorder.tells(0, v1::ax25::listen_event::Event::Dropped(dropped()));
     counted(&running.handle, Counts { lost: 3, ..Counts::default() }).await;
     let (running, recorder) = on_arngll(4, 200).await;
-    recorder.tells_arngll(0, v1::arngll::listen_event::Event::Dropped(dropped()));
+    recorder.arngll_tells(0, v1::arngll::listen_event::Event::Dropped(dropped()));
     counted(&running.handle, Counts { lost: 3, ..Counts::default() }).await;
 }
 
@@ -658,7 +658,7 @@ async fn a_datagram_heard_comes_out_of_the_device() {
         family: urf::wire::netrom::ClientFamily::IP,
         info: packet(HERE),
     };
-    recorder.hears_datagram(0, heard);
+    recorder.netrom_hears(0, heard);
     assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
 }
 
@@ -736,7 +736,7 @@ async fn a_cleared_call_writes_host_unreachable() {
 async fn an_answered_call_from_a_host_is_its_circuit() {
     let (running, recorder) = attached(rs0()).await;
     recorder.rose_circuits_as(Some(rose_established()));
-    recorder.rings_rose(0, rose_caller("2403110200"));
+    recorder.rose_rings(0, rose_caller("2403110200"));
     until(|| (recorder.answers().len() == 1).then_some(())).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     running.kernel.sends(packet(ROSE_HOST));
@@ -748,7 +748,7 @@ async fn an_answered_call_from_a_host_is_its_circuit() {
 async fn a_caller_at_no_hosts_address_is_read_and_never_sent_to() {
     let (running, recorder) = attached(rs0()).await;
     recorder.rose_circuits_as(Some(rose_established()));
-    recorder.rings_rose(0, rose_caller("2403110300"));
+    recorder.rose_rings(0, rose_caller("2403110300"));
     until(|| (recorder.answers().len() == 1).then_some(())).await;
     recorder.send_on(0, packet(HERE));
     assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
@@ -761,7 +761,7 @@ async fn a_caller_at_no_hosts_address_is_read_and_never_sent_to() {
 async fn a_circuit_from_no_hosts_address_is_cleared_after_five_idle_minutes() {
     let (running, recorder) = attached(rs0()).await;
     recorder.rose_circuits_as(Some(rose_established()));
-    recorder.rings_rose(0, rose_caller("2403110300"));
+    recorder.rose_rings(0, rose_caller("2403110300"));
     until(|| (recorder.answers().len() == 1).then_some(())).await;
     recorder.send_on(0, packet(HERE));
     assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
@@ -887,7 +887,7 @@ async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
         target_hardware: Some(ham("N6DRC")),
         target: HERE,
     };
-    recorder.hears_arngll(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
 }
 
 #[tokio::test]
@@ -924,7 +924,7 @@ async fn a_network_without_protocol_4_has_no_carrier_until_the_port_carries_it()
     let (running, recorder) = on_arngll(5, 1280).await;
     assert_eq!(running.kernel.carriers(), [false, false]);
     let changed = uhf_carrying(4, 200);
-    recorder.tells_arngll(0, v1::arngll::listen_event::Event::PortChanged(changed.into()));
+    recorder.arngll_tells(0, v1::arngll::listen_event::Event::PortChanged(changed.into()));
     until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
     assert_eq!(running.kernel.mtu(), Some(200));
 }
@@ -1146,7 +1146,7 @@ async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
         link: Some(ham("W1AW")),
     });
     let advertisement = Bytes::from(urf::codec::nd::write(w1aw6(), here6(), &told));
-    recorder.hears_arngll(0, heard6("W1AW", advertisement));
+    recorder.arngll_hears(0, heard6("W1AW", advertisement));
 }
 
 #[tokio::test]
@@ -1305,7 +1305,7 @@ async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
     let heard =
         crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
     for frame in heard.into_iter().rev() {
-        recorder.hears_arngll(0, heard_under(6, "N6DRC", Bytes::from(frame)));
+        recorder.arngll_hears(0, heard_under(6, "N6DRC", Bytes::from(frame)));
     }
     assert_eq!(written(&running.kernel).await, vec![reply]);
 }
@@ -1316,7 +1316,7 @@ async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_sec
     let reply = urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]);
     let frames =
         crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
-    recorder.hears_arngll(0, heard_under(6, "N6DRC", Bytes::from(frames[0].clone())));
+    recorder.arngll_hears(0, heard_under(6, "N6DRC", Bytes::from(frames[0].clone())));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(running.handle.counts().await, Some(Counts::default()));
     running.clock.step(Duration::from_secs(60));
@@ -1327,7 +1327,7 @@ async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_sec
 async fn a_frame_under_protocol_5_is_still_read_where_6_is_sent() {
     let (running, recorder) = on_arngll6(6, 1500).await;
     let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));
-    recorder.hears_arngll(0, heard_under(5, "N6DRC", reply.clone()));
+    recorder.arngll_hears(0, heard_under(5, "N6DRC", reply.clone()));
     assert_eq!(written(&running.kernel).await, vec![reply]);
 }
 
@@ -1375,9 +1375,9 @@ fn advertised_by_n6drc(options: &[u8], damaged: bool) -> Bytes {
 async fn a_router_advertisement_reaches_the_tun_device_without_its_sixteen_octet_option() {
     let (running, recorder) = on_arngll6(5, 1500).await;
     let option = [1, 2, 0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    recorder.hears_arngll(0, heard6("N6DRC", advertised_by_n6drc(&option, false)));
+    recorder.arngll_hears(0, heard6("N6DRC", advertised_by_n6drc(&option, false)));
     assert_eq!(written(&running.kernel).await, vec![advertised_by_n6drc(&[], false)]);
-    recorder.hears_arngll(0, heard6("N6DRC", advertised_by_n6drc(&option, true)));
+    recorder.arngll_hears(0, heard6("N6DRC", advertised_by_n6drc(&option, true)));
     counted(&running.handle, Counts { unreadable: 1, ..Counts::default() }).await;
 }
 
@@ -1535,7 +1535,7 @@ async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_ba
         target_hardware: Some(ham("N6DRC")),
         target: HERE,
     };
-    recorder.hears_arngll(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
     let told = ethernet_arp(Operation::Reply, (NA1SS_MAC, W1AW_AT), (Some(N6DRC_MAC), HERE));
     assert_eq!(written(&running.kernel).await, vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0806, &told)]);
 }
@@ -1560,7 +1560,7 @@ async fn the_kernels_arp_to_one_stations_address_goes_acknowledged_over_arngll()
 #[tokio::test]
 async fn an_ipv4_packet_heard_over_arngll_comes_out_from_its_station() {
     let (running, recorder) = on_arngll_tapped(4, 200).await;
-    recorder.hears_arngll(0, heard_on_arngll(packet(HERE)));
+    recorder.arngll_hears(0, heard_on_arngll(packet(HERE)));
     assert_eq!(
         written(&running.kernel).await,
         vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0800, &packet(HERE))]
@@ -1613,7 +1613,7 @@ async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
         })
     };
     let on_the_air = urf::codec::nd::write(w1aw6(), here6(), &told(Some(ham("W1AW"))));
-    recorder.hears_arngll(0, heard6("W1AW", Bytes::from(on_the_air)));
+    recorder.arngll_hears(0, heard6("W1AW", Bytes::from(on_the_air)));
     let mut kernels = urf::codec::nd::write(w1aw6(), here6(), &told(None));
     kernels.extend_from_slice(&[
         2,
@@ -1666,7 +1666,7 @@ async fn a_netrom_interface_in_tap_mode_answers_for_its_hosts_and_carries_to_the
         family: urf::wire::netrom::ClientFamily::IP,
         info: packet(HERE),
     };
-    recorder.hears_datagram(0, heard);
+    recorder.netrom_hears(0, heard);
     assert_eq!(
         written(&running.kernel).await,
         vec![frame(N7LEM_MAC, K1ABC_4_MAC, 0x0800, &packet(HERE))]

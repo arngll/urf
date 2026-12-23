@@ -187,7 +187,10 @@ fn client(linking: Linking) {
     );
     assert_eq!(program.output(), expected);
     until(|| daemon.recorder.disconnects(0) == 1);
-    assert_eq!(daemon.recorder.clears(0), vec![Some(v1::rose::Clear { cause: 0, diagnostic: 0 })]);
+    assert_eq!(
+        daemon.recorder.rose_clears(0),
+        vec![Some(v1::rose::Clear { cause: 0, diagnostic: 0 })]
+    );
     assert_eq!(daemon.recorder.binds(), rose0_held());
     let carried = vec![
         option(v1::rose::option::Value::T1(seconds(30))),
@@ -331,7 +334,7 @@ fn server(linking: Linking) {
     daemon.recorder.rose_circuits_as(Some(circuit()));
     let mut program = daemon.run(linking, &[Path::new("rose-server")]);
     program.printed(&listening(0));
-    daemon.recorder.rings_rose(0, caller());
+    daemon.recorder.rose_rings(0, caller());
     until(|| daemon.recorder.answers().len() == 1);
     hello_answered(&daemon);
     let expected = format!("{}{}{}", listening(0), accepted(), conversed());
@@ -362,7 +365,7 @@ fn deferred(linking: Linking) {
     daemon.recorder.rose_circuits_as(Some(circuit()));
     let mut program = daemon.run(linking, &[Path::new("rose-deferred")]);
     program.printed(&listening(1));
-    daemon.recorder.rings_rose(0, caller());
+    daemon.recorder.rose_rings(0, caller());
     until(|| daemon.recorder.answers().len() == 1);
     hello_answered(&daemon);
     let expected =
@@ -396,7 +399,7 @@ fn ended(linking: Linking) -> String {
     daemon.recorder.send_on(0, Bytes::from_static(b"last\r"));
     let cause = Cause { cause: 0x01, diagnostic: 0x30 };
     let cleared = Cleared { cause, local: false, failed_at: None };
-    daemon.recorder.ends_rose(0, calls::Cause::Protocol(cleared));
+    daemon.recorder.rose_ends(0, calls::Cause::Protocol(cleared));
     program.output()
 }
 
@@ -428,7 +431,7 @@ fn a_clear_from_the_far_end_is_enotconn_to_a_read_already_waiting() {
 #[test]
 fn a_rose_circuit_that_goes_unanswered_is_etimedout_once_to_a_read_already_waiting() {
     let unanswered =
-        |recorder: &Recorder| recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
+        |recorder: &Recorder| recorder.rose_ends(0, calls::Cause::Local(Local::Unanswered));
     assert_eq!(ended_while_waiting(unanswered), waited("ETIMEDOUT"));
 }
 
@@ -438,7 +441,7 @@ fn a_rose_circuit_that_goes_unanswered_is_enotconn_to_a_read_begun_after_and_so_
     daemon.recorder.rose_circuits_as(Some(circuit()));
     let program = daemon.run(Linking::Linked, &[Path::new("rose-readable")]);
     until(|| daemon.recorder.rose_connects().len() == 1);
-    daemon.recorder.ends_rose(0, calls::Cause::Local(Local::Unanswered));
+    daemon.recorder.rose_ends(0, calls::Cause::Local(Local::Unanswered));
     assert_eq!(program.output(), read_once_readable("ETIMEDOUT"));
 }
 

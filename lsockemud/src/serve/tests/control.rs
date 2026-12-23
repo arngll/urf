@@ -139,7 +139,7 @@ async fn packetd_ending_a_circuit_already_killed_shows_the_program_nothing_more(
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&libc::ENETRESET.to_le_bytes()));
     recorder.send_on(0, bytes::Bytes::from_static(b"late"));
-    recorder.ends_ax25(0, calls::Cause::Protocol(wire::Ended::TimedOut));
+    recorder.ends(0, calls::Cause::Protocol(wire::Ended::TimedOut));
     assert!(!readable_within(&socket, HELD_OFF).await, "more to read");
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
 }

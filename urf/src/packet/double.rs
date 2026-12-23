@@ -710,13 +710,13 @@ impl Recorder {
         }
     }
 
-    pub fn tells_netrom_held(&self, call: usize, event: v1::netrom::connect_event::Event) {
+    pub fn netrom_tells_held(&self, call: usize, event: v1::netrom::connect_event::Event) {
         if let Some(Held::Netrom(held)) = self.recorded().held_calls.get(call) {
             let _ = held.send(Ok(v1::netrom::ConnectEvent { event: Some(event) }));
         }
     }
 
-    pub fn tells_rose_held(&self, call: usize, event: v1::rose::connect_event::Event) {
+    pub fn rose_tells_held(&self, call: usize, event: v1::rose::connect_event::Event) {
         if let Some(Held::Rose(held)) = self.recorded().held_calls.get(call) {
             let _ = held.send(Ok(v1::rose::ConnectEvent { event: Some(event) }));
         }
@@ -772,11 +772,11 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.interrupts.clone()).unwrap_or_default()
     }
 
-    pub fn clears(&self, circuit: usize) -> Vec<Option<v1::rose::Clear>> {
+    pub fn rose_clears(&self, circuit: usize) -> Vec<Option<v1::rose::Clear>> {
         self.recorded().lines.get(circuit).map(|line| line.clears.clone()).unwrap_or_default()
     }
 
-    pub fn resets_rose(&self, circuit: usize, cause: crate::wire::rose::Cause) {
+    pub fn rose_resets(&self, circuit: usize, cause: crate::wire::rose::Cause) {
         let recorded = self.recorded();
         if let Some(to_client) =
             recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
@@ -845,11 +845,7 @@ impl Recorder {
         }
     }
 
-    pub fn ends_ax25(
-        &self,
-        circuit: usize,
-        cause: crate::wire::calls::Cause<crate::wire::ax25::Ended>,
-    ) {
+    pub fn ends(&self, circuit: usize, cause: crate::wire::calls::Cause<crate::wire::ax25::Ended>) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
             recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
@@ -858,7 +854,7 @@ impl Recorder {
         }
     }
 
-    pub fn ends_netrom(
+    pub fn netrom_ends(
         &self,
         circuit: usize,
         cause: crate::wire::calls::Cause<crate::wire::netrom::Ended>,
@@ -871,7 +867,7 @@ impl Recorder {
         }
     }
 
-    pub fn ends_rose(
+    pub fn rose_ends(
         &self,
         circuit: usize,
         cause: crate::wire::calls::Cause<crate::wire::rose::Cleared>,
@@ -884,7 +880,7 @@ impl Recorder {
         }
     }
 
-    pub fn hears_arngll(&self, endpoint: usize, packet: crate::wire::arngll::Received) {
+    pub fn arngll_hears(&self, endpoint: usize, packet: crate::wire::arngll::Received) {
         let event = Some(v1::arngll::listen_event::Event::Received(packet.into()));
         let recorded = self.recorded();
         if let Some(feed) = recorded.arngll.get(endpoint) {
@@ -892,7 +888,7 @@ impl Recorder {
         }
     }
 
-    pub fn tells_arngll(&self, endpoint: usize, event: v1::arngll::listen_event::Event) {
+    pub fn arngll_tells(&self, endpoint: usize, event: v1::arngll::listen_event::Event) {
         let recorded = self.recorded();
         if let Some(feed) = recorded.arngll.get(endpoint) {
             let _ = feed.events.send(Ok(v1::arngll::ListenEvent { event: Some(event) }));
@@ -951,7 +947,7 @@ impl Recorder {
         self.recorded().rose_connects.clone()
     }
 
-    pub fn rings_rose(&self, endpoint: usize, caller: crate::wire::rose::Caller) {
+    pub fn rose_rings(&self, endpoint: usize, caller: crate::wire::rose::Caller) {
         let mut recorded = self.recorded();
         let (descriptor, number) = (recorded.descriptor(b'r'), recorded.number());
         let ring = v1::rose::Ring {
@@ -965,7 +961,7 @@ impl Recorder {
         }
     }
 
-    pub fn tells_rose(&self, endpoint: usize, event: v1::rose::listen_event::Event) {
+    pub fn rose_tells(&self, endpoint: usize, event: v1::rose::listen_event::Event) {
         if let Some(feed) = self.recorded().rose.get(endpoint) {
             let _ = feed.events.send(Ok(v1::rose::ListenEvent { event: Some(event) }));
         }
@@ -979,7 +975,7 @@ impl Recorder {
         self.recorded().netrom_connects.clone()
     }
 
-    pub fn rings_netrom(&self, endpoint: usize, caller: netrom::Caller) {
+    pub fn netrom_rings(&self, endpoint: usize, caller: netrom::Caller) {
         let mut recorded = self.recorded();
         let (descriptor, number) = (recorded.descriptor(b'r'), recorded.number());
         let ring = v1::netrom::Ring {
@@ -1050,7 +1046,7 @@ impl Recorder {
         self.recorded().line_at(descriptor).and_then(|line| line.stream.take())
     }
 
-    pub fn hears_datagram(&self, endpoint: usize, datagram: crate::wire::netrom::Received) {
+    pub fn netrom_hears(&self, endpoint: usize, datagram: crate::wire::netrom::Received) {
         let event = v1::netrom::listen_event::Event::Received(datagram.into());
         let recorded = self.recorded();
         if let Some(feed) = recorded.netrom.get(endpoint) {

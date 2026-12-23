@@ -537,7 +537,7 @@ mod datagrams {
             family: ClientFamily::IP,
             info: Bytes::from_static(b"ip"),
         };
-        recorder.hears_datagram(0, received.clone());
+        recorder.netrom_hears(0, received.clone());
         let arrived = tokio::time::timeout(Duration::from_secs(5), endpoint.next()).await.unwrap();
         assert!(matches!(arrived, Some(Arrival::Packet(packet)) if packet == received));
     }
@@ -720,7 +720,7 @@ mod netrom_calls {
         let reason = v1::netrom::not_connected::Reason::TimedOut.into();
         let timed_out = v1::netrom::failed::Cause::Netrom(v1::netrom::NotConnected { reason });
         let failed = v1::netrom::Failed { cause: Some(timed_out) };
-        recorder.tells_netrom_held(1, v1::netrom::connect_event::Event::Failed(failed));
+        recorder.netrom_tells_held(1, v1::netrom::connect_event::Event::Failed(failed));
         let failed = tokio::time::timeout(WAIT, second.connected()).await.unwrap().err();
         assert!(matches!(
             failed,
@@ -743,7 +743,7 @@ mod netrom_calls {
         recorder.netrom_circuits_as(Some(established()));
         let client = client(double).await;
         let mut endpoint = bound(&client).await;
-        recorder.rings_netrom(0, caller());
+        recorder.netrom_rings(0, caller());
         let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
         let Some(Arrival::Ring(mut rung)) = arrival else { panic!("a ring") };
         assert_eq!(rung.caller(), &caller());
@@ -881,7 +881,7 @@ mod rose_calls {
             lci: crate::codec::rose::packet::Lci::try_from(9).unwrap(),
             user_data: user_data(),
         };
-        recorder.rings_rose(0, caller.clone());
+        recorder.rose_rings(0, caller.clone());
         let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
         let Some(Arrival::Ring(mut rung)) = arrival else { panic!("a ring") };
         assert_eq!(rung.caller(), &caller);
@@ -943,7 +943,7 @@ mod rose_calls {
         assert_eq!(closed, Closed::Ended(Cause::Protocol(cleared)));
         assert_eq!(recorder.disconnects(0), 1);
         assert_eq!(
-            recorder.clears(0),
+            recorder.rose_clears(0),
             vec![Some(v1::rose::Clear { cause: 0x09, diagnostic: 0x30 })]
         );
     }
@@ -1007,7 +1007,7 @@ mod rose_calls {
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
-        recorder.resets_rose(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
+        recorder.rose_resets(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert_eq!(received, Received::Reset(rose::Cause { cause: 0x07, diagnostic: 0x01 }));
     }
@@ -1020,7 +1020,7 @@ mod rose_calls {
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
         recorder.rose_circuits_as(Some(rose::Established { largest_packet: 128, ..established() }));
-        recorder.resets_rose(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
+        recorder.rose_resets(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert_eq!(received, Received::Reset(rose::Cause { cause: 0x07, diagnostic: 0x01 }));
         let writer = circuit.writer();
@@ -1128,7 +1128,7 @@ mod arngll_packets {
             reception: None,
             protocol: Protocol::new(4),
         };
-        recorder.hears_arngll(0, received.clone());
+        recorder.arngll_hears(0, received.clone());
         let arrived = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
         assert_eq!(arrived, Some(ListenEvent::Received(received)));
     }

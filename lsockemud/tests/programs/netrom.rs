@@ -168,7 +168,7 @@ fn server(linking: Linking) {
     let station = station();
     let mut program = station.run(linking, &[Path::new("netrom-server")]);
     program.printed(LISTENING);
-    station.recorder.rings_netrom(0, caller());
+    station.recorder.netrom_rings(0, caller());
     until(|| station.recorder.answers().len() == 1);
     hello_answered(&station);
     let expected = format!(
@@ -244,7 +244,7 @@ fn an_orderly_netrom_disconnect_is_enotconn_to_a_read_already_waiting() {
 
 #[test]
 fn a_netrom_circuit_that_times_out_is_etimedout_once_to_a_read_already_waiting() {
-    let timed_out = |recorder: &Recorder| recorder.ends_netrom(0, Cause::Protocol(Ended::TimedOut));
+    let timed_out = |recorder: &Recorder| recorder.netrom_ends(0, Cause::Protocol(Ended::TimedOut));
     assert_eq!(ended_while_waiting(timed_out), waited("ETIMEDOUT"));
 }
 
@@ -253,13 +253,13 @@ fn a_netrom_circuit_that_times_out_is_enotconn_to_a_read_begun_after_and_so_erro
     let station = station();
     let program = station.run(Linking::Linked, &[Path::new("netrom-readable")]);
     until(|| station.recorder.netrom_connects().len() == 1);
-    station.recorder.ends_netrom(0, Cause::Protocol(Ended::TimedOut));
+    station.recorder.netrom_ends(0, Cause::Protocol(Ended::TimedOut));
     assert_eq!(program.output(), read_once_readable("ETIMEDOUT"));
 }
 
 #[test]
 fn a_netrom_circuit_the_far_end_resets_is_econnreset_once_to_a_read_already_waiting() {
-    let reset = |recorder: &Recorder| recorder.ends_netrom(0, Cause::Protocol(Ended::Reset));
+    let reset = |recorder: &Recorder| recorder.netrom_ends(0, Cause::Protocol(Ended::Reset));
     assert_eq!(ended_while_waiting(reset), waited("ECONNRESET"));
 }
 

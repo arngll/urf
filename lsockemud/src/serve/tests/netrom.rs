@@ -254,7 +254,7 @@ async fn a_blocking_connect_that_times_out_is_etimedout() {
     let socket = lsockemud.bound_to_nr0().await;
     let connecting = lsockemud.asking_meanwhile(&socket, connect(to_node()));
     until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
-    recorder.tells_netrom_held(0, timed_out());
+    recorder.netrom_tells_held(0, timed_out());
     let answer = tokio::time::timeout(PATIENCE, connecting).await.unwrap().unwrap();
     assert_eq!(Reply::read(&answer.data), Ok(failed(libc::ETIMEDOUT)));
 }
@@ -282,7 +282,7 @@ async fn a_blocking_connect_given_up_on_whose_call_times_out_leaves_so_error_and
     let socket = lsockemud.bound_to_nr0().await;
     lsockemud.give_up_on(&socket, connect(to_node())).await;
     until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
-    recorder.tells_netrom_held(0, timed_out());
+    recorder.netrom_tells_held(0, timed_out());
     let answered = lsockemud.connect_once_placed(&socket, to_node(), libc::EALREADY).await;
     assert_eq!(answered, failed(libc::ECONNREFUSED));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[110, 0, 0, 0]));
@@ -326,7 +326,7 @@ async fn an_interrupted_blocking_connect_whose_call_failed_meanwhile_is_the_call
     let socket = lsockemud.bound_to_nr0().await;
     let connecting = lsockemud.asking(&socket, connect(to_node()));
     until(|| (recorder.netrom_connects().len() == 1).then_some(())).await;
-    recorder.tells_netrom_held(0, timed_out());
+    recorder.netrom_tells_held(0, timed_out());
     let unplaced = format!("{NR_HEADER}{}", unconnected_after_a_call_on_nr0(&socket));
     lsockemud.until_file_reads(b"/proc/net/nr", &unplaced).await;
     connecting.interrupt();
@@ -526,7 +526,7 @@ async fn a_socket_that_listens_unbound_holds_nothing_until_bound_and_then_listen
     assert_eq!(recorder.binds(), Vec::new());
     assert_eq!(lsockemud.call(&socket, bind(sockaddr_netrom(KZ2X_2, 0, &[]))).await, done(&[]));
     assert_eq!(recorder.binds(), vec![held("KZ2X", 2, &["KZNODE"])]);
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     assert!(accept(&socket).await.attached.is_some());
 }
 
@@ -561,7 +561,7 @@ async fn a_call_is_answered_with_the_listeners_options_and_accept_gives_the_call
         assert_eq!(lsockemud.call(&listener, netrom_option(name, value)).await, done(&[]));
     }
     lsockemud.listen(&listener, 5).await;
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     let options = vec![setting(v1::netrom::option::Value::N2(5))];
     let expected = answered_with(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3], options);
     assert_eq!(answers(&recorder, 1).await, vec![expected]);
@@ -581,7 +581,7 @@ async fn an_accepted_netrom_socket_carries_packets_both_ways_and_its_close_disco
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));
     let listener = lsockemud.listening_on_nr0(5).await;
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     let accepted = accept(&listener).await.attached.unwrap();
     send(&accepted, b"welcome\r", None);
     assert_eq!(written(&recorder, 1).await, [&b"welcome\r"[..]]);
@@ -598,11 +598,11 @@ async fn a_call_to_nr0_after_its_listener_closed_is_refused_while_an_accepted_so
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));
     let listener = lsockemud.listening_on_nr0(5).await;
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     let accepted = accept(&listener).await.attached.unwrap();
     let mut live = lsockemud.table.live();
     forgotten(&mut live, listener).await;
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
     assert_eq!(rejects, vec![rejected_call(&[b'r', 0, 0, 0, 0, 0, 0, 0, 7])]);
     assert_eq!(recorder.closes(), Vec::new());
@@ -616,12 +616,12 @@ async fn with_a_backlog_of_1_and_two_calls_waiting_a_third_is_refused_until_one_
     recorder.netrom_circuits_as(Some(circuit()));
     let listener = lsockemud.listening_on_nr0(1).await;
     for _ in 0..3 {
-        recorder.rings_netrom(0, caller());
+        recorder.netrom_rings(0, caller());
     }
     let rejects = until(|| Some(recorder.rejects()).filter(|rejects| !rejects.is_empty())).await;
     assert_eq!(rejects, vec![rejected_call(&[b'r', 0, 0, 0, 0, 0, 0, 0, 7])]);
     let _first = accept(&listener).await;
-    recorder.rings_netrom(0, caller());
+    recorder.netrom_rings(0, caller());
     let answered = vec![
         answered_with(&[b'r', 0, 0, 0, 0, 0, 0, 0, 3], Vec::new()),
         answered_with(&[b'r', 0, 0, 0, 0, 0, 0, 0, 5], Vec::new()),
@@ -735,7 +735,7 @@ async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newe
 #[tokio::test]
 async fn a_read_waiting_when_the_netrom_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
@@ -744,7 +744,7 @@ async fn a_read_waiting_when_the_netrom_circuit_timed_out_is_etimedout_once_and_
 #[tokio::test]
 async fn a_read_begun_after_the_netrom_circuit_timed_out_is_enotconn_and_so_error_etimedout_once() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
     let timed_out = libc::ETIMEDOUT.to_le_bytes();
@@ -755,7 +755,7 @@ async fn a_read_begun_after_the_netrom_circuit_timed_out_is_enotconn_and_so_erro
 #[tokio::test]
 async fn a_read_waiting_when_the_far_end_reset_the_netrom_circuit_is_econnreset_once() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.ends_netrom(0, calls::Cause::Protocol(netrom::Ended::Reset));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::Reset));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));

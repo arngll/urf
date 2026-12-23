@@ -141,7 +141,7 @@ async fn a_ring_is_answered_whoever_calls_and_carries() {
         lci: urf::codec::rose::packet::Lci::ZERO,
         user_data: ip(),
     };
-    recorder.rings_rose(0, caller);
+    recorder.rose_rings(0, caller);
     let Heard::Answered { from, circuit } = next(&mut side).await else { panic!("answered") };
     assert_eq!(from, there());
     recorder.send_on(0, ipv4(40));
