@@ -246,7 +246,13 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
         doubted
     }
 
+    fn forget_unreachable(&mut self, now: Instant) {
+        self.table
+            .retain(|_, entry| !matches!(entry, Entry::Unreachable { until } if *until <= now));
+    }
+
     pub(crate) fn tick(&mut self, now: Instant, ours: &[P]) -> Vec<Action<P, H>> {
+        self.forget_unreachable(now);
         let due: Vec<P> =
             self.waiting.iter().filter(|(_, w)| w.next <= now).map(|(&at, _)| at).collect();
         let mut actions = Vec::new();
@@ -269,7 +275,11 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.waiting.values().map(|waiting| waiting.next).min()
+        let until = self.table.values().filter_map(|entry| match entry {
+            Entry::Unreachable { until } => Some(*until),
+            _ => None,
+        });
+        self.waiting.values().map(|waiting| waiting.next).chain(until).min()
     }
 
     #[cfg(test)]
