@@ -60,6 +60,15 @@
 \* but a CLEAR REQUEST crossing this node's on a held channel is
 \* confirmed once, and the channel is crossed: the neighbor may never
 \* confirm the clear it was sent, and its CALL REQUEST there is taken.
+\* A neighbor may drop the clear on any held channel, crossed or not, as
+\* a Linux node drops one for a call it no longer has; the channel is
+\* then unconfirmed, and T3 running out frees it, with nothing more sent
+\* (never_confirmed).  T3 is taken to outlast the neighbor's reading of
+\* the clear, so it runs out only on an unconfirmed channel.  A
+\* confirmation that comes later still is one on a free channel or on
+\* the next call's, which a neighbor may send at any time.  A channel
+\* held because its call was dropped unanswered has no clear out and no
+\* T3, and is not modeled.
 \*
 \* Left out are resets, interrupts and the numbers of Data packets.  The
 \* switch resets both halves of a call for a Data packet it may not
@@ -79,8 +88,9 @@
 \* lost; and a network-level refusal, or a loss before CALL ACCEPTED,
 \* reaches the caller only when no alternative remains.  And liveness:
 \* once a CLEAR REQUEST is out on a paired channel, the pairing ends,
-\* and a held channel is freed or crossed, given that a neighbor answers a clear
-\* it is sent and reads what it is sent.  A neighbor's CLEAR
+\* given that a neighbor answers a clear it is sent on a paired channel,
+\* for which this node runs no timer; and a held channel is freed, given
+\* only that a neighbor reads what it is sent.  A neighbor's CLEAR
 \* CONFIRMATION on a held or clearing channel is its answer, Answers;
 \* it sends none there otherwise.
 \*
@@ -120,6 +130,7 @@ VARIABLES
     clearing,   \* the paired channels a CLEAR REQUEST is out to
     held,       \* the channels with a CLEAR REQUEST out and no pairing
     crossed,
+    unconfirmed, \* the held channels whose CLEAR REQUEST the neighbor dropped
     trying,     \* the channels a call was sent to and is not yet accepted on
     alts,       \* each channel's alternatives left, while its call is not yet accepted
     lost,       \* the neighbor whose calls this step lost, or "none": a ghost
@@ -130,7 +141,7 @@ VARIABLES
     crossing,
     events
 
-vars == <<pair, up, out, clearing, held, crossed, trying, alts, lost, refused, marked, looped, landed, crossing, events>>
+vars == <<pair, up, out, clearing, held, crossed, unconfirmed, trying, alts, lost, refused, marked, looped, landed, crossing, events>>
 
 TypeOK ==
     /\ pair \in [Key -> Key \cup {NoKey}]
@@ -139,6 +150,7 @@ TypeOK ==
     /\ clearing \subseteq Key
     /\ held \subseteq Key
     /\ crossed \subseteq held
+    /\ unconfirmed \subseteq held
     /\ trying \subseteq Key
     /\ alts \in [Key -> SUBSET Sides]
     /\ lost \in Sides \cup {"none"}
@@ -189,6 +201,7 @@ Init ==
     /\ clearing = {}
     /\ held = {}
     /\ crossed = {}
+    /\ unconfirmed = {}
     /\ trying = {}
     /\ alts = [k \in Key |-> {}]
     /\ lost = "none"
@@ -378,6 +391,7 @@ CallOnCrossed(s, ch) ==
     /\ ClearsOut(s, ch) = {}
     /\ held' = held \ {k}
     /\ crossed' = crossed \ {k}
+    /\ unconfirmed' = unconfirmed \ {k}
     /\ UNCHANGED <<pair, up, out, clearing, trying, alts, looped>>
 
 \* What arrives on a held channel, or a CALL REQUEST or a second
@@ -446,6 +460,7 @@ CallsLost(s) ==
           /\ looped' = looped \ (gone \cup partners)
           /\ held' = {k \in held : k.side # s} \cup partners
           /\ crossed' = {k \in crossed : k.side # s}
+          /\ unconfirmed' = {k \in unconfirmed : k.side # s}
           /\ out' = [t \in Sides |->
                        IF t = s THEN <<>>
                        ELSE out[t] \o Packets({p \in partners \ clearing : p.side = t}, "ClearRequest")
@@ -479,13 +494,13 @@ LinkUp(s) ==
     /\ ~up[s]
     /\ up' = [up EXCEPT ![s] = TRUE]
     /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, out, clearing, held, crossed, trying, alts, looped>>
+    /\ UNCHANGED <<pair, out, clearing, held, crossed, unconfirmed, trying, alts, looped>>
 
 \* The period a neighbor is marked out of order for runs out.
 Unmark(s) ==
     /\ s \in marked
     /\ marked' = marked \ {s}
-    /\ UNCHANGED <<pair, up, out, clearing, held, crossed, trying, alts, looped>>
+    /\ UNCHANGED <<pair, up, out, clearing, held, crossed, unconfirmed, trying, alts, looped>>
 
 \* --- what a neighbor does with what it is sent -------------------
 
@@ -511,7 +526,7 @@ Answers(s) ==
                  /\ held' = held \ {k}
                  /\ UNCHANGED <<pair, clearing, trying, alts, looped>>
     /\ crossed' = crossed \ {KeyOf(s, Head(out[s]).ch)}
-    /\ UNCHANGED <<up, marked, events>>
+    /\ UNCHANGED <<up, unconfirmed, marked, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
@@ -523,19 +538,35 @@ Reads(s) ==
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind # "ClearRequest"
     /\ out' = [out EXCEPT ![s] = Tail(@)]
+    /\ UNCHANGED <<pair, up, clearing, held, crossed, unconfirmed, trying, alts, marked, looped, events>>
+    /\ lost' = "none"
+    /\ refused' = NoKey
+    /\ landed' = NoKey
+    /\ crossing' = "None"
+
+\* A neighbor drops the CLEAR REQUEST for a held channel and never
+\* confirms it.
+Swallows(s) ==
+    /\ up[s]
+    /\ Len(out[s]) > 0
+    /\ Head(out[s]).kind = "ClearRequest"
+    /\ KeyOf(s, Head(out[s]).ch) \in held
+    /\ unconfirmed' = unconfirmed \cup {KeyOf(s, Head(out[s]).ch)}
+    /\ out' = [out EXCEPT ![s] = Tail(@)]
     /\ UNCHANGED <<pair, up, clearing, held, crossed, trying, alts, marked, looped, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
     /\ crossing' = "None"
 
-Swallows(s) ==
-    /\ up[s]
-    /\ Len(out[s]) > 0
-    /\ Head(out[s]).kind = "ClearRequest"
-    /\ KeyOf(s, Head(out[s]).ch) \in crossed
-    /\ out' = [out EXCEPT ![s] = Tail(@)]
-    /\ UNCHANGED <<pair, up, clearing, held, crossed, trying, alts, marked, looped, events>>
+\* T3 runs out on a held channel whose clear the neighbor dropped: the
+\* channel is free, and nothing is sent.
+T3Expires(k) ==
+    /\ k \in unconfirmed
+    /\ held' = held \ {k}
+    /\ crossed' = crossed \ {k}
+    /\ unconfirmed' = unconfirmed \ {k}
+    /\ UNCHANGED <<pair, up, out, clearing, trying, alts, marked, looped, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
@@ -556,20 +587,21 @@ Starts ==
        \/ /\ lost' = "none"
           /\ \/ \E s \in Sides, ch \in Chan:
                   /\ up[s]
-                  /\ \/ NetRefusal(s, ch) /\ landed' = NoKey /\ UNCHANGED crossed
+                  /\ \/ NetRefusal(s, ch) /\ landed' = NoKey /\ UNCHANGED <<crossed, unconfirmed>>
                      \/ /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
                         /\ Refuse(s, ch)
-                        /\ UNCHANGED crossed
+                        /\ UNCHANGED <<crossed, unconfirmed>>
                         /\ \E t \in Sides \ {s}, m \in BOOLEAN :
                              marked' = IF m THEN marked \cup {t} ELSE marked
                      \/ /\ refused' = NoKey
                         /\ crossing' = "None"
                         /\ UNCHANGED marked
-                        /\ \/ CallOnPaired(s, ch) /\ landed' = KeyOf(s, ch) /\ UNCHANGED crossed
-                           \/ Crosses(s, ch) /\ landed' = NoKey
+                        /\ \/ CallOnPaired(s, ch) /\ landed' = KeyOf(s, ch)
+                              /\ UNCHANGED <<crossed, unconfirmed>>
+                           \/ Crosses(s, ch) /\ landed' = NoKey /\ UNCHANGED unconfirmed
                            \/ CallOnCrossed(s, ch) /\ landed' = NoKey
                            \/ /\ landed' = NoKey
-                              /\ UNCHANGED crossed
+                              /\ UNCHANGED <<crossed, unconfirmed>>
                               /\ \/ \E t \in Sides, ch2 \in Chan: Switch(s, ch, t, ch2)
                                  \/ LoopOnPaired(s, ch)
                                  \/ \E kind \in Kinds: Forward(s, ch, kind)
@@ -581,11 +613,13 @@ Starts ==
 Next ==
     \/ Starts
     \/ \E s \in Sides: Answers(s) \/ Reads(s) \/ Swallows(s)
+    \/ \E k \in Key: T3Expires(k)
 
 Spec ==
     /\ Init
     /\ [][Next]_vars
     /\ \A s \in Sides: WF_vars(Answers(s)) /\ WF_vars(Reads(s))
+    /\ \A k \in Key: WF_vars(T3Expires(k))
 
 \* --- what is checked --------------------------------------------------
 
@@ -614,14 +648,15 @@ DownIsEmpty ==
                   /\ \A k \in Key : k.side = s => ~Paired(k) /\ k \notin held
 
 \* Every CLEAR REQUEST not yet answered is on a channel clearing or
-\* held, and so is not paired again until its confirmation; each such
-\* channel has exactly one out, but a crossed one may have none.
+\* held, and so is not paired again until its confirmation or until T3
+\* runs out; each such channel has exactly one out, but an unconfirmed
+\* one, whose clear the neighbor dropped, has none.
 ClearsAreHeld ==
     /\ clearing \subseteq {k \in Key : Paired(k)}
     /\ \A k \in held : ~Paired(k)
-    /\ \A k \in Key \ crossed :
-         Cardinality(ClearsOut(k.side, k.ch)) = IF k \in clearing \cup held THEN 1 ELSE 0
-    /\ \A k \in crossed : Cardinality(ClearsOut(k.side, k.ch)) <= 1
+    /\ \A k \in Key :
+         Cardinality(ClearsOut(k.side, k.ch)) =
+             IF k \in clearing \cup (held \ unconfirmed) THEN 1 ELSE 0
 
 \* A neighbor whose calls are lost, its link gone or its interface
 \* restarted, is left no pairing, and the partner of each is unpaired
@@ -707,7 +742,7 @@ LandingTellsPartner ==
 \* Once a CLEAR REQUEST is out on a paired channel, the pairing ends.
 ClearedEnds == \A k \in Key: [](k \in clearing => <>(~Paired(k)))
 
-\* A held channel is freed or crossed.
-HeldIsFreed == \A k \in Key: [](k \in held => <>(k \notin held \ crossed))
+\* A held channel is freed, whether or not the neighbor confirms.
+HeldIsFreed == \A k \in Key: [](k \in held => <>(k \notin held))
 
 ====

@@ -747,11 +747,13 @@ p1, for every neighbor, and there is no option to change that.  It
 confirms a CLEAR REQUEST.  It answers a CLEAR CONFIRMATION, or any other
 packet of a type it knows except a CALL REQUEST, with a CLEAR REQUEST
 whose cause is local procedure error and whose diagnostic is 20, and
-holds the channel until that clear is confirmed.  R11 says what it does
-with a packet of a type it does not know.
+holds the channel until that clear is confirmed or T3 runs out, 180
+seconds unless the `rose` block's `t3` says otherwise.  R11 says what it
+does with a packet of a type it does not know.
 
 Against a Linux neighbor the only cost is that the clear packetd sends
-for a stray confirmation is itself never confirmed.  A neighbor of the
+for a stray confirmation is itself never confirmed, so the channel is
+held for the whole of T3.  A neighbor of the
 kind the kernel's comment describes would answer packetd's confirmation
 of a stray CLEAR REQUEST with another CLEAR REQUEST, and the endless
 exchange that Linux avoids would then run between that neighbor and

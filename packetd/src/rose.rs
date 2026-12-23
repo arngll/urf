@@ -447,6 +447,7 @@ enum Timer {
     /// The call's own timer: T1, T2, T3 or the hold-back.
     Call(CallKey),
     Idle(CallKey),
+    Held(CallKey),
     /// A neighbor's restart.
     T0(Via<port::Num>),
 }
@@ -517,8 +518,8 @@ pub(crate) struct Rose {
     /// The channels with a CLEAR REQUEST out and no call or pairing of
     /// their own, a refusal or the side of a pairing ended while a
     /// clear was out on it, held until the neighbor confirms it, as
-    /// Linux holds the half route: the confirmation would end a call
-    /// placed on the channel since.
+    /// Linux holds the half route, or T3 runs out: the confirmation
+    /// would end a call placed on the channel since.
     held: BTreeMap<CallKey, Held>,
     clears_confirmed: BTreeMap<CallKey, u8>,
     /// How many calls this node has placed, modulo 256: the high half
@@ -1242,7 +1243,7 @@ impl Rose {
             && self.is_in(key, state::State::AwaitingClearConfirmation);
         self.drive(key, |c| c.on_packet(&packet));
         if crossed {
-            self.held.insert(key, HeldFor::Crossed.into());
+            self.hold(key, HeldFor::Crossed.into());
         }
     }
 
@@ -1313,7 +1314,7 @@ impl Rose {
         match held.why.on_packet(&packet.body) {
             Heard::Confirmation => {
                 debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
-                self.held.remove(&key);
+                self.release(key);
                 None
             }
             Heard::CrossingClear => {
@@ -1324,12 +1325,12 @@ impl Rose {
             }
             Heard::Clear => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
-                self.held.remove(&key);
+                self.release(key);
                 self.send_on(key.0, &confirmation(key.1));
                 None
             }
             Heard::Call => {
-                self.held.remove(&key);
+                self.release(key);
                 Some(packet)
             }
             Heard::Other => {
@@ -1338,6 +1339,17 @@ impl Rose {
                 None
             }
         }
+    }
+
+    fn hold(&mut self, key: CallKey, held: Held) {
+        let t3 = held.why.timer(self.params.t3);
+        self.timers.change(Timer::Held(key), Some(t3), self.now);
+        self.held.insert(key, held);
+    }
+
+    fn release(&mut self, key: CallKey) {
+        self.timers.cancel(Timer::Held(key));
+        self.held.remove(&key);
     }
 
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
@@ -1375,7 +1387,7 @@ impl Rose {
     fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
             self.send_on(key.0, &clear(key.1, Cause::LocalProcedure, diagnostic));
-            self.held.insert(key, HeldFor::Clearing.into());
+            self.hold(key, HeldFor::Clearing.into());
         } else {
             self.restart(key.0);
         }
@@ -1406,7 +1418,7 @@ impl Rose {
     fn clear_and_hold(&mut self, key: CallKey, cause: Cause, diagnostic: u8, held: Held) {
         let at = Failed { call: self.node, address: self.address };
         self.send_on(key.0, &cleared_here(key.1, cause, diagnostic, &at));
-        self.held.insert(key, held);
+        self.hold(key, held);
     }
 
     /// A CALL REQUEST on a free channel: for us, offered to the
@@ -1462,7 +1474,7 @@ impl Rose {
         match why {
             NotTaken::Refused => self.nobody_listens(key, facilities),
             NotTaken::Dropped => {
-                self.held.insert(key, HeldFor::Unanswered.into());
+                self.hold(key, HeldFor::Unanswered.into());
             }
         }
     }
@@ -1764,7 +1776,7 @@ impl Rose {
         let Transit { clearing, switched, .. } = self.transits.remove(&key)?;
         if clearing.out() {
             let held = Held { why: HeldFor::Clearing, switched: Some(switched) };
-            self.held.insert(key, held);
+            self.hold(key, held);
             return None;
         }
         Some(switched)
@@ -2241,7 +2253,10 @@ impl Rose {
     /// switched across it is held, refused unless a clear is out on it
     /// already.
     fn calls_lost(&mut self, via: Via<port::Num>) {
-        self.held.retain(|key, _| key.0 != via);
+        let held: Vec<CallKey> = self.held.keys().filter(|k| k.0 == via).copied().collect();
+        for key in held {
+            self.release(key);
+        }
         self.clears_confirmed.retain(|key, _| key.0 != via);
         let switched: Vec<CallKey> = self.transits.keys().filter(|k| k.0 == via).copied().collect();
         for key in switched {
@@ -2274,10 +2289,17 @@ impl Rose {
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
+                Timer::Held(key) => self.never_confirmed(key),
                 Timer::T0(via) => self.t0_expired(via),
             }
         }
         self.relink_due();
+    }
+
+    fn never_confirmed(&mut self, key: CallKey) {
+        info!(neighbor = %key.0.id, lci = %key.1,
+            "ROSE: the neighbor did not confirm a clear before T3 ran out; channel freed");
+        self.release(key);
     }
 
     fn t0_expired(&mut self, via: Via<port::Num>) {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
+use crate::timers::TimerChange;
 use urf::codec::rose::packet::PacketBody;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,13 @@ pub enum Heard {
 }
 
 impl HeldFor {
+    pub fn timer(self, t3: Duration) -> TimerChange {
+        match self {
+            Self::Clearing | Self::Crossed => TimerChange::Start(t3),
+            Self::Unanswered => TimerChange::Stop,
+        }
+    }
+
     /// A packet on a channel held for the confirmation of this node's
     /// clear: the confirmation frees it, a clear crossing ours is
     /// confirmed once, after which a call request frees it too, and the

@@ -3293,9 +3293,9 @@ down, or the neighbor restarting its interface, clears the other side
 of every pairing on it as out of order, saying the call failed here,
 but for a call not yet accepted with an alternative left.
 A channel this node has sent a CLEAR REQUEST on is not free until the
-neighbor confirms it, or the confirmation would end whatever call
-was placed on the channel since: a paired channel a clear has gone
-to is clearing, and one with a clear out and no pairing, a refusal
+neighbor confirms it or, once the channel is held, T3 runs out, since the
+confirmation would end whatever call was placed on the channel in the
+meantime: a paired channel a clear has gone to is clearing, and one with a clear out and no pairing, a refusal
 or the other side of a pairing that ended while its clear was out,
 is held, as Linux holds the half route of a pairing whose link went.
 X.25 has a DCE awaiting a clear confirmation drop what else arrives,
@@ -3313,6 +3313,24 @@ delivers in order and a neighbor that calls on the channel has done
 with the clear.
 A call of this node's own that ends because the two clears crossed
 leaves its channel held in the same way.
+
+A neighbor may never confirm a clear: Linux drops one for a call it no
+longer has (`rose_unknown_lci`).  A held channel therefore runs T3, as
+one of this node's own calls does in Awaiting Clear Confirmation, with
+the `rose` block's `t3`.  When T3 runs out the channel is free, and the
+CLEAR REQUEST is not sent again: the descriptive specification has T3
+free the call (section 8), and Linux sends no second CLEAR REQUEST for
+its own calls (section 7.8).  T3 starts when the
+channel is held, and a CLEAR REQUEST from the neighbor that crosses this
+node's does not start it again.  A confirmation, a call the neighbor
+places there, and the loss or restart of the link each stop it.  Which
+holds run T3, and what each packet does to a held channel, is decided in
+`rose::held` (`HeldFor`), beside the machine for calls; the ROSE thread
+sets and cancels the timer (`Rose::hold`, `Rose::release`).  A call that
+rings an endpoint nobody listens on yet is not answered, and its channel
+is held without T3, because T3 times a CLEAR REQUEST and none has been
+sent; the channel is freed when the neighbor clears the call or places it
+again.
 
 Each half of a switched call, paired or held, carries a record of the
 call (`Switched`): the call's number in the order calls were switched,
@@ -3355,11 +3373,15 @@ until another packet comes on the channel or a call is placed on it
 always answered, because it sends the CLEAR REQUEST of a call once and,
 if the confirmation is late, once more (annex D, R23).
 
-A transit has no timer of its own, as Linux has none: the ends' timers and the links and restarts
-bound it, a held channel included.  What a far end's clear means
-to the session follows its cause: out of order is a link failure,
-not obtainable is no route, a busy number or a congested network
-is busy, and the rest is the far end hanging up.
+A pairing has no timer of its own, as Linux has none: the ends' timers and
+the links and restarts bound it.  T3 runs only on a channel that is held,
+so a pairing that a CLEAR REQUEST has crossed lasts until the neighbor
+the clear went to confirms it, the neighbor that sent it places another
+call on its channel, or the link to either goes or is restarted.
+
+What a far end's clear means to the session follows its cause: out of
+order is a link failure, not obtainable is no route, a busy number or a
+congested network is busy, and the rest is the far end hanging up.
 
 The pairing is modeled in `docs/packetd/formal/rose_transit.tla`, checked
 with TLC: neighbors that may send anything on any channel, links
@@ -3370,10 +3392,10 @@ pairing is symmetric, joins two different neighbors and never doubles
 a channel; a call not yet accepted is paired and its alternatives
 name neither end; every CLEAR REQUEST not yet answered is on a
 channel clearing or held, so none is paired again before its
-confirmation, and no channel has two out; a channel whose clears
-crossed is confirmed once, and taken again only by the neighbor's own
-call until our clear is answered; a neighbor whose calls are
-lost, its link gone or its interface restarted, is left no pairing,
+confirmation or the end of T3, and no channel has two out; a channel
+whose clears crossed is confirmed once, and taken again only by the
+neighbor's own call until our clear is answered or T3 runs out; a
+neighbor whose calls are lost, its link gone or its interface restarted, is left no pairing,
 and the partner of each has a clear out by the end of the step or its
 call sent to an alternative; a pairing ends only when a CLEAR
 CONFIRMATION crosses it or is sent on it, a CALL REQUEST lands on it,
@@ -3382,9 +3404,9 @@ when no alternative is left that could take the call, where with the
 retry taken out (`rose_transit_unretried.cfg`) TLC finds one that
 does; a loss before CALL ACCEPTED reaches it only then too, where with
 that retry taken out (`rose_transit_lost_unretried.cfg`) TLC finds one
-that does; and once a CLEAR REQUEST is out on a paired channel the
-pairing ends, and a held channel is freed, given that the neighbor
-answers the clear.
+that does; once a CLEAR REQUEST is out on a paired channel the
+pairing ends, given that the neighbor answers the clear; and a held
+channel is freed whether the neighbor answers or not, because T3 runs.
 
 The virtual call is modeled in `docs/packetd/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
