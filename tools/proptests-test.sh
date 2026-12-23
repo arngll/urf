@@ -51,10 +51,40 @@ impl From<Shown> for String {
     fn from(shown: Shown) -> Self { String::new() }
 }
 EOF
-found=$(cd "$fixture" && ast-grep scan --rule "$OLDPWD/tools/proptests-codecs.yml" --json=stream a.rs |
-  jq -s -c '[.[] | "\(.file)::\(.metaVariables.single.T.text)"] | unique')
+cat >"$fixture/b.rs" <<'EOF'
+fn parse(message: &[u8]) -> Option<Head> { None }
+fn parse_upper(packet: &Packet<'_>) -> Option<Head> { None }
+fn parse_line(line: &str) -> Option<Head> { None }
+fn header(bytes: &[u8]) -> Option<(Head, &[u8])> { None }
+fn write(head: &Head) -> Vec<u8> { Vec::new() }
+fn write_onto(head: &Head, out: &mut Vec<u8>) -> Result<(), Error> { Ok(()) }
+fn write_through(data: &[u8]) -> Result<(), Error> { Ok(()) }
+fn relink(packet: &[u8]) -> Result<Vec<u8>, Error> { Err(Error) }
+fn checksum(bytes: &[u8]) -> u16 { 0 }
+EOF
+cat >"$fixture/c.rs" <<'EOF'
+struct Eui([u8; 6]);
+impl Eui {
+    fn octets(self) -> [u8; 6] { self.0 }
+}
+impl From<[u8; 6]> for Eui {
+    fn from(octets: [u8; 6]) -> Self { Self(octets) }
+}
+struct Key([u8; 32]);
+impl From<[u8; 32]> for Key {
+    fn from(octets: [u8; 32]) -> Self { Self(octets) }
+}
+EOF
+codecs() {
+  (cd "$fixture" && ast-grep scan --rule "$OLDPWD/tools/proptests-codecs.yml" --json=stream "$1") |
+    jq -s -c '[.[] | "\(.file)::\(.metaVariables.single.T.text)"] | unique'
+}
+found=$(codecs a.rs)
+functions=$(codecs b.rs)
+octets=$(codecs c.rs)
 
-report=$(jq -nc -L tools --argjson found "${found:-null}" '
+report=$(jq -nc -L tools --argjson found "${found:-null}" \
+  --argjson functions "${functions:-null}" --argjson octets "${octets:-null}" '
   include "proptests";
   def tested: {round_trip: "p a::rt", never_panics: "p a::np"};
   def tests: ["p a::rt", "p a::np"];
@@ -112,7 +142,16 @@ report=$(jq -nc -L tools --argjson found "${found:-null}" '
 
     {name: "a bit or byte stream step is a codec only when it takes a bit or a byte, and a TryFrom is one only beside the From back",
      got: $found,
-     want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Pid", "a.rs::Soft", "a.rs::Station"]}
+     want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Pid", "a.rs::Soft", "a.rs::Station"]},
+
+    {name: "a free function that parses, writes or relinks is a codec when it takes or gives bytes",
+     got: $functions,
+     want: ["b.rs::header", "b.rs::parse", "b.rs::parse_upper", "b.rs::relink", "b.rs::write",
+            "b.rs::write_onto"]},
+
+    {name: "a type made from octets is a codec when it gives them back",
+     got: $octets,
+     want: ["c.rs::Eui"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
