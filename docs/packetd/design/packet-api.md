@@ -312,8 +312,8 @@ is called its **instance**.  A descriptor from an earlier instance is
 refused with `FAILED_PRECONDITION` and the reason `STALE_INSTANCE`.  The
 instance is checked before anything else, because a provider has no
 means of checking the rest of a descriptor that an earlier instance
-made.  `Reject` and `Close` are exceptions to both refusals, for the
-reason given under "Ending a Circuit".  (DS3, DS4)
+made.  `Reject`, `Abort` and `Close` are exceptions to both refusals,
+for the reason given under "Ending a Circuit".  (DS3, DS4)
 
 Besides its descriptor, each object has a **number**, unique within the
 instance.  Numbers appear in logs and in the station's listing of what
@@ -890,8 +890,9 @@ of its own.  (PK1, PK2)
 
 Each circuit reports the largest packet it will accept as one write.  On
 an AX.25 link without segmentation, that is the largest information
-field the link allows, N1, whatever the circuit's PID.  A link segments
-once the two stations have agreed to it with XID, or if the neighbor has
+field the link allows, N1, whatever the circuit's PID.  It is N1 for a
+text circuit on any modulo-8 link too, because text goes there in plain
+I frames.  A link segments once the two stations have agreed to it with XID, or if the neighbor has
 the `segment-unnegotiated` option (see "Neighbors").  A larger write
 ends the stream with `INVALID_ARGUMENT`, and the circuit is then
 disconnected as it is whenever its stream ends.  The far end of an AX.25
@@ -1065,8 +1066,8 @@ packet addressed to a station goes to the endpoint at that address that
 lists its protocol or, failing that, to the one that lists none.  A
 packet addressed to all stations is delivered to every ARNGLL endpoint
 on its port that lists its protocol or lists none.  A packet addressed
-to a group is delivered to every such endpoint that named the group when
-it was bound.  An endpoint that lists the protocol receives the payload
+to a group is delivered to every such endpoint whose list of groups,
+from `Bind` or the last `SetGroups`, has the group in it.  An endpoint that lists the protocol receives the payload
 without the number, and is told the protocol.  An endpoint that lists
 none receives the payload as it was on the air.  When a client sends to
 all stations or to a group, no acknowledgment is requested unless the
@@ -1203,8 +1204,9 @@ its `Connect` stream or its client ends.  A ringing call is rejected
 when its answer time runs out or its endpoint is released, and it ends
 when the caller gives up.  An endpoint is released when its `Listen`
 stream ends, when it is closed, or when its client ends.  A client ends
-when its `Register` stream does, or when the provider stops.  None of
-these waits for a time to pass.
+when its `Register` stream does, or when the provider stops.  The
+provider acts on the end of a stream or of a client at once, and allows
+no time for the client to come back.
 
 Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
@@ -1363,18 +1365,17 @@ two kinds, and a neighbor carries a set of each.  Its link options, the
 `Workaround` values of `ax25.proto`, describe the neighbor's own AX.25,
 and the provider applies them only to its links with that neighbor.  A
 change to them takes effect at once, on a link that is already up too.
-Its
-call options, the `Workaround` values of `rose.proto`, describe the ROSE
-implementation at the far end of a call, and the provider applies them
-to the calls that go through that neighbor.
+Its call options, the `Workaround` values of `rose.proto`, describe the
+ROSE implementation at the far end of a call, and the provider applies
+them to the calls that go through that neighbor.
 
 With the link option `long-info-fields`, the provider accepts I fields
 of up to 260 octets on the neighbor's links, whatever their N1.  The
 other link option, `segment-unnegotiated`, and the call options
 `long-data-packets`, `message-per-packet`, `nointerrupts` and
-`resend-after-reset` work around the errata of the same names in
+`resend-after-reset` work around errata described in
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
-"Options" section says what each does.
+"Options" section says what each does and which entry it is for.
 
 The provider keeps up the link to every neighbor that a ROSE route
 names, because X.25 expects this of the link under its packet layer.  It
@@ -1602,16 +1603,16 @@ frames, and an I frame must be a command.
 A far end that has no link with this station says so with a DM, which
 ends a circuit that is up.  The reason in `Closed` then says whether the
 far end had acknowledged everything the client wrote.  If it had, the
-reason is `DM_ALL_ACKNOWLEDGED`, which is what a client sees when the
-far end hung up and its DISC was lost.  If it had not, the reason is
+reason is `DM_ALL_ACKNOWLEDGED`, as it is when the far end hung up and
+its DISC was lost.  If it had not, the reason is
 `RESET`, and some of what the client wrote may not have arrived.  The
 reason `DISCONNECTED` says that the far end sent DISC.
 
 **NET/ROM.**  INP3 is a way of learning NET/ROM routes, not a
 separate protocol.  A NET/ROM address names a node and a user, and a
 call is addressed to the node.  Rejecting a call sends a CONNECT ACK
-with the choke flag.  NET/ROM has no reset of its own; a reset ends
-the circuit.  The transport timeout and the wait after a choke are
+with the choke flag.  A NET/ROM reset ends the circuit, where a ROSE
+reset leaves the call up.  The transport timeout and the wait after a choke are
 from one second to one hour, and the idle timeout at most a day.
 
 **ROSE.**  A ROSE station is an X.121 address together with an AX.25
