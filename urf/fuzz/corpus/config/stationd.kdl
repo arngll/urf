@@ -8,16 +8,11 @@
 // offers, telnet and SSH among them, and stationd binds those addresses
 // on its behalf when it attaches; a service named in both places
 // would be a service with two owners.  What is left is what stationd
-// needs to be itself: who it is, where it listens for ubbnode, and
-// where packetd is.
+// needs to be itself: who it is, and where packetd is.
 
 station {
     id "KZ2X"
     storage "/var/lib/stationd"
-}
-
-sessions {
-    address unix "/run/stationd/sessions.sock"
 }
 
 tnc {
