@@ -16,6 +16,9 @@ use crate::owner::{self, Owner};
 use crate::service::{self, Rights};
 use crate::socket::{LONGEST_ADDRESS, copy_out};
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(target_env = "gnu")]
 unsafe extern "C" {
     fn __chk_fail() -> !;

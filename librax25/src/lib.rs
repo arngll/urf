@@ -33,7 +33,6 @@ mod monitor;
 mod owner;
 mod ports;
 mod procnet;
-#[cfg(not(test))]
 mod receive;
 mod rose;
 #[cfg(not(test))]
