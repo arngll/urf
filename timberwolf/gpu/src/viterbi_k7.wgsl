@@ -36,7 +36,7 @@ var<workgroup> metrics: array<f32, 128>; // [0..64) = current, [64..128) = next
 // Compute the encoder's output bits, as (g1, g2), for a (state, input_bit)
 // pair.
 fn encode(state: u32, input: u32) -> vec2<u32> {
-    let reg = (state << 1u) | input;
+    let reg = (input << 6u) | state;
     let g1 = countOneBits(reg & G1) & 1u;
     let g2 = countOneBits(reg & G2) & 1u;
     return vec2<u32>(g1, g2);

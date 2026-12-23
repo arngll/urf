@@ -961,9 +961,9 @@ step's total |LLR|.  The ratio is the agreement between the decided path
 and the symbols, weighted by their confidence, and is 1 for a codeword
 stream on a clean channel.  A stream that is not a codeword cannot be
 fitted as well.  With random K=7 data, Gaussian noise and 256-step
-windows, a stream turned by a quarter turn scores 0.75-0.79 at Es/N0 10
-dB, and 0.82-0.86 at 0 dB, where noise reduces the difference between
-paths.  The codeword stream scores 0.96 and above at 4 dB and 0.85-0.90
+windows, a stream turned by a quarter turn scores 0.76-0.80 at Es/N0 10
+dB, and 0.83-0.86 at 0 dB, where noise reduces the difference between
+paths.  The codeword stream scores 0.95 and above at 4 dB and 0.85-0.90
 at 0 dB.  A codeword stream with one coded bit in eight contradicted,
 which the decoder still decodes, scores 0.75.
 
@@ -985,9 +985,9 @@ Resetting the survivors at the start of each keying would not help, as
 it would only change which turned keyings decode to frames.
 
 Noise also fits the decoder's path fairly well.  Over 400000 steps of
-symbols drawn at random, the agreement has a median of 0.851 and a
-maximum of 0.875, whatever the scale of the symbols.  In a stretch with
-no keying, the agreement is therefore above 0.85 about half of the time,
+symbols drawn at random, the agreement has a median of 0.855 and a
+maximum of 0.879, whatever the scale of the symbols.  In a stretch with
+no keying, the agreement is therefore above 0.85 more often than not,
 and a frame completed then is accepted if its FCS checks by chance.
 Seed 58 of QPSK 16000's K=7 HDLC drift case at -6 dB decoded such a
 frame, 14 bytes opened by a single flag.  Its path agreed at 0.858, and
@@ -1000,7 +1000,7 @@ bit does not work either: it lost 3837 genuine frames.
 
 Each K=7 decoder therefore reports with each bit one of three degrees of
 fit (`coding::Fit`).  At 0.85 or below, the path fits no better than a
-quarter turn of a codeword would.  Up to 0.875 it fits as well as noise
+quarter turn of a codeword would.  Up to 0.88 it fits as well as noise
 does, and above that it fits as a codeword does.  In the first case the
 path refuses every frame that it completes, and in the second it refuses
 an HDLC frame that was opened by a single flag.  The number of flags
@@ -1172,7 +1172,7 @@ states through the preamble, and settled on either pairing as the sync
 word arrived, which garbled it on every hypothesis.
 
 The coded preamble therefore has to carry timing.  0xdd is coded to the
-four-symbol pattern `(0,0),(0,0),(1,1),(0,0)`.  Both rails are equal,
+four-symbol pattern `(1,1),(0,0),(0,0),(0,0)`.  Both rails are equal,
 but under the stagger the pattern is not a tone, and it repeats within
 the four symbols of the preamble measurement.  Every octet that has a
 period of four symbols is coded to equal rails, so none of them gives

@@ -101,7 +101,7 @@ const AGREEMENT_STEPS: f32 = 256.0;
 
 const AGREEING_ABOVE: f32 = 0.85;
 
-const NOISE_FITS_UP_TO: f32 = 0.875;
+const NOISE_FITS_UP_TO: f32 = 0.88;
 
 #[derive(Default)]
 struct Agreement {

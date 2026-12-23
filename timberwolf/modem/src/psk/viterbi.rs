@@ -26,7 +26,7 @@ pub const TAIL: usize = K - 1;
 ///
 /// Returns (g1_out, g2_out) as booleans.
 fn outputs(state: u8, input: bool) -> (bool, bool) {
-    let reg = (state << 1) | u8::from(input);
+    let reg = (u8::from(input) << (K - 1)) | state;
     let g1 = (reg & G1).count_ones() & 1 != 0;
     let g2 = (reg & G2).count_ones() & 1 != 0;
     (g1, g2)
