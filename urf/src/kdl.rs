@@ -498,4 +498,29 @@ mod tests {
         assert_eq!(address(r#"address url"#), refused("url"));
         assert_eq!(address("address"), refused(""));
     }
+
+    #[test]
+    fn a_configuration_file_is_read_and_parsed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kissemud.kdl");
+        std::fs::write(&path, "id \"KZ2X\"\n").unwrap();
+        let id = read(&path, |text| Ok(kdl_str(&parsed(text)?, "id")?));
+        assert_eq!(id.unwrap(), Some("KZ2X".to_owned()));
+    }
+
+    #[test]
+    fn a_configuration_file_that_cannot_be_read_or_parsed_is_named_with_the_reason() {
+        use std::error::Error as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kissemud.kdl");
+        let shown = path.display();
+        let absent = read(&path, |_| Ok(())).unwrap_err();
+        assert_eq!(absent.to_string(), format!("reading {shown}"));
+        assert_eq!(absent.source().unwrap().to_string(), "No such file or directory (os error 2)");
+        std::fs::write(&path, "").unwrap();
+        let refused = read(&path, |_| required(None::<()>, "daemon")).unwrap_err();
+        assert_eq!(refused.to_string(), format!("parsing {shown}"));
+        assert_eq!(refused.source().unwrap().to_string(), "missing daemon");
+    }
 }
