@@ -324,11 +324,13 @@ pub struct Route {
 }
 
 impl Route {
-    pub fn same_as(&self, other: &Self) -> bool {
+    pub(crate) fn is_alternate_of(&self, other: &Self) -> bool {
         let digits = usize::try_from(self.digits.get()).unwrap_or(DIGITS);
-        self.digits == other.digits
-            && self.prefix.agrees_with(&other.prefix, digits)
-            && (self.neighbor, &self.port) == (other.neighbor, &other.port)
+        self.digits == other.digits && self.prefix.agrees_with(&other.prefix, digits)
+    }
+
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.is_alternate_of(other) && (self.neighbor, &self.port) == (other.neighbor, &other.port)
     }
 }
 

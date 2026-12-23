@@ -30,7 +30,7 @@ restarts.
 
 | Command | Does |
 |---|---|
-| `packetctl apply` | Sends `Configure` with the whole identity from the file, then makes packetd's configured neighbors and ROSE routes match the file, by removing those the file does not list and adding those it does.  A route that is already there keeps its place in the order.  What packetd has learned is left alone.  Prints the generation in force. |
+| `packetctl apply` | Makes packetd's configured neighbors and ROSE routes match the file, by removing those the file does not list and adding those it does, then sends `Configure` with the whole identity from the file.  The identity goes last so that a node that starts knows its neighbors before it answers them, and it is sent even if packetd refuses a neighbor or a route.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without connecting to packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |

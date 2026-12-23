@@ -122,8 +122,13 @@ impl Identity {
     }
 
     pub async fn apply(&self, handle: &Handle) -> Result<u64, Error> {
+        let routed = self.apply_neighbors_and_routes(handle).await;
         let configure = Configure { identity: self.station.clone(), expected_generation: None };
         let generation = handle.configure(configure).await?;
+        routed.map(|()| generation)
+    }
+
+    async fn apply_neighbors_and_routes(&self, handle: &Handle) -> Result<(), Error> {
         for stale in stale_routes(&handle.routes().await?.rose, &self.routes) {
             handle.route_remove(stale).await?;
         }
@@ -136,7 +141,7 @@ impl Identity {
         for route in &self.routes {
             handle.route_add(route.clone()).await?;
         }
-        Ok(generation)
+        Ok(())
     }
 }
 
@@ -190,12 +195,18 @@ fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<Neighbo
 }
 
 fn stale_routes(there: &[rose::Route], wanted: &[rose::Route]) -> Vec<RouteRemove> {
-    let stale = there.iter().filter(|route| !lists(wanted, route));
-    stale.cloned().map(RouteRemove::Rose).collect()
-}
-
-fn lists(routes: &[rose::Route], route: &rose::Route) -> bool {
-    routes.iter().any(|listed| listed.same_as(route))
+    let mut kept: Vec<&rose::Route> = Vec::new();
+    let mut stale = Vec::new();
+    for route in there {
+        let before = kept.iter().filter(|other| other.is_alternate_of(route)).count();
+        let next = wanted.iter().filter(|other| other.is_alternate_of(route)).nth(before);
+        if next.is_some_and(|next| next.same_as(route)) {
+            kept.push(route);
+        } else {
+            stale.push(RouteRemove::Rose(route.clone()));
+        }
+    }
+    stale
 }
 
 #[cfg(test)]
