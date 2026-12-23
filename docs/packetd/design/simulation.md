@@ -56,8 +56,15 @@ that starts an OS thread running the component's run loop.  The
 simulation passes one that keeps the component, so that the simulation
 can step it itself.
 
-The one source of randomness in the daemon, the ARNGLL nonce, is drawn
-through the same injection, which the simulation seeds.
+ROSE puts a random byte in the identifier of each call it places.  It
+gets the byte from a function in its `Setup`.  The daemon passes one
+that reads the operating system's generator, and the simulation passes
+one that always gives zero.  packetd has two other uses for random
+bytes, the nonces of ARNGLL's beacon requests and the instance and key
+from which the session interface makes its descriptors.  Both are read
+directly from the operating system's generator.  They cannot make a
+seed's runs differ, because the simulation runs neither ARNGLL nor the
+session interface.
 
 ## Target architecture
 
@@ -90,10 +97,10 @@ through the same injection, which the simulation seeds.
   frames.  At seeded moments the channel also resets a port, as a modem
   does when it goes away and comes back.  Sessions attach through
   `session::attach`, as they do in the link-thread tests.
-- `tools/sim.sh` runs the seeds, 500 by default, and fails with the name
-  of the first seed that fails.  A seed that is run twice gives the same
-  trace.  The script checks that on a sample: for every seed that is a
-  multiple of 50, it runs each call twice.
+- `tools/sim.sh -p packetd` runs the seeds, 500 by default, and fails
+  with the name of the first seed that fails.  A seed that is run twice
+  gives the same trace.  The script checks that on a sample: for every
+  seed that is a multiple of 50, it runs each call twice.
 
 ## Properties per seed
 
@@ -122,8 +129,13 @@ once, as on one channel.
 
 ## Running it
 
-`tools/sim.sh` runs 500 seeds from `SIM_FIRST`.  Each seed runs four
-times:
+`tools/sim.sh` runs two simulations, this one and stationd's, in which
+two stations forward mail to each other.  stationd's is described under
+"Mail simulation" in
+[quality-gates.md](../../stationd/design/quality-gates.md).
+`tools/sim.sh -p packetd` runs this one alone, for `SIM_SEEDS` seeds
+(500 by default) starting with `SIM_FIRST` (0 by default).  Each seed
+runs four times:
 
 - N7LEM calls NJ7P as a station, over an AX.25 link.
 - N7LEM's node calls NJ7P's over a NET/ROM circuit.  Each node has one
