@@ -39,6 +39,7 @@ pub(crate) enum Response {
     StoreMessage {
         from: station::Callsign,
         to: Vec<message::Destination>,
+        message_id: Option<String>,
         subject: String,
         body: String,
         attachments: Vec<urf::mail::Attachment>,
@@ -277,9 +278,9 @@ impl Session {
     ) -> Vec<Response> {
         if line.trim() == "." {
             // End of data — extract the message
-            let crate::rfc822::Content { subject, body, attachments } =
+            let crate::rfc822::Content { message_id, subject, body, attachments } =
                 crate::rfc822::Content::parse(&lines.join("\r\n"));
-            vec![Response::StoreMessage { from, to, subject, body, attachments }]
+            vec![Response::StoreMessage { from, to, message_id, subject, body, attachments }]
         } else {
             lines.push(crate::wire::unstuffed(line).to_owned());
             self.state = State::Data { from, to, lines };
@@ -320,6 +321,7 @@ fn here(at: &message::At, node_id: &station::Id) -> bool {
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 
+use sha2_11::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
@@ -420,7 +422,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
                     send_smtp_responses(&mut self.lines, &confirm_actions).await?;
                 }
-                Response::StoreMessage { from, to, subject, body, attachments } => {
+                Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let Some(fwd) = self.forward else {
                         self.lines.line("451 Forwarding not configured").await?;
@@ -431,7 +433,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     let mut succeeded = 0u32;
                     let mut failed_recipients = Vec::new();
                     for (idx, recipient) in to.iter().enumerate() {
-                        let bid = bid(self.node_id, received_at, idx);
+                        let bid = message_id.as_ref().map_or_else(
+                            || bid(self.node_id, received_at, idx),
+                            |message_id| resent_bid(self.node_id, from, recipient, message_id),
+                        );
                         let delivery = urf::mail::Delivery {
                             msg_type: message::Type::Personal,
                             from: from.as_str().into(),
@@ -441,7 +446,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             body: body.clone(),
                             attachments: attachments.clone(),
                         };
-                        if let Err(e) = fwd.receive_message(delivery).await {
+                        if let Err(e) = stored(fwd, delivery).await {
                             log::error!("SMTP: failed to forward message to {recipient}: {e}");
                             failed_recipients.push(recipient.to_string());
                         } else {
@@ -451,8 +456,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     if succeeded > 0 {
                         // At least one recipient was delivered.  Respond
                         // 250 so that the client does not retry, because
-                        // a retry would be given new BIDs and would store
-                        // the delivered messages again.
+                        // a retry without a Message-ID would be given new
+                        // BIDs and would store the delivered messages again.
                         if !failed_recipients.is_empty() {
                             log::warn!(
                                 "SMTP: partial delivery — {succeeded} OK, {} failed: {}",
@@ -475,6 +480,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         }
         Ok(ControlFlow::Continue(()))
     }
+}
+
+async fn stored(
+    forward: &urf::mail::forward::Handle,
+    delivery: urf::mail::Delivery,
+) -> Result<(), urf::mail::forward::Error> {
+    use urf::mail::forward::{Error, Rejection};
+    match forward.receive_message(delivery).await {
+        Ok(_) | Err(Error::Rejected(Rejection::DuplicateBid(_))) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn resent_bid(
+    node: &station::Id,
+    from: &station::Callsign,
+    recipient: &message::Destination,
+    message_id: &str,
+) -> message::Bid {
+    let message::Columns { to, at } = recipient.columns();
+    let digest = Sha256::digest(format!("{from}\0{to}\0{at}\0{message_id}"));
+    let hash = hex::encode_upper(&digest[..8]);
+    message::Bid::new(&format!("{node}_SMTP_{hash}")).expect("a BID the node makes has no spaces")
 }
 
 fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
@@ -529,6 +557,7 @@ mod tests {
             .execute(&[Response::StoreMessage {
                 from: urf::test_util::who("W1AW"),
                 to: vec![urf::test_util::station("N7LEM", "")],
+                message_id: None,
                 subject: "Clock".into(),
                 body: "A message".into(),
                 attachments: Vec::new(),
@@ -771,6 +800,7 @@ mod tests {
             vec![Response::StoreMessage {
                 from: urf::test_util::who("SYSOP"),
                 to: vec![urf::test_util::station("VK2DOT", "")],
+                message_id: None,
                 subject: "Test".into(),
                 body: "Body text".into(),
                 attachments: Vec::new(),
@@ -863,6 +893,7 @@ mod tests {
             vec![Response::StoreMessage {
                 from: urf::test_util::who("SYSOP"),
                 to: vec![urf::test_util::station("VK2DOT", "")],
+                message_id: None,
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
                 attachments: Vec::new(),
@@ -900,6 +931,7 @@ mod tests {
             vec![Response::StoreMessage {
                 from: urf::test_util::who("SYSOP"),
                 to: vec![urf::test_util::station("VK2DOT", "")],
+                message_id: None,
                 subject: "Report".into(),
                 body: "See the file.".into(),
                 attachments: vec![urf::mail::Attachment::new(
@@ -944,6 +976,7 @@ mod tests {
             vec![Response::StoreMessage {
                 from: urf::test_util::who("SYSOP"),
                 to: vec![urf::test_util::station("DST", "")],
+                message_id: None,
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),
                 attachments: Vec::new(),

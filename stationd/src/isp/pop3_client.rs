@@ -56,11 +56,11 @@ fn first_address(addresses: Option<AddressList<'_>>) -> String {
 impl ReceivedEmail {
     fn parse(raw: &str) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
-            let stationd::rfc822::Content { subject, body, attachments } =
+            let stationd::rfc822::Content { subject, body, attachments, .. } =
                 stationd::rfc822::Content::unparsed(raw);
             return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
-        let stationd::rfc822::Content { subject, body, attachments } =
+        let stationd::rfc822::Content { subject, body, attachments, .. } =
             stationd::rfc822::Content::of(&message);
         Self {
             from: first_address(message.from()),

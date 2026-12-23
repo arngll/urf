@@ -102,3 +102,10 @@ N7LEM.
 
 A message that the SMTP server accepts is a `Delivery`, whose
 destination is the same `Destination` that a header holds.
+
+A client that did not hear the answer to its message sends the message
+again.  So that the second copy is not stored beside the first, the BID
+of a message that has a `Message-ID` is made from that, the sender and
+the recipient, and the copy is answered 250 and dropped.  A message with
+no `Message-ID` gets a BID from the time it arrived, because the same
+text sent twice may be meant as two messages.

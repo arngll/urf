@@ -29,6 +29,7 @@ pub fn local_part(addr: &str) -> &str {
 }
 
 pub struct Content {
+    pub message_id: Option<String>,
     pub subject: String,
     pub body: String,
     pub attachments: Vec<urf::mail::Attachment>,
@@ -46,11 +47,17 @@ impl Content {
     }
 
     pub fn unparsed(raw: &str) -> Self {
-        Self { subject: String::new(), body: raw.replace("\r\n", "\n"), attachments: Vec::new() }
+        Self {
+            message_id: None,
+            subject: String::new(),
+            body: raw.replace("\r\n", "\n"),
+            attachments: Vec::new(),
+        }
     }
 
     pub fn of(message: &mail_parser::Message<'_>) -> Self {
         Self {
+            message_id: message.message_id().map(str::to_owned),
             subject: message.subject().unwrap_or_default().to_string(),
             body: message.body_text(0).map(|text| text.replace("\r\n", "\n")).unwrap_or_default(),
             attachments: message

@@ -227,9 +227,16 @@ impl Model {
     fn data(&mut self, mut lines: Vec<String>, op: &Op) -> Vec<Response> {
         if matches!(op, Op::Fixed(Fixed::Dot)) {
             let (from, to) = self.transaction.take().expect("DATA follows a transaction");
-            let crate::rfc822::Content { subject, body, attachments } =
+            let crate::rfc822::Content { message_id, subject, body, attachments } =
                 crate::rfc822::Content::parse(&lines.join("\r\n"));
-            return vec![Response::StoreMessage { from, to, subject, body, attachments }];
+            return vec![Response::StoreMessage {
+                from,
+                to,
+                message_id,
+                subject,
+                body,
+                attachments,
+            }];
         }
         let text = line(op);
         lines.push(match text.strip_prefix('.') {

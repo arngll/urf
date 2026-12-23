@@ -57,6 +57,7 @@ igd-next = { workspace = true, features = ["aio_tokio"] }
 webpki-roots.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 crc32fast.workspace = true
+sha2-11.workspace = true
 mail-builder.workspace = true
 mime_guess = { workspace = true }
 
