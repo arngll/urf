@@ -320,7 +320,7 @@ where
 
     while let Some(result) = conn.lines.next().await {
         let line = result?;
-        for action in conn.session.process_line(&line) {
+        for action in conn.session.process_line(&String::from_utf8_lossy(&line)) {
             match action {
                 Response::Reply(text) => conn.line(&text).await?,
                 Response::MultiLine(lines) => {
@@ -335,7 +335,7 @@ where
                 Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
                 Response::Close => {
                     conn.update();
-                    return Ok(());
+                    return Ok(conn.lines.flush().await?);
                 }
             }
         }

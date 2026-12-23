@@ -7,13 +7,14 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio_rustls::server::TlsStream;
-use tokio_util::codec::{Framed, LinesCodec};
+use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
@@ -159,18 +160,30 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Line(#[from] tokio_util::codec::LinesCodecError),
+    Line(#[from] AnyDelimiterCodecError),
 }
 
-pub struct Lines<S>(Framed<S, LinesCodec>);
+pub const MAX_LINE_LEN: usize = 1 << 20;
+
+pub struct Lines<S>(Framed<S, AnyDelimiterCodec>);
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
     pub fn new(stream: S) -> Self {
-        Self(Framed::new(stream, LinesCodec::new_with_max_length(4096)))
+        let codec =
+            AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), b"\r\n".to_vec(), MAX_LINE_LEN);
+        Self(Framed::new(stream, codec))
     }
 
-    pub async fn next(&mut self) -> Option<Result<String, Error>> {
-        self.0.next().await.map(|line| line.map_err(Error::from))
+    pub async fn next(&mut self) -> Option<Result<Bytes, Error>> {
+        if let Err(e) = self.flush().await {
+            return Some(Err(e.into()));
+        }
+        let line = self.0.next().await?;
+        Some(line.map(without_return).map_err(Error::from))
+    }
+
+    pub async fn flush(&mut self) -> Result<(), std::io::Error> {
+        self.0.get_mut().flush().await
     }
 
     pub async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
@@ -184,6 +197,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
     pub fn stream(&mut self) -> &mut S {
         self.0.get_mut()
     }
+}
+
+fn without_return(mut line: Bytes) -> Bytes {
+    if line.ends_with(b"\r") {
+        line.truncate(line.len() - 1);
+    }
+    line
 }
 
 /// A command line as the mail protocols spell it: the verb, upper-cased,

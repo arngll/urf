@@ -113,7 +113,12 @@ and the message stays here: `vk2dot@n7lem`, `vk2dot@n7lem-1` and
 `vk2dot@n7lem.ampr.org` are all VK2DOT here at N7LEM.
 
 A message that the SMTP server accepts is a `Delivery`, whose
-destination is the same `Destination` that a header holds.
+destination is the same `Destination` that a header holds.  The server
+keeps the lines of a message as octets until the message is complete,
+because the character set of a body is named in the message's own
+headers.  A line may be up to 1 MiB long, which is far more than the 1000
+octets of RFC 5321, because mail programs that put a paragraph on one
+line do pass that limit.  A longer line ends the connection.
 
 A client that did not hear the answer to its message sends the message
 again.  So that the second copy is not stored beside the first, the BID

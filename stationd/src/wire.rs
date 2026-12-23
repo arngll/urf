@@ -31,8 +31,8 @@ pub(crate) fn crlf(text: &str) -> String {
 }
 
 /// A received line with its leading dot taken back off.
-pub fn unstuffed(line: &str) -> &str {
-    line.strip_prefix('.').filter(|rest| !rest.is_empty()).unwrap_or(line)
+pub fn unstuffed(line: &[u8]) -> &[u8] {
+    line.strip_prefix(b".").filter(|rest| !rest.is_empty()).unwrap_or(line)
 }
 
 #[cfg(test)]
@@ -47,9 +47,9 @@ mod tests {
 
     #[test]
     fn a_leading_dot_on_a_line_with_more_is_taken_off() {
-        assert_eq!(unstuffed("..hidden"), ".hidden");
-        assert_eq!(unstuffed("plain"), "plain");
-        assert_eq!(unstuffed(".one"), "one");
-        assert_eq!(unstuffed(""), "");
+        assert_eq!(unstuffed(b"..hidden"), b".hidden");
+        assert_eq!(unstuffed(b"plain"), b"plain");
+        assert_eq!(unstuffed(b".one"), b"one");
+        assert_eq!(unstuffed(b""), b"");
     }
 }

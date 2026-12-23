@@ -25,7 +25,7 @@ pub(crate) enum State {
     /// At least one RCPT TO received.
     RcptTo { from: station::Callsign, to: Vec<message::Destination> },
     /// DATA mode: collecting message lines until lone ".".
-    Data { from: station::Callsign, to: Vec<message::Destination>, lines: Vec<String> },
+    Data { from: station::Callsign, to: Vec<message::Destination>, lines: Vec<Vec<u8>> },
 }
 
 /// Actions produced by the SMTP session for the caller to handle.
@@ -82,7 +82,9 @@ impl Session {
     }
 
     /// Process one line of input from the client.
-    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub(crate) fn process_line(&mut self, line: &(impl AsRef<[u8]> + ?Sized)) -> Vec<Response> {
+        let octets = line.as_ref();
+        let line = &String::from_utf8_lossy(octets);
         match std::mem::replace(&mut self.state, State::Ready) {
             state @ (State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. }) => {
                 self.state = state;
@@ -90,7 +92,7 @@ impl Session {
             }
             State::AuthUser => self.handle_auth_user(line),
             State::AuthPass(username) => Self::handle_auth_pass(&username, line),
-            State::Data { from, to, lines } => self.handle_data_line(from, to, lines, line),
+            State::Data { from, to, lines } => self.handle_data_line(from, to, lines, octets),
         }
     }
 
@@ -273,13 +275,13 @@ impl Session {
         &mut self,
         from: station::Callsign,
         to: Vec<message::Destination>,
-        mut lines: Vec<String>,
-        line: &str,
+        mut lines: Vec<Vec<u8>>,
+        line: &[u8],
     ) -> Vec<Response> {
-        if line == "." {
+        if line == b"." {
             // End of data — extract the message
             let crate::rfc822::Content { message_id, subject, body, attachments } =
-                crate::rfc822::Content::parse(&lines.join("\r\n"));
+                crate::rfc822::Content::parse(&lines.join(&b"\r\n"[..]));
             vec![Response::StoreMessage { from, to, message_id, subject, body, attachments }]
         } else {
             lines.push(crate::wire::unstuffed(line).to_owned());
@@ -385,7 +387,7 @@ where
         }
     }
 
-    Ok(())
+    Ok(conn.lines.flush().await?)
 }
 
 async fn send_smtp_responses<S>(

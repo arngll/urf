@@ -97,9 +97,6 @@ pub fn start_isp_gateway(
     })
 }
 
-/// Maximum line length accepted from a POP3/SMTP server.
-const MAX_ISP_LINE_LEN: usize = 1 << 20;
-
 fn client_connector() -> TlsConnector {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let config = urf::tls::client().with_root_certificates(roots).with_no_client_auth();
@@ -113,8 +110,11 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
 type Lines = Framed<Box<dyn Wire>, AnyDelimiterCodec>;
 
 fn lines(io: Box<dyn Wire>) -> Lines {
-    let codec =
-        AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), b"\r\n".to_vec(), MAX_ISP_LINE_LEN);
+    let codec = AnyDelimiterCodec::new_with_max_length(
+        b"\n".to_vec(),
+        b"\r\n".to_vec(),
+        urf::serve::MAX_LINE_LEN,
+    );
     Framed::new(io, codec)
 }
 

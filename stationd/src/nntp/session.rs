@@ -111,7 +111,7 @@ pub(crate) struct Session {
     /// Message IDs for the current group (set by caller after FetchGroup).
     article_ids: Vec<message::Id>,
     /// Lines collected during POST.
-    post: Option<(station::Callsign, Vec<String>)>,
+    post: Option<(station::Callsign, Vec<Vec<u8>>)>,
     /// Username from AUTHINFO USER (waiting for PASS).
     pending_user: Option<station::Callsign>,
 }
@@ -157,9 +157,14 @@ impl Session {
     }
 
     /// Process one line of input from the client.
-    pub(crate) fn process_line(&mut self, line: &str, now: Timestamp) -> Vec<Response> {
+    pub(crate) fn process_line(
+        &mut self,
+        line: &(impl AsRef<[u8]> + ?Sized),
+        now: Timestamp,
+    ) -> Vec<Response> {
+        let line = line.as_ref();
         if let Some((operator, mut lines)) = self.post.take() {
-            if line == "." {
+            if line == b"." {
                 return Self::finish_post(&operator, &lines);
             }
             lines.push(crate::wire::unstuffed(line).to_owned());
@@ -167,7 +172,8 @@ impl Session {
             return Vec::new();
         }
 
-        let (cmd, rest) = urf::serve::command_and_args(line);
+        let line = String::from_utf8_lossy(line);
+        let (cmd, rest) = urf::serve::command_and_args(&line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         match cmd.as_str() {
@@ -373,8 +379,8 @@ impl Session {
         vec![asked.unwrap_or_else(|refused| refused)]
     }
 
-    fn finish_post(operator: &station::Callsign, lines: &[String]) -> Vec<Response> {
-        let raw = lines.join("\r\n");
+    fn finish_post(operator: &station::Callsign, lines: &[Vec<u8>]) -> Vec<Response> {
+        let raw = lines.join(&b"\r\n"[..]);
         let article = mail_parser::MessageParser::default().parse(&raw);
         let categories: Vec<_> = article
             .as_ref()

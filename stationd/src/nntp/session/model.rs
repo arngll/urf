@@ -103,7 +103,7 @@ fn reply(text: impl Into<String>) -> Response {
 struct Model {
     login: Option<station::Callsign>,
     pending: Option<station::Callsign>,
-    post: Option<Vec<String>>,
+    post: Option<Vec<Vec<u8>>>,
     group: Option<message::Recipient>,
     articles: Vec<message::Id>,
     current: Option<message::Id>,
@@ -154,13 +154,14 @@ impl Model {
         }
     }
 
-    fn posting(&mut self, mut lines: Vec<String>, op: &Op) -> Vec<Response> {
+    fn posting(&mut self, mut lines: Vec<Vec<u8>>, op: &Op) -> Vec<Response> {
         if matches!(op, Op::Fixed(Fixed::Dot)) {
             let operator = self.login.expect("a post is made logged in");
             return Session::finish_post(&operator, &lines);
         }
         let text = line(op);
-        lines.push(if text.starts_with("..") { text[1..].to_owned() } else { text });
+        let text = if text.starts_with("..") { text[1..].to_owned() } else { text };
+        lines.push(text.into_bytes());
         self.post = Some(lines);
         Vec::new()
     }

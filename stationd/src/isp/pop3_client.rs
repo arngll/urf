@@ -59,7 +59,7 @@ impl ReceivedEmail {
     fn parse(raw: &[u8]) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
             let stationd::rfc822::Content { subject, body, attachments, .. } =
-                stationd::rfc822::Content::unparsed(&String::from_utf8_lossy(raw));
+                stationd::rfc822::Content::unparsed(raw);
             return Self {
                 message_id: None,
                 date: None,

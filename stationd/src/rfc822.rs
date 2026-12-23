@@ -36,21 +36,22 @@ pub struct Content {
 }
 
 impl Content {
-    pub fn parse(raw: &str) -> Self {
-        let mut input = raw;
-        let field_name = take_while(1.., |c: char| c.is_ascii_graphic() && c != ':');
-        let header: Result<&str, ContextError> = terminated(field_name, ':').parse_next(&mut input);
+    pub fn parse(raw: &(impl AsRef<[u8]> + ?Sized)) -> Self {
+        let mut input = raw.as_ref();
+        let field_name = take_while(1.., |c: u8| c.is_ascii_graphic() && c != b':');
+        let header: Result<&[u8], ContextError> =
+            terminated(field_name, b':').parse_next(&mut input);
         if header.is_err() {
             return Self::unparsed(raw);
         }
         MessageParser::default().parse(raw).map_or_else(|| Self::unparsed(raw), |m| Self::of(&m))
     }
 
-    pub fn unparsed(raw: &str) -> Self {
+    pub fn unparsed(raw: &(impl AsRef<[u8]> + ?Sized)) -> Self {
         Self {
             message_id: None,
             subject: String::new(),
-            body: raw.replace("\r\n", "\n"),
+            body: String::from_utf8_lossy(raw.as_ref()).replace("\r\n", "\n"),
             attachments: Vec::new(),
         }
     }
@@ -310,12 +311,12 @@ mod tests {
 
             #[test]
             fn any_text_is_content(
-                text in any::<String>(),
+                octets in any::<Vec<u8>>(),
                 headers in "([A-Za-z-]{1,12}: [^\r\n]{0,40}\r\n){0,5}",
-                body in any::<String>(),
+                body in any::<Vec<u8>>(),
             ) {
-                let _ = Content::parse(&text);
-                let _ = Content::parse(&format!("{headers}\r\n{body}"));
+                let _ = Content::parse(&octets);
+                let _ = Content::parse(&[headers.as_bytes(), b"\r\n", body.as_slice()].concat());
             }
         }
     }

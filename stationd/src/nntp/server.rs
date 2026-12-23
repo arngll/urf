@@ -85,7 +85,7 @@ where
                 Response::FetchNewNews { wildmat, since } => {
                     conn.new_news(&wildmat, since).await?;
                 }
-                Response::Close => return Ok(()),
+                Response::Close => return Ok(conn.lines.flush().await?),
             }
         }
     }
