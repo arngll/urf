@@ -21,6 +21,22 @@ impl Channels {
         }
     }
 
+    pub fn narrow<'a>(
+        self,
+        to: Channels,
+        samples: &'a [f32],
+        first: &'a mut Vec<f32>,
+    ) -> &'a [f32] {
+        match (self, to) {
+            (Self::Stereo, Self::Mono) => {
+                first.clear();
+                first.extend(samples.iter().step_by(2));
+                first
+            }
+            (Self::Mono, _) | (Self::Stereo, Self::Stereo) => samples,
+        }
+    }
+
     pub fn interleave_mono(self, mono: Vec<f32>) -> Vec<f32> {
         match self {
             Self::Mono => mono,
@@ -214,6 +230,21 @@ mod tests {
         let read = rx.read(&mut received);
         assert_eq!(read, 5);
         assert_eq!(received, sent);
+    }
+
+    #[test]
+    fn stereo_narrows_to_its_first_channel_and_nothing_else_changes() {
+        let samples = [1.0, 2.0, 3.0, 4.0];
+        let narrowed = |from: Channels, to| from.narrow(to, &samples, &mut Vec::new()).to_vec();
+        assert_eq!(narrowed(Channels::Stereo, Channels::Mono), [1.0, 3.0]);
+        assert_eq!(narrowed(Channels::Stereo, Channels::Stereo), samples);
+        assert_eq!(narrowed(Channels::Mono, Channels::Mono), samples);
+    }
+
+    #[test]
+    fn mono_audio_leaves_the_second_channel_of_stereo_silent() {
+        assert_eq!(Channels::Stereo.interleave_mono(vec![1.0, 2.0]), [1.0, 0.0, 2.0, 0.0]);
+        assert_eq!(Channels::Mono.interleave_mono(vec![1.0, 2.0]), [1.0, 2.0]);
     }
 
     #[test]

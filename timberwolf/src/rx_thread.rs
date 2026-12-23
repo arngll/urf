@@ -162,16 +162,19 @@ pub fn run_channel(
         }
         _ => None,
     };
+    let audio_channels = modulation.audio_channels();
+    let mut first_channel = Vec::new();
     let heard_as = modulation.modulation_type();
     let mut emitter = FrameEmitter::new(channel_id.to_owned(), frame_tx, shared_telemetry.clone());
 
     for chunk in chunks(audio_rx) {
+        let audio = stream.channels.narrow(audio_channels, &chunk, &mut first_channel);
         let events = match &mut iq {
             Some((adapter, baseband)) => {
-                let len = adapter.to_iq(&chunk, baseband);
+                let len = adapter.to_iq(audio, baseband);
                 receiver.process(Samples::Iq(&baseband[..len]))
             }
-            None => receiver.process(Samples::Real(&chunk)),
+            None => receiver.process(Samples::Real(audio)),
         };
 
         let (sig_rms, noise_rms) = {
@@ -217,14 +220,10 @@ pub fn run_reader(
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
     let muted = muted.unwrap_or_default();
 
-    let hw_channels = usize::from(stream.channels.count());
-    let mut audio_buf = vec![0.0f32; CHUNK_SIZE * hw_channels];
+    let mut audio_buf = vec![0.0f32; CHUNK_SIZE * usize::from(stream.channels.count())];
 
     // Mono extraction buffer for SignalMeter (channel 0 only).
-    let mut mono_buf = match stream.channels {
-        Channels::Mono => None,
-        Channels::Stereo => Some(vec![0.0f32; CHUNK_SIZE]),
-    };
+    let mut mono_buf = Vec::with_capacity(CHUNK_SIZE);
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -240,15 +239,7 @@ pub fn run_reader(
 
         // The signal meter and DCD always use one channel of audio (channel
         // 0).
-        let meter_samples = if let Some(ref mut mono) = mono_buf {
-            let mono_len = n / hw_channels;
-            for i in 0..mono_len {
-                mono[i] = samples[i * hw_channels];
-            }
-            &mono[..mono_len]
-        } else {
-            samples
-        };
+        let meter_samples = stream.channels.narrow(Channels::Mono, samples, &mut mono_buf);
         dcd_tracker.mute(muted.load(Ordering::Acquire));
         let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
