@@ -13,7 +13,7 @@ use urf_protocol::ax25::{
 };
 
 use super::*;
-use crate::testing::addresses::{BEACON, KZ2X_1_LAST, KZ2X_1_WRITTEN};
+use crate::testing::addresses::{BEACON, KZ2X_1, KZ2X_1_LAST, KZ2X_1_WRITTEN};
 
 const AF_PACKET: [u8; 2] = [0x11, 0x00];
 const ARPHRD_AX25: [u8; 2] = [0x03, 0x00];
@@ -132,15 +132,9 @@ fn a_sockaddr_ll_heard_is_eth_p_ax25_the_index_ax25_and_host_or_outgoing_with_no
 #[test]
 fn a_sockaddr_ll_bound_is_named_by_its_index_type_and_hardware_address_in_nineteen_octets() {
     let bound = SockaddrLl::bound(0x0002, 0x4158_0000, id("KZ2X-1"));
-    let expected = [
-        &AF_PACKET[..],
-        &ETH_P_AX25_WRITTEN,
-        &AX0_INDEX,
-        &ARPHRD_AX25,
-        &[0x00, 0x07],
-        &KZ2X_1_WRITTEN,
-    ]
-    .concat();
+    let expected =
+        [&AF_PACKET[..], &ETH_P_AX25_WRITTEN, &AX0_INDEX, &ARPHRD_AX25, &[0x00, 0x07], &KZ2X_1]
+            .concat();
     assert_eq!(bound.name(), expected);
 }
 

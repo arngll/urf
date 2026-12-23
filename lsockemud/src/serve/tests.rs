@@ -732,10 +732,10 @@ async fn an_interface_request_naming_no_interface_of_ours_is_enodev() {
 async fn siocgifhwaddr_gives_each_interfaces_type_and_address() {
     let lsockemud = lsockemud().await;
     let ax0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"ax0", &[])).await;
-    let ax0_address = [0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x62];
+    let ax0_address = [0x03, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x02];
     assert_eq!(answered(&ax0), ifreq(b"ax0", &ax0_address));
     let nr0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"nr0", &[])).await;
-    let nr0_address = [0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x64];
+    let nr0_address = [0x00, 0x00, 0x96, 0xb4, 0x64, 0xb0, 0x40, 0x40, 0x04];
     assert_eq!(answered(&nr0), ifreq(b"nr0", &nr0_address));
     let rose0 = lsockemud.interface(SIOCGIFHWADDR, &ifreq(b"rose0", &[])).await;
     let rose0_address = [0x0e, 0x01, 0x31, 0x00, 0x12, 0x34, 0x56];

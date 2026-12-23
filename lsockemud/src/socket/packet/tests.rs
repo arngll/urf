@@ -10,7 +10,7 @@ use urf::wire::monitor::{Frame as Monitored, How, Observed, Seen, Watch, Watched
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
-use crate::testing::addresses::{BEACON, KZ2X_1_LAST, KZ2X_2_WRITTEN};
+use crate::testing::addresses::{BEACON, KZ2X_1_LAST, KZ2X_2};
 use crate::testing::calls::{bind, getsockopt};
 use crate::testing::interfaces;
 
@@ -176,8 +176,7 @@ fn a_raw_socket_bound_to_an_index_is_named_by_it_ax25_and_the_interfaces_hardwar
     let mut socket = Packet::new(Type::Raw, Frames::Ax25);
     assert_eq!(decide(&mut socket, bind(sockaddr_ll(ETH_P_AX25, AX1_INDEX))), done(&[]));
     let name =
-        [&AF_PACKET[..], &ETH_P_AX25, &AX1_INDEX, &ARPHRD_AX25, &[0x00, 0x07], &KZ2X_2_WRITTEN]
-            .concat();
+        [&AF_PACKET[..], &ETH_P_AX25, &AX1_INDEX, &ARPHRD_AX25, &[0x00, 0x07], &KZ2X_2].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
 }
 

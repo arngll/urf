@@ -129,21 +129,21 @@ fn an_ifreqs_index_is_the_int_at_the_start_of_its_union() {
 }
 
 #[test]
-fn an_ax25_hardware_address_is_arphrd_ax25_and_seven_shifted_octets() {
+fn an_ax25_hardware_address_is_arphrd_ax25_and_the_octets_kissattach_writes() {
     let written = ifreq(NAMED_AX0).with_hardware_address(Address::Ax25(id("KZ2X-1")));
     let expected: [u8; 40] = [
         b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0x00, 0x96, 0xb4, 0x64,
-        0xb0, 0x40, 0x40, 0x62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xb0, 0x40, 0x40, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert_eq!(written.as_bytes(), expected);
 }
 
 #[test]
-fn a_netrom_hardware_address_is_arphrd_netrom_and_seven_shifted_octets() {
+fn a_netrom_hardware_address_is_arphrd_netrom_and_the_octets_nrattach_writes() {
     let written = ifreq(NAMED_AX0).with_hardware_address(Address::Netrom(id("N0CALL-15")));
     let expected: [u8; 40] = [
         b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x9c, 0x60, 0x86,
-        0x82, 0x98, 0x98, 0x7e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x82, 0x98, 0x98, 0x1e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert_eq!(written.as_bytes(), expected);
 }
