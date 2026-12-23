@@ -5568,10 +5568,14 @@ What is unsent is counted in packets: every packet accepted whose last
 frame has not yet gone, wherever in packetd it waits, so a client that
 sees none knows that all it wrote has left.  What is unacknowledged is
 counted in frames.  The link reports both together with how many packets
-it has taken, so a packet on its way to the link is never missed.  A
-circuit within the station has no frames, window or round trip; what is
-unsent on it is what the other end has yet to read, and it is heard
-whenever the other end writes.
+it has taken, so a packet on its way to the link is never missed.  The
+text circuit of an AX.25 link and the circuits under listed PIDs beside
+it each have the link's frames, window, round trip, sequence numbers and
+unacknowledged frames, since the link has one of each; what was taken
+and what is unsent are each circuit's own.  A circuit within the station
+has no frames, window or round trip; what is unsent on it is what the
+other end has yet to read, and it is heard whenever the other end
+writes.
 
 The window and the paclen in force travel with the figures, because an
 option can change either on a live circuit and only the thread that
@@ -5916,7 +5920,9 @@ than paclen, so that it arrives whole.  A packet that would need more
 than the 128 segments the header can count goes in the shortest that
 carry it, up to N1, whatever paclen says.  Without segmentation a packet
 longer than paclen goes in several I frames, each a packet to the far
-end.
+end.  A packet under a listed PID is not cut in that way, because its
+protocol could not put it back together: it goes whole, whatever paclen
+says.  Each circuit on a link has a paclen of its own.
 
 **A circuit's stream.**  One task owns each circuit from the call's
 connection until the circuit is gone.  Until the client attaches, the

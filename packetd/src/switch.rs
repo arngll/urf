@@ -614,7 +614,7 @@ pub(crate) enum Served {
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
-    Circuit(urf::wire::ax25::ClientPid, crate::session::Attachment),
+    Circuit(urf::wire::ax25::ClientPid, crate::session::Attachment, Option<NonZeroU16>),
     Called(crate::session::Attachment, Box<protocol::ax25::Addressed>, Settings<Setting>),
 }
 
@@ -2104,8 +2104,8 @@ impl Handle {
         if self.is_held(&key) {
             return Err(CallRefused::AlreadyLinked);
         }
-        let asked = |params: LinkParams| params.dialing(settings);
-        let serve = move |attachment| Served::Circuit(pid, attachment);
+        let asked = |params: LinkParams| LinkParams { paclen: None, ..params.dialing(settings) };
+        let serve = move |attachment| Served::Circuit(pid, attachment, paclen(settings));
         self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
     }
 

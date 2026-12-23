@@ -2993,7 +2993,7 @@ fn a_call_under_a_listed_pid_joins_the_link_to_a_station() {
     let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Circuit(pid, _)) if pid == ip()));
+    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Circuit(pid, _, None)) if pid == ip()));
     assert!(port_rx.try_recv().is_err(), "nothing is sent for a call that joins a link");
 }
 
@@ -3006,7 +3006,7 @@ fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
     else {
         panic!("a NewLink");
     };
-    assert!(matches!(served, Served::Circuit(pid, _) if pid == ip()));
+    assert!(matches!(served, Served::Circuit(pid, _, None) if pid == ip()));
     assert!(matches!(origin, Origin::Outbound { .. }));
     assert_eq!(handle.link_count(), 1);
 }

@@ -53,9 +53,15 @@ struct Circuit {
     end: session::Attachment,
     dropped: u64,
     told_up: bool,
+    taken: u64,
+    paclen: Option<NonZeroU16>,
 }
 
 impl Circuit {
+    fn new(end: session::Attachment, told_up: bool, paclen: Option<NonZeroU16>) -> Self {
+        Self { end, dropped: 0, told_up, taken: 0, paclen }
+    }
+
     fn take(&mut self, received: session::Received) {
         if self.dropped > 0 {
             match self.end.room() {
@@ -240,6 +246,11 @@ impl Queued {
         held.map_or(0, |held| held.pieces.len().max(usize::from(!held.offered))) + self.again.len()
     }
 
+    fn waiting_from(&self, by: Writer) -> usize {
+        let held = self.held.iter().map(|held| &held.written);
+        held.chain(&self.again).filter(|written| written.by == by).count()
+    }
+
     fn took_one(&mut self) {
         let Some(held) = &mut self.held else {
             return;
@@ -422,6 +433,7 @@ impl LinkThread {
     pub(crate) fn attach(&mut self, session: session::Attachment) {
         let up = self.is_up();
         self.session = Some(session);
+        self.figures.taken = 0;
         if up {
             self.timing.last_data = Some(self.timing.now);
             self.tell_connected();
@@ -447,7 +459,9 @@ impl LinkThread {
                 self.attach_owner(Owner::Rose, rose);
                 self.call_if_settling();
             }
-            switch::Served::Circuit(pid, attachment) => self.serve_circuit(pid, attachment),
+            switch::Served::Circuit(pid, attachment, paclen) => {
+                self.serve_circuit(pid, attachment, paclen);
+            }
         }
     }
 
@@ -476,13 +490,17 @@ impl LinkThread {
         self.handle_frame(frame);
     }
 
-    fn serve_circuit(&mut self, pid: ClientPid, attachment: session::Attachment) {
+    fn serve_circuit(
+        &mut self,
+        pid: ClientPid,
+        attachment: session::Attachment,
+        paclen: Option<NonZeroU16>,
+    ) {
         if self.circuits.contains_key(&pid) {
             attachment.send_closed(session::Closed::AlreadyLinked);
             return;
         }
-        let circuit = Circuit { end: attachment, dropped: 0, told_up: false };
-        self.circuits.insert(pid, circuit);
+        self.circuits.insert(pid, Circuit::new(attachment, false, paclen));
         if self.is_up() {
             self.timing.last_data = Some(self.timing.now);
             self.tell_owners_connected();
@@ -941,19 +959,51 @@ impl LinkThread {
     fn take_data(&mut self, pid: Pid, data: bytes::Bytes, by: Writer) {
         // Accepted here and answered for later: the session is
         // entitled to assume we keep what we take.
-        let paclen = self.paclen.filter(|_| by == Writer::Text);
+        let paclen = self.paclen_asked(by);
         let pid = match by {
             Writer::Client(listed) => listed.into(),
             Writer::Text | Writer::Layer3(_) => pid,
         };
         self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
-        self.figures.taken += 1;
+        self.count_taken(by);
+    }
+
+    fn count_taken(&mut self, by: Writer) {
+        match by {
+            Writer::Text => self.figures.taken += 1,
+            Writer::Client(pid) => {
+                if let Some(circuit) = self.circuits.get_mut(&pid) {
+                    circuit.taken += 1;
+                }
+            }
+            Writer::Layer3(_) => {}
+        }
+    }
+
+    fn paclen_asked(&self, by: Writer) -> Option<NonZeroU16> {
+        match by {
+            Writer::Text => self.paclen,
+            Writer::Client(pid) => self.circuits.get(&pid).and_then(|circuit| circuit.paclen),
+            Writer::Layer3(_) => None,
+        }
+    }
+
+    fn set_paclen(&mut self, by: Writer, paclen: Option<NonZeroU16>) {
+        match by {
+            Writer::Text => self.paclen = paclen,
+            Writer::Client(pid) => {
+                if let Some(circuit) = self.circuits.get_mut(&pid) {
+                    circuit.paclen = paclen;
+                }
+            }
+            Writer::Layer3(_) => {}
+        }
     }
 
     fn handle_request(&mut self, request: session::Request, by: Writer) {
         match request {
             session::Request::Data { pid, data } => self.take_data(pid, data, by),
-            session::Request::Ax25(tuning) => self.tune(tuning),
+            session::Request::Ax25(tuning) => self.tune(tuning, by),
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
             | session::Request::Rose(_)
@@ -965,18 +1015,20 @@ impl LinkThread {
         }
     }
 
-    fn tune(&mut self, tuning: session::Tuning<Setting>) {
+    fn tune(&mut self, tuning: session::Tuning<Setting>, by: Writer) {
         if let session::Ask::Set(setting) = &tuning.ask {
-            self.set(setting);
+            self.set(setting, by);
             self.report_figures();
         }
-        let value = self.value(tuning.ask.name());
+        let value = self.value(tuning.ask.name(), by);
         tuning.answer(value);
     }
 
-    fn set(&mut self, setting: &Setting) {
+    fn set(&mut self, setting: &Setting, by: Writer) {
         match setting {
-            Setting::Paclen(_) => self.paclen = switch::paclen(std::slice::from_ref(setting)),
+            Setting::Paclen(_) => {
+                self.set_paclen(by, switch::paclen(std::slice::from_ref(setting)));
+            }
             Setting::Window(_) => self.hold_at_most(switch::window(std::slice::from_ref(setting))),
             Setting::Idle(idle) => {
                 self.timing.kill_timeout = *idle;
@@ -999,10 +1051,10 @@ impl LinkThread {
         }
     }
 
-    fn value(&self, name: OptionName) -> Option<Setting> {
+    fn value(&self, name: OptionName, by: Writer) -> Option<Setting> {
         let params = self.ctx.params();
         match name {
-            OptionName::Paclen => self.paclen_in_force().map(Setting::Paclen),
+            OptionName::Paclen => self.paclen_in_force(by).map(Setting::Paclen),
             OptionName::Version => Some(Setting::Version(match self.ctx.modulus() {
                 Modulus::Mod8 => ax25::Version::V2_0,
                 Modulus::Mod128 => ax25::Version::V2_2,
@@ -1021,9 +1073,9 @@ impl LinkThread {
         }
     }
 
-    fn paclen_in_force(&self) -> Option<Bounded<1, 65_535>> {
+    fn paclen_in_force(&self, by: Writer) -> Option<Bounded<1, 65_535>> {
         let n1 = self.ctx.max_info_len();
-        let paclen = self.paclen.map_or(n1, |paclen| paclen.get().min(n1));
+        let paclen = self.paclen_asked(by).map_or(n1, |paclen| paclen.get().min(n1));
         Bounded::new(paclen.into())
     }
 
@@ -1113,13 +1165,29 @@ impl LinkThread {
         self.figures.sending = session::Sending {
             round_trip: self.ctx.round_trip(),
             window: self.link.at_once().or(self.figures.sending.window),
-            unsent: usize::from(!self.queued.is_empty()),
+            unsent: 0,
             unacknowledged: self.link.outstanding().into(),
             sequence: self.link.sequence(),
         };
-        self.figures.paclen = self.paclen_in_force();
+        self.give_figures();
+    }
+
+    fn give_figures(&self) {
         if let Some(session) = &self.session {
-            session.report_figures(self.figures);
+            session.report_figures(self.figures_of(Writer::Text, self.figures.taken));
+        }
+        for (&pid, circuit) in &self.circuits {
+            circuit.end.report_figures(self.figures_of(Writer::Client(pid), circuit.taken));
+        }
+    }
+
+    fn figures_of(&self, by: Writer, taken: u64) -> session::Figures {
+        let unsent = self.queued.waiting_from(by);
+        session::Figures {
+            taken,
+            sending: session::Sending { unsent, ..self.figures.sending },
+            paclen: self.paclen_in_force(by),
+            ..self.figures
         }
     }
 
@@ -1413,7 +1481,7 @@ impl LinkThread {
         if let Ok(Some(slot)) = attachment.room() {
             slot.send(session::Received::Connected(self.established()));
         }
-        self.circuits.insert(pid, Circuit { end: attachment, dropped: 0, told_up: true });
+        self.circuits.insert(pid, Circuit::new(attachment, true, None));
     }
 
     fn end_circuit(&mut self, pid: ClientPid) {
@@ -1650,6 +1718,7 @@ impl LinkThread {
                 self.session = Some(attachment);
                 self.timing.last_data = Some(self.timing.now);
                 self.paclen = None;
+                self.figures.taken = 0;
                 self.session_connected = false;
                 true
             }

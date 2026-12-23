@@ -1709,7 +1709,7 @@ fn a_quiet_pid_circuit_on_a_link_a_network_layer_uses_ends_as_idle_and_the_link_
     assert!(matches!(lt.link, Link::Connected(_)));
 
     let (attachment, mut later) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), attachment));
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
     lt.reap_if_idle_at(quiet + KILL_TIMEOUT - Duration::from_secs(1));
     assert_eq!(rest(&mut later), vec![up()]);
     lt.reap_if_idle_at(quiet + KILL_TIMEOUT);
@@ -4121,7 +4121,7 @@ fn a_pid_circuit_is_told_what_it_lost_before_the_next_frame() {
 fn a_circuit_under_a_pid_joins_a_link_and_is_told_it_is_up() {
     let (mut lt, _frame_tx, port_rx, _text) = connected_with_session();
     let (attachment, mut circuit) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), attachment));
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
     assert_eq!(rest(&mut circuit), vec![up()]);
     assert!(port_rx.try_recv().is_err(), "nothing is sent for a circuit that joins a link");
 }
@@ -4130,9 +4130,9 @@ fn a_circuit_under_a_pid_joins_a_link_and_is_told_it_is_up() {
 fn a_second_circuit_under_one_pid_is_told_already_linked() {
     let (mut lt, _frame_tx, _port_rx, _text) = connected_with_session();
     let (first, mut first_circuit) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), first));
+    lt.serve(switch::Served::Circuit(ip(), first, None));
     let (second, mut second_circuit) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), second));
+    lt.serve(switch::Served::Circuit(ip(), second, None));
     assert_eq!(rest(&mut second_circuit), vec![Received::Closed(Closed::AlreadyLinked)]);
     assert_eq!(rest(&mut first_circuit), vec![up()]);
 }
@@ -4141,7 +4141,7 @@ fn a_second_circuit_under_one_pid_is_told_already_linked() {
 fn a_circuit_under_a_pid_joins_a_link_layer_3_uses() {
     let (mut lt, _frame_tx, _port_rx, _netrom_rx) = layer3_link();
     let (attachment, mut circuit) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), attachment));
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
     assert_eq!(rest(&mut circuit), vec![up()]);
 }
 
@@ -4152,7 +4152,7 @@ fn text_on_a_link_placed_for_a_pid_reaches_no_listener_and_the_link_stays() {
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
     let (attachment, mut circuit) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment)),
+        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment, None)),
         Instant::now(),
     );
     let calls = listening_at_nj7p(&lt);
@@ -4173,7 +4173,7 @@ fn link_placed_for_a_pid()
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
     let (attachment, mut circuit) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment)),
+        born(key, link_params, origin, switch::Served::Circuit(ip(), attachment, None)),
         Instant::now(),
     );
     sent(&port_rx, "the SABM");
@@ -4570,7 +4570,7 @@ fn asked_by(lt: &mut LinkThread, by: Writer, ask: Ask<Setting>) -> Option<Settin
 fn a_paclen_set_on_a_pid_circuit_cuts_what_it_writes_and_not_the_text() {
     let (mut lt, _frame_tx, port_rx, text) = connected_at(Modulus::Mod128, false);
     let (attachment, circuit) = session::attach();
-    lt.serve(switch::Served::Circuit(ip(), attachment));
+    lt.serve(switch::Served::Circuit(ip(), attachment, None));
     let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
     let set = asked_by(&mut lt, Writer::Client(ip()), Ask::Set(paclen(4)));
     assert_eq!(set, Some(paclen(4)));
