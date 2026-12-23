@@ -1,11 +1,13 @@
 # FlexNet
 
 FlexNet is the packet switch software of the RMNC node computers.  It
-was written in Darmstadt from 1988 (Jost, DK7WJ and Sonnabend, DG3FBL)
-and is the standard in the packet networks of Central Europe: Germany,
-Austria, Switzerland, and their neighbors.  This note says what is known
-about it, what packetd can do with such a network today, and why packetd
-does not speak its routing protocol.
+was written in Darmstadt by Jost, DK7WJ, and Sonnabend, DG3FBL.  The
+1995 paper listed below says that it was conceived in 1987, and the 1990
+paper that it first ran on an RMNC at the beginning of 1989, as version
+2.0.  It is the standard in the packet networks of Central Europe:
+Germany, Austria, Switzerland, and their neighbors.  This note says what
+is known about it, what packetd can do with such a network today, and
+why packetd does not speak its routing protocol.
 
 The sources are all in `docs/packetd/specs`: the 1990 ARRL CNC paper
 "FlexNet, the European Solution" (`flexnet-cnc1990-dk7wj-dg3fbl.pdf`),
