@@ -80,6 +80,14 @@ fn daemon_start_returns_1_in_a_process_with_its_own_session_and_the_callers_desc
 }
 
 #[test]
+fn daemon_start_flushes_the_callers_streams_and_the_new_process_writes_the_same_text_again() {
+    assert_eq!(
+        printed("daemon_output.c"),
+        "written before daemon_start\nwritten before daemon_start\n"
+    );
+}
+
+#[test]
 fn a_serial_line_is_made_raw_and_given_a_speed() {
     assert_eq!(printed("serial.c"), SERIAL);
 }
