@@ -123,20 +123,25 @@ A *string* is quoted, and a *station ID* is a string such as
 `"N7LEM-1"`.  A *bool* is `#true` or `#false`.  An *integer* has the
 range shown.  A *path* is a string naming a file or directory.  A *list*
 is dash items, `bad_words { - "drat" }`.  A *block* has children in
-braces, and *blocks* may repeat.  A *duration* is written any of three
-ways:
+braces, and *blocks* may repeat.  A *duration* is a string such as
+`"24h"`, `"2h30m"` or `"PT90S"`, or an integer number of seconds.  The
+intervals of the BBS's `maint` and `beacon` blocks may also be written
+as a block of `secs` and `nanos`.  The two intervals here are an hour
+and half an hour:
 
 ```kdl
 
 services {
     bbs {
-        maint { interval "24h" }
+        maint { interval { secs 3600; nanos 0 } }
+        beacon { every "30m" }
     }
 }
 ```
 
-A section's heading says which binary reads it: stationd, ubbnode, or
-both.
+A section's heading says which binary uses it: stationd, ubbnode, or
+both.  In a section that both use, a key that only one of them uses says
+so.
 
 ## `station` (both)
 
@@ -146,9 +151,9 @@ both.
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
-| `station.locator` | string | `""` | The Maidenhead locator (ubbnode). |
-| `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (ubbnode). |
-| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor that ubbnode uses when a password is set, including by `--add-sysop` (ubbnode).  An existing hash keeps the factor it was made with. |
+| `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (stationd). |
+| `station.position` | latitude and longitude | none | Where the station is, in decimal degrees.  The `APRS` command and the APRS web pages measure distances from it.  The position that aprsd beacons is `aprs.position` in its own file. |
+| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor used when a password is set at the BBS, by `ubbnode --add-sysop` or in the web interface's user form.  An existing hash keeps the factor it was made with. |
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
@@ -163,7 +168,7 @@ do.  If the section is absent, the binary runs without packetd.
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
 
-## `netrom` (ubbnode)
+## `netrom` (both)
 
 How this station is reached over NET/ROM.  The block gives the NET/ROM
 node's identity, which is its callsign and its alias, in the same
@@ -227,7 +232,7 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | `port.neighbor` | neighbor, `via=`, `mode=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that is named by a NET/ROM or ROSE route but has no such line is reached directly, in the port's default mode. |
 | `port.neighbor.options` | option names, one to a line | none | The neighbor's options, each a workaround for an erratum of the neighbor's: `neighbor "VK2DOT" { options { long-info-fields } }`.  The names are `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` and `resend-after-reset` (linux-ax25-errata.md, "Options"; packet-api.md, "Neighbors"). |
 
-## `tls` (ubbnode)
+## `tls` (stationd)
 
 The station's certificate.  A binding presents it if the binding has a
 `tls` block that names no certificate of its own.  A binding without a
@@ -270,11 +275,11 @@ leads callers to the block's first `ax25` address, so a block with a
 | `telemetry.service_name` | string | the binary's name (`stationd` or `ubbnode`) | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
-## `services` (ubbnode)
+## `services` (both)
 
 Each child is a service, and the service runs because its block is
 present.  A service block written at the top level of the file is
-read the same way when `services` does not also have it.
+refused, with a note that it belongs under `services`.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -304,7 +309,8 @@ adds more addresses.
 
 ### The listener keys, `services.telnet`
 
-Every listening service takes these.
+Every listening service takes `address`.  Only telnet and SSH take
+`transmit`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -473,11 +479,12 @@ its listeners.  The BBS runs if this block is present.
 
 APRS itself (the digipeater, the IGate, the beacon and the station
 database) belongs to aprsd, which is configured in its own file.
-ubbnode reads the database for its `APRS` command and its web pages.
+ubbnode reads the database for its `APRS` command, and stationd reads it
+for the web pages.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where aprsd serves ubbnode: its `serve.address`. |
+| `services.aprs.address` | `unix "/path"` or `url "http://host:port"` | required | Where aprsd serves them: its `serve.address`. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
 ### `services.relay`
@@ -552,15 +559,15 @@ services {
 
 A gateway places a call for whoever reaches its address, and joins the
 caller to it.  The call is placed as the node's `CONNECT` places one:
-from the caller's callsign, its SSID flipped when the caller came over
-the air.  When the call ends, the caller is at the node.
+from the caller's callsign with its SSID flipped, however the caller
+reached the station.  When the call ends, the caller is at the node.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.gateway.call` | `ax25 "call" port="name" [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on the port named, through the digipeaters named, or a NET/ROM circuit. |
 | `services.gateway.address` | an address kind, repeats | none | Where the gateway answers; the address kinds. |
 
-## `isp` (ubbnode)
+## `isp` (stationd)
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -575,6 +582,6 @@ the air.  When the call ends, the caller is at the node.
 | `isp.auth_needed` | bool | `#false` | Authenticate to SMTP as `account_name`. |
 | `isp.gmail_mode` | bool | `#false` | Address mail the way Gmail expects. |
 | `isp.ehlo_name` | string | `"ubb"` | The name sent in EHLO. |
-| `isp.my_domain` | string | `"ubb.local"` | The station's mail domain. |
+| `isp.my_domain` | string | `"ubb.local"` | The station's mail domain.  Mail from VK2DOT goes out as from `vk2dot` at this domain. |
 | `isp.poll_interval` | duration | `"5m"` | How often to poll, no oftener than `"30s"`. |
-| `isp.remote_email` | string | none | The address mail is sent from. |
+| `isp.remote_email` | string | none | A domain whose mail the ISP carries.  With `"ampr.org"`, a message to `VK2DOT @ AMPR.ORG` is sent to `vk2dot@ampr.org`.  Mail to an email address goes out whether or not this is set. |
