@@ -11,13 +11,25 @@ the program that called it: exit status 0
 daemon_start(0): 1
   session: its own
   directory: /
-  standard input: /dev/null
+  mask: 000
+  descriptor 0: the same file
+  descriptor 1: the same file
+  descriptor 2: the same file
+  SIGTTOU: ignored
+  SIGTTIN: ignored
+  SIGTSTP: ignored
   SIGCHLD: default
 the program that called it: exit status 0
 daemon_start(1): 1
   session: its own
   directory: /
-  standard input: /dev/null
+  mask: 000
+  descriptor 0: the same file
+  descriptor 1: the same file
+  descriptor 2: the same file
+  SIGTTOU: ignored
+  SIGTTIN: ignored
+  SIGTSTP: ignored
   SIGCHLD: ignored
 ";
 
@@ -63,7 +75,7 @@ fn loop_port(content: &str) -> String {
 }
 
 #[test]
-fn daemon_start_returns_1_in_a_process_with_its_own_session_and_the_caller_exits() {
+fn daemon_start_returns_1_in_a_process_with_its_own_session_and_the_callers_descriptors() {
     assert_eq!(printed("daemon.c"), DAEMONS);
 }
 
