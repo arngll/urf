@@ -595,6 +595,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use urf::types::aprs::Symbol;
+    use urf::types::station::Id;
 
     fn test_config() -> AprsConfig {
         AprsConfig {
@@ -643,7 +644,7 @@ mod tests {
             .tick(1000)
             .into_iter()
             .filter_map(|action| match action {
-                Action::TransmitRf { port, info } => {
+                Action::TransmitRf { port, info, .. } => {
                     Some(format!("{port}: {}", String::from_utf8(info).unwrap()))
                 }
                 Action::SendToIs { line } => Some(format!("is: {line}")),
@@ -782,7 +783,7 @@ mod tests {
         let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
         assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(
-            matches!(&actions[0], Action::TransmitRf { port, info }
+            matches!(&actions[0], Action::TransmitRf { port, info, .. }
                 if port == "vhf0" && info == b"}W2XX>APRS,TCPIP,N0CALL-5*:!4200.00N/07200.00W#"),
             "{actions:?}"
         );
@@ -1037,13 +1038,55 @@ mod tests {
         actions
             .into_iter()
             .map(|action| match action {
-                Action::TransmitRf { port, info } => {
+                Action::TransmitRf { port, info, .. } => {
                     format!("{port}: {}", String::from_utf8(info).unwrap())
                 }
                 Action::SendToIs { line } => format!("is: {line}"),
                 other => format!("{other:?}"),
             })
             .collect()
+    }
+
+    fn paths(actions: Vec<Action>) -> Vec<Vec<String>> {
+        actions
+            .into_iter()
+            .filter_map(|action| match action {
+                Action::TransmitRf { via, .. } => Some(via.iter().map(Id::to_string).collect()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn with_paths() -> Igate {
+        configured(
+            r#"id "N7LEM-9"
+            ports "vhf"
+            position 47.6 -122.3
+            beacon { path "WIDE1-1" "WIDE2-2" }
+            igate { address tcp "127.0.0.1" 14580; path "WIDE2-1" }"#,
+        )
+    }
+
+    #[test]
+    fn a_message_is_transmitted_through_the_beacons_path() {
+        let mut igate = with_paths();
+        igate.queue_message("W1AW", "hello", T);
+        assert_eq!(paths(igate.tick(T)), [["WIDE1-1", "WIDE2-2"]]);
+    }
+
+    #[test]
+    fn a_packet_gated_to_rf_is_transmitted_through_the_igates_path() {
+        let mut igate = with_paths();
+        let here = b"!4200.00N/07200.00W#";
+        igate.process_rf_frame("W1AW", "APRS", &Path::default(), here, &port("vhf"), T);
+        let gated = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", T + 1);
+        assert_eq!(paths(gated), [["WIDE2-1"]]);
+    }
+
+    #[test]
+    fn a_station_with_no_path_transmits_direct() {
+        let mut igate = with_an_object(false);
+        assert_eq!(paths(igate.tick(T)), [Vec::<String>::new()]);
     }
 
     #[test]

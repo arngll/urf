@@ -199,6 +199,31 @@ mod tests {
     }
 
     #[test]
+    fn a_path_that_is_not_station_ids_or_is_over_eight_hops_is_refused() {
+        assert_eq!(
+            aprs(r#"position 47.6 -122.3; beacon { path "WIDE1-1" "WIDE2-99" }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "beacon path".into(),
+                value: "WIDE2-99".into(),
+                reason: "SSID out of range (0-15): 99".into(),
+            }))
+        );
+        assert_eq!(
+            aprs(
+                r#"igate {
+                    address tcp "noam.aprs2.net" 14580
+                    path "A1" "A2" "A3" "A4" "A5" "A6" "A7" "A8" "A9"
+                }"#
+            ),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "igate path".into(),
+                value: "A1 A2 A3 A4 A5 A6 A7 A8 A9".into(),
+                reason: "expected at most 8 digipeaters".into(),
+            }))
+        );
+    }
+
+    #[test]
     fn a_symbol_that_is_not_one_is_refused() {
         assert_eq!(
             aprs(r#"object "LEMFEST" { position 47.6 -122.3; symbol "a" "E" }"#),
