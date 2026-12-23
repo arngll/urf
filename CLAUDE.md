@@ -146,18 +146,18 @@ is and may depend on.
 
 | Crate | What it is |
 |---|---|
-| `urf` | The core library every program shares, organised by modules: station types, config, circuits, the TTY, identity, stores, the engine attachment |
-| `proto/*` | The gRPC interfaces: `packet` (the session interface), `modem`, `weather`, `aprs` |
-| `packetd` (+ `protocol`, `testkit`) | The packet engine: AX.25, NET/ROM, ROSE, ARNGLL, digipeating |
+| `urf` (+ `protocol`) | The core library every program shares, organized by modules: station types, config, circuits, the TTY, identity, stores, the attachment to packetd |
+| `proto/*` | The gRPC interfaces: `packet` (the session interface), `station`, `modem`, `weather`, `aprs` |
+| `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
-| `sessiond` | The session daemon: telnet and SSH terminals |
-| `ubbnode` | The node and BBS application |
-| `ttylinkd` | The talk daemon |
+| `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, every Internet listener, the conference, chat and mail forwarding |
+| `ubbnode` | The node and BBS application, one process per session |
 | `aprsd` | APRS |
 | `kissemud` | The TNC emulator |
 | `ipgated` | IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP device |
 | `lsockemud` | Linux's AX.25, NET/ROM and ROSE sockets without the kernel, served through packetd |
 | `librax25` (+ `wire`) | The C library that gives unmodified programs those sockets by asking lsockemud |
+| `testkit` | What the live tests of every program share |
 
 Designs live in `docs/<project>/design/`, TLA+ models in
 `docs/<project>/formal/`.  Reference C sources: LinBPQ at
