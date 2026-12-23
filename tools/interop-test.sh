@@ -25,6 +25,10 @@ mkdir -p "$f/tools" "$f/packetd/src" "$f/packetd/tests" "$f/twgpu/src" \
   "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/stationd/tests" \
   "$f/ipgated/src" "$f/ipgated/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
+mkdir -p "$f/librax25/src" "$f/librax25/include/netax25" || exit 1
+cp librax25/install.sh "$f/librax25/" || exit 1
+printf '#define FIXTURE 1\n' >"$f/librax25/include/netax25/axlib.h"
+: >"$f/librax25/src/lib.rs"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/linbpq/linbpq"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/jnos"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/direwolf"
@@ -65,13 +69,14 @@ chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
-members = ["packetd", "stationd", "ipgated", "twgpu", "twmodem"]
+members = ["packetd", "stationd", "ipgated", "librax25", "twgpu", "twmodem"]
 resolver = "2"
 EOF
-for p in packetd stationd ipgated twgpu twmodem; do
+for p in packetd stationd ipgated librax25 twgpu twmodem; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$p" \
     >"$f/$p/Cargo.toml"
 done
+printf '[lib]\nname = "rax25"\ncrate-type = ["cdylib"]\n' >>"$f/librax25/Cargo.toml"
 : >"$f/twmodem/src/lib.rs"
 : >"$f/stationd/src/lib.rs"
 : >"$f/ipgated/src/lib.rs"
@@ -157,17 +162,23 @@ ax25tools_programs='bin/axgetput bin/bget bin/bput bin/mheard sbin/ax25_call sbi
   sbin/rsdwnlnk sbin/rsparms sbin/rxecho sbin/ttylinkd'
 ax25apps_prefix=ax25-apps-interop-0ebb5a1-a98e2af
 ax25tools_prefix=ax25-tools-interop-5b4b17b-a98e2af
+headers=$(sha256sum <"$f/librax25/include/netax25/axlib.h" | cut -c1-8)
+ax25apps_librax25_prefix=ax25-apps-interop-0ebb5a1-librax25-$headers
+ax25tools_librax25_prefix=ax25-tools-interop-5b4b17b-librax25-$headers
 stub_libraries() {
   c="$f/tmp-$1"
   mkdir -p "$c/libax25-interop-a98e2af/lib" || exit 1
   : >"$c/libax25-interop-a98e2af/lib/libax25.so"
   for b in $ax25apps_programs; do
-    install -D "$f/stubs/jnos" "$c/$ax25apps_prefix/$b" || exit 1
+    install -D "$f/stubs/jnos" "$c/$ax25apps_prefix/$b" &&
+      install -D "$f/stubs/jnos" "$c/$ax25apps_librax25_prefix/$b" || exit 1
   done
   for b in $ax25tools_programs; do
-    install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" || exit 1
+    install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" &&
+      install -D "$f/stubs/jnos" "$c/$ax25tools_librax25_prefix/$b" || exit 1
   done
-  install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" || exit 1
+  install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" &&
+    install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-librax25-$headers/sbin/fpad" || exit 1
 }
 for c in cached built stale no-linbpq neither killed rejected; do stub_libraries "$c"; done
 
@@ -214,6 +225,7 @@ mkdir -p "$f/stubs/ax25-src" "$f/stubs/autotools" || exit 1
 printf '#!/bin/sh\n' >"$f/stubs/autotools/autoreconf"
 cat >"$f/stubs/ax25-src/configure" <<'EOF'
 #!/bin/sh
+printf '%s\n' "$@" >arguments
 for argument in "$@"; do
   case $argument in --prefix=*) prefix=${argument#--prefix=} ;; esac
 done
@@ -231,7 +243,7 @@ axgetput_programs = bin/axgetput bin/bget bin/bput
 installed = for p in $(1); do [ $$p = "$(FIXTURE_UNBUILT)" ] || install -D /bin/true $(prefix)/$$p; done
 
 all scm-version.h install-man: ;
-install: ; $(call installed,$($(notdir $(CURDIR))_programs))
+install: ; $(call installed,$($(notdir $(CURDIR))_programs) $(if $(findstring fpac,$(notdir $(CURDIR))),sbin/fpad))
 install-binPROGRAMS: ; $(call installed,$(addprefix bin/,$(bin_PROGRAMS)))
 install-sbinPROGRAMS: ; $(call installed,$(addprefix sbin/,$(sbin_PROGRAMS)))
 EOF
@@ -240,7 +252,8 @@ git -C "$f/stubs/ax25-src" init -q && git -C "$f/stubs/ax25-src" add . &&
   git -C "$f/stubs/ax25-src" -c user.name=fixture -c user.email=fixture@localhost \
     -c commit.gpgsign=false commit -qm sources &&
   git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag 0ebb5a1 &&
-  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag 5b4b17b || exit 1
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag 5b4b17b &&
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag v4.2.2 || exit 1
 ax25_built() {
   got=$(run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
     PATH="$f/stubs/autotools:$f/stubs/path:$PATH" AX25APPS_SRC="$f/stubs/ax25-src" \
@@ -265,6 +278,34 @@ ax_stale=$(ax25_programs ax-stale sbin/ax25rtctl sbin/ttylinkd '')
 ax_no_listen=$(ax25_programs ax-no-listen bin/listen sbin/ttylinkd bin/listen)
 ax_no_axctl=$(ax25_programs ax-no-axctl bin/call sbin/axctl sbin/axctl)
 ax_other=$(ax25_other_revision ax-other)
+
+configured() {
+  jq -Rn '[inputs]' "$f/tmp-ax-librax25/$1-build/arguments"
+}
+built_with_librax25() {
+  c="$f/tmp-ax-librax25"
+  stub_libraries ax-librax25
+  rm -r "$c/$ax25apps_librax25_prefix" "$c/$ax25tools_librax25_prefix" \
+    "$c/fpac-interop-v4.2.2-librax25-$headers" || exit 1
+  got=$(run ax-librax25 LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+    PATH="$f/stubs/autotools:$f/stubs/path:$PATH" AX25APPS_SRC="$f/stubs/ax25-src" \
+    AX25TOOLS_SRC="$f/stubs/ax25-src" FPAC_SRC="$f/stubs/ax25-src")
+  apps=$(cd "$c/$ax25apps_librax25_prefix" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+  tools=$(cd "$c/$ax25tools_librax25_prefix" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+  jq -nc --argjson got "$got" --argjson apps "$apps" --argjson tools "$tools" \
+    --arg alias "$(readlink "$c/librax25-interop/lib/rax25/libax25.so")" \
+    --argjson apps_configured "$(configured "$ax25apps_librax25_prefix")" \
+    --argjson tools_configured "$(configured "$ax25tools_librax25_prefix")" \
+    --argjson fpac_configured "$(configured "fpac-interop-v4.2.2-librax25-$headers")" \
+    '$got + {apps: $apps, tools: $tools, alias: $alias,
+             configured: {apps: $apps_configured, tools: $tools_configured, fpac: $fpac_configured}}'
+}
+ax_librax25=$(built_with_librax25)
+
+stub_libraries ax-no-librax25
+printf 'compile_error!("no librax25");\n' >"$f/librax25/src/lib.rs"
+ax_no_librax25=$(run ax-no-librax25 LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
+: >"$f/librax25/src/lib.rs"
 
 cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
 #[test]
@@ -315,6 +356,8 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --arg dw_built_source "$dw_built_source" --arg dw_stale_source "$dw_stale_source" \
   --argjson ax_stale "$ax_stale" --argjson ax_no_listen "$ax_no_listen" \
   --argjson ax_no_axctl "$ax_no_axctl" --argjson ax_other "$ax_other" \
+  --argjson ax_librax25 "$ax_librax25" --argjson ax_no_librax25 "$ax_no_librax25" \
+  --arg headers "$headers" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
   def counts: {status, blocked: .report.blocked,
@@ -426,6 +469,34 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: {status: 2,
             missing: {ax25tools: "ax25-tools did not build sbin/axctl; see \($f)/tmp-ax-no-axctl/ax25-tools-interop-5b4b17b-a98e2af-build.log"},
             apps: apps, tools: (tools - ["sbin/axctl"])}},
+    ("\($f)/tmp-ax-librax25" as $c
+     | {name: "ax25-apps, ax25-tools and FPAC are built with librax25 installed under a prefix, and with no libax25",
+        got: ($ax_librax25
+              | {status, missing: .report.missing, librax25: .report.librax25,
+                 ax25apps: .report.ax25apps_librax25, ax25tools: .report.ax25tools_librax25,
+                 fpac: .report.fpac_librax25, apps, tools, alias, configured}),
+        want: ("CPPFLAGS=-I\($c)/librax25-interop/include/rax25" as $include
+               | "LDFLAGS=-L\($c)/librax25-interop/lib/rax25 -Wl,-rpath,\($c)/librax25-interop/lib" as $link
+               | "\($c)/ax25-apps-interop-0ebb5a1-librax25-\($headers)" as $apps
+               | "\($c)/ax25-tools-interop-5b4b17b-librax25-\($headers)" as $tools
+               | "\($c)/fpac-interop-v4.2.2-librax25-\($headers)" as $fpac
+               | {status: 0, missing: {}, librax25: "\($c)/librax25-interop",
+                  ax25apps: $apps, ax25tools: $tools, fpac: $fpac,
+                  apps: apps, tools: (tools - ["sbin/kissparms"]), alias: "../librax25.so",
+                  configured: {
+                    apps: ["--prefix=\($apps)",
+                           "CPPFLAGS=-I\($apps)-build/include -I\($c)/librax25-interop/include/rax25",
+                           $link],
+                    tools: ["--prefix=\($tools)", $include, $link],
+                    fpac: ["--prefix=\($fpac)", "--sysconfdir=\($fpac)/etc",
+                           "--localstatedir=\($fpac)/var", $include, $link]}})}),
+    {name: "a librax25 that does not build is missing, and so is what is built with it",
+     got: ($ax_no_librax25 | {status, missing: .report.missing}),
+     want: {status: 2,
+            missing: {librax25: "librax25 did not build; see \($f)/tmp-ax-no-librax25/librax25-interop.log",
+                      ax25apps_librax25: "ax25-apps needs librax25, which is missing",
+                      ax25tools_librax25: "ax25-tools needs librax25, which is missing",
+                      fpac_librax25: "FPAC needs librax25, which is missing"}}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),
      want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},

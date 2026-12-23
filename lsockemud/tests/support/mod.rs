@@ -538,12 +538,16 @@ pub struct Listener<P: Calls> {
 }
 
 pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
+    converse_through(preloaded_call(), near, far).await
+}
+
+pub async fn converse_through(call: Command, near: &Lsockemud, far: &Packetd) -> Conversation {
     let echo = Listener::ax25(&far.sessions.url(), "KZ2Y").await;
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
+    talk(call, near, &["-r", "-S", "vhf", "KZ2Y"], echoed).await
 }
 
 pub fn far_station(near: &Lsockemud) -> Packetd {
@@ -651,7 +655,7 @@ pub async fn converse_over_netrom(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "netrom", called], echoed).await
+    talk(preloaded_call(), near, &["-r", "-S", "netrom", called], echoed).await
 }
 
 pub async fn converse_over_rose(
@@ -664,18 +668,23 @@ pub async fn converse_over_rose(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(near, &["-r", "-S", "rose", called, address], echoed).await
+    talk(preloaded_call(), near, &["-r", "-S", "rose", called, address], echoed).await
+}
+
+fn preloaded_call() -> Command {
+    let mut call = Command::new(env_path("AX25APPS_PREFIX").join("bin/call"));
+    call.env("LD_PRELOAD", librax25().join("librax25.so"));
+    call
 }
 
 async fn talk<C>(
+    mut call: Command,
     near: &Lsockemud,
     arguments: &[&str],
     echoed: tokio::task::JoinHandle<Echoed<C>>,
 ) -> Conversation<C> {
-    let ax25_apps = env_path("AX25APPS_PREFIX");
-    let mut call = Command::new(ax25_apps.join("bin/call"))
+    let mut call = call
         .args(arguments)
-        .env("LD_PRELOAD", librax25().join("librax25.so"))
         .envs(near.environment())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
