@@ -6,67 +6,13 @@ use std::ptr;
 use libc::{c_char, c_void, iovec};
 
 use crate::errno::Errno;
-use crate::kernel;
 
+#[cfg(not(test))]
+pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 
 pub(crate) const NONE: iovec = iovec { iov_base: ptr::null_mut(), iov_len: 0 };
-
-pub(crate) struct Mapping {
-    start: *mut u8,
-    length: usize,
-}
-
-impl Mapping {
-    pub(crate) fn new(length: usize) -> Result<Self, Errno> {
-        let length = length.max(1);
-        let start = kernel::map(length).ok_or_else(Errno::last)?;
-        Ok(Self { start, length })
-    }
-
-    pub(crate) unsafe fn gather(
-        &self,
-        buffers: *const iovec,
-        count: usize,
-    ) -> Result<iovec, Errno> {
-        let mut filled = 0;
-        for index in 0..count {
-            // SAFETY: The caller of `gather` promises `count` valid `iovec`
-            // structures at `buffers`, and `index` is less than `count`.
-            let buffer = unsafe { buffers.add(index).read() };
-            if buffer.iov_len == 0 {
-                continue;
-            }
-            if buffer.iov_base.is_null() {
-                return Err(Errno(libc::EFAULT));
-            }
-            if buffer.iov_len > self.length - filled {
-                return Err(Errno(libc::EMSGSIZE));
-            }
-            // SAFETY: The caller of `gather` promises that `iov_base` is valid
-            // for reads of `iov_len` octets, and we checked above that it is
-            // not null and that as many are left in the mapping. The mapping is
-            // our own, so the two do not overlap. The copy is of plain octets,
-            // which need not be initialized.
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    buffer.iov_base.cast(),
-                    self.start.add(filled),
-                    buffer.iov_len,
-                );
-            }
-            filled += buffer.iov_len;
-        }
-        Ok(iovec { iov_base: self.start.cast(), iov_len: filled })
-    }
-
-    pub(crate) fn unmap(self) {
-        // SAFETY: `new` got `start` and `length` from `kernel::map`, and we
-        // consume the `Mapping`, so nothing uses the memory after this.
-        unsafe { kernel::unmap(self.start, self.length) };
-    }
-}
 
 pub(crate) fn octets(octets: &[u8]) -> iovec {
     iovec { iov_base: octets.as_ptr().cast_mut().cast(), iov_len: octets.len() }
@@ -89,6 +35,19 @@ pub(crate) unsafe fn total_length(buffers: *const iovec, count: usize) -> usize 
         total = total.saturating_add(buffer.iov_len);
     }
     total
+}
+
+fn length_to_gather(buffer: &iovec, left: usize) -> Result<usize, Errno> {
+    if buffer.iov_len == 0 {
+        return Ok(0);
+    }
+    if buffer.iov_base.is_null() {
+        return Err(Errno(libc::EFAULT));
+    }
+    if buffer.iov_len > left {
+        return Err(Errno(libc::EMSGSIZE));
+    }
+    Ok(buffer.iov_len)
 }
 
 pub(crate) unsafe fn string<'a>(pointer: *const c_char) -> Option<&'a [u8]> {

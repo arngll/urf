@@ -5,7 +5,7 @@ use rax25_wire::{Head, LONGEST_MESSAGE};
 
 use crate::errno::{Errno, returned};
 use crate::kernel;
-use crate::memory::{self, Mapping};
+use crate::memory::{self, shell::Mapping};
 use crate::owner::{self, Owner};
 use crate::service::{self, MOST_DATA_BUFFERS};
 use crate::socket::{LONGEST_ADDRESS, given_address};
