@@ -156,6 +156,14 @@ so two that are begun together take turns.
 `linux-vm-test.sh` is the script's specification.  It runs the script on
 a fixture directory with stubs for QEMU and ssh, and starts no guest.
 
+`interop.sh` builds ax25-apps, ax25-tools and FPAC twice, once with
+`libax25` and once with the workspace's librax25 in its place.  It tells
+the tests where the second builds are in `AX25APPS_LIBRAX25_PREFIX`,
+`AX25TOOLS_LIBRAX25_PREFIX` and `FPAC_LIBRAX25_PREFIX`, and where
+librax25 is installed in `LIBRAX25_PREFIX`.
+[linux-sockets](../lsockemud/design/linux-sockets.md#testing) describes
+both builds.
+
 `interop.sh` builds Direwolf with cmake from `DIREWOLF_SRC`,
 `/home/cross/reference/direwolf` by default.  It builds in a copy of the
 source under `direwolf-interop-build` in its cache, and leaves the

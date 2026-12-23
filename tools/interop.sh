@@ -69,11 +69,12 @@ skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
 needs_direwolf='binary_id(packetd::direwolf)'
-needs_libax25='binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
+needs_libax25='binary_id(lsockemud::built_with_librax25) | binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
 needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose) | binary_id(lsockemud::axctl) | binary_id(lsockemud::ax25mond) | binary_id(lsockemud::ax25rtd)'
 needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon) | binary_id(lsockemud::user_access) | binary_id(lsockemud::user_call) | binary_id(lsockemud::axparms) | binary_id(lsockemud::axctl) | binary_id(lsockemud::nrparms) | binary_id(lsockemud::rsparms) | binary_id(lsockemud::mheardd) | binary_id(lsockemud::ax25mond) | binary_id(lsockemud::axspawn) | binary_id(lsockemud::netromd) | binary_id(lsockemud::attach) | binary_id(lsockemud::kissparms) | binary_id(lsockemud::rxecho) | binary_id(lsockemud::axwrapper) | binary_id(lsockemud::axgetput) | binary_id(lsockemud::ttylinkd)'
 needs_fakeroot='binary_id(lsockemud::ax25d) | binary_id(lsockemud::user_access) | binary_id(lsockemud::axspawn) | binary_id(lsockemud::axwrapper) | binary_id(lsockemud::axgetput) | binary_id(lsockemud::ttylinkd)'
 needs_fpac='binary_id(lsockemud::fpac)'
+needs_ax25apps_librax25='binary_id(lsockemud::built_with_librax25)'
 needs_linux_vm='binary_id(packetd::linux)'
 
 usage() {
@@ -200,6 +201,8 @@ else
   [ -n "$direwolf_missing" ] || export DIREWOLF_BIN="$direwolf"
 fi
 
+target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
+
 libax25_pin=a98e2af
 ax25apps_pin=0ebb5a1
 ax25tools_pin=5b4b17b
@@ -232,18 +235,37 @@ else
 fi
 [ -n "$libax25_missing" ] || export LIBAX25_PREFIX="$prefix"
 
-ax25apps_missing=
+librax25_missing=
+librax25_prefix=$cache/librax25-interop
+librax25_headers=$(cat librax25/include/netax25/*.h | sha256sum | cut -c1-8)
+rm -rf "$librax25_prefix"
+{
+  cargo build --package librax25 --lib &&
+    librax25/install.sh "$target/debug/librax25.so" "$librax25_prefix"
+} >"$librax25_prefix.log" 2>&1 || {
+  librax25_missing="librax25 did not build; see $librax25_prefix.log"
+  tail -n 20 "$librax25_prefix.log" >&2
+}
+[ -n "$librax25_missing" ] || export LIBRAX25_PREFIX="$librax25_prefix"
+
+libax25_cppflags="-I$LIBAX25_PREFIX/include"
+libax25_ldflags="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib"
+librax25_cppflags="-I$librax25_prefix/include/rax25"
+librax25_ldflags="-L$librax25_prefix/lib/rax25 -Wl,-rpath,$librax25_prefix/lib"
+
 ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtd sbin/ax25rtctl'
-src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
-prefix=$cache/ax25-apps-interop-$ax25apps_pin-$libax25_pin
-build=$prefix-build
-if [ -n "$libax25_missing" ]; then
-  ax25apps_missing="ax25-apps needs libax25, which is missing"
-elif [ -z "$(unbuilt "$prefix" $ax25apps_programs)" ]; then
-  :
-elif ! git -C "$src" cat-file -e "$ax25apps_pin^{commit}" 2>/dev/null; then
-  ax25apps_missing="no ax25-apps $ax25apps_pin at $src (set AX25APPS_SRC)"
-else
+build_ax25apps() {
+  prefix=$1
+  cppflags=$2
+  ldflags=$3
+  src=${AX25APPS_SRC:-/home/cross/reference/ax25-apps}
+  build=$prefix-build
+  if [ -z "$(unbuilt "$prefix" $ax25apps_programs)" ]; then
+    return
+  elif ! git -C "$src" cat-file -e "$ax25apps_pin^{commit}" 2>/dev/null; then
+    echo "no ax25-apps $ax25apps_pin at $src (set AX25APPS_SRC)"
+    return
+  fi
   rm -rf "$build" "$prefix" && mkdir -p "$build/include" || exit 1
   (
     git -C "$src" archive "$ax25apps_pin" | tar x -C "$build" &&
@@ -251,8 +273,8 @@ else
       cd "$build" &&
       autoreconf --install --force &&
       ./configure --prefix="$prefix" \
-        CPPFLAGS="-I$build/include -I$LIBAX25_PREFIX/include" \
-        LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
+        CPPFLAGS="-I$build/include $cppflags" \
+        LDFLAGS="$ldflags" &&
       for directory in call listen ax25mond ax25rtd; do
         make -C "$directory" -j"$(nproc)" &&
           make -C "$directory" install || exit 1
@@ -260,46 +282,65 @@ else
   ) >"$build.log" 2>&1
   missing=$(unbuilt "$prefix" $ax25apps_programs)
   [ -z "$missing" ] || {
-    ax25apps_missing="ax25-apps did not build ${missing% }; see $build.log"
+    echo "ax25-apps did not build ${missing% }; see $build.log"
     tail -n 20 "$build.log" >&2
   }
+}
+
+ax25apps_prefix=$cache/ax25-apps-interop-$ax25apps_pin-$libax25_pin
+if [ -n "$libax25_missing" ]; then
+  ax25apps_missing="ax25-apps needs libax25, which is missing"
+else
+  ax25apps_missing=$(build_ax25apps "$ax25apps_prefix" "$libax25_cppflags" "$libax25_ldflags") || exit 1
 fi
-[ -n "$ax25apps_missing" ] || export AX25APPS_PREFIX="$prefix"
+[ -n "$ax25apps_missing" ] || export AX25APPS_PREFIX="$ax25apps_prefix"
+
+ax25apps_prefix=$cache/ax25-apps-interop-$ax25apps_pin-librax25-$librax25_headers
+if [ -n "$librax25_missing" ]; then
+  ax25apps_librax25_missing="ax25-apps needs librax25, which is missing"
+else
+  ax25apps_librax25_missing=$(build_ax25apps "$ax25apps_prefix" "$librax25_cppflags" "$librax25_ldflags") || exit 1
+fi
+[ -n "$ax25apps_librax25_missing" ] || export AX25APPS_LIBRAX25_PREFIX="$ax25apps_prefix"
 
 fakeroot_missing=
 command -v fakeroot >/dev/null ||
   fakeroot_missing="ax25d sets its service's groups, which only root may, and there is no fakeroot"
 
-ax25tools_missing=
 ax25tools_programs='sbin/ax25d sbin/axctl sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon
-  sbin/mheardd sbin/rxecho bin/mheard bin/axgetput bin/bget bin/bput sbin/kissparms sbin/netromd
+  sbin/mheardd sbin/rxecho bin/mheard bin/axgetput bin/bget bin/bput sbin/netromd
   sbin/nrattach sbin/nrparms sbin/rsattach sbin/rsdwnlnk sbin/rsparms sbin/ttylinkd
   sbin/ax25_call sbin/netrom_call sbin/rose_call'
-src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
-prefix=$cache/ax25-tools-interop-$ax25tools_pin-$libax25_pin
-build=$prefix-build
-if [ -n "$libax25_missing" ]; then
-  ax25tools_missing="ax25-tools needs libax25, which is missing"
-elif [ -z "$(unbuilt "$prefix" $ax25tools_programs)" ]; then
-  :
-elif ! git -C "$src" cat-file -e "$ax25tools_pin^{commit}" 2>/dev/null; then
-  ax25tools_missing="no ax25-tools $ax25tools_pin at $src (set AX25TOOLS_SRC)"
-else
+build_ax25tools() {
+  prefix=$1
+  cppflags=$2
+  ldflags=$3
+  kissparms=$4
+  src=${AX25TOOLS_SRC:-/home/cross/reference/ax25-tools}
+  build=$prefix-build
+  if [ -z "$(unbuilt "$prefix" $ax25tools_programs $kissparms)" ]; then
+    return
+  elif ! git -C "$src" cat-file -e "$ax25tools_pin^{commit}" 2>/dev/null; then
+    echo "no ax25-tools $ax25tools_pin at $src (set AX25TOOLS_SRC)"
+    return
+  fi
   rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
   (
     git -C "$src" archive "$ax25tools_pin" | tar x -C "$build" &&
       cd "$build" &&
       autoreconf --install --force &&
       ./configure --prefix="$prefix" \
-        CPPFLAGS="-I$LIBAX25_PREFIX/include" \
-        LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
+        CPPFLAGS="$cppflags" \
+        LDFLAGS="$ldflags" &&
       make scm-version.h &&
       make -C ax25 -j"$(nproc)" install-sbinPROGRAMS install-binPROGRAMS install-man \
         sbin_PROGRAMS="ax25d axctl axparms axspawn axwrapper beacon mheardd rxecho" \
         bin_PROGRAMS="mheard" &&
       make -C ax25/axgetput -j"$(nproc)" install &&
-      make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" \
-        kissparms_OBJECTS="kissparms.o" &&
+      if [ -n "$kissparms" ]; then
+        make -C kiss -j"$(nproc)" install-sbinPROGRAMS install-man sbin_PROGRAMS="kissparms" \
+          kissparms_OBJECTS="kissparms.o"
+      fi &&
       make -C netrom -j"$(nproc)" install-sbinPROGRAMS install-man \
         sbin_PROGRAMS="netromd nrattach nrparms" &&
       make -C rose -j"$(nproc)" install-sbinPROGRAMS install-man \
@@ -308,43 +349,79 @@ else
       make -C user_call -j"$(nproc)" install-sbinPROGRAMS \
         sbin_PROGRAMS="ax25_call netrom_call rose_call"
   ) >"$build.log" 2>&1
-  missing=$(unbuilt "$prefix" $ax25tools_programs)
+  missing=$(unbuilt "$prefix" $ax25tools_programs $kissparms)
   [ -z "$missing" ] || {
-    ax25tools_missing="ax25-tools did not build ${missing% }; see $build.log"
+    echo "ax25-tools did not build ${missing% }; see $build.log"
     tail -n 20 "$build.log" >&2
   }
-fi
-[ -n "$ax25tools_missing" ] || export AX25TOOLS_PREFIX="$prefix"
+}
 
-fpac_missing=
-src=${FPAC_SRC:-/home/cross/reference/fpac}
-prefix=$cache/fpac-interop-$fpac_pin-$libax25_pin
-build=$prefix-build
+ax25tools_prefix=$cache/ax25-tools-interop-$ax25tools_pin-$libax25_pin
 if [ -n "$libax25_missing" ]; then
-  fpac_missing="FPAC needs libax25, which is missing"
-elif [ -x "$prefix/sbin/fpad" ]; then
-  :
-elif ! git -C "$src" cat-file -e "$fpac_pin^{commit}" 2>/dev/null; then
-  fpac_missing="no FPAC $fpac_pin at $src (set FPAC_SRC)"
+  ax25tools_missing="ax25-tools needs libax25, which is missing"
 else
+  ax25tools_missing=$(build_ax25tools "$ax25tools_prefix" "$libax25_cppflags" "$libax25_ldflags" \
+    sbin/kissparms) || exit 1
+fi
+[ -n "$ax25tools_missing" ] || export AX25TOOLS_PREFIX="$ax25tools_prefix"
+
+ax25tools_prefix=$cache/ax25-tools-interop-$ax25tools_pin-librax25-$librax25_headers
+if [ -n "$librax25_missing" ]; then
+  ax25tools_librax25_missing="ax25-tools needs librax25, which is missing"
+else
+  ax25tools_librax25_missing=$(build_ax25tools "$ax25tools_prefix" "$librax25_cppflags" \
+    "$librax25_ldflags" '') || exit 1
+fi
+[ -n "$ax25tools_librax25_missing" ] || export AX25TOOLS_LIBRAX25_PREFIX="$ax25tools_prefix"
+
+build_fpac() {
+  prefix=$1
+  cppflags=$2
+  ldflags=$3
+  sysconfdir=$4
+  src=${FPAC_SRC:-/home/cross/reference/fpac}
+  build=$prefix-build
+  if [ -x "$prefix/sbin/fpad" ]; then
+    return
+  elif ! git -C "$src" cat-file -e "$fpac_pin^{commit}" 2>/dev/null; then
+    echo "no FPAC $fpac_pin at $src (set FPAC_SRC)"
+    return
+  fi
   rm -rf "$build" "$prefix" && mkdir "$build" || exit 1
   (
     git -C "$src" archive "$fpac_pin" | tar x -C "$build" &&
       cd "$build" &&
       autoreconf --install --force &&
-      ./configure --prefix="$prefix" --sysconfdir="$LIBAX25_PREFIX/etc" \
+      ./configure --prefix="$prefix" --sysconfdir="$sysconfdir" \
         --localstatedir="$prefix/var" \
-        CPPFLAGS="-I$LIBAX25_PREFIX/include" \
-        LDFLAGS="-L$LIBAX25_PREFIX/lib -Wl,-rpath,$LIBAX25_PREFIX/lib" &&
+        CPPFLAGS="$cppflags" \
+        LDFLAGS="$ldflags" &&
       make -j"$(nproc)" &&
       make install
   ) >"$build.log" 2>&1
   [ -x "$prefix/sbin/fpad" ] || {
-    fpac_missing="FPAC did not build; see $build.log"
+    echo "FPAC did not build; see $build.log"
     tail -n 20 "$build.log" >&2
   }
+}
+
+fpac_prefix=$cache/fpac-interop-$fpac_pin-$libax25_pin
+if [ -n "$libax25_missing" ]; then
+  fpac_missing="FPAC needs libax25, which is missing"
+else
+  fpac_missing=$(build_fpac "$fpac_prefix" "$libax25_cppflags" "$libax25_ldflags" \
+    "$LIBAX25_PREFIX/etc") || exit 1
 fi
-[ -n "$fpac_missing" ] || export FPAC_PREFIX="$prefix"
+[ -n "$fpac_missing" ] || export FPAC_PREFIX="$fpac_prefix"
+
+fpac_prefix=$cache/fpac-interop-$fpac_pin-librax25-$librax25_headers
+if [ -n "$librax25_missing" ]; then
+  fpac_librax25_missing="FPAC needs librax25, which is missing"
+else
+  fpac_librax25_missing=$(build_fpac "$fpac_prefix" "$librax25_cppflags" "$librax25_ldflags" \
+    "$fpac_prefix/etc") || exit 1
+fi
+[ -n "$fpac_librax25_missing" ] || export FPAC_LIBRAX25_PREFIX="$fpac_prefix"
 
 linux_vm_missing=
 linux_vm_started=false
@@ -365,6 +442,10 @@ trap '[ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop 
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 [ -z "$ax25tools_missing" ] || unset AX25TOOLS_PREFIX
 [ -z "$fpac_missing" ] || unset FPAC_PREFIX
+[ -z "$librax25_missing" ] || unset LIBRAX25_PREFIX
+[ -z "$ax25apps_librax25_missing" ] || unset AX25APPS_LIBRAX25_PREFIX
+[ -z "$ax25tools_librax25_missing" ] || unset AX25TOOLS_LIBRAX25_PREFIX
+[ -z "$fpac_librax25_missing" ] || unset FPAC_LIBRAX25_PREFIX
 [ -z "$linux_vm_missing" ] || unset LINUX_VM
 
 # The tests to run: everything ignored but what is skipped and what
@@ -378,10 +459,10 @@ waiting=
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
 [ -z "$fakeroot_missing" ] || waiting="${waiting:+$waiting | }$needs_fakeroot"
 [ -z "$fpac_missing" ] || waiting="${waiting:+$waiting | }$needs_fpac"
+[ -z "$ax25apps_librax25_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps_librax25"
 [ -z "$linux_vm_missing" ] || waiting="${waiting:+$waiting | }$needs_linux_vm"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
-target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
 export PACKETD_BIN="$target/debug"
 
 log=$(mktemp) || exit 1
@@ -417,12 +498,17 @@ list() {
   [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
   [ -z "$fakeroot_missing" ] || list "$needs_fakeroot" missing_dependency fakeroot
   [ -z "$fpac_missing" ] || list "$needs_fpac" missing_dependency fpac
+  [ -z "$ax25apps_librax25_missing" ] ||
+    list "$needs_ax25apps_librax25" missing_dependency ax25apps_librax25
   [ -z "$linux_vm_missing" ] || list "$needs_linux_vm" missing_dependency linux_vm
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
   --arg direwolf "$direwolf_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
   --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
-  --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" '
+  --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" \
+  --arg librax25 "$librax25_missing" --arg ax25apps_librax25 "$ax25apps_librax25_missing" \
+  --arg ax25tools_librax25 "$ax25tools_librax25_missing" \
+  --arg fpac_librax25 "$fpac_librax25_missing" '
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
@@ -430,9 +516,13 @@ list() {
      direwolf: env.DIREWOLF_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
      fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
+     librax25: env.LIBRAX25_PREFIX, ax25apps_librax25: env.AX25APPS_LIBRAX25_PREFIX,
+     ax25tools_librax25: env.AX25TOOLS_LIBRAX25_PREFIX, fpac_librax25: env.FPAC_LIBRAX25_PREFIX,
      missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf,
                 libax25: $libax25, ax25apps: $ax25apps,
-                ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm}
+                ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm,
+                librax25: $librax25, ax25apps_librax25: $ax25apps_librax25,
+                ax25tools_librax25: $ax25tools_librax25, fpac_librax25: $fpac_librax25}
        | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end

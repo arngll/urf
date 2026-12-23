@@ -2379,6 +2379,20 @@ built.  The script names each directory it installs into after the
 commits it was built from, so a build from other commits is never used
 by mistake.
 
+The script also builds ax25-apps, ax25-tools and FPAC, from the same
+commits, against librax25 with no `libax25`.  It builds the workspace's
+librax25, installs it with `librax25/install.sh` in a directory of its
+own, and gives each package's `configure` the flags that
+[libax25-api](libax25-api.md#building-a-program-from-source) describes.
+`kissparms` is left out, since librax25 has no functions for its
+backends.  These builds are named after librax25's headers as well as
+the commit, so a change to the headers builds the packages again.  A
+change to the library alone does not, because the programs load it from
+the directory it is installed in.  A build that fails is reported as a
+missing dependency.  One test runs `call` from the build of ax25-apps,
+with nothing preloaded, and it must exchange text with a station as the
+`call` built with `libax25` does.
+
 From ax25-apps the programs are `call`, `listen`, `ax25mond`, `ax25rtd`
 and `ax25rtctl`.  From ax25-tools they are those that open an AX.25,
 NET/ROM, ROSE or packet socket or change an interface, and those `ax25d`
