@@ -76,6 +76,8 @@ The forward task responds to the commands in
   <partner> SEND <msglist>`.
 - `Reroute`: route again every message routed and not yet sent, for the
   sysop's `REROUTEMSGS`.
+- `TxQueue`: give a session that answers a partner's call the messages
+  waiting for that partner.
 - `Reached`, `SessionEnded`: what a session reports back.
 - `Offer`, `IsPartner`, `Partners`, `Partner`: what the BBS and the
   admin pages ask about partners.
@@ -135,11 +137,16 @@ command channel.  `receive_message(delivery)`, `route_pending()`,
 return more:
 
 - `dispositions(proposals)`: a BID the store knows is declined, and one
-  it cannot check is deferred (`Forwarding::dispositions`).
+  it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
+  `FB` proposal that the mail filters would reject is declined too
+  ([mail-filters.md](mail-filters.md)).
 - `forward_now(remote)`: started, already forwarding, not a partner, or
   failed.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is
   no such partner.
+- `tx_queue(remote)`: the `TxEntry` of each message waiting for the
+  partner.
+- `reroute()`: how many messages were routed again.
 - `partners()`, `partner(remote)`: each partner's configuration and what
   waits for it.
 
@@ -185,6 +192,10 @@ exchange between two BBSes in TLA+.
   transfer.  After the last body the partner has the turn, as after FBB
   bodies, and its next line is the receipt.  Bytes left unread after the
   last block go back to the line phase.
+- `SendingMbl`: we send our messages to an MBL partner as text, one at
+  each prompt.  Each is the `S` command, the subject and the body, ended
+  by `/EX` or a Ctrl-Z as the partner's configuration says.  At the
+  prompt after the last one we say `B` and disconnect.
 
 The two DIDADIT phases share one driver, which turns what the DIDADIT
 session sends and how it fails into the session's actions, and hands
@@ -211,6 +222,9 @@ The first of these that applies is used:
   in front.
 - Both offer `B`: B0, the body LZHUF-compressed behind its four-byte
   length.
+- None of these, but we called the partner and it is configured for MBL,
+  or its connect script says `TEXTFORWARDING`: the messages are sent as
+  text (`SendingMbl`), and nothing is received.
 - Otherwise the session ends with `the partner's SID offers no
   compressed forwarding`.  LinBPQ no longer accepts uncompressed
   blocked forwarding either.
@@ -222,12 +236,13 @@ the `FC` sizes are known when the proposal is written, and `AwaitingFs`
 holds the batch as the bytes that go on the wire.
 
 Our SID is an offer made to one partner (`SidFlags::offered_to`), as
-LinBPQ's is (BBSUtilities.c, the `BBSSID` sends).  It always has `F`,
-`H` and `B`, since we support only blocked compressed forwarding.  It
-has `1` when the partner's `forward_remote` block says `allow_b1`, `2`
-when it says `allow_b2`, and `D` when the block forwards FBB style,
-whether we call or answer.  A caller that no block names is offered
-`FHB`.  `ForwardHandle::offer` gives the offer for a callsign.
+LinBPQ's is (BBSUtilities.c, the `BBSSID` sends).  It always has `H`.
+It has `F` and `B` for every partner except one configured for MBL,
+since the only blocked forwarding we support is compressed.  It has `1`
+when the partner's `forward_remote` block says `allow_b1`, `2` when it
+says `allow_b2`, and `D` when the block forwards FBB style, whether we
+call or answer.  A caller that no block names is offered `FHB`.
+`ForwardHandle::offer` gives the offer for a callsign.
 
 We answer in two places: on the relay port, and when a partner responds
 to the BBS welcome with its SID.  Both greet with the offer and agree on
@@ -268,6 +283,7 @@ pub enum FwdAction {
     Send(Vec<u8>),
     StoreMessage(Delivery),
     MarkForwarded { msg_id },
+    MarkRefused { msg_id },
     Error(session::Error),
 }
 ```
@@ -344,7 +360,8 @@ The keywords are LinBPQ's:
 - `SKIPCON` sends the next `C` without waiting for its answer.
 - `SKIPPROMPT` sends any other line without waiting.
 - `TEXTFORWARDING` makes the session MBL text mode.
-- `INTERLOCK n` aborts when packetd has a circuit up on port `n`.
+- `INTERLOCK n` aborts when packetd has a circuit up on port `n`, or
+  does not answer when it is asked.
 - `IDLETIME n` limits how long each read of the session may wait.
 - `NEEDLF` ends the lines the script sends with CR LF.
 
