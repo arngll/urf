@@ -7,7 +7,7 @@ use libc::{c_char, c_int, sa_family_t};
 use crate::ax25::{self, Difference, FullSockaddr, Path};
 use crate::memory;
 use crate::message::report;
-use crate::rose;
+use crate::rose::{self, Address as RoseAddress};
 use crate::static_text::StaticText;
 
 const NULL_POINTER: &str = "an address function was given a null pointer";
@@ -16,7 +16,7 @@ static AX25_TEXT: StaticText<{ ax25::Address::LONGEST_TEXT + 1 }> = StaticText::
 static ROSE_TEXT: StaticText<{ rose::Address::LONGEST_TEXT + 1 }> = StaticText::new();
 
 #[unsafe(no_mangle)]
-pub static null_ax25_address: [u8; 7] = ax25::Address::NULL.0;
+pub static mut null_ax25_address: ax25::Address = ax25::Address::NULL;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ax25_aton_entry(text: *const c_char, address: *mut c_char) -> c_int {
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn rose_aton(text: *const c_char, address: *mut c_char) ->
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rose_ntoa(address: *const rose::Address) -> *mut c_char {
+pub unsafe extern "C" fn rose_ntoa(address: *const RoseAddress) -> *mut c_char {
     // SAFETY: The caller of `rose_ntoa` must pass null or a ROSE address, which
     // is five octets of any value.
     let address = unsafe { address.as_ref() };
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn rose_ntoa(address: *const rose::Address) -> *mut c_char
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rose_cmp(one: *const rose::Address, other: *const rose::Address) -> c_int {
+pub unsafe extern "C" fn rose_cmp(one: *const RoseAddress, other: *const RoseAddress) -> c_int {
     // SAFETY: The caller of `rose_cmp` must pass null or a ROSE address for
     // each, which is five octets of any value.
     let (one, other) = unsafe { (one.as_ref(), other.as_ref()) };

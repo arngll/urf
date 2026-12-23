@@ -19,8 +19,8 @@ const LONGEST_CALLSIGN: usize = "KZ2YAB-15".len();
 
 static CALLSIGN: StaticText<{ LONGEST_CALLSIGN + 1 }> = StaticText::new();
 static LINK: Found<ax25::Link> = Found::new();
-static NEIGHBOR: Found<netrom::Neighbor> = Found::new();
-static NODE: Found<netrom::Node> = Found::new();
+static NEIGHBOR: Found<netrom::NetromNeighbor> = Found::new();
+static NODE: Found<netrom::NetromNode> = Found::new();
 
 trait Listed: Entry {
     const FILE: &'static CStr;
@@ -43,12 +43,12 @@ macro_rules! listed {
 listed! {
     ax25::Link: c"/proc/net/ax25",
     ax25::Route: c"/proc/net/ax25_route",
-    netrom::Socket: c"/proc/net/nr",
-    netrom::Neighbor: c"/proc/net/nr_neigh",
-    netrom::Node: c"/proc/net/nr_nodes",
-    rose::Socket: c"/proc/net/rose",
-    rose::Neighbor: c"/proc/net/rose_neigh",
-    rose::Node: c"/proc/net/rose_nodes",
+    netrom::NetromSocket: c"/proc/net/nr",
+    netrom::NetromNeighbor: c"/proc/net/nr_neigh",
+    netrom::NetromNode: c"/proc/net/nr_nodes",
+    rose::RoseSocket: c"/proc/net/rose",
+    rose::RoseNeighbor: c"/proc/net/rose_neigh",
+    rose::RoseNode: c"/proc/net/rose_nodes",
     rose::Switched: c"/proc/net/rose_routes",
 }
 
@@ -108,72 +108,72 @@ pub unsafe extern "C" fn free_proc_ax25_route(list: *mut ax25::Route) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_nr() -> *mut netrom::Socket {
+pub extern "C" fn read_proc_nr() -> *mut netrom::NetromSocket {
     list_or_null(read())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_nr(list: *mut netrom::Socket) {
+pub unsafe extern "C" fn free_proc_nr(list: *mut netrom::NetromSocket) {
     // SAFETY: The caller of `free_proc_nr` must pass null or a list that
     // `read_proc_nr` returned and nothing has freed.
     unsafe { free(list) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_nr_neigh() -> *mut netrom::Neighbor {
+pub extern "C" fn read_proc_nr_neigh() -> *mut netrom::NetromNeighbor {
     list_or_null(read())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_nr_neigh(list: *mut netrom::Neighbor) {
+pub unsafe extern "C" fn free_proc_nr_neigh(list: *mut netrom::NetromNeighbor) {
     // SAFETY: The caller of `free_proc_nr_neigh` must pass null or a list that
     // `read_proc_nr_neigh` returned and nothing has freed.
     unsafe { free(list) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_nr_nodes() -> *mut netrom::Node {
+pub extern "C" fn read_proc_nr_nodes() -> *mut netrom::NetromNode {
     list_or_null(nodes())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_nr_nodes(list: *mut netrom::Node) {
+pub unsafe extern "C" fn free_proc_nr_nodes(list: *mut netrom::NetromNode) {
     // SAFETY: The caller of `free_proc_nr_nodes` must pass null or a list that
     // `read_proc_nr_nodes` returned and nothing has freed.
     unsafe { free(list) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_rs() -> *mut rose::Socket {
+pub extern "C" fn read_proc_rs() -> *mut rose::RoseSocket {
     list_or_null(read())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_rs(list: *mut rose::Socket) {
+pub unsafe extern "C" fn free_proc_rs(list: *mut rose::RoseSocket) {
     // SAFETY: The caller of `free_proc_rs` must pass null or a list that
     // `read_proc_rs` returned and nothing has freed.
     unsafe { free(list) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_rs_neigh() -> *mut rose::Neighbor {
+pub extern "C" fn read_proc_rs_neigh() -> *mut rose::RoseNeighbor {
     list_or_null(read())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_rs_neigh(list: *mut rose::Neighbor) {
+pub unsafe extern "C" fn free_proc_rs_neigh(list: *mut rose::RoseNeighbor) {
     // SAFETY: The caller of `free_proc_rs_neigh` must pass null or a list that
     // `read_proc_rs_neigh` returned and nothing has freed.
     unsafe { free(list) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn read_proc_rs_nodes() -> *mut rose::Node {
+pub extern "C" fn read_proc_rs_nodes() -> *mut rose::RoseNode {
     list_or_null(read())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_proc_rs_nodes(list: *mut rose::Node) {
+pub unsafe extern "C" fn free_proc_rs_nodes(list: *mut rose::RoseNode) {
     // SAFETY: The caller of `free_proc_rs_nodes` must pass null or a list that
     // `read_proc_rs_nodes` returned and nothing has freed.
     unsafe { free(list) }
@@ -221,10 +221,10 @@ pub unsafe extern "C" fn find_link(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_neigh(
     addr: c_int,
-    list: *mut netrom::Neighbor,
-) -> *mut netrom::Neighbor {
+    list: *mut netrom::NetromNeighbor,
+) -> *mut netrom::NetromNeighbor {
     if list.is_null() {
-        let neighbors = read_or_set_errno(read::<netrom::Neighbor>());
+        let neighbors = read_or_set_errno(read::<netrom::NetromNeighbor>());
         return NEIGHBOR.set_or_null(neighbors.into_iter().find(|entry| entry.addr == addr));
     }
     // SAFETY: The caller of `find_neigh` must pass null or a list that
@@ -235,8 +235,8 @@ pub unsafe extern "C" fn find_neigh(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_node(
     name: *const c_char,
-    list: *mut netrom::Node,
-) -> *mut netrom::Node {
+    list: *mut netrom::NetromNode,
+) -> *mut netrom::NetromNode {
     // SAFETY: The caller of `find_node` must pass null or a null-terminated
     // string. We are done with it before we return.
     let Some(name) = (unsafe { memory::string(name) }) else { return ptr::null_mut() };
@@ -253,8 +253,8 @@ fn read<E: Listed>() -> Result<Vec<E>, Errno> {
     preserving_errno(|| file::contents(E::FILE)).map(|text| entries(&text))
 }
 
-fn nodes() -> Result<Vec<netrom::Node>, Errno> {
-    let own = ports().iter().map(netrom::Node::of_port);
+fn nodes() -> Result<Vec<netrom::NetromNode>, Errno> {
+    let own = ports().iter().map(netrom::NetromNode::of_port);
     Ok(own.chain(read()?).collect())
 }
 

@@ -10,7 +10,7 @@ use crate::field::text;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Socket {
+pub(crate) struct RoseSocket {
     pub(crate) dest_addr: [c_char; 11],
     pub(crate) dest_call: [c_char; 10],
     pub(crate) src_addr: [c_char; 11],
@@ -34,12 +34,12 @@ pub(crate) struct Socket {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Neighbor {
+pub(crate) struct RoseNeighbor {
     pub(crate) addr: c_int,
     pub(crate) call: [c_char; 10],
     pub(crate) dev: [c_char; 14],
     pub(crate) count: c_uint,
-    pub(crate) use_: c_uint,
+    pub(crate) r#use: c_uint,
     pub(crate) mode: [c_char; 4],
     pub(crate) restart: [c_char; 4],
     pub(crate) t0: c_ushort,
@@ -49,7 +49,7 @@ pub(crate) struct Neighbor {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Node {
+pub(crate) struct RoseNode {
     pub(crate) address: [c_char; 11],
     pub(crate) mask: c_uchar,
     pub(crate) n: c_uchar,
@@ -74,47 +74,47 @@ pub(crate) struct Switched {
 }
 
 const _: () = {
-    assert!(size_of::<Socket>() == 112);
-    assert!(offset_of!(Socket, dest_addr) == 0);
-    assert!(offset_of!(Socket, dest_call) == 11);
-    assert!(offset_of!(Socket, src_addr) == 21);
-    assert!(offset_of!(Socket, src_call) == 32);
-    assert!(offset_of!(Socket, dev) == 42);
-    assert!(offset_of!(Socket, lci) == 56);
-    assert!(offset_of!(Socket, neigh) == 60);
-    assert!(offset_of!(Socket, st) == 64);
-    assert!(offset_of!(Socket, vs) == 66);
-    assert!(offset_of!(Socket, vr) == 68);
-    assert!(offset_of!(Socket, va) == 70);
-    assert!(offset_of!(Socket, t) == 72);
-    assert!(offset_of!(Socket, t1) == 74);
-    assert!(offset_of!(Socket, t2) == 76);
-    assert!(offset_of!(Socket, t3) == 78);
-    assert!(offset_of!(Socket, hb) == 80);
-    assert!(offset_of!(Socket, sndq) == 88);
-    assert!(offset_of!(Socket, rcvq) == 96);
-    assert!(offset_of!(Socket, next) == 104);
+    assert!(size_of::<RoseSocket>() == 112);
+    assert!(offset_of!(RoseSocket, dest_addr) == 0);
+    assert!(offset_of!(RoseSocket, dest_call) == 11);
+    assert!(offset_of!(RoseSocket, src_addr) == 21);
+    assert!(offset_of!(RoseSocket, src_call) == 32);
+    assert!(offset_of!(RoseSocket, dev) == 42);
+    assert!(offset_of!(RoseSocket, lci) == 56);
+    assert!(offset_of!(RoseSocket, neigh) == 60);
+    assert!(offset_of!(RoseSocket, st) == 64);
+    assert!(offset_of!(RoseSocket, vs) == 66);
+    assert!(offset_of!(RoseSocket, vr) == 68);
+    assert!(offset_of!(RoseSocket, va) == 70);
+    assert!(offset_of!(RoseSocket, t) == 72);
+    assert!(offset_of!(RoseSocket, t1) == 74);
+    assert!(offset_of!(RoseSocket, t2) == 76);
+    assert!(offset_of!(RoseSocket, t3) == 78);
+    assert!(offset_of!(RoseSocket, hb) == 80);
+    assert!(offset_of!(RoseSocket, sndq) == 88);
+    assert!(offset_of!(RoseSocket, rcvq) == 96);
+    assert!(offset_of!(RoseSocket, next) == 104);
 
-    assert!(size_of::<Neighbor>() == 56);
-    assert!(offset_of!(Neighbor, addr) == 0);
-    assert!(offset_of!(Neighbor, call) == 4);
-    assert!(offset_of!(Neighbor, dev) == 14);
-    assert!(offset_of!(Neighbor, count) == 28);
-    assert!(offset_of!(Neighbor, use_) == 32);
-    assert!(offset_of!(Neighbor, mode) == 36);
-    assert!(offset_of!(Neighbor, restart) == 40);
-    assert!(offset_of!(Neighbor, t0) == 44);
-    assert!(offset_of!(Neighbor, tf) == 46);
-    assert!(offset_of!(Neighbor, next) == 48);
+    assert!(size_of::<RoseNeighbor>() == 56);
+    assert!(offset_of!(RoseNeighbor, addr) == 0);
+    assert!(offset_of!(RoseNeighbor, call) == 4);
+    assert!(offset_of!(RoseNeighbor, dev) == 14);
+    assert!(offset_of!(RoseNeighbor, count) == 28);
+    assert!(offset_of!(RoseNeighbor, r#use) == 32);
+    assert!(offset_of!(RoseNeighbor, mode) == 36);
+    assert!(offset_of!(RoseNeighbor, restart) == 40);
+    assert!(offset_of!(RoseNeighbor, t0) == 44);
+    assert!(offset_of!(RoseNeighbor, tf) == 46);
+    assert!(offset_of!(RoseNeighbor, next) == 48);
 
-    assert!(size_of::<Node>() == 40);
-    assert!(offset_of!(Node, address) == 0);
-    assert!(offset_of!(Node, mask) == 11);
-    assert!(offset_of!(Node, n) == 12);
-    assert!(offset_of!(Node, neigh1) == 16);
-    assert!(offset_of!(Node, neigh2) == 20);
-    assert!(offset_of!(Node, neigh3) == 24);
-    assert!(offset_of!(Node, next) == 32);
+    assert!(size_of::<RoseNode>() == 40);
+    assert!(offset_of!(RoseNode, address) == 0);
+    assert!(offset_of!(RoseNode, mask) == 11);
+    assert!(offset_of!(RoseNode, n) == 12);
+    assert!(offset_of!(RoseNode, neigh1) == 16);
+    assert!(offset_of!(RoseNode, neigh2) == 20);
+    assert!(offset_of!(RoseNode, neigh3) == 24);
+    assert!(offset_of!(RoseNode, next) == 32);
 
     assert!(size_of::<Switched>() == 64);
     assert!(offset_of!(Switched, lci1) == 0);
@@ -128,7 +128,7 @@ const _: () = {
     assert!(offset_of!(Switched, next) == 56);
 };
 
-impl Entry for Socket {
+impl Entry for RoseSocket {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         let dest_addr = text(fields.word()?);
         let dest_call = text(fields.word()?);
@@ -171,14 +171,14 @@ impl Entry for Socket {
     }
 }
 
-impl Entry for Neighbor {
+impl Entry for RoseNeighbor {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         Some(Self {
             addr: fields.number()?,
             call: text(fields.word()?),
             dev: text(fields.word()?),
             count: fields.number()?,
-            use_: fields.number()?,
+            r#use: fields.number()?,
             mode: text(fields.word()?),
             restart: text(fields.word()?),
             t0: fields.number()?,
@@ -188,7 +188,7 @@ impl Entry for Neighbor {
     }
 }
 
-impl Entry for Node {
+impl Entry for RoseNode {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         Some(Self {
             address: text(fields.word()?),

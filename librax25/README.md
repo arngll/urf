@@ -60,7 +60,10 @@ programs for Linux's AX.25 sockets use to read callsigns, the station's
 port files and the kernel's tables, so that such a program does not need
 libax25.  [Their design](../docs/lsockemud/design/libax25-api.md) says
 which functions are left out, chiefly those that reach an AGWPE server or
-a WAMPES node, and how the others differ from libax25's.
+a WAMPES node, and how the others differ from libax25's.  The headers
+that declare these functions are in `include/netax25`.  cbindgen
+generates them from the Rust source, and the design says how to
+regenerate them.
 
 The `wire` directory holds a second crate, `rax25-wire`.  It defines
 the messages that librax25 and lsockemud exchange and the names that
@@ -81,6 +84,10 @@ cc -o program program.c -L/path/to/lib -lrax25
 LD_PRELOAD=/path/to/lib/librax25.so program
 cc -static -o program program.c /path/to/lib/librax25.a
 ```
+
+A program that calls libax25's functions also needs their headers.  Add
+`-I/path/to/librax25/include` to use librax25's, with which no libax25
+need be installed.
 
 The library looks for lsockemud's service socket at
 `/run/lsockemud/lsockemud.sock`.  Set the environment variable
@@ -115,7 +122,8 @@ tools/lint.sh -p librax25 -p rax25-wire
 The build leaves `librax25.so` and `librax25.a` in `target/release`.
 
 The tests under `tests/programs` compile the C programs in `tests/c`
-with the system's `cc`.  A test links its program with the library,
+with the system's `cc`, and one test runs `cbindgen` to check that the
+headers match the source.  A test links its program with the library,
 preloads the library, or links the program statically.  It then runs the
 program and checks every result and `errno` value that the program sees.
 The program talks either to a scripted stand-in for lsockemud, or to

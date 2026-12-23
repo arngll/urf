@@ -12,6 +12,10 @@ pub(crate) const fn text<const N: usize>(text: &[u8]) -> [c_char; N] {
     field
 }
 
-pub(crate) fn octets(field: &[c_char]) -> Vec<u8> {
-    field.iter().map(|&octet| octet as u8).take_while(|&octet| octet != 0).collect()
+pub(crate) fn octets(field: &[c_char]) -> &[u8] {
+    // SAFETY: A `c_char` is one octet, as a `u8` is, and every value of one is a
+    // value of the other. The slice we make covers the memory of `field` and
+    // lives as long as our borrow of it.
+    let field = unsafe { std::slice::from_raw_parts(field.as_ptr().cast::<u8>(), field.len()) };
+    field.split(|&octet| octet == 0).next().unwrap_or_default()
 }

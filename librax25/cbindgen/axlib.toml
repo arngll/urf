@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: ISC
+
+language = "C"
+header = """
+/* SPDX-License-Identifier: ISC */
+
+/*
+ * cbindgen generated this file from librax25's Rust source.  To regenerate
+ * it, run this in the directory librax25:
+ *
+ *	cbindgen --config cbindgen/axlib.toml --output include/netax25/axlib.h cbindgen/axlib.rs
+ */"""
+include_guard = "RAX25_NETAX25_AXLIB_H"
+no_includes = true
+sys_includes = ["netax25/ax25.h", "netrose/rose.h"]
+cpp_compat = true
+style = "tag"
+tab_width = 8
+line_length = 100
+documentation = false
+
+[defines]
+TRUE = "TRUE"
+FALSE = "FALSE"
+
+[export.rename]
+Address = "ax25_address"
+RoseAddress = "rose_address"
+FullSockaddr = "struct full_sockaddr_ax25"

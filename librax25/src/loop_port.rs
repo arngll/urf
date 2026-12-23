@@ -12,11 +12,11 @@ mod shell;
 #[cfg(test)]
 mod tests;
 
-const LONGEST_SOCKET: usize = 107;
-const LONGEST_GROUP: usize = 63;
+pub const AX25COMMON_SOCKET_MAX: usize = 108;
+pub const AX25COMMON_GROUP_MAX: usize = 64;
+pub const AX25COMMON_TCP_DEFAULT: c_int = 8200;
+pub const AX25COMMON_MODE_DEFAULT: mode_t = 0o1775;
 const DEFAULT_SOCKET: &[u8] = b"/var/run/ax25/sockets/ax25netd.sock";
-const DEFAULT_TCP_PORT: c_int = 8200;
-const DEFAULT_MODE: mode_t = 0o1775;
 const GREATEST_MODE: mode_t = 0o7777;
 
 const GROUP_DEFAULT: c_int = 0;
@@ -26,11 +26,11 @@ const GROUP_ALL: c_int = 2;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Config {
-    pub(crate) loop_socket: [c_char; LONGEST_SOCKET + 1],
+    pub(crate) loop_socket: [c_char; AX25COMMON_SOCKET_MAX],
     pub(crate) loop_tcp_enabled: c_int,
     pub(crate) loop_tcp_port: c_int,
     pub(crate) group_mode: c_int,
-    pub(crate) group_name: [c_char; LONGEST_GROUP + 1],
+    pub(crate) group_name: [c_char; AX25COMMON_GROUP_MAX],
     pub(crate) loop_mode: mode_t,
 }
 
@@ -71,10 +71,10 @@ impl Config {
     pub(crate) const DEFAULT: Self = Self {
         loop_socket: text(DEFAULT_SOCKET),
         loop_tcp_enabled: 0,
-        loop_tcp_port: DEFAULT_TCP_PORT,
+        loop_tcp_port: AX25COMMON_TCP_DEFAULT,
         group_mode: GROUP_ALL,
-        group_name: [0; LONGEST_GROUP + 1],
-        loop_mode: DEFAULT_MODE,
+        group_name: [0; AX25COMMON_GROUP_MAX],
+        loop_mode: AX25COMMON_MODE_DEFAULT,
     };
 
     pub(crate) fn read(file: &[u8]) -> Result<Self, Refused> {
@@ -102,7 +102,7 @@ impl Config {
     fn set_socket(&mut self, value: &[u8]) -> Result<(), NotALine> {
         self.loop_socket = match value {
             b"no" => text(b""),
-            path if path.len() <= LONGEST_SOCKET => text(path),
+            path if path.len() < AX25COMMON_SOCKET_MAX => text(path),
             _ => return Err(NotALine::Value),
         };
         Ok(())
@@ -110,8 +110,8 @@ impl Config {
 
     fn set_tcp(&mut self, value: &[u8]) -> Result<(), NotALine> {
         (self.loop_tcp_enabled, self.loop_tcp_port) = match value {
-            b"no" => (0, DEFAULT_TCP_PORT),
-            b"yes" => (1, DEFAULT_TCP_PORT),
+            b"no" => (0, AX25COMMON_TCP_DEFAULT),
+            b"yes" => (1, AX25COMMON_TCP_DEFAULT),
             port => (1, tcp_port(port).ok_or(NotALine::Value)?),
         };
         Ok(())
@@ -121,7 +121,7 @@ impl Config {
         (self.group_mode, self.group_name) = match value {
             b"all" => (GROUP_ALL, text(b"")),
             b"default" => (GROUP_DEFAULT, text(b"")),
-            name if name.len() <= LONGEST_GROUP => (GROUP_NAMED, text(name)),
+            name if name.len() < AX25COMMON_GROUP_MAX => (GROUP_NAMED, text(name)),
             _ => return Err(NotALine::Value),
         };
         Ok(())

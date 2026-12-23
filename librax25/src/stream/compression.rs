@@ -5,15 +5,19 @@ use std::collections::VecDeque;
 use flate2::{Compress, Decompress, FlushCompress, FlushDecompress, Status};
 use libc::c_int;
 
-use super::BUFFER;
+use super::AXBUFLEN;
 
 #[cfg(test)]
 mod tests;
 
-const ZERR_STREAM_END: c_int = 1024;
-const ZERR_STREAM_ERROR: c_int = 1025;
-const ZERR_DATA_ERROR: c_int = 1026;
-const ZERR_UNKNOWN: c_int = 1029;
+pub const ZERR_STREAM_END: c_int = 1024;
+pub const ZERR_STREAM_ERROR: c_int = 1025;
+pub const ZERR_DATA_ERROR: c_int = 1026;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const ZERR_MEM_ERROR: c_int = 1027;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const ZERR_BUF_ERROR: c_int = 1028;
+pub const ZERR_UNKNOWN: c_int = 1029;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Failure {
@@ -28,7 +32,7 @@ pub(super) struct Compression {
     inflate: Decompress,
     pub(super) output: VecDeque<u8>,
     unflushed: bool,
-    text: [u8; BUFFER],
+    text: [u8; AXBUFLEN],
     text_start: usize,
     text_end: usize,
     failure: Option<Failure>,
@@ -52,7 +56,7 @@ impl Compression {
             inflate: Decompress::new(true),
             output: VecDeque::new(),
             unflushed: false,
-            text: [0; BUFFER],
+            text: [0; AXBUFLEN],
             text_start: 0,
             text_end: 0,
             failure: None,
@@ -95,7 +99,7 @@ impl Compression {
 
     fn deflate(&mut self, mut text: &[u8], flush: FlushCompress) -> Result<(), Failure> {
         self.check()?;
-        let mut buffer = [0; BUFFER];
+        let mut buffer = [0; AXBUFLEN];
         loop {
             let taken_before = self.deflate.total_in();
             let made_before = self.deflate.total_out();

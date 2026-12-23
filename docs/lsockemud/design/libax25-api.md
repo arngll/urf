@@ -15,8 +15,10 @@ ax25-apps, ax25-tools and FPAC calls some of them.
 ISC, and a station that has librax25 should not need a second library
 to run those programs.  librax25 therefore implements the functions of
 `libax25` as well, in Rust, under the same names and with the same
-binary interface.  A program built against `libax25`'s headers can be
-linked with librax25 in its place.  A program already linked with
+binary interface, and has headers of its own that declare them.  A
+program can therefore be compiled and linked on a machine where no
+`libax25` is installed.  A program built against `libax25`'s headers can
+be linked with librax25 as well.  A program already linked with
 `libax25.so` gets librax25's functions when librax25 is preloaded,
 because the dynamic linker takes the first definition it finds.
 
@@ -94,11 +96,12 @@ written by someone who has not read its source, from three things:
   message.
 
 The built library is neither disassembled nor searched for strings.
-None of the headers' text is copied: the types are declared again in
-Rust from the layout, and the tests' C programs declare the prototypes
-they use.  A message is its author's expression, so librax25 writes its
-own words wherever `libax25` writes a message, and the tests check only
-that something was written.
+None of the headers' text is copied.  The types, constants and functions
+are declared again in Rust from the facts of the interface, and
+[librax25's own headers](#headers) are generated from those
+declarations.  A message is its author's expression, so librax25 writes
+its own words wherever `libax25` writes a message, and the tests check
+only that something was written.
 
 ## Structure
 
@@ -106,8 +109,9 @@ that something was written.
 
 Each function has two parts.  The shell is the exported C function.  It
 turns the caller's pointers into Rust values, calls the core, and writes
-the result back.  The core is safe Rust that knows nothing of C or of
-files, and is what the unit tests and the property tests exercise.
+the result back.  The core knows nothing of C's pointers or of files,
+and is what the unit tests and the property tests exercise.  It is safe
+Rust but for one cast in `field`, from C characters to octets.
 
 - `ax25` and `rose` are the core of the address functions.  `ax25` has
   the seven-octet address, its reading from text and its text, the
@@ -155,6 +159,10 @@ files, and is what the unit tests and the property tests exercise.
   failure that both directions share.  They are in the larger structure
   too.  `zptr` points to them while compression is on and is null
   otherwise, but librax25 never follows it.
+- `mheard` has the record and the constants of `mheard.h`, which
+  describe the file in which `mheardd` keeps the stations heard.  No
+  function takes the record, so nothing in librax25 uses the module but
+  the header generated from it.
 - `field` puts text in the fixed character fields of these structures
   and takes it out again.
 
@@ -169,6 +177,55 @@ The crate's other modules replace functions of the C library, so they
 are left out when the crate is built for its unit tests, where they
 would replace the test program's own `open` and `read`.  The core
 modules are built.
+
+### Headers
+
+`librax25/include/netax25` has the headers a program includes to call
+these functions: `ax25io.h`, `axcommon.h`, `axconfig.h`, `axlib.h`,
+`axmon.h`, `daemon.h`, `mheard.h`, `nrconfig.h`, `procutils.h`,
+`rsconfig.h` and `ttyutils.h`.  They have the names of `libax25`'s
+headers, and the same functions, structures and constants, but for the
+AGWPE and WAMPES interfaces that are left out.  The address structures
+themselves come from `netax25/ax25.h` and `netrose/rose.h`, which are the
+C library's.
+
+The headers are written by cbindgen from librax25's Rust declarations
+and are checked in, so compiling a program needs neither Rust nor
+cbindgen.  Because the header and the library come from one declaration,
+they cannot disagree about a signature or a layout.
+
+Each header has two files in `librax25/cbindgen`.  For `axlib.h`,
+`axlib.rs` names the module of librax25 that the header describes, and
+`axlib.toml` is cbindgen's configuration: the note at the top of the
+header, the headers it includes, and the C names of types whose Rust
+names differ.  After a declaration changes, run cbindgen again in the
+directory `librax25`.  This writes one header:
+
+```sh
+cbindgen --config cbindgen/axlib.toml --output include/netax25/axlib.h cbindgen/axlib.rs
+```
+
+This writes them all:
+
+```sh
+for config in cbindgen/*.toml; do
+	header=$(basename "$config" .toml)
+	cbindgen --config "$config" --output "include/netax25/$header.h" "cbindgen/$header.rs"
+done
+```
+
+The headers were generated with cbindgen 0.29.4.  Another version may
+arrange its output differently.
+
+cbindgen puts limits on how the interface is declared in Rust.  It knows
+a type by its last name alone, so the kernel's tables have `NetromNode`
+and `RoseNode` where the modules could each have had a `Node`.  It turns
+only public constants into macros, so the constants of the interface are
+`pub` and have their C names.  It cannot write a string constant, so the
+five ends of line of `ax25io.h`, such as `AX25_EOL`, are in
+`ax25io.toml` and not in the Rust source.  `TRUE`, `FALSE` and the type
+name `ax25io` mean nothing to librax25's own code and are declared in
+the files of `librax25/cbindgen`.
 
 ### Storage behind returned pointers
 
@@ -352,6 +409,17 @@ the same.  In two others, one program that turns on compression and
 writes three lines is linked with `libax25io`, whose lines arrive as
 plain text, and with librax25, whose lines a second stream of librax25's
 must decompress.
+
+The programs under `librax25/tests/c` include librax25's headers when
+they are linked with librax25 alone, and `libax25`'s when a live test
+links them with `libax25`.  The tests in
+`librax25/tests/programs/headers.rs` are about the headers themselves.
+The directory must have the headers listed above and no others.  Each
+header must compile when it is the only one included.  A program that takes the address of every function
+through the headers must link with librax25.  And each file must be
+exactly what cbindgen writes from the source, so a declaration cannot
+change and leave an old header behind.  That last test runs `cbindgen`,
+which must be installed.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.

@@ -5,7 +5,9 @@ use std::ffi::c_void;
 use std::mem::offset_of;
 use std::ptr;
 
-use libc::{c_int, c_uchar};
+use libc::{c_char, c_int, c_uchar};
+
+use crate::field::{octets, text};
 
 mod compression;
 #[cfg(not(test))]
@@ -14,31 +16,31 @@ mod telnet;
 #[cfg(test)]
 mod tests;
 
-const BUFFER: usize = 4096;
+pub const AXBUFLEN: usize = 4096;
 const LONGEST_EOL: usize = 3;
 const LINE_FEED: u8 = b'\n';
 const RETURN: u8 = b'\r';
 const NULL: u8 = 0;
-const END_OF_LINE: c_int = 0o21271;
+pub const INTERNAL_EOL: c_int = 0o21271;
 
-const TEXT: c_int = 0;
-const BINARY: c_int = 1;
-const GATEWAY: c_int = 2;
+pub const EOLMODE_TEXT: c_int = 0;
+pub const EOLMODE_BINARY: c_int = 1;
+pub const EOLMODE_GW: c_int = 2;
 
 #[repr(C)]
 pub struct Stream {
     ifd: c_int,
     ofd: c_int,
-    eol: [u8; LONGEST_EOL + 1],
+    eol: [c_char; 4],
     eolmode: c_int,
     telnetmode: c_int,
     tn_echo: c_int,
     tn_linemode: c_int,
     size: c_int,
     paclen: c_int,
-    ibuf: [c_uchar; BUFFER],
-    obuf: [c_uchar; BUFFER],
-    gbuf: [c_uchar; BUFFER],
+    ibuf: [c_uchar; AXBUFLEN],
+    obuf: [c_uchar; AXBUFLEN],
+    gbuf: [c_uchar; AXBUFLEN],
     gbuf_usage: c_int,
     iptr: c_int,
     optr: c_int,
@@ -93,21 +95,19 @@ impl Stream {
         if eol.is_empty() || eol.len() > LONGEST_EOL || !is_packet_length(packet_length) {
             return None;
         }
-        let mut ending = [0; LONGEST_EOL + 1];
-        ending[..eol.len()].copy_from_slice(eol);
         Some(Self {
             ifd: input,
             ofd: output,
-            eol: ending,
-            eolmode: TEXT,
+            eol: text(eol),
+            eolmode: EOLMODE_TEXT,
             telnetmode: 0,
             tn_echo: 0,
             tn_linemode: 0,
             size: 0,
             paclen: packet_length,
-            ibuf: [0; BUFFER],
-            obuf: [0; BUFFER],
-            gbuf: [0; BUFFER],
+            ibuf: [0; AXBUFLEN],
+            obuf: [0; AXBUFLEN],
+            gbuf: [0; AXBUFLEN],
             gbuf_usage: 0,
             iptr: 0,
             optr: 0,
@@ -117,17 +117,23 @@ impl Stream {
     }
 
     fn eol(&self) -> &[u8] {
-        self.eol.split(|&octet| octet == NULL).next().unwrap_or_default()
+        octets(&self.eol)
     }
 
     fn ends(&self) -> Ends<'_> {
-        Ends { eol: self.eol(), translated: self.eolmode != BINARY, telnet: self.telnetmode != 0 }
+        Ends {
+            eol: self.eol(),
+            translated: self.eolmode != EOLMODE_BINARY,
+            telnet: self.telnetmode != 0,
+        }
     }
 
     fn character(&self, value: c_int) -> Character {
         match value {
-            END_OF_LINE => Character::EndOfLine,
-            _ if value == c_int::from(LINE_FEED) && self.eolmode == TEXT => Character::EndOfLine,
+            INTERNAL_EOL => Character::EndOfLine,
+            _ if value == c_int::from(LINE_FEED) && self.eolmode == EOLMODE_TEXT => {
+                Character::EndOfLine
+            }
             _ => Character::Octet(value as u8),
         }
     }
@@ -135,7 +141,7 @@ impl Stream {
     fn value(&self, character: Character) -> c_int {
         match character {
             Character::Octet(octet) => c_int::from(octet),
-            Character::EndOfLine if self.eolmode == GATEWAY => END_OF_LINE,
+            Character::EndOfLine if self.eolmode == EOLMODE_GW => INTERNAL_EOL,
             Character::EndOfLine => c_int::from(LINE_FEED),
         }
     }
@@ -143,7 +149,7 @@ impl Stream {
     fn ends_line(&self, character: Character) -> bool {
         match character {
             Character::EndOfLine => true,
-            Character::Octet(octet) => octet == LINE_FEED && self.eolmode != GATEWAY,
+            Character::Octet(octet) => octet == LINE_FEED && self.eolmode != EOLMODE_GW,
         }
     }
 }
@@ -202,5 +208,5 @@ impl Input {
 }
 
 fn is_packet_length(length: c_int) -> bool {
-    (1..=BUFFER as c_int).contains(&length)
+    (1..=AXBUFLEN as c_int).contains(&length)
 }

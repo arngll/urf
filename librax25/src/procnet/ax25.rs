@@ -8,8 +8,6 @@ use libc::{c_char, c_int, c_long, c_uchar, c_ulong, c_ushort};
 use super::{Entry, Fields, Order};
 use crate::field::{octets, text};
 
-const DIGIPEATERS: usize = 8;
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Link {
@@ -17,7 +15,7 @@ pub(crate) struct Link {
     pub(crate) dev: [c_char; 14],
     pub(crate) src_addr: [c_char; 10],
     pub(crate) dest_addr: [c_char; 10],
-    pub(crate) digi_addr: [[c_char; 11]; DIGIPEATERS],
+    pub(crate) digi_addr: [[c_char; 11]; 8],
     pub(crate) ndigi: c_int,
     pub(crate) st: c_uchar,
     pub(crate) vs: c_ushort,
@@ -100,7 +98,7 @@ impl Entry for Link {
         let source = fields.word()?;
         let mut path = fields.word()?.split(|&octet| octet == b',');
         let dest_addr = text(path.next()?);
-        let mut digi_addr = [[0; 11]; DIGIPEATERS];
+        let mut digi_addr = [[0; 11]; 8];
         let mut ndigi = 0;
         for (slot, digipeater) in digi_addr.iter_mut().zip(path) {
             *slot = text(digipeater);

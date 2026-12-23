@@ -27,6 +27,8 @@ mod loop_port;
 mod memory;
 #[cfg(not(test))]
 mod message;
+#[expect(dead_code, reason = "only C programs read and write the file of stations heard")]
+mod mheard;
 #[cfg(not(test))]
 mod monitor;
 #[cfg(not(test))]

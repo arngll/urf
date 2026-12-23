@@ -9,8 +9,9 @@ use libc::{c_char, c_int, size_t};
 
 use super::compression::{Compression, Failure};
 use super::telnet::{DO_LINEMODE, IAC, WILL_ECHO, WONT_ECHO};
-use super::{BUFFER, Character, GATEWAY, Input, Stream, TEXT, is_packet_length};
+use super::{AXBUFLEN, Character, EOLMODE_GW, EOLMODE_TEXT, Input, Stream, is_packet_length};
 use crate::errno::{Errno, preserving_errno, returned};
+use crate::field::octets;
 use crate::receive::read;
 use crate::{kernel, memory};
 
@@ -122,7 +123,7 @@ pub unsafe extern "C" fn axio_eolmode(io: *mut Stream, mode: c_int) -> c_int {
     // SAFETY: The caller of `axio_eolmode` must pass what `with` needs.
     unsafe {
         with(io, |open| {
-            if !(TEXT..=GATEWAY).contains(&mode) {
+            if !(EOLMODE_TEXT..=EOLMODE_GW).contains(&mode) {
                 return Err(Errno(libc::EINVAL));
             }
             Ok(std::mem::replace(&mut open.stream.eolmode, mode))
@@ -272,13 +273,13 @@ pub unsafe extern "C-unwind" fn axio_getline(io: *mut Stream) -> *mut c_char {
     // SAFETY: The caller of `axio_getline` must pass what `open_of` needs.
     let Some(open) = (unsafe { open_of(io) }) else { return ptr::null_mut() };
     loop {
-        let used = (open.stream.gbuf_usage as usize).min(BUFFER - 1);
+        let used = (open.stream.gbuf_usage as usize).min(AXBUFLEN - 1);
         let complete = match next_character(open) {
             Some(character) if open.stream.ends_line(character) => true,
             Some(character) => {
                 open.stream.gbuf[used] = open.stream.value(character) as u8;
                 open.stream.gbuf_usage = used as c_int + 1;
-                if used + 1 < BUFFER - 1 {
+                if used + 1 < AXBUFLEN - 1 {
                     continue;
                 }
                 true
@@ -289,7 +290,7 @@ pub unsafe extern "C-unwind" fn axio_getline(io: *mut Stream) -> *mut c_char {
             return ptr::null_mut();
         }
         let length = open.stream.gbuf_usage as usize;
-        open.stream.gbuf[length.min(BUFFER - 1)] = 0;
+        open.stream.gbuf[length.min(AXBUFLEN - 1)] = 0;
         open.stream.gbuf_usage = 0;
         return open.stream.gbuf.as_mut_ptr().cast();
     }
@@ -297,7 +298,7 @@ pub unsafe extern "C-unwind" fn axio_getline(io: *mut Stream) -> *mut c_char {
 
 impl Stream {
     fn unread(&self) -> &[u8] {
-        let start = usize::try_from(self.iptr).unwrap_or(BUFFER);
+        let start = usize::try_from(self.iptr).unwrap_or(AXBUFLEN);
         let end = usize::try_from(self.size).unwrap_or(0);
         self.ibuf.get(start..end).unwrap_or_default()
     }
@@ -393,10 +394,10 @@ fn next_octet(open: &mut Open) -> Result<Option<u8>, Errno> {
 }
 
 fn receive(stream: &mut Stream) -> Result<bool, Errno> {
-    // SAFETY: `ibuf` is an array of `BUFFER` octets that we have borrowed
+    // SAFETY: `ibuf` is an array of `AXBUFLEN` octets that we have borrowed
     // mutably. If the thread is cancelled in `read`, the unwinding crosses only
     // frames of functions that hold no value with a destructor.
-    let received = unsafe { read(stream.ifd, stream.ibuf.as_mut_ptr().cast(), BUFFER) };
+    let received = unsafe { read(stream.ifd, stream.ibuf.as_mut_ptr().cast(), AXBUFLEN) };
     if received < 0 {
         return Err(Errno::last());
     }
@@ -431,8 +432,7 @@ fn put(open: &mut Open, character: Character) -> Result<(), Errno> {
     match character {
         Character::EndOfLine => {
             let eol = open.stream.eol;
-            let length = open.stream.eol().len();
-            write(open, &eol[..length])
+            write(open, octets(&eol))
         }
         Character::Octet(IAC) if open.stream.telnetmode != 0 => write(open, &[IAC, IAC]),
         Character::Octet(octet) => write(open, &[octet]),

@@ -6,7 +6,7 @@ use libc::{
     c_char, c_int, c_uchar, c_uint, c_void, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
 
-use super::{Monitor, ONE_FRAME_PER_READ, ready};
+use super::{AXMON_FRAMED_NONE, AXMON_MASK_ALL, Monitor, ready};
 use crate::errno::{Errno, returned};
 use crate::field::text;
 use crate::kernel::{self, Descriptor};
@@ -16,13 +16,12 @@ use crate::receive::recvfrom;
 use crate::socket::{bind, socket};
 
 const SOCK_PACKET: c_int = 10;
-const EVERY_PAYLOAD: c_uchar = 0x03;
 const MILLISECONDS_PER_SECOND: c_int = 1_000;
 const NANOSECONDS_PER_MILLISECOND: c_int = 1_000_000;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn axmon_framed(_: c_int) -> c_int {
-    ONE_FRAME_PER_READ
+    AXMON_FRAMED_NONE
 }
 
 #[unsafe(no_mangle)]
@@ -33,7 +32,7 @@ pub unsafe extern "C" fn axmon_open(
 ) -> c_int {
     // SAFETY: The caller of `axmon_open` must pass what `axmon_open_mask`
     // needs, and we pass all of it on unchanged.
-    unsafe { axmon_open_mask(protocol, port, EVERY_PAYLOAD, monitor) }
+    unsafe { axmon_open_mask(protocol, port, AXMON_MASK_ALL, monitor) }
 }
 
 #[unsafe(no_mangle)]
@@ -128,7 +127,7 @@ pub unsafe extern "C" fn axmon_read(
     address: *mut sockaddr,
     address_length: *mut socklen_t,
 ) -> ssize_t {
-    if framed != ONE_FRAME_PER_READ {
+    if framed != AXMON_FRAMED_NONE {
         return returned(Err(Errno(libc::EINVAL)));
     }
     // SAFETY: The caller of `axmon_read` must pass a `buffer` that is valid for

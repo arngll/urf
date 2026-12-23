@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: ISC
+
+language = "C"
+header = """
+/* SPDX-License-Identifier: ISC */
+
+/*
+ * cbindgen generated this file from librax25's Rust source.  To regenerate
+ * it, run this in the directory librax25:
+ *
+ *	cbindgen --config cbindgen/procutils.toml --output include/netax25/procutils.h cbindgen/procutils.rs
+ */"""
+include_guard = "RAX25_NETAX25_PROCUTILS_H"
+no_includes = true
+cpp_compat = true
+style = "tag"
+tab_width = 8
+line_length = 100
+documentation = false
+
+[defines]
+TRUE = "TRUE"
+FALSE = "FALSE"
+
+[export.rename]
+Link = "proc_ax25"
+Route = "proc_ax25_route"
+NetromSocket = "proc_nr"
+NetromNeighbor = "proc_nr_neigh"
+NetromNode = "proc_nr_nodes"
+RoseSocket = "proc_rs"
+RoseNeighbor = "proc_rs_neigh"
+RoseNode = "proc_rs_nodes"
+Switched = "proc_rs_route"

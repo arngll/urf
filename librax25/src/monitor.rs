@@ -7,19 +7,32 @@ use libc::{c_int, c_short, c_uchar, c_uint, pollfd};
 
 mod shell;
 
-const SOURCES: usize = 3;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const AXMON_HDR_LEN: c_int = 5;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const AXMON_FRAME_MAX: c_int = 1500;
+pub const AXMON_MAX_FD: usize = 3;
 const CLOSED: c_int = -1;
-pub(crate) const ONE_FRAME_PER_READ: c_int = 0;
-const PACKET_SOCKET: c_int = 0;
-const AGWPE_MONITOR: c_int = 1;
-const WAMPES_MONITOR: c_int = 2;
+pub const AXMON_KERNEL: c_int = 0;
+pub const AXMON_MONITOR: c_int = 1;
+pub const AXMON_WAMPES: c_int = 2;
+pub const AXMON_FRAMED_NONE: c_int = 0;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const AXMON_FRAMED_SHIM: c_int = 1;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const AXMON_FRAMED_WAMPES: c_int = 2;
+pub const AXMON_MASK_I: c_uchar = 0x01;
+pub const AXMON_MASK_UI: c_uchar = 0x02;
+#[expect(dead_code, reason = "only C programs use it")]
+pub const AXMON_MASK_NONE: c_uchar = 0x00;
+pub const AXMON_MASK_ALL: c_uchar = AXMON_MASK_I | AXMON_MASK_UI;
 const READY: c_short = libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
 
 #[repr(C)]
 pub struct Monitor {
-    fd: [c_int; SOURCES],
-    framed: [c_int; SOURCES],
-    kind: [c_int; SOURCES],
+    fd: [c_int; AXMON_MAX_FD],
+    framed: [c_int; AXMON_MAX_FD],
+    kind: [c_int; AXMON_MAX_FD],
     mask: c_uchar,
     nfd: c_int,
 }
@@ -35,9 +48,9 @@ const _: () = {
 
 impl Monitor {
     pub(crate) const EMPTY: Self = Self {
-        fd: [CLOSED; SOURCES],
-        framed: [ONE_FRAME_PER_READ; SOURCES],
-        kind: [PACKET_SOCKET; SOURCES],
+        fd: [CLOSED; AXMON_MAX_FD],
+        framed: [AXMON_FRAMED_NONE; AXMON_MAX_FD],
+        kind: [AXMON_KERNEL; AXMON_MAX_FD],
         mask: 0,
         nfd: 0,
     };
@@ -52,9 +65,9 @@ impl Monitor {
 
     pub(crate) fn source_name(&self, index: c_int) -> &'static CStr {
         match self.index(index).map(|index| self.kind[index]) {
-            Some(PACKET_SOCKET) => c"AX.25 packet socket",
-            Some(AGWPE_MONITOR) => c"AX.25 monitor",
-            Some(WAMPES_MONITOR) => c"WAMPES monitor",
+            Some(AXMON_KERNEL) => c"AX.25 packet socket",
+            Some(AXMON_MONITOR) => c"AX.25 monitor",
+            Some(AXMON_WAMPES) => c"WAMPES monitor",
             _ => c"no source",
         }
     }
@@ -71,7 +84,7 @@ impl Monitor {
     }
 
     fn sources(&self) -> &[c_int] {
-        let count = usize::try_from(self.nfd).unwrap_or(0).min(SOURCES);
+        let count = usize::try_from(self.nfd).unwrap_or(0).min(AXMON_MAX_FD);
         &self.fd[..count]
     }
 

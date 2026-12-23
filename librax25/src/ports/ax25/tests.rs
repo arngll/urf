@@ -4,7 +4,7 @@ use std::ffi::CStr;
 
 use libc::c_char;
 
-use super::{Ax25, PortInfo};
+use super::{Ax25, Backend, PortInfo};
 use crate::ax25::Address;
 use crate::ports::{Interface, Table};
 
@@ -22,17 +22,17 @@ fn a_ports_information_has_its_settings_and_is_the_kernels_when_it_has_an_interf
     let (table, _) = Table::<Ax25>::read(lines, &[ax0]);
 
     let vhf = PortInfo::of(table.named(b"vhf"));
-    assert_eq!((vhf.backend, vhf.port, vhf.channel), (1, -1, -1));
+    assert_eq!((vhf.backend, vhf.port, vhf.channel), (Backend::Ax25PortKernel, -1, -1));
     assert_eq!((vhf.baud, vhf.window, vhf.paclen), (1200, 2, 255));
     assert_eq!(text(&vhf.call), "KZ2X-1");
-    assert_eq!(text(&vhf.device), "ax0");
-    assert_eq!(text(&vhf.description), "VHF");
+    assert_eq!(text(&vhf.dev), "ax0");
+    assert_eq!(text(&vhf.desc), "VHF");
     assert_eq!(text(&vhf.upstream), "");
     assert_eq!(text(&vhf.node), "");
 
     let hf = PortInfo::of(table.named(b"hf"));
-    assert_eq!(hf.backend, 0);
-    assert_eq!(text(&hf.device), "hf");
+    assert_eq!(hf.backend, Backend::Ax25PortNone);
+    assert_eq!(text(&hf.dev), "hf");
 }
 
 #[test]
@@ -40,6 +40,6 @@ fn a_text_too_long_for_its_field_is_cut_and_still_ends() {
     let line = format!("{} KZ2X-1 1200 255 2 {}", "n".repeat(70), "d".repeat(90));
     let (table, _) = Table::<Ax25>::read(line.as_bytes(), &[]);
     let info = PortInfo::of(table.ports().first());
-    assert_eq!(text(&info.device), "n".repeat(63));
-    assert_eq!(text(&info.description), "d".repeat(79));
+    assert_eq!(text(&info.dev), "n".repeat(63));
+    assert_eq!(text(&info.desc), "d".repeat(79));
 }

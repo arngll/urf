@@ -24,22 +24,22 @@ fn a_line_that_lacks_a_field_or_has_a_word_for_a_number_is_left_out() {
                  one KZ2Y-0 ax0 200 0 2 0\n\
                  \n\
                  00003 KZ2Y-0 ax0 200 0 2 0\n";
-    assert_eq!(only::<netrom::Neighbor>(lines).addr, 3);
-    assert!(entries::<netrom::Neighbor>(b"").is_empty());
-    assert!(entries::<netrom::Neighbor>(HEADING.as_bytes()).is_empty());
+    assert_eq!(only::<netrom::NetromNeighbor>(lines).addr, 3);
+    assert!(entries::<netrom::NetromNeighbor>(b"").is_empty());
+    assert!(entries::<netrom::NetromNeighbor>(HEADING.as_bytes()).is_empty());
 }
 
 #[test]
 fn a_number_with_leading_zeros_is_decimal() {
-    let node: rose::Node = only(&format!("{HEADING}3100765432 0010 1 00010\n"));
+    let node: rose::RoseNode = only(&format!("{HEADING}3100765432 0010 1 00010\n"));
     assert_eq!((node.mask, node.neigh1), (10, 10));
 }
 
 #[test]
 fn a_number_a_field_has_no_room_for_is_the_nearest_it_has() {
     let line = "00001 KZ2Y-0 ax0 1 -1 DTE yes 70000 3";
-    let neighbor: rose::Neighbor = only(&format!("{HEADING}{line}\n"));
-    assert_eq!((neighbor.use_, neighbor.t0), (0, 65535));
+    let neighbor: rose::RoseNeighbor = only(&format!("{HEADING}{line}\n"));
+    assert_eq!((neighbor.r#use, neighbor.t0), (0, 65535));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn a_circuit_is_found_by_its_ends_and_its_device() {
 
 #[test]
 fn a_node_is_found_by_its_callsign_or_its_alias() {
-    let node: netrom::Node = only(&format!("{HEADING}KZ2Y-0 KZYNOD 1 1 200 6 00001\n"));
+    let node: netrom::NetromNode = only(&format!("{HEADING}KZ2Y-0 KZYNOD 1 1 200 6 00001\n"));
     assert!(node.is_named(b"KZ2Y-0"));
     assert!(node.is_named(b"kzynod"));
     assert!(!node.is_named(b"KZ2Y"));
@@ -85,8 +85,8 @@ fn a_node_is_found_by_its_callsign_or_its_alias() {
 fn a_port_of_the_stations_is_a_node_of_the_best_quality_with_no_neighbor() {
     let lines = b"netrom KZ2X KZNODE 236 NET/ROM\nother KZ2X-2 OTHER 236 NET/ROM";
     let (table, _) = Table::<Netrom>::read(lines, &[]);
-    let nodes: Vec<_> = table.ports().iter().map(netrom::Node::of_port).collect();
-    let node = |call, alias| netrom::Node {
+    let nodes: Vec<_> = table.ports().iter().map(netrom::NetromNode::of_port).collect();
+    let node = |call, alias| netrom::NetromNode {
         call: text(call),
         alias: text(alias),
         w: 1,
@@ -126,7 +126,7 @@ proptest! {
         cnt in 0..=999i32,
     ) {
         let line = format!("{addr:05} {call:<9} {dev:<4}  {qual:>3}    {lock}   {cnt:>3}      0\n");
-        let neighbor: netrom::Neighbor = only(&format!("{HEADING}{line}"));
+        let neighbor: netrom::NetromNeighbor = only(&format!("{HEADING}{line}"));
         prop_assert_eq!(neighbor.addr, addr);
         prop_assert_eq!(octets(&neighbor.call), call.into_bytes());
         prop_assert_eq!(octets(&neighbor.dev), dev.into_bytes());
@@ -141,12 +141,12 @@ proptest! {
         let count = lines.split(|&octet| octet == b'\n').count();
         prop_assert!(entries::<ax25::Link>(&lines).len() <= count);
         prop_assert!(entries::<ax25::Route>(&lines).len() <= count);
-        prop_assert!(entries::<netrom::Socket>(&lines).len() <= count);
-        prop_assert!(entries::<netrom::Neighbor>(&lines).len() <= count);
-        prop_assert!(entries::<netrom::Node>(&lines).len() <= count);
-        prop_assert!(entries::<rose::Socket>(&lines).len() <= count);
-        prop_assert!(entries::<rose::Neighbor>(&lines).len() <= count);
-        prop_assert!(entries::<rose::Node>(&lines).len() <= count);
+        prop_assert!(entries::<netrom::NetromSocket>(&lines).len() <= count);
+        prop_assert!(entries::<netrom::NetromNeighbor>(&lines).len() <= count);
+        prop_assert!(entries::<netrom::NetromNode>(&lines).len() <= count);
+        prop_assert!(entries::<rose::RoseSocket>(&lines).len() <= count);
+        prop_assert!(entries::<rose::RoseNeighbor>(&lines).len() <= count);
+        prop_assert!(entries::<rose::RoseNode>(&lines).len() <= count);
         prop_assert!(entries::<rose::Switched>(&lines).len() <= count);
         callsign_of(&lines, 7);
     }

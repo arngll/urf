@@ -15,7 +15,7 @@ const OWN_OBSOLESCENCE: c_uchar = 6;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Socket {
+pub(crate) struct NetromSocket {
     pub(crate) user_addr: [c_char; 10],
     pub(crate) dest_node: [c_char; 10],
     pub(crate) src_node: [c_char; 10],
@@ -45,7 +45,7 @@ pub(crate) struct Socket {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Neighbor {
+pub(crate) struct NetromNeighbor {
     pub(crate) addr: c_int,
     pub(crate) call: [c_char; 10],
     pub(crate) dev: [c_char; 14],
@@ -57,7 +57,7 @@ pub(crate) struct Neighbor {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Node {
+pub(crate) struct NetromNode {
     pub(crate) call: [c_char; 10],
     pub(crate) alias: [c_char; 7],
     pub(crate) w: c_uchar,
@@ -75,67 +75,67 @@ pub(crate) struct Node {
 }
 
 #[derive(Default)]
-struct Route {
+struct NodeRoute {
     quality: c_uchar,
     obsolescence: c_uchar,
     neighbor: c_int,
 }
 
 const _: () = {
-    assert!(size_of::<Socket>() == 152);
-    assert!(offset_of!(Socket, user_addr) == 0);
-    assert!(offset_of!(Socket, dest_node) == 10);
-    assert!(offset_of!(Socket, src_node) == 20);
-    assert!(offset_of!(Socket, dev) == 30);
-    assert!(offset_of!(Socket, my_circuit) == 44);
-    assert!(offset_of!(Socket, ur_circuit) == 50);
-    assert!(offset_of!(Socket, st) == 56);
-    assert!(offset_of!(Socket, vs) == 58);
-    assert!(offset_of!(Socket, vr) == 60);
-    assert!(offset_of!(Socket, va) == 62);
-    assert!(offset_of!(Socket, t1timer) == 64);
-    assert!(offset_of!(Socket, t1) == 72);
-    assert!(offset_of!(Socket, t2timer) == 80);
-    assert!(offset_of!(Socket, t2) == 88);
-    assert!(offset_of!(Socket, t4timer) == 96);
-    assert!(offset_of!(Socket, t4) == 104);
-    assert!(offset_of!(Socket, idletimer) == 112);
-    assert!(offset_of!(Socket, idle) == 120);
-    assert!(offset_of!(Socket, n2count) == 128);
-    assert!(offset_of!(Socket, n2) == 129);
-    assert!(offset_of!(Socket, window) == 130);
-    assert!(offset_of!(Socket, sndq) == 132);
-    assert!(offset_of!(Socket, rcvq) == 134);
-    assert!(offset_of!(Socket, inode) == 136);
-    assert!(offset_of!(Socket, next) == 144);
+    assert!(size_of::<NetromSocket>() == 152);
+    assert!(offset_of!(NetromSocket, user_addr) == 0);
+    assert!(offset_of!(NetromSocket, dest_node) == 10);
+    assert!(offset_of!(NetromSocket, src_node) == 20);
+    assert!(offset_of!(NetromSocket, dev) == 30);
+    assert!(offset_of!(NetromSocket, my_circuit) == 44);
+    assert!(offset_of!(NetromSocket, ur_circuit) == 50);
+    assert!(offset_of!(NetromSocket, st) == 56);
+    assert!(offset_of!(NetromSocket, vs) == 58);
+    assert!(offset_of!(NetromSocket, vr) == 60);
+    assert!(offset_of!(NetromSocket, va) == 62);
+    assert!(offset_of!(NetromSocket, t1timer) == 64);
+    assert!(offset_of!(NetromSocket, t1) == 72);
+    assert!(offset_of!(NetromSocket, t2timer) == 80);
+    assert!(offset_of!(NetromSocket, t2) == 88);
+    assert!(offset_of!(NetromSocket, t4timer) == 96);
+    assert!(offset_of!(NetromSocket, t4) == 104);
+    assert!(offset_of!(NetromSocket, idletimer) == 112);
+    assert!(offset_of!(NetromSocket, idle) == 120);
+    assert!(offset_of!(NetromSocket, n2count) == 128);
+    assert!(offset_of!(NetromSocket, n2) == 129);
+    assert!(offset_of!(NetromSocket, window) == 130);
+    assert!(offset_of!(NetromSocket, sndq) == 132);
+    assert!(offset_of!(NetromSocket, rcvq) == 134);
+    assert!(offset_of!(NetromSocket, inode) == 136);
+    assert!(offset_of!(NetromSocket, next) == 144);
 
-    assert!(size_of::<Neighbor>() == 48);
-    assert!(offset_of!(Neighbor, addr) == 0);
-    assert!(offset_of!(Neighbor, call) == 4);
-    assert!(offset_of!(Neighbor, dev) == 14);
-    assert!(offset_of!(Neighbor, qual) == 28);
-    assert!(offset_of!(Neighbor, lock) == 32);
-    assert!(offset_of!(Neighbor, cnt) == 36);
-    assert!(offset_of!(Neighbor, next) == 40);
+    assert!(size_of::<NetromNeighbor>() == 48);
+    assert!(offset_of!(NetromNeighbor, addr) == 0);
+    assert!(offset_of!(NetromNeighbor, call) == 4);
+    assert!(offset_of!(NetromNeighbor, dev) == 14);
+    assert!(offset_of!(NetromNeighbor, qual) == 28);
+    assert!(offset_of!(NetromNeighbor, lock) == 32);
+    assert!(offset_of!(NetromNeighbor, cnt) == 36);
+    assert!(offset_of!(NetromNeighbor, next) == 40);
 
-    assert!(size_of::<Node>() == 48);
-    assert!(offset_of!(Node, call) == 0);
-    assert!(offset_of!(Node, alias) == 10);
-    assert!(offset_of!(Node, w) == 17);
-    assert!(offset_of!(Node, n) == 18);
-    assert!(offset_of!(Node, qual1) == 19);
-    assert!(offset_of!(Node, qual2) == 20);
-    assert!(offset_of!(Node, qual3) == 21);
-    assert!(offset_of!(Node, obs1) == 22);
-    assert!(offset_of!(Node, obs2) == 23);
-    assert!(offset_of!(Node, obs3) == 24);
-    assert!(offset_of!(Node, addr1) == 28);
-    assert!(offset_of!(Node, addr2) == 32);
-    assert!(offset_of!(Node, addr3) == 36);
-    assert!(offset_of!(Node, next) == 40);
+    assert!(size_of::<NetromNode>() == 48);
+    assert!(offset_of!(NetromNode, call) == 0);
+    assert!(offset_of!(NetromNode, alias) == 10);
+    assert!(offset_of!(NetromNode, w) == 17);
+    assert!(offset_of!(NetromNode, n) == 18);
+    assert!(offset_of!(NetromNode, qual1) == 19);
+    assert!(offset_of!(NetromNode, qual2) == 20);
+    assert!(offset_of!(NetromNode, qual3) == 21);
+    assert!(offset_of!(NetromNode, obs1) == 22);
+    assert!(offset_of!(NetromNode, obs2) == 23);
+    assert!(offset_of!(NetromNode, obs3) == 24);
+    assert!(offset_of!(NetromNode, addr1) == 28);
+    assert!(offset_of!(NetromNode, addr2) == 32);
+    assert!(offset_of!(NetromNode, addr3) == 36);
+    assert!(offset_of!(NetromNode, next) == 40);
 };
 
-impl Entry for Socket {
+impl Entry for NetromSocket {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         let user_addr = text(fields.word()?);
         let dest_node = text(fields.word()?);
@@ -182,7 +182,7 @@ impl Entry for Socket {
     }
 }
 
-impl Entry for Neighbor {
+impl Entry for NetromNeighbor {
     const ORDER: Order = Order::Reversed;
 
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
@@ -198,15 +198,15 @@ impl Entry for Neighbor {
     }
 }
 
-impl Entry for Node {
+impl Entry for NetromNode {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         let call = text(fields.word()?);
         let alias = text(fields.word()?);
         let w = fields.number()?;
         let n = fields.number()?;
-        let first = Route::read(fields).unwrap_or_default();
-        let second = Route::read(fields).unwrap_or_default();
-        let third = Route::read(fields).unwrap_or_default();
+        let first = NodeRoute::read(fields).unwrap_or_default();
+        let second = NodeRoute::read(fields).unwrap_or_default();
+        let third = NodeRoute::read(fields).unwrap_or_default();
         Some(Self {
             call,
             alias,
@@ -226,7 +226,7 @@ impl Entry for Node {
     }
 }
 
-impl Route {
+impl NodeRoute {
     fn read(fields: &mut Fields<'_>) -> Option<Self> {
         Some(Self {
             quality: fields.number()?,
@@ -236,7 +236,7 @@ impl Route {
     }
 }
 
-impl Node {
+impl NetromNode {
     pub(crate) fn of_port(port: &Port<Netrom>) -> Self {
         let address = port.entry.address;
         let call = match address.ssid() {

@@ -13,8 +13,6 @@ pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 
-const NO_BACKEND: c_int = 0;
-const KERNEL: c_int = 1;
 const NO_NUMBER: c_int = -1;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,12 +25,26 @@ pub(crate) struct Settings {
     pub(crate) window: c_int,
 }
 
+#[expect(dead_code, reason = "librax25 opens no WAMPES or AGWPE port")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "C programs use the variants without the enum's name"
+)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Backend {
+    Ax25PortNone = 0,
+    Ax25PortKernel,
+    Ax25PortWampes,
+    Ax25PortAgwpe,
+}
+
 #[repr(C)]
 pub(crate) struct PortInfo {
-    pub(crate) backend: c_int,
+    pub(crate) backend: Backend,
     pub(crate) call: [c_char; 16],
-    pub(crate) device: [c_char; 64],
-    pub(crate) description: [c_char; 80],
+    pub(crate) dev: [c_char; 64],
+    pub(crate) desc: [c_char; 80],
     pub(crate) baud: c_int,
     pub(crate) window: c_int,
     pub(crate) paclen: c_int,
@@ -46,8 +58,8 @@ const _: () = {
     assert!(size_of::<PortInfo>() == 240);
     assert!(offset_of!(PortInfo, backend) == 0);
     assert!(offset_of!(PortInfo, call) == 4);
-    assert!(offset_of!(PortInfo, device) == 20);
-    assert!(offset_of!(PortInfo, description) == 84);
+    assert!(offset_of!(PortInfo, dev) == 20);
+    assert!(offset_of!(PortInfo, desc) == 84);
     assert!(offset_of!(PortInfo, baud) == 164);
     assert!(offset_of!(PortInfo, window) == 168);
     assert!(offset_of!(PortInfo, paclen) == 172);
@@ -87,10 +99,10 @@ impl Protocol for Ax25 {
 impl PortInfo {
     pub(crate) fn of(port: Option<&Port<Ax25>>) -> Self {
         let mut info = Self {
-            backend: NO_BACKEND,
+            backend: Backend::Ax25PortNone,
             call: [0; 16],
-            device: [0; 64],
-            description: [0; 80],
+            dev: [0; 64],
+            desc: [0; 80],
             baud: 0,
             window: 0,
             paclen: 0,
@@ -101,11 +113,11 @@ impl PortInfo {
         };
         let Some(port) = port else { return info };
         if port.has_interface() {
-            info.backend = KERNEL;
+            info.backend = Backend::Ax25PortKernel;
         }
         info.call = text(port.entry.address_text.to_bytes());
-        info.device = text(port.configured_device().to_bytes());
-        info.description = text(port.entry.description.to_bytes());
+        info.dev = text(port.configured_device().to_bytes());
+        info.desc = text(port.entry.description.to_bytes());
         info.baud = port.entry.settings.baud;
         info.window = port.entry.settings.window;
         info.paclen = port.entry.settings.paclen;
