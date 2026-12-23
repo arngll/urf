@@ -10,12 +10,13 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::rose::Address;
 use urf::types::{port, station};
+use urf::wire::ax25::NeighborLink;
 use urf::wire::calls::SequenceNumbers;
 use urf::wire::rose::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
-use crate::linux::ax25::{Iamdigi, Info};
+use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
 use crate::linux::rose::{self, Sockaddr};
 
@@ -36,6 +37,8 @@ const ROUTES: usize = 3;
 const IN_USE: usize = 1;
 const NO_ALIAS: &str = "*";
 const NO_DEVICE: &str = "???";
+const NO_SOCKET: &str = "* * *";
+const NO_COOKIE: u64 = 0;
 const NEVER_FAILED: u8 = 0;
 const ROSE_SOCKETS: &str = "dest_addr  dest_call src_addr   src_call  dev   lci neigh st vs vr va   t  t1  t2  t3  hb    idle Snd-Q Rcv-Q inode\n";
 const NULL_CALLSIGN: &str = "??????-?";
@@ -114,7 +117,7 @@ pub(crate) struct Ax25Socket<'a> {
     pub(crate) iamdigi: Iamdigi,
     pub(crate) info: Info,
     pub(crate) round_trip: u32,
-    pub(crate) inode: u64,
+    pub(crate) inode: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,13 +231,15 @@ impl Ax25Socket<'_> {
         }
         let state = data_link as u8;
         let rtt = self.round_trip;
-        let inode = self.inode;
-        let _ = writeln!(
+        let _ = write!(
             text,
             " {state} {send} {receive} {acknowledged} {UNREPORTED} {t1} {UNREPORTED} {t2} \
-             {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} \
-             {snd_q} {UNREPORTED} {inode}"
+             {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} "
         );
+        let _ = match self.inode {
+            Some(inode) => writeln!(text, "{snd_q} {UNREPORTED} {inode}"),
+            None => writeln!(text, "{NO_SOCKET}"),
+        };
         text
     }
 }
@@ -311,6 +316,39 @@ pub(crate) fn ax25_routes<'a>(
         text.push('\n');
     }
     text
+}
+
+pub(crate) fn ax25_neighbor_links<'a>(
+    links: &[NeighborLink],
+    device: impl Fn(&port::Name) -> Option<&'a str>,
+) -> String {
+    links.iter().map(|link| ax25_neighbor_link(link, device(&link.port))).collect()
+}
+
+fn ax25_neighbor_link(link: &NeighborLink, device: Option<&str>) -> String {
+    let defaults = CircuitOptions::default();
+    let info = match &link.effective {
+        Some(effective) => Info {
+            sequence: link.sequence,
+            paclen: effective.paclen,
+            window: effective.window,
+            ..Info::new(&defaults, DataLink::Connected)
+        },
+        None => Info::new(&defaults, DataLink::AwaitingConnection),
+    };
+    let block = Ax25Socket {
+        magic: NO_COOKIE,
+        device,
+        source: link.local,
+        destination: Some(link.neighbor),
+        via: &link.via,
+        repeated: 0,
+        iamdigi: Iamdigi::Off,
+        info,
+        round_trip: info.round_trip(link.round_trip),
+        inode: None,
+    };
+    block.line()
 }
 
 pub(crate) fn ax25_calls(associations: &Table) -> String {

@@ -38,7 +38,6 @@ pub(crate) use datagram::{Datagram, Type};
 const LEFT_TO_PACKETD: [CircuitOptionName; 2] =
     [CircuitOptionName::Window, CircuitOptionName::Extseq];
 const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
-const ROUND_TRIPS_PER_T1: u32 = 2;
 const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -704,9 +703,6 @@ impl<S> ControlBlock<S> {
             Ports::One(port) => Some(port.interface.as_str()),
             Ports::Every => None,
         };
-        let round_trip = round_trip.map_or(info.t1 / ROUND_TRIPS_PER_T1, |round_trip| {
-            u32::try_from(round_trip.as_secs()).unwrap_or(u32::MAX)
-        });
         let socket = Ax25Socket {
             magic: cookie.number(),
             device,
@@ -716,8 +712,8 @@ impl<S> ControlBlock<S> {
             repeated: peer.map_or(0, |peer| peer.repeated),
             iamdigi: self.iamdigi,
             info,
-            round_trip,
-            inode: inode.number(),
+            round_trip: info.round_trip(round_trip),
+            inode: Some(inode.number()),
         };
         socket.line()
     }

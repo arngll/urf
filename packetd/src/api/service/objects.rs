@@ -9,9 +9,12 @@ use urf::wire::station::{Objects, ProtocolObjects};
 
 use super::super::clients::Contact;
 use super::super::descriptor::Descriptor;
-use super::super::{Number, Refused};
+use super::super::{Number, Refused, rings};
 use super::{Binds, Rung, Service, stopping};
+use crate::neighbor::NeighborLink;
 use crate::rose::NoRose;
+use crate::router::NoRouter;
+use crate::switch::LinkKey;
 
 impl Service {
     pub(super) async fn status<P: Rung>(
@@ -33,6 +36,30 @@ impl Service {
         Ok(named.collect())
     }
 
+    async fn neighbor_links(&self) -> Result<Vec<ax25::NeighborLink>, Status> {
+        let mut links = match self.0.stack.router() {
+            Some(router) => router.links().await.map_err(|NoRouter| stopping())?,
+            None => Vec::new(),
+        };
+        if let Some(rose) = self.0.stack.rose() {
+            links.extend(rose.links().await.map_err(|NoRose| stopping())?);
+        }
+        Ok(links.iter().filter_map(|link| self.neighbor_link(link)).collect())
+    }
+
+    fn neighbor_link(&self, link: &NeighborLink) -> Option<ax25::NeighborLink> {
+        let LinkKey { port, remote, local } = link.key;
+        Some(ax25::NeighborLink {
+            neighbor: remote,
+            port: self.port_name(port)?,
+            local,
+            via: self.0.switch.mac(port)?.path_to(remote),
+            effective: link.effective.map(|up| rings::effective(&up, link.pid, &[])),
+            round_trip: link.sending.round_trip,
+            sequence: link.sending.sequence,
+        })
+    }
+
     pub(super) async fn held(&self, client: Number) -> Result<Objects, Status> {
         let discarded = self.0.switch.discarded().total();
         Ok(Objects {
@@ -45,6 +72,7 @@ impl Service {
                 bytes: discarded.bytes,
             },
             switched: self.switched().await?,
+            neighbor_links: self.neighbor_links().await?,
         })
     }
 

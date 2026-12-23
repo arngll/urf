@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use libc::c_long;
 use rustix::io::Errno;
@@ -66,6 +67,7 @@ const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
 const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
 const INFO_DEPRECATED_WORDS: usize = 13;
 const UNREPORTED: u32 = 0;
+const ROUND_TRIPS_PER_T1: u32 = 2;
 
 pub(crate) const MAX_DIGIS: usize = 8;
 const NO_UID: u32 = u32::MAX;
@@ -823,6 +825,13 @@ impl Info {
             sequence: SequenceNumbers::default(),
             paclen: options.get(CircuitOptionName::Paclen).int(),
             window: options.get(CircuitOptionName::Window).int(),
+        }
+    }
+
+    pub(crate) fn round_trip(&self, measured: Option<Duration>) -> u32 {
+        match measured {
+            Some(measured) => u32::try_from(measured.as_secs()).unwrap_or(u32::MAX),
+            None => self.t1 / ROUND_TRIPS_PER_T1,
         }
     }
 

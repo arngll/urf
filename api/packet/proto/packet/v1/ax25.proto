@@ -68,6 +68,18 @@ message Effective {
   bool compression = 7;
 }
 
+message NeighborLink {
+  Address neighbor = 1;
+  string port = 2;
+  Address local = 3;
+  repeated Address via = 4;
+  optional Effective effective = 5;
+  optional google.protobuf.Duration round_trip = 6;
+  uint32 send_sequence = 7;
+  uint32 receive_sequence = 8;
+  uint32 acknowledged_sequence = 9;
+}
+
 message Name {
   Pattern station = 1;
   repeated string ports = 2;       // empty: every port

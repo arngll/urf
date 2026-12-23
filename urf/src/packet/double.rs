@@ -72,7 +72,8 @@ struct Recorded {
     figures: Option<Figures>,
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
-    switched: Option<Vec<SwitchedCall>>,
+    switched: Vec<SwitchedCall>,
+    neighbor_links: Vec<ax25::NeighborLink>,
     call: Option<CallStatus>,
     neighbors_added: Vec<v1::NeighborAddRequest>,
     neighbors_removed: Vec<v1::NeighborRemoveRequest>,
@@ -586,10 +587,10 @@ impl Recorded {
         Ok(v1::NeighborStatReply { neighbors })
     }
 
-    fn objects(&mut self, _: v1::ObjectsRequest) -> Result<v1::ObjectsReply, Status> {
-        let switched = self.switched.clone().ok_or_else(|| Status::unimplemented("objects"))?;
-        let switched = switched.into_iter().map(Into::into).collect();
-        Ok(v1::ObjectsReply { switched, ..v1::ObjectsReply::default() })
+    fn objects(&self) -> v1::ObjectsReply {
+        let switched = self.switched.iter().cloned().map(Into::into).collect();
+        let neighbor_links = self.neighbor_links.iter().cloned().map(Into::into).collect();
+        v1::ObjectsReply { switched, neighbor_links, ..v1::ObjectsReply::default() }
     }
 
     fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
@@ -919,7 +920,11 @@ impl Recorder {
     }
 
     pub fn switched_as(&self, switched: Vec<SwitchedCall>) {
-        self.recorded().switched = Some(switched);
+        self.recorded().switched = switched;
+    }
+
+    pub fn neighbor_links_as(&self, links: Vec<ax25::NeighborLink>) {
+        self.recorded().neighbor_links = links;
     }
 
     pub fn neighbors_added(&self) -> Vec<v1::NeighborAddRequest> {
@@ -1440,7 +1445,9 @@ impl Station for Double {
         &self,
         request: Request<v1::ObjectsRequest>,
     ) -> Result<Response<v1::ObjectsReply>, Status> {
-        self.answer_from_recording("objects", request.into_inner(), Recorded::objects)
+        self.answer_from_recording("objects", request.into_inner(), |recorded, _| {
+            Ok(recorded.objects())
+        })
     }
 }
 

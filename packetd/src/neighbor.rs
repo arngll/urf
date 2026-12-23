@@ -16,9 +16,10 @@ use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use tracing::{info, warn};
 use urf::types::station;
+use urf_protocol::ax25::Pid;
 
 use crate::port;
-use crate::session::{self, NotTaken, Received};
+use crate::session::{self, NotTaken, Received, Sending};
 use crate::switch::{self, LinkKey, Owner};
 
 pub(crate) const QUIET: Duration = Duration::from_secs(300);
@@ -135,6 +136,14 @@ pub(crate) trait Linked<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NeighborLink {
+    pub(crate) key: LinkKey,
+    pub(crate) pid: Pid,
+    pub(crate) effective: Option<session::Effective>,
+    pub(crate) sending: Sending,
+}
+
 impl<T> Links<T> {
     pub(crate) fn new(owner: Owner, local: station::Id) -> Self {
         Self { owner, local, links: BTreeMap::new() }
@@ -202,6 +211,19 @@ impl<T> Links<T> {
                 self.links.insert(via, Link::new(key.local, session, true, own()));
             }
         }
+    }
+
+    pub(crate) fn listed(&self) -> Vec<NeighborLink> {
+        let link = |(via, link): (&Via<port::Num>, &Link<T>)| {
+            let figures = link.reader.figures();
+            NeighborLink {
+                key: LinkKey { port: via.port, remote: via.id, local: link.local },
+                pid: self.owner.pid(),
+                effective: figures.link,
+                sending: figures.sending,
+            }
+        };
+        self.links.iter().map(link).collect()
     }
 
     pub(crate) fn key(&self, via: Via<port::Num>) -> LinkKey {

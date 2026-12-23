@@ -557,6 +557,7 @@ pub struct Objects {
     pub arngll: Vec<ArngllEndpoint>,
     pub text_on_layer3_links: ax25::Discarded,
     pub switched: Vec<rose::SwitchedCall>,
+    pub neighbor_links: Vec<ax25::NeighborLink>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -608,6 +609,7 @@ impl TryFrom<v1::ObjectsReply> for Objects {
             arngll: each(endpoints.arngll, "endpoints.arngll")?,
             text_on_layer3_links: reply.text_on_layer3_links.map(Into::into).unwrap_or_default(),
             switched: each(reply.switched, "switched")?,
+            neighbor_links: each(reply.neighbor_links, "neighbor_links")?,
         })
     }
 }
@@ -638,6 +640,7 @@ impl From<Objects> for v1::ObjectsReply {
             }),
             text_on_layer3_links: Some(objects.text_on_layer3_links.into()),
             switched: wires(objects.switched),
+            neighbor_links: wires(objects.neighbor_links),
         }
     }
 }

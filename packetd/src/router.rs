@@ -68,7 +68,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
-use crate::neighbor::{Linked, Links};
+use crate::neighbor::{Linked, Links, NeighborLink};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -166,9 +166,7 @@ pub(crate) enum Command {
         placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
     Addresses(Addresses),
-    Routes {
-        reply: tokio::sync::oneshot::Sender<Snapshot>,
-    },
+    Report(Report),
     Route(RouteCommand),
     Datagram {
         destination: station::Id,
@@ -177,6 +175,11 @@ pub(crate) enum Command {
         sent: tokio::sync::oneshot::Sender<Result<(), NotSent>>,
     },
     Shutdown,
+}
+
+pub(crate) enum Report {
+    Routes(tokio::sync::oneshot::Sender<Snapshot>),
+    Links(tokio::sync::oneshot::Sender<Vec<NeighborLink>>),
 }
 
 pub(crate) enum Addresses {
@@ -260,7 +263,13 @@ impl Handle {
     /// The table as it stands.
     pub(crate) async fn routes(&self) -> Result<Snapshot, NoRouter> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        self.commands.send(Command::Routes { reply }).map_err(|_| NoRouter)?;
+        self.commands.send(Command::Report(Report::Routes(reply))).map_err(|_| NoRouter)?;
+        answer.await.map_err(|_| NoRouter)
+    }
+
+    pub(crate) async fn links(&self) -> Result<Vec<NeighborLink>, NoRouter> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.commands.send(Command::Report(Report::Links(reply))).map_err(|_| NoRouter)?;
         answer.await.map_err(|_| NoRouter)
     }
 
@@ -1088,15 +1097,20 @@ impl Router {
         }
     }
 
+    fn on_report(&self, report: Report) {
+        match report {
+            Report::Routes(reply) => drop(reply.send(self.snapshot())),
+            Report::Links(reply) => drop(reply.send(self.links.listed())),
+        }
+    }
+
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { call, session, placed } => {
                 let _ = placed.send(self.connect(&call, session));
             }
             Command::Addresses(addresses) => self.on_addresses(addresses),
-            Command::Routes { reply } => {
-                let _ = reply.send(self.snapshot());
-            }
+            Command::Report(report) => self.on_report(report),
             Command::Route(command) => self.on_route(command),
             Command::Datagram { destination, family, info, sent } => {
                 let _ = sent.send(self.send_datagram(destination, family, &info));

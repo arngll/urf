@@ -149,7 +149,7 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
 
 pub(crate) fn effective(
     up: &session::Effective,
-    pid: ax25::ClientPid,
+    pid: impl Into<u8>,
     settings: &[ax25::Setting],
 ) -> ax25::Effective {
     let n1 = u32::from(up.n1);

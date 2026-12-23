@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet;
 use urf::types::netrom::routing::Destination;
 use urf::types::port;
+use urf::wire::ax25::NeighborLink;
 use urf::wire::rose::{Route, SwitchedCall};
 use urf::wire::station::NeighborStatus;
 
@@ -88,7 +89,7 @@ impl Files {
 
     async fn ax25(&self, file: proc::Ax25) -> Result<Vec<u8>, Errno> {
         let text = match file {
-            proc::Ax25::Sockets => self.sockets.lines(Family::Ax25, Arc::default()).await.concat(),
+            proc::Ax25::Sockets => self.ax25_sockets().await,
             proc::Ax25::Routes => self.ax25_routes().await?,
             proc::Ax25::Calls => proc::ax25_calls(&self.associations.table()),
         };
@@ -114,6 +115,21 @@ impl Files {
             proc::Rose::Routes => self.rose_switched().await?,
         };
         Ok(text.into_bytes())
+    }
+
+    async fn ax25_sockets(&self) -> String {
+        let mut text = self.sockets.lines(Family::Ax25, Arc::default()).await.concat();
+        if let Ok(links) = self.neighbor_links().await {
+            text.push_str(&proc::ax25_neighbor_links(&links, |port| {
+                device(&self.interfaces, port)
+            }));
+        }
+        text
+    }
+
+    async fn neighbor_links(&self) -> Result<Vec<NeighborLink>, Errno> {
+        let objects = self.packetd()?.objects().await.map_err(|why| errno_of(&why))?;
+        Ok(objects.neighbor_links)
     }
 
     async fn ax25_routes(&self) -> Result<String, Errno> {

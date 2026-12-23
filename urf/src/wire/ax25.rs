@@ -6,10 +6,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
+use urf_protocol::seq::SequenceNumbers;
 
 use super::link::{Attempt, Link, Mode, Reception};
 use super::{
-    Bounded, Conflict, Malformed, Settings, Via, duration, each, moment, octet, optional,
+    Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
     port_name, port_names, reasons, required, required_pair, span, wires,
 };
 use crate::types::ax25::{Frame, Hop};
@@ -589,6 +590,54 @@ impl From<Progress> for v1::ax25::Progress {
             Progress::RepeatedBy(hop) => P::RepeatedBy(hop.into()),
         };
         Self { progress: Some(progress) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeighborLink {
+    pub neighbor: station::Id,
+    pub port: port::Name,
+    pub local: station::Id,
+    pub via: Path,
+    pub effective: Option<Effective>,
+    pub round_trip: Option<Duration>,
+    pub sequence: SequenceNumbers,
+}
+
+impl TryFrom<v1::ax25::NeighborLink> for NeighborLink {
+    type Error = Malformed;
+
+    fn try_from(link: v1::ax25::NeighborLink) -> Result<Self, Malformed> {
+        let round_trip = link.round_trip.map(|trip| length("round_trip", Some(trip)));
+        Ok(Self {
+            neighbor: required(link.neighbor, "neighbor")?,
+            port: port_name("port", &link.port)?,
+            local: required(link.local, "local")?,
+            via: Path::parse("via", link.via)?,
+            effective: optional(link.effective, "effective")?,
+            round_trip: round_trip.transpose()?,
+            sequence: SequenceNumbers {
+                send: octet("send_sequence", link.send_sequence)?,
+                receive: octet("receive_sequence", link.receive_sequence)?,
+                acknowledged: octet("acknowledged_sequence", link.acknowledged_sequence)?,
+            },
+        })
+    }
+}
+
+impl From<NeighborLink> for v1::ax25::NeighborLink {
+    fn from(link: NeighborLink) -> Self {
+        Self {
+            neighbor: Some(link.neighbor.into()),
+            port: link.port.to_string(),
+            local: Some(link.local.into()),
+            via: link.via.wire(),
+            effective: link.effective.map(Into::into),
+            round_trip: link.round_trip.map(span),
+            send_sequence: link.sequence.send.into(),
+            receive_sequence: link.sequence.receive.into(),
+            acknowledged_sequence: link.sequence.acknowledged.into(),
+        }
     }
 }
 

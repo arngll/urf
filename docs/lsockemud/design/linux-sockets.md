@@ -1535,7 +1535,10 @@ others come from packetd's tables: `NeighborStat` for `ax25_route`,
 for the calls in `rose_routes`.
 packetd is asked each time such a file is opened, and if it cannot be
 asked, the open fails with `ENETDOWN`.  The files that come from
-lsockemud itself are served whether packetd is reachable or not.
+lsockemud itself are served whether packetd is reachable or not.  `ax25`
+is one of these, though it ends with lines for packetd's own links, which
+it takes from `Objects`: when packetd cannot be asked, the file has the
+sockets' lines alone.
 
 `ax25` has a line for each AX.25 socket that is bound, of any type, and
 `nr` one for each NET/ROM socket that is bound, as the kernel listed a
@@ -1562,6 +1565,18 @@ not connected.  The last column is the inode of the program's end of the
 pair, which lsockemud reads with `fstat` when the pair is made.
 `/proc/<pid>/fd` shows the same number for the program's descriptor, so
 a tool can find the process that has the socket.
+
+After the sockets come the links that packetd itself keeps to its NET/ROM
+and ROSE neighbors, which no socket owns.  The kernel listed such a link
+with `*` in place of each of Snd-Q, Rcv-Q and the inode, and so does
+lsockemud.  The line names the interface, or `???` when the port is no
+interface of lsockemud's, then the station the link is from, the neighbor
+and the digipeaters between them.  The first column is 0, since there is
+no socket to have a cookie.  The state is 1 while the link is being
+placed and 3 once it is up, when the window, the paclen, the round trip
+and the sequence numbers are the link's.  The timers and N2 are the
+kernel's defaults, as a new socket has them, because packetd does not
+report its own.
 
 A NET/ROM line names the socket's user, or `*` for a socket that was set
 listening while bound, since the kernel's `listen` cleared the user and
@@ -2038,11 +2053,10 @@ is the same code for each.
   In the kernel each of these had a device, and only `rose_neigh`'s
   `RSLOOP-0` was written with `???`, so a program that looks the device
   up finds none for such a neighbor.
-* `ax25` has no line for a link that no socket owns.  The kernel listed
-  every link, among them those it made to a NET/ROM or ROSE neighbor and
-  those that carried IP, with `*` for each of Snd-Q, Rcv-Q and the
-  inode.  A program that looks for the link to a neighbor in the file
-  does not find it.  These lines are still to be added.
+* `ax25` has no line for a link that carries IP.  The kernel made such a
+  link itself, and listed it as it did one to a NET/ROM or ROSE neighbor.
+  Here ipgated makes it, as a client of packetd's, and neither lsockemud
+  nor packetd's list of links to neighbors has it.
 * Snd-Q in `ax25`, `nr` and `rose` counts the packets packetd has not
   sent on a connected circuit, and is 0 for any other socket.  The
   kernel's was the memory charged for what the socket had written, in

@@ -416,4 +416,5 @@ message ObjectsReply {
   Circuits circuits = 4;
   ax25.Discarded text_on_layer3_links = 5;
   repeated rose.SwitchedCall switched = 6;
+  repeated ax25.NeighborLink neighbor_links = 7;
 }

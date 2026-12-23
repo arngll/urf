@@ -60,7 +60,7 @@ use urf::wire::rose::{
 use urf::wire::{Settings, ax25};
 
 use crate::listener::{Incoming, NotTaken};
-use crate::neighbor::{Linked, Links};
+use crate::neighbor::{Linked, Links, NeighborLink};
 use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -127,9 +127,14 @@ pub(crate) enum Command {
     Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
     FarEnds(far_end::Table),
+    Report(Report),
+    Shutdown,
+}
+
+pub(crate) enum Report {
     Neighbors(oneshot::Sender<NeighborStates>),
     Switched(oneshot::Sender<Vec<SwitchedCall>>),
-    Shutdown,
+    Links(oneshot::Sender<Vec<NeighborLink>>),
 }
 
 pub(crate) type NeighborStates = BTreeMap<Via<port::Num>, NeighborState>;
@@ -226,13 +231,19 @@ impl Handle {
 
     pub(crate) async fn neighbors(&self) -> Result<NeighborStates, NoRose> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Neighbors(reply)).map_err(|_| NoRose)?;
+        self.commands.send(Command::Report(Report::Neighbors(reply))).map_err(|_| NoRose)?;
         answer.await.map_err(|_| NoRose)
     }
 
     pub(crate) async fn switched(&self) -> Result<Vec<SwitchedCall>, NoRose> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Switched(reply)).map_err(|_| NoRose)?;
+        self.commands.send(Command::Report(Report::Switched(reply))).map_err(|_| NoRose)?;
+        answer.await.map_err(|_| NoRose)
+    }
+
+    pub(crate) async fn links(&self) -> Result<Vec<NeighborLink>, NoRose> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(Command::Report(Report::Links(reply))).map_err(|_| NoRose)?;
         answer.await.map_err(|_| NoRose)
     }
 }
@@ -681,9 +692,16 @@ impl Rose {
             Command::Connect { from, dial, session } => self.connect(from, *dial, session),
             Command::Routes(routes) => self.routes_are(routes),
             Command::FarEnds(far_ends) => self.far_ends = far_ends,
-            Command::Neighbors(reply) => drop(reply.send(self.neighbor_states())),
-            Command::Switched(reply) => drop(reply.send(self.switched_calls())),
+            Command::Report(report) => self.on_report(report),
             Command::Shutdown => unreachable!("handled by the loop"),
+        }
+    }
+
+    fn on_report(&self, report: Report) {
+        match report {
+            Report::Neighbors(reply) => drop(reply.send(self.neighbor_states())),
+            Report::Switched(reply) => drop(reply.send(self.switched_calls())),
+            Report::Links(reply) => drop(reply.send(self.links.listed())),
         }
     }
 

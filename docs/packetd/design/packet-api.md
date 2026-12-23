@@ -1492,6 +1492,16 @@ is sent on, before the called side has accepted it.  If one side is gone
 while a clear sent on the other is not yet confirmed, only the side that
 remains is given.
 
+Finally it lists the AX.25 links the provider itself keeps to its
+NET/ROM and ROSE neighbors, which belong to no client either: the NET/ROM
+links first, then the ROSE ones, each in order of the neighbor's address
+and port.  A link is given with the neighbor, the port, the address of
+the station it is from, and the digipeaters it goes through.  Once it is
+up it also has the parameters in force, whose PID says whether it carries
+NET/ROM or ROSE, the measured round trip if there is one, and the three
+sequence numbers a client's own circuit has.  A link listed without
+parameters is still being placed.
+
 ## Errors
 
 There are two kinds of failure, and they are reported differently.
