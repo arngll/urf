@@ -75,6 +75,9 @@ async fn tnc_emu_loop(
     config: Port,
     address: urf::dial::Address,
 ) -> Result<(), Error> {
+    // SAFETY: `master` is an open `OwnedFd` that we give to the `AsyncFd`, so
+    // it stays open as long as the `AsyncFd` does and always names the same
+    // terminal.
     let pty = unsafe { AsyncFd::register(master) }.map_err(std::io::Error::from)?;
     let client = packetd::dial(&address).await;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
