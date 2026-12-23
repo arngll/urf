@@ -16,7 +16,7 @@ use urf::wire::calls::{self, CircuitStatus};
 use urf::wire::station::Identity;
 
 use crate::associations::{self, Association};
-use crate::config::{Neighbor, Workaround};
+use crate::config::Neighbors;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
@@ -52,7 +52,7 @@ const AX25_P_TEXT: u8 = 0xf0;
 pub(crate) struct Host {
     pub(crate) interfaces: watch::Receiver<Arc<Interfaces>>,
     pub(crate) associations: associations::Handle,
-    pub(crate) neighbors: Arc<[Neighbor]>,
+    pub(crate) neighbors: Arc<Neighbors>,
     pub(crate) ax25: names::Handle<calls::Ax25>,
     pub(crate) netrom: names::Handle<calls::Netrom>,
     pub(crate) rose: names::Handle<calls::Rose>,
@@ -70,12 +70,6 @@ pub(crate) enum Privilege {
 impl Host {
     pub(crate) fn interfaces(&self) -> Arc<Interfaces> {
         self.interfaces.borrow().clone()
-    }
-
-    pub(crate) fn neighbor_has(&self, address: station::Id, option: Workaround) -> bool {
-        self.neighbors
-            .iter()
-            .any(|neighbor| neighbor.address == address && neighbor.options.contains(&option))
     }
 }
 

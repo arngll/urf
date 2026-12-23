@@ -251,6 +251,11 @@ pub fn block<'a>(node: &'a KdlNode, key: &str) -> Result<&'a KdlDocument, Invali
 }
 
 /// Get the children document of a named node.
+pub fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
+    let options = node.children().and_then(|doc| doc.get("options")).and_then(KdlNode::children);
+    options.map_or(&[][..], KdlDocument::nodes).iter().map(|option| option.name().value())
+}
+
 pub fn kdl_children<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlDocument> {
     kdl_node(doc, key)?.children()
 }

@@ -135,7 +135,7 @@ async fn proc_net_ax25_route_has_a_line_for_each_neighbor_packetd_lists_with_its
 
 #[tokio::test]
 async fn proc_net_ax25_calls_is_the_kernels_default_policy_and_the_configured_associations() {
-    let (lsockemud, _recorder) = recorded_for(associations()).await;
+    let (lsockemud, _recorder) = recorded_with_users(associations()).await;
     let expected = concat!("Policy: 0\n", "  4000 KZ2X-0\n", "    17 KZ2X-3\n");
     assert_eq!(lsockemud.file(b"/proc/net/ax25_calls").await, expected);
 }
@@ -157,7 +157,7 @@ async fn while_packetd_is_out_of_reach_ax25_route_is_enetdown_and_lsockemuds_own
 #[tokio::test]
 async fn siocax25getuid_is_the_uid_associated_with_the_address_as_the_result_and_enoent_without_one()
  {
-    let (lsockemud, _recorder) = recorded_for(associations()).await;
+    let (lsockemud, _recorder) = recorded_with_users(associations()).await;
     let socket = lsockemud.ax25().await;
     let associated = lsockemud.call(&socket, ioctl_with(SIOCAX25GETUID, sixteen(KZ2X))).await;
     assert_eq!(associated, Reply::Done { result: 4000, data: Vec::new() });
@@ -176,7 +176,7 @@ fn associating(call: [u8; 7], uid: Uid) -> Vec<u8> {
 
 #[tokio::test]
 async fn an_association_added_through_a_socket_is_bound_and_listed_first_until_it_is_deleted() {
-    let (lsockemud, recorder) = recorded_for(associations()).await;
+    let (lsockemud, recorder) = recorded_with_users(associations()).await;
     let socket = lsockemud.ax25().await;
     let added = ioctl_with(SIOCAX25ADDUID, associating(G4KLX, getuid()));
     assert_eq!(lsockemud.call(&socket, added.clone()).await, done(&[]));
@@ -201,7 +201,7 @@ async fn an_association_added_through_a_socket_is_bound_and_listed_first_until_i
 
 #[tokio::test]
 async fn a_datagram_socket_changes_the_associations_as_a_sequenced_packet_socket_does() {
-    let (lsockemud, _recorder) = recorded_for(associations()).await;
+    let (lsockemud, _recorder) = recorded_with_users(associations()).await;
     let (datagram, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
     let added = ioctl_with(SIOCAX25ADDUID, associating(G4KLX, Uid::from_raw(1_234_567)));
     assert_eq!(lsockemud.call(&datagram, added).await, done(&[]));

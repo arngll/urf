@@ -9,14 +9,11 @@ use tokio::sync::mpsc;
 use urf::wire::ax25::Received;
 use urf::wire::calls::Ax25;
 
-use crate::config::Workaround;
 use crate::linux;
 use crate::names::{self, Lease, Packets};
 use crate::pair::{self, Cookie, End, Inode, Offered};
 use crate::routes;
-use crate::socket::ax25::datagram::{
-    Datagram, Decision, Delivery, Filter, FirstOctet, Unconnected,
-};
+use crate::socket::ax25::datagram::{Datagram, Decision, Delivery, Filter, Unconnected};
 use crate::socket::ax25::{Hold, Role};
 use crate::socket::{self, Asking, Command, Host, Privilege, Table};
 
@@ -157,14 +154,8 @@ impl Socket {
     }
 
     fn deliver(&self, packet: &Received) {
-        let first_octet =
-            if self.host.neighbor_has(packet.source, Workaround::DropFirstDatagramOctet) {
-                FirstOctet::Dropped
-            } else {
-                FirstOctet::Kept
-            };
         let Some(Delivery { datagram, address }) =
-            self.state.delivery(packet, &self.host.interfaces(), first_octet)
+            self.state.delivery(packet, &self.host.interfaces(), &self.host.neighbors)
         else {
             return;
         };

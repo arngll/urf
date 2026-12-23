@@ -336,7 +336,7 @@ async fn a_connect_from_a_socket_bound_with_digipeaters_calls_by_them_too() {
 
 #[tokio::test]
 async fn a_connect_on_an_unbound_socket_binds_it_to_rose0_with_the_association() {
-    let (lsockemud, recorder) = recorded_for(associated()).await;
+    let (lsockemud, recorder) = recorded_with_users(associated()).await;
     recorder.rose_circuits_as(Some(circuit()));
     let socket = lsockemud.rose().await;
     assert_eq!(lsockemud.call(&socket, connect(to_far())).await, done(&[]));
@@ -348,7 +348,7 @@ async fn a_connect_on_an_unbound_socket_binds_it_to_rose0_with_the_association()
 
 #[tokio::test]
 async fn a_connect_whose_name_packetd_refused_leaves_the_socket_bound_and_holding_nothing() {
-    let (lsockemud, recorder) = recorded_for(associated()).await;
+    let (lsockemud, recorder) = recorded_with_users(associated()).await;
     recorder.rose_circuits_as(Some(circuit()));
     recorder.refuse_binds_at(vec![id("KZ2X-3").into()]);
     let socket = lsockemud.rose().await;

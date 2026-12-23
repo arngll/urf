@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
 use kdl::{KdlDocument, KdlNode};
 use rustix::process::Uid;
 use urf::kdl::{
-    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_str, nodes_named, ranged,
-    required, string_of,
+    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_str, named_options,
+    nodes_named, ranged, required, string_of,
 };
 use urf::types::netrom::Alias;
 use urf::types::{port, rose, station};
@@ -21,7 +21,7 @@ pub(crate) struct Config {
     pub(crate) socket: PathBuf,
     pub(crate) interfaces: Vec<Interface>,
     pub(crate) users: Vec<User>,
-    pub(crate) neighbors: Vec<Neighbor>,
+    pub(crate) neighbors: Neighbors,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,15 +50,12 @@ pub(crate) struct User {
     pub(crate) id: station::Id,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Neighbor {
-    pub(crate) address: station::Id,
-    pub(crate) options: BTreeSet<Workaround>,
-}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Neighbors(pub(crate) BTreeMap<station::Id, BTreeSet<Erratum>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::EnumString)]
 #[strum(serialize_all = "kebab-case")]
-pub(crate) enum Workaround {
+pub(crate) enum Erratum {
     DropFirstDatagramOctet,
 }
 
@@ -97,7 +94,7 @@ impl Config {
             socket: socket(&doc)?,
             interfaces: interfaces(&doc)?,
             users: users(&doc)?,
-            neighbors: neighbors(&doc)?,
+            neighbors: Neighbors::parse(&doc)?,
         })
     }
 }
@@ -144,18 +141,6 @@ fn users(doc: &KdlDocument) -> Result<Vec<User>, Invalid> {
         users.push(user);
     }
     Ok(users)
-}
-
-fn neighbors(doc: &KdlDocument) -> Result<Vec<Neighbor>, Invalid> {
-    let mut neighbors: Vec<Neighbor> = Vec::new();
-    for node in nodes_named(doc, "neighbor") {
-        let neighbor = Neighbor::parse(node)?;
-        if neighbors.iter().any(|known| known.address == neighbor.address) {
-            return Err(invalid("neighbor", neighbor.address, "named twice"));
-        }
-        neighbors.push(neighbor);
-    }
-    Ok(neighbors)
 }
 
 impl Interface {
@@ -238,28 +223,29 @@ impl User {
     }
 }
 
-impl Neighbor {
-    fn parse(node: &KdlNode) -> Result<Self, Invalid> {
-        let named = argument(node, "neighbor")?;
-        let address = station::Id::try_from(named.as_str())
-            .map_err(|why| invalid("neighbor", &named, why.to_string()))?;
-        let options = match node.children().and_then(|block| block.get("options")) {
-            Some(options) => workarounds(address, options)?,
-            None => BTreeSet::new(),
-        };
-        Ok(Self { address, options })
+impl Neighbors {
+    fn parse(doc: &KdlDocument) -> Result<Self, Invalid> {
+        let mut neighbors = BTreeMap::new();
+        for node in nodes_named(doc, "neighbor") {
+            let named = argument(node, "neighbor")?;
+            let address = station::Id::try_from(named.as_str())
+                .map_err(|why| invalid("neighbor", &named, why.to_string()))?;
+            if neighbors.insert(address, errata(address, node)?).is_some() {
+                return Err(invalid("neighbor", address, "named twice"));
+            }
+        }
+        Ok(Self(neighbors))
+    }
+
+    pub(crate) fn reproduces(&self, erratum: Erratum, toward: station::Id) -> bool {
+        self.0.get(&toward).is_some_and(|errata| errata.contains(&erratum))
     }
 }
 
-fn workarounds(address: station::Id, options: &KdlNode) -> Result<BTreeSet<Workaround>, Invalid> {
+fn errata(address: station::Id, neighbor: &KdlNode) -> Result<BTreeSet<Erratum>, Invalid> {
     let key = format!("neighbor {address} options");
-    let named = options.children().map_or(&[][..], KdlDocument::nodes);
-    named
-        .iter()
-        .map(|node| {
-            let name = node.name().value();
-            name.parse().map_err(|_| invalid(&key, name, "no such option"))
-        })
+    named_options(neighbor)
+        .map(|name| name.parse().map_err(|_| invalid(&key, name, "no such option")))
         .collect()
 }
 
@@ -280,11 +266,14 @@ impl fmt::Display for User {
     }
 }
 
-impl fmt::Display for Neighbor {
+impl fmt::Display for Neighbors {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "neighbor {}", self.address)?;
-        for option in &self.options {
-            write!(f, " {option}")?;
+        for (address, errata) in &self.0 {
+            write!(f, "neighbor {address}")?;
+            for erratum in errata {
+                write!(f, " {erratum}")?;
+            }
+            writeln!(f)?;
         }
         Ok(())
     }

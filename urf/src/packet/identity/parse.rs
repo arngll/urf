@@ -8,7 +8,7 @@ use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, 
 use crate::kdl::schema::{
     Args, Key, Positional, SERVICE_ADDRESS, Section, Type, key, some_values, values, with,
 };
-use crate::kdl::{kdl_children, kdl_str, nodes_named};
+use crate::kdl::{kdl_children, kdl_str, named_options, nodes_named};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::Address;
@@ -212,11 +212,6 @@ fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     if options.is_empty() { Err(Refused::Missing(key)) } else { Ok(options) }
-}
-
-fn named_options(node: &KdlNode) -> impl Iterator<Item = &str> {
-    let options = node.children().and_then(|doc| doc.get("options")).and_then(KdlNode::children);
-    options.map_or(&[][..], KdlDocument::nodes).iter().map(|option| option.name().value())
 }
 
 fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {

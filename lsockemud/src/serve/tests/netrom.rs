@@ -228,7 +228,7 @@ async fn a_blocking_connect_calls_the_node_for_nr0s_address_and_holds_no_address
 #[tokio::test]
 async fn a_connect_on_an_unbound_socket_calls_the_node_for_the_associated_user_and_holds_no_address()
  {
-    let (lsockemud, recorder) = recorded_for(associated()).await;
+    let (lsockemud, recorder) = recorded_with_users(associated()).await;
     recorder.netrom_circuits_as(Some(circuit()));
     let socket = lsockemud.netrom().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
@@ -544,7 +544,7 @@ async fn a_bind_after_listening_unbound_whose_name_packetd_refuses_is_eaddrinuse
 
 #[tokio::test]
 async fn a_socket_refused_for_its_associated_user_that_then_listens_holds_nr0s_address_alone() {
-    let (lsockemud, recorder) = recorded_for(associated()).await;
+    let (lsockemud, recorder) = recorded_with_users(associated()).await;
     let socket = lsockemud.bound_to_nr0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ECONNREFUSED));
     lsockemud.listen(&socket, 5).await;

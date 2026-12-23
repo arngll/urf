@@ -24,7 +24,7 @@ use anyhow::Context;
 use tokio::sync::watch;
 use urf::packet;
 
-use config::{Config, Neighbor, User};
+use config::{Config, Neighbors, User};
 use interfaces::Interfaces;
 use pair::Charge;
 use socket::Host;
@@ -68,7 +68,7 @@ fn show(
     socket: &Path,
     interfaces: &Interfaces,
     users: &[User],
-    neighbors: &[Neighbor],
+    neighbors: &Neighbors,
 ) {
     println!("daemon: {daemon}");
     println!("socket: {}", socket.display());
@@ -78,9 +78,7 @@ fn show(
     for user in users {
         println!("{user}");
     }
-    for neighbor in neighbors {
-        println!("{neighbor}");
-    }
+    print!("{neighbors}");
 }
 
 async fn at_the_stations_addresses(
@@ -108,7 +106,7 @@ async fn run(
     socket: &Path,
     interfaces: Arc<Interfaces>,
     users: Vec<User>,
-    neighbors: Vec<Neighbor>,
+    neighbors: Neighbors,
 ) -> anyhow::Result<()> {
     let mut signals =
         urf::shutdown::Signals::register().context("installing the signal handlers")?;
@@ -124,11 +122,10 @@ async fn run(
     let netrom = names::Handle::start(packetd.clone());
     let rose = names::Handle::start(packetd.clone());
     let (interfaces, current) = watch::channel(interfaces);
-    let neighbors = neighbors.into();
     let host = Host {
         interfaces: current,
         associations: associations::Handle::new(users),
-        neighbors,
+        neighbors: Arc::new(neighbors),
         ax25,
         netrom,
         rose,

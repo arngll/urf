@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -94,10 +94,10 @@ fn the_designs_configuration_parses() {
             },
         ],
         users: vec![User { uid: Uid::from_raw(1000), id: id("KZ2X-0") }],
-        neighbors: vec![Neighbor {
-            address: id("KZ2Y-5"),
-            options: BTreeSet::from([Workaround::DropFirstDatagramOctet]),
-        }],
+        neighbors: Neighbors(BTreeMap::from([(
+            id("KZ2Y-5"),
+            BTreeSet::from([Erratum::DropFirstDatagramOctet]),
+        )])),
     };
     assert_eq!(Config::parse(DESIGN), Ok(expected));
 }
@@ -125,7 +125,7 @@ fn a_configuration_may_name_no_interfaces_no_users_and_no_neighbors() {
     let config = parse("").unwrap();
     assert_eq!(config.interfaces, []);
     assert_eq!(config.users, []);
-    assert_eq!(config.neighbors, []);
+    assert_eq!(config.neighbors, Neighbors::default());
 }
 
 #[test]
@@ -293,21 +293,16 @@ fn a_link_says_its_family_and_address() {
 fn a_neighbor_is_an_address_with_its_options() {
     let config =
         parse("neighbor \"kz2y-5\" { options { drop-first-datagram-octet; }; }\n").unwrap();
-    let expected = Neighbor {
-        address: id("KZ2Y-5"),
-        options: BTreeSet::from([Workaround::DropFirstDatagramOctet]),
-    };
-    assert_eq!(config.neighbors, [expected]);
+    let errata = BTreeSet::from([Erratum::DropFirstDatagramOctet]);
+    assert_eq!(config.neighbors, Neighbors(BTreeMap::from([(id("KZ2Y-5"), errata)])));
 }
 
 #[test]
 fn a_neighbor_with_no_options_block_has_no_options() {
     let config = parse("neighbor \"KZ2Y-5\"\nneighbor \"KZ2Z\" {}\n").unwrap();
-    let expected = [
-        Neighbor { address: id("KZ2Y-5"), options: BTreeSet::new() },
-        Neighbor { address: id("KZ2Z-0"), options: BTreeSet::new() },
-    ];
-    assert_eq!(config.neighbors, expected);
+    let expected =
+        BTreeMap::from([(id("KZ2Y-5"), BTreeSet::new()), (id("KZ2Z-0"), BTreeSet::new())]);
+    assert_eq!(config.neighbors, Neighbors(expected));
 }
 
 #[test]
@@ -339,9 +334,9 @@ fn a_neighbor_is_an_ax25_address() {
 #[test]
 fn a_neighbor_reads_as_it_is_configured() {
     let config = Config::parse(DESIGN).unwrap();
-    assert_eq!(config.neighbors[0].to_string(), "neighbor KZ2Y-5 drop-first-datagram-octet");
+    assert_eq!(config.neighbors.to_string(), "neighbor KZ2Y-5 drop-first-datagram-octet\n");
     let bare = parse("neighbor \"kz2z\"\n").unwrap();
-    assert_eq!(bare.neighbors[0].to_string(), "neighbor KZ2Z");
+    assert_eq!(bare.neighbors.to_string(), "neighbor KZ2Z\n");
 }
 
 fn configuration_like() -> impl Strategy<Value = String> {

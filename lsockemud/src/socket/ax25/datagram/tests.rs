@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
@@ -70,6 +72,11 @@ fn refused(errno: Errno) -> Decision {
 
 fn done(data: &[u8]) -> Decision {
     Decision::Reply(Reply::Done { result: 0, data: data.to_vec() })
+}
+
+fn dropping_n0calls_first_octet() -> Neighbors {
+    let errata = BTreeSet::from([Erratum::DropFirstDatagramOctet]);
+    Neighbors(BTreeMap::from([(id("N0CALL"), errata)]))
 }
 
 fn short(call: [u8; 7]) -> Vec<u8> {
@@ -501,7 +508,7 @@ fn a_text_frame_is_taken_by_the_newest_datagram_socket_connected_to_its_source()
 fn a_raw_socket_reads_the_pid_and_the_information() {
     let socket = on_vhf(raw(0xf0));
     assert_eq!(
-        socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces(), FirstOctet::Kept),
+        socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces(), &Neighbors::default()),
         Some(delivery(b"\xf0hi"))
     );
 }
@@ -510,57 +517,66 @@ fn a_raw_socket_reads_the_pid_and_the_information() {
 fn a_raw_socket_with_pidincl_reads_the_control_field_the_pid_and_the_information() {
     let socket = with_pidincl(on_vhf(raw(0xf0)));
     assert_eq!(
-        socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces(), FirstOctet::Kept),
+        socket.delivery(&text_to_kz2x_1(b"hi"), &interfaces(), &Neighbors::default()),
         Some(delivery(b"\x03\xf0hi"))
     );
     let polled = Received { poll: true, ..text_to_kz2x_1(b"hi") };
     assert_eq!(
-        socket.delivery(&polled, &interfaces(), FirstOctet::Kept),
+        socket.delivery(&polled, &interfaces(), &Neighbors::default()),
         Some(delivery(b"\x13\xf0hi"))
     );
 }
 
 #[test]
-fn a_datagram_socket_reads_the_whole_information_field_of_a_frame_whose_first_octet_is_kept() {
-    let socket = connected(dgram());
-    let hello = text_to_kz2x_1(b"hello");
-    assert_eq!(socket.delivery(&hello, &interfaces(), FirstOctet::Kept), Some(delivery(b"hello")));
-}
-
-#[test]
-fn a_datagram_socket_reads_a_frame_whose_first_octet_is_dropped_without_it() {
+fn a_datagram_socket_reads_the_whole_information_field() {
     let socket = connected(dgram());
     let hello = text_to_kz2x_1(b"hello");
     assert_eq!(
-        socket.delivery(&hello, &interfaces(), FirstOctet::Dropped),
-        Some(delivery(b"ello"))
-    );
-    let empty = text_to_kz2x_1(b"");
-    assert_eq!(socket.delivery(&empty, &interfaces(), FirstOctet::Dropped), Some(delivery(b"")));
-}
-
-#[test]
-fn with_pidincl_a_datagram_socket_reads_a_frame_whose_first_octet_is_dropped_whole() {
-    let socket = with_pidincl(connected(dgram()));
-    let hello = text_to_kz2x_1(b"hello");
-    assert_eq!(
-        socket.delivery(&hello, &interfaces(), FirstOctet::Dropped),
+        socket.delivery(&hello, &interfaces(), &Neighbors::default()),
         Some(delivery(b"hello"))
     );
 }
 
 #[test]
-fn a_raw_socket_reads_a_frame_whose_first_octet_is_dropped_whole() {
+fn a_datagram_socket_reads_a_frame_from_a_neighbor_with_drop_first_datagram_octet_without_it() {
+    let socket = connected(dgram());
+    let hello = text_to_kz2x_1(b"hello");
+    assert_eq!(
+        socket.delivery(&hello, &interfaces(), &dropping_n0calls_first_octet()),
+        Some(delivery(b"ello"))
+    );
+    let empty = text_to_kz2x_1(b"");
+    assert_eq!(
+        socket.delivery(&empty, &interfaces(), &dropping_n0calls_first_octet()),
+        Some(delivery(b""))
+    );
+}
+
+#[test]
+fn with_pidincl_a_datagram_socket_reads_a_frame_from_such_a_neighbor_whole() {
+    let socket = with_pidincl(connected(dgram()));
+    let hello = text_to_kz2x_1(b"hello");
+    assert_eq!(
+        socket.delivery(&hello, &interfaces(), &dropping_n0calls_first_octet()),
+        Some(delivery(b"hello"))
+    );
+}
+
+#[test]
+fn a_raw_socket_reads_a_frame_from_such_a_neighbor_whole() {
     let socket = on_vhf(raw(0xf0));
     let hi = text_to_kz2x_1(b"hi");
-    assert_eq!(socket.delivery(&hi, &interfaces(), FirstOctet::Dropped), Some(delivery(b"\xf0hi")));
+    assert_eq!(
+        socket.delivery(&hi, &interfaces(), &dropping_n0calls_first_octet()),
+        Some(delivery(b"\xf0hi"))
+    );
 }
 
 #[test]
 fn a_datagram_socket_with_pidincl_reads_the_information_whole() {
     let socket = with_pidincl(connected(dgram()));
     assert_eq!(
-        socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces(), FirstOctet::Kept),
+        socket.delivery(&text_to_kz2x_1(b"hello"), &interfaces(), &Neighbors::default()),
         Some(delivery(b"hello"))
     );
 }
@@ -570,19 +586,27 @@ fn a_datagram_socket_reads_a_frame_to_its_ports_address_a_netrom_interfaces_or_q
     let socket = connected(dgram());
     let interfaces = interfaces();
     assert_eq!(
-        socket.delivery(&received("KZ2X-2", "vhf", 0xf0, b"nr"), &interfaces, FirstOctet::Kept),
+        socket.delivery(
+            &received("KZ2X-2", "vhf", 0xf0, b"nr"),
+            &interfaces,
+            &Neighbors::default()
+        ),
         Some(delivery(b"nr"))
     );
     assert_eq!(
-        socket.delivery(&received("QST", "vhf", 0xf0, b"qst"), &interfaces, FirstOctet::Kept),
+        socket.delivery(&received("QST", "vhf", 0xf0, b"qst"), &interfaces, &Neighbors::default()),
         Some(delivery(b"qst"))
     );
     assert_eq!(
-        socket.delivery(&received("KZ2X-7", "vhf", 0xf0, b"xkz2x"), &interfaces, FirstOctet::Kept),
+        socket.delivery(
+            &received("KZ2X-7", "vhf", 0xf0, b"kz2x"),
+            &interfaces,
+            &Neighbors::default()
+        ),
         None
     );
     assert_eq!(
-        socket.delivery(&received("KZ2X-1", "hf", 0xf0, b"xhf"), &interfaces, FirstOctet::Kept),
+        socket.delivery(&received("KZ2X-1", "hf", 0xf0, b"hf"), &interfaces, &Neighbors::default()),
         None
     );
 }
@@ -592,7 +616,7 @@ fn a_raw_socket_reads_a_frame_to_any_address_it_is_given() {
     let socket = on_vhf(raw(0xf0));
     let to_kz2x_7 = received("KZ2X-7", "vhf", 0xf0, b"hi");
     assert_eq!(
-        socket.delivery(&to_kz2x_7, &interfaces(), FirstOctet::Kept),
+        socket.delivery(&to_kz2x_7, &interfaces(), &Neighbors::default()),
         Some(delivery(b"\xf0hi"))
     );
 }
@@ -604,14 +628,14 @@ fn the_address_beside_a_datagram_is_its_header_as_heard() {
     let address: [u8; 72] =
         sockaddr_ax25(N0CALL_HEARD_ALONE_AS_RESPONSE, 0, &[]).try_into().unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
-    assert_eq!(socket.delivery(&direct, &interfaces(), FirstOctet::Kept), Some(expected));
+    assert_eq!(socket.delivery(&direct, &interfaces(), &Neighbors::default()), Some(expected));
     let two =
         vec![Hop { id: id("KZ2X-1"), repeated: true }, Hop { id: id("G4KLX"), repeated: true }];
     let through_two = Received { via: two, ..text_to_kz2x_1(b"hi") };
     let address: [u8; 72] =
         sockaddr_ax25(N0CALL_HEARD, 2, &[KZ2X_1_REPEATED, G4KLX_REPEATED_LAST]).try_into().unwrap();
     let expected = Delivery { datagram: Bytes::from_static(b"\xf0hi"), address };
-    assert_eq!(socket.delivery(&through_two, &interfaces(), FirstOctet::Kept), Some(expected));
+    assert_eq!(socket.delivery(&through_two, &interfaces(), &Neighbors::default()), Some(expected));
 }
 
 fn sixteen(call: [u8; 7]) -> Vec<u8> {

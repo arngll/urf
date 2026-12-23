@@ -13,7 +13,7 @@ use super::{
     Binding, ControlBlock, Hold, Peer, Port, Ports, Sending, Set, administered, sending_flags,
 };
 use crate::associations::{self, Association};
-use crate::config;
+use crate::config::{self, Erratum, Neighbors};
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
     self, Control, DataLink, FULL, Iamdigi, Info, Ioctl, Pidincl, SOL_AX25, SockaddrOctets,
@@ -57,12 +57,6 @@ pub(crate) enum Unconnected {
 pub(crate) enum Filter {
     Raw { pid: u8 },
     Dgram { peer: Option<station::Id> },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FirstOctet {
-    Kept,
-    Dropped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,13 +141,13 @@ impl Datagram {
         &self,
         packet: &Received,
         interfaces: &Interfaces,
-        first_octet: FirstOctet,
+        neighbors: &Neighbors,
     ) -> Option<Delivery> {
         if self.kind == Type::Dgram && !mine(packet, interfaces) {
             return None;
         }
         let address = ax25::datagram_source(packet.source, packet.command, &packet.via);
-        Some(Delivery { datagram: self.received(packet, first_octet), address })
+        Some(Delivery { datagram: self.received(packet, neighbors), address })
     }
 
     fn bind(&self, octets: &[u8], association: Association, interfaces: &Interfaces) -> Decision {
@@ -185,21 +179,21 @@ impl Datagram {
         Decision::Reply(Reply::from_result(answered))
     }
 
-    fn received(&self, packet: &Received, first_octet: FirstOctet) -> Bytes {
-        match (self.kind, self.block.pidincl, first_octet) {
-            (Type::Raw, Pidincl::Off, _) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
-            (Type::Raw, Pidincl::On, _) => {
+    fn received(&self, packet: &Received, neighbors: &Neighbors) -> Bytes {
+        match (self.kind, self.block.pidincl) {
+            (Type::Raw, Pidincl::Off) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
+            (Type::Raw, Pidincl::On) => {
                 let poll_final = PollFinal::from_bit(packet.poll, packet.command);
                 let ui = ControlField::U { kind: UnnumberedKind::Ui, poll_final };
                 let control = codec::ax25::encode_control(&ui);
                 Bytes::from([control.as_bytes(), &[packet.pid], &packet.info].concat())
             }
-            (Type::Dgram, Pidincl::Off, FirstOctet::Dropped) => {
+            (Type::Dgram, Pidincl::Off)
+                if neighbors.reproduces(Erratum::DropFirstDatagramOctet, packet.source) =>
+            {
                 packet.info.slice(packet.info.len().min(1)..)
             }
-            (Type::Dgram, Pidincl::Off, FirstOctet::Kept) | (Type::Dgram, Pidincl::On, _) => {
-                packet.info.clone()
-            }
+            (Type::Dgram, _) => packet.info.clone(),
         }
     }
 
