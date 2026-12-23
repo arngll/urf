@@ -55,9 +55,10 @@ Three actors, three handles:
 3. **Session** (application) holds a split handle pair:
    - `TtyReader`: unique owner, provides `read(&mut self)`.
      Only one read may be outstanding at a time.
-   - `TtyWriter`: cloneable, provides `write_str`, `write`,
-     `set_mode`, `set_echo`, `flush`.  The session can write
-     (prompts, mode changes) while a read is pending.
+   - `TtyWriter`: cloneable, provides `write_str`, `write_text`,
+     `write`, `set_mode`, `set_echo`, `apply`, `settings`, `flush`.
+     The session can write (prompts, mode changes) while a read is
+     pending.
 
 The split mirrors Unix's separation of read/write on file descriptors
 and Tokio's `io::split()`.  The two halves enforce different borrowing
@@ -154,13 +155,16 @@ The TTY's buffers persist across mode transitions:
 
 ```rust
 pub enum EchoPolicy {
-    /// Echo each character as processed (SSH, telnet).
+    /// Echo each character as processed.
     Character,
-    /// Echo the complete line when CR is received (the HTTP
-    /// terminal, whose browser sends a line at a time).
+    /// Echo the complete line when CR is received.
     Line,
 }
 ```
+
+stationd gives telnet, SSH and web sessions character echo, except a
+telnet caller that says it echoes its own typing.  No transport starts
+with line echo.  A program can ask for it through `Tty`.
 
 `None` (no echo) is used for the radio protocols and for password
 input.  A station calling over AX.25, NET/ROM or ROSE echoes its own
@@ -183,9 +187,8 @@ does.
 ### Line echo
 
 Per-character echo is suppressed.  When CR completes a line, the
-TTY sends a `Bytes::clone` of the line content (refcount bump, no
-copy) plus the configured line ending to the network *before*
-returning the line to the session.
+TTY writes the line, and then the configured line ending, to the
+network *before* returning the line to the session.
 
 ## Session Interface
 
@@ -206,7 +209,7 @@ pub enum Read {
     Raw(Bytes),
 }
 
-pub enum ReadError {
+pub enum Error {
     Disconnected,
     LineTooLong,
 }
@@ -217,14 +220,14 @@ impl TtyReader {
     /// In cooked mode, pends until CR completes a line; returns
     /// `Read::Line` with the line content (without terminator).
     /// The `max_size` parameter caps the maximum line length; if
-    /// exceeded, returns `ReadError::LineTooLong`.
+    /// exceeded, returns `Error::LineTooLong`.
     ///
     /// In raw mode, pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
     ///
     /// Takes `&mut self` — only one read may be outstanding.
     async fn read(&mut self, max_size: usize)
-        -> Result<Read, ReadError>;
+        -> Result<Read, Error>;
 
     /// Push bytes back for the next read.
     ///
@@ -234,32 +237,45 @@ impl TtyReader {
     /// a cooked read edits them, a raw read returns them as they
     /// are.  A line pushed back is terminated as input is, with CR.
     async fn unread(&mut self, bytes: Bytes)
-        -> Result<(), ReadError>;
+        -> Result<(), Error>;
 }
 
 impl TtyWriter {
     /// Write text.  In cooked mode, line-ending conversion is
     /// applied (LF → transport convention).  In raw mode, sent
     /// as-is.
-    async fn write_str(&self, text: &str)
-        -> Result<(), WriteError>;
+    async fn write_str(&self, text: &str) -> Result<(), Error>;
+
+    /// Write text that is already bytes, converted as `write_str`
+    /// converts it.
+    async fn write_text(&self, data: Bytes) -> Result<(), Error>;
 
     /// Write raw bytes.  No conversion regardless of mode.
-    async fn write(&self, data: Bytes)
-        -> Result<(), WriteError>;
+    async fn write(&self, data: Bytes) -> Result<(), Error>;
 
-    /// Switch terminal mode.  Also calls `NetworkHandle::set_raw`.
-    async fn set_mode(&self, mode: Mode)
-        -> Result<(), WriteError>;
+    /// Switch terminal mode.  Also calls `NetworkHandle::set_mode`.
+    async fn set_mode(&self, mode: Mode) -> Result<(), Error>;
 
     /// Change echo policy.
     async fn set_echo(&self, echo: Option<EchoPolicy>)
-        -> Result<(), WriteError>;
+        -> Result<(), Error>;
+
+    /// Change the mode, the echo policy or the character set, and
+    /// return how many bytes of input had been read before the change.
+    async fn apply(&self, change: Change) -> Result<u64, Error>;
+
+    /// The mode, echo policy, line ending and character set now in
+    /// force, and how many bytes of input have been read.
+    async fn settings(&self) -> Result<Settings, Error>;
 
     /// Flush buffered output.
-    async fn flush(&self) -> Result<(), WriteError>;
+    async fn flush(&self) -> Result<(), Error>;
 }
 ```
+
+`apply` and `settings` are what stationd uses to answer the program's
+`Tty` requests.  The count of input bytes tells the program which of the
+bytes it has been given were read before the change took effect.
 
 The main decision in this API is the `TtyReader` / `TtyWriter` split.
 Because the writer is cloneable and the reader is unique, the
@@ -287,9 +303,11 @@ pub trait NetworkHandle: Send + 'static {
 }
 ```
 
-The `NetworkHandle` is async because SSH and telnet writes are
-asynchronous operations.  Each transport provides its own
-implementation of the trait.
+The `NetworkHandle` is async because writing to a circuit is an
+asynchronous operation.  Every session reaches stationd as a circuit,
+whatever its transport, so stationd has one implementation, `Network` in
+`stationd/src/session/network.rs`.  The transports differ only in how
+long it holds output (§ Output Buffering below).
 
 ## Processing Flow
 
@@ -306,7 +324,7 @@ implementation of the trait.
       mode).  If a line completed, return it (echoing it in line
       mode).
    b. As each byte is taken, if `line_buf` exceeds `max_size`,
-      discard it and return `ReadError::LineTooLong`.
+      discard it and return `Error::LineTooLong`.
    c. If `input` is empty and the line is not complete, `select!` on
       the command channel (biased first) and the network channel:
       - **Session command** (checked first, because it is rare
@@ -315,7 +333,7 @@ implementation of the trait.
         and re-dispatch as a raw read.  Loop back to (a).
       - **Network data**: append it to `input`, unprocessed.
         Loop back to (a).
-      - **Channel closed**: return `ReadError::Disconnected`.
+      - **Channel closed**: return `Error::Disconnected`.
 
 ### Read (raw mode)
 
@@ -335,7 +353,7 @@ implementation of the trait.
    - **Network data**: return up to `max_size` bytes.  Excess bytes stay
      in `input`.  No echo, no processing.  If the chunk is empty, the
      read goes on waiting.
-   - **Channel closed**: return `ReadError::Disconnected`.
+   - **Channel closed**: return `Error::Disconnected`.
 
 ### Write
 
@@ -347,7 +365,7 @@ implementation of the trait.
    - Raw: no conversion (borrows the original data).
 3. Send converted bytes via `NetworkHandle::write()`.
 4. The `NetworkHandle` may buffer (radio) or send immediately
-   (SSH/telnet).
+   (SSH, telnet, web).
 
 ### Inline Command Handling
 

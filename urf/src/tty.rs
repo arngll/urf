@@ -493,7 +493,7 @@ async fn echo_characters(state: &TtyState, network: &mut impl NetworkHandle, ech
 }
 
 async fn echo_line(state: &TtyState, network: &mut impl NetworkHandle, line: &[u8]) {
-    // Line echo: clone (refcount bump) + line ending.
+    // Line echo: the line + line ending.
     if matches!(state.echo, Some(EchoPolicy::Line)) {
         network.write(line).await;
         network.write(state.line_ending.as_bytes()).await;
