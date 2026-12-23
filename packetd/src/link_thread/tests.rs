@@ -3726,6 +3726,7 @@ fn a_session_is_given_the_figures_of_its_link() {
         link: Some(v20()),
         paclen: Bounded::new(256),
         call: None,
+        through: None,
     };
     assert_eq!(session.figures(), both_out);
 

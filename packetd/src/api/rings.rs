@@ -77,7 +77,11 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         Self::ended(why)
     }
 
-    fn current(established: &Self::Established, _figures: &session::Figures) -> Self::Established {
+    fn current(
+        established: &Self::Established,
+        _figures: &session::Figures,
+        _link: impl Fn(Beneath) -> Link,
+    ) -> Self::Established {
         established.clone()
     }
 
@@ -297,7 +301,11 @@ impl Rings for Ax25 {
         }
     }
 
-    fn current(established: &ax25::Established, figures: &session::Figures) -> ax25::Established {
+    fn current(
+        established: &ax25::Established,
+        figures: &session::Figures,
+        _link: impl Fn(Beneath) -> Link,
+    ) -> ax25::Established {
         let connected = &established.effective;
         let settled = figures.link.map(|up| effective(&up, ax25::ClientPid::TEXT, &[]));
         let settled = settled.unwrap_or_else(|| connected.clone());
@@ -459,9 +467,15 @@ impl Rings for Netrom {
     fn current(
         established: &netrom::Established,
         figures: &session::Figures,
+        link: impl Fn(Beneath) -> Link,
     ) -> netrom::Established {
         let window = figures.sending.window.map(|window| window.get().into());
-        netrom::Established { window: window.unwrap_or(established.window), ..established.clone() }
+        let through = figures.through.map(|through| neighbor_linked(through, link));
+        netrom::Established {
+            window: window.unwrap_or(established.window),
+            through: through.unwrap_or_else(|| established.through.clone()),
+            ..established.clone()
+        }
     }
 
     fn not_connected(ended: netrom::Ended) -> Cause<netrom::NotConnected> {

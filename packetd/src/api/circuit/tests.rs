@@ -43,6 +43,7 @@ fn up<P: Rings>(established: &P::Established) -> Up<P> {
         number: Number(1),
         up: super::Up { session, heard: VecDeque::new(), inbound: true },
         mailbox,
+        switch: switch::Handle::with_no_ports(),
         table: Weak::new(),
     };
     start(setup, established);

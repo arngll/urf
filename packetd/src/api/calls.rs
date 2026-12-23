@@ -12,10 +12,12 @@ use super::dialing::Asked;
 use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused, clients, dialing, ringing};
+use crate::switch;
 use crate::sync::{Mutex, MutexGuard};
 
 pub(crate) struct Table<P: Rings> {
     clients: clients::Handle,
+    switch: switch::Handle,
     ringing: Mutex<Shelf<Ringing<P>, ringing::Handle<P>>>,
     dialed: Mutex<Shelf<Dialed<P>, dialing::Handle<P>>>,
     circuits: Mutex<Shelf<Circuit<P>, circuit::Handle<P>>>,
@@ -30,9 +32,10 @@ fn all<D: Descriptor, T: Clone>(shelf: &Mutex<Shelf<D, T>>) -> Vec<(Names, T)> {
 }
 
 impl<P: Rings> Table<P> {
-    pub(crate) fn new(clients: clients::Handle) -> Self {
+    pub(crate) fn new(clients: clients::Handle, switch: switch::Handle) -> Self {
         Self {
             clients,
+            switch,
             ringing: Mutex::default(),
             dialed: Mutex::default(),
             circuits: Mutex::default(),
@@ -109,7 +112,8 @@ impl<P: Rings> Table<P> {
     ) -> Result<Connected<P>, Refused> {
         let (handle, mailbox) = circuit::mailbox(call.number);
         let (circuit, number) = self.hold(&self.circuits, call.owner, handle)?;
-        let setup = circuit::Setup { number, up, mailbox, table: Arc::downgrade(self) };
+        let (switch, table) = (self.switch.clone(), Arc::downgrade(self));
+        let setup = circuit::Setup { number, up, mailbox, switch, table };
         circuit::start(setup, &established);
         Ok(Connected { circuit, number: number.0, established })
     }

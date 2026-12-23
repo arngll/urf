@@ -321,14 +321,14 @@ impl Service {
     ) -> Result<Self, getrandom::Error> {
         let (clients, mut ended) = clients::start(Minter::random()?);
         let service = Self(Arc::new(Inner {
+            ax25: Arc::new(Table::new(clients.clone(), switch.clone())),
+            netrom: Arc::new(Table::new(clients.clone(), switch.clone())),
+            rose: Arc::new(Table::new(clients.clone(), switch.clone())),
             switch,
             stack,
             answer_timer: timers.answer,
             ack_timer: timers.ack,
             live: Mutex::new(Live::default()),
-            ax25: Arc::new(Table::new(clients.clone())),
-            netrom: Arc::new(Table::new(clients.clone())),
-            rose: Arc::new(Table::new(clients.clone())),
             clients,
         }));
         let inner = Arc::downgrade(&service.0);

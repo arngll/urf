@@ -45,6 +45,11 @@ impl Handle {
         Self::with_max_links(ports, mgmt, crate::config::DEFAULT_MAX_LINKS)
     }
 
+    pub(crate) fn with_no_ports() -> Self {
+        let (management, _) = crossbeam_channel::unbounded();
+        Self::new(Arc::new(BTreeMap::new()), id("NJ7P"), management)
+    }
+
     pub(crate) fn route_frame(&self, port_id: port::Num, raw: &[u8]) {
         self.route_frame_at(port_id, raw, None, std::time::Instant::now());
     }

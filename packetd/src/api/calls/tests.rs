@@ -16,7 +16,7 @@ use crate::session::{self, Closed};
 fn table() -> (clients::Registration, Arc<Table<Netrom>>) {
     let minter = Minter::new(Instance([7; 16]), Key::fixed(9));
     let (clients, _ended) = clients::start(minter);
-    (clients.register(), Arc::new(Table::new(clients)))
+    (clients.register(), Arc::new(Table::new(clients, switch::Handle::with_no_ports())))
 }
 
 fn through() -> ax25::NeighborLinked {

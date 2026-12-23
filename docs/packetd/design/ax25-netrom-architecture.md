@@ -5622,6 +5622,14 @@ Paclen is reported for an AX.25 circuit, on a link or within the
 station; what a NET/ROM circuit or a ROSE call established does not
 include one.
 
+The link a NET/ROM circuit is on travels with them as well, because the
+circuit moves to another neighbor when its route changes.  The router
+looks at the route of each circuit after every event and reports the
+link when it is not the one it reported last, and `CircuitStat` gives
+that neighbor and its link in place of the ones the circuit had when it
+connected.  While a circuit has no route, the link it was last on stays.
+A ROSE call keeps the neighbor and channel it was set up on.
+
 What an AX.25 link itself is made of travels with them too: its version
 and modulus, its N1, whether it compresses, and the largest packet each
 circuit on it may write.  An XID exchange on a live link can change

@@ -19,6 +19,7 @@ use urf::wire::Settings;
 use crate::session::{
     self, Asked, Attachment, Clear, Figures, Received, Request, RoseCall, Sending, Session,
 };
+use crate::switch::LinkKey;
 
 type Slot = tokio::sync::mpsc::OwnedPermit<Received>;
 
@@ -82,6 +83,13 @@ impl Served {
 
     pub(crate) fn report_call(&mut self, call: Option<RoseCall>) {
         self.figures.call = call;
+    }
+
+    pub(crate) fn report_through(&mut self, through: LinkKey) {
+        if self.figures.through != Some(through) {
+            self.figures.through = Some(through);
+            self.report_frames();
+        }
     }
 
     pub(crate) fn report_frames(&self) {

@@ -332,6 +332,7 @@ pub(crate) struct Figures {
     pub(crate) paclen: Option<Bounded<1, 65_535>>,
     pub(crate) link: Option<Effective>,
     pub(crate) call: Option<RoseCall>,
+    pub(crate) through: Option<LinkKey>,
 }
 
 /// The link thread's end of a session.

@@ -24,6 +24,7 @@ use super::{Number, Refused};
 use crate::session::{
     self, Ask, Clear, Closed, Reader, Received, Request, Room, Session, Tunes, Writer,
 };
+use crate::switch;
 
 pub(crate) struct Up {
     pub(crate) session: Session,
@@ -283,6 +284,7 @@ struct Task<P: Rings> {
     since: Timestamp,
     connected: Instant,
     established: P::Established,
+    switch: switch::Handle,
     ending: Option<Ending>,
     over: bool,
 }
@@ -298,11 +300,12 @@ pub(crate) struct Setup<P: Rings> {
     pub(crate) number: Number,
     pub(crate) up: Up,
     pub(crate) mailbox: Mailbox<P>,
+    pub(crate) switch: switch::Handle,
     pub(crate) table: Weak<Table<P>>,
 }
 
 pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
-    let Setup { number, up: Up { session, heard, inbound }, mailbox, table } = setup;
+    let Setup { number, up: Up { session, heard, inbound }, mailbox, switch, table } = setup;
     let (reader, writer) = session.split();
     let task = Task {
         reader,
@@ -318,6 +321,7 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         since: Timestamp::now(),
         connected: Instant::now(),
         established: established.clone(),
+        switch,
         ending: None,
         over: false,
     };
@@ -382,7 +386,9 @@ impl<P: Rings> Task<P> {
             attached: matches!(self.output, Output::Open(_)),
             state: self.state(),
             since: self.since,
-            established: P::current(&self.established, &self.reader.figures()),
+            established: P::current(&self.established, &self.reader.figures(), |beneath| {
+                self.switch.link_on(beneath)
+            }),
             figures: self.figures(),
             call: self.call_status(),
         }

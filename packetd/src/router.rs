@@ -602,6 +602,7 @@ impl Router {
         self.poll_answers();
         self.poll_aborts();
         self.deliver_pending();
+        self.report_links_beneath();
         self.tell_switch_neighbors();
     }
 }
@@ -1363,6 +1364,18 @@ impl Router {
         match self.circuits.get(id) {
             Some(circuit) => served.report(circuit.sent_again(), sending(circuit)),
             None => served.report_frames(),
+        }
+    }
+
+    fn report_links_beneath(&mut self) {
+        for circuit in self.circuits.iter() {
+            let id = circuit.local();
+            let through = self.link_beneath(id, circuit.remote_node());
+            if let Some(through) = through
+                && let Some(served) = self.served.get_mut(&id)
+            {
+                served.report_through(through);
+            }
         }
     }
 
