@@ -89,6 +89,14 @@ fn flags_of_next(flags: c_int, received: c_int) -> c_int {
     }
 }
 
+fn kept_for_next_call(errno: Errno) -> bool {
+    errno != Errno(libc::EAGAIN)
+}
+
+fn found_no_message(errno: Errno) -> bool {
+    matches!(errno, Errno(libc::EAGAIN | libc::ENOTCONN))
+}
+
 fn flags_for_caller(received: c_int, asked: c_int) -> c_int {
     let ours_alone = libc::MSG_CTRUNC | (libc::MSG_CMSG_CLOEXEC & !asked);
     received & !ours_alone

@@ -40,6 +40,7 @@ pub(crate) use table::Table;
 const SOCK_TYPE_MASK: i32 = 0xf;
 const SOCK_MAX: i32 = 11;
 const SOCK_FLAGS: i32 = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+const MAX_ERRNO: i32 = 4095;
 
 const PF_AX25: u8 = 3;
 const AX25_P_ROSE: u8 = 0x01;
@@ -470,6 +471,14 @@ impl SocketLevel {
         };
         Ok(length.encode_int(value))
     }
+}
+
+pub(crate) fn set_error(errno: i32, error: &mut Option<Errno>) -> Result<Vec<u8>, Errno> {
+    if !(1..=MAX_ERRNO).contains(&errno) {
+        return Err(Errno::INVAL);
+    }
+    *error = Some(Errno::from_raw_os_error(errno));
+    Ok(Vec::new())
 }
 
 pub(crate) fn refuse<S: Seqpacket>(errno: Errno) -> Decision<S> {

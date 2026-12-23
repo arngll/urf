@@ -9,7 +9,7 @@ use rax25_wire::{Head, Kind, Monotonic};
 
 use super::{
     Attached, Empty, attached, check_name_length, deadline, empty, flags_for_caller, flags_of_next,
-    read_nothing, time_left,
+    found_no_message, kept_for_next_call, read_nothing, time_left,
 };
 use crate::descriptor::Descriptor;
 use crate::errno::{Errno, returned};
@@ -325,8 +325,11 @@ unsafe fn recvmmsg_ours(
             // SAFETY: The caller of `recvmmsg_ours` promises that we may write
             // the `msg_len` of each of its structures.
             Ok(length) => unsafe { (*entry).msg_len = length as c_uint },
-            Err(errno) if received == 0 => return Err(errno),
-            Err(_) => break,
+            Err(errno) if received == 0 => return Err(first_error(fd, errno)),
+            Err(errno) => {
+                keep_for_next_call(fd, errno);
+                break;
+            }
         }
         received += 1;
         // SAFETY: `deadline` came from `timeout`, which the caller of
@@ -337,6 +340,19 @@ unsafe fn recvmmsg_ours(
     }
     saved_errno.set();
     Ok(received)
+}
+
+fn first_error(fd: c_int, errno: Errno) -> Errno {
+    if !found_no_message(errno) {
+        return errno;
+    }
+    service::pending_error(fd).unwrap_or(errno)
+}
+
+fn keep_for_next_call(fd: c_int, errno: Errno) {
+    if kept_for_next_call(errno) {
+        service::set_error(fd, errno);
+    }
 }
 
 unsafe fn time_is_up(timeout: *mut timespec, deadline: Option<Monotonic>) -> bool {

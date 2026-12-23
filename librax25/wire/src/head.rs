@@ -21,6 +21,7 @@ pub(crate) const INTERFACE: u8 = 14;
 pub(crate) const EMPTY_READ: u8 = 15;
 pub(crate) const INTERRUPTED: u8 = 16;
 pub(crate) const GIVE_BACK: u8 = 17;
+pub(crate) const SET_ERROR: u8 = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Head {
@@ -115,6 +116,10 @@ impl Head {
 
     pub fn shutdown(how: i32) -> Self {
         Self::new(SHUTDOWN).with(how.to_le_bytes())
+    }
+
+    pub fn set_error(errno: i32) -> Self {
+        Self::new(SET_ERROR).with(errno.to_le_bytes())
     }
 
     pub fn send_to(flags: i32, address_length: u32) -> Self {

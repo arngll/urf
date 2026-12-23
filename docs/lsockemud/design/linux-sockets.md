@@ -617,8 +617,9 @@ Once its circuit has ended, `getsockname` gives the socket's name as
 before, and `getpeername` and `connect` fail with `ENOTCONN`.  A
 `sendto` on an AX.25 socket fails with `EPIPE`, and `listen` is refused
 as on a connected socket.  `SO_ERROR` gives the pending error once and
-clears it.  `ax25`, `nr` and `rose` under `/proc/net` show the socket in
-state 0 with no far end.
+clears it.  `recvmmsg` can also set the pending error, on any socket, as
+the section on librax25 says.  `ax25`, `nr` and `rose` under `/proc/net`
+show the socket in state 0 with no far end.
 
 After `AX25_KILL` packetd still has the circuit to disconnect, which
 against a station that no longer answers takes until it gives up.  The
@@ -718,6 +719,20 @@ After the first it does not wait for another when the program gave
 `MSG_WAITFORONE`, and it looks at the timeout only after each message,
 as the kernel's did.
 
+When a receive after the first fails, `recvmmsg` returns the number of
+messages it has, and the error is for a later call to report.  The
+kernel's made it the socket's pending error, unless it was `EAGAIN`,
+which says only that no more messages were waiting.  librax25 does the
+same with a request that carries the `errno`.  lsockemud stores it in
+place of any error already pending, on a socket of any type, and refuses
+a number that is no `errno` with `EINVAL`.  `SO_ERROR` then gives the
+error once.  So does the next `recvmmsg` that finds no message.  When
+its first receive fails with `EAGAIN` or `ENOTCONN`, librax25 asks for
+`SO_ERROR` and returns the pending error in place of its own if there is
+one.  The kernel's `recvmmsg` looked at the pending error before it
+received anything.  librax25 looks afterwards, because it would
+otherwise put a request in front of every `recvmmsg`.
+
 `__recvfrom_chk` first compares the length with the size of the buffer,
 as the C library's does, and ends the program through the C library's
 `__chk_fail` when the length is greater.  It is defined only with glibc,
@@ -809,9 +824,10 @@ The empty read is made through any signal, as is the request that
 carries the filler's count.  The read has already removed its message,
 and an answer lost to a signal would leave the socket with nothing more
 to read.  `recvmmsg` asks about each empty message in turn and returns
-the messages before the first that is an error, or the error when that
-one is the first.  The library's own calls to lsockemud read with the
-real `recvmsg`, as decision 8 says, and never reach its `read`.
+the messages before the first that is an error, which it leaves pending,
+or the error when that one is the first.  The library's own calls to
+lsockemud read with the real `recvmsg`, as decision 8 says, and never
+reach its `read`.
 
 The sending functions forward a datagram only when the call names an
 address: `sendto` with an address, and `sendmsg` and `sendmmsg` with a
@@ -1817,6 +1833,11 @@ is the same code for each.
   it was not, or the other way.  It then gets `ENOTCONN` where it should
   have had the circuit's pending error, or the error where it should
   have had `ENOTCONN`.
+* An error that `recvmmsg` left pending on a connected socket does not
+  stop the messages that follow it.  The kernel's next receive returned
+  the error first.  librax25's returns the messages that are waiting, or
+  waits for one on a blocking socket, and the error stays pending until
+  `SO_ERROR` is read or a `recvmmsg` finds no message.
 * A socket whose circuit has ended cannot be connected again: `connect`
   on it fails with `ENOTCONN`, where the kernel let a socket of any of
   the three families be connected again.  A `connect` that fails leaves

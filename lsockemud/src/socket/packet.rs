@@ -29,6 +29,7 @@ pub(crate) struct Packet {
     kind: Type,
     frames: Frames,
     device: Option<Device>,
+    error: Option<Errno>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +120,7 @@ pub(crate) fn watch_request(interfaces: &Interfaces) -> Option<Watch> {
 
 impl Packet {
     pub(crate) fn new(kind: Type, frames: Frames) -> Self {
-        Self { kind, frames, device: None }
+        Self { kind, frames, device: None, error: None }
     }
 
     pub(crate) fn kind(&self) -> Type {
@@ -137,6 +138,7 @@ impl Packet {
                 self.setsockopt(level, name, &value, interfaces).map(|()| Vec::new())
             }
             Call::GetSockOpt { level, name, length } => self.getsockopt(level, name, length),
+            Call::SetError { errno } => super::set_error(errno, &mut self.error),
             Call::Ioctl { .. } => Err(Errno::NOTTY),
             Call::Filled { .. } => Err(Errno::INVAL),
             Call::Connect { .. }
@@ -242,7 +244,7 @@ impl Packet {
         }
     }
 
-    fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         match (level, self.kind) {
             (libc::SOL_SOCKET, _) => {
                 let level = SocketLevel {
@@ -251,7 +253,7 @@ impl Packet {
                     protocol: 0,
                     listening: false,
                 };
-                level.option(name, length, &mut None)
+                level.option(name, length, &mut self.error)
             }
             (_, Type::Packet) => Err(Errno::OPNOTSUPP),
             (_, Type::Raw | Type::Dgram) => Err(Errno::NOPROTOOPT),

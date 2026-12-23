@@ -2,7 +2,8 @@
 
 use crate::head::{
     BIND, CONNECT, EMPTY_READ, FILLED, GET_PEER_NAME, GET_SOCK_NAME, GET_SOCK_OPT, GIVE_BACK,
-    INTERFACE, INTERRUPTED, IOCTL, LISTEN, OPEN, SEND_TO, SET_SOCK_OPT, SHUTDOWN, SOCKET,
+    INTERFACE, INTERRUPTED, IOCTL, LISTEN, OPEN, SEND_TO, SET_ERROR, SET_SOCK_OPT, SHUTDOWN,
+    SOCKET,
 };
 use crate::message::Reader;
 use crate::{Error, Head, Monotonic};
@@ -30,6 +31,7 @@ pub enum Call {
     GetSockOpt { level: i32, name: i32, length: u32 },
     Ioctl { request: u64, argument: Vec<u8> },
     Shutdown { how: i32 },
+    SetError { errno: i32 },
     SendTo { flags: i32, address: Vec<u8>, payload: Vec<u8> },
 }
 
@@ -109,6 +111,7 @@ impl Call {
             GET_PEER_NAME => Ok(Self::GetPeerName),
             GET_SOCK_OPT => Self::read_get_sock_opt(reader),
             SHUTDOWN => reader.i32().map(|how| Self::Shutdown { how }),
+            SET_ERROR => reader.i32().map(|errno| Self::SetError { errno }),
             _ => Self::read_variable_length(operation, reader),
         }
     }
@@ -170,6 +173,7 @@ impl Call {
             }
             Self::Ioctl { request, argument } => Head::ioctl(*request).followed_by(argument),
             Self::Shutdown { how } => Head::shutdown(*how).octets().to_vec(),
+            Self::SetError { errno } => Head::set_error(*errno).octets().to_vec(),
             Self::SendTo { flags, address, payload } => {
                 let head = Head::send_to(*flags, address.len() as u32);
                 [head.octets(), address, payload].concat()

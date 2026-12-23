@@ -21,7 +21,7 @@ use crate::linux::ax25::{
 use crate::names::Take;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::{Administered, Privilege, SocketLevel};
+use crate::socket::{self, Administered, Privilege, SocketLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
@@ -34,6 +34,7 @@ pub(crate) struct Datagram {
     kind: Type,
     pid: u8,
     block: ControlBlock<Option<Peer>>,
+    error: Option<Errno>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +77,7 @@ impl From<Type> for Kind {
 
 impl Datagram {
     pub(crate) fn new(kind: Type, pid: u8) -> Self {
-        Self { kind, pid, block: ControlBlock::new() }
+        Self { kind, pid, block: ControlBlock::new(), error: None }
     }
 
     pub(crate) fn kind(&self) -> Type {
@@ -105,6 +106,7 @@ impl Datagram {
             Call::Ioctl { request, argument } => {
                 return self.ioctl(request, &argument, privilege, interfaces);
             }
+            Call::SetError { errno } => socket::set_error(errno, &mut self.error),
             Call::Listen { .. } | Call::Shutdown { .. } => Err(Errno::OPNOTSUPP),
             Call::Filled { .. } => Err(Errno::INVAL),
         };
@@ -271,7 +273,7 @@ impl Datagram {
         Ok(peer.sockaddr.to_vec())
     }
 
-    fn getsockopt(&self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
         let kind = match self.kind {
             Type::Dgram => libc::SOCK_DGRAM,
             Type::Raw => libc::SOCK_RAW,
@@ -285,7 +287,7 @@ impl Datagram {
                     protocol: i32::from(self.pid),
                     listening: false,
                 };
-                level.option(name, length, &mut None)
+                level.option(name, length, &mut self.error)
             }
             _ => Err(Errno::NOPROTOOPT),
         }

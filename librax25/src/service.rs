@@ -17,7 +17,7 @@ mod tests;
 #[cfg(not(test))]
 pub(crate) use shell::{
     Rights, ask, ask_restarting, call_into, call_restarting, call_until_signaled,
-    call_with_signals_blocked, empty_read, forward, give_back,
+    call_with_signals_blocked, empty_read, forward, give_back, pending_error, set_error,
 };
 
 pub(crate) const MOST_DATA_BUFFERS: usize = 16;

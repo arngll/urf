@@ -78,6 +78,9 @@ pub(crate) fn decide<S: socket::Seqpacket>(
         Call::Ioctl { request, argument } => {
             socket.ioctl(request, &argument, privilege, interfaces)
         }
+        Call::SetError { errno } => {
+            Ok(Decision::Reply(Reply::from_result(socket::set_error(errno, socket.error()))))
+        }
         Call::Shutdown { .. } | Call::SendTo { .. } => Err(Errno::OPNOTSUPP),
     };
     decided.unwrap_or_else(refuse)

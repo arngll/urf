@@ -161,6 +161,24 @@ pub(crate) fn empty_read(fd: c_int, peeked: bool, entered: Monotonic) -> Result<
     call(fd, Head::empty_read(peeked, entered), &[], OnSignal::Restart)?.result()
 }
 
+pub(crate) fn set_error(fd: c_int, errno: Errno) {
+    let _ = call(fd, Head::set_error(errno.0), &[], OnSignal::Restart);
+}
+
+pub(crate) fn pending_error(fd: c_int) -> Option<Errno> {
+    let mut error = [0; size_of::<c_int>()];
+    let head = Head::get_sock_opt(libc::SOL_SOCKET, libc::SO_ERROR, error.len() as u32);
+    let reply_data = iovec { iov_base: error.as_mut_ptr().cast(), iov_len: error.len() };
+    // SAFETY: `reply_data` is `error`, with its own size. It is a local that
+    // outlives the call.
+    let answer = unsafe { ask_about(fd, head, &[], reply_data, OnSignal::Restart) }.ok()?;
+    answer.result().ok()?;
+    match c_int::from_ne_bytes(error) {
+        0 => None,
+        errno => Some(Errno(errno)),
+    }
+}
+
 pub(crate) fn give_back(fd: c_int, call: &Descriptor) {
     let attached = [fd, call.raw()];
     let on_signal = OnSignal::Restart;
