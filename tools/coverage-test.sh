@@ -41,12 +41,11 @@ compare_drop=$(printf '{"baseline":%s,"current":%s}' "$pair" \
 compare_junk=$(printf 'nonsense' | run tools/coverage.sh --compare)
 check_filtered=$(run tools/coverage.sh --check -p packetd)
 rebaseline_filtered=$(run tools/coverage.sh --rebaseline -p packetd)
-baseline=$(jq -c -L tools 'include "coverage"; {valid: valid,
-  relative: all(.files | keys[]; startswith("packetd/") or startswith("timberwolf/")
-                                or startswith("urf/") or startswith("ubbnode/")
-                                or startswith("stationd/")
-                                or startswith("proto/") or startswith("kissemud/")
-                                or startswith("aprsd/"))}' \
+crate_dirs=$(cargo metadata --no-deps --offline --format-version 1 2>/dev/null | jq -sc '
+  [.[] | (.workspace_root + "/") as $root
+   | .packages[].manifest_path | ltrimstr($root) | sub("Cargo\\.toml$"; "")]')
+baseline=$(jq -c -L tools --argjson crate_dirs "$crate_dirs" 'include "coverage"; {valid: valid,
+  relative: all(.files | keys[]; . as $file | any($crate_dirs[]; . as $dir | $file | startswith($dir)))}' \
   tools/coverage-baseline.json 2>&1 || echo '"unreadable baseline"')
 
 report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline" \
