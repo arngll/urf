@@ -28,7 +28,7 @@ fn switch_with_room_for(
 }
 
 fn open(links: &mut Links<u8>, via: Via<port::Num>, switch: &switch::Handle, own: u8) -> bool {
-    links.open(via, switch, move || own)
+    links.open(via, switch, None, move || own)
 }
 
 fn adopt(links: &mut Links<u8>, via: Via<port::Num>, session: session::Session, own: u8) {

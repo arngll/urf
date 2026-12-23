@@ -3716,9 +3716,10 @@ own probe of us may never have failed, then drops what we told it as
 we drop what it told us, and both start the interlink over.  Without
 that, its own RIP, which goes only in a full RIF, would not come
 again until its hourly refresh (ukza-831.111).  A link to a
-configured INP3 neighbor that goes, for any reason, is placed again
-30 s later, and the new link is measured and told everything as the
-first was.
+configured INP3 neighbor that goes, or that could not be placed, for
+any reason, is placed again 30 s later, and the new link is measured
+and told everything as the first was.  A neighbor configured for INP3
+while its link is up is measured on that link at once.
 
 LinBPQ's schedule for this, as BPQINP3.c's `SendRIPTimer` has it:
 the timer runs every 10 s (`INP3TIMER`, `RIPTimerCount`), and calls
@@ -3734,7 +3735,7 @@ neighbor is: every 30 s (`RELINK`), from the first.  Each call sends
 at most two setup frames, XID and SABM(E) counted together, as
 LinBPQ's `L2SETUPCROSSLINKEX(Route, 2)`, which starts `L2RETRIES` at
 N2 less 2: the call is given up at its second T1 expiry
-(`INP3_CALL_TRIES`, `LinkContext::with_call_tries`, ukza-831.112).
+(`RELINK_TRIES`, `LinkContext::with_call_tries`, ukza-831.112).
 A refused SABME's wait for T1 does not count, and a link asked for
 again after an FRMR has its full N2, as LinBPQ's FRMR recovery
 resets `L2RETRIES`.  `begin` places the first call the same way,
@@ -3862,14 +3863,16 @@ for calls wait until it is.  A neighbor that a ROSE route names
 (packet-api.md, "Neighbors") has its link placed without a call: when
 ROSE starts, when a route first names it (`Rose::begin`,
 `Rose::routes_are`), and again after the link is lost, once the
-`out-of-order` period has passed (`Timer::Relink`), so that a neighbor
+`out-of-order` period has passed (`Linked::relink_due`).  The router's
+links to INP3 neighbors are kept by the same code (`neighbor::Links`).
+The period is there so that a neighbor
 nobody can reach is called once a period and not without pause.  The
 first call has all the tries the port allows, but one placed after a
 period sends at most two setup frames, XID and SABM(E) counted together
 (`RELINK_TRIES`), as the router's calls to an INP3 neighbor do, so a
 neighbor that is gone for days takes little of the channel.  That
 link is never let go for being quiet (DP8).  When the last route
-through the neighbor goes, the relink is cancelled and the link is let
+through the neighbor goes, the relink is canceled and the link is let
 go once it has been quiet for five minutes from then, so that a route
 removed and added again, as `packetctl apply` does to change the order
 of alternates, costs no link.  ROSE

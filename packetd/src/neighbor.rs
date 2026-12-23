@@ -8,7 +8,8 @@
 //! of all of that beside what each keeps of its own about a neighbor
 //! (ukza-1nl.20).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroU8;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -21,8 +22,11 @@ use urf_protocol::ax25::Pid;
 use crate::port;
 use crate::session::{self, NotTaken, Received, Sending};
 use crate::switch::{self, LinkKey, Owner};
+use crate::timers::Timers;
 
 pub(crate) const QUIET: Duration = Duration::from_secs(300);
+
+pub(crate) const RELINK_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 
 /// A link to a neighbor: the owner's end of it, what waits for it,
 /// and what the protocol keeps of its own.
@@ -73,6 +77,8 @@ pub(crate) struct Links<T> {
     owner: Owner,
     local: station::Id,
     links: BTreeMap<Via<port::Num>, Link<T>>,
+    kept: BTreeSet<Via<port::Num>>,
+    relinks: Timers<Via<port::Num>>,
 }
 
 /// What polling the links found: those that came up, and those gone.
@@ -84,7 +90,15 @@ pub(crate) struct Polled {
 }
 
 pub(crate) trait Linked<T> {
+    const FIRST_TRIES: Option<NonZeroU8>;
+
     fn links(&mut self) -> &mut Links<T>;
+
+    fn now(&self) -> Instant;
+
+    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool;
+
+    fn relink_after(&self) -> Duration;
 
     fn link_up(&mut self, via: Via<port::Num>);
 
@@ -93,13 +107,38 @@ pub(crate) trait Linked<T> {
 
     fn link_ended(&mut self, via: Via<port::Num>) {
         self.links().forget(via);
+        self.relink_later(via);
     }
 
-    fn keeps(&self, via: Via<port::Num>) -> bool;
+    fn uses(&self, via: Via<port::Num>) -> bool;
 
-    fn let_go_of_unused(&mut self, now: Instant) {
+    fn keep_up(&mut self, via: Via<port::Num>) {
+        self.links().keep(via);
+        self.place_kept(via, Self::FIRST_TRIES);
+    }
+
+    fn place_kept(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) {
+        if !self.place_link(via, tries) {
+            self.relink_later(via);
+        }
+    }
+
+    fn relink_later(&mut self, via: Via<port::Num>) {
+        let at = self.now() + self.relink_after();
+        self.links().relink_at(via, at);
+    }
+
+    fn relink_due(&mut self) {
+        let now = self.now();
+        for via in self.links().relinks_due(now) {
+            self.place_kept(via, Some(RELINK_TRIES));
+        }
+    }
+
+    fn let_go_of_unused(&mut self) {
+        let now = self.now();
         for via in self.links().quiet(now) {
-            if !self.keeps(via) {
+            if !self.links().is_kept(via) && !self.uses(via) {
                 self.links().let_go(via);
             }
         }
@@ -146,7 +185,13 @@ pub(crate) struct NeighborLink {
 
 impl<T> Links<T> {
     pub(crate) fn new(owner: Owner, local: station::Id) -> Self {
-        Self { owner, local, links: BTreeMap::new() }
+        Self {
+            owner,
+            local,
+            links: BTreeMap::new(),
+            kept: BTreeSet::new(),
+            relinks: Timers::default(),
+        }
     }
 
     /// The link to `via`, placed if there is none, with `own` for what
@@ -156,16 +201,7 @@ impl<T> Links<T> {
         &mut self,
         via: Via<port::Num>,
         switch: &switch::Handle,
-        own: impl FnOnce() -> T,
-    ) -> bool {
-        self.open_trying(via, switch, None, own)
-    }
-
-    pub(crate) fn open_trying(
-        &mut self,
-        via: Via<port::Num>,
-        switch: &switch::Handle,
-        tries: Option<std::num::NonZeroU8>,
+        tries: Option<NonZeroU8>,
         own: impl FnOnce() -> T,
     ) -> bool {
         if self.links.contains_key(&via) {
@@ -224,6 +260,39 @@ impl<T> Links<T> {
             }
         };
         self.links.iter().map(link).collect()
+    }
+
+    pub(crate) fn keep(&mut self, via: Via<port::Num>) {
+        self.kept.insert(via);
+    }
+
+    pub(crate) fn keep_no_longer(&mut self, via: Via<port::Num>) {
+        if self.kept.remove(&via) {
+            self.relinks.cancel(via);
+            self.heard(via);
+        }
+    }
+
+    pub(crate) fn is_kept(&self, via: Via<port::Num>) -> bool {
+        self.kept.contains(&via)
+    }
+
+    pub(crate) fn kept(&self) -> &BTreeSet<Via<port::Num>> {
+        &self.kept
+    }
+
+    fn relink_at(&mut self, via: Via<port::Num>, at: Instant) {
+        if self.is_kept(via) {
+            self.relinks.set(via, at);
+        }
+    }
+
+    pub(crate) fn next_relink(&self) -> Option<Instant> {
+        self.relinks.next()
+    }
+
+    fn relinks_due(&mut self, now: Instant) -> Vec<Via<port::Num>> {
+        self.relinks.expired(now)
     }
 
     pub(crate) fn key(&self, via: Via<port::Num>) -> LinkKey {

@@ -1842,7 +1842,7 @@ fn a_link_a_circuit_rides_is_kept_however_quiet_it_is() {
 fn a_link_inp3_measures_is_kept_however_quiet_it_is() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
-    router.inp3_neighbors.insert(via);
+    router.links.keep(via);
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
     left_quiet(&mut router);

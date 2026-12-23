@@ -68,7 +68,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
-use crate::neighbor::{Linked, Links, NeighborLink};
+use crate::neighbor::{Linked, Links, NeighborLink, RELINK_TRIES};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -104,8 +104,6 @@ const SOFTWARE: [u8; 9] = *b"PKTD0001 ";
 const BELIEVABLE_RTT: Duration = Duration::from_secs(60);
 
 const RELINK: Duration = Duration::from_secs(30);
-
-const INP3_CALL_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -450,7 +448,6 @@ enum Inp3Timer {
     Positive,
     /// INP3: everything is told again.
     Refresh,
-    Relink(Via<port::Num>),
 }
 
 pub(crate) struct Router {
@@ -459,9 +456,6 @@ pub(crate) struct Router {
     ttl: u8,
     /// INP3, where the node does it.
     inp3: Option<Inp3Config>,
-    /// Configured INP3 neighbors: links placed at start, and again
-    /// after one goes, and probed.
-    inp3_neighbors: BTreeSet<Via<port::Num>>,
     params: transport::Params,
     node_quality: Quality,
     broadcast_interval: Duration,
@@ -507,12 +501,12 @@ impl Router {
             }),
         });
         table.own_are(setup.own_addresses);
-        let mut inp3_neighbors = BTreeSet::new();
+        let mut links = Links::new(Owner::Netrom, setup.node);
         for route in &setup.routes {
             let via = route.via();
             table.lock(via, worth(route, &setup.ports, config.quality));
             if route.inp3 && config.inp3.is_some() {
-                inp3_neighbors.insert(via);
+                links.keep(via);
             }
         }
         let mut timers = Timers::default();
@@ -527,7 +521,6 @@ impl Router {
             node: setup.node,
             ttl: config.ttl,
             inp3: config.inp3.clone(),
-            inp3_neighbors,
             params: transport::Params {
                 window: config.window,
                 paclen: NonZeroUsize::from(config.paclen),
@@ -543,7 +536,7 @@ impl Router {
             ports: setup.ports,
             table,
             circuits: Circuits::default(),
-            links: Links::new(Owner::Netrom, setup.node),
+            links,
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
             first_hops: BTreeMap::new(),
@@ -591,8 +584,8 @@ impl Router {
     /// What the router does as it starts: configured INP3 neighbors
     /// have their links placed now, and are measured once up.
     pub(crate) fn begin(&mut self) {
-        for via in self.inp3_neighbors.clone() {
-            self.activate(via);
+        for via in self.links.kept().clone() {
+            self.keep_up(via);
         }
         self.tend();
     }
@@ -603,7 +596,7 @@ impl Router {
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
-        self.let_go_of_unused(self.now);
+        self.let_go_of_unused();
         self.poll_probes();
         self.poll_nodes_heard();
         self.poll_answers();
@@ -635,7 +628,7 @@ impl served::Thread for Router {
             .owns()
             .filter_map(|(_, probe)| probe.as_ref().map(Probe::next_deadline))
             .min();
-        [self.timers.next(), probes].into_iter().flatten().min()
+        [self.timers.next(), self.links.next_relink(), probes].into_iter().flatten().min()
     }
 
     /// What one wake does at `now`: what woke the router, the timers
@@ -707,7 +700,7 @@ impl Router {
         if let Some(session) = tapped.session {
             self.links.adopt(tapped.key, session, || None);
             self.flush(via);
-            if self.inp3_neighbors.contains(&via) {
+            if self.links.is_kept(via) {
                 self.start_probe(via);
             }
         }
@@ -1244,23 +1237,31 @@ impl Router {
                 let via = route.via();
                 self.table.lock(via, worth(&route, &self.ports, self.node_quality));
                 if route.inp3 && self.inp3.is_some() {
-                    if self.inp3_neighbors.insert(via) {
-                        self.activate(via);
-                    }
+                    self.measure(via);
                 } else {
-                    self.inp3_neighbors.remove(&via);
+                    self.links.keep_no_longer(via);
                 }
                 self.tell_switch_neighbors();
                 let _ = told.send(());
             }
             RouteCommand::Unlock(via) => {
                 self.table.unlock(via);
-                self.inp3_neighbors.remove(&via);
+                self.links.keep_no_longer(via);
             }
             RouteCommand::Forget { node, reply } => {
                 let _ = reply.send(self.table.forget(node));
                 self.tell_what_is_gone();
             }
+        }
+    }
+
+    fn measure(&mut self, via: Via<port::Num>) {
+        if self.links.is_kept(via) {
+            return;
+        }
+        self.keep_up(via);
+        if self.links.is_up(via) {
+            self.start_probe(via);
         }
     }
 
@@ -1304,7 +1305,7 @@ impl Router {
                     port: n.via.port,
                     quality: n.quality,
                     locked: n.locked,
-                    inp3: self.inp3_neighbors.contains(&n.via),
+                    inp3: self.links.is_kept(n.via),
                 })
                 .collect(),
         }
@@ -1525,11 +1526,7 @@ impl Router {
     /// The link to a neighbor, placed if there is none; whether there
     /// is one to send on.
     fn open_link(&mut self, via: Via<port::Num>) -> bool {
-        self.links.open(via, &self.switch, || None)
-    }
-
-    fn activate(&mut self, via: Via<port::Num>) {
-        self.links.open_trying(via, &self.switch, Some(INP3_CALL_TRIES), || None);
+        self.place_link(via, None)
     }
 
     /// A frame down the link to a neighbor, placing the link if there
@@ -1547,12 +1544,6 @@ impl Router {
         self.links.queue(via, bytes);
         self.flush(via);
         true
-    }
-
-    fn relink_later(&mut self, via: Via<port::Num>) {
-        if self.inp3_neighbors.contains(&via) {
-            self.timers.set(Timer::Inp3(Inp3Timer::Relink(via)), self.now + RELINK);
-        }
     }
 
     fn poll_nodes_heard(&mut self) {
@@ -1582,6 +1573,7 @@ impl Router {
                 Timer::Inp3(timer) => self.fire_inp3(timer),
             }
         }
+        self.relink_due();
     }
 
     fn fire_inp3(&mut self, timer: Inp3Timer) {
@@ -1605,10 +1597,6 @@ impl Router {
                 self.table.age_inp3_aliases();
                 self.tell_all_rifs(Telling::Everything);
                 refresh
-            }
-            Inp3Timer::Relink(via) => {
-                self.activate(via);
-                return;
             }
         };
         self.timers.set(Timer::Inp3(timer), self.now + again);
@@ -1696,13 +1684,26 @@ fn transport_of(
 }
 
 impl Linked<Option<Probe>> for Router {
+    const FIRST_TRIES: Option<NonZeroU8> = Some(RELINK_TRIES);
+
     fn links(&mut self) -> &mut Links<Option<Probe>> {
         &mut self.links
     }
 
-    fn keeps(&self, via: Via<port::Num>) -> bool {
-        self.inp3_neighbors.contains(&via)
-            || self.circuits.iter().any(|c| self.hop(c.local(), c.remote_node()) == Some(via))
+    fn now(&self) -> Instant {
+        self.now
+    }
+
+    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
+        self.links.open(via, &self.switch, tries, || None)
+    }
+
+    fn relink_after(&self) -> Duration {
+        RELINK
+    }
+
+    fn uses(&self, via: Via<port::Num>) -> bool {
+        self.circuits.iter().any(|c| self.hop(c.local(), c.remote_node()) == Some(via))
     }
 
     fn link_up(&mut self, via: Via<port::Num>) {
@@ -1710,7 +1711,7 @@ impl Linked<Option<Probe>> for Router {
         let linked = Progress::Linked(self.links.key(via));
         self.asking(via).for_each(|served| served.progress(linked));
         self.flush(via);
-        if self.inp3_neighbors.contains(&via) {
+        if self.links.is_kept(via) {
             self.start_probe(via);
         }
     }

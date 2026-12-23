@@ -83,8 +83,6 @@ const CALL_QUEUE: usize = 8;
 
 const CLEARS_CONFIRMED_IN_A_ROW: u8 = 2;
 
-const RELINK_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
-
 const INVALID_FOR_STATE_P1: u8 = 20;
 const INVALID_FOR_STATE_P2: u8 = 21;
 const INVALID_FOR_STATE_P4: u8 = 23;
@@ -457,7 +455,6 @@ enum Timer {
     Idle(CallKey),
     /// A neighbor's restart.
     T0(Via<port::Num>),
-    Relink(Via<port::Num>),
 }
 
 impl Serving<CallKey> for Rose {
@@ -544,6 +541,10 @@ pub(crate) struct Rose {
 
 impl Rose {
     fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
+        let mut links = Links::new(Owner::Rose, setup.node);
+        for via in routed(&setup.routes) {
+            links.keep(via);
+        }
         Self {
             switch: setup.switch,
             address: setup.address,
@@ -561,7 +562,7 @@ impl Rose {
             splices: Vec::new(),
             holding: served::Holding::default(),
             commands,
-            links: Links::new(Owner::Rose, setup.node),
+            links,
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
             held: BTreeMap::new(),
@@ -584,7 +585,7 @@ impl Rose {
 
     pub(crate) fn begin(&mut self) {
         for via in routed(&self.routes) {
-            self.activate(via, None);
+            self.keep_up(via);
         }
         self.tend();
     }
@@ -596,7 +597,7 @@ impl Rose {
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
-        self.let_go_of_unused(self.now);
+        self.let_go_of_unused();
         self.take_users();
         self.poll_aborts();
         self.deliver_pending();
@@ -657,7 +658,7 @@ impl served::Thread for Rose {
 
     /// The next time the thread has something to do unwoken: a timer.
     fn deadline(&self) -> Option<Instant> {
-        self.timers.next()
+        self.timers.next().into_iter().chain(self.links.next_relink()).min()
     }
 
     /// What one wake does at `now`: what woke the thread, the timers
@@ -2194,38 +2195,19 @@ impl Rose {
     /// The link to a neighbor, placed if there is none; whether there
     /// is one to send on.
     fn open_link(&mut self, via: Via<port::Num>) -> bool {
-        let max_calls = self.max_calls;
-        self.links.open(via, &self.switch, || Neighbor::new(max_calls))
-    }
-
-    fn activate(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) {
-        let max_calls = self.max_calls;
-        if !self.links.open_trying(via, &self.switch, tries, || Neighbor::new(max_calls)) {
-            self.relink_later(via);
-        }
-    }
-
-    fn relink_later(&mut self, via: Via<port::Num>) {
-        if self.routes_name(via) {
-            self.timers.set(Timer::Relink(via), self.now + self.out_of_order_for);
-        }
+        self.place_link(via, None)
     }
 
     fn routes_are(&mut self, routes: Routes<Via<port::Num>>) {
-        let before = routed(&self.routes);
         self.routes = routes;
-        let after = routed(&self.routes);
-        for withdrawn in before.difference(&after) {
-            self.timers.cancel(Timer::Relink(*withdrawn));
-            self.links.heard(*withdrawn);
+        let named = routed(&self.routes);
+        let kept = self.links.kept().clone();
+        for &withdrawn in kept.difference(&named) {
+            self.links.keep_no_longer(withdrawn);
         }
-        for &named in after.difference(&before) {
-            self.activate(named, None);
+        for &named in named.difference(&kept) {
+            self.keep_up(named);
         }
-    }
-
-    fn routes_name(&self, via: Via<port::Num>) -> bool {
-        self.routes.iter().any(|route| route.neighbors.contains(&via))
     }
 
     fn restart(&mut self, via: Via<port::Num>) {
@@ -2302,9 +2284,9 @@ impl Rose {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
                 Timer::T0(via) => self.t0_expired(via),
-                Timer::Relink(via) => self.activate(via, Some(RELINK_TRIES)),
             }
         }
+        self.relink_due();
     }
 
     fn t0_expired(&mut self, via: Via<port::Num>) {
@@ -2527,8 +2509,14 @@ fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
 }
 
 impl Linked<Neighbor> for Rose {
+    const FIRST_TRIES: Option<NonZeroU8> = None;
+
     fn links(&mut self) -> &mut Links<Neighbor> {
         &mut self.links
+    }
+
+    fn now(&self) -> Instant {
+        self.now
     }
 
     /// A link that comes up is restarted.
@@ -2555,9 +2543,17 @@ impl Linked<Neighbor> for Rose {
         self.link_lost(via);
     }
 
-    fn keeps(&self, via: Via<port::Num>) -> bool {
-        self.routes_name(via)
-            || self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
+    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
+        let max_calls = self.max_calls;
+        self.links.open(via, &self.switch, tries, || Neighbor::new(max_calls))
+    }
+
+    fn relink_after(&self) -> Duration {
+        self.out_of_order_for
+    }
+
+    fn uses(&self, via: Via<port::Num>) -> bool {
+        self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
     }
 }
 
