@@ -131,6 +131,7 @@ pub(crate) struct LinkThread {
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
     segments: SegmentSession,
+    reassembles: bool,
     /// Compression, when both sides agreed to it at XID.
     compression: CompressSession,
     /// Where NET/ROM and ROSE frames go; text goes to the session.
@@ -251,6 +252,10 @@ fn closed_by_dm_with_nothing_outstanding(unsent: usize) -> session::Closed {
 impl Queued {
     fn is_empty(&self) -> bool {
         self.held.is_none() && self.again.is_empty()
+    }
+
+    fn next(&mut self) -> Option<Held> {
+        self.held.take().or_else(|| self.again.pop_front().map(Held::whole))
     }
 
     fn unsent(&self) -> usize {
@@ -389,6 +394,7 @@ impl LinkThread {
             circuits: BTreeMap::new(),
             queued: Queued::default(),
             segments: SegmentSession::new(),
+            reassembles: false,
             compression: CompressSession::new(),
             pending: Pending::default(),
             session_connected: false,
@@ -965,6 +971,7 @@ impl LinkThread {
         self.link = new_link;
         self.report_asking(&effects, negotiating);
         self.process_effects(effects);
+        self.reassembles = self.ctx.segments();
     }
 
     fn let_go_of_the_link(&mut self) {
@@ -1146,23 +1153,26 @@ impl LinkThread {
     }
 
     fn next_piece(&mut self) -> Option<(Pid, Bytes)> {
-        let held = self.queued.held.take();
-        let mut held = held.or_else(|| self.queued.again.pop_front().map(Held::whole))?;
-        if held.pieces.is_empty() {
-            match self.cut(&held.written) {
-                Ok(pieces) => held.pieces = pieces,
-                Err(e) => {
-                    warn!(
-                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                        error = %e, len = held.written.data.len(), "a write the link cannot cut is dropped"
-                    );
-                    return None;
-                }
+        while let Some(mut held) = self.queued.next() {
+            if held.pieces.is_empty() {
+                held.pieces = self.cut_or_dropped(&held.written);
+            }
+            if let Some(piece) = held.pieces.pop_front() {
+                self.queued.held = Some(held);
+                return Some(piece);
             }
         }
-        let piece = held.pieces.pop_front();
-        self.queued.held = piece.is_some().then_some(held);
-        piece
+        None
+    }
+
+    fn cut_or_dropped(&self, written: &Written) -> VecDeque<(Pid, Bytes)> {
+        self.cut(written).unwrap_or_else(|e| {
+            warn!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                error = %e, len = written.data.len(), "a write the link cannot cut is dropped"
+            );
+            VecDeque::new()
+        })
     }
 
     /// The session asked for the link to come down.  It goes on reading
@@ -1604,7 +1614,7 @@ impl LinkThread {
         data: Bytes,
         slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
     ) -> Option<(Pid, Bytes)> {
-        if !self.ctx.segments() {
+        if !self.reassembles {
             return Some((pid, data));
         }
         self.reassembled(pid, data, slot)

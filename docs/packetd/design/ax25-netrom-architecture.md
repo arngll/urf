@@ -1367,9 +1367,10 @@ confirmed a second time under a session -- into
 after starting segments and compression over as it does for a
 first connect.  The session stays on the link; what the old receive
 window held that the session had not taken is handed to it first,
-ahead of the reset, the peer having been told it arrived; what the
-session wrote that the peer had not acknowledged is gone with the old
-transmit window, and so is the rest of a write the old window took
+ahead of the reset, the peer having been told it arrived, and is read by
+what the old link had agreed, so segments that were all there are put
+together although the new link does not segment.  What the session wrote
+that the peer had not acknowledged is gone with the old transmit window, and so is the rest of a write the old window took
 the start of.  A write the link holds and has offered none of is cut
 again for the new link: the link thread keeps what the session wrote
 as it wrote it (`Written`), and compresses, segments and cuts it to
@@ -1391,7 +1392,11 @@ link, so a call whose last DATA or RR went with the old window would
 wait for ever.  Linux queues such frames again for the same reason.  The
 price is that the peer may be given a frame twice, if it had taken the
 frame and its acknowledgment was lost: NET/ROM drops the second copy,
-and ROSE resets the call, which loses nothing.  A link the peer was
+and ROSE resets the call, which loses nothing.  The exception is a packet
+that the old link carried in segments and that is longer than N1 on a
+new link that does not segment.  It cannot be sent at all, so it is
+dropped and logged at warn, and the write behind it goes in its place.  A
+link the peer was
 asked to let go (DISC) before it is asked for again is a new link to
 both ends: nothing goes again on it, and the router and ROSE are told
 that it is up, on which ROSE restarts its interface.
