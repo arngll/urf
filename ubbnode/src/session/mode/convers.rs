@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use urf::convers::protocol::Channel;
-use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{
+    Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
+};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -148,6 +150,32 @@ impl Conference {
     }
 }
 
+fn answering(topics: &[(Topic, Vec<Member>)], name: &str) -> usize {
+    topics
+        .iter()
+        .flat_map(|(_, members)| members)
+        .filter(|member| member.node == Node::Here && member.answers_to(name))
+        .count()
+}
+
+fn taken(name: &str) -> String {
+    format!("*** {name} is taken here.  Choose another.\n")
+}
+
+async fn sign_on(
+    conferences: &mut Conferences,
+    callsign: &str,
+    channel: Channel,
+) -> Result<(String, String), urf::station::Error> {
+    let topics = conferences.topics(Which::Convers).await?;
+    let (name, shown) = if answering(&topics, callsign) > 0 {
+        (String::new(), taken(callsign))
+    } else {
+        (callsign.to_owned(), format!("*** You are {callsign} on channel {channel}.\n"))
+    };
+    Ok((name, format!("CONVERS.  /? for help.\n{shown}")))
+}
+
 pub(crate) struct ConversMode {
     attached: Attached,
     conference: Conference,
@@ -158,17 +186,14 @@ pub(crate) struct ConversMode {
 
 impl ConversMode {
     pub(crate) async fn join(
-        conferences: urf::station::conference::Conferences,
+        mut conferences: Conferences,
         caller: station::Id,
         conference: Conference,
         entry: Entry,
     ) -> Result<Self, urf::station::Error> {
         let channel = Channel::default();
         let (name, greeting) = match entry {
-            Entry::Node => (
-                caller.to_string(),
-                format!("CONVERS.  /? for help.\n*** You are {caller} on channel {channel}.\n"),
-            ),
+            Entry::Node => sign_on(&mut conferences, &caller.to_string(), channel).await?,
             Entry::Address => (
                 String::new(),
                 "CONVERS.  Type /name <yours> before you speak, /? for help.\n".to_owned(),
@@ -216,6 +241,19 @@ impl ConversMode {
         format!("*** Now on channel {to}.\n")
     }
 
+    async fn rename(&mut self, name: &str) -> String {
+        let topics = self.attached.conferences().topics(Which::Convers).await;
+        let topics = self.attached.told(topics);
+        let mine = usize::from(self.answers_to_me(name));
+        if answering(&topics, name) > mine {
+            return taken(name);
+        }
+        name.clone_into(&mut self.attributes.name);
+        let renamed = self.attached.conferences().rename(name).await;
+        self.attached.told(renamed);
+        format!("*** You are {name} on channel {}.\n", self.channel)
+    }
+
     async fn speak(&mut self, line: &str) -> Then {
         if self.attributes.name.is_empty() {
             return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
@@ -233,13 +271,7 @@ impl ConversMode {
             ConversCommands::Name(name) if name.trim().is_empty() => {
                 "*** /name <yours>.\n".to_owned()
             }
-            ConversCommands::Name(name) => {
-                let name = name.trim().to_owned();
-                self.attributes.name.clone_from(&name);
-                let renamed = self.attached.conferences().rename(&name).await;
-                self.attached.told(renamed);
-                format!("*** You are {name} on channel {}.\n", self.channel)
-            }
+            ConversCommands::Name(name) => self.rename(name.trim()).await,
             ConversCommands::Help => help(),
             ConversCommands::Bye => {
                 let topic = self.topic();

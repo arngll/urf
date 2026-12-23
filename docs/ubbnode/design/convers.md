@@ -64,8 +64,11 @@ A caller who enters from the node prompt is already known by callsign,
 and is signed on under it, in lower case and without the SSID, on
 channel 0.  JNOS signs on a mailbox user in the same way
 (`mbox_converse`).  The caller can change the name with `name`.  If
-someone here already goes by that callsign, the caller must choose
-another name.  A circuit that reaches the conference at the conference's
+someone at this host already goes by that callsign, whether it is their
+own callsign or the name they gave, the caller is not signed on under it
+and must choose another name.  `name` refuses a name that someone else
+here goes by, for the same reason: messages and invitations are
+addressed by name.  A circuit that reaches the conference at the conference's
 own address is asked for a name instead, because another host arrives
 that way too, and it is treated as a person until it sends the two bytes
 that mark a host.
