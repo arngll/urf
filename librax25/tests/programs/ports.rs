@@ -31,6 +31,17 @@ fn an_axports_line_that_libax25_misreads_is_refused_and_a_null_pointer_finds_no_
 }
 
 #[test]
+fn the_netrom_port_functions_read_nrports_as_its_manual_page_describes() {
+    assert_eq!(answers("nrports.c", "nrports"), include_str!("../c/nrports.txt"));
+}
+
+#[test]
+fn a_netrom_port_has_a_callsign_an_alias_of_six_characters_and_a_length_and_null_finds_none() {
+    let expected = include_str!("../c/nrports_departures.librax25.txt");
+    assert_eq!(answers("nrports_departures.c", "nrports"), expected);
+}
+
+#[test]
 fn rax25_config_directory_names_the_directory_of_the_port_files() {
     let program = SOURCES.build("ports_file.c", Linking::Linked);
     assert_eq!(ports_file(&program), "/station/axports\n");

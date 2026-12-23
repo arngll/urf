@@ -16,14 +16,29 @@ use urf::wire::station::NeighborOptions;
 mod support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
 
-fn ran(near: &support::Lsockemud, program: &str) -> Output {
-    ran_with(near, program, &[])
+#[derive(Debug, Clone, Copy)]
+enum Linking {
+    Libax25ThenLibrax25,
+    Librax25,
 }
 
-fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::OsStr]) -> Output {
+fn ran(near: &support::Lsockemud, linking: Linking, program: &str) -> Output {
+    ran_with(near, linking, program, &[])
+}
+
+fn ran_with(
+    near: &support::Lsockemud,
+    linking: Linking,
+    program: &str,
+    arguments: &[&std::ffi::OsStr],
+) -> Output {
     let include = [near.libax25.join("include")];
     let libax25 = near.libax25.join("lib");
-    let libraries = [(libax25.as_path(), "ax25"), (support::librax25(), "rax25")];
+    let librax25 = (support::librax25(), "rax25");
+    let libraries = match linking {
+        Linking::Libax25ThenLibrax25 => vec![(libax25.as_path(), "ax25"), librax25],
+        Linking::Librax25 => vec![librax25],
+    };
     let program = support::compiled(&near.dir, program, &include, &libraries);
     let output = Command::new(program)
         .args(arguments)
@@ -32,21 +47,27 @@ fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::Os
         .expect("the program starts");
     assert!(
         output.status.success(),
-        "{}: {}",
+        "{linking:?}: {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     output
 }
 
+fn ran_with_each(near: &support::Lsockemud, program: &str) -> Output {
+    let output = ran(near, Linking::Libax25ThenLibrax25, program);
+    assert_eq!(ran(near, Linking::Librax25, program), output);
+    output
+}
+
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25_loads_every_axports_port_and_names_a_device_for_those_lsockemud_serves() {
+fn each_library_loads_every_axports_port_and_names_a_device_for_those_lsockemud_serves() {
     let near = support::Lsockemud::start();
     let axports = format!("{}gone KZ2X-9 1200 255 2 No interface\n", support::AXPORTS);
     std::fs::write(near.libax25.join("etc/ax25/axports"), axports).unwrap();
 
-    let output = ran(&near, "ports");
+    let output = ran_with_each(&near, "ports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "ax25_config_load_ports=4\n\
@@ -91,12 +112,12 @@ fn libax25_loads_every_axports_port_and_names_a_device_for_those_lsockemud_serve
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25_loads_the_nrports_port_whose_netrom_interface_lsockemud_serves_up_from_packetd() {
+fn each_library_loads_the_nrports_port_whose_netrom_interface_lsockemud_serves_up_from_packetd() {
     let near = support::Lsockemud::start();
     let nrports = format!("{}gone KZ2X-8 GONE 236 No interface\n", support::NRPORTS);
     std::fs::write(near.libax25.join("etc/ax25/nrports"), nrports).unwrap();
 
-    let output = ran(&near, "nrports");
+    let output = ran_with_each(&near, "nrports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "nr_config_load_ports=1\n\
@@ -122,7 +143,7 @@ fn libax25_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_
     let rsports = format!("{}gone 3100999999 No interface\n", support::RSPORTS);
     std::fs::write(near.libax25.join("etc/ax25/rsports"), rsports).unwrap();
 
-    let output = ran(&near, "rsports");
+    let output = ran(&near, Linking::Libax25ThenLibrax25, "rsports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "rs_config_load_ports=1\n\
@@ -141,10 +162,10 @@ fn libax25_loads_the_rsports_port_whose_rose_interface_lsockemud_serves_up_from_
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
+fn the_address_functions_of_each_library_give_a_program_the_same_answers() {
     let near = support::Lsockemud::start();
 
-    let output = ran(&near, "addresses");
+    let output = ran_with_each(&near, "addresses");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "ax25_aton=72\n\
@@ -249,11 +270,26 @@ fn libax25_departs_from_librax25_on_axports_as_the_design_lists() {
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_nrports_as_librax25_is_tested_to() {
+    let expected = include_str!("../../librax25/tests/c/nrports.txt");
+    assert_eq!(answers_from_ports("nrports", "nrports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_answers_from_nrports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
+    let near = support::Lsockemud::node();
+    let expected = include_str!("../../librax25/tests/c/nrports.interfaces.txt");
+    assert_eq!(answers_from_ports_and_interfaces(&near, "nrports", "nrports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
 fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_the_child() {
     let near = support::Lsockemud::start();
     let written = near.dir.join("daemon.out");
 
-    let output = ran_with(&near, "daemon", &[written.as_os_str()]);
+    let output = ran_with(&near, Linking::Libax25ThenLibrax25, "daemon", &[written.as_os_str()]);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     let child = polled(PATIENCE, || std::fs::read_to_string(&written).ok())
@@ -286,7 +322,7 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
     let echoed = runtime.spawn(echo.echo());
-    let output = ran(&near, "proc_ax25");
+    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_ax25");
     let common =
         "t1timer=0 t1=10 t2timer=0 t2=3 t3timer=0 t3=300 idletimer=0 idle=0 n2count=0 n2=10";
     let circuit = format!(
@@ -330,7 +366,7 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
         support::neighbor_added(&near.packetd, "KZ2Y", &[], NeighborOptions::default()).await;
     });
 
-    let output = ran(&near, "proc_routes");
+    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_routes");
     let uid = rustix::process::getuid().as_raw();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -423,7 +459,7 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
     let echo = runtime.block_on(Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121));
     let echoed = runtime.spawn(echo.echo());
 
-    let output = ran(&near, "proc_rose");
+    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_rose");
     let far_end = runtime
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the call is cleared")
@@ -489,7 +525,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
     ];
     runtime.block_on(support::routed(&near.packetd, &expected));
 
-    let output = ran(&near, "proc_netrom");
+    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_netrom");
     let far_end = runtime
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the circuit closes")

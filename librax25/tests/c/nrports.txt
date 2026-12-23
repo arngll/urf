@@ -1,0 +1,38 @@
+== before a load
+nr_config_get_next((null)) = (null)
+nr_config_get_next(netrom) = (null)
+nr_config_get_next(other) = (null)
+nr_config_get_next(zz) = (null)
+nr_config_get_name(nr0) = (null)
+nr_config_get_name(netrom) = (null)
+nr_config_get_port("KZ2X", 04) = (null)
+nr_config_get_port("KZ2X", 10) = (null)
+nr_config_get_port("KZ2X", 00) = (null)
+netrom: addr (null) dev (null) alias (null) paclen 0 desc "(null)"
+zz: addr (null) dev (null) alias (null) paclen 0 desc "(null)"
+== the manual page's form
+nr_config_load_ports = 2
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+nr_config_get_next((null)) = netrom
+nr_config_get_next(netrom) = other
+nr_config_get_next(other) = (null)
+nr_config_get_next(zz) = (null)
+nr_config_get_name(nr0) = (null)
+nr_config_get_name(netrom) = netrom
+nr_config_get_port("KZ2X", 04) = netrom
+nr_config_get_port("KZ2X", 10) = other
+nr_config_get_port("KZ2X", 00) = (null)
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+zz: addr (null) dev (null) alias (null) paclen 0 desc "(null)"
+== fields missing
+nr_config_load_ports = 1 reported
+e: addr KZ2X-2 dev e alias ENODE paclen 236 desc "x"
+== repeated names and callsigns
+nr_config_load_ports = 1 reported
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "first"
+== no ports
+nr_config_load_ports = 0 EDOM
+== no file
+nr_config_load_ports = 0 ENOENT reported
+netrom: addr (null) dev (null) alias (null) paclen 0 desc "(null)"

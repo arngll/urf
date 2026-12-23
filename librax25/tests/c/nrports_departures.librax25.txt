@@ -1,0 +1,8 @@
+== words that are no callsign, alias or length
+nr_config_load_ports = 1 reported
+d: addr KZ2X-2 dev d alias KZNODE paclen 236 desc "an alias in small letters"
+(null): addr KZ2X-2 dev d alias KZNODE paclen 236 desc "an alias in small letters"
+nr_config_get_port(zeros) = *
+nr_config_get_port("", 00) = *
+nr_config_get_port(NULL) = (null)
+nr_config_get_name(NULL) = (null)
