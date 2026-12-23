@@ -7,6 +7,7 @@ use rax25_wire::{Head, LONGEST_MESSAGE, ReplyHead};
 
 use crate::descriptor::Descriptor;
 use crate::errno::Errno;
+use crate::signal::Handler;
 
 #[cfg(not(test))]
 mod shell;
@@ -15,7 +16,7 @@ mod tests;
 
 #[cfg(not(test))]
 pub(crate) use shell::{
-    MOST_DATA_BUFFERS, OnExec, Rights, ask, ask_restarting, call_into, call_restarting,
+    MOST_DATA_BUFFERS, Rights, ask, ask_restarting, call_into, call_restarting,
     call_until_signaled, call_with_signals_blocked, empty_read, forward, give_back,
 };
 
@@ -23,6 +24,12 @@ const PATH: usize = offset_of!(sockaddr_un, sun_path);
 // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
 const SCM_PIDFD: c_int = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnExec {
+    Close,
+    Keep,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnSignal {
@@ -35,6 +42,11 @@ enum OnSignal {
 pub(crate) enum Failure {
     Absent,
     Errno(Errno),
+}
+
+pub(crate) struct Waited {
+    pub(crate) answer: Answer,
+    pub(crate) interrupted_by: Option<Handler>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

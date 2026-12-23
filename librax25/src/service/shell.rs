@@ -9,27 +9,16 @@ use libc::{
 use rax25_wire::{Head, Monotonic, ReplyHead, SOCKET_PATH, SOCKET_VARIABLE_CSTR};
 
 use super::{
-    Answer, Attachment, Control, Failure, OnSignal, RIGHTS, address_of, checked_reply_length,
-    errno_of, fits_in_a_message, lost, not_connected,
+    Answer, Attachment, Control, Failure, OnExec, OnSignal, RIGHTS, Waited, address_of,
+    checked_reply_length, errno_of, fits_in_a_message, lost, not_connected,
 };
 use crate::descriptor::Descriptor;
 use crate::errno::{Errno, preserving_errno};
-use crate::signal::{Blocked, Handler};
+use crate::signal::Blocked;
 use crate::{environment, kernel, memory};
 
 pub(crate) const MOST_DATA_BUFFERS: usize = 16;
 const LONGEST_WAIT_SECONDS: i64 = 5;
-
-#[derive(Clone, Copy)]
-pub(crate) enum OnExec {
-    Close,
-    Keep,
-}
-
-pub(crate) struct Waited {
-    pub(crate) answer: Answer,
-    pub(crate) interrupted_by: Option<Handler>,
-}
 
 impl Answer {
     fn close_attached(&mut self) {
