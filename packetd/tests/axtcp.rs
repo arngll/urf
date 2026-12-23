@@ -15,7 +15,7 @@ use std::time::Duration;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Packetd, Station, bins, listening, log_dir, say_and_hang_up, tail,
+    Address, Axinetd, Packetd, Station, bins, listening, log_dir, log_says, say_and_hang_up, tail,
 };
 
 /// A station on one axinetd channel, at the modem on `modem`.
@@ -98,6 +98,12 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&packetd.sessions.url(), ax25_listen("N7LEM")));
     let _accepting = runtime.spawn(listener.accept());
+    let log = dir.join("packetd.log");
+    assert!(
+        log_says(&log, "receive stream connected", Duration::from_secs(20)),
+        "packetd never received from axinetd:\n{}",
+        tail(&log)
+    );
 
     let mut host = std::net::TcpStream::connect(("127.0.0.1", kiss)).unwrap();
     host.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
