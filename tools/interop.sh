@@ -462,6 +462,12 @@ run="not ($skip)${waiting:+ & not ($waiting)}"
 
 export PACKETD_BIN="$target/debug"
 
+if [ -z "${PACKETD_TEST_LOGS-}" ]; then
+  export PACKETD_TEST_LOGS="$cache/interop-logs"
+  rm -rf "$PACKETD_TEST_LOGS"
+fi
+mkdir -p "$PACKETD_TEST_LOGS" || exit 1
+
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"; [ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 
@@ -515,6 +521,7 @@ list() {
      fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
      librax25: env.LIBRAX25_PREFIX, ax25apps_librax25: env.AX25APPS_LIBRAX25_PREFIX,
      ax25tools_librax25: env.AX25TOOLS_LIBRAX25_PREFIX, fpac_librax25: env.FPAC_LIBRAX25_PREFIX,
+     test_logs: env.PACKETD_TEST_LOGS,
      missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf,
                 libax25: $libax25, ax25apps: $ax25apps,
                 ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm,

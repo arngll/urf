@@ -164,6 +164,17 @@ librax25 is installed in `LIBRAX25_PREFIX`.
 [linux-sockets](../lsockemud/design/linux-sockets.md#testing) describes
 both builds.
 
+`interop.sh` has every test keep the logs of the processes it starts.
+It sets `PACKETD_TEST_LOGS` to `interop-logs` in its cache, empties that
+directory when a run begins, and names it as `test_logs` in its report.
+Each test's logs are in a directory of their own there.  The test prints
+that directory's name, so the output of a failed test in the report says
+where its logs are.  The directory is in the cache and not under
+`target/` because the tests bind Unix-domain sockets beside their logs,
+and the path of such a socket must be shorter than 108 bytes.  When
+`PACKETD_TEST_LOGS` is already set, the script uses that directory and
+removes nothing from it.
+
 `interop.sh` builds Direwolf with cmake from `DIREWOLF_SRC`,
 `/home/cross/reference/direwolf` by default.  It builds in a copy of the
 source under `direwolf-interop-build` in its cache, and leaves the
