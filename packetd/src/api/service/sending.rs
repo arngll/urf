@@ -102,7 +102,8 @@ impl Service {
                 "no endpoint of the client's is the frame's source or has repeated it",
             ));
         }
-        self.0.switch.transmit_on_port(port, as_given(frame), mode);
+        let given = urf::codec::ax25::Frame::from(&frame).encode();
+        self.0.switch.transmit_on_port(port, given, mode);
         Ok(v1::ax25::Sent {})
     }
 
@@ -182,15 +183,6 @@ fn framed(send: &arngll::Send, carried: Option<Protocol>) -> Result<Bytes, Statu
             Err(status::refused(ErrorReason::ProtocolNotOffered, why))
         }
     }
-}
-
-fn as_given(frame: urf::types::ax25::Frame) -> Bytes {
-    let hops: Vec<_> = frame.via.iter().map(|hop| (hop.id, hop.repeated)).collect();
-    let pid = frame.pid.unwrap_or(Pid::NoLayer3);
-    let mut given =
-        urf::codec::ax25::Frame::new(frame.dst, frame.src, frame.control, pid, Bytes::new());
-    given.along(&hops);
-    given.with_info(frame.info).encode()
 }
 
 fn frame_info(send: &arngll::Send) -> FrameInfo {

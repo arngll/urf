@@ -14,7 +14,7 @@ use protocol::arngll::{FrameInfo, FrameType};
 use protocol::{ClassifyError, LinkFrame};
 use urf::codec::ax25::Addressed;
 use urf::types::arngll::Address;
-use urf::types::ax25::{Frame as Ax25Frame, Hop};
+use urf::types::ax25::Frame as Ax25Frame;
 use urf::wire::arngll;
 use urf::wire::monitor::{
     ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, Kind, Observed, Seen, Station,
@@ -40,21 +40,9 @@ pub(crate) enum Event {
 
 fn ax25(frame: &Addressed, modulus: Option<Modulus>) -> Option<Seen> {
     let parsed = frame.clone().into_frame(modulus.unwrap_or(Modulus::Mod8)).ok()?;
-    let control = parsed.control();
-    let numbered = !matches!(control, ControlField::U { .. });
-    let frame = Ax25Frame {
-        src: *frame.src_id(),
-        dst: *frame.dst_id(),
-        via: path(frame),
-        control,
-        pid: parsed.pid(),
-        info: parsed.info().clone(),
-    };
+    let frame = Ax25Frame::from(parsed);
+    let numbered = !matches!(frame.control, ControlField::U { .. });
     Some(Seen { frame, modulus_known: numbered && modulus.is_some() })
-}
-
-fn path(frame: &Addressed) -> Vec<Hop> {
-    frame.path().hops().map(|(id, repeated)| Hop { id, repeated }).collect()
 }
 
 pub(crate) fn relayed(info: &FrameInfo) -> Option<arngll::Relayed> {
@@ -104,7 +92,7 @@ pub(crate) fn stations_heard(
 ) -> Vec<Heard> {
     let (stations, via): (Vec<Station>, _) = match frame {
         LinkFrame::Ax25(frame) => {
-            let via = path(frame);
+            let via = frame.path().via();
             let repeaters = via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
             let ids = std::iter::once(*frame.src_id()).chain(repeaters);
             (ids.map(Station::Ax25).collect(), via)
