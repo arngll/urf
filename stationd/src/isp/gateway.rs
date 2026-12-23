@@ -547,6 +547,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
     use urf::config::Credentials;
+    use urf::mail::forward::Rejection;
 
     #[test]
     fn isp_queue_records_the_poll_time() {
@@ -650,51 +651,208 @@ mod tests {
         Credentials { name: "user".into(), password: "pw".into() }
     }
 
+    fn over_tls() -> urf::mail::Delivery {
+        urf::mail::Delivery {
+            msg_type: message::Type::Personal,
+            from: message::Originator::Station("A".into()),
+            dst: message::Destination::Station { to: "".into(), at: None },
+            bid: message::Bid::new("ISP_AF84EBC8"),
+            subject: "over tls".into(),
+            body: bytes::Bytes::from_static(b"hello"),
+            attachments: Vec::new(),
+        }
+    }
+
+    async fn polled(
+        script: Vec<Step>,
+        security: Security,
+        answer: fn() -> Result<message::Id, Rejection>,
+    ) -> (Result<(), String>, Vec<urf::mail::Delivery>) {
+        let (port, served) = server(script).await;
+        let (forward, recorder) = urf::test_util::recording_forward(None, move |_| answer());
+        let tls = urf::tls::testing::trust_anything();
+
+        let polled = poll_pop3(&pop3(port, security), &tls, &forward, false).await;
+
+        served.await.unwrap();
+        drop(forward);
+        (polled.map_err(|e| e.to_string()), recorder.await.unwrap().delivered)
+    }
+
     #[tokio::test]
     async fn pop3_is_polled_over_tls_from_the_first_byte() {
         let mut script = vec![Tls, Say("+OK ready")];
         script.extend(one_message_after_login());
-        let (port, served) = server(script).await;
 
-        let emails = poll_pop3(&pop3(port, Security::Tls), &urf::tls::testing::trust_anything())
-            .await
-            .unwrap();
+        let (polled, delivered) = polled(script, Security::Tls, || Ok(message::Id(1))).await;
 
-        assert_eq!(
-            emails,
-            [ReceivedEmail {
-                from: "a@example.com".into(),
-                to: String::new(),
-                subject: "over tls".into(),
-                body: "hello".into(),
-                attachments: Vec::new(),
-            }]
-        );
-        served.await.unwrap();
+        assert_eq!(polled, Ok(()));
+        assert_eq!(delivered, [over_tls()]);
     }
 
     #[tokio::test]
     async fn pop3_upgrades_with_stls_before_sending_the_password() {
         let mut script = vec![Say("+OK ready"), Expect("STLS"), Say("+OK go ahead"), Tls];
         script.extend(one_message_after_login());
-        let (port, served) = server(script).await;
 
-        let emails =
-            poll_pop3(&pop3(port, Security::StartTls), &urf::tls::testing::trust_anything())
-                .await
-                .unwrap();
+        let (polled, delivered) = polled(script, Security::StartTls, || Ok(message::Id(1))).await;
+
+        assert_eq!(polled, Ok(()));
+        assert_eq!(delivered, [over_tls()]);
+    }
+
+    #[tokio::test]
+    async fn a_message_the_store_failed_to_take_stays_on_the_pop3_server() {
+        let script = vec![
+            Say("+OK ready"),
+            Expect("USER user"),
+            Say("+OK"),
+            Expect("PASS pw"),
+            Say("+OK"),
+            Expect("STAT"),
+            Say("+OK 1 40"),
+            Expect("RETR 1"),
+            Say("+OK"),
+            Say("From: a@example.com"),
+            Say("Subject: over tls"),
+            Say(""),
+            Say("hello"),
+            Say("."),
+            Expect("QUIT"),
+        ];
+
+        let (polled, delivered) =
+            polled(script, Security::None, || Err(Rejection::Store(StoreError::Gone))).await;
+
+        assert_eq!(polled, Ok(()));
+        assert_eq!(delivered, [over_tls()]);
+    }
+
+    #[tokio::test]
+    async fn a_message_already_in_the_store_is_deleted_from_the_pop3_server() {
+        let mut script = vec![Say("+OK ready")];
+        script.extend(one_message_after_login());
+
+        let (polled, delivered) = polled(script, Security::None, || {
+            Err(Rejection::DuplicateBid(message::Bid::new("ISP_AF84EBC8").unwrap()))
+        })
+        .await;
+
+        assert_eq!(polled, Ok(()));
+        assert_eq!(delivered, [over_tls()]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_pop3_login_is_an_error() {
+        let script = vec![
+            Say("+OK ready"),
+            Expect("USER user"),
+            Say("+OK"),
+            Expect("PASS pw"),
+            Say("-ERR bad password"),
+        ];
+
+        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
+
+        assert_eq!(polled, Err("POP3 127.0.0.1: PASS rejected: -ERR bad password".to_owned()));
+        assert!(delivered.is_empty(), "{delivered:?}");
+    }
+
+    #[tokio::test]
+    async fn a_pop3_connection_closed_before_quit_is_an_error() {
+        let script = vec![Say("+OK ready"), Expect("USER user")];
+
+        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
 
         assert_eq!(
-            emails,
-            [ReceivedEmail {
-                from: "a@example.com".into(),
-                to: String::new(),
-                subject: "over tls".into(),
-                body: "hello".into(),
-                attachments: Vec::new(),
-            }]
+            polled,
+            Err("POP3 127.0.0.1: the server closed the connection before the session was over"
+                .to_owned())
         );
+        assert!(delivered.is_empty(), "{delivered:?}");
+    }
+
+    async fn confirmed_after(script: Vec<Step>) -> Vec<(message::Id, station::Id)> {
+        let (port, served) = server(script).await;
+        let messages = urf::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &urf::test_util::test_call(),
+        )
+        .unwrap();
+        let mut header = urf::test_util::new_message(
+            message::Type::Personal,
+            "W1AW",
+            "N7LEM",
+            "Hello",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
+        messages.create_message(header, "text").unwrap();
+        let config = IspConfig {
+            smtp: Some(SmtpAccount {
+                host: "127.0.0.1".into(),
+                port,
+                security: Security::None,
+                login: None,
+                ehlo_name: "ubbnode".into(),
+            }),
+            pop3: None,
+            gmail_mode: false,
+            my_domain: "example.org".into(),
+            poll_interval: std::time::Duration::from_secs(60),
+            remote_email: None,
+        };
+        let (forward, recorder) =
+            urf::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let cancel = CancellationToken::new();
+
+        let gateway = start_isp_gateway(config, messages, forward, cancel.clone());
         served.await.unwrap();
+        cancel.cancel();
+        gateway.await.unwrap();
+
+        recorder.await.unwrap().confirmed
+    }
+
+    fn up_to_the_recipient() -> Vec<Step> {
+        vec![
+            Say("220 mail ready"),
+            Expect("EHLO"),
+            Say("250 mail"),
+            Expect("MAIL FROM:<w1aw@example.org>"),
+            Say("250 ok"),
+            Expect("RCPT TO:<operator@example.net>"),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_message_the_smtp_server_took_is_confirmed() {
+        let mut script = up_to_the_recipient();
+        script.extend([
+            Say("250 ok"),
+            Expect("DATA"),
+            Say("354 go"),
+            Body,
+            Say("250 queued"),
+            Expect("QUIT"),
+        ]);
+        assert_eq!(confirmed_after(script).await, [(message::Id(1), isp_remote_id())]);
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_recipient_the_smtp_server_refused_is_not_confirmed() {
+        let mut script = up_to_the_recipient();
+        script.push(Say("550 no such user"));
+        let confirmed = confirmed_after(script).await;
+        assert!(confirmed.is_empty(), "{confirmed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_the_smtp_server_hung_up_on_is_not_confirmed() {
+        let mut script = up_to_the_recipient();
+        script.extend([Say("250 ok"), Expect("DATA"), Say("354 go"), Body]);
+        let confirmed = confirmed_after(script).await;
+        assert!(confirmed.is_empty(), "{confirmed:?}");
     }
 
     #[tokio::test]

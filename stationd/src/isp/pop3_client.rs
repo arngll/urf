@@ -293,17 +293,15 @@ mod tests {
         c.process_line("Hello world");
         assert_eq!(
             c.process_line("."),
-            vec![
-                Action::MessageReceived(ReceivedEmail {
-                    from: "sender@example.com".into(),
-                    to: "bbs@local".into(),
-                    subject: "Test Message".into(),
-                    body: "Hello world".into(),
-                    attachments: vec![],
-                }),
-                Action::Send("DELE 1\r\n".into())
-            ]
+            vec![Action::MessageReceived(ReceivedEmail {
+                from: "sender@example.com".into(),
+                to: "bbs@local".into(),
+                subject: "Test Message".into(),
+                body: "Hello world".into(),
+                attachments: vec![],
+            })]
         );
+        assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 1\r\n".into())]);
     }
 
     #[test]
@@ -321,17 +319,15 @@ mod tests {
         c.process_line("Body 1");
         assert_eq!(
             c.process_line("."),
-            vec![
-                Action::MessageReceived(ReceivedEmail {
-                    from: "a@b.com".into(),
-                    to: String::new(),
-                    subject: "First".into(),
-                    body: "Body 1".into(),
-                    attachments: vec![],
-                }),
-                Action::Send("DELE 1\r\n".into())
-            ]
+            vec![Action::MessageReceived(ReceivedEmail {
+                from: "a@b.com".into(),
+                to: String::new(),
+                subject: "First".into(),
+                body: "Body 1".into(),
+                attachments: vec![],
+            })]
         );
+        assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 1\r\n".into())]);
 
         // DELE response
         assert_eq!(c.process_line("+OK deleted"), vec![Action::Send("RETR 2\r\n".into())]);
@@ -344,17 +340,38 @@ mod tests {
         c.process_line("Body 2");
         assert_eq!(
             c.process_line("."),
-            vec![
-                Action::MessageReceived(ReceivedEmail {
-                    from: "c@d.com".into(),
-                    to: String::new(),
-                    subject: "Second".into(),
-                    body: "Body 2".into(),
-                    attachments: vec![],
-                }),
-                Action::Send("DELE 2\r\n".into())
-            ]
+            vec![Action::MessageReceived(ReceivedEmail {
+                from: "c@d.com".into(),
+                to: String::new(),
+                subject: "Second".into(),
+                body: "Body 2".into(),
+                attachments: vec![],
+            })]
         );
+        assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 2\r\n".into())]);
+    }
+
+    #[test]
+    fn a_message_kept_on_the_server_is_passed_over_without_dele() {
+        let mut c = make_client();
+        c.process_line("+OK ready");
+        c.process_line("+OK");
+        c.process_line("+OK");
+        c.process_line("+OK 2 2000");
+        c.process_line("+OK msg1");
+        c.process_line("Subject: First");
+        c.process_line("");
+        c.process_line(".");
+        assert_eq!(c.settle(ServerCopy::Keep), vec![Action::Send("RETR 2\r\n".into())]);
+        c.process_line("+OK msg2");
+        c.process_line("Subject: Second");
+        c.process_line("");
+        c.process_line(".");
+        assert_eq!(
+            c.settle(ServerCopy::Keep),
+            vec![Action::Send("QUIT\r\n".into()), Action::Close]
+        );
+        assert_eq!(*c.state(), State::Done);
     }
 
     #[test]
@@ -372,17 +389,15 @@ mod tests {
         c.process_line("normal");
         assert_eq!(
             c.process_line("."),
-            vec![
-                Action::MessageReceived(ReceivedEmail {
-                    from: "a@b.com".into(),
-                    to: String::new(),
-                    subject: "dots".into(),
-                    body: ".leading dot\nnormal".into(),
-                    attachments: vec![],
-                }),
-                Action::Send("DELE 1\r\n".into())
-            ]
+            vec![Action::MessageReceived(ReceivedEmail {
+                from: "a@b.com".into(),
+                to: String::new(),
+                subject: "dots".into(),
+                body: ".leading dot\nnormal".into(),
+                attachments: vec![],
+            })]
         );
+        assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 1\r\n".into())]);
     }
 
     #[test]
@@ -425,20 +440,18 @@ mod tests {
         c.process_line("--BOUND--");
         assert_eq!(
             c.process_line("."),
-            vec![
-                Action::MessageReceived(ReceivedEmail {
-                    from: "a@b.com".into(),
-                    to: String::new(),
-                    subject: "MIME test".into(),
-                    body: "text body".into(),
-                    attachments: vec![urf::mail::Attachment::octet_stream(
-                        "file.bin".into(),
-                        vec![1, 2, 3]
-                    )],
-                }),
-                Action::Send("DELE 1\r\n".into())
-            ]
+            vec![Action::MessageReceived(ReceivedEmail {
+                from: "a@b.com".into(),
+                to: String::new(),
+                subject: "MIME test".into(),
+                body: "text body".into(),
+                attachments: vec![urf::mail::Attachment::octet_stream(
+                    "file.bin".into(),
+                    vec![1, 2, 3]
+                )],
+            })]
         );
+        assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 1\r\n".into())]);
     }
 
     #[test]

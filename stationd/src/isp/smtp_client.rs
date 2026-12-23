@@ -375,6 +375,20 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_the_server_will_forward_to_is_accepted() {
+        let mut smtp = make_smtp();
+        smtp.login = None;
+        let mut c = Client::new(smtp, make_email());
+        c.process_line("220 OK");
+        c.process_line("250 OK");
+        c.process_line("250 OK");
+        assert_eq!(
+            c.process_line("251 User not local; will forward to <user@example.net>"),
+            vec![Action::Send("DATA\r\n".into())]
+        );
+    }
+
+    #[test]
     fn bad_greeting() {
         let mut c = make_client();
         assert_eq!(c.process_line("550 Go away"), vec![Action::Close]);
