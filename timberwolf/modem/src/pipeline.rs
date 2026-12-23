@@ -705,22 +705,26 @@ mod tests {
                 timing: sampled(0.07),
             },
             PathSpec {
-                cond: CondSpec { dc_block: true, agc: false, pre_emphasis: false },
+                cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
                 corr: corr(8, (1200, 2200)),
                 disc: disc(Detector::Power, 1.0, false),
                 timing: sampled(0.07),
             },
         ];
 
+        let tone = |frequency: f32, i: usize| {
+            (2.0 * std::f32::consts::PI * frequency * i as f32 / 48000.0).sin()
+        };
+        let samples: Vec<f32> =
+            (0..4800).map(|i| tone(1200.0, i) + 0.7 * tone(2200.0, i)).collect();
+        let alone = |spec: &PathSpec| {
+            Pipeline::from_specs(std::slice::from_ref(spec), 48000.0).process(&samples)[0].clone()
+        };
+
         let mut pipeline = Pipeline::from_specs(&specs, 48000.0);
-        assert_eq!(pipeline.num_paths(), 2);
-
-        let samples = vec![0.5_f32; 4800];
         let output = pipeline.process(&samples);
-
-        // There is one output for each path. The bits are not compared,
-        // although they should differ because only one path removes the DC.
-        assert_eq!(output.len(), 2);
+        assert_eq!(output, [alone(&specs[0]), alone(&specs[1])]);
+        assert_ne!(output[0], output[1]);
     }
 
     #[test]

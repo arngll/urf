@@ -384,16 +384,9 @@ mod tests {
     #[test]
     fn interleaver_is_permutation() {
         for &n in &[32, 64, 128, 256] {
-            let perm = build_interleaver(n);
-            assert_eq!(perm.len(), n);
-
-            let mut seen = vec![false; n];
-            for &p in &perm {
-                assert!(p < n, "interleaver index out of range: {}", p);
-                seen[p] = true;
-            }
-            let unique = seen.iter().filter(|&&s| s).count();
-            assert!(unique > n / 2, "interleaver should cover most indices, got {}/{}", unique, n);
+            let mut indices = build_interleaver(n);
+            indices.sort_unstable();
+            assert_eq!(indices, (0..n).collect::<Vec<_>>());
         }
     }
 

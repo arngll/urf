@@ -49,7 +49,6 @@ mod tests {
     /// Pre-emphasis should boost high frequencies relative to low.
     #[test]
     fn boosts_high_frequencies() {
-        let mut filter = PreEmphasis::new(SAMPLE_RATE);
         let n = 4800; // 100 ms of audio.
 
         // Measure RMS of mark tone (1200 Hz) through filter.
@@ -85,9 +84,6 @@ mod tests {
         // The gain ratio should be roughly proportional to frequency ratio.
         let ratio = space_rms / mark_rms;
         assert!(ratio > 1.3 && ratio < 2.5, "Gain ratio {ratio} outside expected range [1.3, 2.5]");
-
-        // Use `filter`, so that the compiler does not warn about it.
-        let _ = filter.process(0.0);
     }
 
     /// The filter should reduce a constant input to nearly zero.

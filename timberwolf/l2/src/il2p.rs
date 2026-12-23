@@ -752,7 +752,7 @@ mod tests {
         // The decoder should now be collecting the header.
         assert!(
             matches!(decoder.candidates.as_slice(), [Candidate { section: Section::Header, .. }]),
-            "expected CollectHeader state after sync word"
+            "the decoder is not collecting the header after the sync word"
         );
     }
 

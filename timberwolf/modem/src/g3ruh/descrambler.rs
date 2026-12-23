@@ -172,7 +172,7 @@ mod tests {
             scrambled.push(scrambler.scramble_bit(b));
         }
 
-        let mut descrambler = G3ruhDescrambler::new();
+        let mut descrambler = G3ruhDescrambler { shift_reg: REGISTER_MASK };
 
         let recovered: Vec<bool> =
             scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();

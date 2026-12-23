@@ -672,45 +672,18 @@ mod tests {
     }
 
     #[test]
-    fn demod_clean_qpsk() {
-        let sym_rate = 1600.0;
-        let samp_rate = 48000.0;
-        let mut demod = OqpskDemod::qpsk(sym_rate, samp_rate);
-
-        // Known symbol sequence, repeated.
-        let pattern = [0b00, 0b01, 0b11, 0b10];
-        let symbols: Vec<u8> = pattern.iter().cycle().copied().take(200).collect();
-        let signal = generate_qpsk(&symbols, sym_rate, samp_rate);
-
-        // Process in chunks.
-        let mut all_symbols = Vec::new();
-        for chunk in signal.chunks(1024) {
-            let syms = demod.process(chunk);
-            all_symbols.extend_from_slice(syms);
-        }
-
-        // We should get roughly one output symbol per input symbol.
-        assert!(all_symbols.len() > 100, "too few symbols recovered: {}", all_symbols.len());
-
-        // This test only checks that the demodulator runs and produces
-        // symbols.  It does not compare them with the symbols sent.
-        assert!(all_symbols.len() > 30, "should produce symbols, got {}", all_symbols.len());
-    }
-
-    #[test]
-    fn process_bits_produces_output() {
-        let mut demod = OqpskDemod::qpsk(1600.0, 48000.0);
+    fn process_bits_gives_the_i_bit_and_then_the_q_bit_of_each_symbol() {
         let pattern = [0b00, 0b01, 0b11, 0b10];
         let symbols: Vec<u8> = pattern.iter().cycle().copied().take(100).collect();
         let signal = generate_qpsk(&symbols, 1600.0, 48000.0);
 
-        let mut all_bits = Vec::new();
-        for chunk in signal.chunks(1024) {
-            all_bits.extend(demod.process_bits(chunk));
-        }
-
-        // Should produce bits (2 per QPSK symbol).
-        assert!(!all_bits.is_empty(), "should produce bits");
+        let decided: Vec<bool> = OqpskDemod::qpsk(1600.0, 48000.0)
+            .process(&signal)
+            .iter()
+            .flat_map(|symbol| [symbol.bits & 0b10 != 0, symbol.bits & 0b01 != 0])
+            .collect();
+        assert!(decided.len() > 100, "{} bits decided", decided.len());
+        assert_eq!(OqpskDemod::qpsk(1600.0, 48000.0).process_bits(&signal), decided);
     }
 
     #[test]
@@ -724,99 +697,6 @@ mod tests {
             .build();
 
         assert_eq!(demod.mode(), Mode::Oqpsk);
-    }
-
-    #[test]
-    fn qpsk_loopback_no_fec() {
-        let sym_rate = 1600.0;
-        let samp_rate = 48000.0;
-        let alpha = 0.25;
-        let taps = 65;
-
-        // TX: modulate known data.
-        let data: Vec<bool> = (0..128).map(|i| (i * 7 + 3) % 5 < 2).collect();
-        let mut modulator =
-            tx::Tx::new(sym_rate, samp_rate, alpha, taps, crate::psk::coding::Code::None);
-        let signal = modulator.modulate(&data).to_vec();
-
-        // Add preamble settling time (zeros before signal).
-        let preamble = vec![Iq::default(); 2000];
-        let full_signal: Vec<Iq> = preamble.into_iter().chain(signal).collect();
-
-        // RX: demodulate.
-        let mut demod = OqpskDemodBuilder::new(sym_rate, samp_rate)
-            .rrc_alpha(alpha)
-            .rrc_taps(taps)
-            .costas_bw(0.04)
-            .ted_bw(0.03)
-            .build();
-
-        let mut all_symbols = Vec::new();
-        for chunk in full_signal.chunks(1024) {
-            all_symbols.extend_from_slice(demod.process(chunk));
-        }
-
-        assert!(
-            all_symbols.len() > 30,
-            "should produce symbols from loopback, got {}",
-            all_symbols.len()
-        );
-
-        // Extract hard bits.
-        let mut rx_bits = Vec::new();
-        for sym in &all_symbols {
-            for b in 0..sym.num_bits {
-                rx_bits.push((sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0);
-            }
-        }
-        assert!(!rx_bits.is_empty(), "should produce bits");
-    }
-
-    #[test]
-    fn qpsk_loopback_with_fec() {
-        let sym_rate = 1600.0;
-        let samp_rate = 48000.0;
-        let alpha = 0.25;
-        let taps = 65;
-
-        // TX: modulate with FEC.
-        let data: Vec<bool> = (0..64).map(|i| (i * 11 + 5) % 7 < 3).collect();
-        let mut modulator =
-            tx::Tx::new(sym_rate, samp_rate, alpha, taps, crate::psk::coding::Code::ViterbiK7);
-        let signal = modulator.modulate(&data).to_vec();
-
-        let preamble = vec![Iq::default(); 2000];
-        let full_signal: Vec<Iq> = preamble.into_iter().chain(signal).collect();
-
-        // RX: demodulate.
-        let mut demod = OqpskDemodBuilder::new(sym_rate, samp_rate)
-            .rrc_alpha(alpha)
-            .rrc_taps(taps)
-            .costas_bw(0.04)
-            .ted_bw(0.03)
-            .build();
-
-        let mut all_symbols = Vec::new();
-        for chunk in full_signal.chunks(1024) {
-            all_symbols.extend_from_slice(demod.process(chunk));
-        }
-
-        // Convert soft symbols to Viterbi LLR pairs.
-        let mut llr_pairs = Vec::new();
-        for sym in &all_symbols {
-            if sym.num_bits == 2 {
-                llr_pairs.push((sym.llr[0], sym.llr[1]));
-            }
-        }
-
-        // Viterbi decode.
-        let mut viterbi = viterbi::ViterbiDecoder::new();
-        let decoded = viterbi.decode(&llr_pairs);
-
-        // This test checks that the transmitter, demodulator and Viterbi
-        // decoder run together.  It does not check the decoded bits, whose
-        // accuracy depends on how the loops converge.
-        assert!(!decoded.is_empty(), "Viterbi should produce decoded bits");
     }
 }
 
