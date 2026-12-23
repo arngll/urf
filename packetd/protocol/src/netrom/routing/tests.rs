@@ -1214,6 +1214,27 @@ fn a_new_node_is_told_to_every_other_neighbor() {
 }
 
 #[test]
+fn a_route_that_changed_is_told_to_every_other_neighbor() {
+    let mut t = table();
+    let (a, b, c) = (via("N0X", 1), via("N1X", 1), via("N2X", 1));
+    for neighbor in [a, b, c] {
+        t.interlink(neighbor, peer(10), PORT);
+    }
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    let to_both = |t: &mut Table<u8>, telling| [b, c].map(|to| told(&t.rifs_for(to, telling, 236)));
+    let w1aw = |hops, time| vec![(id("W1AW"), hops, time)];
+    assert_eq!(to_both(&mut t, Telling::New), [w1aw(2, 110), w1aw(2, 110)]);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 200)]));
+    let worse = Telling::Negative { always: false };
+    assert_eq!(to_both(&mut t, worse), [w1aw(2, 210), w1aw(2, 210)]);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    assert_eq!(to_both(&mut t, Telling::Positive), [w1aw(2, 110), w1aw(2, 110)]);
+    t.interlink_lost(a);
+    let lost = Telling::Negative { always: true };
+    assert_eq!(to_both(&mut t, lost), [w1aw(31, 60_000), w1aw(31, 60_000)]);
+}
+
+#[test]
 fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     let mut t = table();
     let a = via("N0X", 1);
