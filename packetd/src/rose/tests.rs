@@ -3822,6 +3822,88 @@ fn a_switched_call_is_reset_both_ways_for_a_data_packet_longer_than_the_paclen_i
     let _ = reset_both_ways_for_254_octets_from_l();
 }
 
+fn is_reset_both_ways_for_a_packet_from_l(octets: &[u8], diagnostic: u8) {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    l.sends_octets(&mut rose, octets);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, diagnostic]]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, diagnostic]]);
+}
+
+#[test]
+fn a_switched_call_is_reset_both_ways_for_a_ps_out_of_sequence() {
+    is_reset_both_ways_for_a_packet_from_l(&[0x10, 0x07, 0x02, b'a'], 1);
+}
+
+#[test]
+fn a_switched_call_is_reset_both_ways_for_a_data_packet_whose_pr_acknowledges_nothing() {
+    is_reset_both_ways_for_a_packet_from_l(&[0x10, 0x07, 0x20, b'a'], 2);
+}
+
+#[test]
+fn a_switched_call_is_reset_both_ways_for_an_rr_that_acknowledges_nothing() {
+    is_reset_both_ways_for_a_packet_from_l(&[0x10, 0x07, 0x21], 2);
+}
+
+fn crosses_from_l(rose: &mut super::Rose, l: &Neighbor, r: &Neighbor, ns: u8) {
+    l.sends(rose, &on(lci(7), data(ns, 0, b"a")));
+    assert_eq!(r.heard(), vec![on(lci(1), data(ns, 0, b"a"))]);
+    assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_switched_call_carries_data_in_sequence_past_the_modulus_while_it_is_acknowledged() {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    for ns in 0..7 {
+        crosses_from_l(&mut rose, &l, &r, ns);
+    }
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0xE1]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0xE1]]);
+    for ns in [7, 0, 1] {
+        crosses_from_l(&mut rose, &l, &r, ns);
+    }
+}
+
+#[test]
+fn a_switched_call_is_reset_both_ways_for_an_eighth_data_packet_with_seven_unacknowledged() {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    for ns in 0..7 {
+        crosses_from_l(&mut rose, &l, &r, ns);
+    }
+    l.sends(&mut rose, &on(lci(7), data(7, 0, b"a")));
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x1B, 0x05, 0x01]]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1B, 0x03, 0x01]]);
+}
+
+#[test]
+fn a_switched_call_carries_again_the_data_packets_a_rej_asks_for() {
+    let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+    for ns in 0..3 {
+        crosses_from_l(&mut rose, &l, &r, ns);
+    }
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x29]);
+    assert_eq!(l.heard_octets(), vec![vec![0x10, 0x07, 0x29]]);
+    for ns in 1..4 {
+        crosses_from_l(&mut rose, &l, &r, ns);
+    }
+}
+
+#[test]
+fn a_switched_call_is_numbered_from_zero_once_the_far_end_answers_a_reset() {
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    for answer in [PacketBody::ResetConfirmation, reset.clone()] {
+        let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
+        crosses_from_l(&mut rose, &l, &r, 0);
+        r.sends(&mut rose, &on(lci(1), reset.clone()));
+        assert_eq!(l.heard(), vec![on(lci(7), reset.clone())]);
+        crosses_from_l(&mut rose, &l, &r, 1);
+        l.sends(&mut rose, &on(lci(7), answer.clone()));
+        assert_eq!(r.heard(), vec![on(lci(1), answer)]);
+        crosses_from_l(&mut rose, &l, &r, 0);
+        r.sends(&mut rose, &on(lci(1), data(0, 1, b"b")));
+        assert_eq!(l.heard(), vec![on(lci(7), data(0, 1, b"b"))]);
+    }
+}
+
 #[test]
 fn a_switched_call_holds_the_confirmations_of_its_own_reset_and_drops_data_until_both_come() {
     let (mut rose, l, r) = reset_both_ways_for_254_octets_from_l();
@@ -4043,6 +4125,13 @@ proptest! {
         rest in prop::collection::vec(any::<u8>(), 0..=253),
         from_l in any::<bool>(),
     ) {
+        let modulo_8 = format & 0b0011 == 0b0001;
+        let numbers_not_zero = match type_octet & 0x1F {
+            0x01 | 0x05 | 0x09 => type_octet & 0xE0 != 0,
+            data if data & 0x01 == 0 => type_octet & 0xEE != 0,
+            _ => false,
+        };
+        prop_assume!(!(modulo_8 && numbers_not_zero));
         let (mut rose, l, r) = switching();
         accepted_from_l_to_r(&mut rose, &l, &r);
         let (from, arrives_on, to, leaves_on) =
