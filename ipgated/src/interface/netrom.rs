@@ -62,7 +62,6 @@ impl Netrom {
         for action in actions {
             match action {
                 Action::Send { to, via, packet } => self.send(shell, to, via, packet).await,
-                Action::Write(_) if self.tap.is_some() => {}
                 Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }

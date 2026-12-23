@@ -476,7 +476,9 @@ where
 
     async fn unreachable(&mut self, packet: &[u8]) {
         self.count(Why::Unreachable);
-        self.write(packet).await;
+        if !self.tap {
+            self.write(packet).await;
+        }
     }
 
     async fn write(&mut self, packet: &[u8]) {

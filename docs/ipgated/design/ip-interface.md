@@ -816,9 +816,10 @@ The configuration's neighbor entries still give a station its
 digipeaters, relay and mode.  If an address has an `arp` entry, ipgated
 answers the kernel's ARP for it at once with the Ethernet address of its
 station, and sends nothing on the air.  ipgated writes no ICMP errors in
-this mode.  When a station does not acknowledge or a call fails, the
-kernel discovers it by its own neighbor probing and reports the packets
-that it holds.
+this mode, but it counts the packets for which it would have written one
+on a TUN device.  When a station does not acknowledge or a call fails,
+the kernel discovers it by its own neighbor probing and reports the
+packets that it holds.
 
 To make the kernel's probing suitable for packet radio, ipgated sets the
 TAP device's own neighbor times: five seconds between solicitations,

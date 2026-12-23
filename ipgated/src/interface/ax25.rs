@@ -248,7 +248,6 @@ impl Ax25 {
                 circuits::Action::Connect(to) => self.side.connect(to),
                 circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
-                circuits::Action::Write(_) if self.tap.is_some() => {}
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }

@@ -290,7 +290,6 @@ impl<V: Family> Arngll<V> {
                         shell.count(refusal::<V>(refused));
                     }
                 }
-                resolve::Action::Write(_) if self.tap.is_some() => {}
                 resolve::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }

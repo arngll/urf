@@ -94,7 +94,6 @@ impl Rose {
                     Err(Refused::Unsent) => shell.count(Why::Unsent),
                 },
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
-                circuits::Action::Write(_) if self.tap.is_some() => {}
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
             }
         }
