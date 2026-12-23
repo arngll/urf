@@ -101,6 +101,68 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
         .await;
 }
 
+fn window(k: u32) -> ax25::Setting {
+    ax25::Setting::Window(Bounded::new(k).unwrap())
+}
+
+fn paclen(length: u32) -> ax25::Setting {
+    ax25::Setting::Paclen(Bounded::new(length).unwrap())
+}
+
+impl Attached<Ax25, v1::ax25::AttachRequest> {
+    async fn sets(&mut self, setting: ax25::Setting) {
+        self.writes(AttachRequest::Control(Control::Set(setting.clone())));
+        assert_eq!(self.reads().await, AttachEvent::Response(Said::Option(setting)));
+    }
+}
+
+#[tokio::test]
+async fn circuit_stat_gives_the_window_and_paclen_set_on_a_live_circuit() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _listening, ringing) = station.ringing(&client).await;
+    let up = connected(station.answer_ax25(&client, &ringing).await.unwrap());
+    let mut attached = station.attach_ax25(&client, &up.circuit).await.unwrap();
+    let as_connected = over_afsk(ax25::Version::V2_0);
+    assert_eq!(up.established, as_connected);
+
+    attached.sets(window(3)).await;
+    let effective = ax25::Effective { window: 3, ..as_connected.effective.clone() };
+    let narrower = ax25::Established { effective, ..as_connected };
+    assert_eq!(station.status(&client, &up.circuit).await.unwrap().established, narrower);
+
+    attached.sets(paclen(100)).await;
+    let effective = ax25::Effective { paclen: 100, ..narrower.effective.clone() };
+    let shorter = ax25::Established { effective, ..narrower };
+    assert_eq!(station.status(&client, &up.circuit).await.unwrap().established, shorter);
+}
+
+#[tokio::test]
+async fn circuit_stat_gives_the_paclen_set_on_a_circuit_within_the_station_and_no_window() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, answered) = station.circuit_here(&caller, &called).await;
+    let effective = async |client, circuit| {
+        station.status(client, circuit).await.unwrap().established.effective
+    };
+    let as_connected = ax25::Effective {
+        version: None,
+        modulus: None,
+        window: 0,
+        n1: 32_639,
+        paclen: 32_639,
+        pid: 0xF0,
+        compression: false,
+    };
+    assert_eq!(effective(&caller, &calling).await, as_connected);
+
+    let mut attached = station.attach_ax25(&caller, &calling).await.unwrap();
+    attached.sets(paclen(100)).await;
+    let shorter = ax25::Effective { paclen: 100, ..as_connected.clone() };
+    assert_eq!(effective(&caller, &calling).await, shorter);
+    assert_eq!(effective(&called, &answered).await, as_connected, "each end has its own");
+}
+
 #[tokio::test]
 async fn circuit_stat_is_for_a_circuit_of_the_clients_own() {
     let station = station();

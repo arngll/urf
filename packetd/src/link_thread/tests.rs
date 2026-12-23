@@ -3532,6 +3532,26 @@ fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
     assert_eq!(answered(&mut lt, Ask::Get(OptionName::Pid)), None);
 }
 
+#[test]
+fn a_window_set_on_a_link_is_in_its_figures_when_the_answer_comes_and_until_the_link_is_gone() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_with_session();
+    let window = Setting::Window(Bounded::new(3).unwrap());
+    assert_eq!(answered(&mut lt, Ask::Set(window.clone())), Some(window));
+    assert_eq!(session.figures().sending.window, 3);
+
+    session.disconnect().unwrap();
+    lt.process_requests();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(session.figures().sending.window, 3, "DISC is sent and not answered");
+
+    frame_tx
+        .send(&Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final))
+        .unwrap();
+    let woke = lt.poll().expect("the UA");
+    let _ = lt.step(woke, Instant::now());
+    assert_eq!(session.figures().sending.window, 3, "the link is down");
+}
+
 const V2_0: urf::wire::ax25::Version = urf::wire::ax25::Version::V2_0;
 
 #[test]

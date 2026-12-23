@@ -9,9 +9,9 @@ use urf::codec::rose::packet::InterruptData;
 use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
-use urf::wire::calls::{Ax25, Circuit, Protocol, Rose, SequenceNumbers};
+use urf::wire::calls::{Ax25, Circuit, Netrom, Protocol, Rose, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
-use urf::wire::{Bounded, Via, ax25, rose};
+use urf::wire::{Bounded, Via, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::*;
@@ -68,6 +68,16 @@ fn ax25_up() -> Up<Ax25> {
         largest_packet: 256,
         link: cable(),
     })
+}
+
+fn over_netrom() -> netrom::Established {
+    netrom::Established {
+        remote: netrom::Address { node: id("N7LEM"), user: id("N7LEM") },
+        local: netrom::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
+        window: 4,
+        largest_packet: 32_639,
+        through: ax25::NeighborLinked { neighbor: id("W1AW"), link: cable() },
+    }
 }
 
 fn rose_up() -> Up<Rose> {
@@ -646,6 +656,17 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         ..written
     };
     assert_eq!(figures, expected);
+}
+
+#[tokio::test]
+async fn a_netrom_circuits_status_has_the_window_in_force_once_its_router_reports_one() {
+    let up: Up<Netrom> = up(&over_netrom());
+    assert_eq!(up.status().await.established, over_netrom());
+
+    let sending = session::Sending { window: 2, ..session::Sending::default() };
+    up.link.report_figures(session::Figures { sending, ..session::Figures::default() });
+    let narrower = netrom::Established { window: 2, ..over_netrom() };
+    assert_eq!(up.status().await.established, narrower);
 }
 
 #[tokio::test]
