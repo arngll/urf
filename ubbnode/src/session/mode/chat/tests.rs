@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::station::conference::{Address, Attributes, Conference, Kind, Topic};
+use urf::station::conference::{Address, Attributes, Conference, Event, Kind, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
 
@@ -11,7 +11,7 @@ use crate::session::State;
 use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
-use crate::session::mode::conference_tests::{asked, down, here, said, shown};
+use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
 use crate::session::mode::relay::Relay;
 
 fn id(text: &str) -> station::Id {
@@ -29,7 +29,7 @@ fn hiram() -> Attributes {
 #[tokio::test]
 async fn a_caller_joins_hears_and_says_in_bpq_form() {
     let (conferences, mut fake) = urf::test_util::fake_conferences().await;
-    fake.members(vec![here("W1AW", "Hiram"), here("KZ2X", "Dan")]);
+    fake.members(vec![me("W1AW", "Hiram"), here("KZ2X", "Dan")]);
     let joining = Joining {
         caller: id("W1AW"),
         attributes: hiram(),
@@ -54,7 +54,7 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
         asked(&mut fake).await,
         Asked::Say { topic: general(), kind: Kind::Line, text: "hello all".into(), to: None }
     );
-    fake.publish(&down(said(&general(), here("W1AW", "Hiram"), "hello all", None)));
+    fake.publish(&down(said(&general(), me("W1AW", "Hiram"), "hello all", None)));
     fake.publish(&down(said(&general(), here("KZ2X", "Dan"), "hi Hiram", None)));
     shown(&written, "KZ2X: hi Hiram\n").await;
     feed.send(Bytes::from_static(b"/S KZ2X see you\r")).await.unwrap();
@@ -93,9 +93,42 @@ async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_fr
 }
 
 #[tokio::test]
+async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
+    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    let mut heard = |event: Event| mode.heard(&down(event));
+    let line = |from, to| said(&general(), from, "hello", to);
+
+    let arrived = |member| Event::Arrived { topic: general(), member };
+    assert_eq!(heard(arrived(me("W1AW", "Hiram"))), None);
+    assert_eq!(
+        heard(arrived(here("W1AW", "Hiram"))),
+        Some("*** W1AW has joined the chat\n".to_owned())
+    );
+    assert_eq!(heard(line(me("W1AW", "Hiram"), None)), None);
+    assert_eq!(heard(line(here("W1AW", "Hiram"), None)), Some("W1AW: hello\n".to_owned()));
+    assert_eq!(heard(line(me("W1AW", "Hiram"), Some("W1AW"))), None);
+    assert_eq!(
+        heard(line(here("W1AW", "Hiram"), Some("W1AW"))),
+        Some("*** Private from W1AW: hello\n".to_owned())
+    );
+    assert_eq!(
+        heard(line(here("W1AW", "Hiram"), Some("KZ2X"))),
+        None,
+        "what the other session says to somebody else"
+    );
+    let departed = |member| Event::Departed { topic: general(), member };
+    assert_eq!(
+        heard(departed(here("W1AW", "Hiram"))),
+        Some("*** W1AW has left the chat\n".to_owned())
+    );
+}
+
+#[tokio::test]
 async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
     let (conferences, mut fake) = urf::test_util::fake_conferences().await;
-    fake.members(vec![here("W1AW", "Hiram")]);
+    fake.members(vec![me("W1AW", "Hiram")]);
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
     asked(&mut fake).await;
@@ -132,9 +165,9 @@ async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
 #[tokio::test]
 async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
     let (conferences, mut fake) = urf::test_util::fake_conferences().await;
-    fake.members(vec![here("W1AW", "Hiram")]);
+    fake.members(vec![me("W1AW", "Hiram")]);
     fake.topics(vec![
-        (general(), vec![here("W1AW", "Hiram"), here("KZ2X", "Dan")]),
+        (general(), vec![me("W1AW", "Hiram"), here("KZ2X", "Dan")]),
         (Topic::Chat(urf::chat::message::Topic::new("Empty")), vec![]),
     ]);
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };

@@ -2,17 +2,23 @@
 
 use std::time::Duration;
 
-use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Seat, Topic};
 use urf::test_util::Asked;
 
 use crate::session::mock_io::Written;
 
+const ANOTHER: Seat = Seat(urf::test_util::FAKE_SEAT.0 + 1);
+
 pub(crate) fn here(callsign: &str, name: &str) -> Member {
     Member {
         callsign: callsign.to_owned(),
-        node: Node::Here,
+        node: Node::Seat(ANOTHER),
         attributes: Attributes { name: name.to_owned(), ..Attributes::default() },
     }
+}
+
+pub(crate) fn me(callsign: &str, name: &str) -> Member {
+    Member { node: Node::Seat(urf::test_util::FAKE_SEAT), ..here(callsign, name) }
 }
 
 pub(crate) fn down(event: Event) -> Down {

@@ -15,7 +15,7 @@ use crate::session::State;
 use crate::session::mock_io::MockIo;
 use crate::session::mode::Leave;
 use crate::session::mode::Mode;
-use crate::session::mode::conference_tests::{asked, down, here, said, shown};
+use crate::session::mode::conference_tests::{asked, down, here, me, said, shown};
 use crate::session::mode::relay::{Relay, Then};
 
 fn id(text: &str) -> station::Id {
@@ -89,7 +89,7 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
 #[tokio::test]
 async fn slash_who_lists_the_members_of_the_channel() {
     let (conferences, mut fake) = urf::test_util::fake_conferences().await;
-    fake.members(vec![here("W1AW", "W1AW"), here("KZ2X", "dan")]);
+    fake.members(vec![me("W1AW", "W1AW"), here("KZ2X", "dan")]);
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Node).await.unwrap();
     assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
@@ -128,7 +128,7 @@ async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name()
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Node).await.unwrap();
     assert_eq!(asked(&mut fake).await, Asked::Topics { conference: Which::Convers });
     assert_eq!(asked(&mut fake).await, Asked::Join { topic: channel(0), attributes: named("") });
-    fake.topics(vec![(channel(0), vec![here("W1AW", "")]), kz2x]);
+    fake.topics(vec![(channel(0), vec![me("W1AW", "")]), kz2x]);
 
     let mut io = MockIo::new();
     let feed = io.feed();
@@ -189,6 +189,39 @@ async fn a_private_line_reaches_a_caller_from_any_channel_and_a_public_one_only_
     let mut heard = |to| mode.heard(&down(said(&channel(3), here("KZ2X", "dan"), "psst", to)));
     assert_eq!(heard(Some("w1aw")), Some("*dan* psst\n".to_owned()));
     assert_eq!(heard(None), None);
+}
+
+#[tokio::test]
+async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
+    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let mut mode =
+        ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
+    mode.typed("/name hiram").await;
+    let mut heard = |event: Event| mode.heard(&down(event));
+    let line = |from, to| said(&channel(0), from, "hello", to);
+
+    let arrived = |member| Event::Arrived { topic: channel(0), member };
+    assert_eq!(heard(arrived(me("W1AW", "hiram"))), None);
+    assert_eq!(
+        heard(arrived(here("W1AW", "percy"))),
+        Some("*** percy has joined channel 0.\n".to_owned())
+    );
+    assert_eq!(heard(line(me("W1AW", "hiram"), Some("percy"))), None);
+    assert_eq!(
+        heard(line(here("W1AW", "percy"), Some("hiram"))),
+        Some("*percy* hello\n".to_owned())
+    );
+    assert_eq!(
+        heard(line(here("W1AW", "percy"), Some("dan"))),
+        None,
+        "what the other session says to somebody else"
+    );
+    assert_eq!(heard(line(here("KZ2X", "dan"), Some("percy"))), None);
+    let departed = |member| Event::Departed { topic: channel(0), member };
+    assert_eq!(
+        heard(departed(here("W1AW", "percy"))),
+        Some("*** percy has left channel 0.\n".to_owned())
+    );
 }
 
 #[tokio::test]

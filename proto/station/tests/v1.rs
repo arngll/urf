@@ -98,7 +98,15 @@ fn every_conference_request_and_reply_round_trips() {
     round_trip(&v1::RelinkRequest {});
     let joined = v1::Joined { topic: Some(room("hf")), members: vec![member(), member()] };
     round_trip(&joined);
+    round_trip(&v1::JoinReply { seat: 7, members: vec![member(), member()] });
     round_trip(&v1::TopicList { conference: v1::Conference::Chat.into(), topics: vec![joined] });
+}
+
+#[test]
+fn a_member_here_is_known_by_their_seat() {
+    let node = v1::Node { node: Some(v1::node::Node::Seat(7)) };
+    assert_eq!(node.encode_to_vec(), [0x18, 7]);
+    round_trip(&node);
 }
 
 #[test]

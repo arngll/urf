@@ -106,8 +106,8 @@ async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
     let mut heard = conferences.subscribe(Conference::Chat, "KZ2X").await.unwrap();
     let general = Topic::Chat(Room::default());
     let attributes = Attributes { name: "W1AW".into(), ..Attributes::default() };
-    let members = conferences.join(&general, &attributes).await.unwrap();
-    let kz2x = Member { callsign: "KZ2X".into(), node: Node::Here, attributes };
+    let (seat, members) = conferences.join(&general, &attributes).await.unwrap();
+    let kz2x = Member { callsign: "KZ2X".into(), node: Node::Seat(seat), attributes };
     assert_eq!(members, std::slice::from_ref(&kz2x));
     let said = loop {
         conferences.say(&general, Kind::Line, "hi", None).await.unwrap();

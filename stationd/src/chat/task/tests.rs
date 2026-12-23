@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::super::server::VERSION;
 use super::*;
+use crate::hub::ClientId;
 use crate::hub::listening::{self, Listener};
 use urf::chat::protocol::{self, Frame};
 use urf::station::conference::{Attributes, Kind};
@@ -111,7 +112,10 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
         attributes: Attributes { name: "Bob".into(), qth: "UK".into(), personal: String::new() },
     };
     let heard = (Where::Remote("VK2DOT".into()), bob, "hello from afar".to_owned());
-    assert_eq!(said(kz2x.said().await), (Where::Here, here("KZ2X"), "hello the link".to_owned()));
+    assert_eq!(
+        said(kz2x.said().await),
+        (Where::Here, here(kz2x.client, "KZ2X"), "hello the link".to_owned())
+    );
     assert_eq!(said(kz2x.said().await), heard);
     let first = w1aw.said().await;
     let second = w1aw.said().await;
@@ -120,10 +124,10 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     cancel.cancel();
 }
 
-fn here(call: &str) -> Member {
+fn here(seat: ClientId, call: &str) -> Member {
     Member {
         callsign: call.to_owned(),
-        node: Where::Here,
+        node: Where::Seat(seat),
         attributes: Attributes { name: call.to_owned(), ..Attributes::default() },
     }
 }
