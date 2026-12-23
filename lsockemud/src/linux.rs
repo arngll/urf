@@ -15,7 +15,6 @@ use urf::wire::{Bounded, Local};
 use crate::config::{self, Address, Addressing};
 
 pub(crate) mod ax25;
-pub(crate) mod frame;
 pub(crate) mod netrom;
 pub(crate) mod packet;
 pub(crate) mod proc;

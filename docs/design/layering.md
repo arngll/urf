@@ -81,9 +81,7 @@ From the bottom:
      (docs/lsockemud/design/linux-sockets.md).  It too is a client of
      packetd through `urf::packet`, and it also depends on `rax25-wire`,
      described below.  Its packet sockets carry the octets of an AX.25
-     frame.  For now lsockemud reads and writes those frames with code
-     of its own; giving it and packetd one codec is work still to be
-     done.
+     frame, which it reads and writes with `urf::codec::ax25`.
 
 The codecs are split between two crates according to who needs them.
 `urf::codec` holds those that other programs need as well as packetd.
@@ -92,11 +90,11 @@ layer and leaves its information field to the client, so a program that
 shows NET/ROM or ROSE traffic has to read that field itself, and it does
 so with the same code that packetd uses.  The AX.25 frame codec is in
 `urf::codec` too, as `urf::codec::ax25`, because AX.25 frames are also
-read outside packetd: `timberwolf/testutil`'s `decode` uses the codec to
-check that a frame is well formed.  Only packetd reads and writes
-ARNGLL's frames, so their codec is in its `protocol` crate, with the
-state machines of the link layer.  A program other than packetd may not
-use `protocol`.
+read outside packetd: lsockemud's packet sockets carry them, and
+`timberwolf/testutil`'s `decode` checks that a frame is well formed.
+Only packetd reads and writes ARNGLL's frames, so their codec is in its
+`protocol` crate, with the state machines of the link layer.  A program
+other than packetd may not use `protocol`.
 
 ### urf's features
 

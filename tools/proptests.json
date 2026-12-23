@@ -192,13 +192,6 @@
   "lsockemud/src/linux/rose.rs::SockoptName": {
     "covered_by": "lsockemud/src/linux/rose.rs::Sockopt"
   },
-  "lsockemud/src/linux/frame.rs::decode": {
-    "round_trip": "lsockemud::bin/lsockemud linux::frame::tests::a_frame_under_modulus_8_decodes_as_it_was_encoded",
-    "never_panics": "lsockemud::bin/lsockemud linux::frame::tests::any_octets_decode_to_a_frame_or_are_einval"
-  },
-  "lsockemud/src/linux/frame.rs::encode": {
-    "covered_by": "lsockemud/src/linux/frame.rs::decode"
-  },
   "lsockemud/src/linux/packet.rs::Membership": {
     "decode_only": "a membership comes from the program's setsockopt and lsockemud never writes one",
     "never_panics": "lsockemud::bin/lsockemud linux::packet::tests::any_value_is_a_membership_or_einval"

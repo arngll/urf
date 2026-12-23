@@ -3,6 +3,7 @@
 use bytes::Bytes;
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
+use urf::codec;
 use urf::types::ax25::{Frame, Hop};
 use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
@@ -17,7 +18,6 @@ use crate::interfaces::Interfaces;
 use crate::linux::ax25::{
     self, Control, DataLink, FULL, Iamdigi, Info, Ioctl, Pidincl, SOL_AX25, SockaddrOctets,
 };
-use crate::linux::frame;
 use crate::names::Take;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
@@ -190,9 +190,9 @@ impl Datagram {
             (Type::Raw, Pidincl::Off, _) => Bytes::from([&[packet.pid][..], &packet.info].concat()),
             (Type::Raw, Pidincl::On, _) => {
                 let poll_final = PollFinal::from_bit(packet.poll, packet.command);
-                let control =
-                    frame::control(ControlField::U { kind: UnnumberedKind::Ui, poll_final });
-                Bytes::from([&control[..], &[packet.pid], &packet.info].concat())
+                let ui = ControlField::U { kind: UnnumberedKind::Ui, poll_final };
+                let control = codec::ax25::encode_control(&ui);
+                Bytes::from([control.as_bytes(), &[packet.pid], &packet.info].concat())
             }
             (Type::Dgram, Pidincl::Off, FirstOctet::Dropped) => {
                 packet.info.slice(packet.info.len().min(1)..)

@@ -2,6 +2,7 @@
 
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
+use urf::codec;
 use urf::types::ax25::Frame;
 use urf::types::{port, station};
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
@@ -9,7 +10,6 @@ use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched
 use super::{Frames, SocketLevel};
 use crate::config::{self, Addressing};
 use crate::interfaces::{Index, Interface, Interfaces};
-use crate::linux::frame;
 use crate::linux::packet::{
     self, AF_PACKET, ETH_P_ALL, ETH_P_AX25, Membership, Sockaddr, SockaddrLl, SockaddrPkt,
 };
@@ -157,8 +157,8 @@ impl Packet {
             return None;
         }
         let octets = match &observed.frame {
-            Monitored::Ax25(seen) => frame::encode(&seen.frame),
-            Monitored::Undecodable(octets) => octets.to_vec(),
+            Monitored::Ax25(seen) => codec::ax25::Frame::from(&seen.frame).encode(),
+            Monitored::Undecodable(octets) => octets.clone(),
             Monitored::Arngll(_) => return None,
         };
         let address = match self.kind {

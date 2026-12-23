@@ -3,11 +3,14 @@
 use std::mem::offset_of;
 
 use rustix::io::Errno;
+use urf::codec;
+use urf::codec::ax25::{CommandResponse, MAX_DIGIPEATERS};
 use urf::types::ax25::Frame;
 use urf::types::station;
 use urf::wire::monitor::Direction;
+use urf_protocol::ax25::ControlField;
 
-use super::{ax25_address, frame};
+use super::ax25_address;
 use crate::config;
 
 pub(crate) const AF_PACKET: u16 = libc::AF_PACKET as u16;
@@ -196,7 +199,21 @@ pub(crate) fn written(octets: &[u8], mtu: u32) -> Result<Frame, Errno> {
     if command != KISS_DATA {
         return Err(Errno::OPNOTSUPP);
     }
-    frame::decode(frame)
+    ax25_frame(frame)
+}
+
+fn ax25_frame(octets: &[u8]) -> Result<Frame, Errno> {
+    let frame = codec::ax25::Frame::parse(octets).map_err(|_| Errno::INVAL)?;
+    let is_i = matches!(frame.control(), ControlField::I { .. });
+    match frame.command_response() {
+        CommandResponse::Command => {}
+        CommandResponse::Response if !is_i => {}
+        CommandResponse::Response | CommandResponse::OldVersion => return Err(Errno::INVAL),
+    }
+    if frame.digipeaters().len() > MAX_DIGIPEATERS {
+        return Err(Errno::INVAL);
+    }
+    Ok(frame.into())
 }
 
 fn named(octets: &[u8]) -> Vec<u8> {
