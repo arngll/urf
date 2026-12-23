@@ -76,8 +76,8 @@ fn only_data_frames_for_port_zero_are_read_off_a_kiss_stream() {
 
 #[tokio::test]
 async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
-    let stream_at = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let slave = over_tcp(Side::Listen(stream_at)).await;
+    let slave = over_tcp(Side::Listen("127.0.0.1:0".parse().unwrap())).await;
+    let stream_at = slave.listeners.at("channel.link").expect("it listens for its peer");
     let early = transmitted(&slave, b"too soon").await;
     assert_eq!((early.accepted, early.error.as_str()), (false, "the TCP peer is not connected"));
 
@@ -139,16 +139,13 @@ async fn next(stream: &mut <Axinetd as Modem>::ReceiveFramesStream) -> modem::Fr
 
 #[tokio::test]
 async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
-    let a_udp: SocketAddr = "127.0.0.1:0".parse().unwrap();
     // Bind each first so the other can be told the port.
-    let probe_a = UdpSocket::bind(a_udp).await.unwrap();
-    let addr_a = probe_a.local_addr().unwrap();
-    drop(probe_a);
-    let probe_b = UdpSocket::bind(a_udp).await.unwrap();
-    let addr_b = probe_b.local_addr().unwrap();
-    drop(probe_b);
-    let a = Axinetd::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500).await.unwrap();
-    let b = Axinetd::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500).await.unwrap();
+    let socket_a = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let socket_b = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to_a = [("link".into(), Reach::Udp(socket_a.local_addr().unwrap()))];
+    let to_b = [("link".into(), Reach::Udp(socket_b.local_addr().unwrap()))];
+    let a = Axinetd::start_on(Some(socket_a), &to_b, 500).await.unwrap();
+    let b = Axinetd::start_on(Some(socket_b), &to_a, 500).await.unwrap();
 
     let mut heard_at_b = hearing(&b).await;
     let sent = transmitted(&a, b"an AX.25 or ARNGLL frame").await;

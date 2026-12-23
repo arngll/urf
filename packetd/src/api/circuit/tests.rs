@@ -232,7 +232,7 @@ async fn a_circuit_is_attached_once() {
     assert_eq!(up.try_attach().await.err(), Some(Refused::AlreadyOpen));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
     let up = ax25_up();
     let mut client = up.attach().await;
@@ -284,7 +284,7 @@ async fn what_cannot_be_written_ends_the_stream_and_the_circuit_with_it() {
     refuses(broken, None, "not a message").await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn nothing_behind_what_cannot_be_written_is_sent() {
     let up = ax25_up();
     let mut client = up.attach().await;
@@ -362,7 +362,7 @@ async fn a_client_that_finishes_writing_has_asked_for_a_disconnect_and_reads_on(
     client.closes(SHUTDOWN).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_circuit_not_yet_attached_holds_the_link_off_and_loses_nothing() {
     let up = ax25_up();
     for _ in 0..20 {
@@ -409,7 +409,7 @@ async fn a_circuit_whose_stream_is_lost_sends_what_it_accepted_and_disconnects()
     Up { circuit, link: session::attach().0 }.over().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_disconnect_follows_what_was_written_and_the_client_reads_on_until_it_is_done() {
     let up = ax25_up();
     let mut client = up.attach().await;
@@ -430,7 +430,7 @@ async fn a_disconnect_follows_what_was_written_and_the_client_reads_on_until_it_
     assert!(up.link.requests().is_empty(), "it is asked for once");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_abort_passes_what_waits_and_the_control_before_it_is_answered() {
     let up = ax25_up();
     let mut client = up.attach().await;
@@ -474,7 +474,7 @@ async fn a_circuit_aborted_before_it_is_attached_is_gone_once_its_link_is_down()
     Up { circuit, link: session::attach().0 }.over().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_link_that_ended_first_says_why_though_the_client_aborts_afterwards() {
     let Up { circuit, link } = ax25_up();
     let up = Up { circuit, link: session::attach().0 };
@@ -565,7 +565,7 @@ fn interrupt_data(octets: &'static [u8]) -> InterruptData {
     InterruptData::new(Bytes::from_static(octets)).unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_rose_circuit_carries_interrupts_both_ways_and_answers_each_the_client_asks_for() {
     let up = rose_up();
     let mut client = up.attach().await;

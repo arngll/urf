@@ -2,7 +2,7 @@
 
 use super::*;
 use bytes::Bytes;
-use std::time::Instant;
+use tokio::time::Instant;
 
 #[test]
 fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
@@ -32,7 +32,7 @@ fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
     assert!(on_23cm.try_recv().is_err(), "23cm is not linked");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn frames_on_the_air_hold_the_carrier_up_and_a_shorter_wait_overtakes_a_longer_one() {
     let names = ["2m".to_owned()];
     let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();

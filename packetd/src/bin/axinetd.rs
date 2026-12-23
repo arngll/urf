@@ -331,12 +331,6 @@ async fn accepting(
     Ok(listener)
 }
 
-async fn datagrams(bind: SocketAddr, listeners: &mut Listeners) -> std::io::Result<Arc<UdpSocket>> {
-    let socket = UdpSocket::bind(bind).await?;
-    listeners.add("udp", socket.local_addr()?);
-    Ok(Arc::new(socket))
-}
-
 impl Axinetd {
     /// Bind what the channels need and start receiving from every peer.
     async fn start(
@@ -344,11 +338,21 @@ impl Axinetd {
         channels: &[(String, Reach)],
         mtu: usize,
     ) -> std::io::Result<Arc<Self>> {
+        let by_udp = channels.iter().any(|(_, reach)| matches!(reach, Reach::Udp(_)));
+        let socket = if by_udp { Some(UdpSocket::bind(bind).await?) } else { None };
+        Self::start_on(socket, channels, mtu).await
+    }
+
+    async fn start_on(
+        socket: Option<UdpSocket>,
+        channels: &[(String, Reach)],
+        mtu: usize,
+    ) -> std::io::Result<Arc<Self>> {
         let mut listeners = Listeners::default();
-        let socket = match channels.iter().any(|(_, reach)| matches!(reach, Reach::Udp(_))) {
-            true => Some(datagrams(bind, &mut listeners).await?),
-            false => None,
-        };
+        if let Some(socket) = &socket {
+            listeners.add("udp", socket.local_addr()?);
+        }
+        let socket = socket.map(Arc::new);
         let mut built = BTreeMap::new();
         for (name, reach) in channels {
             let (received, _) = broadcast::channel(CHANNEL_DEPTH);

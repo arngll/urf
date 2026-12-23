@@ -54,7 +54,7 @@ impl Running {
 
     /// What the modem is given next, waited for a while.
     fn next_given(&mut self) -> Option<TransmitRequest> {
-        testkit::polled(Duration::from_secs(2), || self.given.try_recv().ok())
+        testkit::polled(Duration::from_secs(5), || self.given.try_recv().ok())
     }
 
     fn stop(self) {

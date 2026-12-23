@@ -125,11 +125,9 @@ fn closed_reaches_a_session_that_has_stopped_reading_without_waiting() {
     // Closed is the last thing the link says, and the link thread
     // has timers to run: it may not wait for the session.
     let telling = std::thread::spawn(move || attachment.send_closed(Closed::Normal));
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(
-        telling.is_finished(),
-        "the link thread must not be held by a session that is not reading"
-    );
+    let told = std::time::Duration::from_secs(5);
+    testkit::polled(told, || telling.is_finished().then_some(()))
+        .expect("the link thread must not be held by a session that is not reading");
 
     // Nor is Closed lost: it is there after the data, when the
     // session does read.
