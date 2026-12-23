@@ -1130,9 +1130,9 @@ impl Handle {
         self.mac(port)?.mode_to(Some(next), given)
     }
 
-    /// Whether the port answers to `id`: its own callsign, the ROSE
-    /// node's, one it digipeats as, or one a session is listening on
-    /// there.
+    /// Whether the port answers to `id`: its own callsign, the NET/ROM
+    /// node's, the ROSE node's, one it digipeats as, or one a session is
+    /// listening on there.
     ///
     /// A service has a callsign of its own -- a BBS on an SSID, a
     /// chat -- that no port is named for, and the station answers
@@ -1144,9 +1144,7 @@ impl Handle {
         named || self.shared.listeners.answers(id, port) != Err(NotTaken::Refused)
     }
 
-    /// The identity the port `port` answers as, to place a link to a
-    /// NET/ROM neighbor from: the port's own station, which is what a
-    /// neighbor knows this node by on that port.
+    /// The identity the port `port` answers as: the port's own station.
     pub(crate) fn identity_on(&self, port: port::Num) -> Option<Identity> {
         let id = self.mac(port)?.local_id()?;
         self.identity(id, Some(port))

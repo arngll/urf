@@ -37,7 +37,6 @@ const NO_ROSE: &str = "this node does no ROSE";
 pub(crate) enum Refused {
     Changed { generation: u64 },
     NotOffered(&'static str),
-    NotAnswered(station::Id),
     UnknownNeighbor(Via<port::Num>),
     NeighborInUse(Via<port::Num>),
 }
@@ -243,15 +242,7 @@ impl Inner {
         if identity.rose.is_some() && self.rose.is_none() {
             return Err(Refused::NotOffered(NO_ROSE));
         }
-        let Some(node) = &identity.netrom else {
-            return Ok(());
-        };
-        let ports = self.switch.radio_ports();
-        let answered = ports.iter().any(|&port| {
-            let answers = identity.answers_on(port);
-            answers.address == Some(node.address) || answers.digipeat.contains(&node.address)
-        });
-        if ports.is_empty() || answered { Ok(()) } else { Err(Refused::NotAnswered(node.address)) }
+        Ok(())
     }
 
     fn restart_netrom(&mut self) {

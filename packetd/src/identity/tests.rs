@@ -86,6 +86,7 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
         identity.answers_on(vhf),
         port::Answers {
             address: Some(id("N7LEM")),
+            netrom: Some(id("N7LEM-1")),
             rose: None,
             digipeat: vec![id("WIDE1-1")],
             hamaddr: None
@@ -114,6 +115,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
         identity.answers_on(vhf),
         port::Answers {
             address: Some(id("KZ2X-1")),
+            netrom: None,
             rose: Some(id("KZ2X-9")),
             digipeat: vec![id("RELAY")],
             hamaddr: None
@@ -123,6 +125,7 @@ fn every_port_answers_at_the_rose_nodes_link_address_beside_its_own() {
         identity.answers_on(hf),
         port::Answers {
             address: Some(id("KZ2X-9")),
+            netrom: None,
             rose: Some(id("KZ2X-9")),
             digipeat: vec![],
             hamaddr: None

@@ -64,7 +64,7 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
 
 #[tokio::test]
 async fn what_is_queued_goes_down_the_link_once_it_is_up() {
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     assert!(links.queue(via(), Bytes::from_static(b"one")));
@@ -87,7 +87,7 @@ async fn what_is_queued_goes_down_the_link_once_it_is_up() {
 
 #[tokio::test]
 async fn polling_hears_a_link_come_up_and_go() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 7);
     assert_eq!(links.own(via()), Some(&7));
@@ -104,7 +104,7 @@ async fn polling_hears_a_link_come_up_and_go() {
 
 #[test]
 fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
     links.links.insert(via(), Link::new(session, false, 0));
     assert!(!links.is_up(via()), "placed, and not yet up");
@@ -122,7 +122,7 @@ fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
 #[test]
 fn a_link_the_switch_has_no_room_for_is_not_placed_and_the_log_says_why() {
     let (switch, _mgmt) = switch_with_room_for(0);
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let log = logged(|| assert!(!open(&mut links, via(), &switch, 0)));
     assert_eq!(
         log,
@@ -135,7 +135,7 @@ fn a_link_the_switch_has_no_room_for_is_not_placed_and_the_log_says_why() {
 #[test]
 fn a_link_the_neighbor_places_while_ours_is_placed_is_ours_up_with_what_was_queued() {
     let (switch, _mgmt) = switch_with_room_for(1);
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     assert!(open(&mut links, via(), &switch, 7));
     assert!(links.queue(via(), Bytes::from_static(b"one")));
     assert!(!links.flush(via()), "placed, not gone");
@@ -154,7 +154,7 @@ fn a_link_the_neighbor_places_while_ours_is_placed_is_ours_up_with_what_was_queu
 
 #[test]
 fn polling_passes_over_data_resets_and_losses() {
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     for received in [
@@ -170,7 +170,7 @@ fn polling_passes_over_data_resets_and_losses() {
 
 #[test]
 fn the_largest_unit_a_link_carries_is_the_one_it_reports_now() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     assert_eq!(links.largest_unit(via()), None);
@@ -194,7 +194,7 @@ fn the_largest_unit_a_link_carries_is_the_one_it_reports_now() {
 
 #[test]
 fn forgetting_a_link_logs_what_was_still_queued_for_it() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (_attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     assert!(links.queue(via(), Bytes::from_static(b"one")));
@@ -206,7 +206,7 @@ fn forgetting_a_link_logs_what_was_still_queued_for_it() {
 #[test]
 fn a_link_to_a_port_the_switch_does_not_have_is_not_placed_and_the_log_says_why() {
     let (switch, _mgmt) = switch_with_room_for(1);
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let elsewhere = Via { port: port::num(2), ..via() };
     let log = logged(|| assert!(!open(&mut links, elsewhere, &switch, 0)));
     assert_eq!(log, " WARN no port to reach a neighbor on owner=\"rose\" port=2\n");
@@ -214,14 +214,14 @@ fn a_link_to_a_port_the_switch_does_not_have_is_not_placed_and_the_log_says_why(
 }
 
 #[test]
-fn a_link_is_placed_from_the_ports_address_or_the_nodes_as_its_owner_said() {
+fn a_link_is_placed_from_the_address_its_owner_said() {
     let (switch, mgmt) = switch_with_room_for(2);
     let node = id("NJ7P-9");
     switch.answer_on(
         via().port,
         port::Answers { address: Some(us()), rose: Some(node), ..port::Answers::default() },
     );
-    for local in [Local::Port, Local::Node(node)] {
+    for local in [us(), node] {
         assert!(open(&mut Links::new(Owner::Rose, local), via(), &switch, 0));
     }
     let placed: Vec<switch::LinkKey> = mgmt
@@ -238,7 +238,7 @@ fn a_link_is_placed_from_the_ports_address_or_the_nodes_as_its_owner_said() {
 #[test]
 fn a_link_opened_twice_is_placed_once_and_keeps_what_it_had() {
     let (switch, mgmt) = switch_with_room_for(2);
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     assert!(open(&mut links, via(), &switch, 7));
     assert!(open(&mut links, via(), &switch, 9));
     assert_eq!(links.own(via()), Some(&7));
@@ -247,7 +247,7 @@ fn a_link_opened_twice_is_placed_once_and_keeps_what_it_had() {
 
 #[test]
 fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     for n in 0..=session::DOWN_CAPACITY {
@@ -262,7 +262,7 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
 
 #[test]
 fn flushing_every_link_finds_those_gone() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let gone = Via { id: id("W1AW"), ..via() };
     let idle = Via { id: id("K7ABC"), ..via() };
     let (attachment, session) = session::attach();
@@ -284,7 +284,7 @@ fn flushing_every_link_finds_those_gone() {
 
 #[test]
 fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     links.close(via());
@@ -296,7 +296,7 @@ fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
 
 #[test]
 fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let other = Via { id: id("W1AW"), ..via() };
     let (_one, session) = session::attach();
     adopt(&mut links, via(), session, 1);
@@ -318,7 +318,7 @@ fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
 }
 
 fn carrying(own: u8) -> (Links<u8>, session::Attachment) {
-    let mut links: Links<u8> = Links::new(Owner::Netrom, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, own);
     (links, attachment)
@@ -345,7 +345,7 @@ fn a_link_is_quiet_five_minutes_after_the_last_frame_either_way() {
 
 #[test]
 fn a_link_still_coming_up_is_not_quiet() {
-    let mut links: Links<u8> = Links::new(Owner::Rose, Local::Port);
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (switch, _commands) = switch_with_room_for(1);
     assert!(open(&mut links, via(), &switch, 0));
     let start = Instant::now();

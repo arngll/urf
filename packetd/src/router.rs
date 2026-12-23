@@ -70,7 +70,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
-use crate::neighbor::{Linked, Links, Local};
+use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
@@ -536,7 +536,7 @@ impl Router {
             ports: setup.ports,
             table,
             circuits: Circuits::default(),
-            links: Links::new(Owner::Netrom, Local::Port),
+            links: Links::new(Owner::Netrom, setup.node),
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
             first_hops: BTreeMap::new(),
@@ -1589,12 +1589,14 @@ impl Router {
         let ports: Vec<port::Num> =
             self.ports.iter().filter(|(_, p)| p.enabled).map(|(id, _)| *id).collect();
         for port in ports {
-            let Some(src) = self.switch.mac(port).and_then(|mac| mac.local_id()) else {
-                continue;
-            };
             for body in self.table.nodes_for(port, self.broadcast_paclen(port)) {
-                let frame =
-                    urf::codec::ax25::Frame::ui(self.nodes_call, src, &[], Pid::NetRom, &body);
+                let frame = urf::codec::ax25::Frame::ui(
+                    self.nodes_call,
+                    self.node,
+                    &[],
+                    Pid::NetRom,
+                    &body,
+                );
                 self.switch.transmit_on_port(port, frame.encode(), None);
             }
             debug!(%port, "NODES sent");

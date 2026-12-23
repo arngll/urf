@@ -42,6 +42,7 @@ pub(crate) fn name(text: &str) -> Name {
 pub(crate) struct Answers {
     pub(crate) address: Option<station::Id>,
     pub(crate) digipeat: Vec<station::Id>,
+    pub(crate) netrom: Option<station::Id>,
     pub(crate) rose: Option<station::Id>,
     pub(crate) hamaddr: Option<HamAddr>,
 }
@@ -306,7 +307,7 @@ impl Mac {
     }
 
     pub(crate) fn answers_as(&self, id: station::Id) -> bool {
-        self.repeats_as(id) || self.answering().rose == Some(id)
+        self.repeats_as(id) || self.runs_layer3_at(id)
     }
 
     pub(crate) fn repeats_as(&self, id: station::Id) -> bool {
@@ -316,7 +317,7 @@ impl Mac {
 
     pub(crate) fn runs_layer3_at(&self, id: station::Id) -> bool {
         let answers = self.answering();
-        answers.address == Some(id) || answers.rose == Some(id)
+        answers.netrom == Some(id) || answers.rose == Some(id)
     }
 
     /// The port a frame this one digipeats leaves by, when the

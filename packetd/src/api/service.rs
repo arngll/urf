@@ -202,9 +202,6 @@ impl From<stack::Refused> for Status {
             stack::Refused::NotOffered(why) => {
                 status::refused(ErrorReason::ProtocolNotOffered, why)
             }
-            stack::Refused::NotAnswered(id) => {
-                Malformed::new("identity.netrom.address", format!("no port answers as {id}")).into()
-            }
             stack::Refused::UnknownNeighbor(at) => {
                 let why = format!("{} is not a configured neighbor on that port", at.id);
                 status::refused(ErrorReason::NeighborNotFound, why)

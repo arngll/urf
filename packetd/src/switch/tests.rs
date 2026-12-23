@@ -35,6 +35,7 @@ impl Handle {
             if mac.local_id().is_none() {
                 mac.answer(port::Answers {
                     address: Some(node),
+                    netrom: Some(node),
                     rose: None,
                     digipeat: mac.digipeat_ids(),
                     hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),

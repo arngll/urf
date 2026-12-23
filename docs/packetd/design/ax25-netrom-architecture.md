@@ -3355,10 +3355,10 @@ client sets with `Configure` and the `Route*` RPCs
 address the identity gives it, or the NET/ROM node's, or that of the
 ROSE node's links; its digipeat aliases are the identity's for it; and its
 ARNGLL frames, acknowledgments and beacons are from the identity's
-ARNGLL address.  Every port also answers at the address of the ROSE
-node's links, whatever its own is, but it repeats frames only as its own
-address and its aliases.  A port with no address repeats nothing and sends
-no NODES and no beacon.
+ARNGLL address.  Every port also answers at the address of the NET/ROM
+node and at that of the ROSE node's links, whatever its own is, but it
+repeats frames only as its own address and its aliases.  A port with no
+address repeats nothing and sends no beacon.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.
@@ -3586,8 +3586,8 @@ has fewer than 8 pieces waiting for its window.
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every
-port whose `netrom` policy is enabled, as UI frames from the port's
-callsign to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
+port whose `netrom` policy is enabled, as UI frames from the node's
+address to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
 is split at the smaller of what the port holds in one frame and the
 `netrom` `paclen`, since it is neither's to overrun: an operator who
 lowers a slow or noisy port's frame size means it for these most of
@@ -3676,21 +3676,21 @@ at its next telling once something answers, since the node's own RIP
 goes only in a full RIF and the news it missed has been forgotten
 (ukza-831.110).
 A pure router therefore runs something at its callsign, as a session
-daemon's node does.  A station whose node answers at a callsign other
-than the station's configures that callsign as the NET/ROM node's
-and gives its NET/ROM ports the same, so that the station's own
-callsign is never the one advertised.  The node's callsign and alias
+daemon's node does.  A station whose node answers at an address other
+than the station's configures that address as the NET/ROM node's, and
+its ports may keep addresses of their own: the node's address is the one
+that NODES and RIFs advertise.  The node's callsign and alias
 are the identity's `netrom.Node` (packet-api.md, "Identity"): the station ID
 the node's circuits and broadcasts name and that a circuit to it is
 dialled at.  A far end decides what an arriving AX.25 link is for by
 the callsign that sent it, and LinBPQ takes a link from a station it
 knows as a node to be an inter-node link and expects NET/ROM on it, so
 a node that is also to be reachable as a plain station keeps the two
-apart.  A node callsign no port answers as is refused by `Configure`:
-it goes out in the NODES broadcasts, and a neighbor reaches the node
-by placing a link to the callsign it was advertised at, so the
-alternative is telling the whole network to reach us where nothing
-would take a link.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
+apart.  A neighbor reaches the node by placing a link to the address it
+was advertised at, so every port answers at the node's address, whatever
+the port's own is, and the links packetd places to its NET/ROM neighbors
+are from it on every port.  A neighbor therefore knows the node by one
+address however many ports it hears the node on.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`NeighborAdd`,
@@ -3739,10 +3739,12 @@ name, and then, if there is no route to one and the name has no SSID, the
 alias.  Nothing has been sent when a route is found to be missing.
 
 **Links a neighbor opens.**  A NET/ROM neighbor's link arrives as
-a SABM to the port's callsign, before anything says what it is for,
-so a node that does NET/ROM answers a SABM to its own callsign
-whether or not an AX.25 listener would take a text session on it;
-text arriving with nobody to take it disconnects the link, as before.
+a SABM to the node's address, before anything says what it is for,
+so a node that does NET/ROM answers a neighbor's SABM to that address,
+on any port, whether or not an AX.25 listener would take a text session
+on it; text arriving with nobody to take it disconnects the link, as
+before.  A neighbor's SABM to a port's own address, where that is not the
+node's, is a call like any other station's.
 
 #### `rose`
 
@@ -5027,8 +5029,8 @@ port (see `config`), not by name strings.  Names are for logs and
   before the caller sends.
   `LinkKey` is the link's port and its `remote` and `local`
   addresses, and `local` is the address the caller dialled: the
-  port's callsign, the ROSE node's, one of the port's digipeat aliases,
-  or one a session listens at.
+  port's callsign, the NET/ROM node's, the ROSE node's, one of the
+  port's digipeat aliases, or one a session listens at.
   The link answers as that address, the listener filter is asked
   about it, and `Established` names it, so a service reached through
   an alias is reached as the alias.
@@ -5039,9 +5041,9 @@ port (see `config`), not by name strings.  Names are for logs and
   that owns it.
 - `answers_to`, `port_answering` — whether a port answers to an address,
   and the first port that does.  A port answers to the addresses it
-  repeats as and to the ROSE node's; `answers_to` counts those a session
-  listens at there as well.  They decide that a frame is for us, and
-  what `identity` proves.
+  repeats as, to the NET/ROM node's and to the ROSE node's; `answers_to`
+  counts those a session listens at there as well.  They decide that a
+  frame is for us, and what `identity` proves.
 - `listeners: Listeners` — the table the session server registers
   into (`listener`), and the one place a listener's address and ports
   live; the server keeps only which client owns
@@ -5159,9 +5161,9 @@ forwards them to the modem.
       link is the transport for whatever runs over it, so that is the
       question the link layer asks: either a text service, which a
       client binds an endpoint for, or the network layer -- NET/ROM,
-      INP3, ROSE -- which this node runs on the port's callsign and
-      the ROSE node's, and which a neighbor reaches by opening a link to
-      either.  The link
+      INP3, ROSE -- which this node runs on the NET/ROM node's address
+      and the ROSE node's, and which a neighbor reaches by opening a link
+      to either.  The link
       thread is built with `Origin::Inbound`, the SABM waiting in its
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.
