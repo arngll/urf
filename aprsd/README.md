@@ -80,7 +80,9 @@ These keys of the `aprs` block describe the station:
 * `dest` is the tocall (default `APBPQR`).
 * `ports` lists the packetd ports that aprsd hears and sends on.  If it
   names none, aprsd uses every port.
-* `rx_only #true` makes aprsd send nothing.
+* `rx_only #true` makes aprsd transmit nothing and originate nothing.  It
+  still gates the packets that it hears to APRS-IS, but it refuses to
+  send a message for an operator.
 * `max_stations` (default 5000) limits the size of the database.
 * `position` is required if there is a `beacon` block, unless there is
   also a `gps` block.

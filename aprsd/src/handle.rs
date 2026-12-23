@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use aprsd::igate::ReceiveOnly;
 use tokio::sync::{mpsc, oneshot};
 use urf::types::aprs::Station;
 use urf::wire::monitor::Observed;
@@ -11,12 +12,29 @@ pub(crate) const COMMANDS: usize = 64;
 pub(crate) struct Gone;
 
 pub(crate) enum Command {
-    Stations { reply: oneshot::Sender<Vec<Station>> },
-    Station { call: String, reply: oneshot::Sender<Option<Station>> },
-    MessagesPending { reply: oneshot::Sender<usize> },
-    SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
-    KillObject { name: String, reply: oneshot::Sender<bool> },
-    Weather { report: aprsd::types::WeatherReport, wanted: aprsd::igate::WeatherFor },
+    Stations {
+        reply: oneshot::Sender<Vec<Station>>,
+    },
+    Station {
+        call: String,
+        reply: oneshot::Sender<Option<Station>>,
+    },
+    MessagesPending {
+        reply: oneshot::Sender<usize>,
+    },
+    SendMessage {
+        addressee: String,
+        text: String,
+        reply: oneshot::Sender<Result<String, ReceiveOnly>>,
+    },
+    KillObject {
+        name: String,
+        reply: oneshot::Sender<bool>,
+    },
+    Weather {
+        report: aprsd::types::WeatherReport,
+        wanted: aprsd::igate::WeatherFor,
+    },
     Fix(aprsd::gps::Fix),
     IsLine(String),
     Heard(Box<Observed>),
@@ -56,7 +74,7 @@ impl Handle {
         &self,
         addressee: String,
         text: String,
-    ) -> Result<String, Gone> {
+    ) -> Result<Result<String, ReceiveOnly>, Gone> {
         self.ask(|reply| Command::SendMessage { addressee, text, reply }).await
     }
 

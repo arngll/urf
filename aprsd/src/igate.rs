@@ -83,6 +83,10 @@ pub enum WeatherFor {
     Query,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("aprsd is configured to receive only")]
+pub struct ReceiveOnly;
+
 /// The state of the APRS igate.
 pub struct Igate {
     config: AprsConfig,
@@ -577,8 +581,16 @@ impl Igate {
     /// Queue a message to `addressee` and return its message number.
     /// [`tick`](Self::tick) sends it, and retries until it is acknowledged,
     /// rejected or timed out.
-    pub fn queue_message(&mut self, addressee: &str, text: &str, now: u64) -> String {
-        self.messages.queue_message(addressee, text, now)
+    pub fn queue_message(
+        &mut self,
+        addressee: &str,
+        text: &str,
+        now: u64,
+    ) -> Result<String, ReceiveOnly> {
+        if self.config.rx_only {
+            return Err(ReceiveOnly);
+        }
+        Ok(self.messages.queue_message(addressee, text, now))
     }
 }
 

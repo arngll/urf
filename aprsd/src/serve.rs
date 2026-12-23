@@ -58,7 +58,12 @@ impl Aprs for Service {
         request: Request<pb::SendMessageRequest>,
     ) -> Result<Response<pb::SendMessageReply>, Status> {
         let pb::SendMessageRequest { addressee, text } = request.into_inner();
-        let number = self.handle.send_message(addressee, text).await.map_err(gone)?;
+        let number = self
+            .handle
+            .send_message(addressee, text)
+            .await
+            .map_err(gone)?
+            .map_err(|refused| Status::failed_precondition(refused.to_string()))?;
         Ok(Response::new(pb::SendMessageReply { number }))
     }
 
