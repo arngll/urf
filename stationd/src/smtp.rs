@@ -536,6 +536,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_goodbye_is_flushed_before_the_connection_closes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"QUIT\r\n").await.unwrap();
+        let near = tokio::io::BufWriter::new(near);
+        handle_smtp_connection(near, &ts.auth, &ts.my_id, None, false).await.unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
+    }
+
+    #[tokio::test]
+    async fn a_message_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let operator = urf::test_util::who("K1ABC");
+        let hash = urf::test_util::password_hash();
+        ts.identity.set_password(&hash, &operator, "hunter2").await.unwrap();
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let long = "a".repeat(5000);
+        let commands = [
+            b"EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n".as_slice(),
+            b"MAIL FROM:<k1abc@n7lem>\r\nRCPT TO:<w1aw@n7lem>\r\nDATA\r\n",
+            b"Subject: Menu\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n",
+            b"caf\xe9\r\n",
+            long.as_bytes(),
+            b"\r\n.\r\nQUIT\r\n",
+        ]
+        .concat();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let server = handle_smtp_connection(near, &ts.auth, &ts.my_id, Some(&forward), false);
+        let client = async move {
+            client.write_all(&commands).await.unwrap();
+            let mut said = String::new();
+            client.read_to_string(&mut said).await.unwrap();
+            said
+        };
+        let (served, said) = tokio::join!(server, client);
+        served.unwrap();
+        assert_eq!(
+            said,
+            "220 N7LEM ubb SMTP Service Ready\r\n\
+             250-N7LEM Hello\r\n\
+             250-AUTH LOGIN\r\n\
+             250 OK\r\n\
+             334 VXNlcm5hbWU6\r\n\
+             334 UGFzc3dvcmQ6\r\n\
+             235 Authentication successful\r\n\
+             250 OK\r\n\
+             250 OK\r\n\
+             354 Start mail input; end with <CRLF>.<CRLF>\r\n\
+             250 OK Message accepted\r\n\
+             221 N7LEM closing connection\r\n"
+        );
+        assert_eq!(ts.stores.messages.read_body(message::Id(1)).unwrap(), format!("café\n{long}"));
+    }
+
+    #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let forward = urf::test_util::forward_for(&ts.stores.messages);

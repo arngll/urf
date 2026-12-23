@@ -668,6 +668,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_goodbye_is_flushed_before_the_connection_closes() {
+        let (station, _cancel) = urf::test_util::spawn_station();
+        let (near, mut far) = tokio::io::duplex(4096);
+        far.write_all(b"QUIT\r\n").await.unwrap();
+        let near = tokio::io::BufWriter::new(near);
+        handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages)
+            .await
+            .unwrap();
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+        assert_eq!(heard, "+OK N7LEM ubb POP3 server ready\r\n+OK Goodbye\r\n");
+    }
+
+    #[tokio::test]
     async fn the_size_of_a_message_is_the_number_of_octets_sent_for_it() {
         let (station, _id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();

@@ -237,10 +237,42 @@ mod tests {
 
     #[tokio::test]
     async fn a_line_longer_than_the_limit_is_refused() {
-        let (near, mut far) = tokio::io::duplex(8192);
+        let (near, mut far) = tokio::io::duplex(2 << 20);
         let mut lines = Lines::new(near);
-        far.write_all(&[b'a'; 4100]).await.unwrap();
+        far.write_all(&vec![b'a'; (1 << 20) + 2]).await.unwrap();
         far.write_all(b"\r\n").await.unwrap();
         assert!(matches!(lines.next().await, Some(Err(Error::Line(_)))));
+    }
+
+    #[tokio::test]
+    async fn a_line_is_its_octets_whatever_their_encoding_and_may_be_a_mebibyte_long() {
+        let (near, mut far) = tokio::io::duplex(2 << 20);
+        let mut lines = Lines::new(near);
+        far.write_all(b"caf\xe9\r\n").await.unwrap();
+        let line = lines.next().await.unwrap().unwrap();
+        assert_eq!(AsRef::<[u8]>::as_ref(&line), b"caf\xe9");
+        far.write_all(&vec![b'a'; (1 << 20) - 1]).await.unwrap();
+        far.write_all(b"\r\n").await.unwrap();
+        assert_eq!(lines.next().await.unwrap().unwrap().len(), (1 << 20) - 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_was_written_is_flushed_before_the_next_line_is_awaited() {
+        let (near, mut far) = tokio::io::duplex(64);
+        let mut lines = Lines::new(tokio::io::BufWriter::new(near));
+        lines.line("220 ready").await.unwrap();
+        let client = async {
+            let mut heard = [0u8; 11];
+            far.read_exact(&mut heard).await.unwrap();
+            far.write_all(b"QUIT\r\n").await.unwrap();
+            heard
+        };
+        let (line, heard) = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            tokio::join!(lines.next(), client)
+        })
+        .await
+        .expect("the greeting reaches the client");
+        assert_eq!(&heard, b"220 ready\r\n");
+        assert_eq!(line.unwrap().unwrap(), "QUIT");
     }
 }

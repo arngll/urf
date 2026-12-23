@@ -438,6 +438,58 @@ mod tests {
         assert_eq!(bids, ["NNTP1EQDYPDA", "NNTPJY45EEAX"]);
     }
 
+    #[tokio::test]
+    async fn the_goodbye_is_flushed_before_the_connection_closes() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"QUIT\r\n").await.unwrap();
+        let near = tokio::io::BufWriter::new(near);
+        handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None).await.unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
+    }
+
+    #[tokio::test]
+    async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let operator = urf::test_util::who("K1ABC");
+        let hash = urf::test_util::password_hash();
+        ts.identity.set_password(&hash, &operator, "hunter2").await.unwrap();
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let long = "a".repeat(5000);
+        let commands = [
+            b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n".as_slice(),
+            b"Newsgroups: bbs.all\r\nSubject: Menu\r\n",
+            b"Content-Type: text/plain; charset=iso-8859-1\r\n\r\n",
+            b"caf\xe9\r\n",
+            long.as_bytes(),
+            b"\r\n.\r\nQUIT\r\n",
+        ]
+        .concat();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let messages = &ts.stores.messages;
+        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, messages, Some(&forward));
+        let client = async move {
+            client.write_all(&commands).await.unwrap();
+            let mut said = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+            said
+        };
+        let (served, said) = tokio::join!(server, client);
+        served.unwrap();
+        assert_eq!(
+            said,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             281 Authentication accepted\r\n\
+             340 Send article to be posted\r\n\
+             240 Article posted successfully\r\n\
+             205 Goodbye\r\n"
+        );
+        assert_eq!(messages.read_body(message::Id(1)).unwrap(), format!("café\n{long}"));
+    }
+
     async fn transcript(commands: &str) -> String {
         let bulletins = [("WX", "Forecast"), ("WX", "Storm warning"), ("WX", "All clear")];
         transcript_over(&bulletins, commands).await
