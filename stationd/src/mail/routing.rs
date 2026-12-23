@@ -789,6 +789,30 @@ mod tests {
     }
 
     #[test]
+    fn traffic_goes_to_one_partner_even_when_personal_messages_go_to_many() {
+        let mut one = make_partner("VK3XX");
+        one.ha_patterns_personal = vec!["AUS.OC".into()];
+        let mut two = make_partner("VK5YY");
+        two.ha_patterns_personal = vec!["AUS.OC".into()];
+        let routes = Routes::new(
+            &[one, two],
+            &Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
+        );
+        let traffic = make_header(message::Type::Traffic, "N7LEM", "VK2ABC", "VK2DOT.NSW.AUS");
+        assert_eq!(sent(&routes, &traffic), ["VK3XX"]);
+    }
+
+    #[test]
+    fn the_first_of_two_equally_long_wildcards_wins() {
+        let mut first = make_partner("G8BPQ");
+        first.at_calls = vec!["VK*".parse().unwrap()];
+        let mut second = make_partner("VK3XX");
+        second.at_calls = vec!["VK*".parse().unwrap()];
+        let routes = Routes::new(&[first, second], &here("W1AW.CT.USA.NA"));
+        assert_eq!(sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")), ["G8BPQ"]);
+    }
+
+    #[test]
     fn a_wildcarded_bbs_is_the_last_word_and_the_longest_wins() {
         let mut short = make_partner("G8BPQ");
         short.at_calls = vec!["VK*".parse().unwrap()];
