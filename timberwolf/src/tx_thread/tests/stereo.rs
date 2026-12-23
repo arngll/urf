@@ -54,7 +54,7 @@ fn sent_in_stereo(modulation: Modulation) -> Vec<[f32; 2]> {
     let mut samples = vec![0.0; LOOPBACK_SAMPLES];
     let count = input.read(&mut samples);
     let (pairs, odd) = samples[..count].as_chunks::<2>();
-    assert_eq!(odd, []);
+    assert!(odd.is_empty());
     pairs.to_vec()
 }
 
