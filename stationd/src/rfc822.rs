@@ -110,6 +110,19 @@ fn field(name: &str, value: &impl Header) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+pub fn field_value(headers: &str, name: &str) -> String {
+    let unfolded = headers.replace("\r\n ", " ").replace("\r\n\t", "\t");
+    unfolded
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .find(|(field, _)| field.eq_ignore_ascii_case(name))
+        .map_or_else(String::new, |(_, value)| one_line(value))
+}
+
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\t'], " ")
+}
+
 pub fn subject(text: &str) -> String {
     field("Subject", &Text::new(text))
 }

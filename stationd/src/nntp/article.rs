@@ -29,10 +29,6 @@ pub(crate) fn format_headers(
     )
 }
 
-fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n', '\t'], " ")
-}
-
 /// Format an XOVER line for a message.
 ///
 /// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
@@ -44,7 +40,7 @@ pub(crate) fn format_xover_line(
 ) -> String {
     let headers = format_headers(header, group_name, node_id);
     let fields = ["Subject", "From", "Date", "Message-ID", "References"]
-        .map(|name| field_value(&headers, name));
+        .map(|name| rfc822::field_value(&headers, name));
     format!(
         "{number}\t{}\t{}\t{}",
         fields.join("\t"),
@@ -78,17 +74,8 @@ fn format_field(
     match name.to_ascii_lowercase().as_str() {
         ":bytes" => header.body_length.to_string(),
         ":lines" => body_line_count(header.body_length).to_string(),
-        _ => field_value(&format_headers(header, group_name, node_id), name),
+        _ => rfc822::field_value(&format_headers(header, group_name, node_id), name),
     }
-}
-
-fn field_value(headers: &str, name: &str) -> String {
-    let unfolded = headers.replace("\r\n ", " ").replace("\r\n\t", "\t");
-    unfolded
-        .lines()
-        .filter_map(|line| line.split_once(": "))
-        .find(|(field, _)| field.eq_ignore_ascii_case(name))
-        .map_or_else(String::new, |(_, value)| one_line(value))
 }
 
 fn body_line_count(body_length: usize) -> usize {

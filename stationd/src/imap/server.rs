@@ -474,8 +474,9 @@ impl Connection<'_> {
         for idx in self.session.resolve_set(&ranges, uid) {
             refused |= !self.store_flags(idx, &changes);
             let msg = &self.session.messages()[idx];
+            let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.node_id);
             if response == StoreResponse::Answer
-                && let Ok(items) = Vec1::try_from(vec![MessageDataItem::Flags(current_flags(msg))])
+                && let Ok(items) = Vec1::try_from(items)
             {
                 self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
             }
@@ -957,7 +958,8 @@ fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataIte
     let from_addr = envelope_from(&msg.header.from, node_id);
     let to_addr = envelope_to(&msg.header.dst, node_id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
-    let subject = string_to_nstring(&msg.header.subject);
+    let subject = rfc822::field_value(&rfc822::subject(&msg.header.subject), "Subject");
+    let subject = string_to_nstring(&subject);
     let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
 
     MessageDataItem::Envelope(Envelope {
