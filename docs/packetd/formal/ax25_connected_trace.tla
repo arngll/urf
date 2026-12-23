@@ -70,8 +70,8 @@ TraceInit ==
 \* the way to the next I frame the code hears, whose N(S) says how many;
 \* the session reading.  The outbox's own steps, draining it, an RR
 \* queued and a poll answered, change nothing a trace shows or any
-\* other step reads but XidNegotiate's guard, so they are not taken,
-\* and the outbox is left out of the view.
+\* step taken here reads, so they are not taken, and the outbox, with
+\* whether a REJ waits in it, is left out of the view.
 Unseen ==
     \/ /\ "ns" \in DOMAIN Trace[l + 1]
        /\ peer_vs # Trace[l + 1].ns
@@ -122,7 +122,7 @@ TraceSpec == TraceInit /\ [][TraceNext]_trace_vars
 
 \* The paired test writes no compressed frame: every frame is Normal.
 TraceConstraint ==
-    /\ \A i \in 0..(window_size - 1) : recv_pid[i] = "Normal" /\ tx_pid[i] = "Normal"
+    /\ \A i \in Slots : recv_pid[i] = "Normal" /\ tx_pid[i] = "Normal"
     /\ decompress_buf = 0
     /\ compression_losses = 0
 

@@ -3,8 +3,9 @@
 \* output queue with its supervisory-frame suppression.
 \*
 \* Matches protocol/src/ax25/tx_window.rs: send, acknowledge_up_to,
-\* retransmit_from, retransmit_one, push and its push_iframe, push_rr,
-\* push_rej, push_srej and push_rnr, and take_frames.  The pieces
+\* retransmit_from, retransmit_one, hold_at_most, push and its
+\* push_iframe, push_rr, push_rej, push_srej and push_rnr, withdraw_rej,
+\* and take_frames.  The pieces
 \* outstanding are seq::Unacknowledged in the code, a deque from V(A)
 \* with V(S) beside it, which numbers what it holds from V(A) and so
 \* cannot alias; here they are V(A) and V(S) alone.
@@ -29,7 +30,10 @@
 \*     AnswerSuppressed is the rule before ukza-831.96.40, a later RR or
 \*     REJ removing any RR, and ax25_tx_window_answer_suppressed.cfg
 \*     violates this.
-\*   SendWindowBounded: no more than k pieces are outstanding.
+\*   SendsWithinWindow: a new piece goes only while fewer than k are
+\*     outstanding.  An XID on a link that is up may make k smaller than
+\*     what is outstanding, which stays outstanding, so what bounds
+\*     every state is the largest k (SendWindowBounded).
 \*
 \* Not modeled here, and why (ukza-48x):
 \*   the N(R) each frame carries -- whether an I frame's N(R) is at
@@ -51,7 +55,7 @@ EXTENDS Integers
 
 CONSTANTS
     Modulus,            \* 8 or 128
-    WindowSize,         \* k: max outstanding frames
+    WindowSize,         \* the largest k an XID may settle
     MaxFrames,          \* Bound on total events
     SrejSuppresses,     \* whether an SREJ removes a queued RR, which it must not
     AnswerSuppressed    \* whether a later RR or REJ removes an answer to a poll
@@ -81,6 +85,7 @@ NrInWindow(nr, lo, hi) ==
 VARIABLES
     low,            \* V(A): oldest unacknowledged
     high,           \* V(S): next to assign
+    k,              \* the send window: how many may be outstanding
     outbox_i,       \* I frames queued
     outbox_rr,      \* plain RRs queued, F clear: 0 or 1
     outbox_answers, \* RRs queued with F set, answering a poll
@@ -90,11 +95,11 @@ VARIABLES
     answers_lost,   \* answers to a poll taken from the queue unsent
     total_events
 
-vars == <<low, high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+vars == <<low, high, k, outbox_i, outbox_rr, outbox_answers, outbox_rej,
           outbox_other, owed, answers_lost, total_events>>
 
 Outstanding == ModSub(high, low)
-WindowFull == Outstanding = WindowSize
+WindowFull == Outstanding >= k
 OutboxLen == outbox_i + outbox_rr + outbox_answers + outbox_rej + outbox_other
 
 \* A later RR or a REJ: the plain RR goes, and under AnswerSuppressed
@@ -115,6 +120,7 @@ Tick == total_events < MaxFrames /\ total_events' = total_events + 1
 Init ==
     /\ low = 0
     /\ high = 0
+    /\ k \in 1..WindowSize
     /\ outbox_i = 0
     /\ outbox_rr = 0
     /\ outbox_answers = 0
@@ -140,7 +146,14 @@ Send ==
     /\ ~WindowFull
     /\ high' = ModNext(high)
     /\ IFramesQueued(1)
-    /\ UNCHANGED <<low, outbox_answers, outbox_rej, outbox_other, owed, answers_lost>>
+    /\ UNCHANGED <<low, k, outbox_answers, outbox_rej, outbox_other, owed, answers_lost>>
+
+\* hold_at_most: an XID settles k again, whatever is outstanding.
+Resize ==
+    /\ Tick
+    /\ k' \in 1..WindowSize
+    /\ UNCHANGED <<low, high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+                   outbox_other, owed, answers_lost>>
 
 \* acknowledge_up_to: V(A) moves to an N(R) in (V(A), V(S)].
 PeerAcks ==
@@ -150,7 +163,7 @@ PeerAcks ==
         /\ NrInWindow(nr, low, high)
         /\ nr # low
         /\ low' = nr
-    /\ UNCHANGED <<high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+    /\ UNCHANGED <<high, k, outbox_i, outbox_rr, outbox_answers, outbox_rej,
                    outbox_other, owed, answers_lost>>
 
 \* retransmit_from: REJ recovery, every piece from N(R) queued again.
@@ -161,7 +174,7 @@ Retransmit ==
         /\ NrInWindow(nr, low, high)
         /\ nr # high
         /\ IFramesQueued(ModSub(high, nr))
-    /\ UNCHANGED <<low, high, outbox_answers, outbox_rej, outbox_other, owed,
+    /\ UNCHANGED <<low, high, k, outbox_answers, outbox_rej, outbox_other, owed,
                    answers_lost>>
 
 \* retransmit_one: SREJ recovery, one piece queued again.
@@ -169,7 +182,7 @@ RetransmitOne ==
     /\ Tick
     /\ Outstanding > 0
     /\ IFramesQueued(1)
-    /\ UNCHANGED <<low, high, outbox_answers, outbox_rej, outbox_other, owed,
+    /\ UNCHANGED <<low, high, k, outbox_answers, outbox_rej, outbox_other, owed,
                    answers_lost>>
 
 \* push_rr: an RR, F clear or, answering a poll, set, replaces the
@@ -182,7 +195,7 @@ PushRR ==
            IN /\ outbox_answers' = kept + (IF answer THEN 1 ELSE 0)
               /\ answers_lost' = answers_lost + (outbox_answers - kept)
     /\ owed' = TRUE
-    /\ UNCHANGED <<low, high, outbox_i, outbox_rej, outbox_other>>
+    /\ UNCHANGED <<low, high, k, outbox_i, outbox_rej, outbox_other>>
 
 \* push_rej: a REJ, which acknowledges up to its N(R), removes the
 \* plain RR.
@@ -190,7 +203,16 @@ PushREJ ==
     /\ Tick
     /\ RRsRemoved
     /\ outbox_rej' = outbox_rej + 1
-    /\ UNCHANGED <<low, high, outbox_i, outbox_other, owed>>
+    /\ UNCHANGED <<low, high, k, outbox_i, outbox_other, owed>>
+
+\* withdraw_rej, then push_rej: a poll that finds a REJ waiting takes it
+\* from the queue and queues it again as the answer, F set.
+AnswerWithREJ ==
+    /\ Tick
+    /\ outbox_rej > 0
+    /\ RRsRemoved
+    /\ owed' = TRUE
+    /\ UNCHANGED <<low, high, k, outbox_i, outbox_rej, outbox_other>>
 
 \* push_srej: an SREJ, which removes no RR.
 PushSREJ ==
@@ -199,14 +221,14 @@ PushSREJ ==
     /\ IF SrejSuppresses
        THEN outbox_rr' = 0
        ELSE UNCHANGED outbox_rr
-    /\ UNCHANGED <<low, high, outbox_i, outbox_answers, outbox_rej, owed,
+    /\ UNCHANGED <<low, high, k, outbox_i, outbox_answers, outbox_rej, owed,
                    answers_lost>>
 
 \* push_rnr: an RNR, never suppressed and suppressing nothing.
 PushRNR ==
     /\ Tick
     /\ outbox_other' = outbox_other + 1
-    /\ UNCHANGED <<low, high, outbox_i, outbox_rr, outbox_answers, outbox_rej,
+    /\ UNCHANGED <<low, high, k, outbox_i, outbox_rr, outbox_answers, outbox_rej,
                    owed, answers_lost>>
 
 \* take_frames: the link thread sends the queue.
@@ -219,7 +241,7 @@ DrainOutbox ==
     /\ outbox_rej' = 0
     /\ outbox_other' = 0
     /\ owed' = FALSE
-    /\ UNCHANGED <<low, high, answers_lost>>
+    /\ UNCHANGED <<low, high, k, answers_lost>>
 
 \* ================================================================
 \* Next
@@ -227,11 +249,13 @@ DrainOutbox ==
 
 Next ==
     \/ Send
+    \/ Resize
     \/ PeerAcks
     \/ Retransmit
     \/ RetransmitOne
     \/ PushRR
     \/ PushREJ
+    \/ AnswerWithREJ
     \/ PushSREJ
     \/ PushRNR
     \/ DrainOutbox
@@ -243,6 +267,7 @@ Next ==
 TypeOK ==
     /\ low \in 0..(Modulus - 1)
     /\ high \in 0..(Modulus - 1)
+    /\ k \in 1..WindowSize
     /\ outbox_i \in Nat
     /\ outbox_rr \in {0, 1}
     /\ outbox_answers \in Nat
@@ -251,8 +276,11 @@ TypeOK ==
     /\ owed \in BOOLEAN
     /\ answers_lost \in Nat
 
-\* No more than k pieces are ever outstanding (6.7.2.3, k).
+\* No more pieces are ever outstanding than the largest k.
 SendWindowBounded == Outstanding <= WindowSize
+
+\* No new piece makes more than k outstanding (6.7.2.3, k).
+SendsWithinWindow == [][high' # high => Outstanding' <= k']_vars
 
 \* An acknowledgment owed is in the queue until the queue is sent.
 AcknowledgmentQueued ==

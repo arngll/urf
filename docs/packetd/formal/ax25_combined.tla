@@ -457,9 +457,11 @@ FinalResponse ==
 \* XID parameter negotiation
 \* ================================================================
 
-\* Connected::on_xid_command on an untouched link, nothing waiting to
-\* go out either (Windows::untouched): new windows.  A link in timer
-\* recovery answers an XID as one that is up does.
+\* Connected::on_xid_command on a link with nothing sent, held or
+\* waiting to go out: new windows.  The code changes the windows in
+\* place whatever is outstanding or held (Windows::resize), which
+\* ax25_connected has.  A link in timer recovery answers an XID as one
+\* that is up does.
 XidNegotiate ==
     /\ ~rt_active
     /\ link_state \in {"Connected", "TimerRecovery"}

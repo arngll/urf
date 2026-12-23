@@ -14,9 +14,13 @@
 \* BothBusy: the two independent flags of the Rust Busy, ours and the
 \* peer's, taken together.
 \*
-\* WindowSize is a variable, not a constant — XID negotiation can
-\* change it at connection start.  MaxWindowSize bounds the state
-\* space for model checking.
+\* The window size is a variable, not a constant: an XID settles it
+\* again at any time the link is up, with frames outstanding and frames
+\* held (XidNegotiate).  MaxWindowSize bounds the state space for model
+\* checking, and is how many slots each ring has.  The code's receive
+\* ring is as long as the window, or as what was held when the window
+\* was made smaller, and its length decides only which slot a frame is
+\* in.
 \*
 \* link_state is one of the five states of the Rust Link that this
 \* model has: Disconnected, AwaitingConnection, Connected,
@@ -91,11 +95,12 @@
 \*     I-frame past N1; error C, a UA on a link that is up; error J,
 \*     an N(R) outside the window, which changes nothing held here.
 \*   - The RR that reaffirms V(R) to an N(S) below the window, and the
-\*     UA or DM answering a DISC, a SABM or a refused SABME.  The
-\*     outbox holds the I frames, the RRs, the enquiries and the
-\*     answers to polls, the REJs, the RNRs and the give-up's DM.
+\*     UA or DM answering a DISC, a SABM or a refused SABME, and the
+\*     XID answering an XID.  The outbox holds the I frames, the RRs,
+\*     the enquiries and the answers to polls, the REJs, the RNRs and
+\*     the give-up's DM.
 \*   - When the peer sends a frame again, and the channel between.
-\*     PeerResendsIFrame sends any of its last window_size frames
+\*     PeerResendsIFrame sends any of its last frames, a window of them,
 \*     again at any time, which covers go-back-N after our REJ, after
 \*     the answer to its enquiry and after its T1, and the copies a
 \*     channel makes; ax25_rej_recovery.tla has the go-back-N itself,
@@ -152,6 +157,11 @@ PidTypes == {"Normal", "CompressedMore", "CompressedFinal"}
 \* Flow control states (matches Rust FlowState enum).
 FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
 
+\* The REJ that asks for V(R), in the outbox: none, one that answers no
+\* poll, counted in outbox_other, or one that goes as the answer to a
+\* poll, counted in outbox_polls.
+WaitingRejs == {"None", "Reject", "Answer"}
+
 \* Predicates on flow state.
 IsRxBusy(f) == f \in {"RxBusy", "BothBusy"}
 IsTxBusy(f) == f \in {"TxBusy", "BothBusy"}
@@ -194,22 +204,23 @@ NrInWindow(nr, va_val, vs_val) ==
 
 VARIABLES
     \* Send side: TransmitWindow ring buffer + outbox
-    tx_pending,     \* [0..WindowSize-1 -> BOOLEAN]
-    tx_pid,         \* [0..WindowSize-1 -> PidTypes]: PID per pending slot
+    tx_pending,     \* [Slots -> BOOLEAN]
+    tx_pid,         \* [Slots -> PidTypes]: PID per pending slot
     tx_head,        \* Physical index of tx_low in ring
     tx_low,         \* V(A): oldest unacknowledged
     tx_high,        \* V(S): next to assign
     outbox_i,       \* Count of I-frames in outbox
     outbox_rr,      \* 0 or 1 plain RR in outbox, the enquiry among them
-    outbox_polls,   \* Count of RR or RNR answers to a poll, F set, in outbox
+    outbox_polls,   \* Count of RR, RNR or REJ answers to a poll, F set, in outbox
     outbox_other,   \* Count of REJ, RNR without F, and DM in outbox
     \* Receive window
     recv_read, recv_buf, recv_head, recv_high,
-    recv_pid,               \* [0..ws-1 -> PidTypes]: PID per recv slot
+    recv_pid,               \* [Slots -> PidTypes]: PID per recv slot
     window_size,            \* Negotiated window size (variable)
     flow_state,             \* FlowState enum
     reject_exception,
     rejected_at,            \* V(R) when the exception was set: what our REJ asked for
+    waiting_rej,            \* WaitingRejs: the REJ that asks for V(R), while the outbox holds it
     link_state,             \* LinkStates
     retry_count,            \* Retransmission attempts (reset on recovery)
     rejects,                \* REJ-driven retransmits in a row with nothing acknowledged since
@@ -231,13 +242,13 @@ VARIABLES
 
 tx_vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high>>
 outbox_vars == <<outbox_i, outbox_rr, outbox_polls, outbox_other>>
-reject_vars == <<reject_exception, rejected_at>>
+reject_vars == <<reject_exception, rejected_at, waiting_rej>>
 
 vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           outbox_i, outbox_rr, outbox_polls, outbox_other,
           recv_read, recv_buf, recv_head, recv_high, recv_pid,
           window_size,
-          flow_state, reject_exception, rejected_at,
+          flow_state, reject_exception, rejected_at, waiting_rej,
           link_state, retry_count, rejects, disconnect_requested, disc_owed, reestablishes,
           acknowledged, recall, requeued,
           peer_vs, peer_va, peer_sent,
@@ -248,27 +259,33 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
 \* Transmit-side helpers
 \* ================================================================
 
+\* The slots of a ring, and a ring with nothing in it.
+Slots == 0..(MaxWindowSize - 1)
+NoFrames == [i \in Slots |-> FALSE]
+NoPids == [i \in Slots |-> "Normal"]
+
 TxSlotIndex(ns) ==
-    (tx_head + ModSub(ns, tx_low)) % window_size
+    (tx_head + ModSub(ns, tx_low)) % MaxWindowSize
 
 TxOutstanding == ModSub(tx_high, tx_low)
-TxWindowFull == TxOutstanding = window_size
-TxSlotCount == Cardinality({i \in 0..(window_size - 1) : tx_pending[i]})
+\* More may be outstanding than the window, when an XID made it smaller.
+TxWindowFull == TxOutstanding >= window_size
+TxSlotCount == Cardinality({i \in Slots : tx_pending[i]})
 
 \* Acknowledge up to nr: clear tx_pending slots, advance tx_head and tx_low.
 TxAckUpTo(nr) ==
     LET count == ModSub(nr, tx_low) IN
-    /\ tx_pending' = [i \in 0..(window_size - 1) |->
+    /\ tx_pending' = [i \in Slots |->
             IF \E k \in 0..(count - 1) :
-                i = (tx_head + k) % window_size
+                i = (tx_head + k) % MaxWindowSize
             THEN FALSE
             ELSE tx_pending[i]]
-    /\ tx_pid' = [i \in 0..(window_size - 1) |->
+    /\ tx_pid' = [i \in Slots |->
             IF \E k \in 0..(count - 1) :
-                i = (tx_head + k) % window_size
+                i = (tx_head + k) % MaxWindowSize
             THEN "Normal"  \* cleared slot, PID irrelevant
             ELSE tx_pid[i]]
-    /\ tx_head' = (tx_head + count) % window_size
+    /\ tx_head' = (tx_head + count) % MaxWindowSize
     /\ tx_low' = nr
     /\ reestablishes' = 0
     /\ acknowledged' = TRUE
@@ -278,23 +295,39 @@ TxAckUpTo(nr) ==
 \* ================================================================
 
 RxSlotIndex(ns) ==
-    (recv_head + ModSub(ns, recv_read)) % window_size
+    (recv_head + ModSub(ns, recv_read)) % MaxWindowSize
 
 RecvWindowExtent == ModSub(recv_high, recv_read)
 RecvWindowEmpty == recv_high = recv_read
 
-\* What the buffer holds: a full one is what RNR tells the peer
-\* about, and a window with a hole in it has room for the frame that
-\* fills the hole however far its extent reaches.
-RecvWindowFull == \A i \in 0..(window_size - 1) : recv_buf[i] = TRUE
+\* How far past the read cursor a frame may be and be held: the window,
+\* or what was held when an XID made the window smaller (reach).
+RecvReach == IF RecvWindowExtent > window_size THEN RecvWindowExtent ELSE window_size
+
+\* Whether a buffer from read to high is full at a window of ws: it
+\* holds as much as the window or more, which is what RNR tells the peer
+\* about, and has no hole, since one with a hole has room for the frame
+\* that fills it however far its extent reaches (is_full).
+FullAt(ws, buf, read, high) ==
+    LET held == Cardinality({i \in Slots : buf[i]})
+    IN  held >= ws /\ held = ModSub(high, read)
+
+RecvWindowFull == FullAt(window_size, recv_buf, recv_read, recv_high)
+
+\* What a change in the room for frames calls for (room_changed): RNR
+\* when the window is now full and was not, RR when it was and is not.
+RoomChanged(full) ==
+    /\ flow_state' = IF full THEN SetRxBusy(flow_state) ELSE ClearRxBusy(flow_state)
+    /\ outbox_rr' = IF IsRxBusy(flow_state) /\ ~full THEN 1 ELSE outbox_rr
+    /\ outbox_other' = outbox_other + (IF full /\ ~IsRxBusy(flow_state) THEN 1 ELSE 0)
 
 \* V(R): the read cursor plus the run of frames with no hole in it.
 \* A frame is acknowledged when it arrives, not when the session
 \* reads it, so this is what N(R) reports.
 RunOf(buf, head) ==
-    CHOOSE k \in 0..window_size :
-        /\ \A j \in 0..(k - 1) : buf[(head + j) % window_size] = TRUE
-        /\ (k = window_size \/ buf[(head + k) % window_size] = FALSE)
+    CHOOSE k \in 0..MaxWindowSize :
+        /\ \A j \in 0..(k - 1) : buf[(head + j) % MaxWindowSize] = TRUE
+        /\ (k = MaxWindowSize \/ buf[(head + k) % MaxWindowSize] = FALSE)
 
 VrOf(buf, head, read) == (read + RunOf(buf, head)) % Modulus
 
@@ -306,7 +339,7 @@ Vr == VrOf(recv_buf, recv_head, recv_read)
 RejectOutOfSequence ==
     IF reject_exception
     THEN UNCHANGED <<reject_vars, outbox_rr, outbox_other>>
-    ELSE /\ reject_exception' = TRUE /\ rejected_at' = Vr
+    ELSE /\ reject_exception' = TRUE /\ rejected_at' = Vr /\ waiting_rej' = "Reject"
          /\ outbox_rr' = 0
          /\ outbox_other' = outbox_other + 1
 
@@ -320,7 +353,7 @@ InsertIFrame(ns, pid) ==
                 ELSE recv_high
         vr == VrOf(buf, recv_head, recv_read)
         rej == ns # Vr /\ ~reject_exception
-        fills == \A i \in 0..(window_size - 1) : buf[i]
+        fills == FullAt(window_size, buf, recv_read, high)
     IN
     \* Full window (enter_rx_busy).
     IF RecvWindowFull
@@ -328,7 +361,7 @@ InsertIFrame(ns, pid) ==
         /\ flow_state' = SetRxBusy(flow_state)
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_vars, peer_va, outbox_rr, outbox_other>>
     \* In-window, slot empty.
-    ELSE IF distance < window_size /\ recv_buf[RxSlotIndex(ns)] = FALSE
+    ELSE IF distance < RecvReach /\ recv_buf[RxSlotIndex(ns)] = FALSE
     THEN
         /\ recv_buf' = buf
         /\ recv_pid' = [recv_pid EXCEPT ![RxSlotIndex(ns)] = pid]
@@ -340,12 +373,13 @@ InsertIFrame(ns, pid) ==
         \* rejected, whatever gap the frames past it leave: that gap is
         \* the loss already rejected, which the retransmission fills
         \* (4.3.2.3, SDL C4.4c; urf-vrs).  A frame out of sequence is
-        \* rejected unless a REJ stands.
+        \* rejected unless a REJ stands.  A REJ still in the outbox
+        \* when V(R) moves no longer asks for V(R).
         /\ IF ns = Vr
-           THEN reject_exception' = FALSE /\ rejected_at' = 0
+           THEN reject_exception' = FALSE /\ rejected_at' = 0 /\ waiting_rej' = "None"
            ELSE IF reject_exception
            THEN UNCHANGED reject_vars
-           ELSE reject_exception' = TRUE /\ rejected_at' = Vr
+           ELSE reject_exception' = TRUE /\ rejected_at' = Vr /\ waiting_rej' = "Reject"
         \* The frame that fills the window makes the link busy (file, enter_rx_busy).
         /\ outbox_rr' = IF rej THEN 0 ELSE outbox_rr
         /\ outbox_other' = outbox_other + (IF rej THEN 1 ELSE 0)
@@ -358,7 +392,7 @@ InsertIFrame(ns, pid) ==
     \* A copy of a frame held past V(R): a duplicate, out of sequence,
     \* rejected unless a REJ stands (2.2 4.3.2, "REJ ... Out of Sequence
     \* or Duplicate"; SDL C4.4c; state.rs, file).
-    ELSE IF distance < window_size
+    ELSE IF distance < RecvReach
     THEN
         /\ RejectOutOfSequence
         /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>
@@ -380,16 +414,17 @@ InsertIFrame(ns, pid) ==
 Init ==
     /\ recv_read = 0
     /\ window_size \in 1..MaxWindowSize
-    /\ tx_pending = [i \in 0..(window_size - 1) |-> FALSE]
-    /\ tx_pid = [i \in 0..(window_size - 1) |-> "Normal"]
+    /\ tx_pending = NoFrames
+    /\ tx_pid = NoPids
     /\ tx_head = 0  /\ tx_low = 0  /\ tx_high = 0
     /\ outbox_i = 0  /\ outbox_rr = 0  /\ outbox_polls = 0  /\ outbox_other = 0
-    /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
-    /\ recv_pid = [i \in 0..(window_size - 1) |-> "Normal"]
+    /\ recv_buf = NoFrames
+    /\ recv_pid = NoPids
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
     /\ rejected_at = 0
+    /\ waiting_rej = "None"
     /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ rejects = 0
@@ -523,20 +558,31 @@ PeerSendsRnr ==
 \* Peer polls: an RR or I command with P=1.  Answered at once with
 \* an RR (or RNR) response, F=1, at V(R) (answer_poll), which nothing
 \* later takes out of the outbox; an RR takes the place of a plain one
-\* (push_rr), and any owed acknowledgment is discharged with it.  The
+\* (push_rr), and any owed acknowledgment is discharged with it.  A REJ
+\* at V(R) that has not gone out yet is taken from the outbox and sent
+\* as the answer, F=1, unless we are busy (waiting_rej), and one that
+\* waits as the answer to a poll before answers this one too, so that
+\* the peer is asked once for what it must send again.  The
 \* enquiry is answered in TimerRecovery too, without ending our own
 \* recovery: only a *response* with F=1 does that (FinalResponse).
 PeerPolls ==
     /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ outbox_polls' = outbox_polls + 1
     /\ outbox_rr' = IF IsRxBusy(flow_state) THEN outbox_rr ELSE 0
+    /\ IF waiting_rej = "None" \/ IsRxBusy(flow_state)
+       THEN /\ outbox_polls' = outbox_polls + 1
+            /\ UNCHANGED <<outbox_other, waiting_rej>>
+       ELSE IF waiting_rej = "Reject"
+       THEN /\ outbox_polls' = outbox_polls + 1
+            /\ outbox_other' = outbox_other - 1
+            /\ waiting_rej' = "Answer"
+       ELSE UNCHANGED <<outbox_polls, outbox_other, waiting_rej>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_other,
+                    outbox_i,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
-                    window_size, flow_state, reject_vars,
+                    window_size, flow_state, reject_exception, rejected_at,
                     link_state, retry_count,
                     peer_vs, peer_va, peer_sent,
                     decompress_buf, compression_losses, peer_in_batch,
@@ -557,7 +603,8 @@ BatchAfter(pid) ==
       [] pid = "Normal"          -> peer_in_batch
 
 \* The peer's record of a frame it has sent, kept for as long as it may
-\* send it again: its last window_size frames.  A well-behaved peer's
+\* send it again: as many of its last as the window, or as it had kept
+\* when an XID made the window smaller.  A well-behaved peer's
 \* (wb) copy carries the PID the frame had; any other peer's may carry
 \* any, so its record holds none.
 Remember(wb, pid) ==
@@ -678,20 +725,17 @@ SessionConsumes(wb) ==
     /\ recv_pid' = [recv_pid EXCEPT ![recv_head] = "Normal"]
     /\ last_consumed' = recv_pid[recv_head]
     /\ LET pid == recv_pid[recv_head]
-           next_head == (recv_head + 1) % window_size
+           next_head == (recv_head + 1) % MaxWindowSize
            next_read == ModNext(recv_read)
            \* Common: clear slot, advance head and the read cursor; a
-           \* busy link is busy no more, and says so with RR.
+           \* busy link is busy no more, and says so with RR, unless it
+           \* still holds a window of frames or more.
            AdvanceRecv ==
                /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
                /\ recv_head' = next_head
                /\ recv_read' = next_read
                /\ UNCHANGED peer_va
-               /\ flow_state' =
-                   IF IsRxBusy(flow_state)
-                   THEN ClearRxBusy(flow_state)
-                   ELSE flow_state
-               /\ outbox_rr' = IF IsRxBusy(flow_state) THEN 1 ELSE outbox_rr
+               /\ RoomChanged(FullAt(window_size, recv_buf', recv_read', recv_high))
                /\ UNCHANGED reject_vars
        IN
        CASE
@@ -745,7 +789,7 @@ SessionConsumes(wb) ==
 
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    outbox_i, outbox_other, outbox_polls,
+                    outbox_i, outbox_polls,
                     recv_high, window_size, retry_count,
                     peer_vs, peer_sent, peer_in_batch>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes, acknowledged, recall>>
@@ -798,10 +842,11 @@ DrainOutbox ==
     /\ outbox_rr' = 0
     /\ outbox_polls' = 0
     /\ outbox_other' = 0
+    /\ waiting_rej' = "None"
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
-                    window_size, flow_state, reject_vars,
+                    window_size, flow_state, reject_exception, rejected_at,
                     link_state, retry_count,
                     peer_vs, peer_va, peer_sent,
                     decompress_buf, compression_losses, peer_in_batch,
@@ -924,45 +969,33 @@ FinalResponse ==
 \* XID parameter negotiation
 \* ================================================================
 
-\* XID changes window size (and potentially other params).
-\* Precondition: nothing to lose -- both numberings at zero, the
-\* receive window empty and nothing outstanding or waiting to go out
-\* (Windows::untouched).  A link in timer recovery answers an XID as
-\* one that is up does (link.rs, unnumbered_on).  This models
-\* apply_negotiated_params in the Rust code; with anything to lose the
-\* windows stay as they are, which changes nothing here
-\* (ukza-831.96.25).
+\* An XID on a link that is up settles the window size again, in place
+\* (Windows::resize), whatever is outstanding or held.  A link in timer
+\* recovery answers an XID as one that is up does (link.rs,
+\* unnumbered_on).  Frames outstanding past a smaller window stay
+\* outstanding, and no new one goes until they are fewer than it.
+\* Frames held past a smaller window stay held, with the gap before
+\* them if there is one, and the frames that fill the gap are still
+\* taken.  A window that is full at its new size and was not at its old
+\* says RNR, and one that has room again says RR.  The peer still sends
+\* again what it had sent, however small the window is now.
 XidNegotiate ==
     /\ UNCHANGED requeued
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ tx_high = 0  /\ recv_read = 0  /\ tx_low = 0
-    /\ RecvWindowEmpty
-    /\ TxOutstanding = 0
-    /\ outbox_i = 0 /\ outbox_rr = 0 /\ outbox_polls = 0 /\ outbox_other = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
-        /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
-        /\ recv_pid' = [i \in 0..(new_ws - 1) |-> "Normal"]
-        /\ recv_head' = 0
-        /\ recv_high' = 0
-        /\ tx_pending' = [i \in 0..(new_ws - 1) |-> FALSE]
-        /\ tx_pid' = [i \in 0..(new_ws - 1) |-> "Normal"]
-        /\ tx_head' = 0
-        \* The peer's window is the new one too.
-        /\ peer_sent' = IF Len(peer_sent) > new_ws
-                        THEN SubSeq(peer_sent, Len(peer_sent) - new_ws + 1, Len(peer_sent))
-                        ELSE peer_sent
-    /\ tx_low' = 0
-    /\ tx_high' = 0
-    /\ decompress_buf' = 0
+        /\ RoomChanged(FullAt(new_ws, recv_buf, recv_read, recv_high))
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<recv_read, flow_state, reject_vars,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_polls,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    reject_vars,
                     link_state, retry_count,
-                    peer_vs, peer_va,
-                    compression_losses, peer_in_batch,
-                    delivered, up, outbox_i, outbox_rr, outbox_other, outbox_polls, last_consumed>>
+                    peer_vs, peer_va, peer_sent,
+                    decompress_buf, compression_losses, peer_in_batch,
+                    delivered, up, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes, acknowledged, recall>>
 
 \* ================================================================
@@ -972,18 +1005,19 @@ XidNegotiate ==
 \* Helper: reset connected-mode variables to initial state.
 ResetConnectedState(ws) ==
     /\ requeued' = FALSE
-    /\ tx_pending' = [i \in 0..(ws - 1) |-> FALSE]
-    /\ tx_pid' = [i \in 0..(ws - 1) |-> "Normal"]
+    /\ tx_pending' = NoFrames
+    /\ tx_pid' = NoPids
     /\ tx_head' = 0  /\ tx_low' = 0  /\ tx_high' = 0
     /\ outbox_i' = 0  /\ outbox_rr' = 0  /\ outbox_polls' = 0  /\ outbox_other' = 0
     /\ recv_read' = 0
     /\ window_size' = ws
-    /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
-    /\ recv_pid' = [i \in 0..(ws - 1) |-> "Normal"]
+    /\ recv_buf' = NoFrames
+    /\ recv_pid' = NoPids
     /\ recv_head' = 0  /\ recv_high' = 0
     /\ flow_state' = "Ready"
     /\ reject_exception' = FALSE
     /\ rejected_at' = 0
+    /\ waiting_rej' = "None"
     /\ retry_count' = 0
     \* Every link starts from Conditions::default (state.rs).
     /\ rejects' = 0
@@ -1424,24 +1458,25 @@ Next == NextFor(FALSE)
 \* Each variable's type.  The bounds a count must keep are invariants of
 \* their own below, checked rather than assumed here (ukza-831.96.27).
 TypeOK ==
-    /\ tx_pending \in [0..(window_size - 1) -> BOOLEAN]
-    /\ tx_pid \in [0..(window_size - 1) -> PidTypes]
+    /\ tx_pending \in [Slots -> BOOLEAN]
+    /\ tx_pid \in [Slots -> PidTypes]
     /\ tx_low \in 0..(Modulus - 1)
     /\ tx_high \in 0..(Modulus - 1)
-    /\ tx_head \in 0..(window_size - 1)
+    /\ tx_head \in Slots
     /\ outbox_i \in Nat
     /\ outbox_rr \in Nat
     /\ outbox_polls \in Nat
     /\ outbox_other \in Nat
-    /\ recv_buf \in [0..(window_size - 1) -> BOOLEAN]
-    /\ recv_pid \in [0..(window_size - 1) -> PidTypes]
+    /\ recv_buf \in [Slots -> BOOLEAN]
+    /\ recv_pid \in [Slots -> PidTypes]
     /\ recv_read \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
-    /\ recv_head \in 0..(window_size - 1)
+    /\ recv_head \in Slots
     /\ window_size \in 1..MaxWindowSize
     /\ flow_state \in FlowStates
     /\ reject_exception \in BOOLEAN
     /\ rejected_at \in 0..(Modulus - 1)
+    /\ waiting_rej \in WaitingRejs
     /\ link_state \in LinkStates
     /\ retry_count \in Nat
     /\ rejects \in Nat
@@ -1465,9 +1500,14 @@ TypeOK ==
 \* Connected-mode invariants apply in Connected and TimerRecovery.
 ActiveLink == link_state \in {"Connected", "TimerRecovery"}
 
-\* Send window bounded.
+\* No more is outstanding than the widest window.
 TxSendWindowBounded ==
-    ActiveLink => TxOutstanding <= window_size
+    ActiveLink => TxOutstanding <= MaxWindowSize
+
+\* A new frame goes only while fewer than the window are outstanding,
+\* whatever an XID left outstanding past it.
+SendsWithinWindow ==
+    [][ActiveLink' /\ TxOutstanding' > TxOutstanding => TxOutstanding' <= window_size']_vars
 
 \* Ring buffer slot count matches outstanding.
 TxPendingMatchesOutstanding ==
@@ -1485,16 +1525,21 @@ AtMostOneRR ==
 \* (ukza-831.96).
 TxNoSlotAliasing ==
     ActiveLink =>
-        \A i \in 0..(window_size - 1) :
-            tx_pending[i] <=> (i - tx_head + window_size) % window_size < TxOutstanding
+        \A i \in Slots :
+            tx_pending[i] <=> (i - tx_head + MaxWindowSize) % MaxWindowSize < TxOutstanding
 
 RecvWindowBounded ==
-    ActiveLink => RecvWindowExtent <= window_size
+    ActiveLink => RecvWindowExtent <= MaxWindowSize
+
+\* What is held reaches further only within the window.
+HoldsWithinWindow ==
+    [][ActiveLink' /\ RecvWindowExtent' > RecvWindowExtent
+       => RecvWindowExtent' <= window_size']_vars
 
 EmptyImpliesClear ==
     ActiveLink =>
         (RecvWindowEmpty =>
-            \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE)
+            \A i \in Slots : recv_buf[i] = FALSE)
 
 \* What we owe the peer is what has arrived, not what the session has
 \* read: the tracked V(A) and the one derived from the buffer are the
@@ -1518,16 +1563,22 @@ SessionBound ==
 \* of the extent is held: what was received past it is in the buffer.
 RxNoAliasing ==
     ActiveLink =>
-        /\ \A i \in 0..(window_size - 1) :
-               recv_buf[i] => (i - recv_head + window_size) % window_size < RecvWindowExtent
+        /\ \A i \in Slots :
+               recv_buf[i] => (i - recv_head + MaxWindowSize) % MaxWindowSize < RecvWindowExtent
         /\ RecvWindowExtent > 0 =>
-               recv_buf[(recv_head + RecvWindowExtent - 1) % window_size]
+               recv_buf[(recv_head + RecvWindowExtent - 1) % MaxWindowSize]
 
 \* A REJ that stands still asks for V(R): V(R) moves only when the
 \* frame it waits for arrives, and that frame ends the exception, so
 \* the next loss is rejected in its turn (ukza-831.96.17).
 RejectAsksForVr ==
     ActiveLink /\ reject_exception => rejected_at = Vr
+
+\* A REJ that waits to go is in the outbox, and the exception it was
+\* sent for stands.
+WaitingRejStands ==
+    /\ waiting_rej = "Reject" => reject_exception /\ outbox_other > 0
+    /\ waiting_rej = "Answer" => reject_exception /\ outbox_polls > 0
 
 \* The retry count never exceeds N2.
 RetryBounded == retry_count <= MaxRetries
@@ -1555,8 +1606,8 @@ ReestablishBounded == reestablishes <= 1
 \* lets it go.
 RecallOnlyWhileReleasing == recall => link_state = "AwaitingRelease"
 
-\* The peer holds no more frames to send again than its window.
-PeerSentBounded == Len(peer_sent) <= window_size
+\* The peer holds no more frames to send again than the widest window.
+PeerSentBounded == Len(peer_sent) <= MaxWindowSize
 
 \* The frame V(R) waits for is never answered with REJ, whatever gap
 \* the frames held past it leave: that gap is the loss already
@@ -1614,6 +1665,7 @@ SafetyInvariant ==
     /\ RxBusyOnlyWhenFull
     /\ RxNoAliasing
     /\ RejectAsksForVr
+    /\ WaitingRejStands
     /\ RetryBounded
     /\ RejectsBounded
     /\ RequeuedOnlyWhileAsking
@@ -1651,19 +1703,29 @@ RetriesOnlyGrowInRecovery ==
     [][link_state = "TimerRecovery" /\ link_state' = "TimerRecovery"
        => retry_count' >= retry_count]_vars
 
+\* A poll finds the REJ that asks for V(R) still in the outbox, and the
+\* REJ goes as the answer.
+RejBecomesAnswer ==
+    /\ waiting_rej = "Reject" /\ waiting_rej' = "Answer"
+    /\ outbox_other' = outbox_other - 1
+    /\ outbox_polls' = outbox_polls + 1
+
 \* Nothing queued but a plain RR is taken out of the outbox but by
 \* sending it: an answer to a poll, a REJ, an RNR, a DM and an I frame
-\* each go (ukza-831.96.40).  A link that starts over starts with none.
+\* each go (ukza-831.96.40), the REJ a poll finds waiting as the answer
+\* to it.  A link that starts over starts with none.
 QueuedFramesGo ==
     [][\/ outbox_i' < outbox_i
        \/ outbox_polls' < outbox_polls
-       \/ outbox_other' < outbox_other
+       \/ outbox_other' < outbox_other /\ ~RejBecomesAnswer
        => outbox_i' + outbox_rr' + outbox_polls' + outbox_other' = 0]_vars
 
-\* A link that was busy says it is not with RR when a slot comes free
-\* (take_rx_data).
+\* A link that was busy says it is not with RR when a take or a wider
+\* window makes room (take_rx_data, room_changed).
 BusyEndsWithRR ==
-    [][SessionConsumes(FALSE) /\ IsRxBusy(flow_state) => outbox_rr' = 1]_vars
+    [][(SessionConsumes(FALSE) \/ XidNegotiate)
+          /\ IsRxBusy(flow_state) /\ ~IsRxBusy(flow_state')
+       => outbox_rr' = 1]_vars
 
 \* 10. A well-behaved peer never loses a batch: under WellBehavedSpec,
 \* whose peer sends no Normal frame inside a batch and whose batches
