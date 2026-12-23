@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(
             sent,
             [
-                "is: N0CALL-5>APBPQR,WIDE1-1,WIDE2-1::W1AW     :hello there{1",
+                "is: N0CALL-5>APBPQR,TCPIP*::W1AW     :hello there{1",
                 "vhf0: :W1AW     :hello there{1",
             ]
         );
@@ -1184,7 +1184,7 @@ mod tests {
         let message = "W2XX>APRS,TCPIP*,qAC,T2TEST::N7LEM-9  :hello{42";
         assert_eq!(
             said(igate.process_is_packet(message, T)),
-            ["is: N7LEM-9>APBPQR::W2XX     :ack42"]
+            ["is: N7LEM-9>APBPQR,TCPIP*::W2XX     :ack42"]
         );
         assert_eq!(said(igate.process_is_packet(message, T + 1)), Vec::<String>::new());
     }
@@ -1227,7 +1227,7 @@ mod tests {
         assert_eq!(
             said(igate.tick(T)),
             [
-                "is: N7LEM-9>APBPQR:;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
+                "is: N7LEM-9>APBPQR,TCPIP*:;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
                 "vhf: ;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
             ]
         );
@@ -1235,7 +1235,7 @@ mod tests {
         assert_eq!(
             said(igate.tick(T + 600)),
             [
-                "is: N7LEM-9>APBPQR:;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
+                "is: N7LEM-9>APBPQR,TCPIP*:;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
                 "vhf: ;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
             ]
         );
@@ -1248,7 +1248,7 @@ mod tests {
         assert_eq!(
             igate.kill_object("LEMFEST", T + 60).map(said),
             Some(vec![
-                "is: N7LEM-9>APBPQR:;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
+                "is: N7LEM-9>APBPQR,TCPIP*:;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
                 "vhf: ;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
             ])
         );
@@ -1343,7 +1343,7 @@ mod tests {
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
             [
-                "is: N7LEM-9>APBPQR:!4736.00N/12218.00W_180/005t072",
+                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W_180/005t072",
                 "vhf: !4736.00N/12218.00W_180/005t072",
             ]
         );
@@ -1359,7 +1359,7 @@ mod tests {
         let igate = weather_station(None, false);
         assert_eq!(
             said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
-            ["is: N7LEM-9>APBPQR:_01150800c180s005t072", "vhf: _01150800c180s005t072"]
+            ["is: N7LEM-9>APBPQR,TCPIP*:_01150800c180s005t072", "vhf: _01150800c180s005t072"]
         );
         let igate = weather_station(None, true);
         assert_eq!(said(igate.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());
@@ -1401,7 +1401,7 @@ mod tests {
         igate.fix(at(STOPPED));
         assert_eq!(
             said(igate.tick(T + 1801)),
-            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>", "vhf: !4736.00N/12218.00W>"]
+            ["is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W>", "vhf: !4736.00N/12218.00W>"]
         );
     }
 
@@ -1420,7 +1420,10 @@ mod tests {
         igate.fix(at(EAST_AT_70));
         assert_eq!(
             said(igate.tick(T)),
-            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>090/070", "vhf: !4736.00N/12218.00W>090/070"]
+            [
+                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W>090/070",
+                "vhf: !4736.00N/12218.00W>090/070"
+            ]
         );
         assert_eq!(said(igate.tick(T + 59)), Vec::<String>::new());
         assert_eq!(said(igate.tick(T + 60)).len(), 2);
@@ -1435,7 +1438,10 @@ mod tests {
         assert_eq!(said(igate.tick(T + 14)), Vec::<String>::new());
         assert_eq!(
             said(igate.tick(T + 15)),
-            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>180/030", "vhf: !4736.00N/12218.00W>180/030"]
+            [
+                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W>180/030",
+                "vhf: !4736.00N/12218.00W>180/030"
+            ]
         );
         assert_eq!(said(igate.tick(T + 16)), Vec::<String>::new(), "a turn is turned once");
     }
@@ -1452,7 +1458,10 @@ mod tests {
         assert_eq!(said(igate.tick(T)), Vec::<String>::new());
         assert_eq!(
             said(igate.tick(T + 600)),
-            ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W#PHG5130", "vhf: !4736.00N/12218.00W#PHG5130"],
+            [
+                "is: N7LEM-9>APBPQR,TCPIP*:!4736.00N/12218.00W#PHG5130",
+                "vhf: !4736.00N/12218.00W#PHG5130"
+            ],
             "a fix without a GPS feed configured moves nothing"
         );
     }
