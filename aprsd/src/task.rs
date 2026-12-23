@@ -332,6 +332,37 @@ mod tests {
         );
     }
 
+    async fn client_of(
+        tx: tokio::sync::mpsc::Sender<Command>,
+    ) -> aprs_api::aprs_client::AprsClient<tonic::transport::Channel> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(crate::serve::Service::server(Handle::new(tx, None)))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        aprs_api::aprs_client::AprsClient::new(urf::dial::dial_lazy(&at.into()))
+    }
+
+    #[tokio::test]
+    async fn a_message_to_a_receive_only_station_is_refused_through_the_service() {
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                if let Command::SendMessage { reply, .. } = command {
+                    let _ = reply.send(Err(aprsd::igate::ReceiveOnly));
+                }
+            }
+        });
+        let message = aprs_api::SendMessageRequest { addressee: "W1AW".into(), text: "hi".into() };
+        let status = client_of(tx).await.send_message(message).await.unwrap_err();
+        assert_eq!(
+            (status.code(), status.message()),
+            (tonic::Code::FailedPrecondition, "aprsd is configured to receive only")
+        );
+    }
+
     #[tokio::test]
     async fn an_object_is_killed_through_the_service() {
         let (tx, mut commands) = tokio::sync::mpsc::channel(1);
@@ -342,14 +373,7 @@ mod tests {
                 }
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
-        tokio::spawn(
-            tonic::transport::Server::builder()
-                .add_service(crate::serve::Service::server(Handle::new(tx, None)))
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
-        );
-        let mut client = aprs_api::aprs_client::AprsClient::new(urf::dial::dial_lazy(&at.into()));
+        let mut client = client_of(tx).await;
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "LEMFEST".into() });
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });

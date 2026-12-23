@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn a_queued_message_is_sent_with_its_number_and_acknowledged_by_the_addressee() {
         let mut igate = Igate::new(test_config());
-        assert_eq!(igate.queue_message("W1AW", "hello there", 1000), "1");
+        assert_eq!(igate.queue_message("W1AW", "hello there", 1000), Ok("1".to_owned()));
         let sent: Vec<String> = igate
             .tick(1000)
             .into_iter()
@@ -1109,7 +1109,7 @@ mod tests {
     #[test]
     fn a_message_is_transmitted_through_the_beacons_path() {
         let mut igate = with_paths();
-        igate.queue_message("W1AW", "hello", T);
+        igate.queue_message("W1AW", "hello", T).unwrap();
         assert_eq!(paths(igate.tick(T)), [["WIDE1-1", "WIDE2-2"]]);
     }
 
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn an_ack_or_rej_addressed_to_another_station_leaves_our_message_pending() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W1AW", "hello", T), "1");
+        assert_eq!(igate.queue_message("W1AW", "hello", T), Ok("1".to_owned()));
         for answer in [":W2XX     :ack1", ":W2XX     :rej1"] {
             assert_eq!(heard(&mut igate, answer), [format!("is: W1AW>APRS,qAR,N7LEM-9:{answer}")]);
         }
@@ -1154,7 +1154,7 @@ mod tests {
     #[test]
     fn a_reply_ack_acknowledges_our_message_and_is_acknowledged() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W1AW", "hello", T), "1");
+        assert_eq!(igate.queue_message("W1AW", "hello", T), Ok("1".to_owned()));
         assert_eq!(
             heard(&mut igate, ":N7LEM-9  :hello yourself{7}1"),
             [
@@ -1180,7 +1180,7 @@ mod tests {
     #[test]
     fn an_ack_from_aprs_is_delivers_our_message() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W2XX", "hello", T), "1");
+        assert_eq!(igate.queue_message("W2XX", "hello", T), Ok("1".to_owned()));
         assert_eq!(
             said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :ack1", T)),
             [r#"MessageDelivered { msg_no: "1" }"#]
@@ -1199,6 +1199,14 @@ mod tests {
             said(igate.process_is_packet("W2XX>APRS,TCPIP*::N7LEM-9  :hello{42", T)),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_receive_only_station_queues_no_message() {
+        let mut igate = with_an_object(true);
+        assert_eq!(igate.queue_message("W1AW", "hello", T), Err(ReceiveOnly));
+        assert_eq!(said(igate.tick(T)), Vec::<String>::new());
+        assert_eq!(igate.messages.pending_count(), 0);
     }
 
     #[test]
