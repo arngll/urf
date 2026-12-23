@@ -33,7 +33,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -78,6 +78,8 @@ const LINK_HIGH_WATER: usize = 64;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
+
+const RELINK_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 
 const INVALID_FOR_STATE_P1: u8 = 20;
 const INVALID_FOR_STATE_P2: u8 = 21;
@@ -552,7 +554,7 @@ impl Rose {
 
     pub(crate) fn begin(&mut self) {
         for via in routed(&self.routes) {
-            self.activate(via);
+            self.activate(via, None);
         }
         self.tend();
     }
@@ -2080,8 +2082,9 @@ impl Rose {
         self.links.open(via, &self.switch, || Neighbor::new(max_calls))
     }
 
-    fn activate(&mut self, via: Via<port::Num>) {
-        if !self.open_link(via) {
+    fn activate(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) {
+        let max_calls = self.max_calls;
+        if !self.links.open_trying(via, &self.switch, tries, || Neighbor::new(max_calls)) {
             self.relink_later(via);
         }
     }
@@ -2100,7 +2103,7 @@ impl Rose {
             self.timers.cancel(Timer::Relink(*withdrawn));
         }
         for &named in after.difference(&before) {
-            self.activate(named);
+            self.activate(named, None);
         }
     }
 
@@ -2181,7 +2184,7 @@ impl Rose {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
                 Timer::T0(via) => self.t0_expired(via),
-                Timer::Relink(via) => self.activate(via),
+                Timer::Relink(via) => self.activate(via, Some(RELINK_TRIES)),
             }
         }
     }

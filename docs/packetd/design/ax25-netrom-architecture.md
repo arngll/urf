@@ -3756,7 +3756,11 @@ for calls wait until it is.  A neighbor that a ROSE route names
 ROSE starts, when a route first names it (`Rose::begin`,
 `Rose::routes_are`), and again after the link is lost, once the
 `out-of-order` period has passed (`Timer::Relink`), so that a neighbor
-nobody can reach is called once a period and not without pause.  That
+nobody can reach is called once a period and not without pause.  The
+first call has all the tries the port allows, but one placed after a
+period sends at most two setup frames, XID and SABM(E) counted together
+(`RELINK_TRIES`), as the router's calls to an INP3 neighbor do, so a
+neighbor that is gone for days takes little of the channel.  That
 link is never let go for being quiet (DP8).  When the last route
 through the neighbor goes, the relink is cancelled and the link is let
 go once quiet, as any other.  ROSE
