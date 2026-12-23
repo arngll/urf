@@ -1129,7 +1129,7 @@ pub struct Connected {
     /// this link.  Unlike the conditions, it starts from how the link
     /// came up.
     pub(crate) taken: Taken,
-    pub(crate) xid_answered: Option<XidAnswered>,
+    pub(crate) xid_answered: Option<NegotiatedParams>,
     pub(crate) data_crossed: bool,
 }
 
@@ -2109,14 +2109,13 @@ impl Connected {
 
     pub(crate) fn on_sabm_after(
         self,
-        xid: Option<XidAnswered>,
+        xid: Option<NegotiatedParams>,
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
-        let Some(xid) = xid else {
-            return self.on_sabm_while_connected(ctx, frame);
-        };
-        let made = xid.on_sabm(ctx, frame, modulus_asked_by(frame));
+        let modulus = modulus_asked_by(frame);
+        ctx.start_over_after(xid, modulus);
+        let made = answering(accept_connection(ctx, frame, modulus), modulus);
         self.started_over(made)
     }
 
@@ -2132,26 +2131,35 @@ impl Connected {
 
     /// XID command received: the peer proposes parameters, as the
     /// caller does once its SABME is taken, or as either end may on a
-    /// link that is up.  What both proposals agree on is applied here,
-    /// and the answer says what was applied, so the peer applies the
-    /// same.  The modulus is not reopened: SABM(E) settled it, and a
-    /// proposal that disagrees with it, or cannot be read, gets the
-    /// defaults at it.
+    /// link that is up.
     pub(crate) fn on_xid_command(&mut self, ctx: &mut LinkContext, frame: &Frame) -> WindowEffects {
         let peer = super::xid::XidParams::parse(frame.info()).ok();
-        let agreed = peer
-            .as_ref()
-            .and_then(|peer| agreed_with(ctx, peer))
-            .map(|agreed| self.compressing_as_it_may(ctx, agreed));
-        self.xid_answered = agreed.as_ref().map(|_| XidAnswered);
-        self.settle(ctx, agreed);
-        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame).with_info(Bytes::from(
-            super::xid::XidParams::from_params(&ctx.params).encode_answer(),
-        ));
+        let agreed = peer.as_ref().map(|peer| self.agreed_with_caller(ctx, peer));
+        if let Some(agreed) = agreed.filter(|agreed| agreed.modulus() == ctx.modulus()) {
+            self.settle(ctx, agreed);
+        }
+        self.xid_answered = agreed;
+        let said = agreed.unwrap_or(ctx.params.with_compression(ctx.compression()));
+        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
+            .with_info(Bytes::from(super::xid::XidParams::from_params(&said).encode_answer()));
         self.windows.tx.push(answer);
         WindowEffects {
             indications: peer.as_ref().map_or_else(Vec::new, doubted),
             ..WindowEffects::NONE
+        }
+    }
+
+    fn agreed_with_caller(
+        &self,
+        ctx: &LinkContext,
+        peer: &super::xid::XidParams,
+    ) -> NegotiatedParams {
+        let ours = super::xid::XidParams::capabilities(&ctx.configured, ctx.version.speaks_v22());
+        let agreed = ours.negotiate(peer);
+        if agreed.modulus() == ctx.modulus() {
+            self.compressing_as_it_may(ctx, agreed)
+        } else {
+            agreed
         }
     }
 
@@ -2167,8 +2175,8 @@ impl Connected {
         }
     }
 
-    fn settle(&mut self, ctx: &mut LinkContext, agreed: Option<NegotiatedParams>) {
-        ctx.settle_proposal(agreed, ctx.params.modulus());
+    fn settle(&mut self, ctx: &mut LinkContext, agreed: NegotiatedParams) {
+        ctx.agree(agreed);
         self.settle_reject_mode(ctx.params.reject_mode);
         self.windows.resize(ctx);
         self.room_changed(ctx);
@@ -2425,7 +2433,7 @@ impl Negotiating {
         }
         let peer = super::xid::XidParams::parse(frame.info()).ok();
         if let Some(agreed) = peer.as_ref().and_then(|peer| agreed_with(ctx, peer)) {
-            self.inner.settle(ctx, Some(agreed));
+            self.inner.settle(ctx, agreed);
         }
         let mut indications = peer.as_ref().map_or_else(Vec::new, doubted);
         if ctx.xid_unanswered {
@@ -2610,6 +2618,13 @@ impl LinkContext {
         self.retime();
     }
 
+    pub(crate) fn start_over_after(&mut self, xid: Option<NegotiatedParams>, modulus: Modulus) {
+        self.start_over(modulus);
+        if let Some(agreed) = xid.filter(|agreed| agreed.modulus() == modulus) {
+            self.agree(agreed);
+        }
+    }
+
     /// Take what a negotiation `agreed`, keeping what XID has no field
     /// for, and wait as long as it says: T1 is the greater of the two
     /// offered (6.3.2) and N1 sizes the longest frame.
@@ -2621,13 +2636,6 @@ impl LinkContext {
     pub(crate) fn agree(&mut self, agreed: NegotiatedParams) {
         self.settle(agreed);
         self.negotiated = true;
-    }
-
-    pub(crate) fn settle_proposal(&mut self, agreed: Option<NegotiatedParams>, modulus: Modulus) {
-        match agreed {
-            Some(agreed) => self.agree(agreed),
-            None => self.settle(NegotiatedParams::defaults_at(modulus)),
-        }
     }
 
     pub fn ask(&mut self, asked: impl Fn(NegotiatedParams) -> NegotiatedParams) {

@@ -573,7 +573,8 @@ PeerSabmWhileConnected ==
 \* answered, whether or not ours is out: ours stays out, and its
 \* response comes to the same values, both ends computing them from the
 \* same two offers.  The modulus is not reopened, the SABM(E) having
-\* settled it.  Under Reopen it is.
+\* settled it: an answer that names the other modulus changes nothing
+\* until a SABM(E) asks for it.  Under Reopen it is.
 PeerXidWhileConnected ==
     /\ state \in Up
     /\ Tick

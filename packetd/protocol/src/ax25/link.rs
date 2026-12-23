@@ -10,10 +10,10 @@ use std::num::NonZeroU8;
 
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
-    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated, Negotiating,
-    Released, Reply, Retry, RoundTrip, SFrame, SabmSent, SabmeRefused, SabmeSent, SabmeTried,
-    Settling, TimerId, TimerRecovery, Timers, Up, WindowEffects, Windows, XidAnswered, XidSent,
-    XidSentT1Result, unasked_ua,
+    Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Negotiated,
+    NegotiatedParams, Negotiating, Released, Reply, Retry, RoundTrip, SFrame, SabmSent,
+    SabmeRefused, SabmeSent, SabmeTried, Settling, TimerId, TimerRecovery, Timers, Up,
+    WindowEffects, Windows, XidAnswered, XidSent, XidSentT1Result, unasked_ua,
 };
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
@@ -964,7 +964,7 @@ fn answered(answer: Answered) -> Transition {
 /// has it.
 fn unnumbered_on(
     mut connected: Connected,
-    xid: Option<XidAnswered>,
+    xid: Option<NegotiatedParams>,
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: Unnumbered,
@@ -1015,7 +1015,7 @@ fn unnumbered_on(
 /// the link over, as 6.3.1 says.
 fn sabm_on(
     mut connected: Connected,
-    xid: Option<XidAnswered>,
+    xid: Option<NegotiatedParams>,
     ctx: &mut LinkContext,
     frame: &Frame,
     kind: UnnumberedKind,

@@ -901,27 +901,35 @@ five seconds to its retry limit and no link was ever made, so LinBPQ
 could place no circuit to us at all once it had heard our NODES.
 
 An XID command received on a connected link is answered the same way
-(`Connected::on_xid_command`): what both proposals agree on is applied
-and the response says what was applied, so the peer applies the same.
-An XID *response* is taken only in `Negotiating`, where a command of
-ours is out; on any other link that is up it answers nothing and is
-dropped.  The modulus is not reopened by a command: the SABM(E) settled it, and a proposal that disagrees with it,
-or cannot be read, gets the defaults at it.  The 1998 text has
+(`Connected::on_xid_command`): the response gives what the peer's offer
+and the port's own settle on, whatever the link runs.  The 1998 text has
 negotiation occur "at any time", so a peer may well ask, and answering
-is what keeps such a station talking.
+is what keeps such a station talking.  Where the modulus agreed is the
+link's own, the rest is applied at once, and the peer applies the same.
+The modulus of a link that is up is not reopened, since its SABM(E)
+settled it.  An agreement at the other modulus therefore changes nothing
+on the link, and the response tells the peer what a SABM(E) for that
+modulus would make.  An XID that cannot be read settles nothing either.
+It is answered with what the link runs, and names compression only where
+the link compresses.  An XID *response* is taken only in `Negotiating`,
+where a command of ours is out; on any other link that is up it answers
+nothing and is dropped.
 
 An XID command on a connected link may also be a peer calling again.
 Section 6.3.2 has a station negotiate before the connection is made, so
 one that has lost its end of the link, by a restart for instance, sends
 XID and then SABM(E) while our end is still up.  If the SABM(E) is the
-next frame from the peer after an XID command whose proposal was agreed,
-the link starts over with what the XID response said, as it would if no
-link had been up (`Connected::on_sabm_after`), and the stations have
-agreed to segment.  The session is told of the reset as of any other.  A
-SABM(E) that comes without an XID, or after some other frame has followed
-the XID, starts the link over with the port's own parameters.  So does
-one that follows an XID on which nothing was agreed: one that could not
-be read, or one that offered only modulo 8 on a link at modulo 128.
+next frame from the peer after the XID command, and asks for the modulus
+that the response named, the link starts over with what the response
+said, as it would if no link had been up (`Connected::on_sabm_after`),
+and the stations have agreed to segment.  This holds whichever modulus
+the old link ran, so a peer that speaks only modulo 8 gets the same link
+by calling again on one still up at modulo 128 as by calling where there
+is none.  The session is told of the reset as of any other.  A SABM(E)
+that comes without an XID, or after some other frame has followed the
+XID, starts the link over with the port's own parameters.  So does one
+that asks for the modulus the response did not name, and one that
+follows an XID that could not be read.
 
 The rule forgets the XID on any other frame from the peer because a
 frame between the two means the peer was still using the old link when
