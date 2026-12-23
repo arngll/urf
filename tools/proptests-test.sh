@@ -61,6 +61,12 @@ fn write_onto(head: &Head, out: &mut Vec<u8>) -> Result<(), Error> { Ok(()) }
 fn write_through(data: &[u8]) -> Result<(), Error> { Ok(()) }
 fn relink(packet: &[u8]) -> Result<Vec<u8>, Error> { Err(Error) }
 fn checksum(bytes: &[u8]) -> u16 { 0 }
+fn compress(packet: &[u8]) -> Vec<u8> { Vec::new() }
+fn decompress(bytes: &[u8]) -> Result<Vec<u8>, Error> { Err(Error) }
+fn unpack(frame: &[u8]) -> Result<Unpacked<'_>, Error> { Err(Error) }
+fn udp_compressed(payload: &[u8]) -> Option<Vec<u8>> { None }
+fn cut(datagram: &[u8], tag: u16) -> Vec<Vec<u8>> { Vec::new() }
+fn cut_line(line: &str) -> (&str, &str) { ("", "") }
 EOF
 cat >"$fixture/c.rs" <<'EOF'
 struct Eui([u8; 6]);
@@ -75,6 +81,33 @@ impl From<[u8; 32]> for Key {
     fn from(octets: [u8; 32]) -> Self { Self(octets) }
 }
 EOF
+cat >"$fixture/d.rs" <<'EOF'
+struct Device;
+impl Device {
+    async fn read(&self) -> io::Result<Bytes> { Err(Error) }
+    async fn write(&self, packet: &[u8]) -> io::Result<()> { Ok(()) }
+}
+struct Head;
+impl Head {
+    async fn read(input: &mut Input) -> Result<Self, Error> { Err(Error) }
+}
+struct Line;
+impl Line {
+    fn write(&self, packet: Bytes) -> Result<(), Error> { Ok(()) }
+}
+struct Tail;
+impl Tail {
+    fn write(&self, out: &mut BytesMut) -> Result<(), Error> { Ok(()) }
+}
+struct Sender;
+impl Sender {
+    fn frame(&self, payload: Bytes) -> Send { Send }
+}
+struct Beacon;
+impl Beacon {
+    fn frame(&self) -> (Info, Vec<u8>) { (Info, Vec::new()) }
+}
+EOF
 codecs() {
   (cd "$fixture" && ast-grep scan --rule "$OLDPWD/tools/proptests-codecs.yml" --json=stream "$1") |
     jq -s -c '[.[] | "\(.file)::\(.metaVariables.single.T.text)"] | unique'
@@ -82,9 +115,11 @@ codecs() {
 found=$(codecs a.rs)
 functions=$(codecs b.rs)
 octets=$(codecs c.rs)
+methods=$(codecs d.rs)
 
 report=$(jq -nc -L tools --argjson found "${found:-null}" \
-  --argjson functions "${functions:-null}" --argjson octets "${octets:-null}" '
+  --argjson functions "${functions:-null}" --argjson octets "${octets:-null}" \
+  --argjson methods "${methods:-null}" '
   include "proptests";
   def tested: {round_trip: "p a::rt", never_panics: "p a::np"};
   def tests: ["p a::rt", "p a::np"];
@@ -144,14 +179,19 @@ report=$(jq -nc -L tools --argjson found "${found:-null}" \
      got: $found,
      want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Pid", "a.rs::Soft", "a.rs::Station"]},
 
-    {name: "a free function that parses, writes or relinks is a codec when it takes or gives bytes",
+    {name: "a free function that parses, writes, relinks, compresses or cuts is a codec when it takes or gives bytes",
      got: $functions,
-     want: ["b.rs::header", "b.rs::parse", "b.rs::parse_upper", "b.rs::relink", "b.rs::write",
-            "b.rs::write_onto"]},
+     want: ["b.rs::compress", "b.rs::cut", "b.rs::decompress", "b.rs::header", "b.rs::parse",
+            "b.rs::parse_upper", "b.rs::relink", "b.rs::udp_compressed", "b.rs::unpack",
+            "b.rs::write", "b.rs::write_onto"]},
 
     {name: "a type made from octets is a codec when it gives them back",
      got: $octets,
-     want: ["c.rs::Eui"]}
+     want: ["c.rs::Eui"]},
+
+    {name: "a method that moves bytes to or from an open device or link, or makes a frame of no bytes, is no codec",
+     got: $methods,
+     want: ["d.rs::Beacon", "d.rs::Head", "d.rs::Tail"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
