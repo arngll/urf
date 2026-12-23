@@ -152,21 +152,33 @@ impl Ax25 {
         shell.carrier(bound);
     }
 
+    fn answered(
+        &mut self,
+        now: Instant,
+        from: station::Id,
+        circuit: u64,
+    ) -> Vec<circuits::Action<station::Id>> {
+        let Some(released) = self.circuits.answered(now, from) else {
+            self.circuits.read(now, circuit);
+            return Vec::new();
+        };
+        self.side.adopt(from, circuit);
+        released
+    }
+
     async fn connected(&mut self, shell: &mut impl Services, heard: Heard) -> Option<Heard> {
         let now = shell.now();
         let steered = match heard {
             Heard::Connected(to) => self.circuits.connected(now, to),
-            Heard::Answered { from, circuit } => match self.circuits.answered(now, from) {
-                Some(released) => {
-                    self.side.adopt(from, circuit);
-                    released
-                }
-                None => Vec::new(),
-            },
+            Heard::Answered { from, circuit } => self.answered(now, from, circuit),
+            Heard::Spare(circuit) => {
+                self.circuits.read(now, circuit);
+                Vec::new()
+            }
             Heard::Failed(to) => self.circuits.failed(now, to),
             Heard::Closed(to) => self.circuits.closed(to),
-            Heard::Carried { from, packet } => {
-                self.circuits.carried(now, from);
+            Heard::Carried { from, circuit, packet } => {
+                self.circuits.carried(now, from, circuit);
                 self.write_from(shell, (from, false), Kind::Ipv4, &packet).await;
                 Vec::new()
             }
@@ -190,6 +202,7 @@ impl Ax25 {
             Heard::Bound(_)
             | Heard::Connected(_)
             | Heard::Answered { .. }
+            | Heard::Spare(_)
             | Heard::Failed(_)
             | Heard::Closed(_)
             | Heard::Carried { .. } => {}
@@ -249,6 +262,7 @@ impl Ax25 {
                 circuits::Action::Connect(to) => self.side.connect(to),
                 circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
+                circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
                 circuits::Action::Drop => shell.count(Why::Unsent),
             }

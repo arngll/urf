@@ -15,6 +15,7 @@ pub(crate) enum Action<K> {
     Connect(K),
     Send { to: K, packet: Bytes },
     Disconnect(K),
+    StopReading(u64),
     Write(Vec<u8>),
     Drop,
 }
@@ -27,6 +28,15 @@ enum State {
     Unreachable { until: Instant },
 }
 
+impl State {
+    fn last_carried(&mut self) -> Option<&mut Instant> {
+        match self {
+            Self::Up { last } => Some(last),
+            Self::Connecting { .. } | Self::Closing { .. } | Self::Unreachable { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Crossing {
     Answered,
@@ -37,6 +47,7 @@ pub(crate) enum Crossing {
 pub(crate) struct Circuits<K> {
     crossing: Crossing,
     table: BTreeMap<K, State>,
+    readers: BTreeMap<u64, Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,7 +62,7 @@ fn sent<K>(to: K, held: Option<Held>) -> Vec<Action<K>> {
 
 impl<K: Ord + Copy> Circuits<K> {
     pub(crate) fn new(crossing: Crossing) -> Self {
-        Self { crossing, table: BTreeMap::new() }
+        Self { crossing, table: BTreeMap::new(), readers: BTreeMap::new() }
     }
 
     pub(crate) fn packet(
@@ -114,8 +125,13 @@ impl<K: Ord + Copy> Circuits<K> {
         unreachable.map(Action::Write).into_iter().collect()
     }
 
-    pub(crate) fn carried(&mut self, now: Instant, with: K) {
-        if let Some(State::Up { last }) = self.table.get_mut(&with) {
+    pub(crate) fn read(&mut self, now: Instant, circuit: u64) {
+        self.readers.insert(circuit, now);
+    }
+
+    pub(crate) fn carried(&mut self, now: Instant, with: K, circuit: u64) {
+        let sending = self.table.get_mut(&with).and_then(State::last_carried);
+        if let Some(last) = self.readers.get_mut(&circuit).or(sending) {
             *last = now;
         }
     }
@@ -144,7 +160,9 @@ impl<K: Ord + Copy> Circuits<K> {
             }
             _ => None,
         });
-        idle.collect()
+        let quiet =
+            self.readers.extract_if(.., |_, last| now >= *last + IDLE).map(|(circuit, _)| circuit);
+        idle.chain(quiet.map(Action::StopReading)).collect()
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
@@ -153,11 +171,12 @@ impl<K: Ord + Copy> Circuits<K> {
             State::Unreachable { until } => Some(*until),
             State::Connecting { .. } | State::Closing { .. } => None,
         });
-        due.min()
+        due.chain(self.readers.values().map(|last| *last + IDLE)).min()
     }
 
     pub(crate) fn lost(&mut self) {
         self.table.clear();
+        self.readers.clear();
     }
 }
 

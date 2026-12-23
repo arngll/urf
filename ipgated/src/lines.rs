@@ -12,7 +12,7 @@ pub(crate) enum Told<K> {
     Connected(K, Line),
     Answered(K, Line),
     Failed(K),
-    Packet(K, Bytes),
+    Packet { from: K, circuit: u64, packet: Bytes },
     Unreadable(K),
     Lost(K),
     Closed(K, u64),
@@ -29,8 +29,9 @@ pub(crate) enum Unwritten {
 pub(crate) enum Event<K> {
     Connected(K),
     Answered { from: K, circuit: u64 },
+    Spare(u64),
     Failed(K),
-    Packet(K, Bytes),
+    Packet { from: K, circuit: u64, packet: Bytes },
     Unreadable,
     Lost(K),
     Closed(K),
@@ -76,6 +77,10 @@ impl<K: Ord + Copy> Lines<K> {
         }
     }
 
+    pub(crate) fn stop_reading(&mut self, circuit: u64) {
+        self.readers.remove(&circuit);
+    }
+
     pub(crate) fn lose(&mut self) {
         self.sending.clear();
         self.readers.clear();
@@ -93,27 +98,28 @@ impl<K: Ord + Copy> Lines<K> {
 
     fn told(&mut self, told: Told<K>) -> Option<Event<K>> {
         Some(match told {
-            Told::Connected(to, line) => return self.connected(to, line),
+            Told::Connected(to, line) => self.connected(to, line),
             Told::Answered(from, line) => {
                 let circuit = line.number();
                 self.readers.insert(circuit, line);
                 Event::Answered { from, circuit }
             }
             Told::Failed(to) => Event::Failed(to),
-            Told::Packet(from, packet) => Event::Packet(from, packet),
+            Told::Packet { from, circuit, packet } => Event::Packet { from, circuit, packet },
             Told::Unreadable(_) => Event::Unreadable,
             Told::Lost(from) => Event::Lost(from),
             Told::Closed(from, circuit) => return self.closed(from, circuit),
         })
     }
 
-    fn connected(&mut self, to: K, line: Line) -> Option<Event<K>> {
+    fn connected(&mut self, to: K, line: Line) -> Event<K> {
         if self.sending.contains_key(&to) {
-            self.readers.insert(line.number(), line);
-            return None;
+            let circuit = line.number();
+            self.readers.insert(circuit, line);
+            return Event::Spare(circuit);
         }
         self.sending.insert(to, line);
-        Some(Event::Connected(to))
+        Event::Connected(to)
     }
 
     fn closed(&mut self, from: K, circuit: u64) -> Option<Event<K>> {
@@ -187,7 +193,9 @@ async fn carry<P: Calls, K: Copy>(
             }
             received = circuit.recv() => {
                 let heard = match received {
-                    Received::Packet(packet) => Told::Packet(with, packet),
+                    Received::Packet(packet) => {
+                        Told::Packet { from: with, circuit: number, packet }
+                    }
                     Received::Qualified(_) | Received::Interrupt(_) => Told::Unreadable(with),
                     Received::Reset(_) | Received::Lost(_) | Received::Dropped(_) => Told::Lost(with),
                     Received::Closed(_) => return drop(told.send(Told::Closed(with, number))),

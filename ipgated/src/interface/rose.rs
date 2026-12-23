@@ -94,6 +94,7 @@ impl Rose {
                     Err(Refused::Unsent) => shell.count(Why::Unsent),
                 },
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
+                circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
                 circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
                 circuits::Action::Drop => shell.count(Why::Unsent),
             }
@@ -106,10 +107,11 @@ impl Rose {
         from: Address,
         circuit: u64,
     ) -> Vec<circuits::Action<Address>> {
-        if !self.hosts.serves(&from) {
+        let served = self.hosts.serves(&from);
+        let Some(released) = served.then(|| self.circuits.answered(now, from)).flatten() else {
+            self.circuits.read(now, circuit);
             return Vec::new();
-        }
-        let Some(released) = self.circuits.answered(now, from) else { return Vec::new() };
+        };
         self.side.adopt(from, circuit);
         released
     }
@@ -167,10 +169,14 @@ impl Carry for Rose {
             Heard::Bound(_) => return bound,
             Heard::Connected(to) => self.circuits.connected(now, to),
             Heard::Answered { from, circuit } => self.answered(now, from, circuit),
+            Heard::Spare(circuit) => {
+                self.circuits.read(now, circuit);
+                Vec::new()
+            }
             Heard::Failed(to) => self.circuits.failed(now, to),
             Heard::Closed(to) => self.circuits.closed(to),
-            Heard::Carried { from, packet } => {
-                self.circuits.carried(now, from);
+            Heard::Carried { from, circuit, packet } => {
+                self.circuits.carried(now, from, circuit);
                 self.carried(shell, from, &packet).await;
                 Vec::new()
             }

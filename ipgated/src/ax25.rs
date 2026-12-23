@@ -24,8 +24,9 @@ pub(crate) enum Heard {
     Bound(bool),
     Connected(station::Id),
     Answered { from: station::Id, circuit: u64 },
+    Spare(u64),
     Failed(station::Id),
-    Carried { from: station::Id, packet: Bytes },
+    Carried { from: station::Id, circuit: u64, packet: Bytes },
     Lost(station::Id),
     Closed(station::Id),
 }
@@ -115,6 +116,10 @@ impl Side {
 
     pub(crate) fn disconnect(&mut self, to: station::Id) {
         self.lines.disconnect(to);
+    }
+
+    pub(crate) fn stop_reading(&mut self, circuit: u64) {
+        self.lines.stop_reading(circuit);
     }
 
     pub(crate) fn lose_circuits(&mut self) {
@@ -212,12 +217,12 @@ fn heard(event: Event<station::Id>) -> Heard {
     match event {
         Event::Connected(to) => Heard::Connected(to),
         Event::Answered { from, circuit } => Heard::Answered { from, circuit },
+        Event::Spare(circuit) => Heard::Spare(circuit),
         Event::Failed(to) => Heard::Failed(to),
-        Event::Packet(from, packet) => match ipv4(&packet) {
-            Ok(()) => Heard::Carried { from, packet },
-            Err(_) => Heard::Unreadable,
-        },
-        Event::Unreadable => Heard::Unreadable,
+        Event::Packet { from, circuit, packet } if ipv4(&packet).is_ok() => {
+            Heard::Carried { from, circuit, packet }
+        }
+        Event::Packet { .. } | Event::Unreadable => Heard::Unreadable,
         Event::Lost(from) => Heard::Lost(from),
         Event::Closed(from) => Heard::Closed(from),
     }
