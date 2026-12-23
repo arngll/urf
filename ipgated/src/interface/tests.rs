@@ -1245,6 +1245,7 @@ async fn neighbor_discovery_the_kernel_writes_is_not_sent() {
     running.kernel.sends(echo6(n6drc));
     let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc))]);
+    counted(&running.handle, Counts { neighbor_discovery: 1, ..Counts::default() }).await;
 }
 
 #[tokio::test]
