@@ -305,9 +305,9 @@ bytes (the defaults), the two decode:
 | 3.162e-2 | 2 | 2 | 0 |
 | 1.000e-1 | 0 | 0 | 0 |
 
-`tools/verify-build.sh` runs `il2p.sh` and blocks on its verdict, which
-`tools/il2p.jq` computes from the report. `il2p.sh --compare` computes
-the same verdict for a report on stdin, and
+`tools/daily.sh` runs `il2p.sh` once a day.  The script blocks on the
+verdict that `tools/il2p.jq` computes from the report. `il2p.sh
+--compare` computes the same verdict for a report on stdin, and
 `timberwolf/testutil/tests/il2p_gate.rs` specifies it.
 
 ## Fixtures
@@ -336,5 +336,8 @@ above are il2p-test's own encodings, produced by
 
 Without its optional trailing CRC, IL2P relies on RS and on the
 structure of the header, which do not detect every possible corruption.
-The deterministic channel check therefore rejects every decoded payload
-that is not in the transmitted set.
+The deterministic channel check therefore compares every decoded payload
+with the transmitted set.  It blocks on one that was not sent, unless
+`tools/channel-allowed.json` names it, and only counts those of 16 bytes
+or fewer that came from IL2P, as described above for header-only
+packets.
