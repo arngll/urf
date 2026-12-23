@@ -1277,6 +1277,14 @@ fn a_node_whose_retry_counts_restart_on_progress_has_them_do_so_on_every_port() 
 }
 
 #[test]
+fn each_example_station_restarts_its_retry_counts_on_progress() {
+    let kz2x = include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl");
+    assert_eq!(retries_restarts(kz2x), [RetriesRestart::OnProgress; 5]);
+    let n7lem = include_str!("../../../docs/packetd/stations/n7lem-1/packetd.kdl");
+    assert_eq!(retries_restarts(n7lem), [RetriesRestart::OnProgress; 1]);
+}
+
+#[test]
 fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
     assert_eq!(
         refusal(&with_node("n2-restarts-on-progress 1")),

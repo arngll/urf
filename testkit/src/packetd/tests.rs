@@ -12,7 +12,7 @@ fn a_station_with_two_ports_is_numbered_in_order() {
         .to_kdl(Path::new("/tmp/n7lem.sock"));
     assert_eq!(
         kdl,
-        "sessions {\n    address unix \"/tmp/n7lem.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\nsessions {\n    address unix \"/tmp/n7lem.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 
@@ -23,7 +23,7 @@ fn a_station_serving_sessions_at_a_socket_says_so_in_its_sessions_block() {
     assert_eq!(station.sessions.as_deref(), Some(Path::new("/tmp/a.sock")));
     assert_eq!(
         station.to_kdl(Path::new("/tmp/a.sock")),
-        "sessions {\n    address unix \"/tmp/a.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+        "node {\n    n2-restarts-on-progress #true\n}\n\nsessions {\n    address unix \"/tmp/a.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
     );
 }
 
