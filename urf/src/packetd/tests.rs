@@ -3,12 +3,16 @@
 use std::time::Duration;
 
 use bytes::Bytes;
+use packet_api::v1::bind_request;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
-use crate::packet::double::{Double, serve_at};
+use crate::packet::double::{Double, Recorder, serve_at};
 use crate::transport::{Endpoint, Port};
 use crate::types::circuit::Received;
+use crate::types::rose::Address;
+use crate::wire::rose;
+use crate::wire::station::Identity as StationIdentity;
 
 fn id(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()
@@ -87,4 +91,70 @@ async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
             payload: Bytes::from_static(b"N7LEM")
         })
     );
+}
+
+struct NobodyHome;
+
+#[async_trait::async_trait]
+impl session::Router for NobodyHome {
+    async fn route(&self, _: session::Info, circuit: crate::circuit::Circuit) -> session::Answered {
+        circuit.disconnect();
+        session::Answered::Refused
+    }
+}
+
+fn rose_node(address: &str, far_ends: rose::FarEnds) -> StationIdentity {
+    let address = Address::parse(address).unwrap();
+    let node = rose::Node { ax25: id("N7LEM"), address, coverage: Vec::new(), far_ends };
+    StationIdentity { rose: Some(node), ..Default::default() }
+}
+
+fn rose_names_bound(packetd: &Recorder) -> Vec<rose::Name> {
+    let names = packetd.binds().into_iter().filter_map(|bind| match bind.protocol {
+        Some(bind_request::Protocol::Rose(bind)) => bind.name,
+        _ => None,
+    });
+    names.map(|name| rose::Name::try_from(name).unwrap()).collect()
+}
+
+fn n7lem_at(address: &str) -> rose::Name {
+    let address = Address::parse(address).unwrap();
+    rose::Name::new(rose::Station { address, ax25: id("N7LEM") })
+}
+
+#[tokio::test]
+async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
+    let (double, packetd) = Double::recording();
+    let (called, mut calls) = mpsc::unbounded_channel();
+    packetd.identity_as(rose_node("3100555123", rose::FarEnds::new()));
+    let address = serve_at(Double { called: Some(called), ..double }).await;
+    let handle = Handle::register(dial(&address)).await.unwrap();
+    let destinations =
+        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
+    let listeners = Listeners::new(&id("N7LEM"), None, &destinations);
+    let every = Duration::from_millis(10);
+    let station = Arc::new(NobodyHome);
+    let following = tokio::spawn(listening::follow_rose(handle, listeners, station, every));
+    let bound = async |names: usize| {
+        while rose_names_bound(&packetd).len() < names {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let limit = Duration::from_secs(10);
+    tokio::time::timeout(limit, bound(1)).await.expect("the node's address is bound");
+
+    let prefix = Address::parse("2080000000").unwrap().prefix(4);
+    let options = [rose::Workaround::MessagePerPacket].into();
+    packetd.identity_as(rose_node("3100555123", [(prefix, options)].into()));
+    while calls.try_recv().is_ok() {}
+    for _ in 0..4 {
+        let read = tokio::time::timeout(limit, calls.recv()).await.expect("the identity is read");
+        assert_eq!(read, Some("configuration"));
+    }
+    assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123")]);
+
+    packetd.identity_as(rose_node("3100555124", rose::FarEnds::new()));
+    tokio::time::timeout(limit, bound(2)).await.expect("the node's new address is bound");
+    assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123"), n7lem_at("3100555124")]);
+    following.abort();
 }

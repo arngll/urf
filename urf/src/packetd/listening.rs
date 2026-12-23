@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use packet_api::v1::ErrorReason;
 use tokio::task::JoinSet;
@@ -113,7 +114,7 @@ pub(super) async fn answer(
         let names = identity.station.rose.as_ref().map(|node| listeners.rose(node));
         answer_at::<Rose>(&mut endpoints, handle, names.unwrap_or_default(), &station);
     } else {
-        endpoints.spawn(follow_rose(handle.clone(), listeners, station));
+        endpoints.spawn(follow_rose(handle.clone(), listeners, station, LONGEST_RETRY));
     }
     endpoints.join_all().await;
 }
@@ -130,7 +131,12 @@ fn answer_at<P: Carries>(
     }
 }
 
-async fn follow_rose(handle: Handle, listeners: Listeners, station: Station) {
+pub(super) async fn follow_rose(
+    handle: Handle,
+    listeners: Listeners,
+    station: Station,
+    every: Duration,
+) {
     let mut answering: Option<(rose::Node, JoinSet<()>)> = None;
     loop {
         match handle.configuration().await {
@@ -147,7 +153,7 @@ async fn follow_rose(handle: Handle, listeners: Listeners, station: Station) {
             }
             Err(why) => log::debug!("packetd's identity: {why}"),
         }
-        tokio::time::sleep(LONGEST_RETRY).await;
+        tokio::time::sleep(every).await;
     }
 }
 

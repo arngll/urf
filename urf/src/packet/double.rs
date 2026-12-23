@@ -1227,6 +1227,7 @@ impl Double {
         let identity =
             self.recording.as_ref().and_then(|recorder| recorder.recorded().identity.clone());
         let Some(identity) = identity else { return Err(self.refuses("configuration")) };
+        self.called("configuration");
         Ok(Response::new(v1::ConfigurationReply { generation: 1, identity: Some(identity) }))
     }
 
