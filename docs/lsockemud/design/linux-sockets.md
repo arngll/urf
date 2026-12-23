@@ -2331,11 +2331,20 @@ lsockemud's tasks are tested against `urf::packet::double`, a stand-in
 for packetd, with the test speaking `rax25-wire` on the service socket
 as the library would.
 
-librax25 is tested by C programs, compiled when the tests run and linked
-with the library, against a lsockemud run on the double.  Each makes the
-calls a real program makes and checks every result and `errno`.  One of
-them is started with the socket on its standard input, as `ax25d` starts
-a service, and is not linked with the library at all.
+librax25's decisions are tested without IO as well.  In each module that
+replaces functions of the C library, functions over plain values read a
+socket's name or a reply, and say who answers a request, which `errno`
+to return, or what an empty read or a handler means.  Their tests give
+literal values and expect literal results.  A submodule named `shell`
+reads the caller's memory, makes the calls and carries out what was
+decided.  The unit tests do not build it, because it defines the C
+library's functions.
+
+The library as a whole is tested by C programs, compiled when the tests
+run and linked with it, against a lsockemud run on the double.  Each
+makes the calls a real program makes and checks every result and
+`errno`.  One of them is started with the socket on its standard input,
+as `ax25d` starts a service, and is not linked with the library at all.
 
 Signals in `connect` are tested in both halves and together.  Against a
 lsockemud that the test scripts, C programs linked with the library,

@@ -174,9 +174,13 @@ programs.  The two also differ in what they accept: `libax25` reads the
 empty string as the null address and a trailing `*` as a digipeater that
 has repeated the frame, and `urf`'s `station::Id` refuses both.
 
-The crate's other modules replace functions of the C library, so they
-are left out when the crate is built for its unit tests, where they
-would replace the test program's own `open` and `read`.  The core
+The modules that replace functions of the C library, such as `socket`,
+`receive` and `file`, are divided in the same way: the core decides which
+request to make or which `errno` to return, and the shell makes the
+calls.  [The design of the sockets](linux-sockets.md#testing) says what
+their tests cover.  The shells, and the modules that only make system
+calls, are left out when the crate is built for its unit tests, where
+they would replace the test program's own `open` and `read`.  The core
 modules are built.
 
 ### Headers
