@@ -362,10 +362,14 @@ topic exists while anyone is joined to it.  A station has one more,
 `to/<CALLSIGN>/`, which carries the private lines and the invitations
 meant only for that callsign.
 
-**A member** is a callsign, the node it is on (this station, or the
-remote node a link reported it from), and its attributes: the name
+**A member** is a callsign, where it is, and its attributes: the name
 and QTH from the profile store for chat, and the personal text for
-CONVERS.
+CONVERS.  A member at another node is there under the name of the node a
+link reported it from.  A member here is a session, and is known by its
+seat, a number that the component gives a session when it first asks
+for something and does not give again while stationd runs.  Two sessions
+of one address have the same callsign and different seats.  Someone who
+posts from the web without being in the conference is here with no seat.
 
 **Events.**  stationd binds one ZeroMQ `PUB` socket, an `ipc://`
 endpoint in the station's data directory.  Each event is two frames:
@@ -397,7 +401,7 @@ the component itself publishes.
 | RPC | Meaning |
 |---|---|
 | `Endpoint` | the `PUB` socket's endpoint, to subscribe to |
-| `Join{topic, attributes}` → `Joined` | join the topic as this session's caller; the reply is who is on it.  A join while on another topic of the conference is a move |
+| `Join{topic, attributes}` → `JoinReply` | join the topic as this session's caller; the reply is the session's seat and who is on the topic.  A join while on another topic of the conference is a move |
 | `Leave{topic}` | leave it |
 | `Say{topic, kind, text, to}` | say a line to the topic, or to one member of the conference when `to` is set |
 | `Update{topic, attributes}` | change one's attributes |
@@ -448,7 +452,10 @@ which holds its members, rooms or channels, sequences and history.  It
 is a pure state machine that answers each request and returns what to
 publish.  `hub::Publisher` owns the `PUB` socket on a thread of its own.
 A private `Said` is published under the `to/` topic of every member of
-the conference whose callsign or name is `to`, and under the speaker's.
+the conference whose callsign or name is `to`, and under the speaker's,
+once under each.  Every session of an address hears what is published
+there, so a mode shows a private line only when `to` is its caller's
+callsign or name and the line is not its own.
 `Rename` changes the member's name on every CONVERS channel it is on.
 
 On its links, a component sends a member's move from one topic to
@@ -458,8 +465,7 @@ line.  If the callsign of a caller at the chat or CONVERS address is one
 of that component's configured links, the caller is a link and is handed
 to the component.  Anyone else gets `ubbnode chat` or `ubbnode convers`.
 A member at another CONVERS host is published under its conference name.
-A member here who gives no name is known to the other hosts by its
-callsign in lower case.
+A member here is told to the other hosts once it has a name.
 
 ### 4.5 Outgoing calls
 

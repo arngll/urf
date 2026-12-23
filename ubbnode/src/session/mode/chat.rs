@@ -143,7 +143,7 @@ fn listing(members: &[Member]) -> String {
     let mut out = String::new();
     for member in members {
         let _ = match &member.node {
-            Node::Here => writeln!(out, "  {}", member.callsign),
+            Node::Here | Node::Seat(_) => writeln!(out, "  {}", member.callsign),
             Node::Remote(node) => writeln!(out, "  {} @ {node}", member.callsign),
         };
     }
@@ -165,7 +165,7 @@ fn toggle(display: &mut Display, flag: Display, label: &str) -> String {
 
 fn arrived_or_left(member: &Member, what: &str) -> String {
     match &member.node {
-        Node::Here => format!("*** {} has {what} the chat\n", member.callsign),
+        Node::Here | Node::Seat(_) => format!("*** {} has {what} the chat\n", member.callsign),
         Node::Remote(node) => format!("*** {} ({node}) has {what} the chat\n", member.callsign),
     }
 }
@@ -328,8 +328,9 @@ impl ChatMode {
     ) -> Option<String> {
         let shown = self.display.contains(Display::ECHO) || !self.attached.mine(from);
         match (kind, to) {
-            (_, Some(_)) if self.attached.mine(from) => None,
-            (_, Some(_)) => Some(format!("*** Private from {}: {text}\n", from.callsign)),
+            (_, Some(to)) => (!self.attached.mine(from)
+                && self.attached.answers_to(to, &self.attributes))
+            .then(|| format!("*** Private from {}: {text}\n", from.callsign)),
             (Kind::Notice, None) => Some(format!("*** {text}\n")),
             (Kind::Action, None) if shown => Some(format!("* {} {text}\n", from.callsign)),
             (Kind::Line, None) if shown => Some(self.line(down, from, text)),

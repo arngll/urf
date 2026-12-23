@@ -45,10 +45,20 @@ pub struct Attributes {
     pub personal: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Seat(pub u64);
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Node {
     Here,
+    Seat(Seat),
     Remote(String),
+}
+
+impl Node {
+    pub fn is_here(&self) -> bool {
+        matches!(self, Self::Here | Self::Seat(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +215,7 @@ impl TryFrom<v1::Node> for Node {
     fn try_from(node: v1::Node) -> Result<Self, Error> {
         match node.node.ok_or(Error::Malformed("node"))? {
             v1::node::Node::Here(_) => Ok(Self::Here),
+            v1::node::Node::Seat(seat) => Ok(Self::Seat(Seat(seat))),
             v1::node::Node::Remote(remote) => Ok(Self::Remote(remote)),
         }
     }
@@ -214,6 +225,7 @@ impl From<&Node> for v1::Node {
     fn from(node: &Node) -> Self {
         let node = match node {
             Node::Here => v1::node::Node::Here(v1::Here {}),
+            Node::Seat(Seat(seat)) => v1::node::Node::Seat(*seat),
             Node::Remote(remote) => v1::node::Node::Remote(remote.clone()),
         };
         Self { node: Some(node) }
@@ -244,6 +256,13 @@ impl From<&Member> for v1::Member {
 
 fn member(member: Option<v1::Member>) -> Result<Member, Error> {
     member.ok_or(Error::Malformed("member"))?.try_into()
+}
+
+fn origin(origin: Option<v1::Node>) -> Result<Node, Error> {
+    match Node::try_from(origin.ok_or(Error::Malformed("origin"))?)? {
+        Node::Seat(_) => Err(Error::Malformed("origin")),
+        node => Ok(node),
+    }
 }
 
 impl TryFrom<v1::Kind> for Kind {
@@ -302,18 +321,16 @@ impl TryFrom<v1::Down> for Down {
                 Event::TopicSet { topic: topic(set.topic)?, by: member(set.by)?, text: set.text }
             }
         };
-        Ok(Self {
-            at,
-            origin: down.origin.ok_or(Error::Malformed("origin"))?.try_into()?,
-            sequence: down.sequence,
-            event,
-        })
+        Ok(Self { at, origin: origin(down.origin)?, sequence: down.sequence, event })
     }
 }
 
+fn members_of(members: Vec<v1::Member>) -> Result<Vec<Member>, Error> {
+    members.into_iter().map(Member::try_from).collect()
+}
+
 fn joined_of(joined: v1::Joined) -> Result<(Topic, Vec<Member>), Error> {
-    let members = joined.members.into_iter().map(Member::try_from).collect::<Result<_, _>>()?;
-    Ok((topic(joined.topic)?, members))
+    Ok((topic(joined.topic)?, members_of(joined.members)?))
 }
 
 impl From<&Down> for v1::Down {
@@ -498,11 +515,11 @@ impl Conferences {
         &mut self,
         topic: &Topic,
         attributes: &Attributes,
-    ) -> Result<Vec<Member>, Error> {
+    ) -> Result<(Seat, Vec<Member>), Error> {
         let request =
             v1::JoinRequest { topic: Some(topic.into()), attributes: Some(attributes.into()) };
         let joined = self.client.join(request).await?.into_inner();
-        Ok(joined_of(joined)?.1)
+        Ok((Seat(joined.seat), members_of(joined.members)?))
     }
 
     pub async fn leave(&mut self, topic: &Topic) -> Result<(), Error> {

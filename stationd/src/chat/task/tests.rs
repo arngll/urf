@@ -7,7 +7,7 @@ use super::*;
 use crate::hub::ClientId;
 use crate::hub::listening::{self, Listener};
 use urf::chat::protocol::{self, Frame};
-use urf::station::conference::{Attributes, Kind};
+use urf::station::conference::{Attributes, Kind, Node as Where};
 
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 const WITHIN: Duration = Duration::from_secs(5);

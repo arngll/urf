@@ -413,6 +413,8 @@ fn answers(shared: &Shared) -> std::sync::MutexGuard<'_, Answers> {
     shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+pub const FAKE_SEAT: crate::station::conference::Seat = crate::station::conference::Seat(1);
+
 pub struct FakeConferences {
     pub asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
     answers: Shared,
@@ -512,12 +514,13 @@ impl station_api::v1::conferences_server::Conferences for Conferring {
     async fn join(
         &self,
         request: tonic::Request<station_api::v1::JoinRequest>,
-    ) -> Result<tonic::Response<station_api::v1::Joined>, tonic::Status> {
+    ) -> Result<tonic::Response<station_api::v1::JoinReply>, tonic::Status> {
         let request = request.into_inner();
         let topic = topic_of(request.topic)?;
         let attributes = request.attributes.unwrap_or_default().into();
-        let _ = self.asked.send(Asked::Join { topic: topic.clone(), attributes });
-        Ok(self.joined(&topic))
+        let members = self.joined(&topic).into_inner().members;
+        let _ = self.asked.send(Asked::Join { topic, attributes });
+        Ok(tonic::Response::new(station_api::v1::JoinReply { seat: FAKE_SEAT.0, members }))
     }
 
     async fn leave(

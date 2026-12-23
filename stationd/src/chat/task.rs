@@ -24,9 +24,7 @@ use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
 use urf::chat::message::Topic as Room;
 use urf::chat::protocol::{Ending, LinkMessage, Outbound};
 use urf::retry::Backoff;
-use urf::station::conference::{
-    ChatLink, Conference, Down, Event, KnownNode, Member, Node as Where, Topic,
-};
+use urf::station::conference::{ChatLink, Conference, Down, Event, KnownNode, Member, Topic};
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -258,9 +256,7 @@ impl Chat {
 
     fn heard(&mut self, down: &Down) {
         let here = |member: &Member| {
-            (member.node == Where::Here)
-                .then(|| station::Id::parse(&member.callsign).ok())
-                .flatten()
+            member.node.is_here().then(|| station::Id::parse(&member.callsign).ok()).flatten()
         };
         match &down.event {
             Event::Arrived { topic: Topic::Chat(room), member } => {

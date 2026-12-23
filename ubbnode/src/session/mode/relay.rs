@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use urf::station::conference::{Attributes, Conferences, Down, Member, Node, Subscription, Topic};
+use urf::station::conference::{
+    Attributes, Conferences, Down, Member, Node, Seat, Subscription, Topic,
+};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -16,6 +18,7 @@ pub(super) struct Attached {
     conferences: Conferences,
     subscription: Option<Subscription>,
     joined: bool,
+    seat: Option<Seat>,
     caller: station::Id,
     kind: Kind,
 }
@@ -28,7 +31,8 @@ impl Attached {
         topic: &Topic,
         attributes: &Attributes,
     ) -> Result<(Self, Vec<Member>), urf::station::Error> {
-        let mut attached = Self { conferences, subscription: None, joined: false, caller, kind };
+        let mut attached =
+            Self { conferences, subscription: None, joined: false, seat: None, caller, kind };
         let members = attached.enter(topic, attributes).await?;
         Ok((attached, members))
     }
@@ -43,17 +47,19 @@ impl Attached {
             let subscription = self.conferences.subscribe(topic.conference(), &me).await?;
             self.subscription = Some(subscription);
         }
-        let members = self.conferences.join(topic, attributes).await?;
+        let (seat, members) = self.conferences.join(topic, attributes).await?;
+        self.seat = Some(seat);
         self.joined = true;
         Ok(members)
     }
 
-    pub(super) fn caller(&self) -> &station::Id {
-        &self.caller
+    pub(super) fn mine(&self, member: &Member) -> bool {
+        self.seat.is_some_and(|seat| member.node == Node::Seat(seat))
     }
 
-    pub(super) fn mine(&self, member: &Member) -> bool {
-        member.node == Node::Here && member.callsign.eq_ignore_ascii_case(&self.caller.to_string())
+    pub(super) fn answers_to(&self, who: &str, attributes: &Attributes) -> bool {
+        who.eq_ignore_ascii_case(&self.caller.to_string())
+            || (!attributes.name.is_empty() && who.eq_ignore_ascii_case(&attributes.name))
     }
 
     pub(super) fn conferences(&mut self) -> &mut Conferences {

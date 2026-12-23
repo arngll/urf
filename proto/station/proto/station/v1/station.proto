@@ -80,7 +80,7 @@ message DrainReply {}
 
 service Conferences {
   rpc Endpoint(EndpointRequest) returns (EndpointReply);
-  rpc Join(JoinRequest) returns (Joined);
+  rpc Join(JoinRequest) returns (JoinReply);
   rpc Leave(LeaveRequest) returns (Done);
   rpc Say(SayRequest) returns (Done);
   rpc Update(UpdateRequest) returns (Done);
@@ -124,6 +124,7 @@ message Node {
   oneof node {
     Here here = 1;
     string remote = 2;
+    uint64 seat = 3;
   }
 }
 
@@ -151,6 +152,11 @@ message EndpointReply {
 message JoinRequest {
   Topic topic = 1;
   Attributes attributes = 2;
+}
+
+message JoinReply {
+  uint64 seat = 1;
+  repeated Member members = 2;
 }
 
 message LeaveRequest {

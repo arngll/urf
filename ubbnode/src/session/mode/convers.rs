@@ -157,12 +157,14 @@ impl Conference {
     }
 }
 
-fn answering(topics: &[(Topic, Vec<Member>)], name: &str) -> usize {
+fn answering<'a>(
+    topics: &'a [(Topic, Vec<Member>)],
+    name: &'a str,
+) -> impl Iterator<Item = &'a Member> {
     topics
         .iter()
         .flat_map(|(_, members)| members)
-        .filter(|member| member.node == Node::Here && member.answers_to(name))
-        .count()
+        .filter(move |member| member.node.is_here() && member.answers_to(name))
 }
 
 fn taken(name: &str) -> String {
@@ -175,7 +177,7 @@ async fn sign_on(
     channel: Channel,
 ) -> Result<(String, String), urf::station::Error> {
     let topics = conferences.topics(Which::Convers).await?;
-    let (name, shown) = if answering(&topics, callsign) > 0 {
+    let (name, shown) = if answering(&topics, callsign).next().is_some() {
         (String::new(), taken(callsign))
     } else {
         (callsign.to_owned(), format!("*** You are {callsign} on channel {channel}.\n"))
@@ -238,8 +240,7 @@ impl ConversMode {
     }
 
     fn answers_to_me(&self, who: &str) -> bool {
-        who.eq_ignore_ascii_case(&self.attached.caller().to_string())
-            || (!self.attributes.name.is_empty() && who.eq_ignore_ascii_case(&self.attributes.name))
+        self.attached.answers_to(who, &self.attributes)
     }
 
     async fn move_to(&mut self, which: Option<&str>) -> String {
@@ -264,8 +265,7 @@ impl ConversMode {
         let name = &name.to_string();
         let topics = self.attached.conferences().topics(Which::Convers).await;
         let topics = self.attached.told(topics);
-        let mine = usize::from(self.answers_to_me(name));
-        if answering(&topics, name) > mine {
+        if answering(&topics, name).any(|member| !self.attached.mine(member)) {
             return taken(name);
         }
         name.clone_into(&mut self.attributes.name);
@@ -337,7 +337,7 @@ impl ConversMode {
 
     fn host_of(&self, member: &Member) -> String {
         match &member.node {
-            Node::Here => self.conference.host.to_string(),
+            Node::Here | Node::Seat(_) => self.conference.host.to_string(),
             Node::Remote(node) => node.clone(),
         }
     }
@@ -365,7 +365,7 @@ impl ConversMode {
 
     fn said(&self, from: &Member, text: &str, to: Option<&str>) -> Option<String> {
         match to {
-            Some(_) if self.attached.mine(from) => None,
+            Some(to) if self.attached.mine(from) || !self.answers_to_me(to) => None,
             Some(_) => Some(format!("*{}* {text}\n", Self::named(from))),
             None => Some(format!("<{}> {text}\n", Self::named(from))),
         }

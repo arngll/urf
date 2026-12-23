@@ -5,14 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
+pub(crate) use urf::station::conference::Seat as ClientId;
 use urf::station::conference::{
     Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
 };
 use urf::types::station;
 use urf::types::time::Clock;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ClientId(pub(crate) u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Published {
@@ -122,7 +120,8 @@ impl Hub {
         let before = seat.joined.keys().next().cloned();
         let left = before.and_then(|old| self.leave(client, &old));
         let Some(seat) = self.seats.get_mut(&client) else { return (Vec::new(), None) };
-        let member = Member { callsign: seat.caller.to_string(), node: Node::Here, attributes };
+        let node = Node::Seat(client);
+        let member = Member { callsign: seat.caller.to_string(), node, attributes };
         seat.joined.insert(topic.clone(), member.clone());
         self.rooms.entry(topic.clone()).or_default().local.insert(client);
         let arrived = self.here(Event::Arrived { topic: topic.clone(), member });
@@ -219,7 +218,7 @@ impl Hub {
             seat.joined.get(topic).or_else(|| seat.joined.values().next()).cloned().unwrap_or_else(
                 || Member {
                     callsign: seat.caller.to_string(),
-                    node: Node::Here,
+                    node: Node::Seat(client),
                     attributes: Attributes::default(),
                 },
             );

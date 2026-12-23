@@ -204,16 +204,17 @@ impl v1::conferences_server::Conferences for Conferences {
     async fn join(
         &self,
         request: Request<v1::JoinRequest>,
-    ) -> Result<Response<v1::Joined>, Status> {
+    ) -> Result<Response<v1::JoinReply>, Status> {
         let request = request.into_inner();
         let topic = topic(request.topic)?;
         let attributes = request.attributes.unwrap_or_default().into();
         let (service, client) = self.seat(topic.conference()).await?;
         let members = service
-            .join(client, topic.clone(), attributes)
+            .join(client, topic, attributes)
             .await
             .ok_or_else(|| Status::failed_precondition("not joined"))?;
-        Ok(Response::new(joined(&topic, &members)))
+        let members = members.iter().map(Into::into).collect();
+        Ok(Response::new(v1::JoinReply { seat: client.0, members }))
     }
 
     async fn leave(
