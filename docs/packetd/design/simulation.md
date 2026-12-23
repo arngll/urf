@@ -92,7 +92,9 @@ session interface.
   mark and timer is computed from the step's time.
 - `packetd/src/sim_tests.rs` (test only) is the simulation.  A station
   is a switch, its ports as channels, and the components that the switch
-  started.  The channel between two stations' ports takes a seed and
+  started.  Its links count retries from the last progress
+  (`n2-restarts-on-progress`), as the example configurations do.  The
+  channel between two stations' ports takes a seed and
   uses it to decide what happens to each frame.  A frame may be lost,
   corrupted, duplicated, or delayed by up to a bound, which reorders
   frames.  At seeded moments the channel also resets a port, as a modem

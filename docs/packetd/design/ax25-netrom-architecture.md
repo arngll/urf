@@ -1061,6 +1061,25 @@ a supervisory response frame with the F bit set", and an enquiry that
 is answered is not such an attempt.  The foreword says the SDL takes
 precedence where the two differ.
 
+Of the other implementations only Direwolf counts as the figures do.
+JNOS2 clears its count at every frame acknowledged, which is what the
+option does.  LinBPQ clears its count when an enquiry is answered and
+sets it back to one when a frame is acknowledged, and it keeps a second
+count, of acknowledgments that leave the same I frame outstanding, that
+ends the link past N2.  A link that is slow but moving stays up under
+all three, and under the figures it does not: run without the option,
+packetd's simulation ends a ROSE call with a link failure in two seeds
+of twenty, two seconds after data last moved and with every frame
+delivered.
+
+The default stays as the figures count, because the standard makes
+them normative.  Every example configuration here sets
+`n2-restarts-on-progress`, and so do the tests that run links:
+testkit's packetd for the live tests, and the simulation.  It is
+written out in each configuration, not made the default, so that the
+departure from the standard is visible where it is made, with the
+reason beside it.
+
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
 its SABM or SABME, or an I, RR, RNR or REJ command that polls, with
@@ -3360,7 +3379,7 @@ determines what was received.
 ```kdl
 node {
     max-links 1024          // optional: the AX.25 links held at once
-    n2-restarts-on-progress #false  // optional: count retries from the last progress
+    n2-restarts-on-progress #true   // optional: count retries from the last progress
 }
 
 sessions {

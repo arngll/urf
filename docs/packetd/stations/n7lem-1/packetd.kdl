@@ -1,3 +1,15 @@
+// A link is given up after N2 timeouts in a row.  AX.25's figures
+// start that count over only once everything sent is acknowledged, and
+// packetd counts that way unless it is told otherwise, because the
+// standard says its figures govern.  On a slow or lossy path that ends
+// links that are still moving data.  This station departs from the
+// figures: it starts the count over whenever a frame acknowledges
+// something not acknowledged before.  "ax25::state" in
+// docs/packetd/design/ax25-netrom-architecture.md says more.
+node {
+    n2-restarts-on-progress #true
+}
+
 sessions {
     address unix "/run/packetd/sessions.sock"
 }

@@ -110,6 +110,7 @@ impl Address {
 
 /// How long a process has to publish the addresses it bound.
 const TO_BIND: Duration = Duration::from_secs(20);
+const NODE: &str = "node {\n    n2-restarts-on-progress #true\n}\n";
 
 /// An ether: a modem with no radio in it, serving the channels given.
 pub struct Ether {
@@ -421,7 +422,7 @@ impl Station {
     /// sessions at `sessions`.
     fn to_kdl(&self, sessions: &Path) -> String {
         format!(
-            "sessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{NODE}\nsessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             sessions = sessions.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),

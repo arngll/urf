@@ -787,6 +787,11 @@ impl NegotiatedParams {
     }
 
     #[must_use]
+    pub fn with_retries_restart(self, retries_restart: RetriesRestart) -> Self {
+        Self { retries_restart, ..self }
+    }
+
+    #[must_use]
     pub fn with_ack_timeout(self, ack_timeout: Duration) -> Self {
         Self { ack_timeout, resp_delay: self.resp_delay.min(ack_timeout), ..self }
     }

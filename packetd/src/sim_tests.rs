@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packetd::fault::{Impairments, draw};
+use protocol::ax25::state::{NegotiatedParams, RetriesRestart};
 use protocol::netrom::routing::Via;
 use urf::codec::ax25::{Addressed, Frame};
 use urf::types::arngll::HamAddr;
@@ -149,7 +150,10 @@ impl Station {
         let air = &plan.air;
         let id = station::Id::try_from(call).expect("a callsign");
         let (wire_tx, wire) = crossbeam_channel::unbounded();
+        let params =
+            NegotiatedParams::v2_0_defaults().with_retries_restart(RetriesRestart::OnProgress);
         let mut mac = port::Mac::for_tests("vhf", id, wire_tx)
+            .with_params(params)
             .with_hamaddrs(&[HamAddr::try_from_callsign(call).expect("a callsign")]);
         let held = air.delay + air.jitter;
         if !held.is_zero() {
