@@ -9,6 +9,7 @@ mod ax25;
 #[cfg(not(test))]
 mod loaded;
 mod netrom;
+mod rose;
 #[cfg(test)]
 mod tests;
 

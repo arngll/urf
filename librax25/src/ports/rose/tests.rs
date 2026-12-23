@@ -28,7 +28,8 @@ fn a_line_that_is_no_rose_port_is_refused_with_the_reason() {
     let (table, refused) = Table::<Rose>::read(text, &[]);
     assert!(table.ports().is_empty());
     let not_an_address = |digits: &str| {
-        let why = format!("\"{digits}\" is not a ROSE address: a ROSE address is 10 decimal digits");
+        let why =
+            format!("\"{digits}\" is not a ROSE address: a ROSE address is 10 decimal digits");
         NotAPort::Address(why)
     };
     let expected = [

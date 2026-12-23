@@ -31,7 +31,7 @@ gains them a whole group at a time:
 | Addresses | `axlib.h` | yes |
 | AX.25 ports | `axconfig.h` | yes |
 | NET/ROM ports | `nrconfig.h` | yes |
-| ROSE ports | `rsconfig.h` | not yet |
+| ROSE ports | `rsconfig.h` | yes |
 | The kernel's tables | `procutils.h` | not yet |
 | Daemons and serial lines | `daemon.h`, `ttyutils.h` | not yet |
 | The monitor | `axmon.h` | not yet |
@@ -181,7 +181,8 @@ and left out, and the rest of the file is still loaded.
 For well-formed input librax25 does what `libax25` does.  The table
 lists the inputs for which it does not, because `libax25` misuses
 memory, accepts something it cannot have understood, or contradicts its
-own documentation.
+own documentation.  In one case they agree against the documentation.
+A line in `rsports` has no packet length, so there is none to look up.
 
 | Function | Input | `libax25` | librax25 |
 |---|---|---|---|
@@ -196,6 +197,7 @@ own documentation.
 | The same | a number too large for an `int`, such as a packet length of 4294967297 | loads the port with a different number, here 1 | reports the line and leaves it out |
 | The same | a line longer than about 250 characters | reads it as two lines, so the description is cut and the rest is reported as a bad line | reads the whole line |
 | `ax25_config_get_port` | an address of seven zero octets | finds no port, although the manual page says that a zeroed address gives `*` | returns `*`, as for a blank callsign |
+| `rs_config_get_paclen` | a name that is no port's | returns 128, as for every port, although the header says 0 | the same |
 | The functions that find a port by its device or its address | a null pointer | crashes | finds no port |
 
 ## Answers the documentation leaves open
@@ -208,6 +210,7 @@ table says.  The tests ask only librax25 about these calls.
 |---|---|---|
 | `nr_config_load_ports` | whether an alias may be longer than six characters or in small letters | reports the line with the longer alias and leaves it out; folds letters to capitals, as for a callsign |
 | `nr_config_get_port` | what the null address gives, since only `axconfig.h` and the manual page's text for all three protocols mention it | `*`, as `ax25_config_get_port` does |
+| `rs_config_get_port` | what the null address gives | the port with that address, as for any other |
 
 ## Testing
 
