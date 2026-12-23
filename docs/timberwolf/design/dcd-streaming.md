@@ -120,9 +120,10 @@ input into edges, with a hold time.
   continuously below the threshold for `hold_samples`.  If the signal
   returns during the hold period, the timer is reset and DCD stays
   active.
-- **Hold time default:** the duration of the shortest valid frame, which
-  follows from the baud rate.  For AFSK 1200 it is ~50ms, and for G3RUH
-  9600 ~10ms.  The KDL config can override it.
+- **Hold time default:** depends on the modulation: 50 ms for AFSK 1200,
+  10 ms for G3RUH 9600, and 20 ms for QPSK and O-QPSK.  A channel with
+  several modulations uses the shortest of theirs.  `dcd-hold` in the
+  channel's KDL configuration overrides it.
 
 **What carrier detect means.**  "CD means someone else is transmitting,
 or the RF channel is otherwise busy."  DCD is therefore asserted
@@ -162,23 +163,30 @@ approach.
 **Interface:**
 
 ```rust
-pub struct DcdTracker {
+pub(crate) struct DcdTracker {
     active: bool,
     hold_remaining: usize,  // samples remaining in hold period
     hold_samples: usize,    // total hold period in samples
+    muted: bool,            // the channel's own transmitter is keyed
 }
 
 impl DcdTracker {
     pub fn new(hold_time_ms: f64, sample_rate: f32) -> Self;
 
-    /// Feed the current squelch decision.  Returns Some(true) on assert
-    /// edge, Some(false) on deassert edge, None if no change.
-    pub fn update(&mut self, signal_present: bool) -> Option<bool>;
+    /// Feed the squelch decision for one sample.  Returns Some(true) on
+    /// assert edge, Some(false) on deassert edge, None if no change.
+    pub fn update(&mut self, heard: bool) -> Option<bool>;
 
-    /// Current DCD state.
-    pub fn is_active(&self) -> bool;
+    /// Mute the receiver while the channel's own transmitter is keyed.
+    pub fn mute(&mut self, muted: bool);
 }
 ```
+
+While the tracker is muted, `update()` treats every sample as having no
+signal, so a carrier that was heard before the transmitter keyed is held
+for the rest of its hold time and then deasserted.  The reader thread
+calls `mute()` before each chunk with the flag that the TX thread sets.
+On a full-duplex channel it never mutes the tracker.
 
 **Calling convention:** `DcdTracker::update()` is called once per audio
 sample.  `hold_remaining` is counted in samples, so the hold time is
@@ -189,41 +197,16 @@ accurate to one sample.
 passes the squelch decision for each sample, `signal_present`, to
 `dcd.update()`.  It returns every DCD edge in the chunk, in order, and
 the reader thread emits a `DcdEvent` for each.  A chunk can hold more
-than one, because the shortest default hold time (10 ms, or 480 samples at 48
-kHz) is less than its 1024 samples.  Events from the same chunk carry
+than one, because the shortest default hold time (10 ms, or 480 samples at
+48 kHz) is less than its 1024 samples.  Events from the same chunk carry
 the same signal levels, which are those measured at the end of the
 chunk.
 
 ### Proto API
 
-There are two RPCs in `service Modem`:
-
-```protobuf
-// Subscribe to real-time carrier-detect state changes on a channel.
-// First message is always the current state; subsequent messages are edges.
-rpc WatchDcd (DcdRequest) returns (stream DcdEvent);
-
-// Query current carrier-detect state (point-in-time snapshot).
-rpc GetDcd (DcdRequest) returns (DcdEvent);
-```
-
-Messages:
-
-```protobuf
-message DcdRequest {
-  // Channel ID.  Required — DCD is per-channel.
-  string channel = 1;
-}
-
-message DcdEvent {
-  string channel = 1;
-  bool carrier_detected = 2;
-  double signal_rms = 3;   // matches ChannelStats (f64 internally)
-  double noise_rms = 4;
-  double snr_db = 5;
-  int64 timestamp_ns = 6;
-}
-```
+`WatchDcd` and `GetDcd` are RPCs of the `Modem` service in
+`proto/modem/proto/modem.proto`.  Both take a `DcdRequest` and report
+the state as a `DcdEvent`.
 
 **Semantics:**
 
@@ -243,46 +226,31 @@ message DcdEvent {
 
 ### Service layer plumbing
 
-**`ChannelHandle`:**
+`ChannelHandle` in `timberwolf/src/main.rs` holds the state that the
+handlers share with the channel's threads.  For carrier detect it has
+two fields:
 
-```rust
-pub struct ChannelHandle {
-    pub config: config::ChannelConfig,
-    pub telemetry: Arc<Mutex<ChannelTelemetry>>,
-    pub ptt_active: Arc<AtomicBool>,
-    pub dcd_active: Arc<AtomicBool>,          // for GetDcd fast path
-    pub dcd_tx: broadcast::Sender<proto::DcdEvent>,  // for WatchDcd
-    pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,
-}
-```
+- `dcd_active` is an atomic flag that the reader thread writes on every
+  edge.  A handler can read it without using the broadcast channel, in
+  the same way as `ptt_active`.
+- `dcd_tx` is the sending half of a broadcast channel with capacity 64.
+  It carries `modem_api::DcdEvent`, the type generated from the protobuf
+  message, just as `frame_tx` carries `modem_api::Frame`.
 
-- The reader thread writes `dcd_active` on every edge.  `GetDcd` can
-  then read it without touching the broadcast channel or the telemetry
-  mutex, in the same way as `ptt_active`.
-- `dcd_tx` is per-channel, with capacity 64.  It carries the
-  protobuf-generated type `modem_api::DcdEvent`, just as `frame_tx`
-  carries `modem_api::Frame`.
+**`GetDcd` handler:** takes the telemetry mutex for the signal levels,
+reads `dcd_active`, and returns the two as a single `DcdEvent`.
 
-**`WatchDcd` handler:** builds the initial event from `dcd_active` and a
-telemetry snapshot, subscribes to `dcd_tx`, and returns a stream of the
-initial event followed by the broadcast events.  In other respects it is
-written like `ReceiveFrames`.
+**`WatchDcd` handler:** subscribes to `dcd_tx`, builds the initial event
+in the same way as `GetDcd`, and returns a stream of the initial event
+followed by the broadcast events.  In other respects it is written like
+`ReceiveFrames`.
 
-**Snapshot-subscribe race:** An edge could occur between the initial
-snapshot and the subscribe call.  At worst the client sees the initial
-state followed by a duplicate edge to the same state.  The server
-delivers both, and the client has to handle this.
-
-**Edge between snapshot and subscribe:** An edge can also be lost.  If
-the snapshot is `true`, and then a `false` edge and a `true` edge occur
-while the subscription is being set up, the client sees `[true, true]`.
-This is acceptable, because the client has the correct state again at
-the next edge.  The alternative is to lock the broadcast channel during
-the snapshot, which would add contention on the hot path to prevent a
-very rare race.
-
-**`GetDcd` handler:** reads the `dcd_active` AtomicBool, takes a
-telemetry snapshot, and returns a single `DcdEvent`.
+The handler subscribes before it reads the state so that no edge is
+lost.  The reader thread stores the new state in `dcd_active` before it
+sends the event, so an edge that comes while the stream is being set up
+is in the initial event, in the subscription, or in both.  If it is in
+both, the client sees the same state twice.  The server delivers both
+events, and the client has to handle this.
 
 ## Testing
 
@@ -304,13 +272,6 @@ telemetry snapshot, and returns a single `DcdEvent`.
   briefly (deassert) and reasserts.  All three edges are delivered:
   assert, deassert, reassert.  The stream does not suppress the second
   assert.
-- **Snapshot-subscribe race duplicate delivered:** send a synthetic
-  `true` edge after constructing a `true` initial event.  Both events
-  arrive, because the stream layer does not filter.
-- **Lost edge between snapshot and subscribe:** take a snapshot of
-  `true`, then inject `false` and `true` edges during subscription
-  setup.  The client sees `[true, true]` without the `false`, and has
-  the correct state again at the next real edge.
 
 ### Integration tests: `SignalMeter` + `DcdTracker`
 
@@ -318,18 +279,22 @@ telemetry snapshot, and returns a single `DcdEvent`.
 - **Tone offset:** sustained tone → silence → deassert after hold
   period.
 - **Brief dropout:** tone with short silent gap (< hold) → no deassert.
-- **Weak signal at threshold:** signal near threshold → deterministic,
-  no flapping.
+- **Signal that does not decode:** noise well above the ambient level
+  keeps the channel busy for as long as it lasts, and the channel is
+  free soon after it stops.
+- **Cold start in noise:** receiver noise that is there from the start does
+  not make the channel busy beyond the first 250 ms.
 
 ### System tests: gRPC streams
 
 - **Initial state delivery:** connect to quiet channel → first message
   has `carrier_detected = false`.
 - **Edge delivery:** inject DCD edge → client receives it.
+- **Edge while the stream is set up:** an edge that comes after the
+  subscription and before the state is read → the client receives it
+  both as the initial state and as an edge.
 - **`GetDcd` returns current state:** verify against `dcd_active`.
 - **Unknown channel:** `NOT_FOUND` for a bogus channel ID.
-- **Late subscriber:** DCD asserts, then client connects → first message
-  reflects current (active) state.
 
 ### Fan-out tests
 
@@ -339,20 +304,3 @@ telemetry snapshot, and returns a single `DcdEvent`.
   the fan-out path.
 - **Signal telemetry written once:** the signal fields have a single
   writer to the telemetry mutex, so there is no last-writer-wins race.
-
-## Files affected
-
-| File | Contents |
-|------|--------|
-| `proto/modem/proto/modem.proto` | `DcdRequest`, `DcdEvent`, `WatchDcd` and `GetDcd`, and `bool dcd_active = 15` in `ChannelStats` |
-| `src/dcd.rs` | The `DcdTracker` type |
-| `src/signal_meter.rs` | The `process_with_dcd()` method |
-| `src/main.rs` | `dcd_active` and `dcd_tx` in `ChannelHandle`; spawns the reader and demod threads of each channel |
-| `src/rx_thread.rs` | The reader thread (audio + meter + DCD) and the demod threads (pipeline + L2 only) |
-| `src/service.rs` | The `WatchDcd` and `GetDcd` handlers; `build_channel_stats` populates `dcd_active` |
-| `src/telemetry.rs` | The signal fields, which only the reader writes |
-| `Cargo.toml` | The `crossbeam-channel` dependency |
-
-**Deferred:** Optional `dcd_hold_ms` field in KDL channel config.
-Currently derived from the fastest baud rate on the channel.  Config
-override to be added when an operator needs non-default hold times.
