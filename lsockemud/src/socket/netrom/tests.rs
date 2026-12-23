@@ -134,14 +134,15 @@ fn user(address: &str) -> Name {
     Name { address: id(address), alias: None }
 }
 
-fn place(from: Name, called: &str, options: Vec<Setting>) -> Decision<Seqpacket> {
-    Decision::Place(placed(from, called, options))
+fn place(user: &str, called: &str, options: Vec<Setting>) -> Decision<Seqpacket> {
+    Decision::Place(placed(user, called, options))
 }
 
-fn placed(from: Name, called: &str, options: Vec<Setting>) -> Place<Netrom> {
+fn placed(user: &str, called: &str, options: Vec<Setting>) -> Place<Netrom> {
     let options = Settings::new(options).unwrap();
-    let dial = Dial { destination: Called::Node(id(called)), ssid: None, through: None, options };
-    Place { from, dial }
+    let destination = Called::Node(id(called));
+    let dial = Dial { destination, user: id(user), through: None, options };
+    Place { from: Origin::OwnEndpoint(wire::Name::CallsOnly), dial }
 }
 
 fn hold_and_listen(name: Name, user: &str, backlog: i32) -> Decision<Seqpacket> {
@@ -206,7 +207,7 @@ fn bind_to_a_netrom_interfaces_address_holds_no_name_and_its_user_is_that_addres
     assert_eq!(decide(&mut socket, bind(short(KZ2X_2))), done(&[]));
     let name = [&NETROM_FAMILY[..], &KZ2X_2_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
-    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", Vec::new()));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place("KZ2X-2", "G4KLX", Vec::new()));
 }
 
 #[test]
@@ -218,7 +219,7 @@ fn bind_takes_the_callers_association_for_the_user() {
     assert_eq!(decided, done(&[]));
     let name = [&NETROM_FAMILY[..], &KZ2X_2_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
-    let placed = place(user("N0CALL-7"), "G4KLX", Vec::new());
+    let placed = place("N0CALL-7", "G4KLX", Vec::new());
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), placed);
 }
 
@@ -232,7 +233,7 @@ fn a_user_in_the_first_digipeater_is_the_sockets_user_for_the_privileged_alone()
     assert_eq!(decided, refused(Errno::PERM));
     let decided = decide_for(&mut socket, bind(named), association, Privilege::Privileged);
     assert_eq!(decided, done(&[]));
-    let placed = place(user("N0CALL-7"), "G4KLX", Vec::new());
+    let placed = place("N0CALL-7", "G4KLX", Vec::new());
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), placed);
 }
 
@@ -277,14 +278,14 @@ fn connect_holds_the_users_address_and_calls_the_node_with_the_options_set() {
         Setting::Busy(Duration::from_secs(60)),
         Setting::Idle(Some(Duration::from_secs(120))),
     ];
-    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", options));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place("KZ2X-2", "G4KLX", options));
 }
 
 #[test]
 fn connect_reads_the_node_from_72_octets_and_ignores_the_digipeaters() {
     let mut socket = bound();
     let called = connect(full(N0CALL_7, 2, &[NOT_A_CALL, G4KLX]));
-    assert_eq!(decide(&mut socket, called), place(node(), "N0CALL-7", Vec::new()));
+    assert_eq!(decide(&mut socket, called), place("KZ2X-2", "N0CALL-7", Vec::new()));
 }
 
 #[test]
@@ -297,7 +298,7 @@ fn connect_on_an_unbound_socket_binds_it_to_the_first_netrom_interface() {
         Privilege::Unprivileged,
         &interfaces,
     );
-    assert_eq!(decided, place(user("KZ2X-3"), "G4KLX", Vec::new()));
+    assert_eq!(decided, place("KZ2X-3", "G4KLX", Vec::new()));
     let name = [&NETROM_FAMILY[..], &KZ2X_3_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
 }
@@ -320,7 +321,7 @@ fn connect_on_an_unbound_socket_takes_the_callers_association_for_the_user() {
     let association = Association::Address(id("N0CALL-7"));
     let called = connect(short(G4KLX));
     let decided = decide_for(&mut socket, called, association, Privilege::Unprivileged);
-    assert_eq!(decided, place(user("N0CALL-7"), "G4KLX", Vec::new()));
+    assert_eq!(decided, place("N0CALL-7", "G4KLX", Vec::new()));
     let name = [&NETROM_FAMILY[..], &KZ2X_2_WRITTEN, &PADDING, &NO_DIGIS].concat();
     assert_eq!(decide(&mut socket, Call::GetSockName), done(&name));
 }
@@ -381,14 +382,14 @@ fn a_blocking_connect_that_fails_answers_its_errno_and_leaves_the_socket_bound()
     let errno = Reply::Failed { errno: Errno::ADDRINUSE.raw_os_error() };
     assert_eq!(socket.failed(Errno::ADDRINUSE, Asker::Waiting), ConnectOutcome::Reply(errno));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
-    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", Vec::new()));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place("KZ2X-2", "G4KLX", Vec::new()));
 }
 
 #[test]
 fn a_nonblocking_connect_asks_for_the_filler_and_connects_once_it_is_discarded() {
     let mut socket = bound();
     let decided = decide(&mut socket, connect_nonblocking(short(G4KLX)));
-    let place = placed(node(), "G4KLX", Vec::new());
+    let place = placed("KZ2X-2", "G4KLX", Vec::new());
     assert_eq!(decided, Decision::ReplyAndPlace { reply: Reply::Fill, place });
     assert_eq!(socket.reading(), Reading::Nothing);
     assert_eq!(decide(&mut socket, Call::Filled { count: 3 }), refused(Errno::INPROGRESS));
@@ -409,7 +410,7 @@ fn a_nonblocking_connect_refused_reports_so_error_then_econnrefused_once() {
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&111i32.to_le_bytes()));
     assert_eq!(int(&mut socket, SOL_SOCKET, SO_ERROR), done(&[0, 0, 0, 0]));
     assert_eq!(decide(&mut socket, connect(short(G4KLX))), refused(Errno::CONNREFUSED));
-    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place(node(), "G4KLX", Vec::new()));
+    assert_eq!(decide(&mut socket, connect(short(G4KLX))), place("KZ2X-2", "G4KLX", Vec::new()));
 }
 
 #[test]
@@ -654,7 +655,7 @@ fn a_call_is_placed_and_answered_with_a_timer_no_longer_than_packetd_allows() {
     for (option, value, setting) in TIMERS_AND_WHAT_PACKETD_IS_GIVEN {
         let mut socket = bound();
         assert_eq!(decide(&mut socket, setsockopt(option, value)), done(&[]));
-        let placed = place(node(), "G4KLX", vec![setting.clone()]);
+        let placed = place("KZ2X-2", "G4KLX", vec![setting.clone()]);
         assert_eq!(decide(&mut socket, connect(short(G4KLX))), placed, "{option} {value}");
         let mut listener = bound();
         assert_eq!(decide(&mut listener, setsockopt(option, value)), done(&[]));
@@ -730,19 +731,6 @@ fn an_ioctl_other_than_the_routing_ioctls_is_einval_and_shutdown_and_sendto_are_
 fn a_failed_call_is_the_errno_linux_netrom_gives() {
     let no_route = packet::NotConnected::Failed(Cause::Local(Local::NoRoute));
     assert_eq!(Seqpacket::connect_failed(&no_route), Errno::NETUNREACH);
-}
-
-#[test]
-fn the_same_address_is_the_same_name_whether_a_socket_connects_from_it_or_listens_at_it() {
-    let mut connecting = bound();
-    let Decision::Place(place) = decide(&mut connecting, connect(short(G4KLX))) else {
-        panic!("connect placed no call");
-    };
-    let mut listener = bound();
-    let Decision::HoldAndListen(hold) = decide(&mut listener, listen(5)) else {
-        panic!("listen held no name");
-    };
-    assert_eq!(place.from, Seqpacket::name(&hold));
 }
 
 #[test]

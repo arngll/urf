@@ -73,7 +73,7 @@ fn node_called() -> Vec<v1::netrom::ConnectRequest> {
     let node = v1::ax25::Address { callsign: "N0CALL".to_owned(), ssid: 0 };
     let dial = v1::netrom::Dial {
         destination: Some(v1::netrom::dial::Destination::Node(node)),
-        ssid: None,
+        user: Some(v1::ax25::Address { callsign: "KZ2X".to_owned(), ssid: 2 }),
         through: None,
         options: vec![
             option(v1::netrom::option::Value::T1(seconds(30))),
@@ -125,7 +125,11 @@ fn client(linking: Linking) {
                     close: 0 EDOM\n";
     assert_eq!(program.output(), expected);
     until(|| station.recorder.disconnects(0) == 1);
-    assert_eq!(station.recorder.binds(), nr0_held());
+    let no_address =
+        v1::netrom::Bind { name: Some(v1::netrom::Name::default()), ..Default::default() };
+    let no_address =
+        v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(no_address)) };
+    assert_eq!(station.recorder.binds(), vec![no_address]);
     assert_eq!(station.recorder.netrom_connects(), node_called());
 }
 

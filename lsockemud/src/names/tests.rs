@@ -299,7 +299,7 @@ async fn forty_calls_to_a_held_name_are_each_rejected_and_a_dial_from_it_still_p
         51, 53, 55, 57, 59, 61, 63, 65, 67, 69, 71, 73, 75, 77, 79, 81,
     ];
     assert_eq!(rejects, ringing.map(rejected));
-    names.dial(on_vhf("KZ2X-7"), dial()).await.unwrap();
+    names.dial(Origin::Held(on_vhf("KZ2X-7")), dial()).await.unwrap();
     let endpoint =
         v1::ax25::Endpoint { descriptor: Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]) };
     let placed = v1::ax25::ConnectRequest { endpoint: Some(endpoint), dial: Some(dial().into()) };

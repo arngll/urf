@@ -578,7 +578,7 @@ mod netrom_calls {
     fn dial(node: &str) -> netrom::Dial {
         netrom::Dial {
             destination: netrom::Called::Node(id(node)),
-            ssid: None,
+            user: id("G4KLX-5"),
             through: None,
             options: Settings::new(vec![n2(5)]).unwrap(),
         }
@@ -669,6 +669,26 @@ mod netrom_calls {
         let unrouted = endpoint.dial(dial("K1ABC-4")).await.unwrap().connected().await.err();
         assert!(matches!(unrouted, Some(NotConnected::Failed(Cause::Local(Local::NoRoute)))));
         assert_eq!(recorder.netrom_connects().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_call_to_a_node_or_alias_names_its_user_and_is_placed_from_no_address() {
+        let (double, recorder) = Double::recording();
+        recorder.netrom_circuits_as(Some(established()));
+        recorder.no_route_to(vec![id("KZXBBS")]);
+        let client = client(double).await;
+        client.call_node_or_alias(id("KZXBBS"), id("G4KLX-5")).await.unwrap();
+        let user = v1::ax25::Address { callsign: "G4KLX".to_owned(), ssid: 5 };
+        let connects = recorder.netrom_connects();
+        let users: Vec<_> = connects.into_iter().map(|asked| asked.dial.unwrap().user).collect();
+        assert_eq!(users, [Some(user.clone()), Some(user)]);
+        let bind = v1::netrom::Bind {
+            name: Some(v1::netrom::Name { station: None, advertise: vec![], families: vec![] }),
+            backlog: None,
+            answer_time: None,
+        };
+        let bind = v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(bind)) };
+        assert_eq!(recorder.binds(), [bind.clone(), bind]);
     }
 
     #[tokio::test]

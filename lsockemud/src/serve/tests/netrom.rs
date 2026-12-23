@@ -82,6 +82,11 @@ fn held(callsign: &str, ssid: u32, advertise: &[&str]) -> v1::BindRequest {
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(bind)) }
 }
 
+fn no_address() -> v1::BindRequest {
+    let bind = v1::netrom::Bind { name: Some(v1::netrom::Name::default()), ..Default::default() };
+    v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(bind)) }
+}
+
 fn released(descriptor: &'static [u8]) -> v1::CloseRequest {
     let endpoint = v1::netrom::Endpoint { descriptor: Bytes::from_static(descriptor) };
     v1::CloseRequest { endpoint: Some(v1::close_request::Endpoint::Netrom(endpoint)) }
@@ -95,11 +100,11 @@ fn setting(value: v1::netrom::option::Value) -> v1::netrom::Option {
     v1::netrom::Option { value: Some(value) }
 }
 
-fn node_called(options: Vec<v1::netrom::Option>) -> v1::netrom::ConnectRequest {
+fn node_called(user: &str, options: Vec<v1::netrom::Option>) -> v1::netrom::ConnectRequest {
     let descriptor = Bytes::from_static(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1]);
     let dial = v1::netrom::Dial {
         destination: Some(v1::netrom::dial::Destination::Node(address("N0CALL"))),
-        ssid: None,
+        user: Some(id(user).into()),
         through: None,
         options,
     };
@@ -211,23 +216,24 @@ async fn a_bind_to_nr0_holds_nothing_at_packetd_and_names_the_socket_for_nr0s_ad
 }
 
 #[tokio::test]
-async fn a_blocking_connect_holds_nr0s_address_advertising_its_alias_and_calls_the_node() {
+async fn a_blocking_connect_calls_the_node_for_nr0s_address_and_holds_no_address() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    assert_eq!(recorder.binds(), vec![held("KZ2X", 2, &["KZNODE"])]);
-    assert_eq!(recorder.netrom_connects(), vec![node_called(Vec::new())]);
+    assert_eq!(recorder.binds(), vec![no_address()]);
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", Vec::new())]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&nr0_name()));
     let peer = sockaddr_netrom(KZ2X_2_WRITTEN, 1, &[N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
 }
 
 #[tokio::test]
-async fn a_connect_on_an_unbound_socket_holds_the_associated_users_address_advertising_nothing() {
+async fn a_connect_on_an_unbound_socket_calls_the_node_for_the_associated_user_and_holds_no_address()
+ {
     let (lsockemud, recorder) = recorded_for(associated()).await;
     recorder.netrom_circuits_as(Some(circuit()));
     let socket = lsockemud.netrom().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
-    assert_eq!(recorder.binds(), vec![held("KZ2X", 3, &[])]);
-    assert_eq!(recorder.netrom_connects(), vec![node_called(Vec::new())]);
+    assert_eq!(recorder.binds(), vec![no_address()]);
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-3", Vec::new())]);
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&nr0_name()));
     let peer = sockaddr_netrom(KZ2X_3_WRITTEN, 1, &[N0CALL_WRITTEN]);
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, done(&peer));
@@ -288,15 +294,16 @@ async fn a_blocking_connect_given_up_on_whose_call_times_out_leaves_so_error_and
 }
 
 #[tokio::test]
-async fn a_blocking_connect_given_up_on_before_its_name_is_refused_leaves_the_errno_in_so_error() {
+async fn a_blocking_connect_given_up_on_before_its_call_finds_no_route_leaves_the_errno_in_so_error()
+ {
     let (lsockemud, recorder) = recorded().await;
-    recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
+    recorder.no_route_to(vec![id("N0CALL")]);
     let socket = lsockemud.bound_to_nr0().await;
     let handle = lsockemud.table.find(Cookie::of(&socket).unwrap()).await.unwrap();
     drop(handle.ask(connect(to_node()), getuid()).await);
-    lsockemud.until_answered(&socket, so_error(), &done(&[98, 0, 0, 0])).await;
+    lsockemud.until_answered(&socket, so_error(), &done(&[101, 0, 0, 0])).await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ECONNREFUSED));
-    assert_eq!(recorder.netrom_connects(), Vec::new());
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", Vec::new())]);
 }
 
 #[tokio::test]
@@ -358,34 +365,31 @@ async fn a_blocking_connect_to_a_node_packetd_has_no_route_to_is_enetunreach() {
     recorder.no_route_to(vec![id("N0CALL")]);
     let socket = lsockemud.bound_to_nr0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ENETUNREACH));
-    assert_eq!(recorder.netrom_connects(), vec![node_called(Vec::new())]);
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", Vec::new())]);
 }
 
 #[tokio::test]
-async fn a_blocking_connect_whose_name_packetd_refuses_is_eaddrinuse_and_places_no_call() {
+async fn a_connect_places_its_call_while_another_client_holds_nr0s_address() {
     let (lsockemud, recorder) = recorded().await;
     recorder.netrom_circuits_as(Some(circuit()));
     recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
     let socket = lsockemud.bound_to_nr0().await;
-    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::EADDRINUSE));
-    assert_eq!(recorder.binds(), vec![held("KZ2X", 2, &["KZNODE"])]);
-    assert_eq!(recorder.netrom_connects(), Vec::new());
-}
-
-#[tokio::test]
-async fn a_connect_whose_name_packetd_refused_leaves_the_socket_bound_and_holding_nothing() {
-    let (lsockemud, recorder) = recorded().await;
-    recorder.netrom_circuits_as(Some(circuit()));
-    recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
-    let socket = lsockemud.bound_to_nr0().await;
-    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::EADDRINUSE));
-    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&nr0_name()));
-    recorder.refuse_binds_at(Vec::new());
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
-    let binds = vec![held("KZ2X", 2, &["KZNODE"]), held("KZ2X", 2, &["KZNODE"])];
-    assert_eq!(recorder.binds(), binds);
-    assert_eq!(recorder.closes(), Vec::new());
-    assert_eq!(recorder.netrom_connects(), vec![node_called(Vec::new())]);
+    assert_eq!(recorder.binds(), vec![no_address()]);
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", Vec::new())]);
+}
+
+#[tokio::test]
+async fn a_connect_that_finds_no_route_leaves_the_socket_bound_and_a_later_one_connects() {
+    let (lsockemud, recorder) = recorded().await;
+    recorder.netrom_circuits_as(Some(circuit()));
+    recorder.no_route_to(vec![id("N0CALL")]);
+    let socket = lsockemud.bound_to_nr0().await;
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ENETUNREACH));
+    assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&nr0_name()));
+    recorder.no_route_to(Vec::new());
+    assert_eq!(lsockemud.call(&socket, connect(to_node())).await, done(&[]));
+    assert_eq!(recorder.binds(), vec![no_address(), no_address()]);
 }
 
 #[tokio::test]
@@ -409,18 +413,18 @@ async fn a_nonblocking_connect_is_fill_then_einprogress_and_writable_once_the_ca
 }
 
 #[tokio::test]
-async fn a_nonblocking_connect_whose_name_packetd_refuses_reports_eaddrinuse_through_so_error() {
+async fn a_nonblocking_connect_that_finds_no_route_reports_enetunreach_through_so_error() {
     let (lsockemud, recorder) = recorded().await;
-    recorder.refuse_binds_at(vec![id("KZ2X-2").into()]);
+    recorder.no_route_to(vec![id("N0CALL")]);
     let socket = lsockemud.bound_to_nr0().await;
     assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_node())).await, Reply::Fill);
     let count = fill(&socket);
     let filled = Call::Filled { count };
     assert_eq!(lsockemud.call(&socket, filled).await, failed(libc::EINPROGRESS));
     assert!(writable_within(&socket, PATIENCE).await);
-    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[98, 0, 0, 0]));
+    assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[101, 0, 0, 0]));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
-    assert_eq!(recorder.netrom_connects(), Vec::new());
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", Vec::new())]);
 }
 
 #[tokio::test]
@@ -440,7 +444,7 @@ async fn a_connect_carries_the_netrom_options_set_before_it_and_each_reads_back_
         setting(v1::netrom::option::Value::Busy(seconds(60))),
         setting(v1::netrom::option::Value::Idle(seconds(600))),
     ];
-    assert_eq!(recorder.netrom_connects(), vec![node_called(carried)]);
+    assert_eq!(recorder.netrom_connects(), vec![node_called("KZ2X-2", carried)]);
     for (name, value) in options {
         let read = lsockemud.call(&socket, netrom_option_of(name)).await;
         assert_eq!(read, done(&value.to_le_bytes()), "{name}");
@@ -487,7 +491,7 @@ async fn an_empty_read_on_a_connected_socket_is_an_empty_packet_and_once_it_has_
 }
 
 #[tokio::test]
-async fn the_programs_close_disconnects_the_circuit_and_releases_the_name() {
+async fn the_programs_close_disconnects_the_circuit_whose_endpoint_was_closed_once_it_was_up() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
     let mut live = lsockemud.table.live();
     send(&socket, b"last\r", None);
@@ -544,7 +548,7 @@ async fn a_socket_refused_for_its_associated_user_that_then_listens_holds_nr0s_a
     let socket = lsockemud.bound_to_nr0().await;
     assert_eq!(lsockemud.call(&socket, connect(to_node())).await, failed(libc::ECONNREFUSED));
     lsockemud.listen(&socket, 5).await;
-    let binds = vec![held("KZ2X", 3, &[]), held("KZ2X", 2, &["KZNODE"])];
+    let binds = vec![no_address(), held("KZ2X", 2, &["KZNODE"])];
     assert_eq!(recorder.binds(), binds);
     assert_eq!(recorder.closes(), vec![released(&[b'e', 0, 0, 0, 0, 0, 0, 0, 1])]);
 }

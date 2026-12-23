@@ -445,6 +445,7 @@ impl Sample for Netrom {
         prop_oneof![
             (any_id(), few(advertisement()))
                 .prop_map(|(id, advertise)| netrom::Name::Station { id, advertise }),
+            Just(netrom::Name::CallsOnly),
             any_callsign().prop_map(netrom::Name::AnySsid),
             (any_id(), prop::collection::btree_set(client_family(), 1..4)).prop_map(
                 |(node, families)| netrom::Name::Datagrams {
@@ -480,15 +481,10 @@ impl Sample for Netrom {
         ];
         let through = (any_id(), prop::option::of(port_name()))
             .prop_map(|(neighbor, port)| netrom::FirstHop { neighbor, port });
-        (
-            called,
-            prop::option::of(any_id()),
-            prop::option::of(through),
-            any_settings(Self::setting()),
-        )
-            .prop_map(|(destination, from, through, options)| netrom::Dial {
+        (called, any_id(), prop::option::of(through), any_settings(Self::setting()))
+            .prop_map(|(destination, user, through, options)| netrom::Dial {
                 destination,
-                ssid: from.map(|from| from.ssid()),
+                user,
                 through,
                 options,
             })

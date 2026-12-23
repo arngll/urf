@@ -297,6 +297,45 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
     );
 }
 
+#[test]
+fn a_netrom_name_without_a_station_is_for_calls_only_and_has_no_aliases_or_families() {
+    let nameless = |advertise, families| v1::netrom::Name { station: None, advertise, families };
+    let name = netrom::Name::try_from(nameless(vec![], vec![])).unwrap();
+    assert_eq!(name, netrom::Name::CallsOnly);
+    assert_eq!(v1::netrom::Name::from(name), nameless(vec![], vec![]));
+    let bbs = v1::netrom::Advertisement {
+        alias: Some(v1::netrom::Alias { alias: "BBS".to_owned() }),
+        quality: 200,
+    };
+    assert_eq!(
+        refused::<netrom::Name, _>(nameless(vec![bbs], vec![])),
+        named("advertise", "the name has no station")
+    );
+    assert_eq!(
+        refused::<netrom::Name, _>(nameless(vec![], vec![wire_family(0x0C, 0x0C)])),
+        named("families", "the name has no station")
+    );
+}
+
+#[test]
+fn a_netrom_dial_names_the_user_it_is_for() {
+    let wire = |user| v1::netrom::Dial {
+        destination: Some(v1::netrom::dial::Destination::Node(wire_id("W2XYZ", 0))),
+        user,
+        through: None,
+        options: vec![],
+    };
+    let dial = netrom::Dial {
+        destination: netrom::Called::Node(id("W2XYZ")),
+        user: id("W1ABC-3"),
+        through: None,
+        options: Settings::default(),
+    };
+    assert_eq!(netrom::Dial::try_from(wire(Some(wire_id("W1ABC", 3)))).unwrap(), dial);
+    assert_eq!(v1::netrom::Dial::from(dial), wire(Some(wire_id("W1ABC", 3))));
+    assert_eq!(refused::<netrom::Dial, _>(wire(None)), named("user", "is absent"));
+}
+
 fn wire_family(family: u32, id: u32) -> v1::netrom::Family {
     v1::netrom::Family { family, id }
 }

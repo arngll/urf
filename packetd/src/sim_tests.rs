@@ -724,6 +724,7 @@ impl Run {
             Layer::Netrom(netrom, _) => {
                 let call = crate::router::Call {
                     called: urf::wire::netrom::Called::Node(nj7p),
+                    from: None,
                     user: n7lem,
                     through: None,
                     settings: urf::wire::Settings::default(),

@@ -55,7 +55,7 @@ fn through(source: &str, behind: &[&str], digipeater: &str, via: &[&str]) -> Pla
         ports: Ports::One(port::Name::parse("vhf").unwrap()),
         role: Role::Digipeater,
     };
-    Place { from, dial }
+    Place { from: Origin::Held(from), dial }
 }
 
 #[test]

@@ -157,7 +157,7 @@ fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
 fn place(settings: Vec<Setting>) -> Place<Ax25> {
     let options = [vec![Setting::Pid(ClientPid::TEXT)], settings].concat();
     let via = Path::new(vec![id("G4KLX")]).unwrap();
-    Place { from: from("KZ2X-7", "vhf"), dial: dial(via, "vhf", options) }
+    Place { from: Origin::Held(from("KZ2X-7", "vhf")), dial: dial(via, "vhf", options) }
 }
 
 fn placing(settings: Vec<Setting>) -> Decision<Seqpacket> {
@@ -287,7 +287,8 @@ fn connect_places_a_call_by_its_digipeaters_on_the_sockets_port_under_its_pid() 
     let decided = decide(&mut socket, connect(sockaddr_ax25(N0CALL, 2, &[G4KLX, KZ2X_1])));
     let via = Path::new(vec![id("G4KLX"), id("KZ2X-1")]).unwrap();
     let options = vec![Setting::Pid(ClientPid::TEXT)];
-    let expected = Place { from: from("KZ2X-7", "hf"), dial: dial(via, "hf", options) };
+    let expected =
+        Place { from: Origin::Held(from("KZ2X-7", "hf")), dial: dial(via, "hf", options) };
     assert_eq!(decided, Decision::Place(expected));
 }
 
@@ -297,7 +298,10 @@ fn a_connect_of_sixteen_octets_places_a_call_with_no_digipeaters() {
     let mut socket = Seqpacket::new(pid);
     socket.bound(Holding::Station(Hold { address: id("KZ2X-7"), on: Ports::One(vhf()) }));
     let options = vec![Setting::Pid(pid)];
-    let expected = Place { from: from("KZ2X-7", "vhf"), dial: dial(Path::DIRECT, "vhf", options) };
+    let expected = Place {
+        from: Origin::Held(from("KZ2X-7", "vhf")),
+        dial: dial(Path::DIRECT, "vhf", options),
+    };
     assert_eq!(decide(&mut socket, connect(short(N0CALL))), Decision::Place(expected));
 }
 
@@ -556,7 +560,8 @@ fn so_bindtodevice_puts_the_options_back_and_a_bind_after_it_keeps_them() {
     socket.bound(held);
     let options = vec![Setting::Pid(ClientPid::TEXT), Setting::T1(Duration::from_secs(7))];
     let via = Path::new(vec![id("G4KLX")]).unwrap();
-    let expected = Place { from: from("G4KLX", "vhf"), dial: dial(via, "vhf", options) };
+    let expected =
+        Place { from: Origin::Held(from("G4KLX", "vhf")), dial: dial(via, "vhf", options) };
     assert_eq!(decide(&mut socket, connect(to_n0call())), Decision::Place(expected));
 }
 

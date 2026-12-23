@@ -172,7 +172,7 @@ fn place(from: Name, called: Option<&str>, via: &[&str], options: Vec<Setting>) 
         options: Settings::new(options).unwrap(),
         user_data: UserData::default(),
     };
-    Place { from, dial }
+    Place { from: Origin::Held(from), dial }
 }
 
 fn bound() -> Seqpacket {
@@ -526,7 +526,7 @@ fn connect_calls_by_the_digipeaters_bind_gave_and_those_of_the_address_called() 
         options: Settings::default(),
         user_data: UserData::default(),
     };
-    let placed = Place { from: name("3100123456", "KZ2X-1"), dial };
+    let placed = Place { from: Origin::Held(name("3100123456", "KZ2X-1")), dial };
     assert_eq!(decided, Decision::Place(placed));
 }
 

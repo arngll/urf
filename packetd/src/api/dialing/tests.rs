@@ -46,7 +46,7 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     let linked = NeighborLinked { neighbor: id("W7AAA"), link: port::loopback_link() };
     let to_node = netrom::Dial {
         destination: netrom::Called::Node(id("W1AW")),
-        ssid: None,
+        user: id("N7LEM"),
         through: None,
         options: Settings::default(),
     };

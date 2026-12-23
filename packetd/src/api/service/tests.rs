@@ -32,6 +32,7 @@ use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 
 mod attached;
+mod calls_only;
 mod client;
 mod dama;
 mod digipeater;
@@ -158,12 +159,7 @@ impl Station {
 
     async fn bind_datagrams(&self, client: &Client, call: &str) -> Result<Bound<Netrom>, Status> {
         let families = netrom::Families::new([netrom::ClientFamily::IP]).unwrap();
-        let name = netrom::Name::Datagrams { node: id(call), families };
-        let asked = Bind::<Netrom> { name, backlog: None, answer_time: None };
-        match self.bind(client, v1::bind_request::Protocol::Netrom(asked.into())).await? {
-            v1::bound::Protocol::Netrom(bound) => Ok(bound.try_into().unwrap()),
-            other => panic!("bound {other:?}"),
-        }
+        self.bind_netrom_name(client, netrom::Name::Datagrams { node: id(call), families }).await
     }
 
     async fn bind_netrom(
@@ -179,7 +175,18 @@ impl Station {
                 quality: Quality::new(200).unwrap(),
             })
             .collect();
-        let name = netrom::Name::Station { id: id(call), advertise };
+        self.bind_netrom_name(client, netrom::Name::Station { id: id(call), advertise }).await
+    }
+
+    async fn bind_calls_only(&self, client: &Client) -> Result<Bound<Netrom>, Status> {
+        self.bind_netrom_name(client, netrom::Name::CallsOnly).await
+    }
+
+    async fn bind_netrom_name(
+        &self,
+        client: &Client,
+        name: netrom::Name,
+    ) -> Result<Bound<Netrom>, Status> {
         let asked = Bind::<Netrom> { name, backlog: None, answer_time: None };
         match self.bind(client, v1::bind_request::Protocol::Netrom(asked.into())).await? {
             v1::bound::Protocol::Netrom(bound) => Ok(bound.try_into().unwrap()),
@@ -1854,10 +1861,18 @@ impl Station {
     async fn dial_netrom(
         &self,
         client: &Client,
-        source: &str,
         dial: netrom::Dial,
     ) -> Result<Events<v1::netrom::ConnectEvent>, Status> {
-        let endpoint = self.bind_netrom(client, source, &[]).await.unwrap().endpoint;
+        let endpoint = self.bind_calls_only(client).await.unwrap().endpoint;
+        self.connect_netrom(client, endpoint, dial).await
+    }
+
+    async fn connect_netrom(
+        &self,
+        client: &Client,
+        endpoint: Endpoint<Netrom>,
+        dial: netrom::Dial,
+    ) -> Result<Events<v1::netrom::ConnectEvent>, Status> {
         let asked = ConnectRequest::<Netrom> { endpoint, dial };
         let placed = netrom_server::Netrom::connect(&self.service, from(client, asked.into()));
         Ok(placed.await?.into_inner())
@@ -2173,7 +2188,7 @@ async fn a_call_to_a_name_bound_here_rings_there() {
 
 fn to_node(destination: netrom::Called) -> netrom::Dial {
     let options = Settings::new(vec![netrom::Setting::Window(Bounded::new(3).unwrap())]);
-    netrom::Dial { destination, ssid: None, through: None, options: options.unwrap() }
+    netrom::Dial { destination, user: id("N7LEM"), through: None, options: options.unwrap() }
 }
 
 #[tokio::test]
@@ -2181,12 +2196,12 @@ async fn a_netrom_call_says_which_node_it_reached() {
     let station = station_with(true, true);
     let client = station.registered().await;
     let alias = || netrom::Called::Alias(Alias::new("KZXBBS").unwrap());
-    let refused = station.dial_netrom(&client, "N7LEM", to_node(alias())).await.err().unwrap();
+    let refused = station.dial_netrom(&client, to_node(alias())).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::NotConfigured);
     station.configure(&client, identity(), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &["KZXBBS"]).await.unwrap();
     let mut listening = station.listen_netrom(&client, &bound.endpoint).await.unwrap();
-    let mut events = station.dial_netrom(&client, "N7LEM", to_node(alias())).await.unwrap();
+    let mut events = station.dial_netrom(&client, to_node(alias())).await.unwrap();
     let _: calls::Dialed<Netrom> = dialing(&mut events).await;
     let ring: Ring<Netrom> = rung(&mut listening).await;
     assert_eq!(ring.caller.window, 3);
@@ -2206,7 +2221,7 @@ async fn a_netrom_call_says_which_node_it_reached() {
     assert_eq!(circuit.established, expected);
 
     let nowhere = to_node(netrom::Called::Node(id("W1AW")));
-    let mut events = station.dial_netrom(&client, "N7LEM", nowhere).await.unwrap();
+    let mut events = station.dial_netrom(&client, nowhere).await.unwrap();
     let _: calls::Dialed<Netrom> = dialing(&mut events).await;
     let failed = Outcome::<Netrom>::Failed(Cause::Local(Local::NoRoute));
     assert_eq!(outcome(&mut events).await, failed);

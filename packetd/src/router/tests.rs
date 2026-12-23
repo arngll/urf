@@ -86,7 +86,7 @@ fn no_nodes() -> Subscription<Datagram> {
 
 fn calling(node: station::Id, user: station::Id) -> Call {
     let called = netrom::Called::Node(node);
-    Call { called, user, through: None, settings: Settings::default() }
+    Call { called, from: None, user, through: None, settings: Settings::default() }
 }
 
 fn test_config() -> NetromConfig {
@@ -300,7 +300,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 
     assert_eq!(
         routed.blocking_recv().expect("the caller is answered"),
-        Ok(Reached { node: call("NJ7P-2"), window: router.params.window }),
+        Ok(Reached { node: call("NJ7P-2"), origin: call("NJ7P-1"), window: router.params.window }),
         "the node the circuit goes to"
     );
 
@@ -1197,6 +1197,26 @@ fn an_alias_of_this_node_is_called_here_unless_a_first_neighbor_is_given() {
     let through = Some(FirstHop { neighbor: via.id, port: Some(small) });
     assert_eq!(places(&mut router, to_alias("BBS", through)).0, Ok(id("W1AW")));
     assert_eq!(router.circuits.len(), 1);
+}
+
+#[test]
+fn a_call_comes_from_the_address_it_is_placed_at_if_that_is_the_stations_own_else_from_the_node() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    hears_nodes(&mut router, via, &[("W1AW", "BBS", 100)]);
+    let (to_neighbor, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    for (from, origin) in
+        [(None, "NJ7P-1"), (Some(id("NJ7P-6")), "NJ7P-6"), (Some(id("NJ7P-5")), "NJ7P-1")]
+    {
+        let call = Call { from, ..calling(id("W1AW"), id("N7LEM")) };
+        let (_placed, _caller) = places(&mut router, call);
+        let sent = netrom_frames_sent(&to_neighbor);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].network, NetworkHeader::new(id(origin).into(), id("W1AW").into(), 7));
+        let asked = urf::codec::netrom::header::ConnectRequestInfo::parse(sent[0].info()).unwrap();
+        assert_eq!((asked.user, asked.node), (id("N7LEM"), id(origin)));
+    }
 }
 
 #[test]

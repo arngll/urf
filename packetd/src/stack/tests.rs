@@ -153,6 +153,7 @@ fn a_configure_that_changes_only_the_further_addresses_leaves_a_netrom_circuit_u
     let router = station.stack.router().expect("running");
     let call = router::Call {
         called: urf::wire::netrom::Called::Node(id("VK2AAA")),
+        from: None,
         user: id("N7LEM"),
         through: None,
         settings: urf::wire::Settings::default(),

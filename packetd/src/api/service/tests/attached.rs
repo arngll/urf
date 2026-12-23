@@ -262,12 +262,11 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
 
     let dial = netrom::Dial {
         destination: netrom::Called::Node(id("KZ2X-2")),
-        ssid: None,
+        user: id("N7LEM"),
         through: None,
         options: Settings::default(),
     };
-    let from = netrom::Name::Station { id: id("N7LEM"), advertise: vec![] };
-    let _dialing: Dialing<Netrom> = client.dial(from, dial).await.unwrap();
+    let _dialing: Dialing<Netrom> = client.dial(netrom::Name::CallsOnly, dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Netrom, None));
     assert_eq!(info.remote, Address::Station(id("KZ2X-3")));
