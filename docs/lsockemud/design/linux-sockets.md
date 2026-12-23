@@ -632,7 +632,7 @@ others do.
 | `read`, `__read_chk`, `readv` | The real call. When it reads nothing on a sequenced-packet socket of ours, returns lsockemud's answer to an empty read |
 | `recv`, `__recv_chk` | The real `recvmsg`. When it takes a call from a listening socket of ours, gives the call back to lsockemud and fails with `ENOTCONN`. When it reads nothing, as `read` |
 | `recvfrom`, `__recvfrom_chk`, `recvmsg`, `recvmmsg` | The real call, then the addresses from what was attached to the data, or from lsockemud on a connected socket. A call taken from a listening socket is given back, as `recv` gives it. When it reads nothing, as `read` |
-| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none. `TIOCINQ` gives the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket gives the room left in the send buffer; any other request outside the table is the real call. When the kernel refuses an interface request with `ENODEV`, lsockemud is asked instead, on a socket of any family. The kernel refuses an unprivileged caller's request to change an interface with `EPERM` before it looks for the interface, so lsockemud is asked about such a request when `SIOCGIFINDEX` finds no interface of the kernel's by that name |
+| `ioctl` | Forwarded for the requests in its table, which also says how many bytes each carries in each direction, and on a packet socket for none. `TIOCINQ` gives the length of the next message waiting, on a socket of any family; `TIOCOUTQ` on an AX.25, NET/ROM or ROSE socket gives the room left in the send buffer; any other request outside the table is the real call. When the kernel refuses an interface request with `ENODEV`, lsockemud is asked instead, on a socket of any family. The kernel refuses an unprivileged caller's request to change an interface with `EPERM` before it looks for the interface, so lsockemud is asked about such a request when `SIOCGIFINDEX` finds no interface of the kernel's by that name. `SIOCSIFADDR` is an interface request only on an `AF_INET` socket, and is the real call on any other |
 | `open`, `open64`, `openat`, `openat64`, `__open_2`, `__open64_2`, `__openat_2`, `__openat64_2` | For a file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, returns a descriptor from lsockemud; any other path is opened for real |
 | `fopen`, `fopen64` | For a file under `/proc/net` or `/proc/sys/net` that lsockemud serves, opened for reading, opens lsockemud's descriptor as a stream; any other path goes to the C library's own `fopen` |
 | `if_nametoindex`, `if_indextoname` | The kernel's answer, or lsockemud's for an interface the kernel does not know |
@@ -1375,6 +1375,18 @@ configured name when it starts, `--check` included, and refuses to run
 when the kernel has one, naming the interface.  An interface the kernel
 gains later still hides lsockemud's of the same name.
 
+The argument of an interface request is an `ifreq`, which begins with
+the interface's name, and for every request but one that is so on a
+socket of any family.  The exception is `SIOCSIFADDR`, whose argument
+depends on the socket: on an `AF_INET6` socket it is an `in6_ifreq`,
+which is shorter and begins with the address.  The programs that attach
+an interface set its address through an `AF_INET` socket.  librax25
+therefore asks the kernel for the socket's domain (`SO_DOMAIN`) when the
+request is `SIOCSIFADDR`, and treats it as an interface request only
+when the domain is `AF_INET`.  On any other socket it makes the real
+call and reads nothing through the argument.  That includes lsockemud's
+own sockets, whose domain is `AF_UNIX`.
+
 lsockemud serves `/proc/net/dev` as the kernel's own file with a line
 for each of its interfaces after it.
 
@@ -1406,7 +1418,8 @@ it gives the interface's own type and address, and `SIOCSIFFLAGS` when
 it gives the flags `SIOCGIFFLAGS` answers, as a program does that
 attaches an interface already there.  Any other address, type or flags
 fails with `EPERM`, the kernel's answer to a caller without
-`CAP_NET_ADMIN`.  `SIOCSIFADDR` fails with `EPERM` whatever it gives.
+`CAP_NET_ADMIN`.  `SIOCSIFADDR`, on an `AF_INET` socket, fails with
+`EPERM` whatever it gives.
 
 The exception is the MTU: an interface keeps the one it was last given,
 as the kernel's device did.  The kernel made a ROSE device with an MTU
@@ -2093,9 +2106,12 @@ is the same code for each.
   the caller did.
 * `SIOCSIFHWADDR` and `SIOCSIFFLAGS` on one of lsockemud's interfaces
   succeed only when they restate its type and address or its flags, and
-  change nothing.  Anything else they give, and `SIOCSIFADDR` whatever
-  it gives, fails with `EPERM`.  The kernel let a privileged caller
-  change any of them.
+  change nothing.  Anything else they give, and `SIOCSIFADDR` on an
+  `AF_INET` socket whatever it gives, fails with `EPERM`.  The kernel
+  let a privileged caller change any of them.  On an AX.25, NET/ROM or
+  ROSE socket `SIOCSIFADDR` fails with `ENOTTY`, the kernel's answer on
+  the Unix-domain socket underneath, where the kernel's own sockets of
+  those families answered `EINVAL`.
 * `SIOCRSSL2CALL` succeeds only when it names the callsign packetd's
   identity already gives the station's ROSE node, and then changes
   nothing; any other callsign is refused with `EPERM`.  The kernel let

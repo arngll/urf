@@ -30,7 +30,7 @@ fn an_interface_request_carries_an_ifreq_each_way_on_any_socket() {
 }
 
 #[test]
-fn a_change_to_an_interface_carries_an_ifreq_each_way_on_any_socket() {
+fn a_change_to_an_interface_carries_an_ifreq_each_way() {
     let both = Some(Shape { copied_in: 40, copied_out: 40 });
     for request in [0x8916, 0x8924, 0x8922, 0x8914] {
         assert_eq!(interface(request), both, "{request:#x}");

@@ -6,7 +6,7 @@ use libc::{c_int, c_uint, c_ulong, c_void, ifreq, msghdr};
 use rax25_wire::ioctl::{self, INTERFACE, Shape, TIOCINQ, TIOCOUTQ};
 use rax25_wire::{Call, Family, Reply, Request};
 
-use crate::errno::{Errno, returned};
+use crate::errno::{Errno, preserving_errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
@@ -32,10 +32,9 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
         // takes, and we pass it on unchanged. If the request takes none, the
         // kernel does not use `argument`.
         Target::Kernel => unsafe { kernel::ioctl(fd, request, argument) },
-        // SAFETY: `target` found that `request` is an interface request. We
-        // rely on the caller of `ioctl` having passed a pointer to an `ifreq`
-        // with it. Every such request takes one, except `SIOCSIFADDR` on an
-        // `AF_INET6` socket.
+        // SAFETY: `target` found that `request` takes an `ifreq` on this
+        // socket, so the caller of `ioctl` must have passed a pointer to one
+        // that we may read and write.
         Target::Interface => unsafe { interface(fd, request, argument) },
         // SAFETY: `request` is `TIOCINQ`, for which the caller of `ioctl` must
         // pass a pointer to an `int` that we may write.
@@ -73,10 +72,8 @@ pub(crate) unsafe fn interface(fd: c_int, request: c_ulong, argument: *mut c_voi
 }
 
 unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c_int {
-    // SAFETY: We rely on `argument` addressing a whole `ifreq`, which is what
-    // `INTERFACE.copied_in` is the size of. Nothing here establishes that for
-    // `SIOCSIFADDR` on an `AF_INET6` socket, whose argument is the shorter
-    // `in6_ifreq`.
+    // SAFETY: The caller of `kernel_change` promises that `argument` addresses
+    // an `ifreq`, and `INTERFACE.copied_in` is the size of one.
     let given = match unsafe { memory::octets(argument, INTERFACE.copied_in) } {
         Ok(given) => given,
         Err(errno) => return returned(Err(errno)),
@@ -94,7 +91,7 @@ unsafe fn kernel_change(fd: c_int, request: c_ulong, argument: *mut c_void) -> c
 }
 
 fn target(fd: c_int, request: c_ulong) -> Target {
-    if ioctl::interface(request).is_some() {
+    if takes_ifreq(fd, request) {
         return Target::Interface;
     }
     let shaped = FAMILIES.iter().any(|&family| ioctl::socket(family, request).is_some());
@@ -111,6 +108,26 @@ fn target(fd: c_int, request: c_ulong) -> Target {
         }
         Owner::Kernel => Target::Kernel,
     }
+}
+
+fn takes_ifreq(fd: c_int, request: c_ulong) -> bool {
+    match request {
+        libc::SIOCSIFADDR => {
+            preserving_errno(|| integer_option(fd, libc::SO_DOMAIN)) == Ok(libc::AF_INET)
+        }
+        _ => ioctl::interface(request).is_some(),
+    }
+}
+
+fn integer_option(fd: c_int, name: c_int) -> Result<c_int, Errno> {
+    let mut value: c_int = 0;
+    let mut length = size_of::<c_int>() as libc::socklen_t;
+    // SAFETY: `value` and `length` are locals that outlive the call, and
+    // `length` holds the size of `value`.
+    let read = unsafe {
+        kernel::getsockopt(fd, libc::SOL_SOCKET, name, (&raw mut value).cast(), &raw mut length)
+    };
+    if read < 0 { Err(Errno::last()) } else { Ok(value) }
 }
 
 unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
@@ -137,22 +154,7 @@ unsafe fn next_frame_length(fd: c_int, argument: *mut c_void) -> Result<c_int, E
 }
 
 unsafe fn send_buffer_space(fd: c_int, argument: *mut c_void) -> Result<c_int, Errno> {
-    let mut send_buffer: c_int = 0;
-    let mut length = size_of::<c_int>() as libc::socklen_t;
-    // SAFETY: `send_buffer` and `length` are locals that outlive the call, and
-    // `length` holds the size of `send_buffer`.
-    let sized = unsafe {
-        kernel::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_SNDBUF,
-            (&raw mut send_buffer).cast(),
-            &raw mut length,
-        )
-    };
-    if sized < 0 {
-        return Err(Errno::last());
-    }
+    let send_buffer = integer_option(fd, libc::SO_SNDBUF)?;
     let mut unsent: c_int = 0;
     // SAFETY: `TIOCOUTQ` writes one `int`, and `unsent` is a local `c_int`.
     if unsafe { kernel::ioctl(fd, TIOCOUTQ as c_ulong, (&raw mut unsent).cast()) } < 0 {
@@ -166,10 +168,9 @@ unsafe fn send_buffer_space(fd: c_int, argument: *mut c_void) -> Result<c_int, E
 }
 
 unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_int, Errno> {
-    // SAFETY: We rely on `argument` addressing a whole `ifreq`, as the caller
-    // of `interface_ours` promises. We copy it at once and do not keep the
-    // slice. Nothing establishes the promise for `SIOCSIFADDR` on an `AF_INET6`
-    // socket, whose argument is the shorter `in6_ifreq`.
+    // SAFETY: The caller of `interface_ours` promises that `argument` addresses
+    // an `ifreq`, and `INTERFACE.copied_in` is the size of one. We copy it at
+    // once and do not keep the slice.
     let taken = unsafe { memory::octets(argument, INTERFACE.copied_in) }?.to_vec();
     let asked = Request::Interface { request, argument: taken };
     let Ok(answer) = service::ask(&asked, OnExec::Close) else {
