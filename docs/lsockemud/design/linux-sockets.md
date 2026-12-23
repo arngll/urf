@@ -1454,7 +1454,12 @@ lsockemud answers `SIOCGIFHWADDR`, `SIOCGIFFLAGS`, `SIOCGIFINDEX`,
 `SIOCGIFNAME` and `SIOCGIFMTU` for its interfaces.  The type is
 `ARPHRD_AX25`, `ARPHRD_NETROM` or `ARPHRD_ROSE`, the address is the one
 in the configuration, and the interface is up while packetd is reachable
-and the port exists.  An interface's index is its place in the
+and the port exists.  An AX.25 or NET/ROM hardware address has the two
+reserved bits of its SSID octet clear, because that is how `kissattach`
+and `nrattach` wrote the address they gave the kernel, and a program
+such as `ax25rtd` finds its port by comparing all seven octets with the
+callsign in `axports` encoded the same way.  The addresses of sockets
+have those bits set.  An interface's index is its place in the
 configuration counted from 0x41580000, a number no interface of the
 kernel's has.
 

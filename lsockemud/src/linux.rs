@@ -27,6 +27,7 @@ const UNION: usize = NAME_SIZE;
 const SA_DATA: usize = UNION + size_of::<libc::sa_family_t>();
 const AX25_ADDRESS: usize = 7;
 const ROSE_ADDRESS: usize = 5;
+const RESERVED_SSID_BITS: u8 = 0x60;
 
 const UP_AND_RUNNING: i16 = (libc::IFF_UP | libc::IFF_RUNNING) as i16;
 const KISS_FLAGS: i16 = (libc::IFF_BROADCAST | libc::IFF_MULTICAST) as i16;
@@ -147,8 +148,8 @@ impl Ifreq {
 
     pub(crate) fn with_hardware_address(self, address: Address) -> Self {
         match address {
-            Address::Ax25(id) => self.with_sockaddr(libc::ARPHRD_AX25, &ax25_address(id)),
-            Address::Netrom(id) => self.with_sockaddr(libc::ARPHRD_NETROM, &ax25_address(id)),
+            Address::Ax25(id) => self.with_sockaddr(libc::ARPHRD_AX25, &hardware_address(id)),
+            Address::Netrom(id) => self.with_sockaddr(libc::ARPHRD_NETROM, &hardware_address(id)),
             Address::Rose(address) => self.with_sockaddr(libc::ARPHRD_ROSE, address.as_bytes()),
         }
     }
@@ -255,6 +256,12 @@ fn u32_at<const SIZE: usize>(octets: &[u8; SIZE], at: usize) -> u32 {
 
 fn ax25_address(id: station::Id) -> [u8; 7] {
     WireId::new(id, false).encode(false)
+}
+
+fn hardware_address(id: station::Id) -> [u8; 7] {
+    let mut octets = ax25_address(id);
+    octets[AX25_ADDRESS - 1] &= !RESERVED_SSID_BITS;
+    octets
 }
 
 pub(crate) fn flags(addressing: &Addressing, state: State) -> i16 {

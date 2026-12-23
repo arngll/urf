@@ -11,7 +11,7 @@ use urf::types::station;
 use urf::wire::monitor::Direction;
 use urf_protocol::ax25::ControlField;
 
-use super::ax25_address;
+use super::hardware_address;
 
 pub(crate) const AF_PACKET: u16 = libc::AF_PACKET as u16;
 pub(crate) const ETH_P_AX25: u16 = libc::ETH_P_AX25 as u16;
@@ -113,7 +113,7 @@ impl SockaddrLl {
 
     pub(crate) fn bound(protocol: u16, index: u32, id: station::Id) -> Self {
         let mut addr = [0; LL_ROOM];
-        addr[..usize::from(AX25_ADDRESS)].copy_from_slice(&ax25_address(id));
+        addr[..usize::from(AX25_ADDRESS)].copy_from_slice(&hardware_address(id));
         Self { halen: AX25_ADDRESS, addr, ..Self::at(protocol, index) }
     }
 
