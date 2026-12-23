@@ -85,9 +85,18 @@ LD_PRELOAD=/path/to/lib/librax25.so program
 cc -static -o program program.c /path/to/lib/librax25.a
 ```
 
-A program that calls libax25's functions also needs their headers.  Add
-`-I/path/to/librax25/include` to use librax25's, with which no libax25
-need be installed.
+A program that calls libax25's functions also needs their headers, and
+its build usually asks for libraries named `libax25` and `libax25io`.
+`install.sh` installs the library, aliases with those names and the
+headers under a prefix:
+
+```sh
+librax25/install.sh target/release/librax25.so /usr/local
+```
+
+[Building a program from source](../docs/lsockemud/design/libax25-api.md#building-a-program-from-source)
+says which flags to give the program's build.  No libax25 need be
+installed.
 
 The library looks for lsockemud's service socket at
 `/run/lsockemud/lsockemud.sock`.  Set the environment variable

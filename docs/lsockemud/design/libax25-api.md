@@ -315,6 +315,66 @@ its own name stands for its device.
 A line that cannot be read is reported on standard error with its number
 and left out, and the rest of the file is still loaded.
 
+## Building a program from source
+
+A program written for `libax25` includes headers such as
+`<netax25/axlib.h>` and is linked with `-lax25`, and with `-lax25io` as
+well when it uses the functions of `ax25io.h`.  Its build finds all of
+these in librax25 once `librax25/install.sh` has put them in place.  The
+script takes the shared library and a prefix.  From the top of the
+repository:
+
+```sh
+cargo build --release -p librax25
+librax25/install.sh target/release/librax25.so /usr/local
+```
+
+This installs:
+
+```
+/usr/local/lib/librax25.so
+/usr/local/lib/rax25/libax25.so -> ../librax25.so
+/usr/local/lib/rax25/libax25io.so -> ../librax25.so
+/usr/local/include/rax25/netax25/*.h
+```
+
+The names that belong to `libax25` are in directories called `rax25`,
+which no compiler or linker searches unless it is told to.  A
+distribution's `libax25` package can therefore be installed on the same
+machine under the same prefix, and neither replaces a file of the other.
+
+A build is told of the directories through two flags, given here to a
+`configure` script:
+
+```sh
+./configure \
+	CPPFLAGS=-I/usr/local/include/rax25 \
+	LDFLAGS="-L/usr/local/lib/rax25 -Wl,-rpath,/usr/local/lib"
+```
+
+The last part is for the program when it runs.  It
+[needs `librax25.so`](#the-shared-librarys-name), so the dynamic linker
+must find `/usr/local/lib`, and `-rpath` records that directory in the
+program.  It can be left out if the system already searches the
+directory, as it does once the directory is listed in `/etc/ld.so.conf`
+and `ldconfig` has been run.
+
+Three packages have been compiled from source with librax25 and its
+headers, and no `libax25`:
+
+| Package | What builds | What does not |
+|---|---|---|
+| ax25-apps | `call`, `listen`, `ax25mond`, `ax25rtd`, `ax25rtctl`, `ax25ipd` | `ax25netctl` |
+| ax25-tools | every other program, `ax25d` among them | `kissparms` |
+| FPAC | every program | |
+
+What does not build needs the functions that librax25 leaves out.  Two
+source files of `kissparms` call the client functions for an AGWPE
+server and a WAMPES node.  `ax25netctl` is for use with `ax25netd`,
+`libax25`'s AGWPE server.  `ax25netd` and `ax25tcpd`, which come with
+the same collection of packages, cannot be built with librax25 either,
+for the same reason.
+
 ## Differences from libax25
 
 For well-formed input librax25 does what `libax25` does.  The table
@@ -439,6 +499,11 @@ through the headers must link with librax25.  And each file must be
 exactly what cbindgen writes from the source, so a declaration cannot
 change and leave an old header behind.  That last test runs `cbindgen`,
 which must be installed.
+
+The tests in `librax25/tests/programs/install.rs` run `install.sh` into
+an empty directory and compare everything it leaves there.  They also
+build a program from what it installed, with the flags given above, and
+run it.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.
