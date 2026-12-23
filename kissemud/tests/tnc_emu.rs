@@ -116,7 +116,7 @@ fn a_station_calling_the_tnc_is_not_answered() {
     let kissemud = kissemud(
         &dir,
         "kissemud",
-        &near.sessions.url(),
+        &near.sessions.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             pty.display()
@@ -148,7 +148,7 @@ fn kissemud(dir: &Path, name: &str, sessions: &str, ports: &str) -> testkit::pro
     let config = write_file(
         dir,
         &format!("{name}.kdl"),
-        &format!("daemon {{\n    address url \"{sessions}\"\n}}\n{ports}"),
+        &format!("daemon {{\n    address {sessions}\n}}\n{ports}"),
     );
     testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_kissemud")),
@@ -174,7 +174,7 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     let sender = kissemud(
         &dir,
         "sender",
-        &near.sessions.url(),
+        &near.sessions.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             sending.display()
@@ -183,7 +183,7 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     let listener = kissemud(
         &dir,
         "listener",
-        &far.sessions.url(),
+        &far.sessions.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"W1AW-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n}}\n",
             hearing.display()
@@ -265,7 +265,7 @@ fn a_station_calling_a_wa8ded_tnc_is_not_answered() {
     let kissemud = kissemud(
         &dir,
         "kissemud",
-        &near.sessions.url(),
+        &near.sessions.kdl(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n    mode \"wa8ded\"\n}}\n",
             pty.display()

@@ -192,8 +192,9 @@ mod tests {
     #[test]
     fn packetd_is_reached_by_a_socket_or_a_url() {
         let url =
-            Config::parse("daemon {\n    address url \"http://127.0.0.1:60052\"\n}\n").unwrap();
-        assert_eq!(url.daemon.to_string(), "http://127.0.0.1:60052");
+            Config::parse("daemon {\n    address url \"http://packet.example.net:60052\"\n}\n")
+                .unwrap();
+        assert_eq!(url.daemon.to_string(), "http://packet.example.net:60052");
         assert_eq!(url.ports, []);
         assert_eq!(
             Config::parse("daemon {\n    address tcp \"127.0.0.1\" 60052\n}\n")

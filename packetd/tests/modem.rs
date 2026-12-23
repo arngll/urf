@@ -27,7 +27,7 @@ use urf::packet::Closed;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, dial, listening, log_dir, tail, tried_async,
+    Address, Ether, Packetd, Station, bins, dial, listening, log_dir, socket_at, tail, tried_async,
 };
 use testkit::packetd::Bins;
 
@@ -99,8 +99,7 @@ fn health_says_serving_only_while_the_modem_is_there() {
 fn a_modem_not_there_yet_is_waited_for() {
     let dir = log_dir();
     let bins = bins();
-    let [port] = testkit::free_ports::<1>();
-    let modem = Address::loopback(port);
+    let modem = Address::Unix(socket_at(&dir, "ether.sock"));
     let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
     let a_sessions = a.sessions.url();
 

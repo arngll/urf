@@ -102,8 +102,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
 #[test]
 fn daemon_attaches_to_a_packetd_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
-    let packetd_port =
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let packetd = dir.path().join("packetd.sock");
     let config = write_config(
         dir.path(),
         &format!(
@@ -112,14 +111,18 @@ station {{
     id "N7LEM"
 }}
 tnc {{
-    address url "http://127.0.0.1:{packetd_port}"
+    address unix "{}"
 }}
-"#
+"#,
+            packetd.display()
         ),
     );
 
     let mut child = spawn_stationd(&config);
-    child.says("stationd daemon up: N7LEM — packetd at http://127.0.0.1:", Duration::from_secs(10));
+    child.says(
+        &format!("stationd daemon up: N7LEM — packetd at unix:{}", packetd.display()),
+        Duration::from_secs(10),
+    );
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();

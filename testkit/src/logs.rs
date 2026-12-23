@@ -57,8 +57,15 @@ pub fn log_dir() -> LogDir {
 /// daemon never answers, and the test times out without saying why.  This
 /// function panics with the reason instead.
 pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
+    addressable(dir.join(name))
+}
+
+pub(crate) fn socket_beside(log: &Path) -> PathBuf {
+    addressable(log.with_extension("sock"))
+}
+
+fn addressable(path: PathBuf) -> PathBuf {
     const SUN_PATH: usize = 108;
-    let path = dir.join(name);
     assert!(
         path.as_os_str().len() < SUN_PATH,
         "{} is {} bytes and a socket address holds {}; \

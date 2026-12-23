@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::process::{ChildGuard, env_path, level, spawn_publishing, write_file};
+use crate::logs::socket_beside;
+use crate::process::{ChildGuard, env_path, level, spawn_publishing, spawn_with, write_file};
 
 /// The directory that holds the built packetd binaries.
 pub struct Bins {
@@ -81,11 +82,6 @@ pub enum Address {
 }
 
 impl Address {
-    /// `port` on 127.0.0.1, where a test's `axinetd` serves its modem.
-    pub fn loopback(port: u16) -> Self {
-        Self::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
-    }
-
     /// The address as a client dials it.
     pub fn url(&self) -> String {
         match self {
@@ -124,9 +120,8 @@ pub struct Ether {
 }
 
 impl Ether {
-    /// Start an ether on a TCP port that the kernel picks, logging to
-    /// `ether.log` under `dir`, and wait until it has published the
-    /// address it bound.
+    /// Start an ether on a Unix socket beside its log, logging to
+    /// `ether.log` under `dir`, and wait until it is listening.
     pub fn start(bins: &Bins, dir: &Path, channels: &[&str]) -> Self {
         Self::start_with(bins, dir, "ether.log", channels, &[])
     }
@@ -141,7 +136,8 @@ impl Ether {
         channels: &[&str],
         extra: &[&str],
     ) -> Self {
-        Self::start_at(bins, dir, log, "127.0.0.1:0", channels, extra)
+        let socket = Address::Unix(socket_beside(&dir.join(log)));
+        Self::start_at(bins, dir, log, &socket.listen(), channels, extra)
     }
 
     /// Like [`start_with`](Self::start_with), but listens at `listen`,
@@ -251,8 +247,8 @@ impl Netrom {
 /// protocols it runs besides AX.25.
 pub struct Station {
     callsign: String,
-    /// The socket where sessions are served, or `None` for a TCP port
-    /// that the kernel picks.
+    /// The socket where sessions are served, or `None` for one beside
+    /// the packetd's log.
     sessions: Option<PathBuf>,
     modem: String,
     ports: Vec<String>,
@@ -266,7 +262,7 @@ pub struct Station {
 
 impl Station {
     /// A station named `callsign` on the modem at `modem`, serving
-    /// sessions on a TCP port the kernel picks.
+    /// sessions on a Unix socket beside the packetd's log.
     pub fn new(callsign: &str, modem: &Address) -> Self {
         Self {
             callsign: callsign.to_owned(),
@@ -282,7 +278,7 @@ impl Station {
         }
     }
 
-    /// Serve sessions at a unix socket instead of a TCP port.
+    /// Serve sessions at `socket` instead of beside the log.
     #[must_use]
     pub fn sessions_at(mut self, socket: &Path) -> Self {
         self.sessions = Some(socket.to_path_buf());
@@ -400,14 +396,12 @@ impl Station {
         &self.callsign
     }
 
-    /// The contents of the station's configuration file.
-    pub fn to_kdl(&self) -> String {
-        let sessions = match &self.sessions {
-            Some(socket) => format!("address unix \"{}\"", socket.display()),
-            None => "address tcp \"127.0.0.1\" 0".to_owned(),
-        };
+    /// The contents of the station's configuration file, which serves
+    /// sessions at `sessions`.
+    fn to_kdl(&self, sessions: &Path) -> String {
         format!(
-            "sessions {{\n    {sessions}\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "sessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            sessions = sessions.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),
             blocks = self.blocks.join("\n"),
@@ -428,7 +422,7 @@ impl Packetd {
     /// in `name.log` under `dir`, wait until its session interface
     /// answers, and apply its identity with `packetctl`.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        let packetd = Self::launch(bins, dir, name, &station.to_kdl(), station.sessions.as_deref());
+        let packetd = Self::launch(bins, dir, name, station);
         packetd.apply(bins, dir, name, &station.to_packetctl());
         packetd
     }
@@ -454,22 +448,18 @@ impl Packetd {
         );
     }
 
-    fn launch(bins: &Bins, dir: &Path, name: &str, kdl: &str, socket: Option<&Path>) -> Self {
-        let config = write_file(dir, &format!("{name}.kdl"), kdl);
-        let mut child = spawn_publishing(
+    fn launch(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
+        let log = dir.join(format!("{name}.log"));
+        let socket = station.sessions.clone().unwrap_or_else(|| socket_beside(&log));
+        let config = write_file(dir, &format!("{name}.kdl"), &station.to_kdl(&socket));
+        let child = spawn_with(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
-            &dir.join(format!("{name}.log")),
+            &log,
             &[("RUST_LOG", &level())],
         );
-        let sessions = match socket {
-            Some(path) => {
-                crate::wait::wait_for_socket(&format!("packetd {name}"), path, TO_BIND);
-                Address::Unix(path.to_path_buf())
-            }
-            None => Address::Tcp(child.bound("sessions", TO_BIND)),
-        };
-        Self { child, sessions }
+        crate::wait::wait_for_socket(&format!("packetd {name}"), &socket, TO_BIND);
+        Self { child, sessions: Address::Unix(socket) }
     }
 }
 
