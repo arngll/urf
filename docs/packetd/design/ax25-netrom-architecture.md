@@ -2258,8 +2258,8 @@ the best indirect quality heard raises `other_end`, and on a port that
 normalizes the result is rescaled by `n / other_end` and capped at
 `n`.  `other_end` is first learned from the sender's entry for our own
 callsign, once.  An entry whose next hop is us is a loop and is a
-withdrawal; an entry for us is skipped; our own broadcast heard again
-is ignored.
+withdrawal; an entry for an address of the station's own is skipped; our
+own broadcast heard again is ignored.
 
 Logic (ubpq): the sender becomes a neighbor and a destination through
 itself; the minimum quality gate lets withdrawals through; a withdrawal
@@ -2282,6 +2282,30 @@ zero, since a route is dropped when its count gets there.  NET/ROM
 itself writes a locked route as one with a count of zero, and LinBPQ
 as one with a count of 128 or more; the table keeps the state apart
 from the number, and each reader writes it in its own form.
+
+An address is the station's own if it is the node's, or if the identity
+lists it among the node's further addresses.  `own_are` replaces that
+list.  Nothing a neighbor says creates a destination at such an address,
+whether in a NODES entry, a RIP, a frame's origin or as the sender of the
+broadcast itself.  An address may be listed after a route to it was
+learned, so when the list changes the table drops the destinations at the
+addresses it now has, even while a circuit is open to one.  If such a
+destination is a configured neighbor, the lock and its route stay, since
+they are the operator's, and everything learned about it goes.  `route`
+answers `Local` for an address of the station's own, and also for one
+where an application is advertised (`is_local`).  Nothing is advertised
+for an address merely because it is the station's own.
+
+Without this rule a node hears its own address back from its neighbors.
+While no program at the address advertises an alias, the table would take
+a route to it from the first broadcast that names it.  Calls to the
+address would then leave the station, come back and go around until their
+time to live ran out.
+
+An endpoint does not make its address the station's own.  The addresses
+are the station's configuration, and `Bind` selects among them, as it
+does for a socket, whose address must already be an interface's.
+
 `advertise(address, alias, quality)` is an application of
 the node's own: advertised as reached through the node at that quality,
 local to `route`, and never learned about from NODES.  An address may
@@ -3503,7 +3527,8 @@ them there is no router.
 through the tap every link is given at birth.  NODES broadcasts come
 from the switch, which knows them by their PID and destination.  The session server
 sends commands through `router::Handle`: a circuit to place, an
-application to advertise or withdraw, the table to read, shutdown.
+application to advertise or withdraw, the addresses that are the
+station's own, the table to read, shutdown.
 Circuit sessions' requests come on their attachments.  The router
 selects on the tap, the commands, and every served circuit's
 requests while that circuit has room; the neighbor links' readers
@@ -3665,23 +3690,37 @@ duration grammar):
 port block's `netrom { enabled; quality; normalize }` is the port's
 policy.
 
-**The session interface.**  An endpoint is bound to a station, and
-each advertisement it makes is an application of the node under that
-alias at that quality.  Several endpoints may advertise the same address,
-under the same alias or different ones, and the router is told every
-alias that any of them names.  An alias is withdrawn when the last
-endpoint that names it closes or goes with its client's registration;
-while another remains, the alias has the quality the latest of them gave
-it.  An alias that the identity gives the node is told to the router for
-no endpoint.  Closing an endpoint leaves the circuits it took up.  A
-circuit is called to a node or to an alias, and the two are not confused:
-a node is called by its address and reached by the table's route to it,
-and an alias is looked up and the circuit goes to the node that
-advertises it.  A name somebody types
-or configures may be either, as both are a few letters and digits, so
-`call --protocol netrom` and the station call the node of that name, and
-then, if there is no route to one and the name has no SSID, the alias.
-Nothing has been sent when a route is found to be missing.
+**The station's own addresses.**  The identity's further addresses come
+with the router's `Setup`.  When they are all that `Configure` changes
+(`NetromNode::differs_only_in_own_addresses`), the stack hands the new
+list to the running router (`Handle::own_are`) and no circuit ends.  A
+call to such an address is dropped without a reply while an endpoint is
+bound there and nobody listens on it, as packet-api.md has it, and is
+refused with choke while there is no endpoint.
+
+**The session interface.**  An endpoint is bound to a node address of the
+station or to none, and each advertisement it makes is an application of
+the node under that alias at that quality.  Several endpoints may
+advertise the same address, under the same alias or different ones, and
+the router is told every alias that any of them names.  An alias is
+withdrawn when the last endpoint that names it closes or goes with its
+client's registration; while another remains, the alias has the quality
+the latest of them gave it.  An alias that the identity gives the node is
+told to the router for no endpoint.  An endpoint with no address
+(`netrom::Name::CallsOnly`) has no listener and holds no name.  Closing
+an endpoint leaves the circuits it took up.  A circuit is placed for the
+user that `Connect` names, and comes from the endpoint's address if that
+is the station's own and from the node's address if it is not or there is
+none.  The user goes into the CONNECT REQUEST and is compared with
+nothing, so a user whose callsign is also a node's can call that node, or
+come in from it, and the routes to it stay.  A circuit is called to a
+node or to an alias, and the two are not confused: a node is called by
+its address and reached by the table's route to it, and an alias is
+looked up and the circuit goes to the node that advertises it.  A name
+somebody types or configures may be either, as both are a few letters and
+digits, so `call --protocol netrom` and the station call the node of that
+name, and then, if there is no route to one and the name has no SSID, the
+alias.  Nothing has been sent when a route is found to be missing.
 
 **Links a neighbor opens.**  A NET/ROM neighbor's link arrives as
 a SABM to the port's callsign, before anything says what it is for,

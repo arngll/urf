@@ -458,7 +458,9 @@ broadcasts while the client listens on it.  Any number of aliases may
 stand for one address, as KZCHAT, KZBBS and KZNODE may all stand for
 KZ2X-3, and every one of them is advertised.  An endpoint that leaves
 the SSID open may not name any, because a broadcast must say which
-address an alias stands for.
+address an alias stands for.  The address is always that of a node.  It
+is never the callsign of the user a call is placed for, which belongs to
+the call and is given with it.
 
 Instead of aliases, a NET/ROM endpoint that names a whole address may
 list families, for sending and receiving datagrams.  A family is a pair
@@ -466,6 +468,17 @@ of octets, which a datagram carries where a circuit's frame carries its
 index and id.  An endpoint that lists families advertises no alias,
 receives datagrams of those families, and receives no calls.  The
 families 0x00 0x00 and 0x00 0x01 are reserved for the provider.
+
+Binding a NET/ROM endpoint does not make its address one of the
+station's own.  Those are the addresses the station's identity gives the
+NET/ROM node ("Identity"), and an endpoint should be bound at one of
+them.
+
+A client that only places NET/ROM calls needs no address, and may bind
+an endpoint whose name leaves the station out.  Such an endpoint has
+nothing at which a call or a datagram could arrive, so `Listen` on it is
+refused with `MALFORMED`, and it may not name aliases or list families.
+Any number of clients may each have one or more of them.
 
 A ROSE endpoint names an X.121 address and an AX.25 address, which is
 the callsign called there.  It may list identifiers, each only once.  An
@@ -685,22 +698,30 @@ is refused by the same path.  (DG2)
 ## Placing Calls
 
 `Connect` places a call from an endpoint the client has bound, and
-returns a stream on which the client follows it.  The endpoint's address
-is the source of the call.  For AX.25 that is the calling station,
-unless the endpoint is a digipeater; for NET/ROM and ROSE it is the user
-the call is placed for.  An endpoint that leaves its SSID open does not
-say which SSID the call comes from, so the request must; for an endpoint
-that names its SSID, the request must not.  A ROSE call can come only
-from an X.121 address that the station's identity gives it.  It can come
-only from an endpoint that names a callsign there, because that callsign
-is the user the call is placed for.
+returns a stream on which the client follows it.  For AX.25 and ROSE the
+endpoint's address is the source of the call.  For AX.25 that is the
+calling station, unless the endpoint is a digipeater; for ROSE it is the
+user the call is placed for.  An AX.25 endpoint that leaves its SSID open
+does not say which SSID the call comes from, so the request must; for an
+endpoint that names its SSID, the request must not.
+
+A NET/ROM call has a user and a node at each end.  The request names the
+user the call is placed for, and a request that names none is malformed.
+If the endpoint names one of the station's own NET/ROM addresses in full,
+the call comes from that address.  Otherwise it comes from the address of
+the station's NET/ROM node.  An endpoint that lists families places no
+calls.
+
+A ROSE call can come only from an X.121 address that the station's
+identity gives it.  It can come only from an endpoint that names a
+callsign there, because that callsign is the user the call is placed for.
 
 What else the request names depends on the protocol.  An AX.25 call
 names its destination.  It may give a route, which is a port and a
 digipeater path, and a link mode, which is a modulation and a framing.
-It goes out on a port the endpoint is bound on.  A NET/ROM call names
-its destination, which is either a node's address or an alias, and
-optionally the neighbor through which to send it.
+It goes out on a port the endpoint is bound on.  Besides its user, a
+NET/ROM call names its destination, which is either a node's address or
+an alias, and optionally the neighbor through which to send it.
 
 A ROSE call names a destination address, and optionally the AX.25
 address to call there.  It may list the digipeaters through which the
@@ -1118,11 +1139,17 @@ on, and that is not the name of a station.
 A NET/ROM endpoint holds its address, or likewise every such SSID, and
 its aliases, across all ports.  One that lists families holds its
 address for each family it lists, and so does not conflict with an
-endpoint that receives calls there.  A ROSE endpoint holds its X.121
+endpoint that receives calls there.  One that names no address holds
+nothing and conflicts with nothing.  A ROSE endpoint holds its X.121
 address and AX.25 address, or the X.121 address alone, for each
 identifier it lists.  An ARNGLL endpoint holds its address on its port,
 for each protocol number it lists.  It does not hold the groups it
 names, which any number of endpoints may share.
+
+The user a NET/ROM call is placed for is not an address in use.  Several
+clients may place calls for one user at once, and if a node elsewhere has
+the user's callsign, the provider goes on learning and using routes to
+that node.
 
 An AX.25 circuit holds its link, meaning its port and the addresses at
 each end, and so does an AX.25 call that is still being dialed or still
@@ -1194,10 +1221,11 @@ from or relays for comes from a client's `Bind`, from the station's
 identity, or from the neighbors and routes the station configures.
 
 The station's identity is set with `Configure`.  It names the NET/ROM
-node, by address and alias; the ROSE node, by its link-layer address and
-the X.121 addresses it answers for, together with the call options for
-the far ends it exchanges calls with; the station's ARNGLL address; and,
-for each port, its address and the addresses it repeats frames for as a
+node, by address and alias, with any further NET/ROM addresses that are
+the station's own; the ROSE node, by its link-layer address and the
+X.121 addresses it answers for, together with the call options for the
+far ends it exchanges calls with; the station's ARNGLL address; and, for
+each port, its address and the addresses it repeats frames for as a
 digipeater.  Each part is optional, and a protocol whose part is missing
 does not run.  Until the identity names a NET/ROM node, for example, the
 provider sends no NODES broadcasts and refuses NET/ROM calls with
@@ -1218,11 +1246,17 @@ identity in force.
 
 Changing the NET/ROM or ROSE part restarts that protocol, which ends its
 circuits, and its dialed and ringing calls, with the reason `STOPPING`.
-The one exception is the ROSE node's table of far-end options.  A
-circuit reads its options from the table when it is set up and does not
-consult it again, so a `Configure` that changes nothing else in the ROSE
-node replaces the table and ends no circuit.  The new options apply to
-later calls.
+There are two exceptions, one in each part.
+
+The first is the NET/ROM node's list of further addresses.  Circuits do
+not depend on it, so a `Configure` that changes nothing else in the
+NET/ROM node replaces the list and ends no circuit.
+
+The second is the ROSE node's table of far-end options.  A circuit reads
+its options from the table when it is set up and does not consult it
+again, so a `Configure` that changes nothing else in the ROSE node
+replaces the table and ends no circuit.  The new options apply to later
+calls.
 
 The identity, like the station's neighbors and routes, belongs to no
 client and outlives them all, lasting until it is replaced or the
@@ -1233,6 +1267,25 @@ modems, timers, broadcast intervals and limits, is the provider's own
 configuration and outside this interface.  A kernel is similar: its
 interfaces' addresses and routes come from `ifconfig` and `route`, but
 its device drivers are configured elsewhere.
+
+The NET/ROM addresses that are the station's own are the node's address
+and the further addresses listed in `netrom.Node`.  A frame sent to one
+has reached its destination, so the provider never forwards it.  For the
+same reason a neighbor cannot offer a way there: the provider ignores
+what a NODES broadcast or a RIF says of the address, and when an address
+is added to the list it forgets any route to it that it had learned.
+Once the address is taken off the list, the provider learns routes to it
+again.  None of this depends on whether a client has bound an endpoint
+there.
+
+A further address in the list belongs to no client and conflicts with
+nothing, so any client may bind an endpoint at it.  A call to one that no
+endpoint holds is refused.  Listing an address does not announce it.
+Neighbors are told of it only through the aliases an endpoint advertises,
+while its client listens.  The list may include the node's own address,
+or give an address twice, and neither has any effect.  Unlike the node's
+address, a further address need not belong to any port, since neighbors
+reach it through the node.
 
 The ROSE node's far-end options are for a ROSE implementation that is
 several nodes beyond any neighbor.  Each entry of the table is an
@@ -1696,7 +1749,8 @@ well, such as IL2P, it sends it again, naming that framing.
 
 ### Dialing a NET/ROM Service by Alias
 
-A client dials the alias XYZBBS, which two nodes advertise.  The
+A client binds a NET/ROM endpoint that names no address and, for the
+user W1AW, dials the alias XYZBBS, which two nodes advertise.  The
 provider chooses one of them and connects to it, and `Connected` says
 which.  A client that wants a particular node dials it by address, or
 names the neighbor through which to reach it.

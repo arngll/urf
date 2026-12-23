@@ -856,10 +856,29 @@ programs and `axports` know it by, with the address that was its
 hardware address.  An AX.25 interface is one of packetd's ports, the
 radio channels it is configured with.  A NET/ROM interface is an address
 that NET/ROM sockets may bind, with the alias advertised for it while a
-program listens there.  A ROSE interface is one of the X.121 addresses
-the station's identity gives it.  The operator's `axports`, `nrports`
-and `rsports` name the same addresses, as they had to name the addresses
+program listens there.  The address must be one of the station's own,
+which is either the address of its NET/ROM node or one of the node's
+further addresses.  A ROSE interface is one of the X.121 addresses the
+station's identity gives it.  The operator's `axports`, `nrports` and
+`rsports` name the same addresses, as they had to name the addresses
 `kissattach`, `nrattach` and `rsattach` were given.
+
+The kernel took no route to an address that one of its own NET/ROM
+interfaces had, whether or not a program was listening there.  packetd
+does the same for the addresses in the station's configuration, and only
+for those, so an interface at any other address would lose its calls to
+whatever route a neighbor offered.  When its configuration gives it a
+NET/ROM interface, lsockemud therefore reads the station's configuration
+from packetd before it opens the service socket.  If the address of an
+interface is not among the station's, lsockemud refuses to run.  The
+error names the interface and its address, and the `own_address` line to
+add to the `netrom` block of the station's configuration.
+
+Whatever configures packetd has to do so before lsockemud starts.  While
+packetd cannot be reached lsockemud waits for it, but it refuses to run
+if packetd has no NET/ROM node yet.  It does not look at the station's
+configuration again after that.  `--check` does not ask packetd, and so
+does not find such an address.
 
 `user` associates a user id with an address, as `axparms --assoc` did; a
 callsign alone is the address with SSID 0.  The kernel replaced the
@@ -1069,7 +1088,7 @@ kernel made, and `socket()` refuses any other type or protocol with
 | The program | lsockemud |
 |---|---|
 | `bind` to a NET/ROM interface's address, with or without a user in the first digipeater slot | Finds the interface by its address (`EADDRNOTAVAIL` when no NET/ROM interface has it). The user is the one the slot names, which only the superuser and lsockemud's own user may name (`EPERM`); without one, the caller's association; without that, the address itself. Holds no name at packetd |
-| `connect` to a node's callsign | Holds the user's address as a NET/ROM name and places a call from it to that node, with the options set so far. A socket that is not bound is first bound as the kernel bound it: to the first NET/ROM interface (`ENETUNREACH` when there is none), for the caller's association or else the interface's address |
+| `connect` to a node's callsign | Places a call to that node for the socket's user, with the options set so far. Holds no name at packetd. A socket that is not bound is first bound as the kernel bound it: to the first NET/ROM interface (`ENETUNREACH` when there is none), for the caller's association or else the interface's address |
 | `listen`, `accept` | Holds the interface's address as a NET/ROM name, with the interface's alias to advertise, and listens there; answers each call as it rings. A second `listen` fails with `EOPNOTSUPP`, and `listen` on a socket that is connecting or connected with `EINVAL`, as in the kernel |
 | `write`, `read` | One packet each. packetd divides a long one and joins the pieces with NET/ROM's more-follows flag, as the kernel did |
 | `getsockname` | The interface's address, in 16 octets |
@@ -1079,32 +1098,33 @@ kernel made, and `socket()` refuses any other type or protocol with
 
 The kernel's socket named two addresses at once: the interface's was the
 node a call came from or was made to, and the user was a callsign beside
-it.  packet.v1 has one address for a NET/ROM endpoint.  It is the user
-when a call is placed from it and the address called when one arrives,
-and the node a call comes from is always the station's own.  lsockemud
-therefore holds a name only when the socket's use says which address is
-meant: the user's when the socket connects, the interface's when it
-listens.  `bind` holds no name, so it never fails with `EADDRINUSE`, as
-in the kernel.  The exception, described below, is a socket that listens
-before it is bound.
+it.  packet.v1 keeps them apart in the same way.  The address of a
+NET/ROM endpoint is a node's, and the user is given with each call.  The
+node a call from a socket comes from is the station's NET/ROM node,
+whatever interface the socket is bound to, where the kernel gave the
+interface's address.
 
-A station's node program may hold the node's address at packetd.
-Programs can still place calls through lsockemud for any user but that
-address, and an association gives them such a user.  When packetd
-refuses the name, because another of its clients holds it or advertises
-the alias, `connect` or `listen` fails with `EADDRINUSE`, which a
-non-blocking `connect` reports through `SO_ERROR`.  A socket's task
-holds at most one name, the one its last `bind`, `connect` or `listen`
-asked for, and releases a name it held before when it holds another.
+A call is therefore placed from an endpoint that names no address, made
+for that call and closed when the call has been answered or has failed.
+A call placed from an endpoint at the interface's address would come from
+that address, but only one client of packetd may hold an address, and a
+program's calls would then fail while another client held that one.  Only
+a socket that listens holds a name, the interface's.  `bind` and
+`connect` hold none, so they never fail with `EADDRINUSE`, as in the
+kernel.  The exception, described below, is `bind` on a socket that
+listens before it is bound.
+
+If another client of packetd holds an interface's address, programs can
+still place calls through lsockemud for any user, that address included.
+When packetd refuses the name, because another of its clients holds it or
+advertises the alias, `listen` fails with `EADDRINUSE`.
 
 An interface's alias is advertised at the highest quality, 255, since
 the address is at this station.  It is advertised only while a socket
-holds the interface's address: while one listens there, or places a call
-with that address for its user.  The same address is always the same
-name at packetd, so that a socket placing calls from it and one
-listening there share one endpoint.  An interface that has the address
-of the station's own node is configured without an alias, because
-packetd advertises the node's.
+listens at the interface's address.  Sockets that listen at one address
+share one endpoint.  An interface that has the address of the station's
+own node is configured without an alias, because packetd advertises the
+node's.
 
 A socket made for a call that arrived has the interface's address for
 its own, the caller's node for its peer and the caller's user for its
@@ -1620,7 +1640,7 @@ and the callsign, and neighbor `00000`.
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface or neighbor |
 | `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
 | `associations` | The table of associations and the policy for users with none, which `bind`, the ioctls and `ax25_calls` share under one lock |
-| `interfaces` | The interfaces, each with its MTU: by name, by index, by address |
+| `interfaces` | The interfaces, each with its MTU: by name, by index, by address; and which of them has a NET/ROM address the station is not configured with |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket receives a call or a frame |
 | `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, holding a call still ringing, and carrying packets, qualified data among them, between the pair and the circuit |

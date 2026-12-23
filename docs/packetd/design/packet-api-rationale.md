@@ -309,6 +309,22 @@ identifier is only what the call carries.  Such an endpoint places no
 calls, because the callsign of a ROSE call is the user it is placed for
 (BN1; 2026-12-21).
 
+A NET/ROM CONNECT REQUEST names a node and a user, and only the node has
+to do with routing.  Linux keeps the two apart, since a socket is bound
+to an interface's address and given a user besides, and so do JNOS, whose
+transport address is a pair of the two, and LinBPQ.  An endpoint's
+address is therefore always a node's, and the user is given with each
+call.  Several clients can then place calls for one user, and none of
+them has to hold that user's callsign as an address.  A client that only
+places calls has no address to give, and so an endpoint may name none
+(2026-12-23).
+
+The station's NET/ROM addresses come from its configuration alone.  In
+Linux they are what `nrattach` gave the interfaces, and in LinBPQ what
+its configuration file lists.  A socket's `bind`, like `t_bind` in XTI,
+selects an address that exists and never creates one.  `Bind` works the
+same way (2026-12-23).
+
 The modem can change modulation and framing for every frame, but a
 circuit keeps the mode it was set up in (LM4).  There are several
 reasons for that: no protocol negotiates a mode change, the digipeaters
