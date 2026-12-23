@@ -360,11 +360,11 @@ impl LinkEntry {
 /// it.  An outbound link has nothing queued and must send its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// A peer called us, through these digipeaters if any: the path
-    /// its frames took, which ours take back in reverse.  `admitted`
-    /// says what above the link layer was in service on the station
-    /// ID it dialled, since that is what let the link exist.
-    Inbound { via: Vec<station::Id>, admitted: Admitted },
+    /// A peer called us, and our frames go back by `route`: the path
+    /// its frames took, in reverse.  `admitted` says what above the
+    /// link layer was in service on the station ID it dialled, since
+    /// that is what let the link exist.
+    Inbound { route: Route, admitted: Admitted },
     /// A user called a ROSE address through this node, a ROSE switch,
     /// which answers the link as its far end (W2VY, "The ROSE X.25
     /// Packet Switch", Addressing): its frames go back by `route`.
@@ -576,11 +576,9 @@ impl Origin {
     /// The route our frames on this link go by.
     pub(crate) fn route(&self) -> Route {
         match self {
-            // A peer's path is the way its frames came, so ours go
-            // back along it the other way about.
-            Self::Inbound { via, .. } => Route::through(via.iter().rev().copied().collect()),
-            Self::Access { route } => route.clone(),
-            Self::Outbound { route } => route.clone(),
+            Self::Inbound { route, .. } | Self::Access { route } | Self::Outbound { route } => {
+                route.clone()
+            }
         }
     }
 
@@ -1401,13 +1399,12 @@ impl Handle {
             return;
         }
         let hops = heard.frame.digipeaters();
-        let (callers_side, ours_on) = hops.split_at(self.ours_from(&hops, at));
         let Some((&digipeater, after)) = hops[at..].split_first() else {
             return;
         };
-        let via: Vec<station::Id> = callers_side.iter().rev().copied().collect();
         let behind: Vec<station::Id> = after.iter().rev().copied().collect();
-        let route = Route::along(ours_on.iter().rev().copied().collect(), via.clone());
+        let route = self.way_back(&hops, at);
+        let via = route.ahead();
         if self.refuses_v22(&heard) {
             self.refuse_along(heard, &route);
             return;
@@ -1445,15 +1442,11 @@ impl Handle {
             return;
         }
         let hops = heard.frame.digipeaters();
-        let (users_side, ours_on) = hops.split_at(self.ours_from(&hops, at));
-        let route = Route::along(
-            ours_on.iter().rev().copied().collect(),
-            users_side.iter().rev().copied().collect(),
-        );
+        let route = self.way_back(&hops, at);
         let opens = is_connection_request(&heard.frame) && !self.refuses_v22(&heard);
         match protocol::rose::access::Access::parse(&hops[at + 1..]) {
             Ok(access) if opens => {
-                let digis = users_side.to_vec();
+                let digis = hops[..self.ours_from(&hops, at)].to_vec();
                 self.open_user_link(heard, &route, access, digis);
             }
             _ => self.refuse_along(heard, &route),
@@ -1510,6 +1503,17 @@ impl Handle {
             .iter()
             .rposition(|hop| self.port_answering(*hop).is_none())
             .map_or(0, |last| last + 1)
+    }
+
+    fn way_back(&self, hops: &[station::Id], at: usize) -> Route {
+        let (senders_side, ours_on) = hops.split_at(self.ours_from(hops, at));
+        let reversed = |side: &[station::Id]| side.iter().rev().copied().collect();
+        Route::along(reversed(ours_on), reversed(senders_side))
+    }
+
+    fn way_back_from_here(&self, frame: &urf::codec::ax25::Addressed) -> Route {
+        let hops = frame.digipeaters();
+        self.way_back(&hops, hops.len())
     }
 
     fn port_answering(&self, id: station::Id) -> Option<port::Num> {
@@ -1830,11 +1834,10 @@ impl Handle {
     }
 
     fn hold(&self, heard: Heard, modulus: Modulus) {
-        let via = heard.frame.digipeaters();
-        let back = via.iter().rev().copied().collect();
-        let origin = Origin::Inbound { via, admitted: Admitted::TextService };
-        let refusal = origin.route();
-        self.ring(heard, Ringing { modulus, origin, via: back, through: None, refusal });
+        let refusal = self.way_back_from_here(&heard.frame);
+        let via = refusal.ahead();
+        let origin = Origin::Inbound { route: refusal.clone(), admitted: Admitted::TextService };
+        self.ring(heard, Ringing { modulus, origin, via, through: None, refusal });
     }
 
     fn ring(&self, heard: Heard, ringing: Ringing) {
@@ -1915,7 +1918,7 @@ impl Handle {
     /// none.
     fn open_link(&self, heard: Heard, admitted: Admitted) {
         // The way the request came is the way our frames go back.
-        let origin = Origin::Inbound { via: heard.frame.digipeaters(), admitted };
+        let origin = Origin::Inbound { route: self.way_back_from_here(&heard.frame), admitted };
         let as_configured = Settings::default();
         if let Some(heard) = self.open_inbound(heard, origin, Served::Nobody, &as_configured) {
             self.answer_disconnected(heard);
@@ -2000,8 +2003,8 @@ impl Handle {
     /// what AX.25 says for "not here", and the peer stops retrying at
     /// once instead of resending SABM until its own N2 runs out.
     fn answer_disconnected(&self, heard: Heard) {
-        let back = heard.frame.digipeaters().into_iter().rev().collect();
-        self.refuse_along(heard, &Route::through(back));
+        let route = self.way_back_from_here(&heard.frame);
+        self.refuse_along(heard, &route);
     }
 
     /// Answer a frame no link will take as [`Handle::answer_disconnected`]

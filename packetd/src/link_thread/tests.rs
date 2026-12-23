@@ -184,7 +184,7 @@ fn test_link_thread_speaking(
 ) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin::Inbound {
-        via: std::vec::Vec::new(),
+        route: switch::Route::through(vec![]),
         admitted: switch::Admitted::TextService,
     };
     link_thread_of(born(key, params, origin, switch::Served::Nobody), Instant::now())
@@ -300,7 +300,7 @@ fn link_thread_construction() {
             inbox: Box::new(switch::Inbox { frames: frame_rx, ..switch::Inbox::silent() }),
             link_params: Box::new(test_link_params()),
             origin: switch::Origin::Inbound {
-                via: std::vec::Vec::new(),
+                route: switch::Route::through(vec![]),
                 admitted: switch::Admitted::TextService,
             },
             served: switch::Served::Nobody,
@@ -612,7 +612,7 @@ fn a_link_made_after_carrier_was_up_gets_none_of_that_time() {
     lt.carrier(false, now + ms(5000));
 
     let origin = switch::Origin::Inbound {
-        via: std::vec::Vec::new(),
+        route: switch::Route::through(vec![]),
         admitted: switch::Admitted::TextService,
     };
     let born = born(lt.key, test_link_params(), origin, switch::Served::Nobody);
@@ -3283,7 +3283,7 @@ fn layer3_link() -> (
 ) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin::Inbound {
-        via: std::vec::Vec::new(),
+        route: switch::Route::through(vec![]),
         admitted: switch::Admitted::NetworkLayer,
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
@@ -4251,8 +4251,10 @@ fn text_arriving_on_a_pid_link_reaches_the_text_session_that_joined_it() {
 
 fn peers_link() -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
-    let origin =
-        switch::Origin::Inbound { via: std::vec::Vec::new(), admitted: switch::Admitted::Peer };
+    let origin = switch::Origin::Inbound {
+        route: switch::Route::through(vec![]),
+        admitted: switch::Admitted::Peer,
+    };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, test_link_params(), origin, switch::Served::Nobody),
         Instant::now(),

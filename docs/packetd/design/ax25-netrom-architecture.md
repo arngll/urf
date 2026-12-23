@@ -5277,7 +5277,11 @@ forwards them to the modem.
       to either.  The link
       thread is built with `Origin::Inbound`, the SABM waiting in its
       queue and no session yet; the way the request came is the way
-      the link's frames go back, digipeaters and all, in reverse.
+      the link's frames go back, digipeaters and all, in reverse.  If
+      the request came last through digipeat addresses of this
+      station's own, those go into the way back marked as repeated,
+      since nothing would repeat a frame for them (`way_back`).  The
+      answer to a frame no link takes goes back the same way.
 
       When both are in service on the ID dialled, one of those
       callsigns with a text service listening there too, the caller

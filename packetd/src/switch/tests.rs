@@ -315,7 +315,7 @@ fn inbound_born(
         key,
         inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
-        origin: Origin::Inbound { via: vec![], admitted: Admitted::TextService },
+        origin: Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService },
         served,
     }
 }
@@ -3737,7 +3737,10 @@ fn a_netrom_neighbors_sabm_to_the_ports_own_address_rings_the_endpoint_listening
     let _session = calls.accept_held();
     let born = born(&mgmt_rx);
     assert_eq!(born.key, LinkKey::between(VHF, PEER, "KZ2X-1"));
-    assert_eq!(born.origin, Origin::Inbound { via: vec![], admitted: Admitted::TextService });
+    assert_eq!(
+        born.origin,
+        Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService }
+    );
 }
 
 #[test]
@@ -3781,7 +3784,10 @@ fn a_sabm_to_the_rose_node_from_no_neighbor_rings_an_endpoint_listening_there() 
     let _session = calls.accept_held();
     let born = born(&mgmt_rx);
     assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "KZ2X-9"));
-    assert_eq!(born.origin, Origin::Inbound { via: vec![], admitted: Admitted::TextService });
+    assert_eq!(
+        born.origin,
+        Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService }
+    );
 }
 
 fn ui_through_the_rose_node() -> Bytes {

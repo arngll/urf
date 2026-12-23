@@ -1572,7 +1572,10 @@ rules they cannot express are noted here.
 
 **AX.25.**  A path given in `Connect` is the caller's choice of
 digipeaters, and the provider follows it as given; the path on a `Ring`
-is the reply path, already reversed.  On a call through a digipeater
+is the reply path, already reversed.  It leaves out any digipeat
+addresses of the provider's own that the request came through last,
+because the provider marks those as having repeated the reply.  On a
+call through a digipeater
 endpoint, whether it rang or was placed there, the circuit's frames, as
 this station sends them, follow `behind`, the endpoint's address and
 `via`, in that order.  On a `Ring`, `behind` is therefore the reverse of
