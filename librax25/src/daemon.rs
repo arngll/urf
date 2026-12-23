@@ -34,11 +34,15 @@ fn detached() -> bool {
     // `daemon_start`.
     match unsafe { libc::fork() } {
         -1 => false,
-        // SAFETY: `setsid` takes no arguments and touches no memory.
-        0 => unsafe { libc::setsid() >= 0 },
-        // SAFETY: `_exit` takes an integer. It runs none of the program's exit
-        // handlers and flushes none of its streams, which the child still has.
-        _ => unsafe { libc::_exit(0) },
+        0 => {
+            // SAFETY: `setsid` takes no arguments and touches no memory.
+            unsafe { libc::setsid() };
+            true
+        }
+        // SAFETY: `exit` takes an integer. It runs the program's exit handlers
+        // and flushes its streams, as it does when the program calls it. The
+        // child has its own copy of both, so nothing here changes them there.
+        _ => unsafe { libc::exit(0) },
     }
 }
 
