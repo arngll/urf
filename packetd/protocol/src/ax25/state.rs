@@ -863,6 +863,13 @@ pub struct XidSent {
     pub(crate) retry_count: u8,
     /// Which way round the HDLC field's octets went.
     pub(crate) order: Order,
+    pub(crate) answered: Option<NegotiatedParams>,
+}
+
+impl XidSent {
+    pub(crate) fn new(order: Order) -> Self {
+        Self { retry_count: 0, order, answered: None }
+    }
 }
 
 /// A peer's XID command answered, awaiting the SABM(E) that opens the
@@ -885,8 +892,10 @@ impl XidAnswered {
         frame: &Frame,
         modulus: Modulus,
     ) -> (Connected, WindowEffects) {
-        let link = accept_connection(ctx, frame, modulus);
-        answering(link, modulus)
+        if modulus != ctx.modulus() {
+            return accepted(ctx, frame, modulus);
+        }
+        answering(accept_connection(ctx, frame, modulus), modulus)
     }
 }
 
@@ -2037,7 +2046,7 @@ impl Connected {
     /// asked for once the peer has let it go, both ends starting from
     /// zero (ukza-831.96.78).  A link asked for again that the peer
     /// FRMRs before taking anything of ours is given up.
-    pub(crate) fn on_frmr(mut self, ctx: &LinkContext) -> ConnectRequestResult {
+    pub(crate) fn on_frmr(mut self, ctx: &mut LinkContext) -> ConnectRequestResult {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::K });
         match self.taken {
@@ -2861,16 +2870,15 @@ impl Disconnected {
     /// - `V20Plus` and `V22Minus`: send SABME P=1, asking nothing.
     pub(crate) fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
         ctx.call_starts();
-        ctx.negotiated = false;
+        ctx.start_over(ctx.configured.modulus());
         ctx.xid_unanswered = false;
         match ctx.version {
             // Negotiate before the connection is made, which is what
             // the 2017 revision of 6.3.2 has a station do.  What comes
             // back decides which request follows.
-            Version::Auto | Version::V22 => ConnectRequestResult::Xid(
-                XidSent { retry_count: 0, order: Order::Figure },
-                ask_xid(ctx, Order::Figure),
-            ),
+            Version::Auto | Version::V22 => {
+                ConnectRequestResult::Xid(XidSent::new(Order::Figure), ask_xid(ctx, Order::Figure))
+            }
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
             Version::V20 => ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm)),
@@ -3150,11 +3158,12 @@ fn ask(ctx: &LinkContext, kind: Unnumbered) -> Effects {
 /// again, if the peer FRMRs it before taking anything of ours
 /// (ukza-831.96.78).
 fn asked_again(
-    ctx: &LinkContext,
+    ctx: &mut LinkContext,
     modulus: Modulus,
     timers: Timers,
     indications: Vec<Indication>,
 ) -> ConnectRequestResult {
+    ctx.start_over(modulus);
     let effects = |kind| Effects {
         transmit: vec![command_u(ctx, kind)],
         timers: timers.and_start(TimerId::T1, ctx.timing.t1()),
@@ -3251,7 +3260,7 @@ impl XidSent {
     pub(crate) fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
         match self.order {
             Order::Figure => ConnectRequestResult::Xid(
-                XidSent { retry_count: 0, order: Order::Reversed },
+                XidSent { retry_count: 0, order: Order::Reversed, ..self },
                 ask_xid(ctx, Order::Reversed),
             ),
             Order::Reversed => no_negotiation(ctx),
@@ -3289,16 +3298,18 @@ impl XidSent {
 
     /// The peer's own XID command, both having asked at once.  The
     /// answer is the lesser of the two offers, as 6.3.2 has a responder
-    /// give; ours is still out, and its response is what settles this.
-    pub(crate) fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+    /// give; ours is still out.
+    pub(crate) fn on_xid_command(self, ctx: &LinkContext, frame: &Frame) -> (Self, Effects) {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
-        let said = match super::xid::XidParams::parse(frame.info()) {
-            Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
-            Err(_) => super::xid::XidParams::unsettled(&ctx.params, ctx.version.speaks_v22()),
+        let answered =
+            super::xid::XidParams::parse(frame.info()).ok().map(|peer| ours.negotiate(&peer));
+        let said = match &answered {
+            Some(agreed) => super::xid::XidParams::from_params(agreed),
+            None => super::xid::XidParams::unsettled(&ctx.params, ctx.version.speaks_v22()),
         };
         let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
-        Effects { transmit: vec![answer], ..Effects::EMPTY }
+        (Self { answered, ..self }, Effects { transmit: vec![answer], ..Effects::EMPTY })
     }
 
     /// The peer opened a link while we were still asking.  Nothing of
@@ -3309,6 +3320,7 @@ impl XidSent {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
+        ctx.start_over_after(self.answered, Modulus::Mod8);
         collided_alike(ctx, frame, Modulus::Mod8)
     }
 
@@ -3318,6 +3330,7 @@ impl XidSent {
         ctx: &mut LinkContext,
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
+        ctx.start_over_after(self.answered, Modulus::Mod128);
         collided_alike(ctx, frame, Modulus::Mod128)
     }
 
@@ -3337,7 +3350,7 @@ impl XidSent {
 
     fn ask_again_or_settle(self, ctx: &mut LinkContext) -> XidSentT1Result {
         if self.retry_count < ctx.params.xid_max_retries {
-            let next = XidSent { retry_count: self.retry_count + 1, order: self.order };
+            let next = XidSent { retry_count: self.retry_count + 1, ..self };
             return XidSentT1Result::Retry(next, ask_xid(ctx, self.order));
         }
         if ctx.version == Version::V22 {
@@ -3589,7 +3602,7 @@ impl AwaitingRelease {
     /// UA or DM with F: the peer has let the link go.  A link released
     /// after an FRMR is asked for again now, both ends starting from
     /// zero (ukza-831.96.78); any other release is confirmed.
-    pub(crate) fn released(self, ctx: &LinkContext) -> Released {
+    pub(crate) fn released(self, ctx: &mut LinkContext) -> Released {
         if let Some(modulus) = self.recall {
             Released::Recalled(asked_again(ctx, modulus, Timers::NONE, Vec::new()))
         } else {

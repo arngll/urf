@@ -685,8 +685,8 @@ impl XidSent {
                 // Both asked at once: the answer says what we would
                 // bring, and ours is still out.
                 ControlField::U { kind: UnnumberedKind::Xid, .. } => {
-                    let out = s.on_xid_command(ctx, &frame);
-                    (Link::XidSent(s), out)
+                    let (next, out) = s.on_xid_command(ctx, &frame);
+                    (Link::XidSent(next), out)
                 }
                 ControlField::U { kind: UnnumberedKind::Frmr, .. } => asked(s.on_frmr(ctx, &frame)),
                 // As while a SABM(E) is out, only a DM with F answers.

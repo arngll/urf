@@ -542,7 +542,7 @@ fn a_call_to_an_unknown_station_asks_before_it_connects() {
     else {
         panic!("auto negotiates first");
     };
-    assert_eq!(state, XidSent { retry_count: 0, order: Order::Figure });
+    assert_eq!(state, XidSent::new(Order::Figure));
 
     // XID P=1, command (dst C=1, src C=0), holding what we can do.
     let [ref frame] = effects.transmit[..] else {
@@ -896,7 +896,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_tentative_sabme() {
     // so under auto it is asked with a tentative SABME, as after a DM.
     // The XIDs are what asking cost.
     let mut ctx = link_context();
-    let mut state = XidSent { retry_count: 0, order: Order::Figure };
+    let mut state = XidSent::new(Order::Figure);
     for _ in 0..ctx.params.xid_max_retries {
         let XidSentT1Result::Retry(next, effects) = state.on_t1_expired(&mut ctx) else {
             panic!("expected another XID");
@@ -931,7 +931,7 @@ fn a_silent_peer_costs_xid_commands_and_then_a_tentative_sabme() {
 fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
     let mut ctx = link_context();
     ctx.version = Version::V22;
-    let state = XidSent { retry_count: ctx.params.xid_max_retries, order: Order::Figure };
+    let state = XidSent { retry_count: ctx.params.xid_max_retries, ..XidSent::new(Order::Figure) };
     let XidSentT1Result::GiveUp(next, effects) = state.on_t1_expired(&mut ctx) else {
         panic!("v22 does not settle for less");
     };
@@ -947,7 +947,7 @@ fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
 fn a_dm_to_our_xid_asks_with_a_tentative_sabme() {
     let mut ctx = link_context();
     let dm = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final);
-    let result = XidSent { retry_count: 0, order: Order::Figure }.on_dm(&mut ctx, &dm);
+    let result = XidSent::new(Order::Figure).on_dm(&mut ctx, &dm);
     let ConnectRequestResult::SabmeTried(next, effects) = result else {
         panic!("expected the tentative SABME");
     };
@@ -998,11 +998,11 @@ fn frmr() -> Frame {
 #[test]
 fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
     let mut ctx = link_context();
-    let result = XidSent { retry_count: 0, order: Order::Figure }.on_frmr(&mut ctx, &frmr());
+    let result = XidSent::new(Order::Figure).on_frmr(&mut ctx, &frmr());
     let ConnectRequestResult::Xid(next, effects) = result else {
         panic!("another XID");
     };
-    assert_eq!(next, XidSent { retry_count: 0, order: Order::Reversed });
+    assert_eq!(next, XidSent::new(Order::Reversed));
     let [ref xid] = effects.transmit[..] else {
         panic!("one XID");
     };
@@ -1029,7 +1029,7 @@ fn an_frmr_to_our_xid_asks_once_more_in_linbpqs_order() {
 #[test]
 fn an_frmr_to_the_second_xid_makes_the_v2_0_connection() {
     let mut ctx = link_context();
-    let result = XidSent { retry_count: 0, order: Order::Reversed }.on_frmr(&mut ctx, &frmr());
+    let result = XidSent::new(Order::Reversed).on_frmr(&mut ctx, &frmr());
     assert_sabm_follows(result, &ctx);
 }
 
@@ -1041,7 +1041,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
     answer = answer.with_info(Bytes::from(peer.encode()));
 
     let ConnectRequestResult::Sabme(next, effects) =
-        XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer)
+        XidSent::new(Order::Figure).on_xid_response(&mut ctx, &answer)
     else {
         panic!("both said modulo 128, so the connection is made with SABME");
     };
@@ -1066,7 +1066,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
     answer = answer.with_info(Bytes::from(peer.encode()));
 
     let ConnectRequestResult::Sabm(next, _) =
-        XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer)
+        XidSent::new(Order::Figure).on_xid_response(&mut ctx, &answer)
     else {
         panic!("modulo 8 is what they agreed to");
     };
@@ -1091,8 +1091,8 @@ fn awaiting_t1_gives_up_at_n2() {
 
 #[test]
 fn awaiting_release_answered_confirms_the_release() {
-    let ctx = link_context();
-    let Released::Down(next, effects) = AwaitingRelease::new().released(&ctx) else {
+    let mut ctx = link_context();
+    let Released::Down(next, effects) = AwaitingRelease::new().released(&mut ctx) else {
         panic!("expected the release confirmed");
     };
     assert_eq!(next, Disconnected);
@@ -3053,7 +3053,7 @@ fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bou
     let (connected, _) = up(awaiting.on_peer_same(&mut ctx, &sabm));
     assert_eq!(connected.taken, Taken::NothingSinceFrmr);
     assert_eq!(
-        refused_call(connected.on_frmr(&ctx)),
+        refused_call(connected.on_frmr(&mut ctx)),
         Effects {
             transmit: vec![Frame::command_u(
                 ctx.remote_id,
@@ -3675,7 +3675,7 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
         ..Configured::default()
     }));
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
-    let _ = XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer);
+    let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.resp_delay, Duration::from_millis(250));
     assert_eq!(ctx.params.idle_timeout, Some(Duration::from_secs(60)));
     assert_eq!(ctx.params.xid_max_retries, 3);
@@ -3687,7 +3687,7 @@ fn a_negotiation_settled_or_not_keeps_what_starts_our_own_retry_count_again() {
         Configured { retries_restart: RetriesRestart::OnProgress, ..Default::default() };
     let mut ctx = ctx_with(NegotiatedParams::from(configured));
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
-    let _ = XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer);
+    let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
     ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
     assert_eq!(ctx.params.retries_restart, RetriesRestart::OnProgress);
@@ -3764,8 +3764,7 @@ fn a_link_fills_and_compresses_as_its_negotiation_settled() {
         max_info_len: NonZeroU16::new(300).unwrap(),
         ..Configured::default()
     });
-    let _ = XidSent { retry_count: 0, order: Order::Figure }
-        .on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &xid_response_saying(&peer));
     assert_eq!(ctx.max_info_len(), 300);
     assert!(!ctx.compression(), "the peer does not compress");
 }
@@ -3779,8 +3778,8 @@ fn a_receive_limit_that_is_not_believed_is_told() {
         ..Configured::default()
     });
     let mut ctx = link_context();
-    let ConnectRequestResult::Sabme(_, effects) = XidSent { retry_count: 0, order: Order::Figure }
-        .on_xid_response(&mut ctx, &xid_response_saying(&peer))
+    let ConnectRequestResult::Sabme(_, effects) =
+        XidSent::new(Order::Figure).on_xid_response(&mut ctx, &xid_response_saying(&peer))
     else {
         panic!("a SABME");
     };
@@ -3804,8 +3803,7 @@ fn a_negotiated_t1_is_what_the_link_waits() {
         NegotiatedParams::from(Configured { t1: Duration::from_secs(10), ..Configured::default() });
     let mut ctx = link_context();
     assert_eq!(ctx.t1(), Duration::from_millis(3680));
-    let _ = XidSent { retry_count: 0, order: Order::Figure }
-        .on_xid_response(&mut ctx, &xid_response_saying(&peer));
+    let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &xid_response_saying(&peer));
     assert_eq!(ctx.t1(), Duration::from_secs(10));
 }
 
@@ -3844,7 +3842,7 @@ fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
         ..Effects::EMPTY
     };
     let v22 = || link_context().with_version(Version::V22);
-    let asked = |order| XidSent { retry_count: 0, order };
+    let asked = XidSent::new;
     let dm = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final);
     let mut unreadable = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Xid, Final::Final);
     unreadable = unreadable.with_info(Bytes::from_static(&[0x00]));
@@ -3877,7 +3875,7 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
     let ctx = link_context();
     let mut xid = remote_to_local::u_command(Unnumbered::Xid, Poll::Poll);
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
-    let effects = XidSent { retry_count: 0, order: Order::Figure }.on_xid_command(&ctx, &xid);
+    let (_, effects) = XidSent::new(Order::Figure).on_xid_command(&ctx, &xid);
     let [answer] = &effects.transmit[..] else {
         panic!("one answer");
     };

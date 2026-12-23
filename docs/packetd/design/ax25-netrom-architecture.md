@@ -793,10 +793,17 @@ with the same parameters because both compute them from the same two
 offers, what each port gives its link, and neither offer changes when an
 agreement is applied.
 
-A response lost every time it is sent leaves the two ends apart: the
-peer runs what it agreed to, and this end what the link came up with.
-The peer may then send with SREJ where this end sends REJ, or in larger
-segments.  Both are read by the frame that carries them and not by the
+A caller whose XID was answered and never heard the answer goes on to
+the tentative SABME (step 5).  Where the answer named modulo 128 too, the
+station called cannot tell that SABME from one that follows its answer,
+and has settled what the caller has not.  The XID that the caller then
+asks on the link puts the two right.
+
+A response lost every time it is sent there as well leaves the two ends
+apart: the peer runs what it agreed to, and this end what the link came
+up with.  The same is true for a moment on every such link, until the
+response arrives.  The peer may then send with SREJ where this end sends
+REJ, or in larger segments.  Both are read by the frame that carries them and not by the
 agreement, except that this end does not reassemble segments on a link
 where it has settled nothing (6.6).
 
@@ -880,10 +887,13 @@ the response, the window and I field (4.3.3.7) being the peer's limits.
 So the answer is what `XidParams::negotiate` makes of the two offers,
 and the link keeps it: the switch builds a link for an admitted XID
 command as it does for a SABM(E), and the link waits in `XidAnswered`,
-with what was agreed in its context, for the SABM(E) that opens it at
-the modulus it asks for (ukza-831.96.41).  That is LinBPQ's own shape,
-a link in its state 1 until the SABM comes (`L2Code.c`,
-`ProcessXIDCommand`).  An XID is a question and not a call, so nothing
+with what was agreed in its context, for the SABM(E) that opens it
+(ukza-831.96.41).  That is LinBPQ's own shape, a link in its state 1
+until the SABM comes (`L2Code.c`, `ProcessXIDCommand`).  A SABM(E) for
+the modulus that the answer named makes the link with what was agreed.
+One for the other modulus shows that the caller never had the answer and
+went on without it, so nothing was agreed as far as the caller knows,
+and the link is what the port gives a caller that sent no XID.  An XID is a question and not a call, so nothing
 rings for one.  Where a text service is what admitted it, the SABM(E)
 that follows is held by the switch and rings as any other does: the link
 gets it, with the session that will serve it, when the call is accepted;
@@ -893,10 +903,13 @@ port's kill timeout reaps one whose SABM(E) never comes, and sends
 nothing, there being no link to take down.  An XID that cannot be read
 is answered with the modulus, window and I field this station can do and
 settles nothing; the answer names implicit reject, which is what a link
-that settled no reject mode runs.  Our
-own XID crossing the peer's (`XidSent::on_xid_command`) answers it the
-same way and applies nothing, our response being what settles that
-exchange.  Ignoring the XID, as this once did, left LinBPQ asking every
+that settled no reject mode runs.  A
+peer's XID that crosses our own is answered the same way, and nothing is
+applied yet (`XidSent::on_xid_command`).  Ours is still out, and a
+response to it settles the call.  The peer may have our answer before we
+have the peer's, and its SABM(E) then arrives first.  The link that
+makes runs what our answer said, on the same condition as above, that
+the SABM(E) asks for the modulus the answer named.  Ignoring the XID, as this once did, left LinBPQ asking every
 five seconds to its retry limit and no link was ever made, so LinBPQ
 could place no circuit to us at all once it had heard our NODES.
 
@@ -1315,7 +1328,10 @@ An FRMR on a link that is up, connected or recovering, is error K,
 and the link is asked for again from the top (C4.4b and C4.5b's
 establish data link, 6.5's resetting procedure, `Connected::on_frmr`):
 SABM at modulo 8 or SABME at 128, T3 stopped and T1 started, the new
-request's retry count at zero.  What the receive window held that the
+request's retry count at zero.  The station that receives it starts the
+link over with its port's own parameters, and so does this one with
+its port's: what an XID settled on the old link, segmenting included,
+is over at both ends.  What the receive window held that the
 session had not taken is handed out first, as a DISC hands it out.
 The UA that answers is the link confirmed a second time, which the
 link thread turns into a reset below.  It was ignored (ukza-831.96.24).
