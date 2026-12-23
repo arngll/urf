@@ -79,6 +79,8 @@ const LINK_HIGH_WATER: usize = 64;
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
 
+const CLEARS_CONFIRMED_IN_A_ROW: u8 = 2;
+
 const RELINK_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 
 const INVALID_FOR_STATE_P1: u8 = 20;
@@ -512,6 +514,7 @@ pub(crate) struct Rose {
     /// Linux holds the half route: the confirmation would end a call
     /// placed on the channel since.
     held: BTreeMap<CallKey, Held>,
+    clears_confirmed: BTreeMap<CallKey, u8>,
     /// How many calls this node has placed, modulo 256: the high half
     /// of the next call id.
     placed: u8,
@@ -547,6 +550,7 @@ impl Rose {
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
             held: BTreeMap::new(),
+            clears_confirmed: BTreeMap::new(),
             placed: 0,
             random: setup.random,
             clock: setup.clock,
@@ -1284,14 +1288,14 @@ impl Rose {
     }
 
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
+        if !matches!(packet.body, PacketBody::ClearRequest { .. }) {
+            self.clears_confirmed.remove(&key);
+        }
         match packet.body {
             PacketBody::CallRequest { dest, src, facilities } => {
                 self.on_call_request(key, dest, src, facilities)
             }
-            PacketBody::ClearRequest { .. } => {
-                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear for no call; confirmed");
-                self.confirm_on_free_channel(key);
-            }
+            PacketBody::ClearRequest { .. } => self.confirm_on_free_channel(key),
             body => {
                 debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
                 self.clear_free_channel(key, INVALID_FOR_STATE_P1);
@@ -1300,11 +1304,19 @@ impl Rose {
     }
 
     fn confirm_on_free_channel(&mut self, key: CallKey) {
-        if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, &confirmation(key.1));
-        } else {
+        if !self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
             self.restart(key.0);
+            return;
         }
+        let confirmed = self.clears_confirmed.entry(key).or_default();
+        if *confirmed == CLEARS_CONFIRMED_IN_A_ROW {
+            debug!(neighbor = %key.0.id, lci = %key.1,
+                "ROSE: the neighbor answers each clear confirmation with a clear; dropped");
+            return;
+        }
+        *confirmed += 1;
+        debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear for no call; confirmed");
+        self.send_on(key.0, &confirmation(key.1));
     }
 
     fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
@@ -1607,6 +1619,7 @@ impl Rose {
                 continue;
             }
             if let Some(lci) = self.new_lci(next) {
+                self.clears_confirmed.remove(&(next, lci));
                 return Ok((next, lci));
             }
             warn!(neighbor = %next.id, "ROSE: no free channel for a call");
@@ -2190,6 +2203,7 @@ impl Rose {
     /// already.
     fn calls_lost(&mut self, via: Via<port::Num>) {
         self.held.retain(|key, _| key.0 != via);
+        self.clears_confirmed.retain(|key, _| key.0 != via);
         let switched: Vec<CallKey> = self.transits.keys().filter(|k| k.0 == via).copied().collect();
         for key in switched {
             self.transit_lost(key);

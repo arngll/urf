@@ -3258,11 +3258,14 @@ the confirmation like any other this node clears.  On a link not yet
 restarted the answer is the RESTART REQUEST, which clears every such
 call at once.  A Linux neighbor that does not route, before
 mod-orphan's 7d6fb7e, answers any packet on a channel it does not know
-with a CLEAR REQUEST, a confirmation included; a clear this node holds
-a channel for is confirmed once and the next dropped, so that exchange
-ends, but the confirmation of a CLEAR REQUEST on a free channel is
-answered with a clear that is confirmed again, for as long as such a
-neighbor answers (urf-ln5.24.18).
+with a CLEAR REQUEST, a confirmation included.  Two rules end the
+exchange with such a neighbor.  A clear on a channel this node holds is
+confirmed once and the next dropped.  On a free channel two CLEAR
+REQUESTs in a row are confirmed, and the ones after them are dropped
+until another packet comes on the channel or a call is placed on it
+(`Rose::confirm_on_free_channel`).  A neighbor that keeps to X.25 is
+always answered, because it sends the CLEAR REQUEST of a call once and,
+if the confirmation is late, once more (annex D, R23).
 
 A transit has no timer of its own, as Linux has none: the ends' timers and the links and restarts
 bound it, a held channel included.  What a far end's clear means
