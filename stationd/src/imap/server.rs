@@ -673,7 +673,7 @@ fn build_body_item(
         BodyItem::Structure => MessageDataItem::Body(structure(body)),
         BodyItem::ExtensibleStructure => MessageDataItem::BodyStructure(structure(body)),
         BodyItem::Rfc822Header => {
-            let headers = format!("{}\r\n", rfc822::headers(header, node_id));
+            let headers = format!("{}\r\n", rfc822::headers(header, body, node_id));
             MessageDataItem::Rfc822Header(string_to_nstring(&headers))
         }
         BodyItem::Rfc822 => {
@@ -681,7 +681,7 @@ fn build_body_item(
         }
         BodyItem::Rfc822Text => MessageDataItem::Rfc822Text(string_to_nstring(body)),
         BodyItem::Section { section, partial, .. } => {
-            let headers = rfc822::headers(header, node_id);
+            let headers = rfc822::headers(header, body, node_id);
             let data = section_text(section.as_ref(), &headers, body)
                 .and_then(|text| Literal::try_from(octets(text, *partial)).ok());
             MessageDataItem::BodyExt {

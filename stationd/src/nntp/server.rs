@@ -178,7 +178,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             Some(None) => return Ok(self.line("423 No such article number").await?),
             None => return Ok(()),
         };
-        let hdrs = article::format_headers(&hdr, &group, self.node_id);
+        let mut hdrs = article::format_headers(&hdr, &group, self.node_id);
+        hdrs.push_str(crate::rfc822::content_fields(&body));
         let (status_code, text) = match parts {
             ArticleParts::Full => (220, "article"),
             ArticleParts::Head => (221, "article"),

@@ -419,8 +419,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             }
             Some(lines) => {
                 stream.write_all(b"+OK\r\n").await?;
-                let body: Vec<&str> = body.lines().take(lines).collect();
-                crate::rfc822::render(&header, &body.join("\r\n"), self.node_id)
+                let headers = crate::rfc822::headers(&header, &body, self.node_id);
+                let top: Vec<&str> = body.lines().take(lines).collect();
+                format!("{headers}\r\n{}", top.join("\r\n"))
             }
         };
         crate::wire::write_dot_stuffed(stream, &text).await

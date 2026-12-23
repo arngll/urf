@@ -140,19 +140,29 @@ pub fn date(at: Timestamp) -> String {
     Date::new(at.as_second()).to_rfc822()
 }
 
-pub fn headers(header: &message::Header, node_id: &station::Id) -> String {
+pub fn content_fields(body: &str) -> &'static str {
+    if body.is_ascii() {
+        return "";
+    }
+    "MIME-Version: 1.0\r\n\
+     Content-Type: text/plain; charset=utf-8\r\n\
+     Content-Transfer-Encoding: 8bit\r\n"
+}
+
+pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> String {
     [
         from(&header.from, node_id),
         to(&header.dst, node_id),
         subject(&header.subject),
         field("Date", &Date::new(header.created.as_second())),
         field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
+        content_fields(body).to_owned(),
     ]
     .concat()
 }
 
 pub fn render(header: &message::Header, body: &str, node_id: &station::Id) -> String {
-    format!("{}\r\n{body}", headers(header, node_id))
+    format!("{}\r\n{body}", headers(header, body, node_id))
 }
 
 #[cfg(test)]
@@ -249,7 +259,7 @@ mod tests {
         let mut header = header();
         header.subject = "Hi\r\nX-Injected: yes".into();
         assert_eq!(
-            headers(&header, &node()),
+            headers(&header, "", &node()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Hi X-Injected: yes\r\n\
@@ -262,7 +272,10 @@ mod tests {
     fn a_subject_beyond_ascii_is_an_encoded_word() {
         let mut header = header();
         header.subject = "Übung".into();
-        assert_eq!(headers(&header, &node()).lines().nth(2), Some("Subject: =?utf-8?B?w5xidW5n?="));
+        assert_eq!(
+            headers(&header, "", &node()).lines().nth(2),
+            Some("Subject: =?utf-8?B?w5xidW5n?=")
+        );
     }
 
     #[test]

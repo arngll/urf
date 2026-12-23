@@ -132,7 +132,7 @@ impl Candidate<'_> {
     fn text_contains(&self, text: &AString<'_>) -> bool {
         let header = &self.message.header;
         contains(&header.subject, text)
-            || contains(&rfc822::headers(header, self.node_id), text)
+            || contains(&rfc822::headers(header, self.body, self.node_id), text)
             || contains(self.body, text)
     }
 }
