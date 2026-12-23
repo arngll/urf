@@ -2,8 +2,9 @@
 
 ## Overview
 
-ABTP carries mail in both directions between two BBSs, authenticated by
-a session key that an SRP-6a exchange agrees.  The protocol layer
+ABTP, the Authenticated Block Transfer Protocol, carries mail in both
+directions between two BBSs.  It is authenticated with a session key
+that the two agree on in an SRP-6a exchange.  The protocol layer
 (`urf/src/mail/abtp/`) provides a sans-IO state machine (`AbtpSession`),
 COBS framing (`framing::frames`), and frames authenticated with
 HMAC-SHA256.  This document describes how that protocol is connected to
@@ -24,15 +25,15 @@ Like FBB forwarding, ABTP starts in one of two ways:
 ### Inbound: AbtpMode
 
 `AbtpMode` is an ephemeral session mode.  A call to one of the addresses
-of the `abtp` service reaches `Service::Abtp`, for which stationd's
-router starts `ubbnode abtp`, and that program begins in `Next::Abtp`.
-Nothing else enters the mode.
+of the `abtp` service reaches `Service::Abtp`.  stationd's router then
+starts `ubbnode abtp`, and that program begins in `Next::Abtp`.  Nothing
+else enters the mode.
 
 `Maker::abtp(state)` asks the forward task whether the caller is a
 partner (`Handle::is_partner` in `urf::mail::forward`), and a caller
-that no block names is disconnected.  The TTY of a session that starts
-in `Next::Abtp` is raw from the first byte, so no line processing
-touches the caller's frames before the mode runs.
+that no `forward_remote` block names is disconnected.  The TTY of a
+session that starts in `Next::Abtp` is raw from the first byte, so no
+line processing touches the caller's frames before the mode runs.
 
 `AbtpMode::run`:
 1. Set the TTY to `Mode::Raw`, because the transport is binary.
@@ -43,8 +44,8 @@ touches the caller's frames before the mode runs.
    `Step::Send` frame is written to the circuit.  For each complete
    message, call `Handle::store` and then `inbound.stored(..)` with the
    outcome, and send the frames that returns.  A message that was stored
-   or was already known is acknowledged, and one the store cannot keep
-   is refused with the reason.
+   or was already known is acknowledged, and one that the store cannot
+   keep is refused with the reason.
 4. On a disconnect, a frame under another key, or a protocol error, set
    the TTY back to `Mode::Cooked` and end the session.
 
@@ -64,7 +65,8 @@ message is routed to it, and every partner gets one on its
 
 1. `forward::dial`, which the FBB runner uses too, opens the session's
    `Ledger` and connects to the partner.  The SRP-6a exchange follows,
-   with us as the caller and the block's password.
+   in which we are the caller and use the password in the partner's
+   block.
 2. Build `urf::mail::abtp::Outbound` from the transmit queue with the
    session key.
 3. Perform its steps: send frames to the circuit, pass each
@@ -72,8 +74,8 @@ message is routed to it, and every partner gets one on its
 4. Read the circuit, decode the COBS framing, call `outbound.on_frame()`
    and perform the steps, until `Done`.  Each time the partner has been
    silent for `RETRANSMIT_WAIT` (one minute), `outbound.on_timeout()`
-   sends the transfer in flight again (see Retransmission).  If the
-   partner is silent for `ANSWER_WAIT` (five minutes), resets the
+   retransmits part of the transfer in flight (see Retransmission).  If
+   the partner is silent for `ANSWER_WAIT` (five minutes), resets the
    circuit or hangs up, the session ends and what is still unanswered is
    logged.  Those messages stay queued.
 5. `forward::disconnect` hangs up and closes the `Ledger`.
@@ -101,77 +103,80 @@ NUL.  A NUL cannot occur inside JSON, so the first NUL is the separator
 
 The receiver answers every transfer.  It sends a frame flagged `ACK`,
 whose payload is the CRC-32 of what it kept, once the message is in the
-store, the store already knew its BID, or the filters refused it.
-`Handle::store` settles which, as it does for the FBB answerer.  When
-the receiver cannot keep the message, because the CRC is not the one
-announced, the payload is not an envelope, or the store failed, it sends
-a `NAK` with the reason.  The sender marks a message forwarded only on
-an `ACK` naming the CRC it sent, and a refused message stays queued.
+store, the store is found to know its BID already, or the filters have
+refused it.  `Handle::store` decides which of these applies, as it does
+for the FBB answerer.  When the receiver cannot keep the message,
+because the CRC is not the one announced, the payload is not an
+envelope, or the store failed, it sends a `NAK` with the reason.  The
+sender marks a message forwarded only on an `ACK` naming the CRC it
+sent, and a refused message stays queued.
 
 The sender numbers its transfers from 0 in a session.  The INIT carries
 the number in its sequence field, and the receiver's `ACK` or `NAK`
-carries the number of the transfer it answers.  The sender takes only
-the first answer naming the transfer in flight, and drops an answer to
-an earlier transfer or a second answer to this one.
+carries the number of the transfer it answers.  The sender accepts only
+the first answer that carries the number of the transfer in flight, and
+drops an answer to an earlier transfer or a second answer to this one.
 
 ### Retransmission
 
 A transfer's data frames are numbered from 0.  The receiver asks for the
 frames it is missing when a frame arrives out of order, which is either
 a frame past a gap, or the last frame (`EOT`) when frames before it have
-not been heard.  Some losses give the receiver nothing to ask on: a lost
-frame that nothing follows, a lost INIT, a lost request and a lost
-answer.  For these the sender keeps a retransmit timer.  From the last
-frame of a transfer until its answer, each time the partner has been
-silent for `RETRANSMIT_WAIT`, the sender sends the INIT and the last
-frame again (`AbtpSession::on_timeout`):
+not been heard.  After some losses, no frame arrives that would prompt
+the receiver to ask: a lost frame that nothing follows, a lost INIT, a
+lost request and a lost answer.  For these the sender keeps a retransmit
+timer.  From the last frame of a transfer until its answer, each time
+the partner has been silent for `RETRANSMIT_WAIT`, the sender sends the
+INIT and the last frame again (`AbtpSession::on_timeout`):
 
-- A receiver that never heard the INIT takes the transfer now, and
-  asks for the frames before the last.
+- A receiver that never heard the INIT now begins the transfer, and asks
+  for the frames before the last.
 - A receiver part way through the transfer ignores the INIT, which it
   already has.  The last frame completes the transfer, or makes the
   receiver ask again for what is missing.
 - A receiver that has answered the transfer gives the same answer to the
-  repeated INIT.  One that has the transfer but has not answered yet
-  ignores it.  A data frame is dropped when no transfer has begun.
+  repeated INIT.  One that has the whole transfer but has not answered
+  yet ignores the INIT.  A data frame that arrives when no transfer has
+  begun is dropped.
 
-The timer is a minute because a partner silent for `ANSWER_WAIT` is
-given up on, and this way it is asked four times before then.  Over a
-circuit that carries every frame, the timer fires only when a partner
-takes more than a minute to answer, and costs the INIT and one frame.
+The timer is a minute so that the sender retransmits four times before
+it gives up on a partner that has been silent for `ANSWER_WAIT`.  Over a
+circuit that loses no frames, the timer fires only when a partner takes
+more than a minute to answer, and then costs only the INIT and one
+frame.
 
 ### Flow control
 
 The sender keeps what it has sent for retransmission, and the receiver
 buffers at most `WINDOW` (64) frames ahead of the next it expects.
 Without flow control, a transfer longer than the sender's cache could
-lose an early frame for good.  The sender therefore has at most `WINDOW`
-frames past the receiver's progress on the air.  The rest of a transfer
-waits in the session, and is sent as the receiver reports progress.
+lose an early frame for good.  The sender therefore never sends more
+than `WINDOW` frames past the receiver's progress.  The rest of a
+transfer waits in the session, and is sent as the receiver reports
+progress.
 
 - **Progress.**  The receiver reports the next sequence it expects every
   `WINDOW / 2` frames delivered in order, and whenever a frame it has
   already delivered arrives again.  The report is a retransmit request
-  that lists no sequence numbers, because its `retx_index` already
-  carries the next expected sequence.  A sender that is holding nothing
-  back sends nothing in response.
+  that lists no sequence numbers.  It needs none, because its
+  `retx_index` already carries the next expected sequence.  A sender
+  that is holding nothing back sends nothing in response.
 - **The window.**  A frame is sent only while it is fewer than `WINDOW`
   past the receiver's progress.  The frames after it are held, and are
   sent in order as reports move the progress on.  A retransmit request
   that asks for frames moves the progress too.
 - **The cache.**  The sender keeps every frame it has sent from the
-  receiver's progress on, and forgets a frame once the progress passes
-  it, so it can always meet a request.
+  receiver's progress on, and discards a frame once the progress passes
+  it, so it always has the frames that the receiver may ask for.
 - **A full window.**  When the window is full and the partner is silent
   for `RETRANSMIT_WAIT`, the sender sends the INIT and the last frame it
   sent again (`AbtpSession::on_timeout`).  A receiver that never heard
-  the INIT takes the transfer now.  One that has delivered the frame
-  reports its progress, and one that holds it past a gap asks for the
-  frames before it.
+  the INIT now begins the transfer.  One that has delivered the frame
+  reports its progress, and one that has buffered it past a gap asks for
+  the missing frames before it.
 
-A transfer over a link that carries every frame never waits for the
-timer, because a report comes back every half window, before the window
-fills.
+A transfer over a link that loses no frames never waits for the timer,
+because a report comes back every half window, before the window fills.
 
 ### Sequencers
 
@@ -180,10 +185,11 @@ message at a time, moving to the next on `ACK` or `NAK`.  It yields
 `Step::Send` (a frame to write), `Step::MarkForwarded`, `Step::Refused`
 and `Step::Done`.  `urf::mail::abtp::Inbound` accepts the transfers and
 yields `Step::Send` and `Step::Store(delivery)`, which holds the message
-as a `urf::mail::Delivery`.  Its caller answers with `stored(Ok(()))` or
-`stored(Err(reason))` and sends what comes back.  Both are sans-IO over
-`AbtpSession`.  The code around them only moves bytes and calls handles,
-as `stationd::forward::session` does over `urf::mail::session`.
+as a `urf::mail::Delivery`.  Its caller reports the outcome with
+`stored(Ok(()))` or `stored(Err(reason))` and sends the frames that call
+returns.  Both are sans-IO over `AbtpSession`.  The code around them
+only moves bytes and calls handles, as `stationd::forward::session` does
+over `urf::mail::session`.
 
 ### SRP-6a Key Exchange
 
@@ -203,9 +209,9 @@ byte:
 Both sides take the SHA-256 of the premaster secret as the session key.
 The answerer refuses a hello that does not name the session's caller, a
 caller that no `forward_remote` block names, and a caller with no
-password here.  A wrong password shows as a bad proof.  No shared secret
-is configured anywhere, because the caller holds a password and the
-answerer holds only a verifier.
+password here.  A wrong password makes the proof wrong, so it is refused
+as a bad proof.  The two stations share no configured secret, because
+the caller holds a password and the answerer holds only a verifier.
 
 ## Configuration
 
@@ -228,7 +234,7 @@ station { id "N7LEM" }
 and the router starts the session described above.
 
 The caller's block names the password it proves to that partner.  It
-also names the callsign to dial, when that is not the partner's own:
+also names the callsign to dial, if that is not the partner's own:
 
 ```kdl
 services {
