@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Monotonic, Reply};
+use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 
+use crate::associations::Association;
+use crate::interfaces::Interfaces;
 use crate::linux::Backlog;
-use crate::socket::{self, Asker, ConnectOutcome, Decision, Place, Reading, refuse};
+use crate::socket::{
+    self, Asker, ConnectOutcome, Decision, Place, Privilege, Reading, SocketLevel, refuse,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State<P> {
@@ -49,8 +53,59 @@ pub(crate) enum Restart<S: socket::Seqpacket> {
     Place,
 }
 
+pub(crate) fn decide<S: socket::Seqpacket>(
+    socket: &mut S,
+    call: Call,
+    association: Association,
+    privilege: Privilege,
+    interfaces: &Interfaces,
+) -> Decision<S> {
+    let decided = match call {
+        Call::Bind { address } => socket.bind(&address, association, privilege, interfaces),
+        Call::Connect { nonblocking, address } => {
+            socket.connect(&address, Mode::new(nonblocking), association, interfaces)
+        }
+        Call::Filled { count } => socket.filled(count),
+        Call::GetSockName => Ok(Decision::Reply(socket.getsockname())),
+        Call::GetPeerName => Ok(Decision::Reply(socket.getpeername())),
+        Call::SetSockOpt { level, name, value } => {
+            socket.setsockopt(level, name, &value, interfaces)
+        }
+        Call::GetSockOpt { level, name, length } => {
+            Ok(Decision::Reply(Reply::from_result(getsockopt(socket, level, name, length))))
+        }
+        Call::Listen { backlog } => socket.listen(Backlog::new(backlog), interfaces),
+        Call::Ioctl { request, argument } => {
+            socket.ioctl(request, &argument, privilege, interfaces)
+        }
+        Call::Shutdown { .. } | Call::SendTo { .. } => Err(Errno::OPNOTSUPP),
+    };
+    decided.unwrap_or_else(refuse)
+}
+
+fn getsockopt<S: socket::Seqpacket>(
+    socket: &mut S,
+    level: i32,
+    name: i32,
+    length: u32,
+) -> Result<Vec<u8>, Errno> {
+    if level == S::LEVEL {
+        return socket.option(name, length);
+    }
+    if level != libc::SOL_SOCKET {
+        return Err(Errno::NOPROTOOPT);
+    }
+    let level = SocketLevel {
+        kind: libc::SOCK_SEQPACKET,
+        domain: S::DOMAIN,
+        protocol: socket.protocol(),
+        listening: socket.backlog().is_some(),
+    };
+    level.option(name, length, socket.error())
+}
+
 impl Mode {
-    pub(crate) fn new(nonblocking: bool) -> Self {
+    fn new(nonblocking: bool) -> Self {
         if nonblocking { Self::Nonblocking } else { Self::Blocking }
     }
 }

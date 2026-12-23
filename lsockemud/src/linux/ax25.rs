@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -19,6 +18,7 @@ use urf::wire::ax25::{
 };
 use urf::wire::calls::{Ax25, Cause, SequenceNumbers};
 
+use super::option::{Named, Options};
 use super::{
     INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
     option_int, u32_at,
@@ -350,8 +350,7 @@ pub(crate) enum Iamdigi {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Device(Vec<u8>);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct CircuitOptions(BTreeMap<CircuitOptionName, CircuitOption>);
+pub(crate) type CircuitOptions = Options<CircuitOption>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InfoForm {
@@ -508,32 +507,6 @@ impl CircuitOption {
         circuit.ok_or(Errno::INVAL)
     }
 
-    pub(crate) fn name(self) -> CircuitOptionName {
-        match self {
-            Self::Window(_) => CircuitOptionName::Window,
-            Self::T1(_) => CircuitOptionName::T1,
-            Self::T2(_) => CircuitOptionName::T2,
-            Self::T3(_) => CircuitOptionName::T3,
-            Self::N2(_) => CircuitOptionName::N2,
-            Self::Idle(_) => CircuitOptionName::Idle,
-            Self::Extseq(_) => CircuitOptionName::Extseq,
-            Self::Paclen(_) => CircuitOptionName::Paclen,
-        }
-    }
-
-    pub(crate) fn default_of(name: CircuitOptionName) -> Self {
-        match name {
-            CircuitOptionName::Window => Self::Window(DEFAULT_WINDOW),
-            CircuitOptionName::T1 => Self::T1(DEFAULT_T1),
-            CircuitOptionName::T2 => Self::T2(DEFAULT_T2),
-            CircuitOptionName::T3 => Self::T3(DEFAULT_T3),
-            CircuitOptionName::N2 => Self::N2(DEFAULT_N2),
-            CircuitOptionName::Idle => Self::Idle(DEFAULT_IDLE),
-            CircuitOptionName::Extseq => Self::Extseq(DEFAULT_VERSION),
-            CircuitOptionName::Paclen => Self::Paclen(DEFAULT_PACLEN),
-        }
-    }
-
     pub(crate) fn setting(self) -> Setting {
         match self {
             Self::Window(window) => Setting::Window(window.0),
@@ -558,6 +531,36 @@ impl CircuitOption {
             Self::Extseq(Version::V2_0) => 0,
             Self::Extseq(Version::V2_2) => 1,
             Self::Paclen(paclen) => paclen.0.get(),
+        }
+    }
+}
+
+impl Named for CircuitOption {
+    type Name = CircuitOptionName;
+
+    fn name(self) -> CircuitOptionName {
+        match self {
+            Self::Window(_) => CircuitOptionName::Window,
+            Self::T1(_) => CircuitOptionName::T1,
+            Self::T2(_) => CircuitOptionName::T2,
+            Self::T3(_) => CircuitOptionName::T3,
+            Self::N2(_) => CircuitOptionName::N2,
+            Self::Idle(_) => CircuitOptionName::Idle,
+            Self::Extseq(_) => CircuitOptionName::Extseq,
+            Self::Paclen(_) => CircuitOptionName::Paclen,
+        }
+    }
+
+    fn default_of(name: CircuitOptionName) -> Self {
+        match name {
+            CircuitOptionName::Window => Self::Window(DEFAULT_WINDOW),
+            CircuitOptionName::T1 => Self::T1(DEFAULT_T1),
+            CircuitOptionName::T2 => Self::T2(DEFAULT_T2),
+            CircuitOptionName::T3 => Self::T3(DEFAULT_T3),
+            CircuitOptionName::N2 => Self::N2(DEFAULT_N2),
+            CircuitOptionName::Idle => Self::Idle(DEFAULT_IDLE),
+            CircuitOptionName::Extseq => Self::Extseq(DEFAULT_VERSION),
+            CircuitOptionName::Paclen => Self::Paclen(DEFAULT_PACLEN),
         }
     }
 }
@@ -650,20 +653,8 @@ impl From<&interface::Name> for Device {
 }
 
 impl CircuitOptions {
-    pub(crate) fn set(&mut self, option: CircuitOption) {
-        self.0.insert(option.name(), option);
-    }
-
-    pub(crate) fn get(&self, name: CircuitOptionName) -> CircuitOption {
-        self.0.get(&name).copied().unwrap_or(CircuitOption::default_of(name))
-    }
-
     pub(crate) fn version(&self) -> Version {
         extseq(self.get(CircuitOptionName::Extseq).int())
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = CircuitOption> {
-        self.0.values().copied()
     }
 }
 

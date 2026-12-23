@@ -20,10 +20,11 @@ use crate::config::Neighbors;
 use crate::interfaces::Interfaces;
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;
-use crate::linux::{self, OptionLength};
+use crate::linux::{self, Backlog, OptionLength};
 use crate::names::{self, Origin};
 use crate::pair::{Charge, Cookie, Inode};
 use crate::routes::Change;
+use crate::socket::seqpacket::Mode;
 
 pub(crate) mod ax25;
 mod handle;
@@ -96,13 +97,48 @@ pub(crate) trait Seqpacket: Sized {
     type Status: fmt::Debug + Clone + PartialEq;
     type Identity: fmt::Debug + Clone + PartialEq;
 
-    fn decide(
+    const LEVEL: i32;
+    const DOMAIN: i32;
+
+    fn bind(
         &mut self,
-        call: Call,
+        octets: &[u8],
         association: Association,
         privilege: Privilege,
         interfaces: &Interfaces,
-    ) -> Decision<Self>;
+    ) -> Result<Decision<Self>, Errno>;
+    fn connect(
+        &mut self,
+        octets: &[u8],
+        mode: Mode,
+        association: Association,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno>;
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno>;
+    fn listen(
+        &mut self,
+        backlog: Backlog,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno>;
+    fn getsockname(&self) -> Reply;
+    fn getpeername(&self) -> Reply;
+    fn setsockopt(
+        &mut self,
+        level: i32,
+        name: i32,
+        value: &[u8],
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno>;
+    fn option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno>;
+    fn ioctl(
+        &mut self,
+        request: u64,
+        argument: &[u8],
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno>;
+    fn backlog(&self) -> Option<Backlog>;
+    fn error(&mut self) -> &mut Option<Errno>;
     fn names_handle(host: &Host) -> &names::Handle<Self::Protocol>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
@@ -134,6 +170,20 @@ pub(crate) trait Seqpacket: Sized {
         neighbors: &NeighborNumbers,
         now: Monotonic,
     ) -> Option<String>;
+
+    fn decide(
+        &mut self,
+        call: Call,
+        association: Association,
+        privilege: Privilege,
+        interfaces: &Interfaces,
+    ) -> Decision<Self> {
+        seqpacket::decide(self, call, association, privilege, interfaces)
+    }
+
+    fn protocol(&self) -> i32 {
+        0
+    }
 
     fn progressed(&mut self, _: &<Self::Protocol as calls::Protocol>::Progress, _: Monotonic) {}
 

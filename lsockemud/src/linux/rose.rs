@@ -12,6 +12,7 @@ use urf::wire::rose::{CallState, Cause, IDLE_MOST, Party, Path, Setting, Station
 use urf::wire::{Bounded, Local, Via};
 
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
+use super::option::Named;
 use super::{
     INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
     option_int,
@@ -297,8 +298,12 @@ impl Sockopt {
             Self::Qbitincl(qbitincl) => qbitincl as u32,
         }
     }
+}
 
-    pub(crate) fn name(self) -> SockoptName {
+impl Named for Sockopt {
+    type Name = SockoptName;
+
+    fn name(self) -> SockoptName {
         match self {
             Self::Defer(_) => SockoptName::Defer,
             Self::Circuit(CircuitOption::T1(_)) => SockoptName::T1,
@@ -310,7 +315,7 @@ impl Sockopt {
         }
     }
 
-    pub(crate) fn default_of(name: SockoptName) -> Self {
+    fn default_of(name: SockoptName) -> Self {
         match name {
             SockoptName::Defer => Self::Defer(Defer::Off),
             SockoptName::T1 => Self::Circuit(CircuitOption::T1(DEFAULT_T1)),

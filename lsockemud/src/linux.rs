@@ -17,6 +17,7 @@ use crate::config::{Address, Addressing};
 
 pub(crate) mod ax25;
 pub(crate) mod netrom;
+pub(crate) mod option;
 pub(crate) mod packet;
 pub(crate) mod proc;
 pub(crate) mod rose;

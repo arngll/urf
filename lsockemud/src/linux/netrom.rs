@@ -12,6 +12,7 @@ use urf::wire::netrom::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
+use super::option::Named;
 use super::{
     INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
     option_int, u32_at,
@@ -286,8 +287,12 @@ impl Sockopt {
             Self::Circuit(CircuitOption::Idle(minutes)) => minutes.0,
         }
     }
+}
 
-    pub(crate) fn name(self) -> SockoptName {
+impl Named for Sockopt {
+    type Name = SockoptName;
+
+    fn name(self) -> SockoptName {
         match self {
             Self::Circuit(CircuitOption::T1(_)) => SockoptName::T1,
             Self::T2(_) => SockoptName::T2,
@@ -297,7 +302,7 @@ impl Sockopt {
         }
     }
 
-    pub(crate) fn default_of(name: SockoptName) -> Self {
+    fn default_of(name: SockoptName) -> Self {
         match name {
             SockoptName::T1 => Self::Circuit(CircuitOption::T1(DEFAULT_T1)),
             SockoptName::T2 => Self::T2(DEFAULT_T2),

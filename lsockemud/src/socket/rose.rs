@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Monotonic, Reply};
+use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
 use urf::types::station;
@@ -27,7 +26,7 @@ use crate::linux::rose::{
     self, Admin, AdminName, CircuitState, Defer, Ioctl, Qbitincl, SOL_ROSE, Sockaddr, Sockopt,
     SockoptName, cause_struct, l2call,
 };
-use crate::linux::{Backlog, OptionLength, Queue};
+use crate::linux::{Backlog, OptionLength, Queue, option};
 use crate::names::{self, Origin, Take};
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
@@ -35,7 +34,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
     self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Decision, Place,
-    Privilege, Reading, Reported, Ringing, SocketLevel, Written, refuse,
+    Privilege, Reading, Reported, Ringing, Written, refuse,
 };
 
 const QUALIFIED: u8 = 1;
@@ -119,8 +118,7 @@ pub(crate) enum L2Call {
     Set(station::Id),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Options(BTreeMap<SockoptName, Sockopt>);
+type Options = option::Options<Sockopt>;
 
 impl Name {
     fn of(sockaddr: &Sockaddr) -> Self {
@@ -182,32 +180,152 @@ impl socket::Seqpacket for Seqpacket {
     type Status = Never;
     type Identity = L2Call;
 
-    fn decide(
+    const LEVEL: i32 = SOL_ROSE;
+    const DOMAIN: i32 = libc::AF_ROSE;
+
+    fn bind(
         &mut self,
-        call: Call,
+        octets: &[u8],
         association: Association,
+        _: Privilege,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno> {
+        let Binding::Unbound(unbound) = self.binding else { return Err(Errno::INVAL) };
+        let sockaddr = bound_to(octets, association, interfaces)?;
+        match (Name::of(&sockaddr), unbound) {
+            (Name::Address(_), Unbound::Unconnected) => {
+                let stage = Stage::Plain(State::Unconnected);
+                self.binding = Binding::Bound(Bound { sockaddr, stage });
+                Ok(Decision::Reply(Reply::done(Vec::new())))
+            }
+            (name @ Name::Station(_), Unbound::Unconnected) => {
+                Ok(Decision::Hold(Hold { name, sockaddr, state: State::Unconnected }))
+            }
+            (name, Unbound::Listening { backlog }) => {
+                Ok(listen_at(Hold { name, sockaddr, state: State::Listening { backlog } }))
+            }
+        }
+    }
+
+    fn connect(
+        &mut self,
+        octets: &[u8],
+        mode: Mode,
+        association: Association,
+        interfaces: &Interfaces,
+    ) -> Result<Decision<Self>, Errno> {
+        let peer = Sockaddr::read(octets)?;
+        if self.digipeaters() + peer.digipeaters().len() > DIGIPEATERS {
+            return Err(Errno::INVAL);
+        }
+        if let Restart::Answered(decision) = self.restart() {
+            return Ok(decision);
+        }
+        let sockaddr = self.source(association, interfaces)?;
+        let place = self.place(&sockaddr, &peer)?;
+        let mut state = State::Unconnected;
+        let decision = state.connecting(peer, place, mode);
+        let t1 = Duration::from_secs(self.options.get(SockoptName::T1).int().into());
+        self.placed = Some(Placed { t1, asked: None });
+        self.binding = Binding::Bound(Bound { sockaddr, stage: Stage::Plain(state) });
+        Ok(decision)
+    }
+
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
+        let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding else {
+            return Err(Errno::INVAL);
+        };
+        Ok(state.filled(count))
+    }
+
+    fn listen(&mut self, backlog: Backlog, _: &Interfaces) -> Result<Decision<Self>, Errno> {
+        match &mut self.binding {
+            Binding::Unbound(unbound @ Unbound::Unconnected) => {
+                *unbound = Unbound::Listening { backlog };
+                Ok(Decision::Reply(Reply::done(Vec::new())))
+            }
+            Binding::Unbound(Unbound::Listening { .. }) => Err(Errno::OPNOTSUPP),
+            Binding::Bound(bound) => bound.listen(backlog),
+        }
+    }
+
+    fn getsockname(&self) -> Reply {
+        match &self.binding {
+            Binding::Unbound(_) => Reply::done(rose::unbound_name().to_vec()),
+            Binding::Bound(bound) => Reply::done(bound.sockaddr.write()),
+        }
+    }
+
+    fn getpeername(&self) -> Reply {
+        match self.peer() {
+            Some(peer) => Reply::done(peer.write()),
+            None => Reply::failed(Errno::NOTCONN),
+        }
+    }
+
+    fn setsockopt(
+        &mut self,
+        level: i32,
+        name: i32,
+        value: &[u8],
+        _: &Interfaces,
+    ) -> Result<Decision<Self>, Errno> {
+        if level != SOL_ROSE {
+            return Err(Errno::NOPROTOOPT);
+        }
+        let option = Sockopt::read(name, value)?;
+        self.options.set(option);
+        let reply = Reply::done(Vec::new());
+        match (option, self.connected_peer()) {
+            (Sockopt::Circuit(circuit), Some(_)) => {
+                Ok(Decision::ReplyAndChange { reply, setting: circuit.into() })
+            }
+            (Sockopt::Circuit(_), None) | (Sockopt::Defer(_) | Sockopt::Qbitincl(_), _) => {
+                Ok(Decision::Reply(reply))
+            }
+        }
+    }
+
+    fn ioctl(
+        &mut self,
+        request: u64,
+        argument: &[u8],
         privilege: Privilege,
         interfaces: &Interfaces,
-    ) -> Decision<Self> {
-        let decided = match call {
-            Call::Bind { address } => self.bind(&address, association, interfaces),
-            Call::Connect { nonblocking, address } => {
-                self.connect(&address, Mode::new(nonblocking), association, interfaces)
+    ) -> Result<Decision<Self>, Errno> {
+        match Ioctl::read(request, argument)? {
+            Ioctl::GetCause => Ok(Decision::Reply(Reply::done(cause_struct(self.cause).to_vec()))),
+            Ioctl::SetCause(cause) => {
+                self.cause = cause;
+                Ok(Decision::Reply(Reply::done(Vec::new())))
             }
-            Call::Filled { count } => self.filled(count),
-            Call::GetSockName => Ok(Decision::Reply(self.getsockname())),
-            Call::GetPeerName => Ok(Decision::Reply(self.getpeername())),
-            Call::SetSockOpt { level, name, value } => self.setsockopt(level, name, &value),
-            Call::GetSockOpt { level, name, length } => {
-                Ok(Decision::Reply(Reply::from_result(self.getsockopt(level, name, length))))
+            Ioctl::Accept => self.accept(),
+            Ioctl::GetL2Call => Ok(Decision::Ask(Ask::Identity(L2Call::Get))),
+            Ioctl::SetL2Call(Slot::Address(call)) if privilege == Privilege::Privileged => {
+                Ok(Decision::Ask(Ask::Identity(L2Call::Set(call))))
             }
-            Call::Listen { backlog } => self.listen(Backlog::new(backlog)),
-            Call::Ioctl { request, argument } => {
-                self.ioctl(request, &argument, privilege, interfaces)
+            Ioctl::SetL2Call(_) => Err(Errno::PERM),
+            Ioctl::Admin(name) => {
+                administered(name, argument, privilege, interfaces).map(Decision::from)
             }
-            Call::Shutdown { .. } | Call::SendTo { .. } => Err(Errno::OPNOTSUPP),
-        };
-        decided.unwrap_or_else(refuse)
+        }
+    }
+
+    fn backlog(&self) -> Option<Backlog> {
+        match &self.binding {
+            Binding::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
+            Binding::Unbound(Unbound::Unconnected) => None,
+            Binding::Bound(_) => self.bound_backlog(),
+        }
+    }
+
+    fn option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
+        let length = OptionLength::new(length)?;
+        Ok(self.options.get(SockoptName::read(name)?).write(length))
+    }
+
+    fn error(&mut self) -> &mut Option<Errno> {
+        &mut self.error
     }
 
     fn names_handle(host: &socket::Host) -> &names::Handle<Rose> {
@@ -441,53 +559,6 @@ impl Seqpacket {
         })
     }
 
-    fn bind(
-        &mut self,
-        octets: &[u8],
-        association: Association,
-        interfaces: &Interfaces,
-    ) -> Result<Decision<Self>, Errno> {
-        let Binding::Unbound(unbound) = self.binding else { return Err(Errno::INVAL) };
-        let sockaddr = bound_to(octets, association, interfaces)?;
-        match (Name::of(&sockaddr), unbound) {
-            (Name::Address(_), Unbound::Unconnected) => {
-                let stage = Stage::Plain(State::Unconnected);
-                self.binding = Binding::Bound(Bound { sockaddr, stage });
-                Ok(Decision::Reply(Reply::done(Vec::new())))
-            }
-            (name @ Name::Station(_), Unbound::Unconnected) => {
-                Ok(Decision::Hold(Hold { name, sockaddr, state: State::Unconnected }))
-            }
-            (name, Unbound::Listening { backlog }) => {
-                Ok(listen_at(Hold { name, sockaddr, state: State::Listening { backlog } }))
-            }
-        }
-    }
-
-    fn connect(
-        &mut self,
-        octets: &[u8],
-        mode: Mode,
-        association: Association,
-        interfaces: &Interfaces,
-    ) -> Result<Decision<Self>, Errno> {
-        let peer = Sockaddr::read(octets)?;
-        if self.digipeaters() + peer.digipeaters().len() > DIGIPEATERS {
-            return Err(Errno::INVAL);
-        }
-        if let Restart::Answered(decision) = self.restart() {
-            return Ok(decision);
-        }
-        let sockaddr = self.source(association, interfaces)?;
-        let place = self.place(&sockaddr, &peer)?;
-        let mut state = State::Unconnected;
-        let decision = state.connecting(peer, place, mode);
-        let t1 = Duration::from_secs(self.options.get(SockoptName::T1).int().into());
-        self.placed = Some(Placed { t1, asked: None });
-        self.binding = Binding::Bound(Bound { sockaddr, stage: Stage::Plain(state) });
-        Ok(decision)
-    }
-
     fn source(&self, association: Association, interfaces: &Interfaces) -> Result<Sockaddr, Errno> {
         match &self.binding {
             Binding::Bound(bound) => Ok(bound.sockaddr.clone()),
@@ -523,49 +594,6 @@ impl Seqpacket {
         }
     }
 
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
-        let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding else {
-            return Err(Errno::INVAL);
-        };
-        Ok(state.filled(count))
-    }
-
-    fn listen(&mut self, backlog: Backlog) -> Result<Decision<Self>, Errno> {
-        match &mut self.binding {
-            Binding::Unbound(unbound @ Unbound::Unconnected) => {
-                *unbound = Unbound::Listening { backlog };
-                Ok(Decision::Reply(Reply::done(Vec::new())))
-            }
-            Binding::Unbound(Unbound::Listening { .. }) => Err(Errno::OPNOTSUPP),
-            Binding::Bound(bound) => bound.listen(backlog),
-        }
-    }
-
-    fn ioctl(
-        &mut self,
-        request: u64,
-        argument: &[u8],
-        privilege: Privilege,
-        interfaces: &Interfaces,
-    ) -> Result<Decision<Self>, Errno> {
-        match Ioctl::read(request, argument)? {
-            Ioctl::GetCause => Ok(Decision::Reply(Reply::done(cause_struct(self.cause).to_vec()))),
-            Ioctl::SetCause(cause) => {
-                self.cause = cause;
-                Ok(Decision::Reply(Reply::done(Vec::new())))
-            }
-            Ioctl::Accept => self.accept(),
-            Ioctl::GetL2Call => Ok(Decision::Ask(Ask::Identity(L2Call::Get))),
-            Ioctl::SetL2Call(Slot::Address(call)) if privilege == Privilege::Privileged => {
-                Ok(Decision::Ask(Ask::Identity(L2Call::Set(call))))
-            }
-            Ioctl::SetL2Call(_) => Err(Errno::PERM),
-            Ioctl::Admin(name) => {
-                administered(name, argument, privilege, interfaces).map(Decision::from)
-            }
-        }
-    }
-
     fn accept(&mut self) -> Result<Decision<Self>, Errno> {
         if let Binding::Bound(bound) = &mut self.binding
             && let Stage::Ringing { peer } = &bound.stage
@@ -590,14 +618,6 @@ impl Seqpacket {
         }
     }
 
-    fn backlog(&self) -> Option<Backlog> {
-        match &self.binding {
-            Binding::Unbound(Unbound::Listening { backlog }) => Some(*backlog),
-            Binding::Unbound(Unbound::Unconnected) => None,
-            Binding::Bound(_) => self.bound_backlog(),
-        }
-    }
-
     fn peer(&self) -> Option<&Sockaddr> {
         let Binding::Bound(bound) = &self.binding else { return None };
         match &bound.stage {
@@ -610,56 +630,6 @@ impl Seqpacket {
         match &self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.peer(),
             Binding::Bound(_) | Binding::Unbound(_) => None,
-        }
-    }
-
-    fn getsockname(&self) -> Reply {
-        match &self.binding {
-            Binding::Unbound(_) => Reply::done(rose::unbound_name().to_vec()),
-            Binding::Bound(bound) => Reply::done(bound.sockaddr.write()),
-        }
-    }
-
-    fn getpeername(&self) -> Reply {
-        match self.peer() {
-            Some(peer) => Reply::done(peer.write()),
-            None => Reply::failed(Errno::NOTCONN),
-        }
-    }
-
-    fn setsockopt(&mut self, level: i32, name: i32, value: &[u8]) -> Result<Decision<Self>, Errno> {
-        if level != SOL_ROSE {
-            return Err(Errno::NOPROTOOPT);
-        }
-        let option = Sockopt::read(name, value)?;
-        self.options.set(option);
-        let reply = Reply::done(Vec::new());
-        match (option, self.connected_peer()) {
-            (Sockopt::Circuit(circuit), Some(_)) => {
-                Ok(Decision::ReplyAndChange { reply, setting: circuit.into() })
-            }
-            (Sockopt::Circuit(_), None) | (Sockopt::Defer(_) | Sockopt::Qbitincl(_), _) => {
-                Ok(Decision::Reply(reply))
-            }
-        }
-    }
-
-    fn getsockopt(&mut self, level: i32, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
-        match level {
-            SOL_ROSE => {
-                let length = OptionLength::new(length)?;
-                Ok(self.options.get(SockoptName::read(name)?).write(length))
-            }
-            libc::SOL_SOCKET => {
-                let level = SocketLevel {
-                    kind: libc::SOCK_SEQPACKET,
-                    domain: libc::AF_ROSE,
-                    protocol: 0,
-                    listening: self.backlog().is_some(),
-                };
-                level.option(name, length, &mut self.error)
-            }
-            _ => Err(Errno::NOPROTOOPT),
         }
     }
 
@@ -742,14 +712,6 @@ impl Bound {
 }
 
 impl Options {
-    fn set(&mut self, option: Sockopt) {
-        self.0.insert(option.name(), option);
-    }
-
-    fn get(&self, name: SockoptName) -> Sockopt {
-        self.0.get(&name).copied().unwrap_or(Sockopt::default_of(name))
-    }
-
     fn defer(&self) -> Defer {
         Defer::of(self.get(SockoptName::Defer).int())
     }
@@ -759,8 +721,8 @@ impl Options {
     }
 
     fn settings(&self) -> Result<Settings<Setting>, Conflict> {
-        let circuit = self.0.values().filter_map(|option| match option {
-            Sockopt::Circuit(circuit) => Some(Setting::from(*circuit)),
+        let circuit = self.iter().filter_map(|option| match option {
+            Sockopt::Circuit(circuit) => Some(Setting::from(circuit)),
             Sockopt::Defer(_) | Sockopt::Qbitincl(_) => None,
         });
         Settings::new(circuit.collect())
