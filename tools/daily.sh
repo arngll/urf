@@ -36,11 +36,16 @@ top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$
 dir=${DAILY_DIR:-target/daily}
 date=${DAILY_DATE:-$(date -u +%Y-%m-%d)}
 
-# Each entry is name:default-seconds.  The time budgets in
-# tools/fuzz.json add up to 66,400 s.  interop is given an hour, and time
+fuzz_build=7200
+fuzz_budgets=$(jq -e '[.[][].seconds] | add' tools/fuzz.json) || {
+  jq -nc '{error: "cannot add up the budgets in tools/fuzz.json"}'
+  exit 1
+}
+
+# Each entry is name:default-seconds.  interop is given an hour, and time
 # for the first build of LinBPQ and JNOS2.
 all="test:7200 interop:7200 kani:7200 loom:3600 tla:7200 tla-traces:7200 sim:3600
-proptests:3600 gpu:1800 mutants:28800 coverage:7200 metrics:1800 fuzz:36000
+proptests:3600 gpu:1800 mutants:28800 coverage:7200 metrics:1800 fuzz:$((fuzz_budgets + fuzz_build))
 decode:3600 channel:3600 channel-every-phase:7200 il2p:1800 rs:1800 bench:1800"
 
 if [ $# -gt 0 ]; then
