@@ -100,20 +100,21 @@ async fn heard(
     l4: &mut Circuit,
     silent: &mut Duration,
 ) -> Result<Vec<Step>, Error> {
-    match frames.next(l4, RETRANSMIT_WAIT).await {
+    let gone = match frames.next(l4, RETRANSMIT_WAIT).await {
         Ok(frame) => {
             *silent = Duration::ZERO;
-            Ok(outbound.on_frame(&frame)?)
+            return Ok(outbound.on_frame(&frame)?);
         }
         Err(Gone::Silent(waited)) => {
             *silent += waited;
-            if *silent >= ANSWER_WAIT {
-                return Err(Error::Gone(Gone::Silent(ANSWER_WAIT)));
+            if *silent < ANSWER_WAIT {
+                return Ok(outbound.on_timeout()?);
             }
-            Ok(outbound.on_timeout()?)
+            Gone::Silent(ANSWER_WAIT)
         }
-        Err(gone) => Err(Error::Unanswered { gone, unanswered: outbound.unanswered() }),
-    }
+        Err(gone) => gone,
+    };
+    Err(Error::Unanswered { gone, unanswered: outbound.unanswered() })
 }
 
 async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
@@ -152,8 +153,6 @@ enum Error {
     NoHandshake(Gone),
     #[error("{gone} with {unanswered} message(s) unanswered")]
     Unanswered { gone: Gone, unanswered: usize },
-    #[error(transparent)]
-    Gone(Gone),
     #[error(transparent)]
     Outbound(#[from] urf::mail::abtp::Error),
     #[error(transparent)]
