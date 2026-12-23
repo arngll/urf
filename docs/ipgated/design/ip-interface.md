@@ -485,7 +485,9 @@ systems provide:
 | macOS | `utun` | none of its own; a pair of `feth` interfaces | routing socket |
 
 On a TUN device, OpenBSD and macOS put the address family ahead of each
-packet, and `device` hides that.
+packet, and `device` hides that.  On Linux, `device` opens the device
+without the packet information header (`IFF_NO_PI`), so each read and
+write is one bare packet or frame.
 
 ipgated opens the device named in its configuration, or makes it if it
 does not exist, then sets its MTU and brings it up once.  All of this
@@ -870,23 +872,22 @@ Nothing is resumed after a failure.  ipgated attaches to packetd as
 kissemud does, retrying with a doubling backoff until packetd answers.
 If packetd goes away, the device loses its carrier, and every circuit
 and held packet is dropped, but the neighbor table is kept.  Each packet
-dropped this way is counted.
-`urf::packet` then registers again and binds the endpoints anew, as it
-does for every client, and the carrier returns when both are bound.  If
-the bind of an interface is refused because another client holds its
-PIDs, ipgated reports the interface and retries with a backoff, and the
-other interfaces are not affected.
+dropped this way is counted.  `urf::packet` then registers again and
+binds the endpoints anew, as it does for every client, and the carrier
+returns when both are bound.  If the bind of an interface is refused
+because another client holds its PIDs, ipgated reports the interface and
+retries with a backoff, and the other interfaces are not affected.
 
 A packet that cannot be sent is dropped and counted.  If IP defines an
 ICMP error for the failure, as it does for an unreachable neighbor,
 ipgated writes one to the device, and it counts the packet whether or not
-IP allows an error for it.  An interface carries only one version
-of IP.  A packet from the device that is not of that version is dropped
-before any of the link layers' modules sees it, and counted as not IPv4,
-or not IPv6.  A packet from the air that cannot be parsed as what its
-PID or protocol says it is, is dropped and counted, and so is one that
-the device does not take.  ipgated reports its
-counts through `urf::telemetry`.
+IP allows an error for it.  An interface carries only one version of IP.
+A packet from the device that is not of that version is dropped before
+any of the link layers' modules sees it, and counted as not IPv4, or not
+IPv6.  A packet from the air that cannot be parsed as what its PID or
+protocol says it is, is dropped and counted, and so is one that the
+device does not take.  ipgated reports its counts through
+`urf::telemetry`.
 
 ## Examples
 
