@@ -36,7 +36,13 @@ struct Addressed<'a> {
     to: &'a message::Recipient,
     area: Option<&'a Address>,
     bbs: &'a str,
-    personal: bool,
+    kind: message::Type,
+}
+
+impl Addressed<'_> {
+    fn is_bulletin(&self) -> bool {
+        self.kind == message::Type::Bulletin
+    }
 }
 
 impl Partner {
@@ -83,7 +89,7 @@ impl Partner {
     }
 
     fn wanted(&self, message: &Addressed<'_>) -> bool {
-        self.takes_bulletins || message.personal
+        self.takes_bulletins || !message.is_bulletin()
     }
 
     fn named_by(&self, message: &Addressed<'_>) -> bool {
@@ -171,12 +177,7 @@ impl Routes {
         area: Option<&Address>,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        let message = Addressed {
-            to,
-            area,
-            bbs: area.map_or("", Address::at_bbs),
-            personal: msg_type != message::Type::Bulletin,
-        };
+        let message = Addressed { to, area, bbs: area.map_or("", Address::at_bbs), kind: msg_type };
         if self.floods(&message) {
             self.everyone_in_the_area(&message)
         } else {
@@ -185,7 +186,7 @@ impl Routes {
     }
 
     fn floods(&self, message: &Addressed<'_>) -> bool {
-        !message.personal
+        message.is_bulletin()
             && match message.area {
                 None => true,
                 Some(area) => area.is_local() || area.covers(&self.here),
@@ -225,7 +226,8 @@ impl Routes {
         message: &Addressed<'_>,
         history: Option<&dyn History>,
     ) -> Option<Vec<station::Id>> {
-        match (found.is_empty(), self.to_every_best && message.personal) {
+        let to_all = self.to_every_best && message.kind == message::Type::Personal;
+        match (found.is_empty(), to_all) {
             (true, _) => None,
             (false, true) => Some(found),
             (false, false) => {
@@ -285,7 +287,7 @@ impl Routes {
             .filter_map(|partner| {
                 partner.starts_with(message.bbs).map(|length| (length, partner.id))
             })
-            .max_by_key(|(length, _)| *length)
+            .reduce(|longest, next| if next.0 > longest.0 { next } else { longest })
             .map(|(_, id)| vec![id])
             .unwrap_or_default()
     }

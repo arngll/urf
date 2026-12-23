@@ -87,8 +87,11 @@ order, and the first that finds a partner decides:
    partner wins.
 
 With `forward_personal_to_many`, a personal message goes to every
-partner that ties at the closest route instead of only the first of
-them.
+partner found by the first of the rules 1 to 3 that finds any, instead
+of only one of them.  For the third rule, those are the partners whose
+routes hold the address equally closely.  Traffic always goes to one
+partner, as in LinBPQ, where `SendPtoMultiple` applies only to messages
+of type `P`.
 
 The wildcard rule also applies to a bulletin that no partner takes.  A
 partner marked `personal_only` is passed over for anything but personal
@@ -97,9 +100,10 @@ callsign is our own.
 
 **A message with no `@BBS`** names no area, so it reaches only the
 partners that a callsign selects, through `to_calls`, `at_calls` and the
-wildcards.  When a personal message has no `@BBS`, its recipient is
-looked up first in the user profiles and then in the White Pages, and
-the message is routed again with the home BBS found there.  A reply is
+wildcards.  When a personal message or traffic has no `@BBS` and none of
+those selects a partner, its recipient is looked up first in the user
+profiles and then in the White Pages, and the message is routed again
+with the home BBS found there.  A reply is
 such a message.  The White Pages can say where its recipient is, because
 they learned it from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
@@ -162,7 +166,10 @@ Until the store has history for a destination, routing uses the first
 partner found.  When `autofwd` is off, routing follows the rules above
 and nothing else.
 
-The hop count comes from packetd's NET/ROM route table.  The operation
+The hop count comes from packetd's NET/ROM route table, in which only a
+route learned by INP3 gives one.  A partner that has never been reached
+by such a route has a count of zero, so nothing is added to its score
+for hops.  The operation
 that reports a finished session returns only when the history and the
 hop counts have been updated.  The route lookup itself runs
 asynchronously, so that the forward task can continue to process
