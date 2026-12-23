@@ -163,6 +163,36 @@ async fn an_arp_request_goes_to_all_stations() {
     assert_eq!(sent(&recorder, 1).await, vec![packet(Destination::AllStations, None, false, arp)]);
 }
 
+fn reply_to_na1ss() -> Bytes {
+    let reply = Packet {
+        operation: Operation::Reply,
+        sender_hardware: ham("N6DRC"),
+        sender: Ipv4Addr::new(44, 0, 0, 1),
+        target_hardware: Some(ham("NA1SS")),
+        target: Ipv4Addr::new(44, 0, 0, 2),
+    };
+    Bytes::from(urf::codec::arp::encode_arngll(&reply))
+}
+
+#[tokio::test]
+async fn an_arp_reply_goes_through_the_askers_relay_asking_acknowledgment() {
+    let (side, recorder) = side().await;
+    let asker = (Ipv4Addr::new(44, 0, 0, 2), ham("NA1SS"));
+    side.answer(Ipv4Addr::new(44, 0, 0, 1), Some(asker));
+    let to = Destination::Station(ham("NA1SS"));
+    let expected = packet(to, Some(ham("K1RLY")), true, reply_to_na1ss());
+    assert_eq!(sent(&recorder, 1).await, vec![expected]);
+}
+
+#[tokio::test]
+async fn an_unacknowledged_arp_reply_is_heard_unsent() {
+    let (mut side, recorder) = side().await;
+    recorder.acknowledges(false);
+    let asker = (Ipv4Addr::new(44, 0, 0, 2), ham("NA1SS"));
+    side.answer(Ipv4Addr::new(44, 0, 0, 1), Some(asker));
+    assert_eq!(next(&mut side).await, Heard::Unsent);
+}
+
 fn heard(payload: Bytes) -> wire::Received {
     wire::Received {
         port: uhf(),
