@@ -3,11 +3,12 @@
 [`docs/ubbnode/formal/fbb_forward.tla`](/docs/ubbnode/formal/fbb_forward.tla)
 is a TLA+ model that specifies the FBB forwarding exchange between two
 BBSes: the SID exchange, proposal batches, the `FS` answers, the bodies,
-the turns, `FF` and `FQ`, who hangs up, and lost links.  It is written
-from the protocol and from the decisions made for ubbnode (listed under
-Sources), not from the code in `urf::mail::session`, so that the code
-can be checked against it.  The specification and its configurations
-have no comments beyond an SPDX line, and this document explains them.
+the turns, `FF` and `FQ`, which side hangs up, and what happens when the
+link is lost.  It is written from the protocol and from the decisions
+made for ubbnode (listed under Sources), not from the code in
+`urf::mail::session`, so that the code can be checked against it.  The
+specification and its configurations have no comments beyond an SPDX
+line, and this document explains them.
 
 ## Sources
 
@@ -35,22 +36,22 @@ have no comments beyond an SPDX line, and this document explains them.
   reaches the partner before its disconnect.
 
 In F6FBB's text, the side that sends `FQ` disconnects.  In ubbnode,
-LinBPQ ("BPQ will close when it sees FQ", 297-300) and JNOS the side
-that reads it does, and the model follows ubbnode.
+LinBPQ ("BPQ will close when it sees FQ", 297-300) and JNOS, it is the
+side that reads `FQ` that disconnects.  The model follows ubbnode.
 
 ## State
 
 Each BBS has a persistent queue of the messages it originated for its
 partner (`queue`), the messages it settled as forwarded (`forwarded`) or
 refused (`refused`), and the number of copies of each BID its store
-holds (`held`).  A session adds, for each side, its phase, the session's
-copy of the queue not yet proposed (`pending`), the batch it proposed
-(`batch`), the bodies it sent and holds no receipt for (`sent`), and the
-bodies it expects (`expect`).  Each direction of the link is an in-order
-sequence of records (`chan`): `SID`, a proposal block, an `FS` answer, a
-body, `FF`, `FQ`, or the disconnect.  Counters bound the faults: lost
-links, deferrals and failed stores.  `fqSeen` and `talkedAfterFq` record
-what the property `NothingAfterFq` checks.
+holds (`held`).  During a session each side also has its phase, the
+messages it has queued and not yet proposed in this session (`pending`),
+the batch it proposed (`batch`), the bodies it sent and has no receipt
+for (`sent`), and the bodies it expects (`expect`).  Each direction of
+the link is an in-order sequence of records (`chan`): `SID`, a proposal
+block, an `FS` answer, a body, `FF`, `FQ`, or the disconnect.  Counters
+bound the faults: lost links, deferrals and failed stores.  `fqSeen` and
+`talkedAfterFq` record what the property `NothingAfterFq` checks.
 
 A proposal block is one record, because `FA`, `FB` and `FC` lines behave
 alike for turns, receipts and settling.  The `F>` checksum is left to
@@ -61,24 +62,29 @@ stored.
 
 ## Actions
 
-- `Call(b)`: `b` calls with something queued.  The callee sends its SID
-  in its greeting; the caller says nothing yet.
+- `Call(b)`: `b`, which has something queued, calls the other side.  The
+  callee sends its SID in its greeting, and the caller sends nothing
+  yet.
 - `ReadSid(b)`: the caller sends its SID and takes the first turn; the
   callee waits for proposals.
-- A turn (`TakeTurn`): propose the next batch of up to `Batch` from
-  `pending`, or say `FF` with nothing left.
-- `ReadProps(b)`: the proposals are the receipt for `b`'s `sent`.  `b`
-  answers `-` for a BID it holds or its filters refuse, `+` or `=`
-  otherwise (a deferral is the environment's choice, bounded); with
-  anything accepted it expects the bodies, else it takes the turn.
-- `ReadFs(b)`: send the accepted bodies; a `-` settles the message as
-  refused, a `=` leaves it queued; the partner has the turn.
-- `ReadBody(b)`: store the body, or fail to (bounded).  A failed store
-  ends the session without a receipt.  After the last body `b` takes the
-  turn.
-- `ReadFf(b)`: the `FF` is the receipt; `b` proposes what is left, or
-  says `FQ` and waits.
-- `ReadFq(b)`: the `FQ` is the receipt; `b` hangs up (`HangUp`).
+- `TakeTurn`: the side whose turn it is proposes the next batch of up to
+  `Batch` messages from `pending`, or sends `FF` if nothing is left.
+- `ReadProps(b)`: `b` reads the partner's proposals, which are also the
+  receipt for the bodies in its `sent`.  It answers `-` for a message
+  whose BID it holds or that its filters refuse, and `+` or `=` for any
+  other.  When to answer `=` is the environment's choice, and the number
+  of deferrals is bounded.  If `b` accepted anything, it waits for the
+  bodies, and otherwise it takes the turn.
+- `ReadFs(b)`: `b` reads the answers and sends the bodies that were
+  accepted.  A `-` settles its message as refused, and a `=` leaves its
+  message queued.  The turn then passes to the partner.
+- `ReadBody(b)`: `b` stores the body, or fails to (the number of
+  failures is bounded).  A failed store ends the session without a
+  receipt.  After the last body, `b` takes the turn.
+- `ReadFf(b)`: the `FF` is the receipt for what `b` sent.  `b` proposes
+  what it has left, or sends `FQ` and waits if there is nothing.
+- `ReadFq(b)`: the `FQ` is the receipt for what `b` sent, and `b` then
+  hangs up (`HangUp`).
 - `Drain`, `HangupTimeout`, `ReadDisc`, `Ended`: the side that sent `FQ`
   reads and drops what arrives until the partner closes, or closes the
   link itself when `HANGUP_WAIT` runs out.  A side that reads the
@@ -100,22 +106,22 @@ refusal settles the message, as LinBPQ and JNOS do.
 | `ForwardedOnlyWhenReceived` | a forwarded message is held by the partner | `fbb_forward_mark_on_send.cfg`: marked when the body is sent; `fbb_forward_store_error_receipt.cfg`: the receipt given after a failed store |
 | `NoBidDeliveredTwice` | no store holds a BID twice | `fbb_forward_no_bid_check.cfg`: a held BID accepted again after a receipt was lost |
 | `NoMessageLost` | a message is queued, held by the partner, or one its filters refuse | `fbb_forward_defer_settles.cfg`: `=` settled like `-` |
-| `TurnsAgree` | never both directions carry a turn, and never both sides wait on nothing unless an `FQ` is being answered | `fbb_forward_proposer_takes_turn.cfg`: the proposer also takes the turn after an all-rejecting `FS`, as LinBPQ does only for RMS Express and PAT (466-472) |
+| `TurnsAgree` | the two directions never carry a turn at the same time, and both sides never wait with nothing in flight unless an `FQ` has been sent | `fbb_forward_proposer_takes_turn.cfg`: the proposer also takes the turn after an all-rejecting `FS`, as LinBPQ does only for RMS Express and PAT (466-472) |
 | `NothingAfterFq` | nobody sends a turn after an `FQ` | `fbb_forward_fq_echo.cfg`: `FQ` answered with `FQ` |
-| `EverySessionEnds` | a link that is up goes down | `fbb_forward_nobody_hangs_up.cfg`: the reader stays and the sayer has no timer |
+| `EverySessionEnds` | a link that is up goes down | `fbb_forward_nobody_hangs_up.cfg`: the side that reads `FQ` does not hang up, and the side that sent it has no timer |
 | `EveryQueuedMessageSettles` | a queued message leaves the queue | `fbb_forward_reject_keeps_queued.cfg`: a refusal leaves the message queued |
 | `AcceptedIsDeliveredOrRetried` | a body in flight ends held by the partner, or queued for another session | `fbb_forward_mark_on_send_live.cfg` |
 
 The liveness properties hold under weak fairness of every action except
 the faults.  TLC names a violated liveness property only as "Temporal
-properties were violated", so each liveness variant checks the one
-property it breaks (see
+properties were violated", so each configuration with a seeded liveness
+bug checks only the property it is meant to break (see
 [quality-gates.md](../../stationd/design/quality-gates.md)).
 
-`fbb_forward.cfg` checks all of them with three messages one way and two
-the other, batches of two, a refusing filter, and up to two lost links,
-two deferrals and two failed stores.  `fbb_forward_batches.cfg` does the
-same with batches of one.
+`fbb_forward.cfg` checks all the properties with three messages one way
+and two the other, batches of two, a refusing filter, and up to two lost
+links, two deferrals and two failed stores.  `fbb_forward_batches.cfg`
+does the same with batches of one.
 
 ## A proposal with no BID
 
@@ -137,8 +143,8 @@ the BID is recorded, as LinBPQ gives its own messages one when they are
 made (`BBSUtilities.c` 6233).  When a store that holds messages without
 a BID is opened, each is given one.  A stored message
 (`message::Header`) therefore also holds a `Bid`, not an `Option`, and a
-row read back without one is refused as corrupt.  A message this BBS
-forwarded and is offered back is refused by its BID.
+row read back without one is refused as corrupt.  If this BBS is offered
+a message that it once forwarded, it refuses the message by its BID.
 
 ## Out of scope
 
@@ -147,9 +153,9 @@ The model leaves out:
 - restart offsets (`!offset`, `A`), which ubbnode answers but never asks
   for;
 - the body codecs;
-- a wrong `F>` checksum and a proposal line that does not parse, either
-  of which ends the session as a lost link does, once the partner's turn
-  has served as the receipt;
+- a wrong `F>` checksum and a proposal line that does not parse.  The
+  partner's turn serves as the receipt first, and either error then ends
+  the session as a lost link does;
 - DIDADIT, MBL and ABTP;
 - more than two BBSes, simultaneous sessions, call collisions and
   LinBPQ's TempBID `=`;
