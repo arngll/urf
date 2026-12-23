@@ -468,7 +468,7 @@ impl<V: Family> Carry for Arngll<V> {
         packet: Bytes,
     ) {
         if V::kernels_own(&packet) {
-            return;
+            return shell.count(Why::NeighborDiscovery);
         }
         self.joined(&packet).await;
         let sent = if V::grouped(destination) {

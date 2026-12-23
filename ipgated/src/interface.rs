@@ -56,6 +56,7 @@ pub(crate) struct Counts {
     pub(crate) no_broadcast: u64,
     pub(crate) detached: u64,
     pub(crate) unwritten: u64,
+    pub(crate) neighbor_discovery: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +72,7 @@ enum Why {
     NoBroadcast,
     Detached,
     Unwritten,
+    NeighborDiscovery,
 }
 
 impl Counts {
@@ -87,6 +89,7 @@ impl Counts {
             Why::NoBroadcast => (&mut self.no_broadcast, "no_broadcast"),
             Why::Detached => (&mut self.detached, "detached"),
             Why::Unwritten => (&mut self.unwritten, "unwritten"),
+            Why::NeighborDiscovery => (&mut self.neighbor_discovery, "neighbor_discovery"),
         };
         *counter += packets;
         reason

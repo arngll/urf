@@ -706,7 +706,8 @@ one that is not acknowledged, and reports once for the whole packet.
 Neighbor discovery received from the air goes to ipgated's own table and
 is not written to the device, since the kernel would answer a
 solicitation without the link-layer address that it needs.  The
-solicitations and advertisements that the kernel writes are dropped.
+solicitations and advertisements that the kernel writes are dropped, and
+counted apart from the packets that fail.
 
 Protocol 5 needs a port whose data frame holds 1280 octets, or 1281 on a
 multi-protocol network, where the protocol octet travels in the frame.
