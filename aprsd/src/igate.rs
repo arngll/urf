@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+use bytes::Bytes;
+
 use crate::beacon;
 #[cfg(test)]
 use crate::config::AprsBeacon;
@@ -64,7 +66,7 @@ pub enum Action {
     },
     /// Send a line to APRS-IS.
     SendToIs {
-        line: String,
+        line: Bytes,
     },
     /// A message was delivered (ACK received).
     MessageDelivered {
@@ -202,10 +204,10 @@ impl Igate {
             src: source.to_owned(),
             dst: dst.to_owned(),
             path: path.clone(),
-            info: String::from_utf8_lossy(info).into_owned(),
+            info: Bytes::copy_from_slice(info),
         };
         if let Some(gated) = gate::gate_rf_to_is(heard, &self.config) {
-            actions.push(Action::SendToIs { line: gated.to_string() });
+            actions.push(Action::SendToIs { line: gated.to_bytes() });
         }
 
         actions
@@ -219,18 +221,19 @@ impl Igate {
     ///    the time limit and the sender was not.
     /// 2. For 15 minutes after a message is gated, position reports from its
     ///    sender are gated too.
-    pub fn process_is_packet(&mut self, line: &str, now: u64) -> Vec<Action> {
+    pub fn process_is_packet(&mut self, line: &[u8], now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
         // Parse TNC2 line: SOURCE>DEST,path:info
-        let Ok(Tnc2 { src: source, dst, path, info }) = line.trim_start().parse() else {
+        let Ok(Tnc2 { src: source, dst, path, info }) = Tnc2::try_from(line.trim_ascii_start())
+        else {
             return actions;
         };
 
-        if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info.as_bytes()) {
+        if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), &info) {
             self.stations.process_packet(&source, &payload, None, now);
             if self.is_addressee(&payload) {
-                if self.dupe.is_duplicate(&source, info.as_bytes(), now) {
+                if self.dupe.is_duplicate(&source, &info, now) {
                     return actions;
                 }
                 return self.process_message(&source, &payload, None);
@@ -246,11 +249,11 @@ impl Igate {
         }
 
         // Don't gate third-party traffic
-        if info.starts_with('}') {
+        if info.starts_with(b"}") {
             return actions;
         }
 
-        if self.dupe.is_duplicate(&source, info.as_bytes(), now) {
+        if self.dupe.is_duplicate(&source, &info, now) {
             return actions;
         }
 
@@ -259,12 +262,7 @@ impl Igate {
         let mut gate_port: Option<port::Name> = None;
 
         // 1. Message gating
-        if info.starts_with(':')
-            && let Some(msg_part) = info.strip_prefix(':')
-            && let Some(colon_pos) = msg_part.find(':')
-        {
-            let addressee = msg_part[..colon_pos].trim();
-
+        if let Some(addressee) = addressee(&info) {
             // Don't gate messages addressed to us
             if addressee.eq_ignore_ascii_case(my_id) {
                 return actions;
@@ -309,12 +307,13 @@ impl Igate {
         if let Some(port) = gate_port {
             let inner = [("TCPIP", true), (my_id.as_str(), true)]
                 .map(|(call, repeated)| Hop { call: call.to_owned(), repeated });
-            let wrapped =
-                format!("}}{}", Tnc2 { src: source, dst, path: Path(inner.to_vec()), info });
+            let relayed = Tnc2 { src: source, dst, path: Path(inner.to_vec()), info };
+            let mut wrapped = b"}".to_vec();
+            wrapped.extend_from_slice(&relayed.to_bytes());
             let relay = self.config.igate.as_ref();
             let via = relay.map_or(ax25::Path::DIRECT, |igate| igate.path.clone());
             // Transmit on the port where the addressee was heard
-            actions.push(Action::TransmitRf { port, via, info: wrapped.into_bytes() });
+            actions.push(Action::TransmitRf { port, via, info: wrapped });
         }
 
         actions
@@ -329,7 +328,7 @@ impl Igate {
     ) -> Vec<Action> {
         match payload {
             Payload::ThirdParty { packet, inner } if self.is_addressee(inner) => {
-                if self.dupe.is_duplicate(&packet.src, packet.info.as_bytes(), now) {
+                if self.dupe.is_duplicate(&packet.src, &packet.info, now) {
                     return Vec::new();
                 }
                 self.process_message(&packet.src, inner, Some(port))
@@ -485,14 +484,14 @@ impl Igate {
         self.config.beacon.as_ref().map_or(ax25::Path::DIRECT, |beacon| beacon.path.clone())
     }
 
-    fn beaconed(&self, info: &str) -> String {
+    fn beaconed(&self, info: &str) -> Bytes {
         let line = Tnc2 {
             src: self.config.id.clone(),
             dst: self.config.dest.clone(),
             path: Path(vec![Hop { call: "TCPIP".to_owned(), repeated: true }]),
-            info: info.to_owned(),
+            info: Bytes::copy_from_slice(info.as_bytes()),
         };
-        line.to_string()
+        line.to_bytes()
     }
 
     fn announce(&self, actions: &mut Vec<Action>, info: &str) {
@@ -642,11 +641,17 @@ fn moment(now: u64) -> Option<jiff::Timestamp> {
     jiff::Timestamp::from_second(i64::try_from(now).ok()?).ok()
 }
 
+fn addressee(info: &[u8]) -> Option<&str> {
+    let message = info.strip_prefix(b":")?;
+    let end = message.iter().position(|&b| b == b':')?;
+    std::str::from_utf8(&message[..end]).ok().map(str::trim)
+}
+
 /// Check whether an APRS info field is a position report.
 ///
 /// Position reports start with `!`, `/`, `=`, or `@` per the APRS spec.
-fn is_position_report(info: &str) -> bool {
-    matches!(info.as_bytes().first(), Some(b'!') | Some(b'/') | Some(b'=') | Some(b'@'))
+fn is_position_report(info: &[u8]) -> bool {
+    matches!(info.first(), Some(b'!') | Some(b'/') | Some(b'=') | Some(b'@'))
 }
 
 /// Pad an APRS addressee to 9 characters.

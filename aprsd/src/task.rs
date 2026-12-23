@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use aprsd::igate::{Action, Igate};
+use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
@@ -28,7 +29,7 @@ const WEATHER_WAIT: Duration = Duration::from_secs(10);
 pub(crate) async fn spawn(
     igate: Igate,
     packet: packet::Handle,
-    aprs_is_tx: Option<mpsc::Sender<String>>,
+    aprs_is_tx: Option<mpsc::Sender<Bytes>>,
     weather: Option<WeatherClient<Channel>>,
     killed: Option<std::path::PathBuf>,
     cancel: CancellationToken,
@@ -75,7 +76,7 @@ struct Outlets {
     id: Id,
     dst: Id,
     packet: packet::Handle,
-    aprs_is_tx: Option<mpsc::Sender<String>>,
+    aprs_is_tx: Option<mpsc::Sender<Bytes>>,
     weather: Option<WeatherClient<Channel>>,
     mailbox: mpsc::Sender<Command>,
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use aprsd::igate::ReceiveOnly;
+use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use urf::types::aprs::Station;
 use urf::wire::monitor::Observed;
@@ -36,7 +37,7 @@ pub(crate) enum Command {
         wanted: aprsd::igate::WeatherFor,
     },
     Fix(aprsd::gps::Fix),
-    IsLine(String),
+    IsLine(Bytes),
     Heard(Box<Observed>),
 }
 
@@ -104,8 +105,8 @@ impl Handle {
 
     /// Returns a channel for lines received from APRS-IS, which are
     /// forwarded to the task as commands.
-    pub(crate) fn is_lines(&self) -> mpsc::Sender<String> {
-        let (tx, mut rx) = mpsc::channel::<String>(COMMANDS);
+    pub(crate) fn is_lines(&self) -> mpsc::Sender<Bytes> {
+        let (tx, mut rx) = mpsc::channel::<Bytes>(COMMANDS);
         let commands = self.tx.clone();
         tokio::spawn(async move {
             while let Some(line) = rx.recv().await {

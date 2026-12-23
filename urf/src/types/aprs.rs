@@ -3,6 +3,8 @@
 use std::collections::VecDeque;
 use std::fmt;
 
+use bytes::Bytes;
+
 use super::geo::Position;
 
 #[cfg(feature = "full")]
@@ -155,7 +157,7 @@ pub struct Tnc2 {
     pub src: String,
     pub dst: String,
     pub path: Path,
-    pub info: String,
+    pub info: Bytes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -168,17 +170,22 @@ pub enum NotTnc2 {
     NoSource,
     #[error("no destination")]
     NoDestination,
+    #[error("a header that is not UTF-8")]
+    NotText,
 }
 
-impl std::str::FromStr for Tnc2 {
-    type Err = NotTnc2;
+impl TryFrom<&[u8]> for Tnc2 {
+    type Error = NotTnc2;
 
-    fn from_str(line: &str) -> Result<Self, NotTnc2> {
-        let line = line.trim_end_matches(['\r', '\n']);
-        if line.starts_with('#') {
+    fn try_from(line: &[u8]) -> Result<Self, NotTnc2> {
+        let end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |at| at + 1);
+        let line = &line[..end];
+        if line.starts_with(b"#") {
             return Err(NotTnc2::Comment);
         }
-        let (header, info) = line.split_once(':').ok_or(NotTnc2::NoInformation)?;
+        let colon = line.iter().position(|&b| b == b':').ok_or(NotTnc2::NoInformation)?;
+        let (header, info) = (&line[..colon], &line[colon + 1..]);
+        let header = std::str::from_utf8(header).map_err(|_| NotTnc2::NotText)?;
         let (src, rest) = header.split_once('>').ok_or(NotTnc2::NoDestination)?;
         if src.is_empty() {
             return Err(NotTnc2::NoSource);
@@ -189,14 +196,16 @@ impl std::str::FromStr for Tnc2 {
             src: src.to_owned(),
             dst: dst.to_owned(),
             path: Path::read(hops),
-            info: info.to_owned(),
+            info: Bytes::copy_from_slice(info),
         })
     }
 }
 
-impl fmt::Display for Tnc2 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}>{}{}:{}", self.src, self.dst, self.path, self.info)
+impl Tnc2 {
+    pub fn to_bytes(&self) -> Bytes {
+        let mut line = format!("{}>{}{}:", self.src, self.dst, self.path).into_bytes();
+        line.extend_from_slice(&self.info);
+        line.into()
     }
 }
 

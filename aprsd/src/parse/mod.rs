@@ -172,10 +172,9 @@ pub(crate) fn digits(bytes: &[u8]) -> Option<u32> {
 }
 
 fn parse_third_party(data: &[u8]) -> Result<Payload, Error> {
-    let packet: Tnc2 = String::from_utf8_lossy(data)
-        .parse()
+    let packet = Tnc2::try_from(data)
         .map_err(|_| Error::InvalidMessage("not a TNC2 line in third-party"))?;
-    let inner = parse_aprs_payload(packet.dst.as_bytes(), packet.info.as_bytes())?;
+    let inner = parse_aprs_payload(packet.dst.as_bytes(), &packet.info)?;
     Ok(Payload::ThirdParty { packet, inner: Box::new(inner) })
 }
 

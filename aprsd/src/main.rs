@@ -85,7 +85,8 @@ fn forget_killed(aprs: &mut AprsConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-type Uplink = (is_client::IsClientConfig, (mpsc::Sender<String>, mpsc::Receiver<String>));
+type Uplink =
+    (is_client::IsClientConfig, (mpsc::Sender<bytes::Bytes>, mpsc::Receiver<bytes::Bytes>));
 
 fn uplink(aprs: &AprsConfig) -> Option<Uplink> {
     aprs.igate.as_ref().map(|igate| {

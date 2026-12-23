@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -59,8 +60,8 @@ pub struct IsClientConfig {
 /// `outbound_rx` are sent to the server.
 pub fn spawn_is_client(
     config: IsClientConfig,
-    inbound: mpsc::Sender<String>,
-    outbound_rx: mpsc::Receiver<String>,
+    inbound: mpsc::Sender<Bytes>,
+    outbound_rx: mpsc::Receiver<Bytes>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(run_is_client(config, inbound, outbound_rx, cancel))
@@ -79,8 +80,8 @@ fn reconnecting() -> urf::retry::Backoff {
 
 async fn run_is_client(
     config: IsClientConfig,
-    inbound: mpsc::Sender<String>,
-    mut outbound_rx: mpsc::Receiver<String>,
+    inbound: mpsc::Sender<Bytes>,
+    mut outbound_rx: mpsc::Receiver<Bytes>,
     cancel: CancellationToken,
 ) {
     let addr = format!("{}:{}", config.host, config.port);
@@ -109,9 +110,14 @@ struct Session {
 
 async fn next_line(
     lines: &mut Split<BufReader<OwnedReadHalf>>,
-) -> Result<Option<String>, std::io::Error> {
+) -> Result<Option<Bytes>, std::io::Error> {
     let line = lines.next_segment().await?;
-    Ok(line.map(|line| String::from_utf8_lossy(&line).trim_end_matches('\r').to_owned()))
+    Ok(line.map(|mut line| {
+        while line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        line.into()
+    }))
 }
 
 /// Connect to the APRS-IS server and authenticate.
@@ -125,7 +131,7 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 
     // Read server banner.
     if let Some(banner) = next_line(&mut lines).await? {
-        log::info!("APRS-IS: {banner}");
+        log::info!("APRS-IS: {}", String::from_utf8_lossy(&banner));
     }
 
     // Send login.
@@ -137,6 +143,7 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 
     // Read login response.
     if let Some(response) = next_line(&mut lines).await? {
+        let response = String::from_utf8_lossy(&response);
         if response.contains("unverified") && config.passcode.is_some() {
             log::warn!("APRS-IS: login unverified (bad passcode?)");
         } else {
@@ -150,8 +157,8 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 /// Run the bidirectional line relay until disconnect or cancellation.
 async fn relay(
     Session { mut lines, mut writer }: Session,
-    inbound: &mpsc::Sender<String>,
-    outbound_rx: &mut mpsc::Receiver<String>,
+    inbound: &mpsc::Sender<Bytes>,
+    outbound_rx: &mut mpsc::Receiver<Bytes>,
     cancel: &CancellationToken,
 ) -> Result<(), std::io::Error> {
     loop {
@@ -165,7 +172,7 @@ async fn relay(
                 match line {
                     Ok(Some(line)) => {
                         // Skip server comments (lines starting with '#').
-                        if !line.starts_with('#')
+                        if !line.starts_with(b"#")
                             && !line.is_empty()
                             && inbound.try_send(line).is_err()
                         {
@@ -184,7 +191,7 @@ async fn relay(
 
             // Outbound: igate → server.
             Some(line) = outbound_rx.recv() => {
-                writer.write_all(line.as_bytes()).await?;
+                writer.write_all(&line).await?;
                 writer.write_all(b"\r\n").await?;
                 writer.flush().await?;
             }

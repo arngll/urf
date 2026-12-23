@@ -8,8 +8,15 @@
 use crate::config::AprsConfig;
 use urf::types::aprs::{Hop, Path, Tnc2};
 
+const TELEMETRY_DEFINITIONS: [&[u8]; 4] = [b":PARM.", b":UNIT.", b":EQNS.", b":BITS."];
+
 pub(crate) fn names_any(path: &Path, words: &[&str]) -> bool {
     path.0.iter().any(|hop| words.iter().any(|word| hop.call.eq_ignore_ascii_case(word)))
+}
+
+fn defines_telemetry(info: &[u8]) -> bool {
+    let upper = info.to_ascii_uppercase();
+    TELEMETRY_DEFINITIONS.iter().any(|name| upper.windows(name.len()).any(|at| at == *name))
 }
 
 /// Prepare a packet heard on RF for sending to APRS-IS.
@@ -21,27 +28,19 @@ pub fn gate_rf_to_is(heard: Tnc2, config: &AprsConfig) -> Option<Tnc2> {
         return None;
     }
 
-    let info = heard.info.as_str();
     // Don't gate third-party traffic, which already came from APRS-IS.
-    if info.starts_with('}') {
+    if heard.info.starts_with(b"}") {
         return None;
     }
 
     // Don't gate queries
-    if info.starts_with('?') {
+    if heard.info.starts_with(b"?") {
         return None;
     }
 
     // Don't gate telemetry definitions (parameter names, units, etc.)
-    if info.starts_with(':') {
-        let upper = info.to_uppercase();
-        if upper.contains(":PARM.")
-            || upper.contains(":UNIT.")
-            || upper.contains(":EQNS.")
-            || upper.contains(":BITS.")
-        {
-            return None;
-        }
+    if heard.info.starts_with(b":") && defines_telemetry(&heard.info) {
+        return None;
     }
 
     // Append the q construct and our ID to the path.
