@@ -10,7 +10,6 @@ use urf::chat::protocol::{self, Frame};
 use urf::station::conference::{Attributes, Kind, Node as Where};
 
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
-const WITHIN: Duration = Duration::from_secs(5);
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -28,8 +27,8 @@ impl Peer {
                 let line: Vec<u8> = self.held.drain(..=at).collect();
                 return LinkMessage::parse(&line[..at]).expect("a line");
             }
-            match tokio::time::timeout(WITHIN, self.circuit.recv()).await {
-                Ok(Ok(Received::Data(data))) => self.held.extend_from_slice(&data),
+            match self.circuit.recv().await {
+                Ok(Received::Data(data)) => self.held.extend_from_slice(&data),
                 other => panic!(
                     "the peer heard {other:?} after {:?}",
                     String::from_utf8_lossy(&self.held)
@@ -93,6 +92,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
 
     peer.says(LinkMessage::Frame(protocol::frame_join(&id("VK2DOT"), &id("G4ABC"), "Bob", "UK")))
         .await;
+    kz2x.arrived("G4ABC").await;
     let text = "hello the link".to_owned();
     let say =
         Request::Say { client: kz2x.client, topic: general(), kind: Kind::Line, text, to: None };

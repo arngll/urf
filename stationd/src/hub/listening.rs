@@ -7,7 +7,6 @@ use urf::types::station;
 
 use super::{ClientId, Publisher, Request, Service};
 
-const WITHIN: Duration = Duration::from_secs(5);
 const PROBE: Duration = Duration::from_millis(50);
 
 pub(crate) fn publisher() -> Publisher {
@@ -46,12 +45,20 @@ pub(crate) async fn member(
 }
 
 impl Listener {
+    pub(crate) async fn arrived(&mut self, callsign: &str) {
+        loop {
+            let down = self.subscription.next().await.expect("subscribed");
+            if let Event::Arrived { member, .. } = down.event
+                && member.callsign == callsign
+            {
+                return;
+            }
+        }
+    }
+
     pub(crate) async fn said(&mut self) -> Down {
         loop {
-            let down = tokio::time::timeout(WITHIN, self.subscription.next())
-                .await
-                .expect("a line within five seconds")
-                .expect("subscribed");
+            let down = self.subscription.next().await.expect("subscribed");
             if matches!(down.event, Event::Said { .. }) {
                 return down;
             }

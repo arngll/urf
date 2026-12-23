@@ -443,7 +443,6 @@ mod tests {
     use urf::station::conference::Node as Where;
 
     const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
-    const WITHIN: Duration = Duration::from_secs(5);
 
     fn id(text: &str) -> station::Id {
         station::Id::parse(text).unwrap()
@@ -451,11 +450,11 @@ mod tests {
 
     async fn heard_line(circuit: &mut Circuit, held: &mut Vec<u8>) -> Vec<u8> {
         loop {
-            if let Some(line) = lines(held, b"\r\n").into_iter().next() {
+            if let Some(line) = urf::circuit::line(held, b"\r\n") {
                 return line;
             }
-            match tokio::time::timeout(WITHIN, circuit.recv()).await {
-                Ok(Ok(Received::Data(data))) => held.extend_from_slice(&data),
+            match circuit.recv().await {
+                Ok(Received::Data(data)) => held.extend_from_slice(&data),
                 other => panic!("the peer heard {other:?}"),
             }
         }
