@@ -1615,7 +1615,7 @@ impl Handle {
         tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
         crate::metrics::record_frame_dropped("arngll_not_heard");
         if *refused == crate::security::NotHeard::Replay {
-            self.ask_where_a_peer_is(port_id, mac, info.src());
+            self.ask_where_a_peer_is(port_id, mac, crate::security::transmitter(info));
         }
     }
 

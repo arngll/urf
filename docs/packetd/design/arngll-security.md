@@ -136,10 +136,12 @@ one request would open the way to replaying every frame after it.
 What does set a peer's counter is a beacon that echoes a nonce we sent.
 When a peer's frame is refused as a replay, because the peer lost its
 counter file or its key was set again, packetd asks it for a beacon and
-includes a nonce.  The beacon that answers sets the peer's counter to
-whatever it says, even if that is below the table.  Believing a request
-in this way would not be safe, but believing the beacon is, for three
-reasons.  The beacon is sealed, so only the peer can have sent it.  It
+includes a nonce.  The station asked is the one that sent the frame on
+this hop, which is the relay when a relay sent it on, because that is
+the station whose key and counter the frame was checked against.  The
+beacon that answers sets the peer's counter to whatever it says, even if
+that is below the table.  Believing a request in this way would not be
+safe, but believing the beacon is, for three reasons.  The beacon is sealed, so only the peer can have sent it.  It
 echoes a nonce that this station chose, so it cannot be a recording of
 an older exchange.  And a nonce can be used only once, so the same
 beacon heard twice is a replay like any other.

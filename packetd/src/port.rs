@@ -225,13 +225,14 @@ impl Mac {
     }
 
     /// A nonce to ask `peer` for a beacon with, when this port is
-    /// secured; an unsecured port keeps no counters to repair.
+    /// secured and no ask of `peer` stands; an unsecured port keeps no
+    /// counters to repair.
     pub(crate) fn ask_for_beacon(
         &self,
         peer: HamAddr,
         now: Instant,
     ) -> Option<protocol::arngll::beacon::Nonce> {
-        Some(self.security.as_ref()?.ask(peer, now))
+        self.security.as_ref()?.ask(peer, now)
     }
 
     /// How ARNGLL frames sent on this port are acknowledged.

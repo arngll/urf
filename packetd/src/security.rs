@@ -128,16 +128,15 @@ impl Port {
     /// A nonce to ask `peer` for a beacon with, remembered until a
     /// beacon echoes it.
     ///
-    /// Asking again before the first is answered asks with the nonce
-    /// already outstanding, so a peer whose frames are all refused is
-    /// asked once, not once a frame.  An ask nobody answered within
-    /// [`ASK_LIFETIME`] of `now` is forgotten, this peer's or any
-    /// other's.
-    pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Nonce {
+    /// Asking again before the first is answered gives no nonce, so a
+    /// peer whose frames are all refused is asked once, not once a
+    /// frame.  An ask nobody answered within [`ASK_LIFETIME`] of `now`
+    /// is forgotten, this peer's or any other's.
+    pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Option<Nonce> {
         let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         asked.retain(|_, ask| now.duration_since(ask.at) < ASK_LIFETIME);
-        if let Some(outstanding) = asked.get(&peer) {
-            return outstanding.nonce.clone();
+        if asked.contains_key(&peer) {
+            return None;
         }
         // Random, not counted: a beacon answering this nonce is what
         // rolls the peer's replay window back, so a nonce anyone
@@ -148,7 +147,7 @@ impl Port {
         getrandom::fill(&mut octets).expect("the operating system provides random bytes");
         let nonce = Nonce::new(&octets).expect("eight bytes is a nonce");
         asked.insert(peer, Asked { nonce: nonce.clone(), at: now });
-        nonce
+        Some(nonce)
     }
 
     /// Whether `payload` is a beacon echoing the nonce this station
@@ -268,7 +267,7 @@ fn receiver(info: &FrameInfo) -> HamAddr {
 }
 
 /// The station that sent a frame on this hop.
-fn transmitter(info: &FrameInfo) -> HamAddr {
+pub(crate) fn transmitter(info: &FrameInfo) -> HamAddr {
     match info.relay() {
         Some((relay, Direction::Outbound)) => relay,
         _ => info.src(),

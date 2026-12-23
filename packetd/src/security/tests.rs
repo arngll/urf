@@ -328,13 +328,13 @@ fn a_nonce_cannot_be_guessed_from_a_stations_state() {
     let one = started(same("one.counter"));
     let two = started(same("two.counter"));
     let peer = ham("N7LEM");
-    let first = one.ask(peer, Instant::now());
-    assert_ne!(first, two.ask(peer, Instant::now()), "the same state, a different nonce");
-    assert_ne!(first, started(same("three.counter")).ask(peer, Instant::now()));
+    let first = one.ask(peer, Instant::now()).unwrap();
+    assert_ne!(first, two.ask(peer, Instant::now()).unwrap(), "the same state, a different nonce");
+    assert_ne!(first, started(same("three.counter")).ask(peer, Instant::now()).unwrap());
 
-    // Asked again before it is answered, a station asks with the
-    // nonce already outstanding, not a new one.
-    assert_eq!(one.ask(peer, Instant::now()), first);
+    // Asked again before it is answered, a station gives no nonce:
+    // the one already outstanding stands.
+    assert_eq!(one.ask(peer, Instant::now()), None);
 }
 
 /// A beacon a station asked for, echoing the nonce it asked with.
@@ -363,7 +363,7 @@ fn a_beacon_echoing_the_nonce_we_asked_with_says_where_a_peer_is_now() {
     assert_eq!(heard(&nj7p, &stale), Err(NotHeard::Replay));
 
     // NJ7P asks N7LEM for a beacon, with a nonce of its own.
-    let nonce = nj7p.ask(ham("N7LEM"), Instant::now());
+    let nonce = nj7p.ask(ham("N7LEM"), Instant::now()).unwrap();
     let beacon = beacon_echoing(nonce);
     let answer = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
 
@@ -386,20 +386,20 @@ fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
         ArngllSecurity::keyless(dir.path().join("nj7p.counter")).sharing("N7LEM", shared()),
     );
     let t0 = Instant::now();
-    let first = nj7p.ask(ham("N7LEM"), t0);
+    let first = nj7p.ask(ham("N7LEM"), t0).unwrap();
     assert_eq!(
         nj7p.ask(ham("N7LEM"), t0 + ASK_LIFETIME - Duration::from_secs(1)),
-        first.clone(),
-        "asked again while the ask stands, with the nonce outstanding"
+        None,
+        "not asked again while the ask stands"
     );
-    let second = nj7p.ask(ham("N7LEM"), t0 + ASK_LIFETIME);
+    let second = nj7p.ask(ham("N7LEM"), t0 + ASK_LIFETIME).unwrap();
     assert_ne!(second, first, "the old ask is forgotten, so a new one is made");
     assert_eq!(nj7p.outstanding(), 1, "and the old one is not kept");
 
     // Asking about one peer sweeps the asks about the others.
-    nj7p.ask(ham("W1AW"), t0 + ASK_LIFETIME);
+    assert!(nj7p.ask(ham("W1AW"), t0 + ASK_LIFETIME).is_some());
     assert_eq!(nj7p.outstanding(), 2);
-    nj7p.ask(ham("K1ABC"), t0 + 2 * ASK_LIFETIME);
+    assert!(nj7p.ask(ham("K1ABC"), t0 + 2 * ASK_LIFETIME).is_some());
     assert_eq!(nj7p.outstanding(), 1, "only the ask just made stands");
 }
 
@@ -431,7 +431,7 @@ fn a_beacon_nobody_asked_for_moves_no_counter() {
 
     // A nonce is spent when it is answered: the same beacon again
     // is a replay like any other.
-    let nonce = nj7p.ask(ham("N7LEM"), Instant::now());
+    let nonce = nj7p.ask(ham("N7LEM"), Instant::now()).unwrap();
     let beacon = beacon_echoing(nonce);
     let asked_for = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
     assert!(heard(&nj7p, &asked_for).is_ok());
