@@ -540,6 +540,24 @@ mod tests {
         );
     }
 
+    const HALF_TURNED_FRAME_CLOSING_ONE_BEFORE_IT: &[u8] = b"?_d#\x81hello, world";
+
+    #[test]
+    fn a_k7_quadrant_gives_up_a_frame_its_keyings_tail_opened_to_the_quadrant_that_heard_the_flags_in_it()
+     {
+        let second = HALF_TURNED_FRAME_CLOSING_ONE_BEFORE_IT;
+        let (first_bits, second_bits) = (k7_keying_bits(UI_FRAME), k7_keying_bits(second));
+        let opened_by_the_tail = [&[0x40][..], &[0x60; 32], &[0x20, 0x68, 0xb0]].concat();
+        assert_eq!(
+            heard_by_each_k7_quadrant(&first_bits, &second_bits, 1),
+            vec![UI_FRAME.to_vec(), opened_by_the_tail]
+        );
+        assert_eq!(
+            heard_by_each_k7_quadrant(&first_bits, &second_bits, 4),
+            vec![UI_FRAME.to_vec(), second.to_vec()]
+        );
+    }
+
     const SEED_179_KEYINGS: &str = "50464661a139865f9f9f9f9fabda817046a5e3e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e41052565020207390661411919868286df3f3f3f3f3f0";
 
     const RECEIVE_READY: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x41";
