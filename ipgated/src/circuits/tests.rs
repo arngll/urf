@@ -138,10 +138,19 @@ fn a_packet_on_a_circuit_that_is_only_read_leaves_the_sending_circuit_idle() {
 }
 
 #[test]
+fn losing_the_endpoints_drops_a_packet_that_waits_for_a_circuit_to_close() {
+    let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Answered), Instant::now());
+    circuits.answered(t0, w1aw());
+    circuits.tick(t0 + secs(300));
+    circuits.packet(t0 + secs(301), w1aw(), NEXT, packet(1));
+    assert_eq!(circuits.lost(), vec![Action::Drop]);
+}
+
+#[test]
 fn losing_the_endpoints_forgets_the_circuits_that_are_only_read() {
     let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Placed), Instant::now());
     circuits.read(t0, 7);
-    circuits.lost();
+    assert_eq!(circuits.lost(), vec![]);
     assert_eq!(circuits.deadline(), None);
 }
 
@@ -167,7 +176,7 @@ fn losing_the_endpoints_drops_every_circuit_and_what_waits_and_ignores_what_was_
     circuits.packet(t0, w1aw(), NEXT, packet(1));
     circuits.packet(t0, id("N7LEM-1"), NEXT, packet(2));
     circuits.connected(t0, id("N7LEM-1"));
-    circuits.lost();
+    assert_eq!(circuits.lost(), vec![Action::Drop]);
     assert_eq!(circuits.deadline(), None);
     assert_eq!(circuits.failed(t0 + secs(1), w1aw()), vec![]);
     assert_eq!(circuits.closed(id("N7LEM-1")), vec![]);
@@ -260,11 +269,10 @@ impl Seen {
                 vec![]
             }
             Event::Lost => {
-                circuits.lost();
                 self.dialing.clear();
                 self.up.clear();
                 self.closing.clear();
-                vec![]
+                circuits.lost()
             }
             call => self.call(circuits, now, call),
         }

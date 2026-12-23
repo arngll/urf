@@ -289,6 +289,16 @@ async fn a_waiting_packet_that_a_later_one_replaces_is_counted() {
 }
 
 #[tokio::test]
+async fn a_packet_that_waits_when_packetd_goes_is_counted() {
+    let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    sent(&recorder, 1).await;
+    recorder.refuse_binds_at(vec![id("KZ2X-7").into()]);
+    recorder.end_registration();
+    counted(&running.handle, Counts { unsent: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn a_packet_that_waits_on_a_call_and_is_replaced_is_counted() {
     let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
     recorder.circuits_as(Some(established()));
