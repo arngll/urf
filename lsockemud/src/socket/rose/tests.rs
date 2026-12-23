@@ -55,6 +55,7 @@ const SIOCRSSL2CALL: u64 = 0x89e2;
 const SIOCRSACCEPT: u64 = 0x89e3;
 const SIOCRSCLRRT: u64 = 0x89e4;
 const SIOCRSGL2CALL: u64 = 0x89e5;
+const SIOCRSGFACILITIES: u64 = 0x89e6;
 const SIOCAX25GETINFO: u64 = 0x89ed;
 
 const NO_ROSE: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
@@ -186,6 +187,7 @@ fn caller() -> Caller {
             },
         },
         lci: Lci::try_from(9).unwrap(),
+        random_number: Some(0x01a5),
         user_data: UserData::default(),
     }
 }
@@ -201,6 +203,37 @@ fn cleared(cause: u8, diagnostic: u8) -> packet::NotConnected<Rose> {
         local: false,
         failed_at: None,
     }))
+}
+
+fn requested_with(random_number: Option<u16>) -> wire::Progress {
+    let lci = Lci::try_from(1).unwrap();
+    let requested = wire::Requested { through: caller().through, lci, random_number };
+    wire::Progress::Requested(requested)
+}
+
+fn cleared_at_n0call_7() -> Cleared {
+    Cleared {
+        cause: wire::Cause { cause: 0x0d, diagnostic: 0x43 },
+        local: false,
+        failed_at: Some(station("2043651002", "N0CALL-7")),
+    }
+}
+
+fn facilities_of_the_call_to_far(random_number: [u8; 4], failed_at: [u8; 12]) -> Vec<u8> {
+    [
+        &ROSE0[..],
+        &FAR,
+        &KZ2X_1_WRITTEN,
+        &G4KLX_WRITTEN,
+        &[0, 1],
+        &[0; 42],
+        &N0CALL_7_WRITTEN,
+        &[0; 35],
+        &PADDING,
+        &random_number,
+        &failed_at,
+    ]
+    .concat()
 }
 
 fn own_name() -> Vec<u8> {
@@ -571,6 +604,127 @@ fn a_nonblocking_connect_asks_for_the_filler_and_a_refusal_is_so_error_then_econ
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x05, 0x78)));
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), refused(Errno::CONNREFUSED));
     assert_eq!(decide(&mut socket, connect(short(FAR, G4KLX))), Decision::Place(placed));
+}
+
+#[test]
+fn siocrsgfacilities_is_einval_on_a_socket_with_no_call() {
+    let get = || ioctl(SIOCRSGFACILITIES, &[]);
+    assert_eq!(decide(&mut Seqpacket::new(), get()), refused(Errno::INVAL));
+    let mut socket = bound();
+    assert_eq!(decide(&mut socket, get()), refused(Errno::INVAL));
+    listening(&mut socket, 5);
+    assert_eq!(decide(&mut socket, get()), refused(Errno::INVAL));
+}
+
+#[test]
+fn siocrsgfacilities_gives_a_call_placed_with_this_end_as_the_source_and_the_far_end_as_the_dest() {
+    let mut socket = bound();
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
+    let before = facilities_of_the_call_to_far([0; 4], [0; 12]);
+    assert_eq!(before.len(), 128);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&before));
+
+    socket.progressed(&requested_with(Some(0x01a5)), at(0));
+    let requested = facilities_of_the_call_to_far([0xa5, 0x01, 0, 0], [0; 12]);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&requested));
+
+    socket.connected(Asker::Gone);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&requested));
+}
+
+#[test]
+fn siocrsgfacilities_gives_a_call_placed_the_digipeaters_on_each_side() {
+    let mut socket = bound_through(&[G4KLX, N0CALL_7]);
+    decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[KZ2X_1])));
+    let expected = [
+        &ROSE0[..],
+        &FAR,
+        &KZ2X_1_WRITTEN,
+        &G4KLX_WRITTEN,
+        &[2, 1],
+        &G4KLX_WRITTEN,
+        &N0CALL_7_WRITTEN,
+        &[0; 28],
+        &KZ2X_1_WRITTEN,
+        &[0; 35],
+        &PADDING,
+        &[0; 4],
+        &[0; 12],
+    ]
+    .concat();
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&expected));
+}
+
+#[test]
+fn siocrsgfacilities_names_the_node_a_call_placed_failed_at_and_the_next_call_forgets_it() {
+    let mut socket = bound();
+    decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
+    socket.progressed(&requested_with(Some(0x01a5)), at(0));
+    let refusal = packet::NotConnected::Failed(Failure::Protocol(cleared_at_n0call_7()));
+    socket.not_connected(&refusal, Asker::Waiting);
+    let failed_at = [0x20, 0x43, 0x65, 0x10, 0x02, 0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x6e];
+    let expected = facilities_of_the_call_to_far([0xa5, 0x01, 0, 0], failed_at);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&expected));
+
+    decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
+    let next = facilities_of_the_call_to_far([0; 4], [0; 12]);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&next));
+}
+
+#[test]
+fn siocrsgfacilities_names_no_node_when_the_clear_names_none() {
+    let mut socket = bound();
+    decide(&mut socket, connect(full(FAR, G4KLX, &[N0CALL_7])));
+    socket.not_connected(&cleared(0x0d, 0x43), Asker::Waiting);
+    let expected = facilities_of_the_call_to_far([0; 4], [0; 12]);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&expected));
+}
+
+fn facilities_of_the_caller(failed_at: [u8; 12]) -> Vec<u8> {
+    [
+        &ROSE0[..],
+        &FAR,
+        &KZ2X_1_WRITTEN,
+        &G4KLX_WRITTEN,
+        &[2, 2],
+        &G4KLX_WRITTEN,
+        &N0CALL_7_WRITTEN,
+        &[0; 28],
+        &N0CALL_7_WRITTEN,
+        &KZ2X_1_WRITTEN,
+        &[0; 28],
+        &PADDING,
+        &[0xa5, 0x01, 0, 0],
+        &failed_at,
+    ]
+    .concat()
+}
+
+#[test]
+fn siocrsgfacilities_gives_a_call_received_with_the_called_end_as_the_source_and_keeps_it_once_cleared()
+ {
+    let mut listener = bound();
+    listening(&mut listener, 5);
+    let Answer { mut socket, .. } = answered(&listener, &caller(), 0);
+    let accepted = facilities_of_the_caller([0; 12]);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&accepted));
+
+    let cleared = packet::Closed::Ended(Failure::Protocol(cleared_at_n0call_7()));
+    socket.ended(&cleared, at(100));
+    let failed_at = [0x20, 0x43, 0x65, 0x10, 0x02, 0x9c, 0x60, 0x86, 0x82, 0x98, 0x98, 0x6e];
+    let expected = facilities_of_the_caller(failed_at);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&expected));
+    assert_eq!(decide(&mut listener, ioctl(SIOCRSGFACILITIES, &[])), refused(Errno::INVAL));
+}
+
+#[test]
+fn siocrsgfacilities_gives_a_call_held_ringing_under_rose_defer() {
+    let mut listener = bound();
+    decide(&mut listener, setsockopt(ROSE_DEFER, 1));
+    listening(&mut listener, 5);
+    let Answer { mut socket, .. } = answered(&listener, &caller(), 0);
+    let expected = facilities_of_the_caller([0; 12]);
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGFACILITIES, &[])), done(&expected));
 }
 
 #[test]
@@ -1119,7 +1273,7 @@ fn a_rose_socket_placing_a_call_has_the_neighbor_and_channel_of_the_last_request
     let requested = |neighbor, lci| {
         let through = NeighborLinked { neighbor: id(neighbor), ..caller().through };
         let lci = Lci::try_from(lci).unwrap();
-        wire::Progress::Requested(wire::Requested { through, lci })
+        wire::Progress::Requested(wire::Requested { through, lci, random_number: None })
     };
     socket.progressed(&requested("KZ2Y", 1), at(100 * SECOND));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00001  1  0  0  0  20  30 180 180   5   0/000     0     0 4711\n";
@@ -1142,8 +1296,7 @@ fn a_rose_socket_placing_a_call_has_the_neighbor_and_channel_of_the_last_request
 fn a_rose_socket_whose_call_failed_has_no_neighbor_channel_or_timer() {
     let mut socket = bound();
     decide(&mut socket, connect_nonblocking(full(FAR, G4KLX, &[N0CALL_7])));
-    let requested = wire::Requested { through: caller().through, lci: Lci::try_from(1).unwrap() };
-    socket.progressed(&wire::Progress::Requested(requested), at(0));
+    socket.progressed(&requested_with(None), at(0));
     socket.not_connected(&cleared(0x09, 0), Asker::Gone);
     let expected = "*          *         3100123456 KZ2X-1    rose0 000 00000  0  0  0  0   0 200 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_at(&socket, Reported::Nothing, 1).as_deref(), Some(expected));

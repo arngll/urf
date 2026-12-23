@@ -755,20 +755,27 @@ static void connect_far(int fd)
 	CALL("connect", connect(fd, (const struct sockaddr *)&remote, sizeof remote));
 }
 
-static void rose_path_of(const struct full_sockaddr_rose *address, socklen_t length)
+static void rose_station(const rose_address *address, const ax25_address *call,
+    const ax25_address *digis, unsigned ndigis)
 {
-	const unsigned char *digits = (const unsigned char *)address->srose_addr.rose_addr;
+	const unsigned char *digits = (const unsigned char *)address->rose_addr;
 
-	printf("  length: %u\n  ", (unsigned)length);
 	for (int i = 0; i < 5; i++)
 		printf("%x%x", digits[i] >> 4, digits[i] & 0x0f);
 	putchar(' ');
-	callsign((const unsigned char *)address->srose_call.ax25_call);
-	for (unsigned i = 0; i < address->srose_ndigis && i < ROSE_MAX_DIGIS; i++) {
+	callsign((const unsigned char *)call->ax25_call);
+	for (unsigned i = 0; i < ndigis && i < ROSE_MAX_DIGIS; i++) {
 		printf(" via ");
-		callsign((const unsigned char *)address->srose_digis[i].ax25_call);
+		callsign((const unsigned char *)digis[i].ax25_call);
 	}
 	printf("\n");
+}
+
+static void rose_path_of(const struct full_sockaddr_rose *address, socklen_t length)
+{
+	printf("  length: %u\n  ", (unsigned)length);
+	rose_station(&address->srose_addr, &address->srose_call, address->srose_digis,
+	    address->srose_ndigis);
 }
 
 static void rose_name_of(const char *call, int fd,
@@ -788,6 +795,22 @@ static void cause_of(int fd)
 
 	CALL("ioctl(SIOCRSGCAUSE)", ioctl(fd, SIOCRSGCAUSE, &cause));
 	printf("  cause: %02x diagnostic: %02x\n", cause.cause, cause.diagnostic);
+}
+
+static void facilities_of(int fd)
+{
+	struct rose_facilities_struct given;
+
+	memset(&given, 0xff, sizeof given);
+	CALL("ioctl(SIOCRSGFACILITIES)", ioctl(fd, SIOCRSGFACILITIES, &given));
+	printf("  source: ");
+	rose_station(&given.source_addr, &given.source_call, given.source_digis,
+	    given.source_ndigis);
+	printf("  dest: ");
+	rose_station(&given.dest_addr, &given.dest_call, given.dest_digis, given.dest_ndigis);
+	printf("  rand: %08x\n", given.rand);
+	printf("  fail: ");
+	rose_station(&given.fail_addr, &given.fail_call, NULL, 0);
 }
 
 static void l2call_of(int fd)
@@ -887,6 +910,7 @@ static void rose_refused(void)
 	cause_of(fd);
 	connect_far(fd);
 	cause_of(fd);
+	facilities_of(fd);
 	rose_name_of("getsockname", fd, getsockname);
 	CALL("close", close(fd));
 }

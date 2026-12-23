@@ -99,13 +99,9 @@ fn the_rose_requests_carry_their_structures() {
             (0x89e3, NOTHING),
             (0x89e4, NOTHING),
             (0x89e5, Some(copied_out(7))),
+            (0x89e6, Some(copied_out(128))),
         ],
     );
-}
-
-#[test]
-fn siocrsgfacilities_has_no_shape_since_the_kernel_never_answered_it() {
-    assert_shapes(Family::Rose, &[(0x89e6, None)]);
 }
 
 #[test]

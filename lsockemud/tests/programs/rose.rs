@@ -68,6 +68,7 @@ fn caller() -> Caller {
         called_via: Digipeaters::new(vec![id("W7AAA"), id("W7BBB")]).unwrap(),
         through: through(),
         lci: Lci::ZERO,
+        random_number: None,
         user_data: UserData::default(),
     }
 }
@@ -220,7 +221,8 @@ fn a_rose_client_linked_statically_calls_from_rose0_and_sends_data_and_qualified
 fn refused(linking: Linking) {
     let daemon = serving();
     let cause = Cause { cause: 0x0d, diagnostic: 0x43 };
-    daemon.recorder.rose_clears_with(Cleared { cause, local: false, failed_at: None });
+    let failed_at = Some(station("2043651002", "W7CCC-3"));
+    daemon.recorder.rose_clears_with(Cleared { cause, local: false, failed_at });
     let program = daemon.run(linking, &[Path::new("rose-refused")]);
     let expected = format!(
         "socket: descriptor EDOM\n\
@@ -230,6 +232,11 @@ fn refused(linking: Linking) {
          connect: -1 ECONNREFUSED\n\
          ioctl(SIOCRSGCAUSE): 0 EDOM\n\
          \x20 cause: 0d diagnostic: 43\n\
+         ioctl(SIOCRSGFACILITIES): 0 EDOM\n\
+         \x20 source: 3100123456 KZ2X-7\n\
+         \x20 dest: 3100765432 G4KLX via N0CALL\n\
+         \x20 rand: 00000000\n\
+         \x20 fail: 2043651002 W7CCC-3\n\
          getsockname: 0 EDOM\n\
          {NEAR}\
          close: 0 EDOM\n"
@@ -239,17 +246,17 @@ fn refused(linking: Linking) {
 }
 
 #[test]
-fn a_refused_rose_call_leaves_its_cause_and_diagnostic_for_siocrsgcause() {
+fn a_refused_rose_call_leaves_its_cause_diagnostic_and_the_node_it_failed_at() {
     refused(Linking::Linked);
 }
 
 #[test]
-fn a_refused_rose_call_preloaded_leaves_its_cause_for_siocrsgcause() {
+fn a_refused_rose_call_preloaded_leaves_its_cause_and_the_node_it_failed_at() {
     refused(Linking::Preloaded);
 }
 
 #[test]
-fn a_refused_rose_call_linked_statically_leaves_its_cause_for_siocrsgcause() {
+fn a_refused_rose_call_linked_statically_leaves_its_cause_and_the_node_it_failed_at() {
     refused(Linking::Static);
 }
 

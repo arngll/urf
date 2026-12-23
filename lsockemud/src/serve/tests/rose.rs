@@ -33,6 +33,7 @@ const SIOCRSSCAUSE: u64 = 0x89e1;
 const SIOCRSACCEPT: u64 = 0x89e3;
 const SIOCRSSL2CALL: u64 = 0x89e2;
 const SIOCRSGL2CALL: u64 = 0x89e5;
+const SIOCRSGFACILITIES: u64 = 0x89e6;
 
 impl Lsockemud {
     async fn rose(&self) -> OwnedFd {
@@ -190,6 +191,7 @@ fn caller() -> Caller {
         called_via: Path::new(vec![id("G4KLX"), id("N0CALL")]).unwrap(),
         through: through(),
         lci: Lci::try_from(9).unwrap(),
+        random_number: Some(0x01a5),
         user_data: UserData::default(),
     }
 }
@@ -376,6 +378,59 @@ async fn a_refused_call_is_econnrefused_and_siocrsgcause_reads_its_cause_and_dia
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGCAUSE, &[])).await, done(&[0x0d, 0x43]));
     assert_eq!(lsockemud.call(&socket, Call::GetSockName).await, done(&rose0_name()));
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
+}
+
+#[tokio::test]
+async fn after_a_refused_call_siocrsgfacilities_names_the_node_it_failed_at() {
+    let (lsockemud, recorder) = recorded().await;
+    let cause = Cause { cause: 0x0d, diagnostic: 0x43 };
+    let failed_at = Some(station("2043651002", "KZ2X-1"));
+    recorder.rose_clears_with(Cleared { cause, local: false, failed_at });
+    let socket = lsockemud.bound_to_rose0().await;
+    let get = || ioctl(SIOCRSGFACILITIES, &[]);
+    assert_eq!(lsockemud.call(&socket, get()).await, failed(libc::EINVAL));
+    assert_eq!(lsockemud.call(&socket, connect(to_far())).await, failed(libc::ECONNREFUSED));
+    let expected = [
+        &ROSE0[..],
+        &FAR,
+        &KZ2X_1_WRITTEN,
+        &G4KLX_WRITTEN,
+        &[0, 1],
+        &[0; 42],
+        &N0CALL_WRITTEN,
+        &[0; 35],
+        &PADDING,
+        &[0; 4],
+        &[0x20, 0x43, 0x65, 0x10, 0x02],
+        &KZ2X_1_WRITTEN,
+    ]
+    .concat();
+    assert_eq!(lsockemud.call(&socket, get()).await, done(&expected));
+}
+
+#[tokio::test]
+async fn siocrsgfacilities_on_an_accepted_socket_gives_the_facilities_of_the_callers_request() {
+    let (lsockemud, recorder) = recorded().await;
+    let accepted = accepted_on_rose0(&lsockemud, &recorder, 0).await;
+    let expected = [
+        &ROSE0[..],
+        &FAR,
+        &KZ2X_1_WRITTEN,
+        &G4KLX_WRITTEN,
+        &[2, 2],
+        &G4KLX_WRITTEN,
+        &N0CALL_WRITTEN,
+        &[0; 28],
+        &N0CALL_WRITTEN,
+        &KZ2X_1_WRITTEN,
+        &[0; 28],
+        &PADDING,
+        &[0xa5, 0x01, 0, 0],
+        &[0; 12],
+    ]
+    .concat();
+    let answer = lsockemud.call(&accepted, ioctl(SIOCRSGFACILITIES, &[])).await;
+    assert_eq!(answer, done(&expected));
 }
 
 #[tokio::test]
@@ -1123,7 +1178,8 @@ async fn proc_net_rose_names_the_neighbor_and_channel_a_call_is_placed_on_and_co
     let socket = lsockemud.bound_to_rose0().await;
     assert_eq!(lsockemud.call(&socket, connect_nonblocking(to_far())).await, Reply::Fill);
     until(|| (recorder.rose_connects().len() == 1).then_some(())).await;
-    let requested = Requested { through: through(), lci: Lci::try_from(0x1a).unwrap() };
+    let lci = Lci::try_from(0x1a).unwrap();
+    let requested = Requested { through: through(), lci, random_number: None };
     let requested = v1::rose::Progress::from(Progress::Requested(requested));
     recorder.rose_tells_held(0, v1::rose::connect_event::Event::Progress(requested));
     let placed = lsockemud.until_rose_line_has(5, "01A").await;

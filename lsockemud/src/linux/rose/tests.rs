@@ -393,6 +393,7 @@ fn the_ioctls_are_numbered_from_siocprotoprivate_as_the_kernels_header_numbers_t
     assert_eq!(set, Ok(Ioctl::SetL2Call(Slot::Address(id("KZ2X-1")))));
     assert_eq!(Ioctl::read(SIOCRSACCEPT, &[]), Ok(Ioctl::Accept));
     assert_eq!(Ioctl::read(SIOCRSGL2CALL, &[]), Ok(Ioctl::GetL2Call));
+    assert_eq!(Ioctl::read(SIOCRSGFACILITIES, &[]), Ok(Ioctl::GetFacilities));
 }
 
 #[test]
@@ -403,9 +404,9 @@ fn siocaddrt_siocdelrt_and_siocrsclrrt_are_the_superusers_whatever_they_carry() 
 }
 
 #[test]
-fn siocrsgfacilities_and_any_other_request_are_einval() {
-    let others = [SIOCRSGFACILITIES, TIOCINQ, 0x890d, 0];
-    assert_eq!(others.map(|request| Ioctl::read(request, &[])), [Err(Errno::INVAL); 4]);
+fn any_other_request_is_einval() {
+    let others = [TIOCINQ, 0x890d, 0];
+    assert_eq!(others.map(|request| Ioctl::read(request, &[])), [Err(Errno::INVAL); 3]);
 }
 
 #[test]
