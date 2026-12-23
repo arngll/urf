@@ -387,6 +387,7 @@ mod loom_models;
 #[cfg(test)]
 mod tests {
     mod air;
+    mod carrier;
     mod dsss;
     mod emitter;
     mod ldpc;
