@@ -9,6 +9,7 @@ mod handlers;
 mod ioctl;
 mod ports;
 mod socket;
+mod tables;
 mod two_descriptors;
 
 const SOURCES: Sources = Sources {

@@ -320,9 +320,7 @@ fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_th
     );
 }
 
-#[test]
-#[ignore = "builds libax25: tools/interop.sh"]
-fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listener() {
+fn a_circuit_and_a_listener_are_read(linking: Linking) {
     let near = support::Lsockemud::start();
     let far = Packetd::start(
         &near.bins,
@@ -337,7 +335,7 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
     let echoed = runtime.spawn(echo.echo());
-    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_ax25");
+    let output = ran(&near, linking, "proc_ax25");
     let common =
         "t1timer=0 t1=10 t2timer=0 t2=3 t3timer=0 t3=300 idletimer=0 idle=0 n2count=0 n2=10";
     let circuit = format!(
@@ -372,6 +370,18 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
+fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listener() {
+    a_circuit_and_a_listener_are_read(Linking::Libax25ThenLibrax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn librax25s_read_proc_ax25_and_find_link_read_the_same_circuit_and_listener() {
+    a_circuit_and_a_listener_are_read(Linking::Librax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
 fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_association() {
     let near = support::Lsockemud::associated();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -381,7 +391,7 @@ fn read_proc_ax25_route_and_get_call_read_packetds_neighbors_and_the_users_assoc
         support::neighbor_added(&near.packetd, "KZ2Y", &[], NeighborOptions::default()).await;
     });
 
-    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_routes");
+    let output = ran_with_each(&near, "proc_routes");
     let uid = rustix::process::getuid().as_raw();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -465,16 +475,14 @@ fn inode_printed(printed: &str) -> u64 {
     inode.expect("the program prints its socket's inode").parse().unwrap()
 }
 
-#[test]
-#[ignore = "builds libax25: tools/interop.sh"]
-fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
+fn the_rose_files_are_read(linking: Linking) {
     let near = support::Lsockemud::rose();
     let far = support::far_rose_node(&near);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let echo = runtime.block_on(Listener::rose(&far.sessions.url(), "KZ2Y-9", FAR_X121));
     let echoed = runtime.spawn(echo.echo());
 
-    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_rose");
+    let output = ran(&near, linking, "proc_rose");
     let far_end = runtime
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the call is cleared")
@@ -517,7 +525,17 @@ fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
+fn libax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
+    the_rose_files_are_read(Linking::Libax25ThenLibrax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn librax25s_rose_readers_read_lsockemuds_rose_files_with_a_call_up() {
+    the_rose_files_are_read(Linking::Librax25);
+}
+
+fn the_netrom_files_are_read(linking: Linking) {
     let near = support::Lsockemud::node_with(Netrom::every(3600));
     let kz2y = Station::new("KZ2Y", &near.ether.at)
         .port("vhf", "2m")
@@ -540,7 +558,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
     ];
     runtime.block_on(support::routed(&near.packetd, &expected));
 
-    let output = ran(&near, Linking::Libax25ThenLibrax25, "proc_netrom");
+    let output = ran(&near, linking, "proc_netrom");
     let far_end = runtime
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the circuit closes")
@@ -593,6 +611,18 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
     };
     assert_eq!(far_end.caller.remote, caller);
     assert_eq!(far_end.heard, Vec::<bytes::Bytes>::new());
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
+    the_netrom_files_are_read(Linking::Libax25ThenLibrax25);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn librax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
+    the_netrom_files_are_read(Linking::Librax25);
 }
 
 const AX25_RESTARTED: &str = "ax25 restart: SA_RESTART set\n\
