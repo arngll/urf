@@ -1054,7 +1054,7 @@ mod tests {
                 FetchItem::InternalDate,
                 FetchItem::Rfc822Size,
                 FetchItem::Envelope,
-                FetchItem::Body,
+                FetchItem::Body(BodyItem::Structure),
             ]
         );
     }
@@ -1208,16 +1208,127 @@ mod tests {
         );
     }
 
+    async fn assert_fetched(items: &str, expected: &str) {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, &format!("A2 FETCH 1 {items}")),
+            format!("* 1 FETCH ({expected})\r\nA2 OK FETCH completed\r\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_body_with_an_empty_section_is_the_whole_message() {
+        assert_fetched(
+            "BODY[]",
+            "BODY[] {123}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             \r\n\
+             text",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_header_is_the_header_and_its_blank_line() {
+        assert_fetched(
+            "BODY.PEEK[HEADER]",
+            "BODY[HEADER] {119}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             \r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_header_fields_is_the_fields_named_in_any_case() {
+        assert_fetched(
+            "BODY[HEADER.FIELDS (SUBJECT from X-Mailer)]",
+            "BODY[HEADER.FIELDS (SUBJECT from X-Mailer)] {39}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             Subject: Clock\r\n\
+             \r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_header_fields_not_is_the_other_fields() {
+        assert_fetched(
+            "BODY[HEADER.FIELDS.NOT (Date Message-ID To)]",
+            "BODY[HEADER.FIELDS.NOT (Date Message-ID To)] {39}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             Subject: Clock\r\n\
+             \r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_text_and_part_one_are_the_body() {
+        assert_fetched("BODY[TEXT]", "BODY[TEXT] {4}\r\ntext").await;
+        assert_fetched("BODY[1]", "BODY[1] {4}\r\ntext").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_of_a_part_the_message_does_not_have_is_nil() {
+        assert_fetched("BODY[2]", "BODY[2] NIL").await;
+        assert_fetched("BODY[1.HEADER]", "BODY[1.HEADER] NIL").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_of_a_partial_body_names_the_octet_it_starts_at() {
+        assert_fetched("BODY[TEXT]<1.2>", "BODY[TEXT]<1> {2}\r\nex").await;
+        assert_fetched("BODY[TEXT]<2.100>", "BODY[TEXT]<2> {2}\r\nxt").await;
+        assert_fetched("BODY[TEXT]<9.1>", "BODY[TEXT]<9> {0}\r\n").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_rfc822_text_is_the_body_under_its_own_name() {
+        assert_fetched("RFC822.TEXT", "RFC822.TEXT \"text\"").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_without_a_section_is_the_structure_of_the_message() {
+        assert_fetched(
+            "BODY",
+            "BODY (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)",
+        )
+        .await;
+    }
+
+    #[test]
+    fn a_folded_header_field_is_kept_or_left_out_whole() {
+        let headers = "Subject: one\r\n two\r\nTo: <w1aw@n7lem>\r\n";
+        assert_eq!(
+            header_fields(headers, |name| name.eq_ignore_ascii_case("subject")),
+            "Subject: one\r\n two\r\n\r\n"
+        );
+        assert_eq!(
+            header_fields(headers, |name| !name.eq_ignore_ascii_case("subject")),
+            "To: <w1aw@n7lem>\r\n\r\n"
+        );
+    }
+
     // ── is_body_item ─────────────────────────────────────────
 
     #[test]
     fn is_body_item_checks() {
-        assert!(is_body_item(FetchItem::Body));
-        assert!(is_body_item(FetchItem::Rfc822));
-        assert!(!is_body_item(FetchItem::Flags));
-        assert!(!is_body_item(FetchItem::Uid));
-        assert!(!is_body_item(FetchItem::Envelope));
-        assert!(!is_body_item(FetchItem::InternalDate));
-        assert!(!is_body_item(FetchItem::Rfc822Size));
+        assert!(is_body_item(&FetchItem::Body(BodyItem::Structure)));
+        assert!(is_body_item(&FetchItem::Body(BodyItem::Rfc822)));
+        assert!(!is_body_item(&FetchItem::Flags));
+        assert!(!is_body_item(&FetchItem::Uid));
+        assert!(!is_body_item(&FetchItem::Envelope));
+        assert!(!is_body_item(&FetchItem::InternalDate));
+        assert!(!is_body_item(&FetchItem::Rfc822Size));
     }
 }
