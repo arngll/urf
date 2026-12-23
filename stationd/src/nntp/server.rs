@@ -617,6 +617,41 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let personal = urf::test_util::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "For your eyes",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.stores.messages.create_message(personal, "Secret").unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None);
+        let client = async move {
+            let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
+                            ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";
+            far.write_all(commands.as_bytes()).await.unwrap();
+            let mut heard = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+            heard
+        };
+        let (served, heard) = tokio::join!(server, client);
+        served.unwrap();
+        assert_eq!(
+            heard,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
     #[test]
     fn wildmat_star_matches_all() {
         assert!(wildmat_matches("*", "bbs.wx"));
