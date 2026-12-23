@@ -37,7 +37,7 @@ fn ran_with(near: &support::Lsockemud, program: &str, arguments: &[&std::ffi::Os
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
-fn libax25_loads_the_axports_ports_whose_interfaces_lsockemud_serves_up_from_packetd() {
+fn libax25_loads_every_axports_port_and_names_a_device_for_those_lsockemud_serves() {
     let near = support::Lsockemud::start();
     let axports = format!("{}gone KZ2X-9 1200 255 2 No interface\n", support::AXPORTS);
     std::fs::write(near.libax25.join("etc/ax25/axports"), axports).unwrap();
@@ -45,7 +45,7 @@ fn libax25_loads_the_axports_ports_whose_interfaces_lsockemud_serves_up_from_pac
     let output = ran(&near, "ports");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "ax25_config_load_ports=2\n\
+        "ax25_config_load_ports=4\n\
          vhf addr=KZ2X-1\n\
          vhf dev=ax0\n\
          vhf window=2\n\
@@ -60,15 +60,27 @@ fn libax25_loads_the_axports_ports_whose_interfaces_lsockemud_serves_up_from_pac
          hf baud=300\n\
          hf desc=HF\n\
          name(ax1)=hf\n\
+         uhf addr=KZ2X-5\n\
+         uhf dev=(null)\n\
+         uhf window=7\n\
+         uhf paclen=255\n\
+         uhf baud=9600\n\
+         uhf desc=UHF\n\
+         gone addr=KZ2X-9\n\
+         gone dev=(null)\n\
+         gone window=2\n\
+         gone paclen=255\n\
+         gone baud=1200\n\
+         gone desc=No interface\n\
          port(KZ2X-1)=vhf\n\
          port(KZ2X-3)=hf\n\
-         port(KZ2X-5)=(null)\n\
-         port(KZ2X-9)=(null)\n\
+         port(KZ2X-5)=uhf\n\
+         port(KZ2X-9)=gone\n\
          port(*)=*\n\
          name(ax2)=(null)\n\
-         uhf addr=(null)\n\
-         gone addr=(null)\n\
-         gone window=0\n"
+         uhf addr=KZ2X-5\n\
+         gone addr=KZ2X-9\n\
+         gone window=2\n"
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
 }
@@ -168,7 +180,7 @@ fn a_program_that_calls_daemon_start_binds_an_ax25_socket_through_librax25_in_th
         .expect("the child writes what it found");
     assert_eq!(
         child,
-        "ax25_config_load_ports=2\n\
+        "ax25_config_load_ports=3\n\
          daemon_start=1\n\
          socket=descriptor\n\
          bind=0\n\
@@ -196,7 +208,7 @@ fn read_proc_ax25_and_find_link_read_a_circuit_through_a_digipeater_and_a_listen
     let echoed = runtime.spawn(echo.echo());
     let output = ran(&near, "proc_ax25");
     let common =
-        "t1timer=0 t1=16 t2timer=0 t2=3 t3timer=0 t3=768 idletimer=0 idle=0 n2count=0 n2=10";
+        "t1timer=0 t1=10 t2timer=0 t2=3 t3timer=0 t3=300 idletimer=0 idle=0 n2count=0 n2=10";
     let circuit = format!(
         "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 digi_addr[0]=RELAY-0 \
          st=3 vs=0 vr=0 va=0 {common} rtt=5 window=7 paclen=256 sndq=0 rcvq=0 inode=circuit"
@@ -402,7 +414,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
         .block_on(async { timeout(PATIENCE, echoed).await })
         .expect("the circuit closes")
         .unwrap();
-    let timers = "t1timer=0 t1=288 t2timer=0 t2=5 t4timer=0 t4=384 idletimer=0 idle=0";
+    let timers = "t1timer=0 t1=120 t2timer=0 t2=5 t4timer=0 t4=180 idletimer=0 idle=0";
     let kz2y_neighbor = "addr=1 call=KZ2Y-0 dev=ax0 qual=200 lock=0 cnt=2";
     let kz2z_neighbor = "addr=2 call=KZ2Z-0 dev=ax0 qual=200 lock=0 cnt=1";
     let kz2y_node = "call=KZ2Y-0 alias=KZYNOD w=1 n=1 qual1=200 obs1=6 addr1=1 qual2=0 obs2=0 \
@@ -411,7 +423,6 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
                      addr2=1 qual3=0 obs3=0 addr3=0";
     let printed = String::from_utf8(output.stdout).unwrap();
     let inode = inode_printed(&printed);
-    let as_hexadecimal = u64::from_str_radix(&inode.to_string(), 16).unwrap();
     assert_eq!(
         printed,
         format!(
@@ -423,7 +434,7 @@ fn libax25s_netrom_readers_read_lsockemuds_netrom_files_with_a_circuit_up() {
              0/05   0/180   0/000  0/03   4     0     0 {inode}\n\
              read_proc_nr user_addr=KZ2X-2 dest_node=KZ2Y-0 src_node=KZ2X-2 dev=nr0 \
              my_circuit=00/00 ur_circuit=00/00 st=3 vs=0 vr=0 va=0 {timers} n2count=0 n2=3 \
-             window=4 sndq=0 rcvq=0 inode={as_hexadecimal}\n\
+             window=4 sndq=0 rcvq=0 inode={inode}\n\
              /proc/net/nr_neigh: addr  callsign  dev  qual lock count failed digipeaters\n\
              /proc/net/nr_neigh: 00001 KZ2Y-0    ax0   200    0     2      0\n\
              /proc/net/nr_neigh: 00002 KZ2Z-0    ax0   200    0     1      0\n\

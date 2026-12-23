@@ -19,8 +19,14 @@ enum Line {
 const DISC: &str = "vhf: fm KZ2X-1 to KZ2Y ctl DISC+ \n";
 
 const EXCHANGE: [Line; 12] = [
-    Line::Printed("vhf: fm KZ2X-1 to KZ2Y ctl [invalid]+ \n"),
-    Line::Printed("vhf: fm KZ2Y to KZ2X-1 ctl [invalid]- \n"),
+    Line::Printed(
+        "vhf: fm KZ2X-1 to KZ2Y ctl XID+ FI=0x82 GI=0x80 GL=27 PI=2 PL=2 PV=0x2100 OPT=0x86a822 \
+         REJ mod128 N1rx=2048 kRx=2 T1=3000ms Retries=10\n",
+    ),
+    Line::Printed(
+        "vhf: fm KZ2Y to KZ2X-1 ctl XID- FI=0x82 GI=0x80 GL=27 PI=2 PL=2 PV=0x2100 OPT=0x84a822 \
+         REJ mod128 N1rx=2048 kRx=2 T1=3000ms Retries=10\n",
+    ),
     Line::Printed("vhf: fm KZ2X-1 to KZ2Y ctl SABME+ \n"),
     Line::Printed("vhf: fm KZ2Y to KZ2X-1 ctl UA- \n"),
     Line::Printed("vhf: fm KZ2X-1 to KZ2Y ctl I00^ pid=0 len 17 \n"),

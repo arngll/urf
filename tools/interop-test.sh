@@ -181,17 +181,19 @@ ax25tools_programs='bin/axgetput bin/bget bin/bput bin/mheard sbin/ax25_call sbi
   sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon sbin/kissparms sbin/mheardd
   sbin/netrom_call sbin/netromd sbin/nrattach sbin/nrparms sbin/rose_call sbin/rsattach
   sbin/rsdwnlnk sbin/rsparms sbin/rxecho sbin/ttylinkd'
+ax25apps_prefix=ax25-apps-interop-0ebb5a1-a98e2af
+ax25tools_prefix=ax25-tools-interop-5b4b17b-a98e2af
 stub_libraries() {
   c="$f/tmp-$1"
-  mkdir -p "$c/libax25-interop/lib" || exit 1
-  : >"$c/libax25-interop/lib/libax25.so"
+  mkdir -p "$c/libax25-interop-a98e2af/lib" || exit 1
+  : >"$c/libax25-interop-a98e2af/lib/libax25.so"
   for b in $ax25apps_programs; do
-    install -D "$f/stubs/jnos" "$c/ax25-apps-interop/$b" || exit 1
+    install -D "$f/stubs/jnos" "$c/$ax25apps_prefix/$b" || exit 1
   done
   for b in $ax25tools_programs; do
-    install -D "$f/stubs/jnos" "$c/ax25-tools-interop/$b" || exit 1
+    install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" || exit 1
   done
-  install -D "$f/stubs/jnos" "$c/fpac-interop/sbin/fpad" || exit 1
+  install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" || exit 1
 }
 vm() {
   rm -f "$f/vm-calls"
@@ -235,22 +237,32 @@ chmod +x "$f/stubs/autotools/autoreconf" "$f/stubs/ax25-src/configure"
 git -C "$f/stubs/ax25-src" init -q && git -C "$f/stubs/ax25-src" add . &&
   git -C "$f/stubs/ax25-src" -c user.name=fixture -c user.email=fixture@localhost \
     -c commit.gpgsign=false commit -qm sources &&
-  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag ax25-apps-0.0.8-rc5 &&
-  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag ax25-tools-0.0.10-rc5 || exit 1
-ax25_programs() {
-  stub_libraries "$1"
-  rm "$f/tmp-$1/ax25-apps-interop/$2" "$f/tmp-$1/ax25-tools-interop/$3" || exit 1
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag 0ebb5a1 &&
+  git -C "$f/stubs/ax25-src" -c tag.gpgsign=false tag 5b4b17b || exit 1
+ax25_built() {
   got=$(run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
     PATH="$f/stubs/autotools:$f/stubs/path:$PATH" AX25APPS_SRC="$f/stubs/ax25-src" \
-    AX25TOOLS_SRC="$f/stubs/ax25-src" FIXTURE_UNBUILT="$4")
-  apps=$(cd "$f/tmp-$1/ax25-apps-interop" && find . -type f | sort | jq -Rn '[inputs[2:]]')
-  tools=$(cd "$f/tmp-$1/ax25-tools-interop" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+    AX25TOOLS_SRC="$f/stubs/ax25-src" FIXTURE_UNBUILT="$2")
+  apps=$(cd "$f/tmp-$1/$ax25apps_prefix" && find . -type f | sort | jq -Rn '[inputs[2:]]')
+  tools=$(cd "$f/tmp-$1/$ax25tools_prefix" && find . -type f | sort | jq -Rn '[inputs[2:]]')
   jq -nc --argjson got "$got" --argjson apps "$apps" --argjson tools "$tools" \
     '$got + {apps: $apps, tools: $tools}'
+}
+ax25_programs() {
+  stub_libraries "$1"
+  rm "$f/tmp-$1/$ax25apps_prefix/$2" "$f/tmp-$1/$ax25tools_prefix/$3" || exit 1
+  ax25_built "$1" "$4"
+}
+ax25_other_revision() {
+  stub_libraries "$1"
+  mv "$f/tmp-$1/$ax25apps_prefix" "$f/tmp-$1/ax25-apps-interop-0000000-a98e2af" &&
+    mv "$f/tmp-$1/$ax25tools_prefix" "$f/tmp-$1/ax25-tools-interop-0000000-a98e2af" || exit 1
+  ax25_built "$1" ''
 }
 ax_stale=$(ax25_programs ax-stale sbin/ax25rtctl sbin/ttylinkd '')
 ax_no_listen=$(ax25_programs ax-no-listen bin/listen sbin/ttylinkd bin/listen)
 ax_no_axctl=$(ax25_programs ax-no-axctl bin/call sbin/axctl sbin/axctl)
+ax_other=$(ax25_other_revision ax-other)
 
 cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
 #[test]
@@ -300,7 +312,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson dw_absent "$dw_absent" --argjson dw_unbuilt "$dw_unbuilt" --arg dw_want "$dw_want" \
   --arg dw_built_source "$dw_built_source" --arg dw_stale_source "$dw_stale_source" \
   --argjson ax_stale "$ax_stale" --argjson ax_no_listen "$ax_no_listen" \
-  --argjson ax_no_axctl "$ax_no_axctl" \
+  --argjson ax_no_axctl "$ax_no_axctl" --argjson ax_other "$ax_other" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
   def counts: {status, blocked: .report.blocked,
@@ -396,15 +408,18 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
     {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
      got: ($ax_stale | ax25),
      want: {status: 0, missing: {}, apps: apps, tools: tools}},
+    {name: "ax25-apps and ax25-tools cached from another revision are not used, and the pinned ones are built",
+     got: ($ax_other | ax25),
+     want: {status: 0, missing: {}, apps: apps, tools: tools}},
     {name: "a program ax25-apps does not build is named as what is missing",
      got: ($ax_no_listen | ax25),
      want: {status: 2,
-            missing: {ax25apps: "ax25-apps did not build bin/listen; see \($f)/tmp-ax-no-listen/ax25-apps-interop-build.log"},
+            missing: {ax25apps: "ax25-apps did not build bin/listen; see \($f)/tmp-ax-no-listen/ax25-apps-interop-0ebb5a1-a98e2af-build.log"},
             apps: (apps - ["bin/listen"]), tools: tools}},
     {name: "a program ax25-tools does not build is named as what is missing",
      got: ($ax_no_axctl | ax25),
      want: {status: 2,
-            missing: {ax25tools: "ax25-tools did not build sbin/axctl; see \($f)/tmp-ax-no-axctl/ax25-tools-interop-build.log"},
+            missing: {ax25tools: "ax25-tools did not build sbin/axctl; see \($f)/tmp-ax-no-axctl/ax25-tools-interop-5b4b17b-a98e2af-build.log"},
             apps: apps, tools: (tools - ["sbin/axctl"])}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),

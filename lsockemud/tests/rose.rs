@@ -45,13 +45,13 @@ fn call_connects_over_rose_through_lsockemud_to_the_far_station_by_its_address_a
 
 #[test]
 #[ignore = "builds libax25 and call: tools/interop.sh"]
-fn call_over_rose_for_a_user_with_no_associated_callsign_is_refused_with_einval() {
+fn call_over_rose_for_a_user_with_no_associated_callsign_is_refused_with_einval_and_fails() {
     let near = support::Lsockemud::rose_without_association();
     let call = env_path("AX25APPS_PREFIX").join("bin/call");
     let refused = Exited {
         stdout: "\n".to_owned(),
         stderr: "connect: Invalid argument\n".to_owned(),
-        code: Some(0),
+        code: Some(1),
     };
     assert_eq!(support::run(&near, &call, &["-r", "-S", "rose", "KZ2Y-9", FAR_X121]), refused);
 }

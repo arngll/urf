@@ -116,6 +116,7 @@ const PORTS: &str = "Ports:\r\
                      \x1b[1;93mDev   \x1b[0m \x1b[1;93mDescription\x1b[0m\r\
                      vhf     KZ2X-1     ax0    VHF\r\
                      hf      KZ2X-3     ax1    HF\r\
+                     uhf     KZ2X-5     (null) UHF\r\
                      rose0   3100123456 rose0  ROSE port 123456\r\
                      netrom  KZ2X-2     nr0    NET/ROM\r\
                      \r";

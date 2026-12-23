@@ -67,11 +67,11 @@ impl Connected {
 #[ignore = "builds libax25, call and ax25-tools: tools/interop.sh"]
 fn axctl_sets_the_timers_and_retries_of_a_live_connection() {
     let connected = Connected::start();
-    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 7 256 0 0");
+    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 255 0 0");
     for setting in [["t1", "5"], ["t2", "1"], ["t3", "200"], ["idle", "10"], ["n2", "7"]] {
         assert_eq!(connected.axctl(&setting), Exited::succeeded(""), "{setting:?}");
     }
-    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 5 0 1 0 200 0 10 0 7 2 7 256 0 0");
+    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 5 0 1 0 200 0 10 0 7 2 2 255 0 0");
 }
 
 #[test]
