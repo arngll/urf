@@ -1,0 +1,37 @@
+== words that are no address
+rs_config_load_ports = 4
+a: addr 310012345 dev a paclen 128 desc "nine digits"
+b: addr 31001234567 dev b paclen 128 desc "eleven digits"
+c: addr 31001234AB dev c paclen 128 desc "letters"
+d: addr 0000000000 dev d paclen 128 desc "zeros"
+(null): addr 310012345 dev a paclen 128 desc "nine digits"
+rs_config_get_port(0000000000) = d reported
+== null pointers
+rs_config_load_ports = 1
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE"
+rs_config_get_port(NULL) killed by SIGSEGV
+rs_config_get_name(NULL) killed by SIGSEGV
+== a first load
+rs_config_load_ports = 2
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+== a load of other ports
+rs_config_load_ports = 1 reported
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+fifth: addr 3100555555 dev fifth paclen 128 desc "a new name and address"
+== a load of no ports
+rs_config_load_ports = 0 EDOM
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+fifth: addr 3100555555 dev fifth paclen 128 desc "a new name and address"
+== the first ports return
+rs_config_load_ports = 0 EDOM reported
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+fifth: addr 3100555555 dev fifth paclen 128 desc "a new name and address"
+== a load of no file
+rs_config_load_ports = 0 ENOENT reported
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+fifth: addr 3100555555 dev fifth paclen 128 desc "a new name and address"

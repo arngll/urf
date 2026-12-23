@@ -16,7 +16,7 @@ static inline void show(char *name)
 	    text(nr_config_get_dev(name)), text(nr_config_get_alias(name)));
 	printf(" paclen %d desc ", nr_config_get_paclen(name));
 	quoted(text(nr_config_get_desc(name)));
-	putchar('\n');
+	printf("%s\n", reported());
 }
 
 static inline void every_port(void)
@@ -34,7 +34,7 @@ static inline void every_port(void)
 static inline void addressed(const char *call, unsigned char ssid)
 {
 	ax25_address address = shifted(call, ssid);
+	const char *port = text(nr_config_get_port(&address));
 
-	printf("nr_config_get_port(\"%s\", %02x) = %s\n", call, ssid,
-	    text(nr_config_get_port(&address)));
+	printf("nr_config_get_port(\"%s\", %02x) = %s%s\n", call, ssid, port, reported());
 }

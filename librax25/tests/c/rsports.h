@@ -15,7 +15,7 @@ static inline void show(char *name)
 	    text(rs_config_get_dev(name)));
 	printf(" paclen %d desc ", rs_config_get_paclen(name));
 	quoted(text(rs_config_get_desc(name)));
-	putchar('\n');
+	printf("%s\n", reported());
 }
 
 static inline void every_port(void)
@@ -32,5 +32,7 @@ static inline void every_port(void)
 
 static inline void addressed(const char *digits, rose_address address)
 {
-	printf("rs_config_get_port(%s) = %s\n", digits, text(rs_config_get_port(&address)));
+	const char *port = text(rs_config_get_port(&address));
+
+	printf("rs_config_get_port(%s) = %s%s\n", digits, port, reported());
 }

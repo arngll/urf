@@ -238,9 +238,10 @@ and left out, and the rest of the file is still loaded.
 
 For well-formed input librax25 does what `libax25` does.  The table
 lists the inputs for which it does not, because `libax25` misuses
-memory, accepts something it cannot have understood, or contradicts its
-own documentation.  In one case they agree against the documentation.
-A line in `rsports` has no packet length, so there is none to look up.
+memory, accepts something it cannot have understood, contradicts its own
+documentation, or keeps ports that are no longer in the file.  In one
+case they agree against the documentation.  A line in `rsports` has no
+packet length, so there is none to look up.
 
 | Function | Input | `libax25` | librax25 |
 |---|---|---|---|
@@ -250,11 +251,15 @@ A line in `rsports` has no packet length, so there is none to look up.
 | `ax25_aton_arglist` | a list with no words | returns 72, with an address it has not written and a count of -1 digipeaters | returns -1 with a message |
 | All but `strupr` and `strlwr` | a null pointer | crashes | returns -1 with a message where the function reads text; `ax25_ntoa` and `rose_ntoa` return the empty string, `ax25_cmp` and `rose_cmp` return 1, and `ax25_validate` returns 0 |
 | The functions that load a port file | a callsign with a leading zero in its SSID, `KZ2X-07` | gives the port's address as `KZ2X` | gives it as `KZ2X-7` |
-| The same | a word that is no callsign, such as `KZ_X`, `KZ2X-16`, `KZ2XABC` or `*` | loads the port with that word as its address | reports the line and leaves it out |
+| The same | a word that is no callsign, such as `KZ_X`, `KZ2X-16`, `KZ2XABC` or `*` | loads the port with that word as its address, and `nr_config_get_port` then writes a message each time its search passes that port | reports the line and leaves it out |
+| `rs_config_load_ports` | an address that is not ten digits, such as `310012345` or `31001234AB` | loads the port with that word as its address, and `rs_config_get_port` then writes a message each time its search passes that port | reports the line and leaves it out |
+| `nr_config_load_ports` | an alias longer than six characters, `KZNODE7` | loads the port with it | reports the line and leaves it out |
 | The same | a callsign with a digipeater's mark, `KZ2X-1*` | gives the port's address as `KZ2X-1*` | gives it as `KZ2X-1` |
 | The same | a number too large for an `int`, such as a packet length of 4294967297 | loads the port with a different number, here 1 | reports the line and leaves it out |
 | The same | a line longer than about 250 characters | reads it as two lines, so the description is cut and the rest is reported as a bad line | reads the whole line |
+| `nr_config_load_ports`, `rs_config_load_ports` | a second load in one process | adds to the ports of the first: a line whose name or address is already loaded is refused as a repeat, a port that has left the file stays, and the result counts only the lines this call accepted | replaces the ports, as `ax25_config_load_ports` does in both libraries |
 | `ax25_config_get_port` | an address of seven zero octets | finds no port, although the manual page says that a zeroed address gives `*` | returns `*`, as for a blank callsign |
+| `nr_config_get_port` | an address of seven zero octets, or a blank callsign | finds no port, although the manual page says the same of all three protocols | returns `*`, as `ax25_config_get_port` does |
 | `rs_config_get_paclen` | a name that is no port's | returns 128, as for every port, although the header says 0 | the same |
 | The functions that find a port by its device or its address | a null pointer | crashes | finds no port |
 
@@ -262,13 +267,10 @@ A line in `rsports` has no packet length, so there is none to look up.
 
 The headers and manual pages do not say what some calls do, and no
 recorded answer of `libax25`'s settles them.  librax25 does what the
-table says.  The tests ask only librax25 about these calls.
+table says, and the tests ask only librax25 about these calls.
 
 | Function | Question | librax25 |
 |---|---|---|
-| `nr_config_load_ports` | whether an alias may be longer than six characters or in small letters | reports the line with the longer alias and leaves it out; folds letters to capitals, as for a callsign |
-| `nr_config_get_port` | what the null address gives, since only `axconfig.h` and the manual page's text for all three protocols mention it | `*`, as `ax25_config_get_port` does |
-| `rs_config_get_port` | what the null address gives | the port with that address, as for any other |
 | The functions that read `/proc/net` | what happens when the file is absent | they return null with the `errno` of the failed `open`, and write no message |
 | The same | what a line that cannot be read does | it is left out, without a message |
 | The same | what a number gives that its field has no room for | the nearest number the field can hold |
@@ -332,17 +334,16 @@ test in `lsockemud/tests/libax25.rs` links the same program with
 `libax25` and compares its output with the same file.  The two libraries
 agree when both tests pass.
 
-A second program of the address functions and of the AX.25 port
-functions makes the calls in the table of differences.  It has two files
-of answers, one for each library.  The second programs of the NET/ROM
-and ROSE port functions, and the programs of the kernel's tables, the
-daemon, the serial lines, `ax25common.conf`, the monitor and the streams,
-ask about calls whose answer from `libax25` is not recorded, and only
-librax25 is asked.  In a live test, though, one program for each of the
-readers of `/proc/net`, `daemon_start` and the streams runs once with
-`libax25`'s functions and once with librax25's, and must print the same.
-In another, a program linked with `libax25io` and one linked with
-librax25 send each other compressed lines.
+A second program of the address functions, and one of each protocol's
+port functions, makes the calls in the table of differences.  It has two
+files of answers, one for each library.  The programs of the kernel's
+tables, the daemon, the serial lines, `ax25common.conf`, the monitor and
+the streams ask about calls whose answer from `libax25` is not recorded,
+and only librax25 is asked.  In a live test, though, one program for
+each of the readers of `/proc/net`, `daemon_start` and the streams runs
+once with `libax25`'s functions and once with librax25's, and must print
+the same.  In another, a program linked with `libax25io` and one linked
+with librax25 send each other compressed lines.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.
@@ -351,7 +352,9 @@ The port programs run twice.  In one run there are no interfaces.  In
 the other lsockemud serves some, and in the live test the program is
 linked with `libax25` first and librax25 after it, so that `libax25`'s
 functions are called and reach lsockemud's interfaces through librax25's
-`open` and `ioctl`.
+`open` and `ioctl`.  The programs of `nrports` and `rsports` load each
+file in a process of its own, since `libax25` would add its ports to
+those of the file before.
 
 A program built against `libax25` is also run with librax25 preloaded by
 every other live test of lsockemud: `call`, `listen`, `ax25d`, the

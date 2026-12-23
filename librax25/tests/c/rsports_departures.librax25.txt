@@ -3,5 +3,25 @@ rs_config_load_ports = 1 reported
 d: addr 0000000000 dev d paclen 128 desc "zeros"
 (null): addr 0000000000 dev d paclen 128 desc "zeros"
 rs_config_get_port(0000000000) = d
-rs_config_get_port(NULL) = (null)
-rs_config_get_name(NULL) = (null)
+== null pointers
+rs_config_load_ports = 1
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE"
+rs_config_get_port(NULL) = (null) exit 0
+rs_config_get_name(NULL) = (null) exit 0
+== a first load
+rs_config_load_ports = 2
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+== a load of other ports
+rs_config_load_ports = 3
+rose: addr 3100333333 dev rose paclen 128 desc "the first name again"
+fourth: addr 3100999999 dev fourth paclen 128 desc "the second address again"
+fifth: addr 3100555555 dev fifth paclen 128 desc "a new name and address"
+== a load of no ports
+rs_config_load_ports = 0 EDOM
+== the first ports return
+rs_config_load_ports = 2
+rose: addr 3100123456 dev rose paclen 128 desc "ROSE on 144.390 MHz"
+other: addr 3100999999 dev other paclen 128 desc "a second address"
+== a load of no file
+rs_config_load_ports = 0 ENOENT reported

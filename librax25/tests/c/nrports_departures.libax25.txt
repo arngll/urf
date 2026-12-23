@@ -1,0 +1,37 @@
+== words that are no callsign, alias or length
+nr_config_load_ports = 3 reported
+a: addr KZ_X dev a alias KZNODE paclen 236 desc "the callsign"
+b: addr KZ2X-3 dev b alias KZNODE7 paclen 236 desc "an alias of seven characters"
+d: addr KZ2X-2 dev d alias KZD paclen 236 desc "an alias in small letters"
+(null): addr KZ_X dev a alias KZNODE paclen 236 desc "the callsign"
+nr_config_get_port(zeros) = (null) reported
+nr_config_get_port("", 00) = (null) reported
+== null pointers
+nr_config_load_ports = 1
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM"
+nr_config_get_port(NULL) killed by SIGSEGV
+nr_config_get_name(NULL) killed by SIGSEGV
+== a first load
+nr_config_load_ports = 2
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+== a load of other ports
+nr_config_load_ports = 1 reported
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+fifth: addr KZ2X-5 dev fifth alias FIFTH paclen 236 desc "a new name and callsign"
+== a load of no ports
+nr_config_load_ports = 0 EDOM
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+fifth: addr KZ2X-5 dev fifth alias FIFTH paclen 236 desc "a new name and callsign"
+== the first ports return
+nr_config_load_ports = 0 EDOM reported
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+fifth: addr KZ2X-5 dev fifth alias FIFTH paclen 236 desc "a new name and callsign"
+== a load of no file
+nr_config_load_ports = 0 ENOENT reported
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+fifth: addr KZ2X-5 dev fifth alias FIFTH paclen 236 desc "a new name and callsign"

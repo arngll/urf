@@ -1,8 +1,28 @@
 == words that are no callsign, alias or length
 nr_config_load_ports = 1 reported
-d: addr KZ2X-2 dev d alias KZNODE paclen 236 desc "an alias in small letters"
-(null): addr KZ2X-2 dev d alias KZNODE paclen 236 desc "an alias in small letters"
+d: addr KZ2X-2 dev d alias KZD paclen 236 desc "an alias in small letters"
+(null): addr KZ2X-2 dev d alias KZD paclen 236 desc "an alias in small letters"
 nr_config_get_port(zeros) = *
 nr_config_get_port("", 00) = *
-nr_config_get_port(NULL) = (null)
-nr_config_get_name(NULL) = (null)
+== null pointers
+nr_config_load_ports = 1
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM"
+nr_config_get_port(NULL) = (null) exit 0
+nr_config_get_name(NULL) = (null) exit 0
+== a first load
+nr_config_load_ports = 2
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+== a load of other ports
+nr_config_load_ports = 3
+netrom: addr KZ2X-3 dev netrom alias THIRD paclen 236 desc "the first name again"
+fourth: addr KZ2X-8 dev fourth alias FOURTH paclen 236 desc "the second callsign again"
+fifth: addr KZ2X-5 dev fifth alias FIFTH paclen 236 desc "a new name and callsign"
+== a load of no ports
+nr_config_load_ports = 0 EDOM
+== the first ports return
+nr_config_load_ports = 2
+netrom: addr KZ2X-2 dev netrom alias KZNODE paclen 236 desc "NET/ROM on 144.390 MHz"
+other: addr KZ2X-8 dev other alias OTHER paclen 128 desc "a second node"
+== a load of no file
+nr_config_load_ports = 0 ENOENT reported

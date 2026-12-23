@@ -27,6 +27,21 @@ static inline void remove_ports(const char *title)
 	printf("== %s\n", title);
 }
 
+static inline void in_own_process(void (*calls)(void))
+{
+	int status;
+	pid_t pid;
+
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		calls();
+		leave();
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid || status != 0)
+		exit(1);
+}
+
 static inline void loaded(const char *call, int count, int error)
 {
 	printf("%s = %d", call, count);

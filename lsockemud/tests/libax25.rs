@@ -287,6 +287,13 @@ fn libax25_answers_from_nrports_and_lsockemuds_interfaces_as_librax25_is_tested_
 
 #[test]
 #[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_departs_from_librax25_on_nrports_as_the_design_lists() {
+    let expected = include_str!("../../librax25/tests/c/nrports_departures.libax25.txt");
+    assert_eq!(answers_from_ports("nrports_departures", "nrports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
 fn libax25_answers_from_rsports_as_librax25_is_tested_to() {
     let expected = include_str!("../../librax25/tests/c/rsports.txt");
     assert_eq!(answers_from_ports("rsports", "rsports"), expected);
@@ -298,6 +305,13 @@ fn libax25_answers_from_rsports_and_lsockemuds_interfaces_as_librax25_is_tested_
     let near = support::Lsockemud::rose();
     let expected = include_str!("../../librax25/tests/c/rsports.interfaces.txt");
     assert_eq!(answers_from_ports_and_interfaces(&near, "rsports", "rsports"), expected);
+}
+
+#[test]
+#[ignore = "builds libax25: tools/interop.sh"]
+fn libax25_departs_from_librax25_on_rsports_as_the_design_lists() {
+    let expected = include_str!("../../librax25/tests/c/rsports_departures.libax25.txt");
+    assert_eq!(answers_from_ports("rsports_departures", "rsports"), expected);
 }
 
 fn a_daemon_binds_an_ax25_socket(linking: Linking) {

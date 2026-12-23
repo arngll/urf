@@ -30,8 +30,8 @@ fn ax25d_answers_a_call_through_lsockemud_and_starts_its_service_on_the_socket()
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         format!(
-            "nrconfig: unable to open nrports file {} (No such file or directory)\n\
-             rsconfig: unable to open axports file {} (No such file or directory)\n",
+            "librax25: cannot read {}: No such file or directory (os error 2)\n\
+             librax25: cannot read {}: No such file or directory (os error 2)\n",
             etc_ax25.join("nrports").display(),
             etc_ax25.join("rsports").display()
         )
