@@ -153,8 +153,9 @@ async fn a_web_post_joins_its_poster_on_the_chat_link_and_the_timer_logs_them_ou
 
     let (node, poster) = (id("N7LEM"), id("K9WEB"));
     assert_eq!(
-        [peer.heard().await, peer.heard().await, peer.heard().await],
+        [peer.heard().await, peer.heard().await, peer.heard().await, peer.heard().await],
         [
+            keepalive.clone(),
             LinkMessage::Frame(protocol::frame_join(&node, &poster, "K9WEB", "")),
             LinkMessage::Frame(protocol::frame_topic(&node, &poster, "General")),
             LinkMessage::Frame(protocol::frame_data(&node, &poster, "hello")),
@@ -213,6 +214,7 @@ async fn two_sessions_of_one_address_are_one_user_on_the_chat_link_until_the_las
 
     let (node, w1aw) = (id("N7LEM"), id("W1AW"));
     let expected = [
+        protocol::frame_keepalive(&node, &id("VK2DOT"), VERSION),
         protocol::frame_join(&node, &w1aw, "Hiram", ""),
         protocol::frame_topic(&node, &w1aw, "General"),
         protocol::frame_topic(&node, &w1aw, "DX"),

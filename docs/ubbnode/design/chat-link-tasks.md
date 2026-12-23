@@ -174,4 +174,6 @@ waiting and retries immediately.
 Keepalives are sent from the 10-second timer in the chat task's select
 loop, by `timer_tick()`, which also compares every linked link's told
 set with what it is due.  They go on the circuit's channel like any
-other frame.
+other frame.  The timer first fires as the chat task starts, and every
+10 seconds after that.  A neighbor whose `*RTL` we answer is also sent a
+keepalive then, after the `OK` and what its link is due.
