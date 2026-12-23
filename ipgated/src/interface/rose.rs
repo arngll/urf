@@ -79,7 +79,7 @@ impl Rose {
                     let steered = self.circuits.packet(shell.now(), to, via, packet);
                     self.steer(shell, steered).await;
                 }
-                hosts::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                hosts::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
             }
         }
     }
@@ -95,7 +95,7 @@ impl Rose {
                 },
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
-                circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                circuits::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
                 circuits::Action::Drop => shell.count(Why::Unsent),
             }
         }

@@ -128,7 +128,7 @@ trait Services: Send {
     fn now(&self) -> Instant;
     fn count(&mut self, why: Why);
     fn write(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
-    fn unreachable(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
+    fn unreachable(&mut self, error: Option<&[u8]>) -> impl Future<Output = ()> + Send;
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
     fn next_hop<V: Version>(&mut self, destination: V) -> impl Future<Output = Option<V>> + Send;
     fn mtu(&self, largest: usize);
@@ -474,10 +474,10 @@ where
         self.dropped.add(1, &labels);
     }
 
-    async fn unreachable(&mut self, packet: &[u8]) {
+    async fn unreachable(&mut self, error: Option<&[u8]>) {
         self.count(Why::Unreachable);
-        if !self.tap {
-            self.write(packet).await;
+        if let Some(error) = error.filter(|_| !self.tap) {
+            self.write(error).await;
         }
     }
 

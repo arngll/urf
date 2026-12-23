@@ -290,7 +290,7 @@ impl<V: Family> Arngll<V> {
                         shell.count(refusal::<V>(refused));
                     }
                 }
-                resolve::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                resolve::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
                 resolve::Action::Drop => shell.count(Why::Unsent),
             }
         }

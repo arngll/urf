@@ -16,7 +16,7 @@ pub(crate) enum Action<K> {
     Send { to: K, packet: Bytes },
     Disconnect(K),
     StopReading(u64),
-    Write(Vec<u8>),
+    Unreachable(Option<Vec<u8>>),
     Drop,
 }
 
@@ -82,7 +82,7 @@ impl<K: Ord + Copy> Circuits<K> {
                 vec![Action::Send { to, packet }]
             }
             Some(State::Unreachable { until }) if now < *until => {
-                host_unreachable(via, &packet).map(Action::Write).into_iter().collect()
+                vec![Action::Unreachable(host_unreachable(via, &packet))]
             }
             Some(State::Unreachable { .. }) | None => {
                 self.table.insert(to, State::Connecting { held: Some(Held { via, packet }) });
@@ -120,9 +120,10 @@ impl<K: Ord + Copy> Circuits<K> {
 
     pub(crate) fn failed(&mut self, now: Instant, to: K) -> Vec<Action<K>> {
         let Some(State::Connecting { held }) = self.table.get(&to) else { return vec![] };
-        let unreachable = held.as_ref().and_then(|held| host_unreachable(held.via, &held.packet));
+        let unreachable =
+            held.as_ref().map(|held| Action::Unreachable(host_unreachable(held.via, &held.packet)));
         self.table.insert(to, State::Unreachable { until: now + UNREACHABLE_FOR });
-        unreachable.map(Action::Write).into_iter().collect()
+        unreachable.into_iter().collect()
     }
 
     pub(crate) fn read(&mut self, now: Instant, circuit: u64) {

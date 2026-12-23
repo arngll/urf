@@ -876,7 +876,8 @@ other interfaces are not affected.
 
 A packet that cannot be sent is dropped and counted.  If IP defines an
 ICMP error for the failure, as it does for an unreachable neighbor,
-ipgated writes one to the device.  An interface carries only one version
+ipgated writes one to the device, and it counts the packet whether or not
+IP allows an error for it.  An interface carries only one version
 of IP.  A packet from the device that is not of that version is dropped
 before any of the link layers' modules sees it, and counted as not IPv4,
 or not IPv6.  A packet from the air that cannot be parsed as what its

@@ -45,7 +45,7 @@ pub(crate) enum Action<P, H> {
     Ask { target: P, from: P },
     Answer { target: P, asker: Option<(P, H)> },
     Send { to: H, via: P, packet: Bytes },
-    Write(Vec<u8>),
+    Unreachable(Option<Vec<u8>>),
     Drop,
 }
 
@@ -143,7 +143,7 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
             Entry::Fixed { shunned: Some(until), .. } | Entry::Unreachable { until }
                 if now < until =>
             {
-                unreachable(next_hop, &packet).into_iter().collect()
+                vec![unreachable(next_hop, &packet)]
             }
             Entry::Fixed { station, .. } | Entry::Read { station } => {
                 vec![Action::Send { to: station, via: next_hop, packet }]
@@ -222,7 +222,7 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
         if self.doubt(now, station).contains(&via) {
             return self.wait(now, ours, via, packet);
         }
-        unreachable(via, &packet).into_iter().collect()
+        vec![unreachable(via, &packet)]
     }
 
     fn doubt(&mut self, now: Instant, station: H) -> Vec<P> {
@@ -264,7 +264,7 @@ impl<P: Family<H>, H: Copy + PartialEq> Resolve<P, H> {
                 actions.extend(ask(ours, at));
             } else if let Some(waiting) = self.waiting.remove(&at) {
                 self.table.insert(at, Entry::Unreachable { until: now + UNREACHABLE_FOR });
-                actions.extend(unreachable(at, &waiting.packet));
+                actions.push(unreachable(at, &waiting.packet));
             }
         }
         actions
@@ -306,8 +306,8 @@ pub(crate) fn station_at(address: Ipv6Addr) -> Option<arngll::Address> {
     arngll::Eui64::from(identifier.to_be_bytes()).ham_addr().and_then(arngll::Address::of)
 }
 
-fn unreachable<P: Family<H>, H>(next_hop: P, packet: &[u8]) -> Option<Action<P, H>> {
-    P::unreachable(next_hop, packet).map(Action::Write)
+fn unreachable<P: Family<H>, H>(next_hop: P, packet: &[u8]) -> Action<P, H> {
+    Action::Unreachable(P::unreachable(next_hop, packet))
 }
 
 pub(crate) fn host_unreachable(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {

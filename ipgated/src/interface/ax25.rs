@@ -231,8 +231,8 @@ impl Ax25 {
                     Ok(())
                 }
                 resolve::Action::Send { to, packet, .. } => self.side.send(to, packet).await,
-                resolve::Action::Write(unreachable) => {
-                    shell.unreachable(&unreachable).await;
+                resolve::Action::Unreachable(error) => {
+                    shell.unreachable(error.as_deref()).await;
                     Ok(())
                 }
                 resolve::Action::Drop => Err(Dropped::Unsent),
@@ -263,7 +263,7 @@ impl Ax25 {
                 circuits::Action::Send { to, packet } => sent(shell, self.side.write(to, packet)),
                 circuits::Action::Disconnect(to) => self.side.disconnect(to),
                 circuits::Action::StopReading(circuit) => self.side.stop_reading(circuit),
-                circuits::Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                circuits::Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
                 circuits::Action::Drop => shell.count(Why::Unsent),
             }
         }

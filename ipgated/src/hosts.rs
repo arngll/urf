@@ -11,7 +11,7 @@ use crate::resolve::{UNREACHABLE_FOR, host_unreachable};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action<A> {
     Send { to: A, via: Ipv4Addr, packet: Bytes },
-    Write(Vec<u8>),
+    Unreachable(Option<Vec<u8>>),
 }
 
 #[derive(Debug, Clone)]
@@ -21,7 +21,7 @@ pub(crate) struct Hosts<A> {
 }
 
 fn unreachable<A>(next_hop: Ipv4Addr, packet: &[u8]) -> Vec<Action<A>> {
-    host_unreachable(next_hop, packet).map(Action::Write).into_iter().collect()
+    vec![Action::Unreachable(host_unreachable(next_hop, packet))]
 }
 
 impl<A: Clone + PartialEq> Hosts<A> {

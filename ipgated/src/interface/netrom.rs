@@ -62,7 +62,7 @@ impl Netrom {
         for action in actions {
             match action {
                 Action::Send { to, via, packet } => self.send(shell, to, via, packet).await,
-                Action::Write(unreachable) => shell.unreachable(&unreachable).await,
+                Action::Unreachable(error) => shell.unreachable(error.as_deref()).await,
             }
         }
     }
