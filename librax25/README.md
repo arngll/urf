@@ -55,6 +55,13 @@ make the ordinary system call first, and ask lsockemud only for what the
 Unix-domain socket cannot tell the program, such as the sender's address
 or the error that ended a connection.
 
+librax25 also defines functions of libax25, the library that programs
+for Linux's AX.25 sockets use to read callsigns and the station's port
+files, so that such a program does not need libax25 for them.
+[Their design](../docs/lsockemud/design/libax25-api.md) says which
+functions it has so far and how they differ from libax25's.  A program
+that also calls the others is linked with libax25 after librax25.
+
 The `wire` directory holds a second crate, `rax25-wire`.  It defines
 the messages that librax25 and lsockemud exchange and the names that
 lsockemud gives its sockets, along with the code that encodes and

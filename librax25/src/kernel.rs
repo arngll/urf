@@ -338,6 +338,14 @@ pub(crate) fn pread(fd: c_int, buffer: &mut [u8], offset: off_t) -> ssize_t {
     }
 }
 
+pub(crate) fn write(fd: c_int, data: &[u8]) -> ssize_t {
+    // SAFETY: `data` is a slice, so it is valid for reads of its own length,
+    // and the kernel only reads it.
+    unsafe {
+        libc::syscall(libc::SYS_write, c_long::from(fd), data.as_ptr(), data.len()) as ssize_t
+    }
+}
+
 pub(crate) unsafe fn sendmsg(fd: c_int, message: *const msghdr, flags: c_int) -> ssize_t {
     // SAFETY: The caller of `sendmsg` promises that `message` is a valid
     // `msghdr` that names memory valid for reads, and the kernel only reads.

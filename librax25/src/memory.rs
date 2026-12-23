@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use std::ffi::CStr;
 use std::{ptr, slice};
 
-use libc::c_void;
+use libc::{c_char, c_void};
 
 use crate::errno::Errno;
 
@@ -18,6 +19,16 @@ pub(crate) unsafe fn octets<'a>(pointer: *const c_void, length: usize) -> Result
     // them while the slice is in use. We checked above that it is not null, and
     // a `u8` has no alignment to meet.
     Ok(unsafe { slice::from_raw_parts(pointer.cast(), length) })
+}
+
+pub(crate) unsafe fn string<'a>(pointer: *const c_char) -> Option<&'a [u8]> {
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: `pointer` is not null, as we checked above, and the caller of
+    // `string` promises that it is a null-terminated string that nothing writes
+    // while the slice is in use.
+    Some(unsafe { CStr::from_ptr(pointer) }.to_bytes())
 }
 
 pub(crate) unsafe fn write(data: &[u8], pointer: *mut c_void) -> Result<(), Errno> {

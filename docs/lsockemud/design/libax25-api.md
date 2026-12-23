@@ -28,7 +28,7 @@ gains them a whole group at a time:
 
 | Group | Declared in | In librax25 |
 |---|---|---|
-| Addresses | `axlib.h` | not yet |
+| Addresses | `axlib.h` | yes |
 | AX.25 ports | `axconfig.h` | not yet |
 | NET/ROM ports | `nrconfig.h` | not yet |
 | ROSE ports | `rsconfig.h` | not yet |
@@ -184,6 +184,11 @@ own documentation.
 
 | Function | Input | `libax25` | librax25 |
 |---|---|---|---|
+| `ax25_aton_entry` and the functions that read a path | `KZ2Y-4294967297` | reads the SSID as 1, because the number overflows an `int` | refuses it: the SSID is not between 0 and 15 |
+| The same | an address that is refused, such as `KZ2Y-16` | has already written part of the address to the caller's buffer | writes nothing |
+| `ax25_aton` | white space after the last word, as in `"KZ2Y VIA RELAY  "` or a line that ends in CR and LF | adds a digipeater with a blank callsign, unless the white space is one character | takes only the digipeaters that are there |
+| `ax25_aton_arglist` | a list with no words | returns 72, with an address it has not written and a count of -1 digipeaters | returns -1 with a message |
+| All but `strupr` and `strlwr` | a null pointer | crashes | returns -1 with a message where the function reads text; `ax25_ntoa` and `rose_ntoa` return the empty string, `ax25_cmp` and `rose_cmp` return 1, and `ax25_validate` returns 0 |
 
 ## Testing
 
