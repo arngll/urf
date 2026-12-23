@@ -73,12 +73,11 @@ proptest! {
 
     #[test]
     fn a_name_is_one_word_the_wire_can_hold(text in any::<String>()) {
-        match Name::parse(&text).map(|name| name.to_string()) {
-            Some(name) => {
-                prop_assert!(!name.is_empty() && name.chars().count() <= 10);
-                prop_assert!(!name.contains(char::is_whitespace));
-            }
-            None => prop_assert_eq!(text.trim(), ""),
+        if let Some(name) = Name::parse(&text).map(|name| name.to_string()) {
+            prop_assert!(!name.is_empty() && name.chars().count() <= 10);
+            prop_assert!(!name.contains(char::is_whitespace));
+        } else {
+            prop_assert_eq!(text.trim(), "");
         }
     }
 
