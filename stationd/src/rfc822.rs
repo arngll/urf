@@ -303,6 +303,12 @@ mod tests {
             #![proptest_config(ProptestConfig::with_cases(1024))]
 
             #[test]
+            fn a_message_id_reads_back_as_its_number(number in any::<u32>()) {
+                let written = message_id(message::Id(number), &node());
+                prop_assert_eq!(parse_message_id(&written, &node()), Some(message::Id(number)));
+            }
+
+            #[test]
             fn any_text_is_content(
                 text in any::<String>(),
                 headers in "([A-Za-z-]{1,12}: [^\r\n]{0,40}\r\n){0,5}",
