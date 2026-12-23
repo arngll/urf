@@ -481,8 +481,8 @@ const VERSION: &[u8; 12] = b"LEVEL3_V2.1 ";
 pub struct Flags {
     /// `$N`: does INP.
     pub inp: bool,
-    /// `$M`: the longest target time it takes, in seconds (LinBPQ).
-    pub max_rtt: Option<u32>,
+    /// `$M`: the longest target time it takes, in units of 10 ms (LinBPQ).
+    pub max_rtt: Option<Duration>,
     /// `$H`: the most hops it takes (LinBPQ).
     pub max_hops: Option<u8>,
     /// `$I`: IP frames of these versions are accepted on the interlink.
@@ -514,7 +514,7 @@ impl Flags {
         let rest = String::from_utf8_lossy(rest);
         match kind {
             b'N' => self.inp = true,
-            b'M' => self.max_rtt = rest.parse().ok(),
+            b'M' => self.max_rtt = rest.parse().ok().map(of_ticks),
             b'H' => self.max_hops = rest.parse().ok(),
             b'I' => self.ip = Some(rest.into_owned()),
             _ => {}
@@ -524,7 +524,7 @@ impl Flags {
     fn encode(&self) -> String {
         let mut words = Vec::new();
         if let Some(max_rtt) = self.max_rtt {
-            words.push(format!("$M{max_rtt}"));
+            words.push(format!("$M{}", max_rtt.as_millis() / 10));
         }
         if self.inp {
             words.push("$N".to_owned());

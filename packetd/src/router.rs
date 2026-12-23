@@ -771,7 +771,7 @@ impl Router {
             software: SOFTWARE,
             flags: Flags {
                 inp: true,
-                max_rtt: Some(u32::try_from(inp3.max_rtt.as_secs()).unwrap_or(u32::MAX)),
+                max_rtt: Some(inp3.max_rtt),
                 max_hops: Some(inp3.max_hops),
                 ip: None,
             },
@@ -1658,7 +1658,7 @@ fn peer_of(probe: &Probe, transport: Duration) -> Peer {
     let flags = probe.neighbor().map(|about| &about.flags);
     let max_hops = flags.and_then(|flags| flags.max_hops);
     let max_rtt = flags.and_then(|flags| flags.max_rtt);
-    Peer::new(transport, max_hops, max_rtt.map(|secs| Duration::from_secs(u64::from(secs))))
+    Peer::new(transport, max_hops, max_rtt)
 }
 
 fn transport_of(

@@ -2496,8 +2496,8 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
 - **`RttMessage`**: LinBPQ's 236-byte `_RTTMSG` text: `L3RTT:`, four
   stamps right-aligned in ten columns (sent, SRTT, last RTT, id, all
   in 10 ms), the alias, `LEVEL3_V2.1 `, nine bytes of software, and
-  twenty of flags (`$N` INP capable, `$M` max RTT, `$H` max hops,
-  `$I` IP).  It goes as a NET/ROM Information frame (opcode 0x05,
+  twenty of flags (`$N` INP capable, `$M` max RTT in 10 ms, `$H` max
+  hops, `$I` IP).  It goes as a NET/ROM Information frame (opcode 0x05,
   circuit 0/0, TTL 2) to `L3RTT`, and the neighbor reflects it
   unchanged with the TTL down by one.  The opcode 0x00 family is
   TheNet's, not this.
