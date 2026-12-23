@@ -282,6 +282,7 @@ use urf::auth;
 use urf::serve;
 use urf::serve::Error;
 use urf::serve::Lines;
+use urf::store::StoreError;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
@@ -360,16 +361,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let refused = self.session.confirm_auth(None);
             return Ok(self.line(&refused).await?);
         }
-        let entries = match self.messages.list_for_user(
-            &operator,
-            message::Id(0),
-            urf::store::message::LIST_LIMIT,
-        ) {
-            Ok(headers) => headers
-                .iter()
-                .zip(1..)
-                .map(|(h, seq)| MailboxEntry { seq, msg_id: h.id, size: h.body_length })
-                .collect(),
+        let entries = match self.entries(&operator) {
+            Ok(entries) => entries,
             Err(e) => {
                 log::error!("POP3 store error: {e}");
                 return Ok(self.line("-ERR [SYS/TEMP] Server error").await?);
@@ -377,6 +370,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         };
         let answer = self.session.confirm_auth(Some((operator, entries)));
         Ok(self.line(&answer).await?)
+    }
+
+    fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
+        let limit = urf::store::message::LIST_LIMIT;
+        let headers = self.messages.list_for_user(operator, message::Id(0), limit)?;
+        let entries = headers
+            .iter()
+            .zip(1..)
+            .map(|(header, seq)| {
+                let body = self.messages.read_body(header.id).unwrap_or_else(|e| {
+                    log::error!("POP3 store error for message #{}: {e}", header.id);
+                    String::new()
+                });
+                let size = full_text(header, &body, self.node_id).len();
+                MailboxEntry { seq, msg_id: header.id, size }
+            })
+            .collect();
+        Ok(entries)
     }
 
     /// Write a message as RFC 822 text: all of it, or its headers and the
@@ -400,17 +411,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
             }
         };
-        let headers = crate::rfc822::headers(&header, self.node_id);
-        let full = format!("{headers}\r\n{body}");
         let text: String = match top {
             None => {
+                let full = full_text(&header, &body, self.node_id);
                 stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
                 full
             }
             Some(lines) => {
                 stream.write_all(b"+OK\r\n").await?;
                 let body: Vec<&str> = body.lines().take(lines).collect();
-                format!("{headers}\r\n{}", body.join("\r\n"))
+                crate::rfc822::render(&header, &body.join("\r\n"), self.node_id)
             }
         };
         crate::wire::write_dot_stuffed(stream, &text).await
@@ -423,6 +433,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             log::error!("POP3 kill_by_ids: {e}");
         }
     }
+}
+
+fn full_text(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+    let body: String = body.lines().flat_map(|line| [line, "\r\n"]).collect();
+    crate::rfc822::render(header, &body, node_id)
 }
 
 #[cfg(test)]
