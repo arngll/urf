@@ -282,18 +282,19 @@ def compare($base; $now; $scope):
 
 def compare($base; $now): compare($base; $now; null);
 
-# The baseline $base with its entries for the crates in $scope replaced
-# by those of $now.  With no $base, it is $now alone.
+# The baseline $base with its functions in the crates in $scope replaced
+# by those of $now, and its clone counts too when $scope is null.  With no
+# $base, it is what $now has of these.
 def rebase($base; $now; $scope):
-  if $base == null then $now | del(.files)
-  else ($base | valid_baseline)
-    | .analyzer = $now.analyzer
-    | .functions = ((.functions | with_entries(select(.key | in_scope($scope) | not)))
-                    + $now.functions)
-    | .tests = ((.tests | with_entries(select(.key | in_scope($scope) | not))) + $now.tests)
-    | .clones += $now.clones
-    | .test_clones += $now.test_clones
-  end
+  ($base // {analyzer: $now.analyzer, functions: {}, tests: {}, clones: {}, test_clones: {}}
+   | valid_baseline)
+  | .analyzer = $now.analyzer
+  | .functions = ((.functions | with_entries(select(.key | in_scope($scope) | not)))
+                  + $now.functions)
+  | .tests = ((.tests | with_entries(select(.key | in_scope($scope) | not))) + $now.tests)
+  | if $scope == null
+    then .clones += $now.clones | .test_clones += $now.test_clones
+    else . end
   | {analyzer, clones: (.clones | sorted_object), test_clones: (.test_clones | sorted_object),
      functions: (.functions | sorted_object), tests: (.tests | sorted_object)};
 

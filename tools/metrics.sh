@@ -28,7 +28,9 @@
 # the comparison passes: improvements, removed functions, and new
 # ones within their limits.  --force records it whatever the comparison
 # says, as when the baseline was taken under a layout or analyzer that
-# no longer exists.  A baseline change belongs in a commit of its own.
+# no longer exists.  With -p it leaves the clone counts as they were,
+# since only a run of every crate sees the clones between crates.  A
+# baseline change belongs in a commit of its own.
 #
 # JSON on stdout.  Exit 0 clean, 2 blocked, 1 the tool failed.
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1

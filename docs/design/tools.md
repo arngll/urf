@@ -110,7 +110,10 @@ in different crates counts against the crate of the first file, and only
 when every crate is measured.  A run narrowed with `-p` counts the clones
 inside each crate that it measures, so naming a second crate does not
 change the first one's count, and only a run of the whole workspace finds
-a clone between two crates.
+a clone between two crates.  Such a narrowed count may be too low, so
+`--rebaseline` with `-p` records the functions of the crates it measures
+and leaves every clone count in the baseline as it was.  Recording a
+change in the clone counts takes a `--rebaseline` of the whole workspace.
 
 `helper-target.sh` is not run on its own.  The scripts that build a
 helper program with cargo source it, so that a helper built during a
