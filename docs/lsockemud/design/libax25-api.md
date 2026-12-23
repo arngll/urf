@@ -35,7 +35,7 @@ has every group:
 | The kernel's tables | `procutils.h` | yes |
 | Daemons, serial lines and the loop port | `daemon.h`, `ttyutils.h`, `axcommon.h` | yes |
 | The monitor | `axmon.h` | yes, for the kernel's packet socket |
-| Buffered input and output | `ax25io.h` | yes, without compression |
+| Buffered input and output | `ax25io.h` | yes |
 
 A program can use the two libraries together, so a group must be whole.
 Suppose librax25 had `ax25_config_load_ports` and not
@@ -70,10 +70,15 @@ alone, which lsockemud serves.  `axmon_open` therefore gives a program
 one source or none, the mask of `axmon_open_mask` has no effect, as the
 header says of a packet socket, and `axmon_framed` always answers 0.
 
-`axio_compr` turns on compression of a stream.  Neither the header nor
-the manual pages say what the compressed stream looks like, and a guess
-would produce octets that the far end cannot read.  librax25 therefore
-fails the call with `EOPNOTSUPP`, and the stream goes on uncompressed.
+`axio_compr` turns on compression of a stream, in both directions, until
+the stream is ended.  Each direction is then one zlib stream (RFC 1950)
+that never ends.  Text is translated first and compressed after, at the
+highest level, and the packet length counts compressed octets.
+`axio_flush` does a partial flush of the compressor before it sends the
+packets, so that the far end can read everything written so far.  Once
+either direction has failed, every later read, write and flush of the
+stream fails with the same `errno`, which is one of the `ZERR_`
+constants of `ax25io.h`.
 
 ## Provenance
 
@@ -139,12 +144,16 @@ files, and is what the unit tests and the property tests exercise.
   shell has the buffers and the calls to `read` and `write`.  The
   structure that `ax25io.h` declares is the first part of a larger one,
   which also holds what the core remembers between two octets.
+  `stream::compression` has the compressor, the decompressor and the
+  failure that both directions share.  They are in the larger structure
+  too.  `zptr` points to them while compression is on and is null
+  otherwise, but librax25 never follows it.
 - `field` puts text in the fixed character fields of these structures
   and takes it out again.
 
 librax25 does not use `urf`'s types for callsigns and ROSE addresses.
 [The layering](../../design/layering.md) keeps its dependencies to
-`libc`, `rustix` and `rax25-wire`, because it runs inside other people's
+`libc`, `rustix`, `flate2` and `rax25-wire`, because it runs inside other people's
 programs.  The two also differ in what they accept: `libax25` reads the
 empty string as the null address and a trailing `*` as a digipeater that
 has repeated the frame, and `urf`'s `station::Id` refuses both.
@@ -297,6 +306,12 @@ table says.  The tests ask only librax25 about these calls.
 | `axio_tnmode` | which telnet options are accepted | echo, after `axio_tn_will_echo`, and line mode, after `axio_tn_do_linemode`; every other is refused at once |
 | The same | what a carriage return and a null octet mean | the end of a line, as a telnet client may send for the return key |
 | `axio_tn_will_echo`, `axio_tn_wont_echo`, `axio_tn_do_linemode` | what they do before `axio_tnmode`, and when the command is sent | they write nothing and return 0; the command waits in the buffer with the rest of the output |
+| `axio_compr` | what happens to output that was written before the call and not yet sent, and to input that was received and not yet read | the output is sent as it is, ahead of the compressed octets; the input is taken to be compressed |
+| `axio_flush` | what it returns when compression is on | the number of compressed octets it sent; 0, with nothing sent, when nothing was written since the last flush, even if that is the first |
+| The functions that write | whether they fail too, once compression or decompression has failed | they do, with the same `errno` |
+| The functions that read | what happens to text that comes before the corrupt octets or the end of the zlib stream | it is returned first |
+| The same | what a zlib stream with a preset dictionary gives | `ZERR_DATA_ERROR` |
+| The same, and those that write | when `ZERR_MEM_ERROR` is given | never; Rust ends the program when there is no memory |
 | `axio_cmpeol` | what it returns | 0 when the two ends of line are the same, and otherwise -1 or 1 |
 | `axio_end`, `axio_end_all` | what happens to waiting output and to the descriptors | the output is written if it can be, and the descriptors stay open |
 | `get_call` | whether the callsign has an SSID of zero | it is as the kernel's file writes it |
@@ -322,6 +337,8 @@ ask about calls whose answer from `libax25` is not recorded, and only
 librax25 is asked.  In a live test, though, one program for each of the
 readers of `/proc/net`, `daemon_start` and the streams runs once with
 `libax25`'s functions and once with librax25's, and must print the same.
+In another, a program linked with `libax25io` and one linked with
+librax25 send each other compressed lines.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.

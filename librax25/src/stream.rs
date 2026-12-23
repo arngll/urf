@@ -7,6 +7,7 @@ use std::ptr;
 
 use libc::{c_int, c_uchar};
 
+mod compression;
 #[cfg(not(test))]
 mod shell;
 mod telnet;

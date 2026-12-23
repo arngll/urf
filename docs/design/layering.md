@@ -193,8 +193,8 @@ or started with it preloaded.  The library defines `socket`, `bind`,
 `open` and the other C library functions through which such a program
 would reach the kernel's implementation, and it asks lsockemud about
 each call on one of its sockets.  Because it runs inside other people's
-programs, it depends only on the `libc` and `rustix` crates and on
-`rax25-wire`, and nothing it links may itself call one of the functions
+programs, it depends only on the `libc`, `rustix` and `flate2` crates
+and on `rax25-wire`, and nothing it links may itself call one of the functions
 it replaces.  Its tests run C programs built with the library and play
 lsockemud's side of the service socket themselves.  The tests that start
 a real lsockemud, against urf's test double of packetd, are lsockemud's.

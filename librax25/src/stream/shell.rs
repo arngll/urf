@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use libc::{c_char, c_int, size_t};
 
+use super::compression::{Compression, Failure};
 use super::telnet::{DO_LINEMODE, IAC, WILL_ECHO, WONT_ECHO};
 use super::{BUFFER, Character, GATEWAY, Input, Stream, TEXT, is_packet_length};
 use crate::errno::{Errno, preserving_errno, returned};
@@ -28,6 +29,7 @@ unsafe extern "C" {
 struct Open {
     stream: Stream,
     input: Input,
+    compression: Option<Box<Compression>>,
 }
 
 struct Streams(*mut Stream);
@@ -54,7 +56,8 @@ pub unsafe extern "C" fn axio_init(
     };
     let mut streams = streams();
     stream.next = streams.0;
-    streams.0 = Box::into_raw(Box::new(Open { stream, input: Input::default() })).cast();
+    let open = Open { stream, input: Input::default(), compression: None };
+    streams.0 = Box::into_raw(Box::new(open)).cast();
     streams.0
 }
 
@@ -68,7 +71,7 @@ pub unsafe extern "C" fn axio_end(io: *mut Stream) {
         // made with `Box::into_raw`. It is no longer in the list, so nothing
         // else will free it.
         let mut open = unsafe { Box::from_raw(io.cast::<Open>()) };
-        let _ = flush(&mut open.stream);
+        let _ = flush(&mut open);
     }
 }
 
@@ -87,8 +90,18 @@ pub extern "C" fn axio_end_all() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn axio_compr(_: *mut Stream, on: c_int) -> c_int {
-    if on == 0 { 0 } else { returned(Err(Errno(libc::EOPNOTSUPP))) }
+pub unsafe extern "C" fn axio_compr(io: *mut Stream, on: c_int) -> c_int {
+    // SAFETY: The caller of `axio_compr` must pass what `with` needs.
+    unsafe {
+        with(io, |open| {
+            if on != 0 {
+                let compression =
+                    open.compression.get_or_insert_with(|| Box::new(Compression::new()));
+                open.stream.zptr = ptr::from_mut(&mut **compression).cast();
+            }
+            Ok(0)
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -142,7 +155,7 @@ pub unsafe extern "C" fn axio_tn_do_linemode(io: *mut Stream) -> c_int {
     unsafe {
         with(io, |open| {
             open.stream.tn_linemode = 1;
-            negotiate(&mut open.stream, &DO_LINEMODE)
+            negotiate(open, &DO_LINEMODE)
         })
     }
 }
@@ -153,7 +166,7 @@ pub unsafe extern "C" fn axio_tn_will_echo(io: *mut Stream) -> c_int {
     unsafe {
         with(io, |open| {
             open.stream.tn_echo = 1;
-            negotiate(&mut open.stream, &WILL_ECHO)
+            negotiate(open, &WILL_ECHO)
         })
     }
 }
@@ -164,7 +177,7 @@ pub unsafe extern "C" fn axio_tn_wont_echo(io: *mut Stream) -> c_int {
     unsafe {
         with(io, |open| {
             open.stream.tn_echo = 0;
-            negotiate(&mut open.stream, &WONT_ECHO)
+            negotiate(open, &WONT_ECHO)
         })
     }
 }
@@ -172,7 +185,7 @@ pub unsafe extern "C" fn axio_tn_wont_echo(io: *mut Stream) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn axio_flush(io: *mut Stream) -> c_int {
     // SAFETY: The caller of `axio_flush` must pass what `with` needs.
-    unsafe { with(io, |open| flush(&mut open.stream)) }
+    unsafe { with(io, flush) }
 }
 
 #[unsafe(no_mangle)]
@@ -181,7 +194,7 @@ pub unsafe extern "C" fn axio_putc(value: c_int, io: *mut Stream) -> c_int {
     unsafe {
         with(io, |open| {
             let character = open.stream.character(value);
-            put(&mut open.stream, character)?;
+            put(open, character)?;
             Ok(match character {
                 Character::EndOfLine => value,
                 Character::Octet(octet) => c_int::from(octet),
@@ -197,7 +210,7 @@ pub unsafe extern "C" fn axio_puts(text: *const c_char, io: *mut Stream) -> c_in
     // `text` before we return.
     unsafe {
         let text = memory::string(text);
-        with(io, |open| put_text(&mut open.stream, text.ok_or(Errno(libc::EFAULT))?))
+        with(io, |open| put_text(open, text.ok_or(Errno(libc::EFAULT))?))
     }
 }
 
@@ -211,7 +224,7 @@ pub unsafe extern "C" fn axio_printf(
     // arguments it asks for, as for `printf`, and an `io` that `with` accepts.
     unsafe {
         let text = formatted(format, arguments);
-        with(io, |open| put_text(&mut open.stream, &text?))
+        with(io, |open| put_text(open, &text?))
     }
 }
 
@@ -282,6 +295,14 @@ pub unsafe extern "C-unwind" fn axio_getline(io: *mut Stream) -> *mut c_char {
     }
 }
 
+impl Stream {
+    fn unread(&self) -> &[u8] {
+        let start = usize::try_from(self.iptr).unwrap_or(BUFFER);
+        let end = usize::try_from(self.size).unwrap_or(0);
+        self.ibuf.get(start..end).unwrap_or_default()
+    }
+}
+
 impl Streams {
     unsafe fn remove(&mut self, io: *mut Stream) -> bool {
         let mut link = &raw mut self.0;
@@ -331,11 +352,11 @@ fn next_character(open: &mut Open) -> Option<Character> {
         if let Some(character) = open.input.next() {
             return Some(character);
         }
-        match next_octet(&mut open.stream) {
+        match next_octet(open) {
             Ok(Some(octet)) => {
                 if let Some(request) = open.input.hear(octet, &open.stream.ends()) {
                     let answer = request.answer(&mut open.stream);
-                    send_answer(&mut open.stream, &answer);
+                    send_answer(open, &answer);
                 }
             }
             Ok(None) => {
@@ -354,72 +375,116 @@ fn next_character(open: &mut Open) -> Option<Character> {
     }
 }
 
-fn next_octet(stream: &mut Stream) -> Result<Option<u8>, Errno> {
-    if stream.iptr >= stream.size {
-        // SAFETY: `ibuf` is an array of `BUFFER` octets that we have borrowed
-        // mutably. If the thread is cancelled in `read`, the unwinding crosses
-        // only frames of functions that hold no value with a destructor.
-        let received = unsafe { read(stream.ifd, stream.ibuf.as_mut_ptr().cast(), BUFFER) };
-        if received < 0 {
-            return Err(Errno::last());
+fn next_octet(open: &mut Open) -> Result<Option<u8>, Errno> {
+    loop {
+        let mut unread = open.stream.unread();
+        let octet = match &mut open.compression {
+            Some(compression) => compression.next(&mut unread),
+            None => Ok(unread.split_off_first().copied()),
+        };
+        open.stream.iptr = open.stream.size - unread.len() as c_int;
+        if let Some(octet) = octet? {
+            return Ok(Some(octet));
         }
-        stream.iptr = 0;
-        stream.size = received as c_int;
+        if !receive(&mut open.stream)? {
+            return Ok(None);
+        }
     }
-    if stream.size == 0 {
-        return Ok(None);
-    }
-    let octet = usize::try_from(stream.iptr).ok().and_then(|at| stream.ibuf.get(at)).copied();
-    stream.iptr += 1;
-    Ok(octet)
 }
 
-fn send_answer(stream: &mut Stream, answer: &[u8]) {
+fn receive(stream: &mut Stream) -> Result<bool, Errno> {
+    // SAFETY: `ibuf` is an array of `BUFFER` octets that we have borrowed
+    // mutably. If the thread is cancelled in `read`, the unwinding crosses only
+    // frames of functions that hold no value with a destructor.
+    let received = unsafe { read(stream.ifd, stream.ibuf.as_mut_ptr().cast(), BUFFER) };
+    if received < 0 {
+        return Err(Errno::last());
+    }
+    stream.iptr = 0;
+    stream.size = received as c_int;
+    Ok(received > 0)
+}
+
+fn send_answer(open: &mut Open, answer: &[u8]) {
     if !answer.is_empty() {
         preserving_errno(|| {
-            let _ = append(stream, answer).and_then(|()| flush(stream));
+            let _ = write(open, answer).and_then(|()| flush(open));
         });
     }
 }
 
-fn negotiate(stream: &mut Stream, request: &[u8]) -> Result<c_int, Errno> {
-    if stream.telnetmode != 0 {
-        append(stream, request)?;
+fn negotiate(open: &mut Open, request: &[u8]) -> Result<c_int, Errno> {
+    if open.stream.telnetmode != 0 {
+        write(open, request)?;
     }
     Ok(0)
 }
 
-fn put_text(stream: &mut Stream, text: &[u8]) -> Result<c_int, Errno> {
+fn put_text(open: &mut Open, text: &[u8]) -> Result<c_int, Errno> {
     for &octet in text {
-        put(stream, stream.character(octet.into()))?;
+        put(open, open.stream.character(octet.into()))?;
     }
     Ok(text.len() as c_int)
 }
 
-fn put(stream: &mut Stream, character: Character) -> Result<(), Errno> {
+fn put(open: &mut Open, character: Character) -> Result<(), Errno> {
     match character {
         Character::EndOfLine => {
-            let eol = stream.eol;
-            let length = stream.eol().len();
-            append(stream, &eol[..length])
+            let eol = open.stream.eol;
+            let length = open.stream.eol().len();
+            write(open, &eol[..length])
         }
-        Character::Octet(IAC) if stream.telnetmode != 0 => append(stream, &[IAC, IAC]),
-        Character::Octet(octet) => append(stream, &[octet]),
+        Character::Octet(IAC) if open.stream.telnetmode != 0 => write(open, &[IAC, IAC]),
+        Character::Octet(octet) => write(open, &[octet]),
     }
 }
 
-fn append(stream: &mut Stream, octets: &[u8]) -> Result<(), Errno> {
-    for &octet in octets {
-        if stream.optr >= stream.paclen {
-            flush(stream)?;
+fn write(open: &mut Open, text: &[u8]) -> Result<(), Errno> {
+    match &mut open.compression {
+        Some(compression) => {
+            compression.check()?;
+            fill_packets_from(compression, &mut open.stream)?;
+            compression.write(text)?;
         }
-        stream.obuf[stream.optr as usize] = octet;
-        stream.optr += 1;
+        None => {
+            fill_packets(&mut open.stream, text)?;
+        }
     }
     Ok(())
 }
 
-fn flush(stream: &mut Stream) -> Result<c_int, Errno> {
+fn flush(open: &mut Open) -> Result<c_int, Errno> {
+    let mut sent = 0;
+    if let Some(compression) = &mut open.compression {
+        compression.flush()?;
+        sent += fill_packets_from(compression, &mut open.stream)?;
+    }
+    sent += send_packets(&mut open.stream)?;
+    Ok(sent)
+}
+
+fn fill_packets_from(compression: &mut Compression, stream: &mut Stream) -> Result<c_int, Errno> {
+    let mut sent = 0;
+    while let Some(&octet) = compression.output.front() {
+        sent += fill_packets(stream, &[octet])?;
+        compression.output.pop_front();
+    }
+    Ok(sent)
+}
+
+fn fill_packets(stream: &mut Stream, octets: &[u8]) -> Result<c_int, Errno> {
+    let mut sent = 0;
+    for &octet in octets {
+        if stream.optr >= stream.paclen {
+            sent += send_packets(stream)?;
+        }
+        stream.obuf[stream.optr as usize] = octet;
+        stream.optr += 1;
+    }
+    Ok(sent)
+}
+
+fn send_packets(stream: &mut Stream) -> Result<c_int, Errno> {
     let mut total = 0;
     while stream.optr > 0 {
         let waiting = stream.optr as usize;
@@ -434,6 +499,12 @@ fn flush(stream: &mut Stream) -> Result<c_int, Errno> {
         total += written as c_int;
     }
     Ok(total)
+}
+
+impl From<Failure> for Errno {
+    fn from(failure: Failure) -> Self {
+        Self(failure.errno())
+    }
 }
 
 unsafe fn formatted(format: *const c_char, arguments: VaList<'_>) -> Result<Vec<u8>, Errno> {

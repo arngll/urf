@@ -13,6 +13,7 @@ name = "rax25"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 libc.workspace = true
 rax25-wire = { path = "wire" }
 rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
