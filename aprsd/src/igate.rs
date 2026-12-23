@@ -1194,6 +1194,19 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_heard_on_rf_ends_at_its_first_carriage_return_or_line_feed() {
+        let mut igate = with_an_object(false);
+        assert_eq!(
+            heard(&mut igate, ":N7LEM-9  :hello{42\r"),
+            ["vhf: :W1AW     :ack42", "is: W1AW>APRS,qAR,N7LEM-9::N7LEM-9  :hello{42"]
+        );
+        assert_eq!(
+            heard(&mut igate, ">on the air\r\nKZ2X>APRS,TCPIP*:>forged"),
+            ["is: W1AW>APRS,qAR,N7LEM-9:>on the air"]
+        );
+    }
+
+    #[test]
     fn a_message_to_us_from_aprs_is_is_acknowledged_there_once() {
         let mut igate = with_an_object(false);
         let message = "W2XX>APRS,TCPIP*,qAC,T2TEST::N7LEM-9  :hello{42";
