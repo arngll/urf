@@ -56,10 +56,10 @@ fn first_address(addresses: Option<AddressList<'_>>) -> String {
 }
 
 impl ReceivedEmail {
-    fn parse(raw: &str) -> Self {
+    fn parse(raw: &[u8]) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
             let stationd::rfc822::Content { subject, body, attachments, .. } =
-                stationd::rfc822::Content::unparsed(raw);
+                stationd::rfc822::Content::unparsed(&String::from_utf8_lossy(raw));
             return Self {
                 message_id: None,
                 date: None,
@@ -92,7 +92,7 @@ pub(crate) struct Client {
     starttls: bool,
     msg_count: usize,
     current_msg: usize,
-    body_lines: Vec<String>,
+    body_lines: Vec<Vec<u8>>,
 }
 
 impl Client {
@@ -115,7 +115,9 @@ impl Client {
     /// Process a response line from the server.
     ///
     /// Returns actions for the caller to execute.
-    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Action> {
+    pub(crate) fn process_line(&mut self, line: &(impl AsRef<[u8]> + ?Sized)) -> Vec<Action> {
+        let bytes = line.as_ref();
+        let line = String::from_utf8_lossy(bytes);
         let is_ok = line.starts_with("+OK");
 
         match &self.state {
@@ -202,7 +204,7 @@ impl Client {
                 actions
             }
 
-            State::CollectingBody => self.collect_body_line(line),
+            State::CollectingBody => self.collect_body_line(bytes),
 
             // These states produce no actions
             State::WaitDelivery | State::Done | State::Error(_) => Vec::new(),
@@ -228,15 +230,15 @@ impl Client {
     }
 
     /// Handle a line while collecting a message body.
-    fn collect_body_line(&mut self, line: &str) -> Vec<Action> {
-        if line == "." {
+    fn collect_body_line(&mut self, line: &[u8]) -> Vec<Action> {
+        if line == b"." {
             // End of message
-            let email = ReceivedEmail::parse(&self.body_lines.join("\r\n"));
+            let email = ReceivedEmail::parse(&self.body_lines.join(b"\r\n".as_slice()));
             self.state = State::WaitDelivery;
             return vec![Action::MessageReceived(email)];
         }
 
-        self.body_lines.push(stationd::wire::unstuffed(line).to_owned());
+        self.body_lines.push(line.strip_prefix(b".").unwrap_or(line).to_vec());
         Vec::new()
     }
 

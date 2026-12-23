@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
-use tokio_util::codec::{Framed, LinesCodec};
+use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::sync::CancellationToken;
 use urf::config::IspConfig;
 use urf::config::Pop3Account;
@@ -99,7 +99,7 @@ pub fn start_isp_gateway(
 }
 
 /// Maximum line length accepted from a POP3/SMTP server.
-const MAX_ISP_LINE_LEN: usize = 4096;
+const MAX_ISP_LINE_LEN: usize = 1 << 20;
 
 fn client_connector() -> TlsConnector {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
@@ -111,10 +111,26 @@ trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
 
-type Lines = Framed<Box<dyn Wire>, LinesCodec>;
+type Lines = Framed<Box<dyn Wire>, AnyDelimiterCodec>;
 
 fn lines(io: Box<dyn Wire>) -> Lines {
-    Framed::new(io, LinesCodec::new_with_max_length(MAX_ISP_LINE_LEN))
+    let codec =
+        AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), b"\r\n".to_vec(), MAX_ISP_LINE_LEN);
+    Framed::new(io, codec)
+}
+
+async fn receive(framed: &mut Lines, what: &'static str, host: &str) -> Result<Vec<u8>, Error> {
+    match framed.next().await {
+        Some(Ok(line)) => Ok(line.strip_suffix(b"\r").unwrap_or(&line).to_vec()),
+        Some(Err(source)) => Err(Error::Read { what, source }),
+        None => Err(Error::Closed { what, host: host.to_owned() }),
+    }
+}
+
+async fn send(framed: &mut Lines, what: &'static str, command: &str) -> Result<(), Error> {
+    let stream = framed.get_mut();
+    stream.write_all(command.as_bytes()).await.map_err(|source| Error::Write { what, source })?;
+    stream.flush().await.map_err(|source| Error::Write { what, source })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -128,7 +144,7 @@ pub(crate) enum Error {
     #[error("{what} TLS to {host}: {source}")]
     Tls { what: &'static str, host: String, source: std::io::Error },
     #[error("{what} read: {source}")]
-    Read { what: &'static str, source: tokio_util::codec::LinesCodecError },
+    Read { what: &'static str, source: AnyDelimiterCodecError },
     #[error("{what} write: {source}")]
     Write { what: &'static str, source: std::io::Error },
     #[error("{what} {host}: {reason}")]
@@ -195,22 +211,11 @@ async fn poll_pop3(
     );
 
     loop {
-        let line = match framed.next().await {
-            Some(Ok(l)) => l,
-            Some(Err(source)) => return Err(Error::Read { what: "POP3", source }),
-            None => return Err(Error::Closed { what: "POP3", host: pop3.host.clone() }),
-        };
-
+        let line = receive(&mut framed, "POP3", &pop3.host).await?;
         let mut actions = VecDeque::from(client.process_line(&line));
         while let Some(action) = actions.pop_front() {
             match action {
-                Pop3Action::Send(cmd) => {
-                    framed
-                        .get_mut()
-                        .write_all(cmd.as_bytes())
-                        .await
-                        .map_err(|source| Error::Write { what: "POP3", source })?;
-                }
+                Pop3Action::Send(cmd) => send(&mut framed, "POP3", &cmd).await?,
                 Pop3Action::StartTls => {
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
@@ -427,22 +432,11 @@ async fn send_smtp(
     let mut client = SmtpClient::new(smtp.clone(), outbound.email.clone());
 
     loop {
-        let line = match framed.next().await {
-            Some(Ok(l)) => l,
-            Some(Err(source)) => return Err(Error::Read { what: "SMTP", source }),
-            None => return Err(Error::Closed { what: "SMTP", host: smtp.host.clone() }),
-        };
-
-        let actions = client.process_line(&line);
+        let line = receive(&mut framed, "SMTP", &smtp.host).await?;
+        let actions = client.process_line(&String::from_utf8_lossy(&line));
         for action in actions {
             match action {
-                SmtpAction::Send(cmd) => {
-                    framed
-                        .get_mut()
-                        .write_all(cmd.as_bytes())
-                        .await
-                        .map_err(|source| Error::Write { what: "SMTP", source })?;
-                }
+                SmtpAction::Send(cmd) => send(&mut framed, "SMTP", &cmd).await?,
                 SmtpAction::StartTls => {
                     framed = start_tls("SMTP", framed, &smtp.host, tls).await?;
                 }
