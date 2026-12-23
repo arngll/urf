@@ -131,6 +131,19 @@ pub(crate) unsafe fn ask(
     unsafe { exchange(head, data, reply_data, [], on_exec, OnSignal::Interrupt) }
 }
 
+pub(crate) unsafe fn ask_restarting(
+    head: Head,
+    data: &[iovec],
+    reply_data: iovec,
+) -> Result<Answer, Failure> {
+    // SAFETY: The caller of `ask_restarting` promises that `reply_data` is
+    // valid for writes, which is what `exchange` needs.
+    let mut answer =
+        unsafe { exchange(head, data, reply_data, [], OnExec::Close, OnSignal::Restart) }?;
+    answer.close_attached();
+    Ok(answer)
+}
+
 pub(crate) unsafe fn call_into(
     fd: c_int,
     head: Head,

@@ -1467,6 +1467,11 @@ configured name when it starts, `--check` included, and refuses to run
 when the kernel has one, naming the interface.  An interface the kernel
 gains later still hides lsockemud's of the same name.
 
+The kernel answers an interface request without waiting, so a program
+does not expect one to fail because a signal arrived.  When librax25
+asks lsockemud, it therefore carries the request through signals, as it
+does the two requests of a non-blocking `connect`.
+
 The argument of an interface request is an `ifreq`, which begins with
 the interface's name, and for every request but one that is so on a
 socket of any family.  The exception is `SIOCSIFADDR`, whose argument

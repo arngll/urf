@@ -12,7 +12,7 @@ use crate::errno::{Errno, preserving_errno, returned};
 use crate::kernel;
 use crate::memory;
 use crate::owner::{self, Owner};
-use crate::service::{self, Answer, OnExec, Rights};
+use crate::service::{self, Answer, Rights};
 
 const FAMILIES: [Family; 3] = [Family::Ax25, Family::Netrom, Family::Rose];
 const ADDRESS_AND_METRIC: RangeInclusive<c_ulong> = libc::SIOCGIFADDR..=libc::SIOCSIFMETRIC;
@@ -196,7 +196,7 @@ unsafe fn interface_ours(request: c_ulong, argument: *mut c_void) -> Result<c_in
     // SAFETY: The caller of `interface_ours` promises that `argument` addresses
     // an `ifreq` that we may write, and `INTERFACE.copied_out` is the size of
     // one.
-    let Ok(answer) = (unsafe { service::ask(head, &[given], reply_data, OnExec::Close) }) else {
+    let Ok(answer) = (unsafe { service::ask_restarting(head, &[given], reply_data) }) else {
         return Err(Errno(libc::ENODEV));
     };
     result_of(&answer, INTERFACE)
