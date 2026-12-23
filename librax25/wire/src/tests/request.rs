@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_request};
-use crate::{Call, Error, Interrupted, Monotonic, Request};
+use crate::{Call, Error, Head, Interrupted, Monotonic, Request};
 
 fn assert_wire(request: Request, message: &[u8]) {
     assert_eq!(request.write(), message);
@@ -201,6 +201,28 @@ fn nonblocking_is_zero_or_one() {
 #[test]
 fn peeked_is_zero_or_one() {
     assert_eq!(Request::read(&[1, 15, 2, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Error::Bool(2)));
+}
+
+#[test]
+fn a_head_is_the_message_up_to_what_the_program_gives() {
+    assert_eq!(Head::socket(3, 0x80805, 0).octets(), [1, 1, 3, 0, 0, 0, 5, 8, 8, 0, 0, 0, 0, 0]);
+    assert_eq!(Head::bind().octets(), [1, 2]);
+    assert_eq!(Head::connect(true).octets(), [1, 3, 1]);
+    assert_eq!(Head::filled(212).octets(), [1, 4, 0xd4, 0, 0, 0]);
+    assert_eq!(Head::listen(-1).octets(), [1, 5, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(Head::get_sock_name().octets(), [1, 6]);
+    assert_eq!(Head::get_peer_name().octets(), [1, 7]);
+    assert_eq!(Head::set_sock_opt(257, 1).octets(), [1, 8, 1, 1, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(Head::get_sock_opt(1, 4, 4).octets(), [1, 9, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!(Head::ioctl(0x89e0).octets(), [1, 10, 0xe0, 0x89, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(Head::shutdown(1).octets(), [1, 11, 1, 0, 0, 0]);
+    assert_eq!(Head::send_to(0x40, 16).octets(), [1, 12, 0x40, 0, 0, 0, 16, 0, 0, 0]);
+    assert_eq!(Head::open().octets(), [1, 13]);
+    assert_eq!(Head::interface(0x8927).octets(), [1, 14, 0x27, 0x89, 0, 0, 0, 0, 0, 0]);
+    let entered = Monotonic { nanoseconds: 7 };
+    assert_eq!(Head::empty_read(true, entered).octets(), [1, 15, 1, 7, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(Head::interrupted().octets(), [1, 16]);
+    assert_eq!(Head::give_back().octets(), [1, 17]);
 }
 
 fn any_message() -> impl Strategy<Value = Vec<u8>> {

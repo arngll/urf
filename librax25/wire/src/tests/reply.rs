@@ -6,7 +6,7 @@ use rustix::io::Errno;
 
 use super::KZ2X_1;
 use super::strategy::{self, any_reply};
-use crate::{Error, Reply};
+use crate::{Error, Reply, ReplyHead};
 
 fn assert_wire(reply: Reply, message: &[u8]) {
     assert_eq!(reply.write(), message);
@@ -39,6 +39,21 @@ fn failed_carries_the_errno() {
 #[test]
 fn fill_carries_nothing() {
     assert_wire(Reply::Fill, &[1, 3]);
+}
+
+#[test]
+fn the_head_of_a_reply_is_read_without_the_data_after_it() {
+    let done = [1, 1, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    assert_eq!(ReplyHead::read(&done), Ok(ReplyHead::Done { result: -2 }));
+    assert_eq!(ReplyHead::read(&[&done, KZ2X_1].concat()), Ok(ReplyHead::Done { result: -2 }));
+    assert_eq!(ReplyHead::read(&[1, 2, 71, 0, 0, 0]), Ok(ReplyHead::Failed { errno: 71 }));
+    assert_eq!(ReplyHead::read(&[1, 3]), Ok(ReplyHead::Fill));
+}
+
+#[test]
+fn the_head_of_a_reply_that_carries_no_data_ends_the_message() {
+    assert_eq!(ReplyHead::read(&[1, 2, 71, 0, 0, 0, 0]), Err(Error::Trailing(1)));
+    assert_eq!(ReplyHead::read(&[1, 3, 0]), Err(Error::Trailing(1)));
 }
 
 #[test]
