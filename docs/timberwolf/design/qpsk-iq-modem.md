@@ -153,6 +153,18 @@ nibbles are not received as zero.  Restarting on any delimiter found
 inside a frame decodes 151 fewer, because the data in the frames causes
 restarts.
 
+The despreader always returns the nearest of the 16 sequences, however
+poor the match, so the nibbles alone do not show that a preamble was
+received.  At a wrong rotation or chip phase the zero sequence, repeated,
+can still read as a run of zeros.  Worked out from the table of
+sequences, the best such match on a clean channel has 20 chips of 32
+right, a correlation of 8 where the true one is 32, and several nibbles
+share it.  The receiver therefore also adds up, over the zeros and the
+delimiter, the correlation with the chosen sequences and the magnitude
+of the chips.  It starts a frame only if the correlation is more than
+half the magnitude.  Taking the sum over at least six nibbles, and not
+each nibble alone, keeps noise in one of them from refusing a frame.
+
 The DSSS preamble repeats every spread symbol, which is 32 chips or 16
 O-QPSK symbols, whereas the preambles of the other framings repeat every
 octet, or 4 symbols.  The O-QPSK preamble measurement described below
