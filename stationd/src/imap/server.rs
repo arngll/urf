@@ -100,7 +100,6 @@ async fn run_imap_session(
                             .enqueue_data(Data::Capability(Vec1::from(Capability::Imap4Rev1)));
                         enqueue_ok(&mut conn.server, tag, "CAPABILITY completed");
                     }
-                    CommandBody::Noop => enqueue_ok(&mut conn.server, tag, "NOOP completed"),
                     CommandBody::Logout => {
                         conn.server
                             .enqueue_status(Status::bye(None, "Server logging out").unwrap());
@@ -152,6 +151,10 @@ impl Connection<'_> {
                 self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::Lsub);
             }
             CommandBody::Status { mailbox, item_names } => self.status(tag, mailbox, &item_names),
+            CommandBody::Noop => {
+                self.refresh();
+                enqueue_ok(&mut self.server, tag, "NOOP completed");
+            }
             body => self.message_command(tag, body),
         }
     }
@@ -167,6 +170,7 @@ impl Connection<'_> {
             CommandBody::Store { sequence_set, kind, response, flags, uid } => {
                 self.store(tag, &sequence_set, kind, response, &flags, uid);
             }
+            CommandBody::Check => self.check(tag),
             CommandBody::Close => self.close(tag),
             CommandBody::Expunge => self.expunge(tag),
             _ => enqueue_bad(&mut self.server, tag, "Command not supported"),
@@ -244,8 +248,34 @@ impl Connection<'_> {
         enqueue_ok(&mut self.server, tag, completed);
     }
 
+    fn refresh(&mut self) {
+        let Some((operator, mailbox)) = self.session.selection() else { return };
+        let messages = match session::load_mailbox(self.messages, operator, mailbox) {
+            Ok(messages) => messages,
+            Err(e) => {
+                log::error!("IMAP refresh error: {e}");
+                return;
+            }
+        };
+        for seq in self.session.drop_missing(&messages) {
+            self.server.enqueue_data(Data::Expunge(seq));
+        }
+        if self.session.add_new(messages) {
+            self.server.enqueue_data(Data::Exists(self.session.max_value(false)));
+        }
+    }
+
+    fn check(&mut self, tag: Tag) {
+        if !self.selected(&tag) {
+            return;
+        }
+        self.refresh();
+        enqueue_ok(&mut self.server, tag, "CHECK completed");
+    }
+
     fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
         let Some(operator) = self.authenticated(&tag) else { return };
+        self.session.deselect();
         let Ok(name) = mailbox_name(mailbox).parse::<session::Mailbox>() else {
             enqueue_no(&mut self.server, tag, "No such mailbox");
             return;
@@ -261,7 +291,7 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
-        self.session.select(access, msgs);
+        self.session.select(name.clone(), access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
         self.server.enqueue_data(Data::Recent(0));
@@ -473,6 +503,9 @@ impl Connection<'_> {
     }
 
     fn close(&mut self, tag: Tag) {
+        if !self.selected(&tag) {
+            return;
+        }
         let killed = self.session.close();
         if let Err(e) = self.messages.kill_by_ids(&killed) {
             log::error!("IMAP CLOSE kill error: {e}");

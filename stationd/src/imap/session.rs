@@ -16,6 +16,7 @@
 //! Message UIDs map directly to `message::Id` (stable, monotonic u32).
 //! Sequence numbers are 1-based indices into the current mailbox snapshot.
 
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use urf::auth::Login;
@@ -92,11 +93,17 @@ pub(crate) enum Access {
     ReadWrite,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Selection {
+    mailbox: Mailbox,
+    access: Access,
+}
+
 /// An IMAP session: the authenticated user, the selected mailbox, and its
 /// messages.
 pub(crate) struct Session {
     operator: Option<(station::Callsign, Login)>,
-    selected: Option<Access>,
+    selected: Option<Selection>,
     messages: Vec<MailboxMessage>,
 }
 
@@ -116,7 +123,7 @@ impl Session {
     }
 
     pub(crate) fn is_writable(&self) -> bool {
-        self.selected == Some(Access::ReadWrite)
+        self.selected.as_ref().is_some_and(|selected| selected.access == Access::ReadWrite)
     }
 
     /// Get the authenticated user's callsign.
@@ -130,9 +137,38 @@ impl Session {
     }
 
     /// Select a mailbox, replacing any current selection.
-    pub(crate) fn select(&mut self, access: Access, messages: Vec<MailboxMessage>) {
-        self.selected = Some(access);
+    pub(crate) fn select(
+        &mut self,
+        mailbox: Mailbox,
+        access: Access,
+        messages: Vec<MailboxMessage>,
+    ) {
+        self.selected = Some(Selection { mailbox, access });
         self.messages = messages;
+    }
+
+    pub(crate) fn deselect(&mut self) {
+        self.selected = None;
+        self.messages.clear();
+    }
+
+    pub(crate) fn selection(&self) -> Option<(&station::Callsign, &Mailbox)> {
+        Some((self.operator()?, &self.selected.as_ref()?.mailbox))
+    }
+
+    pub(crate) fn drop_missing(&mut self, current: &[MailboxMessage]) -> Vec<NonZeroU32> {
+        let current: HashSet<NonZeroU32> = current.iter().map(|message| message.uid).collect();
+        self.remove(|message| !current.contains(&message.uid))
+            .into_iter()
+            .map(|(seq, _)| seq)
+            .collect()
+    }
+
+    pub(crate) fn add_new(&mut self, current: Vec<MailboxMessage>) -> bool {
+        let known = self.messages.len();
+        let last = self.max_value(true);
+        self.messages.extend(current.into_iter().filter(|message| message.uid.get() > last));
+        self.messages.len() > known
     }
 
     /// Get the current mailbox messages.
@@ -163,25 +199,31 @@ impl Session {
 
     /// Remove deleted messages, returning (sequence_number, message_id) pairs.
     pub(crate) fn expunge(&mut self) -> Vec<(NonZeroU32, message::Id)> {
-        let mut expunged = Vec::new();
+        self.remove(|message| message.deleted)
+    }
+
+    fn remove(
+        &mut self,
+        unwanted: impl Fn(&MailboxMessage) -> bool,
+    ) -> Vec<(NonZeroU32, message::Id)> {
+        let mut removed = Vec::new();
         let mut kept = 0;
-        self.messages.retain(|m| {
-            if m.deleted {
-                expunged.push((seq(kept), m.header.id));
-            } else {
-                kept += 1;
+        self.messages.retain(|message| {
+            if unwanted(message) {
+                removed.push((seq(kept), message.header.id));
+                return false;
             }
-            !m.deleted
+            kept += 1;
+            true
         });
-        expunged
+        removed
     }
 
     /// Close the mailbox: expunge deleted messages and deselect.
     /// Returns the message IDs that were killed.
     pub(crate) fn close(&mut self) -> Vec<message::Id> {
         let expunged = self.expunge();
-        self.selected = None;
-        self.messages.clear();
+        self.deselect();
         expunged.into_iter().map(|(_, id)| id).collect()
     }
 
@@ -383,7 +425,7 @@ mod tests {
     fn select_sets_mailbox() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"), Login { sysop: false });
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
@@ -393,7 +435,7 @@ mod tests {
         let may_delete = |call, sysop| {
             let mut s = Session::new();
             s.authenticate(who(call), Login { sysop });
-            s.select(Access::ReadWrite, vec![test_msg(10)]);
+            s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10)]);
             s.may_delete(0)
         };
         assert!(may_delete("N7LEM", false));
@@ -407,7 +449,7 @@ mod tests {
     #[test]
     fn resolve_set_seq_mode() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(1, 2)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -415,7 +457,7 @@ mod tests {
     #[test]
     fn resolve_set_uid_mode() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(20, 30)], true);
         assert_eq!(indices, vec![1, 2]);
     }
@@ -423,7 +465,7 @@ mod tests {
     #[test]
     fn resolve_set_reversed_range() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         let indices = s.resolve_set(&[(2, 1)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -438,7 +480,7 @@ mod tests {
     #[test]
     fn resolve_set_no_duplicates() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         // Overlapping ranges should not produce duplicate indices.
         let indices = s.resolve_set(&[(1, 2), (1, 1)], false);
         assert_eq!(indices, vec![0, 1]);
@@ -449,14 +491,14 @@ mod tests {
     #[test]
     fn max_value_seq_mode() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(false), 3);
     }
 
     #[test]
     fn max_value_uid_mode() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(true), 30);
     }
 
@@ -472,7 +514,7 @@ mod tests {
     #[test]
     fn expunge_removes_deleted_and_renumbers() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         s.set_deleted_at(1, true); // msg 20
 
         assert_eq!(s.expunge(), vec![(NonZeroU32::new(2).unwrap(), message::Id(20))]);
@@ -484,7 +526,7 @@ mod tests {
     #[test]
     fn expunge_no_deleted_is_noop() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         assert_eq!(s.expunge(), Vec::<(NonZeroU32, message::Id)>::new());
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
@@ -492,7 +534,7 @@ mod tests {
     #[test]
     fn expunge_all_deleted() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
         s.set_deleted_at(1, true);
         assert_eq!(
@@ -508,7 +550,7 @@ mod tests {
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"), Login { sysop: false });
-        s.select(Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
 
         let killed = s.close();
@@ -524,7 +566,7 @@ mod tests {
     #[test]
     fn set_deleted_at_out_of_range_is_noop() {
         let mut s = Session::new();
-        s.select(Access::ReadWrite, vec![test_msg(10)]);
+        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10)]);
         s.set_deleted_at(99, true); // out of range
         assert!(!s.messages()[0].deleted);
     }
