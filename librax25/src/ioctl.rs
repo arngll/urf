@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::mem::{self, MaybeUninit};
+use std::ops::RangeInclusive;
 use std::ptr;
 
 use libc::{c_int, c_uint, c_ulong, c_void, ifreq, iovec, msghdr};
@@ -13,12 +14,14 @@ use crate::memory;
 use crate::owner::{self, Owner};
 use crate::service::{self, Answer, OnExec, Rights};
 
-const FAMILIES: [Family; 4] = [Family::Ax25, Family::Netrom, Family::Rose, Family::Packet];
+const FAMILIES: [Family; 3] = [Family::Ax25, Family::Netrom, Family::Rose];
+const ADDRESS_AND_METRIC: RangeInclusive<c_ulong> = libc::SIOCGIFADDR..=libc::SIOCSIFMETRIC;
 const PEEKING: c_int =
     libc::MSG_PEEK | libc::MSG_TRUNC | libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC;
 
 enum Target {
     Kernel,
+    Refused,
     Interface,
     NextFrameLength,
     SendBufferSpace,
@@ -33,6 +36,7 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, argument: *mut c_voi
         // takes, and we pass it on unchanged. If the request takes none, the
         // kernel does not use `argument`.
         Target::Kernel => unsafe { kernel::ioctl(fd, request, argument) },
+        Target::Refused => returned(Err(Errno(libc::EINVAL))),
         // SAFETY: `target` found that `request` takes an `ifreq` on this
         // socket, so the caller of `ioctl` must have passed a pointer to one
         // that we may read and write.
@@ -99,19 +103,28 @@ fn target(fd: c_int, request: c_ulong) -> Target {
     if takes_ifreq(fd, request) {
         return Target::Interface;
     }
-    let shaped = FAMILIES.iter().any(|&family| ioctl::socket(family, request).is_some());
-    if !shaped && request != TIOCINQ && request != TIOCOUTQ {
+    if !socket_answers(request) {
         return Target::Kernel;
     }
     match owner::of(fd) {
-        Owner::Ours(_) if request == TIOCINQ => Target::NextFrameLength,
-        Owner::Ours(name) if name.family != Family::Packet && request == TIOCOUTQ => {
-            Target::SendBufferSpace
-        }
-        Owner::Ours(name) => {
-            ioctl::socket(name.family, request).map_or(Target::Kernel, Target::Ours)
-        }
+        Owner::Ours(name) => target_on_ours(name.family, request),
         Owner::Kernel => Target::Kernel,
+    }
+}
+
+fn socket_answers(request: c_ulong) -> bool {
+    matches!(request, TIOCINQ | TIOCOUTQ)
+        || ADDRESS_AND_METRIC.contains(&request)
+        || FAMILIES.iter().any(|&family| ioctl::socket(family, request).is_some())
+}
+
+fn target_on_ours(family: Family, request: c_ulong) -> Target {
+    match (family, request) {
+        (_, TIOCINQ) => Target::NextFrameLength,
+        (Family::Packet, _) => Target::Kernel,
+        (_, TIOCOUTQ) => Target::SendBufferSpace,
+        _ if ADDRESS_AND_METRIC.contains(&request) => Target::Refused,
+        _ => ioctl::socket(family, request).map_or(Target::Kernel, Target::Ours),
     }
 }
 
