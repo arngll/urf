@@ -25,7 +25,7 @@ pub(crate) enum Heard<V> {
     Packet { from: Address, everyone: bool, packet: Bytes },
     Neighbor { heard: resolve::Heard<V, Address>, from: Address, everyone: bool, payload: Bytes },
     Unreadable,
-    Lost,
+    Lost(u64),
     PortChanged(Port),
     Bound(bool),
     Unacknowledged { to: Address, via: V, packet: Bytes },
@@ -369,7 +369,7 @@ impl Side<Ipv4Addr> {
 fn read<V: Carried>(arrival: ListenEvent) -> Heard<V> {
     match arrival {
         ListenEvent::Received(received) => V::read(received),
-        ListenEvent::Dropped(_) => Heard::Lost,
+        ListenEvent::Dropped(packets) => Heard::Lost(packets),
         ListenEvent::PortChanged(port) => Heard::PortChanged(port),
     }
 }

@@ -27,7 +27,7 @@ pub(crate) enum Heard {
     Spare(u64),
     Failed(station::Id),
     Carried { from: station::Id, circuit: u64, packet: Bytes },
-    Lost(station::Id),
+    Lost(u64),
     Closed(station::Id),
 }
 
@@ -188,6 +188,19 @@ impl Side {
         Heard::Bound(*self.here_bound.borrow() && *self.qst_bound.borrow())
     }
 
+    fn arrived(&self, arrival: Arrival<Ax25>) -> Option<Heard> {
+        match arrival {
+            Arrival::Packet(received) => Some(read(received)),
+            Arrival::Dropped(packets) => Some(Heard::Lost(packets)),
+            Arrival::PortChanged(port) => Some(Heard::PortChanged(port)),
+            Arrival::Ring(rung) => {
+                self.ring(rung);
+                None
+            }
+            Arrival::Unanswered(_) | Arrival::Abandoned(..) | Arrival::Refused(_) => None,
+        }
+    }
+
     pub(crate) async fn next(&mut self) -> Option<Heard> {
         loop {
             let arrival = tokio::select! {
@@ -203,11 +216,8 @@ impl Side {
                 }
                 event = self.lines.next() => return event.map(heard),
             };
-            match arrival {
-                Arrival::Packet(received) => return Some(read(received)),
-                Arrival::PortChanged(port) => return Some(Heard::PortChanged(port)),
-                Arrival::Ring(rung) => self.ring(rung),
-                _ => {}
+            if let Some(heard) = self.arrived(arrival) {
+                return Some(heard);
             }
         }
     }
@@ -223,7 +233,7 @@ fn heard(event: Event<station::Id>) -> Heard {
             Heard::Carried { from, circuit, packet }
         }
         Event::Packet { .. } | Event::Unreadable => Heard::Unreadable,
-        Event::Lost(from) => Heard::Lost(from),
+        Event::Lost(packets) => Heard::Lost(packets),
         Event::Closed(from) => Heard::Closed(from),
     }
 }

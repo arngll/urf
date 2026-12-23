@@ -494,7 +494,7 @@ impl<V: Family> Carry for Arngll<V> {
             }
             Heard::PortChanged(port) => return self.carrier(shell, Some(&port), bound),
             Heard::Bound(now) => return self.rebound(shell, now, bound).await,
-            other => shell.count(counted(&other)),
+            other => missed(shell, &other),
         }
         bound
     }
@@ -528,11 +528,11 @@ fn refusal<V: Family>(refused: Refused) -> Why {
     }
 }
 
-fn counted<V>(heard: &Heard<V>) -> Why {
+fn missed<V>(shell: &mut impl Services, heard: &Heard<V>) {
     match heard {
-        Heard::Unreadable => Why::Unreadable,
-        Heard::Lost => Why::Lost,
-        _ => Why::Unsent,
+        Heard::Unreadable => shell.count(Why::Unreadable),
+        Heard::Lost(packets) => shell.count_packets(Why::Lost, *packets),
+        _ => shell.count(Why::Unsent),
     }
 }
 

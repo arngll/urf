@@ -14,6 +14,7 @@ const IPV4: u8 = 4;
 pub(crate) enum Heard {
     Packet { from: station::Id, packet: Bytes },
     Unreadable,
+    Lost(u64),
     Bound(bool),
 }
 
@@ -77,14 +78,20 @@ impl Side {
                     return Some(Heard::Bound(*self.bound.borrow()));
                 }
             };
-            if let Arrival::Packet(datagram) = arrival {
-                return Some(if ipv4(&datagram.info) {
-                    Heard::Packet { from: datagram.source, packet: datagram.info }
-                } else {
-                    Heard::Unreadable
-                });
+            match arrival {
+                Arrival::Packet(datagram) => return Some(read(datagram)),
+                Arrival::Dropped(packets) => return Some(Heard::Lost(packets)),
+                _ => {}
             }
         }
+    }
+}
+
+fn read(datagram: netrom::Received) -> Heard {
+    if ipv4(&datagram.info) {
+        Heard::Packet { from: datagram.source, packet: datagram.info }
+    } else {
+        Heard::Unreadable
     }
 }
 

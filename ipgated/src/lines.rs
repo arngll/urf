@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use urf::packet::{Calls, Circuit, Received, Writer};
+use urf::wire::calls::Never;
 
 const ORDERS: usize = 8;
 
@@ -14,8 +15,24 @@ pub(crate) enum Told<K> {
     Failed(K),
     Packet { from: K, circuit: u64, packet: Bytes },
     Unreadable(K),
-    Lost(K),
+    Lost(u64),
     Closed(K, u64),
+}
+
+pub(crate) trait Drops {
+    fn packets(self) -> u64;
+}
+
+impl Drops for u64 {
+    fn packets(self) -> u64 {
+        self
+    }
+}
+
+impl Drops for Never {
+    fn packets(self) -> u64 {
+        match self {}
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +50,7 @@ pub(crate) enum Event<K> {
     Failed(K),
     Packet { from: K, circuit: u64, packet: Bytes },
     Unreadable,
-    Lost(K),
+    Lost(u64),
     Closed(K),
 }
 
@@ -107,7 +124,7 @@ impl<K: Ord + Copy> Lines<K> {
             Told::Failed(to) => Event::Failed(to),
             Told::Packet { from, circuit, packet } => Event::Packet { from, circuit, packet },
             Told::Unreadable(_) => Event::Unreadable,
-            Told::Lost(from) => Event::Lost(from),
+            Told::Lost(packets) => Event::Lost(packets),
             Told::Closed(from, circuit) => return self.closed(from, circuit),
         })
     }
@@ -148,7 +165,7 @@ impl Line {
         told: mpsc::UnboundedSender<Told<K>>,
     ) -> Self
     where
-        P: Calls,
+        P: Calls<Drops: Drops>,
         K: Copy + Send + 'static,
     {
         let (orders, ordered) = mpsc::channel(ORDERS);
@@ -170,14 +187,14 @@ impl Line {
     }
 }
 
-async fn carry<P: Calls, K: Copy>(
+async fn carry<P: Calls<Drops: Drops>, K: Copy>(
     with: K,
     mut circuit: Circuit<P>,
     ordered: mpsc::Receiver<Bytes>,
     told: mpsc::UnboundedSender<Told<K>>,
 ) {
     let number = circuit.number();
-    let writing = write(with, circuit.writer(), ordered, told.clone());
+    let writing = write(circuit.writer(), ordered, told.clone());
     tokio::pin!(writing);
     let mut written = false;
     loop {
@@ -189,7 +206,8 @@ async fn carry<P: Calls, K: Copy>(
                         Told::Packet { from: with, circuit: number, packet }
                     }
                     Received::Qualified(_) | Received::Interrupt(_) => Told::Unreadable(with),
-                    Received::Reset(_) | Received::Lost(_) | Received::Dropped(_) => Told::Lost(with),
+                    Received::Reset(_) | Received::Lost(_) => Told::Lost(1),
+                    Received::Dropped(drops) => Told::Lost(drops.packets()),
                     Received::Closed(_) => return drop(told.send(Told::Closed(with, number))),
                 };
                 let _ = told.send(heard);
@@ -198,15 +216,14 @@ async fn carry<P: Calls, K: Copy>(
     }
 }
 
-async fn write<P: Calls, K: Copy>(
-    with: K,
+async fn write<P: Calls, K>(
     writer: Writer<P>,
     mut ordered: mpsc::Receiver<Bytes>,
     told: mpsc::UnboundedSender<Told<K>>,
 ) {
     while let Some(packet) = ordered.recv().await {
         if writer.send(packet).await.is_err() {
-            let _ = told.send(Told::Lost(with));
+            let _ = told.send(Told::Lost(1));
         }
     }
     writer.disconnect(None).await;

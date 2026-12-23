@@ -186,8 +186,8 @@ impl Carry for Rose {
                 shell.count(Why::Unreadable);
                 Vec::new()
             }
-            Heard::Lost(_) => {
-                shell.count(Why::Lost);
+            Heard::Lost(packets) => {
+                shell.count_packets(Why::Lost, packets);
                 Vec::new()
             }
         };

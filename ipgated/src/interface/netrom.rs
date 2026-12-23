@@ -59,6 +59,13 @@ impl Netrom {
         }
     }
 
+    async fn carried(&mut self, shell: &mut impl Services, from: station::Id, packet: &[u8]) {
+        match &mut self.tap {
+            Some(tap) => shell.write(&tap.framed_from(from, Kind::Ipv4, packet)).await,
+            None => shell.write(packet).await,
+        }
+    }
+
     async fn act(&mut self, shell: &mut impl Services, actions: Vec<Action<station::Id>>) {
         for action in actions {
             match action {
@@ -127,11 +134,9 @@ impl Carry for Netrom {
 
     async fn heard(&mut self, shell: &mut impl Services, heard: Heard, bound: bool) -> bool {
         match heard {
-            Heard::Packet { from, packet } => match &mut self.tap {
-                Some(tap) => shell.write(&tap.framed_from(from, Kind::Ipv4, &packet)).await,
-                None => shell.write(&packet).await,
-            },
+            Heard::Packet { from, packet } => self.carried(shell, from, &packet).await,
             Heard::Unreadable => shell.count(Why::Unreadable),
+            Heard::Lost(packets) => shell.count_packets(Why::Lost, packets),
             Heard::Bound(now) if now != bound => {
                 shell.carrier(now);
                 return now;

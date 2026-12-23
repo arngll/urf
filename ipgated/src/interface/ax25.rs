@@ -200,7 +200,7 @@ impl Ax25 {
             Heard::PortChanged(port) => {
                 shell.mtu(usize::try_from(port.largest_frame).unwrap_or(usize::MAX));
             }
-            Heard::Lost(_) => shell.count(Why::Lost),
+            Heard::Lost(packets) => shell.count_packets(Why::Lost, packets),
             Heard::Bound(_)
             | Heard::Connected(_)
             | Heard::Answered { .. }

@@ -74,7 +74,7 @@ enum Why {
 }
 
 impl Counts {
-    fn count(&mut self, why: Why) -> &'static str {
+    fn count(&mut self, why: Why, packets: u64) -> &'static str {
         let (counter, reason) = match why {
             Why::NotIpv4 => (&mut self.not_ipv4, "not_ipv4"),
             Why::NotIpv6 => (&mut self.not_ipv6, "not_ipv6"),
@@ -88,7 +88,7 @@ impl Counts {
             Why::Detached => (&mut self.detached, "detached"),
             Why::Unwritten => (&mut self.unwritten, "unwritten"),
         };
-        *counter += 1;
+        *counter += packets;
         reason
     }
 }
@@ -129,7 +129,10 @@ struct Shell<D, K, C, T> {
 
 trait Services: Send {
     fn now(&self) -> Instant;
-    fn count(&mut self, why: Why);
+    fn count_packets(&mut self, why: Why, packets: u64);
+    fn count(&mut self, why: Why) {
+        self.count_packets(why, 1);
+    }
     fn write(&mut self, packet: &[u8]) -> impl Future<Output = ()> + Send;
     fn unreachable(&mut self, error: Option<&[u8]>) -> impl Future<Output = ()> + Send;
     fn addresses(&mut self) -> impl Future<Output = Option<Vec<fib::Address>>> + Send;
@@ -470,11 +473,11 @@ where
             .ok()
     }
 
-    fn count(&mut self, why: Why) {
-        let reason = self.counts.count(why);
+    fn count_packets(&mut self, why: Why, packets: u64) {
+        let reason = self.counts.count(why, packets);
         let labels =
             [KeyValue::new("interface", self.name.to_string()), KeyValue::new("reason", reason)];
-        self.dropped.add(1, &labels);
+        self.dropped.add(packets, &labels);
     }
 
     async fn unreachable(&mut self, error: Option<&[u8]>) {

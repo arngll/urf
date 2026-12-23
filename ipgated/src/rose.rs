@@ -22,7 +22,7 @@ pub(crate) enum Heard {
     Failed(Address),
     Carried { from: Address, circuit: u64, packet: Bytes },
     Unreadable,
-    Lost(Address),
+    Lost(u64),
     Closed(Address),
     Bound(bool),
 }
@@ -142,7 +142,7 @@ fn heard(event: Event<Address>) -> Heard {
             Heard::Carried { from, circuit, packet }
         }
         Event::Packet { .. } | Event::Unreadable => Heard::Unreadable,
-        Event::Lost(from) => Heard::Lost(from),
+        Event::Lost(packets) => Heard::Lost(packets),
         Event::Closed(from) => Heard::Closed(from),
     }
 }
