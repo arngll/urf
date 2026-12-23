@@ -5,8 +5,8 @@ use rax25_wire::option::{self, Access, Answerer};
 use rax25_wire::{Head, ReplyHead};
 
 use super::{
-    AfterWaiting, Unsent, after_placing, after_waiting, copied_length, given_address, not_made,
-    on_exec, room, unsent,
+    AfterWaiting, Unsent, after_placing, after_waiting, copied_length, given_address, given_option,
+    not_made, on_exec, room, unsent,
 };
 use crate::errno::{Errno, returned};
 use crate::owner::{self, Owner};
@@ -234,7 +234,7 @@ fn setsockopt_ours(
     value: *const c_void,
     length: socklen_t,
 ) -> Result<c_int, Errno> {
-    let value = memory::given(value, length as usize)?;
+    let value = given_option(value, length)?;
     service::forward(fd, Head::set_sock_opt(level, name), &[value])
 }
 

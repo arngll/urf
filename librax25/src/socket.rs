@@ -82,3 +82,8 @@ pub(crate) fn given_address(address: *const c_void, length: socklen_t) -> Result
     }
     memory::given(address, length)
 }
+
+fn given_option(value: *const c_void, length: socklen_t) -> Result<iovec, Errno> {
+    let length = c_int::try_from(length).map_err(|_| Errno(libc::EINVAL))?;
+    memory::given(value, length as usize)
+}
