@@ -621,6 +621,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn newnews_lists_the_articles_since_a_time_given_in_gmt() {
+        assert_eq!(
+            transcript(
+                "NEWNEWS * 20231114 221320 GMT\r\nNEWNEWS * 20231114 221321 GMT\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             230 List of new articles follows\r\n\
+             <1@n7lem>\r\n\
+             <2@n7lem>\r\n\
+             <3@n7lem>\r\n\
+             .\r\n\
+             230 List of new articles follows\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn newnews_goes_by_the_last_pattern_of_the_wildmat_that_matches() {
+        assert_eq!(
+            transcript_over(
+                &MIXED,
+                "NEWNEWS bbs.*,!bbs.dx 20230101 000000\r\n\
+                 NEWNEWS !bbs.*,bbs.dx 20230101 000000\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             230 List of new articles follows\r\n\
+             <2@n7lem>\r\n\
+             <4@n7lem>\r\n\
+             .\r\n\
+             230 List of new articles follows\r\n\
+             <1@n7lem>\r\n\
+             <3@n7lem>\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_article_is_read_by_its_message_id_with_no_group_selected() {
         assert_eq!(
             transcript_over(

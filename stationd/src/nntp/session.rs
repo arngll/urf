@@ -912,6 +912,40 @@ mod tests {
             reply("501 Syntax: NEWNEWS wildmat date time")
         );
     }
+
+    #[test]
+    fn a_date_that_is_not_one_is_501() {
+        let mut session = make_session();
+        for command in ["NEWNEWS * yesterday 000000", "NEWNEWS * 20241301 000000", "NEWNEWS *"] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("501 Syntax: NEWNEWS wildmat date time"),
+                "{command}"
+            );
+        }
+        for command in ["NEWGROUPS", "NEWGROUPS yesterday 000000", "NEWGROUPS 20240101"] {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("501 Syntax: NEWGROUPS date time"),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_that_is_not_one_is_501() {
+        let mut session = make_group_session();
+        for command in
+            ["XOVER all", "XOVER 1-x", "XOVER -5", "XHDR subject x-", "LISTGROUP bbs.wx x"]
+        {
+            assert_eq!(
+                session.process_line(command, NOW),
+                reply("501 Syntax: a range is number, number- or number-number"),
+                "{command}"
+            );
+        }
+    }
+
     #[test]
     fn a_user_that_is_not_a_callsign_is_501_and_a_password_before_a_user_is_482() {
         let mut session = make_session();
