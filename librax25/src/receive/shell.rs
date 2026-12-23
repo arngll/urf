@@ -297,7 +297,7 @@ unsafe fn recvmmsg_ours(
         timeout_given.map(|timeout| deadline(timeout, clock::monotonic())).transpose()?;
     let saved_errno = Errno::last();
     let mut received = 0;
-    for index in 0..(count as usize).min(kernel::UIO_MAXIOV) {
+    for index in 0..(count as usize).min(memory::UIO_MAXIOV) {
         // SAFETY: The caller of `recvmmsg_ours` promises `count` valid
         // `mmsghdr` structures at `messages`, and `index` is less than `count`.
         let entry = unsafe { messages.add(index) };

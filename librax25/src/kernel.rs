@@ -7,8 +7,6 @@ use libc::{
     sigset_t, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
 
-pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
-
 #[cfg(target_env = "gnu")]
 unsafe extern "C-unwind" {
     fn __read(fd: c_int, buffer: *mut c_void, length: size_t) -> ssize_t;

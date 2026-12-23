@@ -12,6 +12,7 @@ pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
 
+pub(crate) const UIO_MAXIOV: usize = libc::UIO_MAXIOV as usize;
 pub(crate) const NONE: iovec = iovec { iov_base: ptr::null_mut(), iov_len: 0 };
 
 pub(crate) fn octets(octets: &[u8]) -> iovec {

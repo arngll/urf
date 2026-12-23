@@ -16,10 +16,11 @@ mod tests;
 
 #[cfg(not(test))]
 pub(crate) use shell::{
-    MOST_DATA_BUFFERS, Rights, ask, ask_restarting, call_into, call_restarting,
-    call_until_signaled, call_with_signals_blocked, empty_read, forward, give_back,
+    Rights, ask, ask_restarting, call_into, call_restarting, call_until_signaled,
+    call_with_signals_blocked, empty_read, forward, give_back,
 };
 
+pub(crate) const MOST_DATA_BUFFERS: usize = 16;
 const PATH: usize = offset_of!(sockaddr_un, sun_path);
 // SAFETY: `CMSG_LEN` only does arithmetic on its argument and uses no memory.
 const RIGHTS: c_uint = unsafe { libc::CMSG_LEN(size_of::<c_int>() as c_uint) };
