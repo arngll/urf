@@ -4804,3 +4804,19 @@ fn a_text_circuit_that_ends_part_way_through_a_message_of_its_own_is_told_it_is_
     let told = [Received::Lost(session::Loss::Interleaved), Received::Closed(Closed::Normal)];
     assert_eq!(hangs_up(&mut peer), told);
 }
+
+#[test]
+fn what_a_network_layer_hears_on_a_link_puts_off_the_end_of_a_quiet_text_circuit() {
+    let (mut lt, frame_tx, _port_rx, mut text, _rose) = link_rose_and_text_use();
+    let (rose_tx, _rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.rose = Some(rose_tx);
+    let up_at = lt.timing.last_data.expect("the link came up");
+    let heard_at = up_at + Duration::from_secs(400);
+    hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"rose"), heard_at);
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT);
+    assert_eq!(text.try_recv(), None);
+    lt.reap_if_idle_at(heard_at + KILL_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(text.try_recv(), None);
+    lt.reap_if_idle_at(heard_at + KILL_TIMEOUT);
+    assert_eq!(text.try_recv(), Some(Received::Closed(Closed::Idle)));
+}
