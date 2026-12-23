@@ -2,7 +2,7 @@
 # quality.sh — runs the quality checks of docs/design/tools.md one after
 # another, and makes one report.
 #
-# It runs verify-build (check, lint and test), coverage, metrics, the
+# It runs verify-build (lint, test and the self-tests), coverage, metrics, the
 # TLA+ check, the codec property check, the GPU shaders' agreement with
 # their CPU implementations, the loom models, the Kani proofs, the
 # fuzz targets, the mutants of the working change, the simulation, and

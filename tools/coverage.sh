@@ -18,8 +18,7 @@
 #       (tools/coverage-sources.yml) must be measured.
 #   tools/coverage.sh --rebaseline
 #       measures the whole workspace and rewrites the baseline, one
-#       file per line, in a commit of its own (the daily run does so
-#       when a layout change leaves the baseline behind).
+#       file per line, in a commit of its own.
 #   tools/coverage.sh --compare
 #       compares the snapshot .current with .baseline, both read from
 #       stdin as one JSON object; runs no tests.
