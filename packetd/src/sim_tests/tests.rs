@@ -152,6 +152,14 @@ fn the_first_seeds_hold() {
     }
 }
 
+#[test]
+fn the_first_seeds_hold_with_retries_counted_as_the_sdl_counts_them() {
+    for seed in 0..16 {
+        let outcome = run(seed, Plan { retries: RetriesRestart::WhenRecovered, ..faulty(40) });
+        assert_eq!(check(seed, &outcome), Ok(()));
+    }
+}
+
 /// The seeds tools/sim.sh asks for: SIM_FIRST (default 0) and the
 /// SIM_SEEDS after it (default 500), each run as an AX.25 link, as a
 /// NET/ROM circuit, as a ROSE call and as a ROSE call switched through
@@ -301,6 +309,15 @@ fn the_first_rose_seeds_hold() {
         assert_eq!(check(seed, &outcome), Ok(()));
     }
 }
+#[test]
+fn counted_as_the_sdl_counts_them_retries_end_a_rose_call_whose_links_delivered_every_piece() {
+    let plan = Plan { retries: RetriesRestart::WhenRecovered, resets: false, ..faulty_rose(40) };
+    let outcome = run(163, plan);
+    assert_eq!(outcome.heard[1], (0..40).collect::<Vec<u32>>());
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_040).collect::<Vec<u32>>());
+    assert_eq!(outcome.closed, [Some(session::Closed::LinkFailure); 2]);
+}
+
 /// An I-frame from N7LEM to NJ7P at modulo 128: N(S) 5, N(R) 3, no
 /// poll, no layer 3, and the piece 1.
 const MOD128_I: [u8; 21] = [

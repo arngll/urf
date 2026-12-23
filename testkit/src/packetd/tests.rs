@@ -28,6 +28,16 @@ fn a_station_serving_sessions_at_a_socket_says_so_in_its_sessions_block() {
 }
 
 #[test]
+fn a_station_counting_retries_as_the_sdl_does_has_no_node_block() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let station = Station::new("N7LEM", &modem).counting_retries_as_the_sdl_does();
+    assert_eq!(
+        station.to_kdl(Path::new("/tmp/a.sock")),
+        "sessions {\n    address unix \"/tmp/a.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+    );
+}
+
+#[test]
 fn an_address_is_spelled_for_a_config_a_client_and_a_listener() {
     let unix = Address::Unix(PathBuf::from("/tmp/s.sock"));
     assert_eq!(unix.kdl(), "unix \"/tmp/s.sock\"");
