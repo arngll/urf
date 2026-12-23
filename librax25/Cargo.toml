@@ -15,7 +15,7 @@ crate-type = ["cdylib", "staticlib"]
 [dependencies]
 libc.workspace = true
 rax25-wire = { path = "wire" }
-rustix = { version = "1", features = ["time"] }
+rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 
 [dev-dependencies]
 proptest.workspace = true

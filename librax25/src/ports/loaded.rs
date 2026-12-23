@@ -84,7 +84,7 @@ impl<P: Protocol> Loaded<P> {
     }
 }
 
-pub(super) fn path_of(file: &str) -> CString {
+pub(crate) fn path_of(file: &str) -> CString {
     static NAMED: OnceLock<Vec<u8>> = OnceLock::new();
     let directory = NAMED.get_or_init(|| {
         environment::variable(DIRECTORY_VARIABLE)

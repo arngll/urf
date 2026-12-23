@@ -33,7 +33,7 @@ gains them a whole group at a time:
 | NET/ROM ports | `nrconfig.h` | yes |
 | ROSE ports | `rsconfig.h` | yes |
 | The kernel's tables | `procutils.h` | yes |
-| Daemons and serial lines | `daemon.h`, `ttyutils.h` | not yet |
+| Daemons, serial lines and the loop port | `daemon.h`, `ttyutils.h`, `axcommon.h` | yes |
 | The monitor | `axmon.h` | not yet |
 | Buffered input and output | `ax25io.h` | not yet |
 
@@ -49,10 +49,6 @@ Some of what the headers and manual pages mention is left out:
 - The functions of `agwpe.h`, `agwpe_client.h`, `agwpe_config.h` and
   `wampes_client.h`, which reach an AGWPE server or a WAMPES node
   without the kernel's sockets.  packetd takes the place of both.
-- `ax25common_config_load` and `ax25common_default_config`, the two
-  functions of `axcommon.h`.  They read the configuration of the socket
-  on which `ax25netd`, `libax25`'s AGWPE server, serves local programs,
-  so they configure that backend and do nothing else.
 - `libax25_version`, which `axlib.h` declares and the built library does
   not define.  No program can have been linked with it.
 - Functions that the built library exports and no installed header
@@ -64,6 +60,10 @@ Some of what the headers and manual pages mention is left out:
 report is about the backends that are left out.  They answer as
 `libax25` does on a machine where neither backend is configured: a port
 is the kernel's or nobody's, and no port has an AGWPE number.
+`ax25common_config_load` and `ax25common_default_config` stay for the
+same reason.  They read `ax25common.conf`, which says where `ax25netd`,
+`libax25`'s AGWPE server, listens for local programs.  Nothing in this
+workspace uses what they read.
 
 ## Provenance
 
@@ -113,6 +113,11 @@ files, and is what the unit tests and the property tests exercise.
   the first line or the last.  `procnet::ax25`, `procnet::netrom` and
   `procnet::rose` have the structures of `procutils.h`, and
   `procnet::shell` makes the linked lists a C program walks and frees.
+- `serial` is the core of the lock files of `ttyutils.h`, and its shell
+  also sets the modes and the speed of a line.
+- `loop_port` is the core of the functions that read `ax25common.conf`.
+- `daemon` has `daemon_start`, which is the C library's `daemon` and one
+  signal's disposition, so it has no core.
 - `field` puts text in the fixed character fields of these structures
   and takes it out again.
 
@@ -235,6 +240,14 @@ table says.  The tests ask only librax25 about these calls.
 | `read_proc_nr_nodes` | how the station's own ports, which come first in the list, are written | the callsign always with its SSID, as in `KZ2X-0`, which is how the kernel writes a node |
 | `find_link`, `find_node` | whether small letters match capitals | they do in a callsign and in an alias, and not in the name of a device |
 | `find_link`, `find_neigh`, `find_node` | how long an entry lasts when the function was given no list | until the next call of the same function |
+| `daemon_start` | what else the new process gets, and what 0 and 1 mean when `libax25_util(3)` contradicts `daemon.h` | its own session, the root directory, and `/dev/null` for the three standard descriptors; it returns 1 in that process, as recorded, and 0 if it cannot start it |
+| `tty_raw` | the modes of a raw line beyond the handshake | those of `cfmakeraw`, with the receiver on and the modem's lines ignored |
+| `tty_speed` | which speeds are accepted | any above zero that the line's driver takes, for input and output alike |
+| `tty_is_locked`, `tty_lock`, `tty_unlock` | where the lock file is and what is in it | `/var/lock/LCK..` and the last part of the line's name, with the process ID in ten characters and a newline, as the Filesystem Hierarchy Standard says |
+| `tty_is_locked`, `tty_lock` | whose lock counts | that of another process that still runs; a lock whose process has ended, or that is the caller's own, is replaced, and one that names no process counts as held |
+| `tty_unlock` | whether it removes the lock of another process | it does, since the program may have forked after it made the lock |
+| `ax25common_config_load` | what a bad line does | the call returns -1 with a message that has the line's number, and writes nothing to the structure |
+| The same | which lines are bad | any but a comment that starts with `#`, a blank line and the four that `axcommon.h` lists with one value each; of two lines about one thing the last counts |
 | `get_call` | whether the callsign has an SSID of zero | it is as the kernel's file writes it |
 
 ## Testing

@@ -8,6 +8,8 @@ mod ax25;
 #[cfg(not(test))]
 mod clock;
 #[cfg(not(test))]
+mod daemon;
+#[cfg(not(test))]
 mod environment;
 #[cfg(not(test))]
 mod errno;
@@ -20,6 +22,7 @@ mod interface;
 mod ioctl;
 #[cfg(not(test))]
 mod kernel;
+mod loop_port;
 #[cfg(not(test))]
 mod memory;
 #[cfg(not(test))]
@@ -33,6 +36,7 @@ mod receive;
 mod rose;
 #[cfg(not(test))]
 mod send;
+mod serial;
 #[cfg(not(test))]
 mod service;
 #[cfg(not(test))]

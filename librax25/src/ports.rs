@@ -7,7 +7,7 @@ use libc::{c_int, sa_family_t};
 
 mod ax25;
 #[cfg(not(test))]
-mod loaded;
+pub(crate) mod loaded;
 pub(crate) mod netrom;
 mod rose;
 #[cfg(test)]
