@@ -882,7 +882,8 @@ IP allows an error for it.  An interface carries only one version
 of IP.  A packet from the device that is not of that version is dropped
 before any of the link layers' modules sees it, and counted as not IPv4,
 or not IPv6.  A packet from the air that cannot be parsed as what its
-PID or protocol says it is, is dropped and counted.  ipgated reports its
+PID or protocol says it is, is dropped and counted, and so is one that
+the device does not take.  ipgated reports its
 counts through `urf::telemetry`.
 
 ## Examples

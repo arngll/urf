@@ -55,6 +55,7 @@ pub(crate) struct Counts {
     pub(crate) unrouted: u64,
     pub(crate) no_broadcast: u64,
     pub(crate) detached: u64,
+    pub(crate) unwritten: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +70,7 @@ enum Why {
     Unrouted,
     NoBroadcast,
     Detached,
+    Unwritten,
 }
 
 impl Counts {
@@ -84,6 +86,7 @@ impl Counts {
             Why::Unrouted => (&mut self.unrouted, "unrouted"),
             Why::NoBroadcast => (&mut self.no_broadcast, "no_broadcast"),
             Why::Detached => (&mut self.detached, "detached"),
+            Why::Unwritten => (&mut self.unwritten, "unwritten"),
         };
         *counter += 1;
         reason
@@ -484,6 +487,7 @@ where
     async fn write(&mut self, packet: &[u8]) {
         if let Err(why) = self.device.write(packet).await {
             tracing::warn!("{}: writing to the device: {why}", self.name);
+            self.count(Why::Unwritten);
         }
     }
 
