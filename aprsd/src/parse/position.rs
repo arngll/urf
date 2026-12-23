@@ -62,6 +62,8 @@ fn digit_run(s: &[u8]) -> Result<u32, Error> {
     super::digits(s).ok_or(Error::InvalidPosition("non-digit"))
 }
 
+/// Parse latitude string: `ddmm.mmN` (8 bytes).
+/// Spaces indicate ambiguity. Returns (decimal_degrees, ambiguity_level).
 fn parse_lat(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     if s.len() != 8 {
         return Err(Error::InvalidPosition("lat length"));
