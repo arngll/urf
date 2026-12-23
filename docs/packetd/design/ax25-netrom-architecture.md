@@ -97,7 +97,7 @@ packetd/
 └── build.rs               # tonic-build for proto compilation
 ```
 
-The `packet.v1` proto is not here: it is `proto/packet`, shared with
+The `packet.v1` proto is not here: it is `api/packet`, shared with
 its clients, and [packet-api.md](packet-api.md) governs it.
 
 **What a model is for.**  The models in `docs/packetd/formal` are checked

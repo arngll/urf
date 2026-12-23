@@ -124,7 +124,7 @@ before changing what they govern.
   `docs/packetd/specs/`: the FlexNet, INP3, XNet and ROSE papers.
 
 The session interface, `packet.v1`, is defined in
-[proto/packet](../proto/packet) and described in
+[api/packet](../api/packet) and described in
 `docs/packetd/design/packet-api.md`.  [stationd](../stationd) is the
 station daemon that uses it to serve applications.
 

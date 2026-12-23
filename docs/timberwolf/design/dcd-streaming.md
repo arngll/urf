@@ -205,7 +205,7 @@ chunk.
 ### Proto API
 
 `WatchDcd` and `GetDcd` are RPCs of the `Modem` service in
-`proto/modem/proto/modem.proto`.  Both take a `DcdRequest` and report
+`api/modem/proto/modem.proto`.  Both take a `DcdRequest` and report
 the state as a `DcdEvent`.
 
 **Semantics:**

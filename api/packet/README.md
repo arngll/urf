@@ -1,4 +1,4 @@
-# proto/packet
+# api/packet
 
 The definitions of `packet.v1`, the interface to a packet radio
 provider, and the Rust types generated from them.

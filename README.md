@@ -46,8 +46,8 @@ daemon.  An adapter for KISS TNC emulation is also provided.
 
 The workspace's crates, from the bottom:
 
-* `proto/modem`, `proto/packet`, `proto/station`, `proto/aprs`,
-  `proto/weather`: the gRPC interfaces to a modem (`modem.v1`), to
+* `api/modem`, `api/packet`, `api/station`, `api/aprs`,
+  `api/weather`: the gRPC interfaces to a modem (`modem.v1`), to
   packetd (`packet.v1`), to stationd from the program it runs for a
   session (`station.v1`), to the APRS daemon, and to a weather
   service.

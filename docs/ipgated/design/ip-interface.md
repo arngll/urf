@@ -152,7 +152,7 @@ gateway station, the program sees only the final destination.
 The interface is described in
 [packet-api](/docs/packetd/design/packet-api.md), and its messages are
 in `ax25.proto`, `netrom.proto`, `rose.proto`, `arngll.proto` and
-`common.proto` under `proto/packet/proto/packet/v1/`.  This section says
+`common.proto` under `api/packet/proto/packet/v1/`.  This section says
 what ipgated needs from it and why.  The rule numbers are those of that
 document and of the dispatch rules in
 [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
@@ -346,7 +346,7 @@ up the endpoint.
 ## ipgated
 
 ipgated is a client of packet.v1 over `urf::packet`, like kissemud.  It
-depends on `urf` and on the generated messages in `proto/packet`, but on
+depends on `urf` and on the generated messages in `api/packet`, but on
 no other program, and does not need stationd.  Each interface it
 presents is one task that owns its device, its neighbor table and its
 endpoints, and the interfaces share nothing with each other.

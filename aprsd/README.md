@@ -7,7 +7,7 @@ database, gates to and from APRS-IS, beacons, and sends and acknowledges
 messages.
 
 aprsd serves what it has heard over a small gRPC service of its own,
-`proto/aprs`.  [ubbnode](../ubbnode), the node and BBS program, uses it
+`api/aprs`.  [ubbnode](../ubbnode), the node and BBS program, uses it
 for the node's APRS pages and commands, through
 `urf::aprs::client::Client`.
 
@@ -116,7 +116,7 @@ beaconing it.  The name must match exactly, including its case.
 to a line.  An object named in that file stays killed when aprsd starts
 again; without the file, a kill lasts only until aprsd restarts.
 
-`weather.address` is a weather server that speaks `proto/weather`,
+`weather.address` is a weather server that speaks `api/weather`,
 either `unix "/path"` or `url "http://host:port"`.  aprsd asks it for
 the conditions every `interval` (default `"30m"`) and beacons them, with
 `position` if there is one and as a positionless report if not.  It also

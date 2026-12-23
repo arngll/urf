@@ -331,7 +331,7 @@ Each spawned process gets a station socket of its own.  This is one end
 of a Unix domain socket pair that stationd creates for the session, and
 the child inherits it across exec as descriptor 3, as it inherits its
 standard input and output.  stationd serves gRPC on the other end,
-`proto/station` (package `station.v1`).  Because the socket belongs to
+`api/station` (package `station.v1`).  Because the socket belongs to
 one session, it needs no name, path or credential check, and a child can
 act only for its own session's caller.  stationd closes it when the
 session ends.  The services:

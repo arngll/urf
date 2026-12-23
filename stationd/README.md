@@ -5,7 +5,7 @@ station's node and BBS.  stationd is a daemon that accepts the
 station's callers, and it runs ubbnode once for each session.  Both are
 built on the `urf` library, and descend from G8BPQ's LinBPQ.  stationd
 speaks to [packetd](../packetd), the daemon that implements the packet
-protocols, over [packet.v1](../proto/packet).  Neither program touches a
+protocols, over [packet.v1](../api/packet).  Neither program touches a
 modem or a frame.
 
 | Binary | What it is |
