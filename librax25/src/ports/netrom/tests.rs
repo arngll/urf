@@ -6,7 +6,7 @@ use proptest::prelude::*;
 
 use super::Netrom;
 use crate::ax25::Address;
-use crate::ports::{Device, Entry, Interface, NotAPort, Table};
+use crate::ports::{Device, Entry, Interface, NotAPort, Refused, Table};
 
 fn refused(line: &str) -> NotAPort {
     Entry::<Netrom>::parse(line.as_bytes()).unwrap_err()
@@ -46,6 +46,15 @@ fn a_netrom_port_without_its_interface_is_left_out_when_there_is_another() {
     let (table, _) = Table::<Netrom>::read(lines, &[]);
     let devices: Vec<_> = table.ports().iter().map(|port| port.device()).collect();
     assert_eq!(devices, [Some(c"netrom"), Some(c"other")]);
+}
+
+#[test]
+fn a_netrom_port_with_the_alias_of_an_earlier_one_in_either_case_is_refused() {
+    let lines = b"netrom KZ2X-2 KZNODE 236 first\nother KZ2X-8 kznode 236 the alias again";
+    let (table, refused) = Table::<Netrom>::read(lines, &[]);
+    assert_eq!(refused, [Refused { line: 2, why: NotAPort::RepeatedAlias }]);
+    let names: Vec<_> = table.ports().iter().map(|port| port.entry.name.as_c_str()).collect();
+    assert_eq!(names, [c"netrom"]);
 }
 
 proptest! {

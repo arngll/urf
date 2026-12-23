@@ -58,12 +58,13 @@ static void fields_missing(void)
 	every_port();
 }
 
-static void repeated_names_and_callsigns(void)
+static void repeated_names_callsigns_and_aliases(void)
 {
-	write_ports("repeated names and callsigns",
+	write_ports("repeated names, callsigns and aliases",
 	    "netrom KZ2X-2 KZNODE 236 first\n"
 	    "other KZ2X-2 OTHER 236 the callsign again\n"
-	    "netrom KZ2X-8 OTHER 236 the name again\n");
+	    "netrom KZ2X-8 OTHER 236 the name again\n"
+	    "third KZ2X-4 kznode 236 the alias again\n");
 	every_port();
 }
 
@@ -89,7 +90,7 @@ int main(int argc, char **argv)
 	in_own_process(before_a_load);
 	in_own_process(the_manual_pages_form);
 	in_own_process(fields_missing);
-	in_own_process(repeated_names_and_callsigns);
+	in_own_process(repeated_names_callsigns_and_aliases);
 	in_own_process(no_ports);
 	in_own_process(no_file);
 	return 0;

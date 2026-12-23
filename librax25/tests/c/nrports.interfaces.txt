@@ -27,7 +27,7 @@ zz: addr (null) dev (null) alias (null) paclen 0 desc "(null)"
 == fields missing
 nr_config_load_ports = 1 reported
 e: addr KZ2X-2 dev nr0 alias ENODE paclen 236 desc "x"
-== repeated names and callsigns
+== repeated names, callsigns and aliases
 nr_config_load_ports = 1 reported
 netrom: addr KZ2X-2 dev nr0 alias KZNODE paclen 236 desc "first"
 == no ports
