@@ -75,7 +75,7 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
     ) {
         return;
     }
-    let name = crate::config::Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
     assert_eq!(after(&link(), "mtu").as_deref(), Some("256"));
     device.set_carrier(false).unwrap();
@@ -115,7 +115,7 @@ async fn a_tap_device_carries_its_hardware_address() {
     if !urf::test_util::netns::inside("device::tests::a_tap_device_carries_its_hardware_address") {
         return;
     }
-    let name = Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
     let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tap(address)).unwrap();
     assert_eq!(after(&link(), "link/ether").as_deref(), Some("02:5c:ac:70:f8:00"));

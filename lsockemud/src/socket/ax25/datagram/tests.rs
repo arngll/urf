@@ -6,13 +6,13 @@ use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::types::ax25::{Frame, Hop};
+use urf::types::interface;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{ClientPid, Path, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;
-use crate::config;
 use crate::names::Take;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
@@ -85,7 +85,7 @@ fn short(call: [u8; 7]) -> Vec<u8> {
 
 fn vhf() -> Port {
     Port {
-        interface: config::Name::new("ax0").unwrap(),
+        interface: interface::Name::parse("ax0").unwrap(),
         name: port::Name::parse("vhf").unwrap(),
         id: id("KZ2X-1"),
     }

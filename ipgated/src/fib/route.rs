@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use rustix::net::{AddressFamily, SocketType};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
+use urf::types::interface::Name;
 
 use super::{Address, Change, Family, Kernel};
-use crate::config::Name;
 use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;

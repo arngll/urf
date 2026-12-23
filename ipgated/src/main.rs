@@ -17,6 +17,7 @@ mod rose;
 mod sixlowpan;
 
 use anyhow::Context;
+use urf::types::interface::Name;
 
 use config::Config;
 
@@ -56,7 +57,7 @@ type Linux =
     interface::Parts<device::Tun, fib::linux::Netlink, fib::linux::Changes, interface::Tokio>;
 
 #[cfg(target_os = "linux")]
-async fn open(name: &config::Name, kind: device::Kind) -> anyhow::Result<Linux> {
+async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Linux> {
     let mtu = device::Mtu::new(OPENING_MTU).context("the opening MTU")?;
     let device = device::Tun::open(name, mtu, kind).context("opening the device")?;
     let (kernel, changes) =
@@ -79,7 +80,7 @@ type Route =
     target_os = "macos",
     target_os = "illumos"
 ))]
-async fn open(name: &config::Name, kind: device::Kind) -> anyhow::Result<Route> {
+async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Route> {
     let mtu = device::Mtu::new(OPENING_MTU).context("the opening MTU")?;
     let device = device::Tun::open(name, mtu, kind).context("opening the device")?;
     let (kernel, changes) =

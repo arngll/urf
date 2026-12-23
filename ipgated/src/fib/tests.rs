@@ -5,6 +5,8 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 
+use urf::types::interface::Name;
+
 use super::*;
 #[cfg(target_os = "linux")]
 use crate::device::Device;
@@ -136,7 +138,7 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     ) {
         return;
     }
-    let name = crate::config::Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let _device = crate::device::Tun::open(
         &name,
         crate::device::Mtu::new(256).unwrap(),
@@ -190,7 +192,7 @@ async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
     ) {
         return;
     }
-    let name = crate::config::Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let _device = crate::device::Tun::open(
         &name,
         crate::device::Mtu::new(1280).unwrap(),
@@ -236,7 +238,7 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
     ) {
         return;
     }
-    let name = crate::config::Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let device = crate::device::Tun::open(
         &name,
         crate::device::Mtu::new(1280).unwrap(),
@@ -274,7 +276,7 @@ async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     ) {
         return;
     }
-    let name = crate::config::Name::new("ipg0").unwrap();
+    let name = Name::parse("ipg0").unwrap();
     let address = crate::ethernet::Address([0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00]);
     let mtu = |mtu| crate::device::Mtu::new(mtu).unwrap();
     let kind = crate::device::Kind::Tap(address);

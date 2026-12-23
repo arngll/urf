@@ -21,6 +21,7 @@ pub mod fwd_history;
 pub mod geo;
 #[cfg(feature = "full")]
 pub mod ha;
+pub mod interface;
 pub mod ip;
 #[cfg(feature = "full")]
 pub mod message;

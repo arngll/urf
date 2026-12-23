@@ -10,8 +10,9 @@ use opentelemetry::metrics::Counter;
 use tokio::sync::{mpsc, oneshot};
 use tonic::transport::Channel;
 use urf::retry::Backoff;
+use urf::types::interface::Name;
 
-use crate::config::{self, Name};
+use crate::config;
 use crate::device::{Device, Mtu};
 use crate::fib::{self, Change, Fib};
 

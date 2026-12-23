@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::net::Ipv4Addr;
 
 use kdl::{KdlDocument, KdlNode};
@@ -9,7 +8,7 @@ use urf::kdl::{
     Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
     required, string_of,
 };
-use urf::types::{arngll, port, rose, station};
+use urf::types::{arngll, interface, port, rose, station};
 pub(crate) use urf::wire::ax25::Path;
 
 mod schema;
@@ -23,7 +22,7 @@ pub(crate) struct Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
-    pub(crate) name: Name,
+    pub(crate) name: interface::Name,
     pub(crate) tap: bool,
     pub(crate) link: Link,
 }
@@ -96,30 +95,6 @@ pub(crate) enum Mode {
     Vc,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Name(String);
-
-impl Name {
-    const MOST: usize = 15;
-
-    pub(crate) fn new(name: &str) -> Option<Self> {
-        let fits = (1..=Self::MOST).contains(&name.len());
-        let plain = !name.chars().any(|c| matches!(c, '/' | ':') || c.is_whitespace());
-        let dots = matches!(name, "." | "..");
-        (fits && plain && !dots).then(|| Self(name.to_owned()))
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         let doc = schema::audited(input)?;
@@ -179,13 +154,8 @@ fn arngll_place(on: &Interface) -> Option<(arngll::Address, port::Name, bool)> {
 impl Interface {
     fn parse(node: &KdlNode) -> Result<Self, Error> {
         let named = argument(node, "interface")?;
-        let name = Name::new(&named).ok_or_else(|| {
-            invalid(
-                "interface",
-                &named,
-                "expected a device name of 1 to 15 bytes, with no '/', ':' or space, and not . or ..",
-            )
-        })?;
+        let name = interface::Name::parse(&named)
+            .map_err(|refused| invalid("interface", &named, refused.to_string()))?;
         let empty = KdlDocument::new();
         let block = node.children().unwrap_or(&empty);
         let blocks = ["ax25", "netrom", "rose", "arngll"].map(|key| kdl_children(block, key));

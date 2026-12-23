@@ -6,12 +6,12 @@ use rustix::io::Errno;
 use urf::codec;
 use urf::codec::ax25::{CommandResponse, MAX_DIGIPEATERS};
 use urf::types::ax25::Frame;
+use urf::types::interface;
 use urf::types::station;
 use urf::wire::monitor::Direction;
 use urf_protocol::ax25::ControlField;
 
 use super::ax25_address;
-use crate::config;
 
 pub(crate) const AF_PACKET: u16 = libc::AF_PACKET as u16;
 pub(crate) const ETH_P_AX25: u16 = libc::ETH_P_AX25 as u16;
@@ -71,7 +71,7 @@ impl Sockaddr {
 }
 
 impl SockaddrPkt {
-    pub(crate) fn received_on(device: &config::Name) -> Self {
+    pub(crate) fn received_on(device: &interface::Name) -> Self {
         let device = device.as_str().as_bytes().to_vec();
         Self { hardware: libc::ARPHRD_AX25, device, protocol: ETH_P_AX25 }
     }

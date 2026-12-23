@@ -5,6 +5,7 @@ use std::io;
 
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
+use urf::types::interface;
 use urf::types::{port, station};
 use urf::wire::netrom::Node;
 
@@ -26,7 +27,7 @@ impl Index {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
     pub(crate) index: Index,
-    pub(crate) name: config::Name,
+    pub(crate) name: interface::Name,
     pub(crate) addressing: Addressing,
     pub(crate) mtu: u32,
 }

@@ -11,7 +11,7 @@ use urf::kdl::{
     nodes_named, ranged, required, string_of,
 };
 use urf::types::netrom::Alias;
-use urf::types::{port, rose, station};
+use urf::types::{interface, port, rose, station};
 
 mod schema;
 
@@ -26,7 +26,7 @@ pub(crate) struct Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Interface {
-    pub(crate) name: Name,
+    pub(crate) name: interface::Name,
     pub(crate) addressing: Addressing,
 }
 
@@ -57,30 +57,6 @@ pub(crate) struct Neighbors(pub(crate) BTreeMap<station::Id, BTreeSet<Erratum>>)
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum Erratum {
     DropFirstDatagramOctet,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Name(String);
-
-impl Name {
-    const MAX_LEN: usize = 15;
-
-    pub(crate) fn new(name: &str) -> Option<Self> {
-        let fits = (1..=Self::MAX_LEN).contains(&name.len());
-        let plain = !name.chars().any(|c| matches!(c, '/' | ':') || c.is_whitespace());
-        let dots = matches!(name, "." | "..");
-        (fits && plain && !dots).then(|| Self(name.to_owned()))
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
 }
 
 impl Config {
@@ -146,13 +122,8 @@ fn users(doc: &KdlDocument) -> Result<Vec<User>, Invalid> {
 impl Interface {
     fn parse(node: &KdlNode) -> Result<Self, Error> {
         let named = argument(node, "interface")?;
-        let name = Name::new(&named).ok_or_else(|| {
-            invalid(
-                "interface",
-                &named,
-                "expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or ..",
-            )
-        })?;
+        let name = interface::Name::parse(&named)
+            .map_err(|refused| invalid("interface", &named, refused.to_string()))?;
         let empty = KdlDocument::new();
         let block = node.children().unwrap_or(&empty);
         let blocks = ["ax25", "netrom", "rose"].map(|key| kdl_children(block, key));

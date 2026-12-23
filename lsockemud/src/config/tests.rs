@@ -50,8 +50,8 @@ fn error(rest: &str) -> String {
     parse(rest).unwrap_err().to_string()
 }
 
-fn name(name: &str) -> Name {
-    Name::new(name).unwrap()
+fn name(name: &str) -> interface::Name {
+    interface::Name::parse(name).unwrap()
 }
 
 fn ax25(name: &str, port: &str, station: &str) -> String {
@@ -151,22 +151,11 @@ fn a_netrom_interface_may_go_without_an_alias() {
 }
 
 #[test]
-fn an_interface_name_is_one_to_fifteen_octets() {
-    assert_eq!(name("ax0123456789abc").as_str(), "ax0123456789abc");
-    assert_eq!(Name::new("ax0123456789abcd"), None);
-    assert_eq!(Name::new(""), None);
+fn an_interface_name_the_kernel_refuses_is_refused() {
     assert_eq!(
         error(&ax25("ax0123456789abcd", "vhf", "KZ2X-1")),
         "interface = \"ax0123456789abcd\": expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or .."
     );
-}
-
-#[test]
-fn an_interface_name_is_one_the_kernel_would_take() {
-    for refused in ["ax/0", "ax:0", "ax 0", "ax\t0", ".", ".."] {
-        assert_eq!(Name::new(refused), None, "{refused:?}");
-    }
-    assert_eq!(name("ax.0").as_str(), "ax.0");
 }
 
 #[test]

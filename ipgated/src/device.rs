@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use std::io;
+
 #[cfg(target_os = "linux")]
 use std::os::fd::AsFd;
 
 use bytes::Bytes;
-
-use crate::config::Name;
+use urf::types::interface::Name;
 
 const LARGEST: usize = 65_535;
 

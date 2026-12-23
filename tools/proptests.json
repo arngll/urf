@@ -850,6 +850,10 @@
     "round_trip": "urf types::arngll::ham_char::tests::properties::a_chunk_crosses_to_its_u16_and_back",
     "never_panics": "urf types::arngll::ham_char::tests::properties::any_u16_is_a_chunk_or_is_refused"
   },
+  "urf/src/types/interface.rs::Name": {
+    "round_trip": "urf types::interface::tests::a_name_of_the_kernels_characters_reads_back_as_written",
+    "never_panics": "urf types::interface::tests::any_text_is_refused_or_is_a_name_written_as_it"
+  },
   "urf/src/types/message.rs::Destination": {
     "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
     "never_panics": "urf types::message::properties::any_text_is_a_destination_or_is_refused"

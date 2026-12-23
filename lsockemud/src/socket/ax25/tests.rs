@@ -7,6 +7,7 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::packet;
+use urf::types::interface;
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{
@@ -18,7 +19,7 @@ use urf::wire::{Bounded, Settings, State as CircuitState};
 
 use super::*;
 use crate::associations;
-use crate::config::{self, User};
+use crate::config::User;
 use crate::linux::ax25::{Action, Control};
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Inode};
@@ -99,7 +100,7 @@ fn short(call: [u8; 7]) -> Vec<u8> {
 
 fn port(interface: &str, name: &str, address: &str) -> Port {
     Port {
-        interface: config::Name::new(interface).unwrap(),
+        interface: interface::Name::parse(interface).unwrap(),
         name: port::Name::parse(name).unwrap(),
         id: id(address),
     }

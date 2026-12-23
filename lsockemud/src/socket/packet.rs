@@ -4,11 +4,12 @@ use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
 use urf::codec;
 use urf::types::ax25::Frame;
+use urf::types::interface;
 use urf::types::{port, station};
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 
 use super::{Frames, SocketLevel};
-use crate::config::{self, Addressing};
+use crate::config::Addressing;
 use crate::interfaces::{Index, Interface, Interfaces};
 use crate::linux::packet::{
     self, AF_PACKET, ETH_P_ALL, ETH_P_AX25, Membership, Sockaddr, SockaddrLl, SockaddrPkt,
@@ -33,7 +34,7 @@ pub(crate) struct Packet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Device {
     index: Index,
-    name: config::Name,
+    name: interface::Name,
     port: port::Name,
     id: station::Id,
 }

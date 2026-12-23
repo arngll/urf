@@ -11,6 +11,7 @@ use urf::codec::station::{DecodeError, WireId};
 use urf::codec::wire::Input;
 use urf::packet;
 use urf::types::ax25::Hop;
+use urf::types::interface;
 use urf::types::station;
 use urf::wire::Bounded;
 use urf::wire::ax25::{
@@ -23,7 +24,7 @@ use super::{
     option_int, u32_at,
 };
 use crate::associations::{Change, Policy};
-use crate::config::{self, User};
+use crate::config::User;
 
 pub(crate) const SOL_AX25: i32 = 257;
 
@@ -642,8 +643,8 @@ impl Device {
     }
 }
 
-impl From<&config::Name> for Device {
-    fn from(name: &config::Name) -> Self {
+impl From<&interface::Name> for Device {
+    fn from(name: &interface::Name) -> Self {
         Self(name.as_str().as_bytes().to_vec())
     }
 }

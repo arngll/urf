@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use proptest::prelude::*;
+use urf::types::interface::Name;
 use urf::types::port;
 use urf::types::station::testing::id;
 
@@ -47,7 +48,7 @@ fn the_designs_ax25_interface_parses() {
         telemetry: false,
         daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
         interfaces: vec![Interface {
-            name: Name::new("ax0").unwrap(),
+            name: Name::parse("ax0").unwrap(),
             tap: false,
             link: Link::Ax25(Ax25 {
                 port: port::Name::parse("vhf").unwrap(),
@@ -75,7 +76,7 @@ fn an_interface_name_longer_than_fifteen_bytes_is_refused() {
     let long = AX0.replace("\"ax0\"", "\"ax0123456789abcd\"");
     assert_eq!(
         error(&long),
-        "interface = \"ax0123456789abcd\": expected a device name of 1 to 15 bytes, with no '/', ':' or space, and not . or .."
+        "interface = \"ax0123456789abcd\": expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or .."
     );
 }
 
@@ -124,10 +125,11 @@ fn an_arp_entry_for_an_address_twice_is_refused() {
 
 #[test]
 fn a_name_the_kernel_refuses_is_refused() {
-    for bad in ["ax:0", ".", "..", "a/x", "a x", ""] {
-        assert_eq!(Name::new(bad), None, "{bad:?}");
-    }
-    assert_eq!(Name::new("ax.0").map(|name| name.to_string()), Some("ax.0".to_owned()));
+    let named = AX0.replacen("\"ax0\"", "\"ax:0\"", 1);
+    assert_eq!(
+        error(&named),
+        "interface = \"ax:0\": expected a name of 1 to 15 octets, with no '/', ':' or space, and not . or .."
+    );
 }
 
 #[test]
@@ -148,7 +150,7 @@ const NR0: &str = r#"interface "nr0" {
 #[test]
 fn the_designs_netrom_interface_parses() {
     let expected = vec![Interface {
-        name: Name::new("nr0").unwrap(),
+        name: Name::parse("nr0").unwrap(),
         tap: false,
         link: Link::Netrom(Netrom {
             id: id("KZ2X"),
@@ -196,7 +198,7 @@ fn x121(digits: &str) -> urf::types::rose::Address {
 #[test]
 fn the_designs_rose_interface_parses() {
     let expected = vec![Interface {
-        name: Name::new("rs0").unwrap(),
+        name: Name::parse("rs0").unwrap(),
         tap: false,
         link: Link::Rose(Rose {
             address: x121("2403110100"),
@@ -273,7 +275,7 @@ fn the_designs_arngll_interfaces_parse() {
     let uhf = port::Name::parse("uhf").unwrap();
     let expected = vec![
         Interface {
-            name: Name::new("ar4").unwrap(),
+            name: Name::parse("ar4").unwrap(),
             tap: false,
             link: Link::Arngll(Arngll {
                 port: uhf.clone(),
@@ -283,7 +285,7 @@ fn the_designs_arngll_interfaces_parse() {
             }),
         },
         Interface {
-            name: Name::new("ar6").unwrap(),
+            name: Name::parse("ar6").unwrap(),
             tap: false,
             link: Link::Arngll(Arngll {
                 port: uhf,

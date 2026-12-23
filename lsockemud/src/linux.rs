@@ -8,11 +8,12 @@ use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
 use urf::codec::station::WireId;
 use urf::packet::{Calls, Closed, Error};
+use urf::types::interface;
 use urf::types::station;
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local};
 
-use crate::config::{self, Address, Addressing};
+use crate::config::{Address, Addressing};
 
 pub(crate) mod ax25;
 pub(crate) mod netrom;
@@ -154,7 +155,7 @@ impl Ifreq {
         self.written(UNION, &index.to_ne_bytes())
     }
 
-    pub(crate) fn with_name(self, name: &config::Name) -> Self {
+    pub(crate) fn with_name(self, name: &interface::Name) -> Self {
         let name = name.as_str().as_bytes();
         self.written(0, name).written(name.len(), &[0])
     }
@@ -270,7 +271,7 @@ pub(crate) fn mtu(addressing: &Addressing) -> u32 {
     }
 }
 
-pub(crate) fn net_dev_line(name: &config::Name) -> String {
+pub(crate) fn net_dev_line(name: &interface::Name) -> String {
     format!(
         "{name:>6}: {0:>7} {0:>7} {0:>4} {0:>4} {0:>4} {0:>5} {0:>10} {0:>9} \
          {0:>8} {0:>7} {0:>4} {0:>4} {0:>4} {0:>5} {0:>7} {0:>10}\n",

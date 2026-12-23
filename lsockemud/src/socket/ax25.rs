@@ -7,6 +7,7 @@ use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
+use urf::types::interface;
 use urf::types::{port, station};
 use urf::wire::ax25::{Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
@@ -42,7 +43,7 @@ const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
-    pub(crate) interface: config::Name,
+    pub(crate) interface: interface::Name,
     pub(crate) name: port::Name,
     pub(crate) id: station::Id,
 }

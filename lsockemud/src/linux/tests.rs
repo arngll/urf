@@ -4,12 +4,13 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
+use urf::types::interface;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
 use urf::wire::Bounded;
 
 use super::*;
-use crate::config::{self, Address, Addressing};
+use crate::config::{Address, Addressing};
 
 const NAMED_AX0: [u8; 40] = [
     b'a', b'x', b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -207,7 +208,7 @@ fn an_index_is_written_as_the_int_at_the_start_of_the_union() {
 fn a_name_is_written_with_its_nul_and_leaves_the_octets_after_it() {
     let mut given = [0xff; 40];
     given[16..20].copy_from_slice(&[0x02, 0x00, 0x58, 0x41]);
-    let written = ifreq(given).with_name(&config::Name::new("rose0").unwrap());
+    let written = ifreq(given).with_name(&interface::Name::parse("rose0").unwrap());
     let expected: [u8; 40] = [
         b'r', b'o', b's', b'e', b'0', 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0,
         0x02, 0x00, 0x58, 0x41, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -218,7 +219,7 @@ fn a_name_is_written_with_its_nul_and_leaves_the_octets_after_it() {
 
 #[test]
 fn a_name_of_fifteen_octets_fills_the_name_to_its_nul() {
-    let written = ifreq([0xff; 40]).with_name(&config::Name::new("abcdefghijklmno").unwrap());
+    let written = ifreq([0xff; 40]).with_name(&interface::Name::parse("abcdefghijklmno").unwrap());
     assert_eq!(written.as_bytes()[..17], *b"abcdefghijklmno\0\xff");
 }
 
@@ -251,7 +252,7 @@ fn an_interfaces_line_in_proc_net_dev_is_the_kernels_with_every_counter_zero() {
         ),
     ];
     for (name, line) in cases {
-        assert_eq!(net_dev_line(&config::Name::new(name).unwrap()), line);
+        assert_eq!(net_dev_line(&interface::Name::parse(name).unwrap()), line);
     }
 }
 

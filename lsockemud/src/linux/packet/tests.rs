@@ -5,6 +5,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::types::ax25::Frame;
+use urf::types::interface;
 use urf::types::station::testing::id;
 use urf::wire::monitor::Direction;
 use urf_protocol::ax25::{
@@ -12,7 +13,6 @@ use urf_protocol::ax25::{
 };
 
 use super::*;
-use crate::config;
 
 const AF_PACKET: [u8; 2] = [0x11, 0x00];
 const ARPHRD_AX25: [u8; 2] = [0x03, 0x00];
@@ -36,8 +36,8 @@ fn padded<const N: usize>(octets: &[u8]) -> [u8; N] {
     padded
 }
 
-fn name(name: &str) -> config::Name {
-    config::Name::new(name).unwrap()
+fn name(name: &str) -> interface::Name {
+    interface::Name::parse(name).unwrap()
 }
 
 fn beacon() -> Frame {

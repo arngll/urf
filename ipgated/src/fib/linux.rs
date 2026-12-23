@@ -10,9 +10,9 @@ use rtnetlink::packet_route::address::{AddressAttribute, AddressMessage};
 use rtnetlink::packet_route::link::{AfSpecInet6, AfSpecUnspec, In6AddrGenMode, LinkAttribute};
 use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute, RouteMessage};
 use rtnetlink::{LinkUnspec, MulticastGroup, RouteMessageBuilder};
+use urf::types::interface::Name;
 
 use super::{Address, Change, Family, Kernel};
-use crate::config::Name;
 use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;

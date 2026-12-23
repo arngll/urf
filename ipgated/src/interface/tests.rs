@@ -17,7 +17,7 @@ use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
-use crate::config::{self, Mode, Name};
+use crate::config::{self, Mode};
 use crate::device::{Kernel, Memory};
 use crate::fib::{self, Address, Change};
 
@@ -126,7 +126,7 @@ fn vhf() -> port::Name {
 
 fn interface(call: &str, name: &str, port: port::Name) -> config::Interface {
     config::Interface {
-        name: Name::new(name).unwrap(),
+        name: Name::parse(name).unwrap(),
         tap: false,
         link: config::Link::Ax25(config::Ax25 {
             port,
@@ -564,7 +564,7 @@ const HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 1, 9);
 
 fn nr0() -> config::Interface {
     config::Interface {
-        name: Name::new("nr0").unwrap(),
+        name: Name::parse("nr0").unwrap(),
         tap: false,
         link: config::Link::Netrom(config::Netrom {
             id: id("N7LEM"),
@@ -670,7 +670,7 @@ const ROSE_HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 2, 20);
 
 fn rs0() -> config::Interface {
     config::Interface {
-        name: Name::new("rs0").unwrap(),
+        name: Name::parse("rs0").unwrap(),
         tap: false,
         link: config::Link::Rose(config::Rose {
             address: x121("2403110100"),
@@ -802,7 +802,7 @@ async fn losing_packetd_drops_rose_circuits() {
 
 fn ar4() -> config::Interface {
     config::Interface {
-        name: Name::new("ar4").unwrap(),
+        name: Name::parse("ar4").unwrap(),
         tap: false,
         link: config::Link::Arngll(config::Arngll {
             port: port::Name::parse("uhf").unwrap(),
@@ -964,7 +964,7 @@ fn ar6() -> config::Interface {
     let identifier = address.ham_addr().eui64().unwrap();
     let encapsulation = config::Encapsulation::Plain;
     config::Interface {
-        name: Name::new("ar6").unwrap(),
+        name: Name::parse("ar6").unwrap(),
         tap: false,
         link: config::Link::Arngll(config::Arngll {
             port: port::Name::parse("uhf").unwrap(),
