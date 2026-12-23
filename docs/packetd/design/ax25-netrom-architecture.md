@@ -2371,9 +2371,9 @@ paclen)` is what to tell a neighbor, `Everything` (our node and
 applications at hops 1 and time 1, then every best route) for a new
 interlink and the periodic refresh, `New`, `Negative` and `Positive`
 by LinBPQ's thresholds (a change of 3 ticks and 120 or 80 percent
-of what was last told), never a route back the way it came (split
-horizon, which the spec allows in place of poison reverse), never
-the neighbor itself, and never a route past the neighbor's own
+of what that neighbor was last told), never a route back the way it
+came (split horizon, which the spec allows in place of poison reverse),
+never the neighbor itself, and never a route past the neighbor's own
 limits, a negative route going at the horizon with 31 hops.
 `forget_negative` drops what was told as negative; `interlink_lost`
 keeps each lost best route at the horizon until then;

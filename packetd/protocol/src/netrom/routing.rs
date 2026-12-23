@@ -244,7 +244,7 @@ pub struct Destination<P> {
     inp3: Vec<Inp3Route<P>>,
     /// The target time the neighbors were last told, for the change
     /// thresholds; none until told.
-    told: Option<TargetTime>,
+    told: BTreeMap<Via<P>, TargetTime>,
     /// Learned from a RIF, or newly named, and not yet told to the
     /// other neighbors.
     new: bool,
@@ -276,7 +276,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
             active: false,
             routes: Vec::new(),
             inp3: Vec::new(),
-            told: None,
+            told: BTreeMap::new(),
             new: false,
             options: Vec::new(),
         }
@@ -951,6 +951,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let mut lost_best = false;
         for d in self.destinations.values_mut() {
             lost_best |= d.lose_inp3(via);
+            d.told.remove(&via);
         }
         lost_best
     }
@@ -1036,10 +1037,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             } else {
                 (best.hops + 1, best.time)
             };
-            if !wanted(d.new, d.told, telling, time, inp3) || !within(peer, hops, time, negative) {
+            let last = d.told.get(&to).copied();
+            if !wanted(d.new, last, telling, time, inp3) || !within(peer, hops, time, negative) {
                 continue;
             }
-            d.told = Some(time);
+            d.told.insert(to, time);
             rips.extend(rips_for(d, telling, hops, time));
         }
         Rif::framed(rips, paclen)
@@ -1070,7 +1072,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         for d in self.destinations.values_mut() {
             d.inp3.retain(|r| !r.is_negative());
             if d.inp3.is_empty() {
-                d.told = None;
+                d.told.clear();
             }
         }
         self.destinations.retain(|_, d| d.is_kept());
