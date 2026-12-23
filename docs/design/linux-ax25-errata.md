@@ -162,6 +162,7 @@ not always control the routes.  A program that lsockemud serves may
 clear every ROSE route and add its own, and Linux's route requests have
 no field for an option.  Changing a route therefore never changes a
 prefix block, and an `options` block under a `route` line is refused.
+An option listed twice in one block is refused too.
 
 The far end's address is the called address for a call that packetd
 places, and the calling address for a call that it answers.  A call that

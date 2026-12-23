@@ -15,7 +15,7 @@ use crate::types::rose::Address;
 use crate::types::{arngll, port, station};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
-use crate::wire::station::{NeighborOptions, PortIdentity};
+use crate::wire::station::{NeighborOptions, OptionRefused, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 const NETROM_ROUTE: Key = with(
@@ -205,12 +205,14 @@ fn prefix_blocks(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
 
 fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround>, Refused> {
     let key = format!("{key} {} options", positional(node, key)?);
-    let options = named_options(node)
-        .map(|name| {
-            rose::Workaround::for_a_far_end(name)
-                .map_err(|why| invalid(&key, name, why.to_string()))
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
+    let mut options = BTreeSet::new();
+    for name in named_options(node) {
+        let option = rose::Workaround::for_a_far_end(name)
+            .map_err(|why| invalid(&key, name, why.to_string()))?;
+        if !options.insert(option) {
+            return Err(invalid(&key, name, OptionRefused::Twice.to_string()));
+        }
+    }
     if options.is_empty() { Err(Refused::Missing(key)) } else { Ok(options) }
 }
 

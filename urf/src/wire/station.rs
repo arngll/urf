@@ -226,17 +226,21 @@ pub struct NeighborOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("no such option")]
-pub struct NoSuchOption;
+pub enum OptionRefused {
+    #[error("no such option")]
+    Unknown,
+    #[error("listed twice")]
+    Twice,
+}
 
 impl NeighborOptions {
-    pub fn add_named(&mut self, name: &str) -> Result<(), NoSuchOption> {
-        if let Ok(option) = name.parse() {
-            self.link.insert(option);
+    pub fn add_named(&mut self, name: &str) -> Result<(), OptionRefused> {
+        let added = if let Ok(option) = name.parse() {
+            self.link.insert(option)
         } else {
-            self.call.insert(name.parse().map_err(|_| NoSuchOption)?);
-        }
-        Ok(())
+            self.call.insert(name.parse().map_err(|_| OptionRefused::Unknown)?)
+        };
+        if added { Ok(()) } else { Err(OptionRefused::Twice) }
     }
 
     pub fn names(&self) -> Vec<String> {
