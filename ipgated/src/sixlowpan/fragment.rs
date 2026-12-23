@@ -100,6 +100,7 @@ impl Pending {
 #[derive(Debug, Default)]
 pub(crate) struct Reassembly {
     pending: Vec<Pending>,
+    dropped: u64,
 }
 
 impl Reassembly {
@@ -174,6 +175,7 @@ impl Reassembly {
         }
         if pending.overlaps(offset, end) {
             pending.restart(now);
+            self.dropped += 1;
         }
         pending.buffer[offset..end].copy_from_slice(bytes);
         pending.got.push((offset, bytes.len()));
@@ -188,6 +190,7 @@ impl Reassembly {
             let oldest = self.pending.iter().enumerate().min_by_key(|(_, pending)| pending.started);
             let oldest = oldest.map_or(0, |(at, _)| at);
             self.pending.remove(oldest);
+            self.dropped += 1;
         }
         let buffer = vec![0; key.size];
         self.pending.push(Pending { key, started: now, buffer, got: Vec::new() });
@@ -195,7 +198,12 @@ impl Reassembly {
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
-        self.pending.retain(|pending| now < pending.started + TIMEOUT);
+        let late = self.pending.extract_if(.., |pending| now >= pending.started + TIMEOUT);
+        self.dropped += late.count() as u64;
+    }
+
+    pub(crate) fn take_dropped(&mut self) -> u64 {
+        std::mem::take(&mut self.dropped)
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {

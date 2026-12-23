@@ -335,7 +335,9 @@ impl<V: Family> Arngll<V> {
         destination: Destination,
         frame: &[u8],
     ) {
-        match self.reassembly.heard(shell.now(), frame, source, destination) {
+        let whole = self.reassembly.heard(shell.now(), frame, source, destination);
+        shell.count_packets(Why::Lost, self.reassembly.take_dropped());
+        match whole {
             Ok(Some(packet)) => {
                 let everyone = arngll::everyone(destination);
                 self.heard_payload(shell, V::classify(source, everyone, packet.into())).await;
@@ -515,6 +517,7 @@ impl<V: Family> Carry for Arngll<V> {
 
     async fn tick(&mut self, shell: &mut impl Services) {
         self.reassembly.tick(shell.now());
+        shell.count_packets(Why::Lost, self.reassembly.take_dropped());
         let ours = shell.addresses().await.unwrap_or_default();
         let actions = self.resolve.tick(shell.now(), &addresses(&ours));
         self.act(shell, actions).await;

@@ -759,7 +759,8 @@ repeat of a fragment is ignored, since packetd retransmits a frame that
 is not acknowledged.  A fragment that overlaps in any other way starts
 its datagram afresh.  At most eight datagrams are gathered at once, with
 a new one displacing the oldest, and none may be larger than 1280
-octets.  A datagram whose first fragment elides its UDP checksum is
+octets.  A datagram that is dropped, displaced or started afresh is
+counted as lost.  A datagram whose first fragment elides its UDP checksum is
 refused, since the checksum cannot be computed until the datagram is
 complete.
 
