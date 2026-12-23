@@ -311,6 +311,12 @@ mod tests {
     }
 
     #[test]
+    fn encoding_254_bytes_reports_a_length_of_256() {
+        let error = Ieee802154Encoder::encode(&[0u8; 254], &mut [0u8; 512]).unwrap_err();
+        assert_eq!(error.to_string(), "invalid 802.15.4 length field: 256");
+    }
+
+    #[test]
     fn decoder_invalid_length_too_large() {
         // Preamble + SFD + invalid length (128).
         let wire = [0x00, 0x00, 0x00, 0x00, 0xA7, 128];
