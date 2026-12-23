@@ -171,7 +171,8 @@ fn libax25s_address_functions_work_in_a_program_linked_with_librax25() {
 }
 
 fn answers_of_libax25_alone(program: &str) -> String {
-    let compiled = compiled_with_libax25(program, &log_dir(), &[]);
+    let dir = log_dir();
+    let compiled = compiled_with_libax25(program, &dir, &[]);
     answers(Command::new(compiled))
 }
 
