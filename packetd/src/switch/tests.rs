@@ -1824,6 +1824,88 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
     assert!(port_rx.try_recv().is_err(), "the port thread sends it, not the switch");
 }
 
+fn secured_handle(
+    counter_file: &std::path::Path,
+    local: &str,
+    peer: &str,
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<crate::port::Leaving>)
+{
+    let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
+    let security =
+        crate::config::ArngllSecurity::keyless(counter_file.to_path_buf()).sharing(peer, key);
+    let config = crate::config::PortConfig {
+        arngll: crate::config::PortArngll {
+            security: Some(security),
+            ..crate::config::PortArngll::default()
+        },
+        ..crate::config::PortConfig::for_tests("vhf")
+    };
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mac =
+        port::Mac::configured_as(&config, id(local), ham(local), BTreeMap::new(), port_tx).unwrap();
+    let handle = Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id(local), mgmt_tx);
+    (handle, mgmt_rx, port_rx)
+}
+
+#[test]
+fn a_peer_whose_counter_went_back_is_asked_for_one_beacon_not_one_a_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "N7LEM");
+    let n7lem_counter = dir.path().join("n7lem.counter");
+    let to_nj7p = protocol::arngll::FrameInfo::data(ham("NJ7P"), ham("N7LEM"), None);
+
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    for _ in 0..10 {
+        let early = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"early").unwrap();
+        nj7p.route_frame(VHF, &early);
+    }
+    assert!(nj7p_sends.try_recv().is_err(), "every frame was fresh");
+
+    std::fs::remove_file(&n7lem_counter).unwrap();
+    let (n7lem, _n7lem_mgmt, _n7lem_sends) = secured_handle(&n7lem_counter, "N7LEM", "NJ7P");
+    for _ in 0..3 {
+        let stale = n7lem.mac(VHF).unwrap().arngll_frame(&to_nj7p, b"stale").unwrap();
+        nj7p.route_frame(VHF, &stale);
+    }
+
+    let asked = nj7p_sends.try_recv().expect("a beacon request");
+    let (request, _) = protocol::arngll::FrameInfo::parse(&asked).unwrap();
+    assert_eq!(request.frame_type(), protocol::arngll::FrameType::MacCommand);
+    assert_eq!((request.src(), request.dst()), (ham("NJ7P"), ham("N7LEM")));
+    assert!(nj7p_sends.try_recv().is_err(), "asked once for three frames refused");
+}
+
+#[test]
+fn a_relay_whose_counter_went_back_is_the_station_asked_for_a_beacon() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nj7p, _nj7p_mgmt, nj7p_sends) =
+        secured_handle(&dir.path().join("nj7p.counter"), "NJ7P", "W1AW");
+    let w1aw_counter = dir.path().join("w1aw.counter");
+    let relayed = protocol::arngll::FrameInfo::data(
+        ham("NJ7P"),
+        ham("N7LEM"),
+        Some((ham("W1AW"), protocol::arngll::Direction::Outbound)),
+    );
+
+    let (w1aw, _w1aw_mgmt, _w1aw_sends) = secured_handle(&w1aw_counter, "W1AW", "NJ7P");
+    for _ in 0..10 {
+        let early = w1aw.mac(VHF).unwrap().arngll_frame(&relayed, b"early").unwrap();
+        nj7p.route_frame(VHF, &early);
+    }
+    std::fs::remove_file(&w1aw_counter).unwrap();
+    let (w1aw, _w1aw_mgmt, _w1aw_sends) = secured_handle(&w1aw_counter, "W1AW", "NJ7P");
+    let stale = w1aw.mac(VHF).unwrap().arngll_frame(&relayed, b"stale").unwrap();
+    nj7p.route_frame(VHF, &stale);
+
+    let asked = nj7p_sends.try_recv().expect("a beacon request");
+    let (request, _) = protocol::arngll::FrameInfo::parse(&asked).unwrap();
+    assert_eq!(request.frame_type(), protocol::arngll::FrameType::MacCommand);
+    assert_eq!((request.src(), request.dst()), (ham("NJ7P"), ham("W1AW")));
+    assert!(nj7p_sends.try_recv().is_err());
+}
+
 #[test]
 fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
