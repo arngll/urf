@@ -40,6 +40,7 @@ mod modes;
 mod monitor;
 mod neighbors;
 mod objects;
+mod own_addresses;
 mod packets;
 mod routes;
 
@@ -507,8 +508,11 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
 #[tokio::test]
 async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_own() {
     let station = station_with(true, false);
-    let node =
-        crate::identity::NetromNode { address: id("NJ7P"), alias: Alias::new("OZARK").unwrap() };
+    let node = crate::identity::NetromNode {
+        address: id("NJ7P"),
+        alias: Alias::new("OZARK").unwrap(),
+        own_addresses: Default::default(),
+    };
     let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
     station.stack.configure(None, identity).unwrap();
     let [stationd, ipgated, other] =
@@ -531,8 +535,11 @@ async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_o
 async fn a_datagram_is_sent_only_from_an_endpoint_that_lists_its_family_and_only_where_there_is_a_route()
  {
     let station = station_with(true, false);
-    let node =
-        crate::identity::NetromNode { address: id("NJ7P"), alias: Alias::new("OZARK").unwrap() };
+    let node = crate::identity::NetromNode {
+        address: id("NJ7P"),
+        alias: Alias::new("OZARK").unwrap(),
+        own_addresses: Default::default(),
+    };
     let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
     station.stack.configure(None, identity).unwrap();
     let (ipgated, other) = (station.registered().await, station.registered().await);
@@ -1564,8 +1571,11 @@ async fn an_alias_is_advertised_for_one_callsign_and_never_the_nodes_own() {
     assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
 
-    let node =
-        crate::identity::NetromNode { address: id("NJ7P"), alias: Alias::new("OZARK").unwrap() };
+    let node = crate::identity::NetromNode {
+        address: id("NJ7P"),
+        alias: Alias::new("OZARK").unwrap(),
+        own_addresses: Default::default(),
+    };
     let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
     station.stack.configure(None, identity).unwrap();
     let refused = station.bind_netrom(&client, "KZ2X-9", &["OZARK"]).await.unwrap_err();
@@ -1577,7 +1587,7 @@ fn identity() -> station_wire::Identity {
         netrom: Some(netrom::Node {
             address: id("NJ7P"),
             alias: Alias::new("OZARK"),
-            own_addresses: Default::default(),
+            own_addresses: [id("NJ7P-9")].into(),
         }),
         rose: Some(rose::Node {
             ax25: id("NJ7P-1"),

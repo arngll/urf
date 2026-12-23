@@ -1495,6 +1495,107 @@ fn a_node_that_does_not_do_inp3_hears_and_tells_nothing() {
     assert!(t.rifs_for(a, Telling::Everything, 236).is_empty());
 }
 
+#[test]
+fn a_nodes_broadcast_that_names_a_listed_address_leaves_no_destination_there() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    let heard = nodes(vec![
+        named("NJ7P-2", "OURS", "NJ7P-2", 200),
+        entry("NJ7P-2", "W1AW", 100),
+        entry("W1AW", "W1AW", 200),
+    ]);
+    t.own_are([id("NJ7P-2")].into());
+    t.heard_nodes(from, PORT, &heard);
+    assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("VK2RZA"), id("W1AW")]);
+    assert_eq!(t.find("OURS"), None);
+}
+
+#[test]
+fn a_rif_that_names_a_listed_address_leaves_no_destination_there() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.interlink(from, peer(20), PORT);
+    t.own_are([id("NJ7P-2")].into());
+    t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100), rip("W1AW", 1, 100)]));
+    assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("W1AW")]);
+}
+
+#[test]
+fn a_listed_address_is_local_and_told_to_no_neighbor() {
+    let mut t = table();
+    let to = via("VK2RZA", 1);
+    t.interlink(to, peer(20), PORT);
+    t.own_are([id("NJ7P-2"), id("NJ7P-3")].into());
+    assert!(t.is_local(id("NJ7P-2")));
+    assert!(t.is_local(id("NJ7P-3")));
+    assert_eq!(parse_all(&t.nodes_for(1, 236)), []);
+    assert_eq!(told(&t.rifs_for(to, Telling::Everything, 236)), [(id("NJ7P"), 1, 1)]);
+}
+
+#[test]
+fn an_address_takes_routes_again_once_it_is_not_listed() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    let heard = nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]);
+    t.own_are([id("NJ7P-2")].into());
+    t.heard_nodes(from, PORT, &heard);
+    assert_eq!(qualities(&t, "NJ7P-2"), []);
+    t.own_are([].into());
+    assert!(!t.is_local(id("NJ7P-2")));
+    t.heard_nodes(from, PORT, &heard);
+    assert_eq!(qualities(&t, "NJ7P-2"), [(from, 199)]);
+}
+
+#[test]
+fn a_destination_already_learned_is_dropped_when_its_address_is_listed_even_in_use() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.interlink(from, peer(20), PORT);
+    t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]));
+    t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100)]));
+    t.set_active(id("NJ7P-2"), true);
+    t.own_are([id("NJ7P-2")].into());
+    assert_eq!(t.find("NJ7P-2"), None);
+    assert_eq!(t.hop(id("NJ7P-2")), None);
+}
+
+#[test]
+fn a_configured_neighbor_at_a_listed_address_keeps_only_what_was_configured() {
+    let mut t = table();
+    let (locked, from) = (via("NJ7P-2", 1), via("VK2RZA", 1));
+    t.lock(locked, q(150));
+    t.interlink(from, peer(20), PORT);
+    t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100)]));
+    assert_eq!(inp3(&t, "NJ7P-2"), [(from, 1, 120)]);
+    t.own_are([id("NJ7P-2")].into());
+    assert_eq!(inp3(&t, "NJ7P-2"), []);
+    assert_eq!(qualities(&t, "NJ7P-2"), [(locked, 150)]);
+    assert!(t.unlock(locked));
+    assert_eq!(t.find("NJ7P-2"), None);
+}
+
+#[test]
+fn a_frame_to_a_listed_address_is_local_and_one_from_it_makes_no_destination() {
+    let mut t = table();
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]));
+    t.own_are([id("NJ7P-2")].into());
+    let to = frame("W1AW", "NJ7P-2", 7);
+    assert_eq!(t.route(to.clone()), Routed::Local(to));
+    t.route(frame("NJ7P-2", "NJ7P", 7));
+    t.learn(id("NJ7P-2"), via("VK2RZA", 1), PORT);
+    assert_eq!(t.find("NJ7P-2"), None);
+}
+
+#[test]
+fn a_neighbor_at_a_listed_address_is_no_destination_but_a_way_to_what_it_names() {
+    let mut t = table();
+    let from = via("NJ7P-2", 1);
+    t.own_are([id("NJ7P-2")].into());
+    t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+    assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("W1AW")]);
+    assert_eq!(qualities(&t, "W1AW"), [(from, 199)]);
+}
+
 // --- theorems ---
 
 mod theorems {
@@ -1545,6 +1646,17 @@ mod theorems {
         ]
     }
 
+    fn take(t: &mut Table<u8>, step: &Step) {
+        match step {
+            Step::Heard(from, normalize, nodes) => {
+                t.heard_nodes(*from, Port { quality: q(200), normalize: *normalize }, nodes)
+            }
+            Step::Age => t.age(),
+            Step::LinkLost(via) => t.link_lost(*via),
+            Step::Active(id, active) => t.set_active(*id, *active),
+        }
+    }
+
     fn run(steps: &[Step], max_destinations: usize, locked: Option<Via<u8>>) -> Table<u8> {
         let mut t = Table::new(Params {
             max_destinations: NonZeroUsize::new(max_destinations).expect("room for one"),
@@ -1554,16 +1666,73 @@ mod theorems {
             t.lock(via, q(200));
         }
         for step in steps {
-            match step {
-                Step::Heard(from, normalize, nodes) => {
-                    t.heard_nodes(*from, Port { quality: q(200), normalize: *normalize }, nodes)
-                }
-                Step::Age => t.age(),
-                Step::LinkLost(via) => t.link_lost(*via),
-                Step::Active(id, active) => t.set_active(*id, *active),
-            }
+            take(&mut t, step);
         }
         t
+    }
+
+    #[derive(Debug, Clone)]
+    enum Told {
+        Step(Step),
+        Rif(Via<u8>, Rif),
+        Own(Vec<station::Id>),
+        Advertised(station::Id, Alias),
+        Withdrawn(station::Id, Alias),
+    }
+
+    fn any_rif() -> impl Strategy<Value = Rif> {
+        let rip = (any_id(), 0u8..6, 1u16..9_500).prop_map(|(node, hops, time)| Rip {
+            node,
+            hops,
+            time: TargetTime::new(time),
+            options: vec![],
+        });
+        prop::collection::vec(rip, 0..6).prop_map(|rips| Rif { rips })
+    }
+
+    fn any_told() -> impl Strategy<Value = Told> {
+        let alias = urf::types::netrom::testing::alias;
+        prop_oneof![
+            6 => any_step().prop_map(Told::Step),
+            3 => (any_via(), any_rif()).prop_map(|(from, rif)| Told::Rif(from, rif)),
+            2 => prop::collection::vec(any_id(), 0..3).prop_map(Told::Own),
+            1 => (any_id(), alias()).prop_map(|(id, alias)| Told::Advertised(id, alias)),
+            1 => (any_id(), alias()).prop_map(|(id, alias)| Told::Withdrawn(id, alias)),
+        ]
+    }
+
+    fn tell(t: &mut Table<u8>, told: Told) {
+        match told {
+            Told::Step(step) => take(t, &step),
+            Told::Rif(from, rif) => {
+                t.interlink(from, peer(10), PORT);
+                t.heard_rif(from, &rif);
+            }
+            Told::Own(own) => t.own_are(own.into_iter().collect()),
+            Told::Advertised(id, alias) => t.advertise(id, alias, q(200)),
+            Told::Withdrawn(id, alias) => t.withdraw(id, alias),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn no_destination_is_an_address_of_the_stations_own(
+            all in prop::collection::vec(any_told(), 0..40),
+        ) {
+            let mut t = table();
+            for told in all {
+                tell(&mut t, told);
+                for call in CALLS.map(id) {
+                    prop_assert!(!t.is_our_own(call) || !t.destinations.contains_key(&call));
+                }
+                for entry in parse_all(&t.nodes_for(1, 236)) {
+                    let ours = t.applications.contains_key(&(entry.destination, entry.alias));
+                    prop_assert!(ours || !t.is_our_own(entry.destination));
+                }
+            }
+        }
     }
 
     proptest! {
@@ -1628,16 +1797,7 @@ mod theorems {
             t.heard_nodes(via("K2B", 1), Port { quality: q(200), normalize: false }, &nodes(vec![]));
             t.set_active(id("K2B"), true);
             for step in &steps {
-                match step {
-                    Step::Heard(from, normalize, nodes) => t.heard_nodes(
-                        *from,
-                        Port { quality: q(200), normalize: *normalize },
-                        nodes,
-                    ),
-                    Step::Age => t.age(),
-                    Step::LinkLost(via) => t.link_lost(*via),
-                    Step::Active(id, active) => t.set_active(*id, *active),
-                }
+                take(&mut t, step);
             }
             prop_assert!(t.find("K2B").is_some());
         }

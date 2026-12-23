@@ -79,7 +79,7 @@ fn answering_on_vhf(netrom: Option<NetromNode>) -> Identity {
 }
 
 fn node() -> NetromNode {
-    NetromNode { address: id("NJ7P-1"), alias: Alias::BLANK }
+    NetromNode { address: id("NJ7P-1"), alias: Alias::BLANK, own_addresses: BTreeSet::new() }
 }
 
 fn vk2aaa() -> Via<port::Num> {
@@ -142,6 +142,37 @@ fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
 
     sabm_from_vk2aaa(&station);
     assert_eq!(new_links(&station), 1, "a link for the network layer");
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_configure_that_changes_only_the_further_addresses_leaves_a_netrom_circuit_up() {
+    let station = station();
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
+    let router = station.stack.router().expect("running");
+    let call = router::Call {
+        called: urf::wire::netrom::Called::Node(id("VK2AAA")),
+        user: id("N7LEM"),
+        through: None,
+        settings: urf::wire::Settings::default(),
+    };
+    let (mut circuit, placed) = router.connect(call).expect("the router runs");
+    placed.blocking_recv().expect("answered").expect("placed");
+
+    let own_addresses = BTreeSet::from([id("NJ7P-5")]);
+    let listed = NetromNode { own_addresses, ..node() };
+    let outcome = station.stack.configure(None, answering_on_vhf(Some(listed.clone()))).unwrap();
+    assert_eq!(outcome, Outcome { applied: Applied::Changed(2), netrom_restarted: false });
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(router.routes()).expect("the router still runs");
+    let ended = |told: session::Received| matches!(told, session::Received::Closed(_));
+    assert!(!std::iter::from_fn(|| circuit.try_recv()).any(ended));
+
+    let renamed = NetromNode { alias: Alias::new("OZARK").unwrap(), ..listed };
+    let outcome = station.stack.configure(None, answering_on_vhf(Some(renamed))).unwrap();
+    assert_eq!(outcome, Outcome { applied: Applied::Changed(3), netrom_restarted: true });
+    assert!(std::iter::from_fn(|| circuit.try_recv()).any(ended));
     station.stack.shutdown();
 }
 

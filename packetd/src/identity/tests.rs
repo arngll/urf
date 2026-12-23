@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use urf::types::station::testing::id;
 
 use super::*;
@@ -18,9 +20,28 @@ impl Neighbor {
 
 fn node(call: &str) -> Identity {
     Identity {
-        netrom: Some(NetromNode { address: id(call), alias: Alias::BLANK }),
+        netrom: Some(NetromNode {
+            address: id(call),
+            alias: Alias::BLANK,
+            own_addresses: BTreeSet::new(),
+        }),
         ..Identity::default()
     }
+}
+
+#[test]
+fn netrom_nodes_that_differ_in_anything_but_their_further_addresses_are_told_apart() {
+    let node = NetromNode {
+        address: id("N7LEM"),
+        alias: Alias::BLANK,
+        own_addresses: BTreeSet::from([id("N7LEM-5")]),
+    };
+    let listed = NetromNode { own_addresses: BTreeSet::from([id("N7LEM-6")]), ..node.clone() };
+    assert!(listed.differs_only_in_own_addresses(&node));
+    let moved = NetromNode { address: id("N7LEM-1"), ..listed.clone() };
+    assert!(!moved.differs_only_in_own_addresses(&node));
+    let renamed = NetromNode { alias: Alias::new("SALEM").unwrap(), ..listed };
+    assert!(!renamed.differs_only_in_own_addresses(&node));
 }
 
 #[test]

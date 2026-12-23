@@ -67,6 +67,7 @@ fn test_router_with(
         switch,
         node: id("NJ7P-1"),
         alias: Alias::BLANK,
+        own_addresses: BTreeSet::from([id("NJ7P-6")]),
         config,
         routes,
         ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
@@ -118,6 +119,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
         switch: switch.clone(),
         node,
         alias: Alias::BLANK,
+        own_addresses: BTreeSet::new(),
         config: test_config(),
         routes: vec![StaticRoute {
             neighbor,
@@ -771,6 +773,7 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
         switch,
         node: call(node),
         alias: Alias::BLANK,
+        own_addresses: BTreeSet::new(),
         config: NetromConfig {
             quality: Quality::new(200).expect("a quality"),
             broadcast_interval: Duration::from_secs(3600),
@@ -991,6 +994,43 @@ fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_
     router.on_local(neighbor, &asking);
     assert!(calls.try_take().is_some());
     assert_eq!(router.circuits.iter().count(), 1);
+}
+
+#[test]
+fn a_circuit_asked_for_at_an_address_only_the_identity_names_is_refused_and_not_sent_on() {
+    let (mut router, small, _large, _frames) = test_router();
+    let (attachment, session) = session::attach();
+    let neighbor = Via { id: id("VK2AAA"), port: small };
+    router.links.adopt(neighbor, session, || None);
+    router.on_command(Command::Addresses(Addresses::Own([id("NJ7P-5")].into())));
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: id("VK2AAA-3"),
+        node: id("VK2AAA"),
+        t1: None,
+    };
+    let asking = Frame::new(
+        NetworkHeader::new(id("VK2AAA").into(), id("NJ7P-5").into(), 7),
+        &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+        &request.encode(),
+    );
+    router.route(neighbor, asking);
+    assert_eq!(
+        netrom_frames_sent(&attachment),
+        [Frame::new(
+            NetworkHeader::new(id("NJ7P-5").into(), id("VK2AAA").into(), 7),
+            &TransportHeader::new(5, 9, 1, 1, Opcode::ConnectAck).with_flags(false, false, true),
+            b""
+        )]
+    );
+}
+
+#[test]
+fn the_addresses_the_router_starts_with_are_the_stations_own() {
+    let (router, _small, _large, _frames) = test_router();
+    assert!(router.table.is_local(id("NJ7P-1")));
+    assert!(router.table.is_local(id("NJ7P-6")));
+    assert!(!router.table.is_local(id("NJ7P-5")));
 }
 
 #[tokio::test]

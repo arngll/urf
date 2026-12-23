@@ -424,6 +424,7 @@ fn netrom_setup(
         switch: switch.clone(),
         node,
         alias: urf::types::netrom::Alias::BLANK,
+        own_addresses: Default::default(),
         config: NetromConfig {
             quality: quality(192),
             broadcast_interval: Duration::from_secs(600),
