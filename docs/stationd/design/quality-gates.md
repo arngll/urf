@@ -39,9 +39,10 @@ The check catches growth for its own sake, which complexity
 measures better than length. New functions may have at most 10
 cyclomatic complexity, 15 cognitive complexity and 60 body lines. Length
 is the analyzer's `code_lines` field: this version counts the whole
-body, including blank lines and comments. The total number of exact
-clone blocks may not exceed the baseline. Documentation coverage is
-excluded.
+body, including blank lines and comments. The number of exact clone
+pairs in each crate may not exceed that crate's baseline. Test code is
+held to the same limits, but its functions and clones are counted apart
+from the code that ships. Documentation coverage is excluded.
 
 The stock analyzer's clone detection reads every line of a file, test
 modules included, and extends each match as far as the lines agree. The
@@ -70,14 +71,17 @@ duplicated six-line function whose last line is its `}`.
 An ordinary check never writes the baseline. `tools/metrics.sh
 --rebaseline` creates the initial snapshot, or, after a passing
 comparison, records improvements, removes deleted functions and includes
-new functions within their limits. It refuses complexity increases even
-when explicitly rebaselining. The baseline is replaced atomically, and
-its diff must be reviewed and committed with the source change. Both
-modes emit JSON and exit 2 on a violation or a failed analysis.
+new functions within their limits. It refuses increases, unless `--force`
+is given too, which records the tree whatever the comparison says. That
+is for a baseline taken under a layout or analyzer that no longer
+exists. The baseline is replaced atomically, and its diff must be
+reviewed and committed on its own. Both modes emit JSON, and exit 2 on a
+violation or a source the analyzer left out, and 1 when the analysis
+itself failed.
 
 `tools/metrics-test.sh` checks the comparison policy using exact
-synthetic snapshots. `tools/verify-build.sh` runs these tests and the
-metrics check as blocking sections alongside the Rust checks.
+synthetic snapshots. `tools/verify-build.sh` runs these tests, and
+`tools/daily.sh` runs the metrics check itself.
 
 ## Test runs
 
@@ -105,20 +109,24 @@ second and its limit to two, must be terminated and listed as the one
 failure (100).
 
 `tools/interop.sh` records nextest's status the same way and blocks on
-it. `tools/interop-test.sh` runs it on a fixture crate whose `packetd`
-test binary holds a passing ignored test and one that kills nextest
-after it, and requires passed 1 and nextest status 137. It then runs it
-with a config nextest rejects (96, with its reason).
+it. `tools/interop-test.sh` runs it on a fixture workspace of ignored
+tests, one of which kills nextest when asked. It requires the three
+tests that passed before the kill to be counted and nextest status 137.
+It also runs it with a config nextest rejects (96, with its reason).
 
-`tools/verify-build.sh` runs `tools/lint.sh --check` and `tools/test.sh
---workspace` rather than repeating their steps, reports their output
-under `lint` and `tests`, and runs `tools/test-test.sh` and
-`tools/interop-test.sh` as blocking sections.
+`tools/verify-build.sh` runs `tools/lint.sh` and `tools/test.sh` rather
+than repeating their steps, on the crates `-p` names or on the whole
+workspace, and reports their output under `lint` and `tests`. It runs
+`tools/lint.sh` without `--check`, so it formats and fixes the crates it
+checks. It then runs every `tools/*-test.sh`, the tests of the checks
+themselves, and reports them under `specs`. Any of the three blocks.
+What takes long, metrics and TLA+ among it, runs in `tools/daily.sh`
+instead.
 
-Every tool finds the tree from its own path, not from git, so each runs
-in a jj workspace, which has a `.jj` directory and no `.git`. The
-fixtures of `tools/test-test.sh` and `tools/interop-test.sh` are such
-trees.
+Every tool runs in a jj workspace, which has a `.jj` directory and no
+`.git`. A tool goes to the directory above its own, or asks `jj root`
+and, where that fails, git. The fixtures of `tools/test-test.sh` and
+`tools/interop-test.sh` are such trees.
 
 ## Lint runs
 
@@ -131,16 +139,15 @@ crate with one unformatted file holding a needless `return`, and
 requires the file unchanged, a blocked report and exactly the
 `clippy::needless_return` and `rustfmt` diagnostics.
 
-`tools/lint.sh` finds the tree from its own path. `cargo clippy --fix`
-refuses a tree with no version control it knows, as in a jj workspace,
-so there lint.sh passes `--allow-no-vcs`: jj snapshots the working copy,
-so the fix can be undone. Anywhere else cargo decides.
+`cargo clippy --fix` refuses a tree with no version control it knows, as
+in a jj workspace, so there lint.sh passes `--allow-no-vcs`: jj
+snapshots the working copy, so the fix can be undone. Anywhere else
+cargo decides.
 `tools/lint-test.sh` also runs the fix on three copies of a fixture
 crate whose one function compares a length with zero. In a jj workspace
 and in a git repository the fix makes it `v.is_empty()` and nothing
 remains. In a tree with neither, the fix is refused, the source is
 unchanged, and lint.sh reports `clippy::len_zero` and exits 2.
-`tools/verify-build.sh` runs it as a blocking section.
 
 ## TLA+ specifications
 
@@ -176,11 +183,11 @@ property's, and otherwise it is recorded as `temporal properties`. A
 configuration that seeds a liveness bug therefore checks only the
 property it breaks.
 
-`tools/tla-test.sh` specifies `tla.jq` with exact results. The
-specification and configuration files carry an SPDX line only; each
-model's reasoning and citations are in its design document.
-`tools/verify-build.sh` runs `tools/tla-test.sh` and `tools/tla.sh` as
-blocking sections.
+`tools/tla-test.sh` specifies `tla.jq` with exact results. Most
+specifications have comments that say what the module models and what its
+variables stand for. The reasoning behind a model and its citations are
+in its design document. `tools/verify-build.sh` runs
+`tools/tla-test.sh`, and `tools/daily.sh` runs `tools/tla.sh`.
 
 ## Mail simulation
 
