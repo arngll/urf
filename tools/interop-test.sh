@@ -5,7 +5,8 @@
 # ignored, with a simulation module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
 # The fixture's tests check that PACKETD_BIN holds the built packetd and
-# that LINBPQ_BIN, JNOS2_BIN and DIREWOLF_BIN name what they should.  LinBPQ,
+# that LINBPQ_BIN, JNOS2_BIN and DIREWOLF_BIN name what they should, and
+# one writes a file where PACKETD_TEST_LOGS says.  LinBPQ,
 # JNOS2 and Direwolf are stubs: found in the cache, built from a stub
 # LINBPQ_SRC or DIREWOLF_SRC, named by LINBPQ_BIN, JNOS2_BIN and
 # DIREWOLF_BIN, or missing.  No LinBPQ, JNOS2, Direwolf or packetd is
@@ -15,7 +16,7 @@
 cd "$(dirname "$0")/.." || exit 1
 
 unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC DIREWOLF_BIN DIREWOLF_SRC \
-  LINUX_VM FIXTURE_VM
+  LINUX_VM FIXTURE_VM PACKETD_TEST_LOGS
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
@@ -84,9 +85,11 @@ echo 'fn main() {}' >"$f/packetd/src/main.rs"
 cat >"$f/packetd/src/lib.rs" <<'EOF'
 #[test]
 #[ignore]
-fn a_finds_packetd_where_packetd_bin_says() {
+fn a_finds_packetd_where_packetd_bin_says_and_keeps_its_logs_where_packetd_test_logs_says() {
     let dir = std::env::var("PACKETD_BIN").unwrap();
     assert!(std::path::Path::new(&dir).join("packetd").is_file());
+    let logs = std::env::var("PACKETD_TEST_LOGS").unwrap();
+    std::fs::write(std::path::Path::new(&logs).join("kept-by-a-test"), "").unwrap();
 }
 
 #[test]
@@ -180,7 +183,7 @@ stub_libraries() {
   install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" &&
     install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-librax25-$headers/sbin/fpad" || exit 1
 }
-for c in cached built stale no-linbpq neither killed rejected; do stub_libraries "$c"; done
+for c in cached built stale no-linbpq neither killed rejected own-logs; do stub_libraries "$c"; done
 
 corrected=$(printf 'static VOID SendNetFrame(UCHAR * Block, DWORD Len)\r\n{\r\n\tBlock += sizeof(void *) - 4;\r\n\tif (Len > MAXDATA)\r\n\t\treturn;\r\n}\r\n')
 mkdir -p "$f/tmp-cached/linbpq-interop-build" "$f/tmp-cached/jnos2-interop-build" \
@@ -189,7 +192,14 @@ cp "$f/stubs/linbpq/linbpq" "$f/tmp-cached/linbpq-interop-build/"
 printf '%s\n' "$corrected" >"$f/tmp-cached/linbpq-interop-build/IPCode.c"
 cp "$f/stubs/linbpq/linbpq" "$f/stubs/linbpq-src/IPCode.c" "$f/tmp-stale/linbpq-interop-build/"
 cp "$f/stubs/jnos" "$f/tmp-cached/jnos2-interop-build/"
+mkdir -p "$f/tmp-cached/interop-logs" "$f/own-logs"
+: >"$f/tmp-cached/interop-logs/from-an-earlier-run"
+: >"$f/own-logs/from-an-earlier-run"
 cached=$(run cached LINBPQ_SRC=/nonexistent JNOS2_SRC=/nonexistent)
+cached_logs=$(ls "$f/tmp-cached/interop-logs" | jq -Rnc '[inputs]')
+own_logs_run=$(run own-logs LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+  PACKETD_TEST_LOGS="$f/own-logs")
+own_logs=$(ls "$f/own-logs" | jq -Rnc '[inputs]')
 built=$(run built LINBPQ_SRC="$f/stubs/linbpq-src" JNOS2_BIN="$f/stubs/jnos")
 built_source=$(cat "$f/tmp-built/linbpq-interop-build/IPCode.c")
 stale=$(run stale LINBPQ_SRC="$f/stubs/linbpq-src" JNOS2_BIN="$f/stubs/jnos")
@@ -348,6 +358,8 @@ printf '[profile.default]\nfail-fast = "sometimes"\n' >"$f/.config/nextest.toml"
 rejected=$(run rejected LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
 
 report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built" \
+  --argjson cached_logs "$cached_logs" --argjson own_logs_run "$own_logs_run" \
+  --argjson own_logs "$own_logs" \
   --argjson no_linbpq "$no_linbpq" --argjson neither "$neither" \
   --argjson killed "$killed" --argjson rejected "$rejected" \
   --argjson vm_absent "$vm_absent" --argjson vm_cold "$vm_cold" --argjson vm_warm "$vm_warm" \
@@ -405,6 +417,12 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
             linbpq: "\($f)/tmp-cached/linbpq-interop-build",
             jnos2: "\($f)/tmp-cached/jnos2-interop-build/jnos",
             missing: {}, missing_dependency: []}},
+    {name: "tests keep their logs in a directory of the cache, emptied when the run starts, and the report names it",
+     got: {test_logs: $cached.report.test_logs, kept: $cached_logs},
+     want: {test_logs: "\($f)/tmp-cached/interop-logs", kept: ["kept-by-a-test"]}},
+    {name: "a PACKETD_TEST_LOGS already set is where the logs are kept, and nothing there is removed",
+     got: {test_logs: $own_logs_run.report.test_logs, kept: $own_logs},
+     want: {test_logs: "\($f)/own-logs", kept: ["from-an-earlier-run", "kept-by-a-test"]}},
     {name: "the LinBPQ built has its gateway corrected for 64 bits, and sudo is never run",
      got: {source: $built_source, sudo: $sudo_ran},
      want: {source: $corrected, sudo: false}},
