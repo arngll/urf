@@ -3979,9 +3979,10 @@ switch lets one (`docs/specs/rose-cnc1989-w2vy.pdf`, Addressing and
 applications): `C VE7APU V N2DSY-3,3020,617385` names the switch as a
 digipeater and the called address after it, a four-digit DNIC field,
 when there is one, merged with the address field that follows.  When
-the next unrepeated digipeater of a frame is one of this node's
-callsigns and the field after it is all digits, the node does not
-repeat the frame, whatever the port's digipeat setting: it answers the
+the next unrepeated digipeater of a frame is the ROSE node's address or
+one that a port repeats as, and the field after it is all digits, the
+node does not repeat the frame, whatever the port's digipeat setting: it
+answers the
 link as its destination, places a ROSE call to that address for the
 called callsign, and puts the call through to the user's link.  A call
 for this node's address or coverage that no listener takes goes the
@@ -3993,11 +3994,16 @@ access is in userspace.  Both directions are packetd's, applications
 first, then the user port.
 
 `docs/packetd/formal/digipeat.tla` models the decision, checked with TLC: a
-ROSE switch takes a frame as a user's link exactly when its own hop is
-next with an address after it (`TakenExactly`), such a frame is neither
-delivered nor retransmitted, and no hop of its own is repeated toward an
-address (`HopsBeforeAnAddressAreNotRepeated`), where a switch without
-the rule (`digipeat_no_user_access.cfg`) repeats it.  The switch's
+ROSE switch takes a frame as a user's link exactly when the next hop is
+the node's address or one the switch repeats as, with an address after it
+(`TakenExactly`), such a frame is neither delivered nor retransmitted,
+and no hop of its own is repeated toward an address
+(`HopsBeforeAnAddressAreNotRepeated`), where a switch without the rule
+(`digipeat_no_user_access.cfg`) repeats it.  A node address that no port
+repeats as gives user access and is never repeated
+(`OnlyOurHopsAreRepeated`): a switch that leaves it out of user access
+(`digipeat_takes_only_a_repeating_hop.cfg`) and one that repeats it
+(`digipeat_repeats_the_nodes_hop.cfg`) are both found.  The switch's
 routing tests check both rules over every three-hop path
 (`routing_properties_of_user_access`).  With `Endpoints` set
 (`digipeat_endpoint.cfg`) the model also has a client's digipeater

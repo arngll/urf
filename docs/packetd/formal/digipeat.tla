@@ -17,12 +17,14 @@
 \*
 \* A ROSE switch also takes a user's link by digipeater path (W2VY,
 \* "The ROSE X.25 Packet Switch", Addressing and applications): when
-\* the next unrepeated hop is one of its own and the field after it is
-\* all digits, an optional four-digit DNIC and then a network address,
-\* it answers the link as the destination and places a ROSE call to
-\* that address, rather than repeating the frame toward a field that
-\* names no station.  The code does this in route_ax25
-\* (Handle::user_access, answer_user; ukza-831.96.75.2 to .5).
+\* the next unrepeated hop is one of its own or the ROSE node's address,
+\* and the field after it is all digits, an optional four-digit DNIC and
+\* then a network address, it answers the link as the destination and
+\* places a ROSE call to that address, rather than repeating the frame
+\* toward a field that names no station.  The node's address need not be
+\* one the station repeats as: where it is not, a frame whose next hop is
+\* that address, with no address after it, is not repeated.  The code
+\* does this in route_ax25 (Handle::user_access, answer_user; ukza-831.96.75.2 to .5).
 \*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
@@ -50,7 +52,8 @@ Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "AliasPastUserAccess", "PassesAnyCount", "IgnoresDigipeatTo",
            "PreemptsAnAlias", "AliasBeforePreempt", "PreemptsUnasked",
            "PreemptsAnyOfOurs", "DropsTheRest", "RepeatsAnEndpointsHop",
-           "UserAccessFirst", "RingsAnyFrame", "LinkPastItsHop"}
+           "UserAccessFirst", "RingsAnyFrame", "LinkPastItsHop",
+           "RepeatsTheNodesHop", "TakesOnlyARepeatingHop"}
 
 ASSUME Ports # {}
 ASSUME PathLens \subseteq Nat
@@ -93,13 +96,14 @@ VARIABLES
     path,           \* The path as it stands: a sequence of Hop
     dst,            \* Destination station ID
     id_to_port,     \* Function: Ids -> Ports (only "our" IDs matter)
-    our_ids,        \* Set of IDs we own (domain of id_to_port)
+    our_ids,        \* The IDs we repeat as (domain of id_to_port)
     input_port,     \* Port the frame arrived on
     digipeat_to,    \* The input port's digipeat-to, or NoPort
     digipeat,       \* The input port's digipeat setting
     ui,             \* The frame is a UI frame
     answered,       \* A listener or a held link answers at dst
-    rose,           \* This station is a ROSE switch
+    node,           \* The ROSE node's address, or NoHop when this
+                    \* station is no ROSE switch
     last_hop,       \* The last hop consumed, or NoHop
     done,           \* Routing decision complete
     delivered,      \* Frame delivered to local link
@@ -119,7 +123,7 @@ VARIABLES
 
 \* The frame as heard and the station hearing it: no action changes them.
 given == <<heard, dst, id_to_port, our_ids, input_port, digipeat_to,
-           digipeat, ui, answered, rose, local, n_n, preempt, listening,
+           digipeat, ui, answered, node, local, n_n, preempt, listening,
            request, circuit_at>>
 
 decided == <<given, path, last_hop, done, delivered, sent_on, taken, n_n_at,
@@ -139,10 +143,10 @@ FirstUnrepeated ==
 \* All hops have H-bit set.
 PathComplete == \A i \in 1..Len(path) : path[i].h
 
-\* The switch answers at dst: one of our station IDs, or, as route_ax25
-\* also asks, an address a listener answers at or one a link this
-\* station holds from the source answers as.
-Answers == dst \in our_ids \/ answered
+\* The switch answers at dst: one of our station IDs, the ROSE node's
+\* address, or, as route_ax25 also asks, an address a listener answers
+\* at or one a link this station holds from the source answers as.
+Answers == dst \in our_ids \/ dst = node \/ answered
 
 \* The frame is ours to take here.
 ForUs == Answers /\ PathComplete
@@ -153,12 +157,14 @@ Repeats == digipeat = "on" \/ (digipeat = "ui-only" /\ ui)
 \* The field after hop i is a network address.
 AddressFollows(i) == i < Len(path) /\ path[i + 1].id \in Digits
 
-\* A ROSE switch whose own hop is next, with an address after it: the
-\* frame is a user's call into the network.
+\* The hops a user calls a ROSE address through.
+AccessHops == IF node = NoHop THEN {} ELSE our_ids \cup {node}
+
+\* One of a ROSE switch's access hops is next, with an address after it:
+\* the frame is a user's call into the network.
 UserAccess ==
-    /\ rose
     /\ FirstUnrepeated # 0
-    /\ path[FirstUnrepeated].id \in our_ids
+    /\ path[FirstUnrepeated].id \in AccessHops
     /\ AddressFollows(FirstUnrepeated)
 
 NextHop == IF FirstUnrepeated = 0 THEN NoHop ELSE path[FirstUnrepeated].id
@@ -245,7 +251,7 @@ Init ==
     /\ rung = FALSE
     /\ linked = FALSE
     /\ answered \in BOOLEAN
-    /\ rose \in BOOLEAN
+    /\ node \in (Ids \ Digits) \cup {NoHop}
     /\ last_hop = NoHop
     /\ done = FALSE
     /\ delivered = FALSE
@@ -273,11 +279,14 @@ NextHops ==
       [] OTHER -> {}
 
 \* The switch takes the frame as a ROSE user's link, when it keeps the
-\* rule; TakesOthersHop takes it whosever the next hop is.
+\* rule; TakesOthersHop takes it whosever the next hop is, and
+\* TakesOnlyARepeatingHop leaves out the node's address where the
+\* station does not repeat as it.
 Answering ==
-    IF Fault = "TakesOthersHop"
-    THEN rose /\ FirstUnrepeated # 0 /\ AddressFollows(FirstUnrepeated)
-    ELSE UserAccess /\ Fault # "NoUserAccess"
+    CASE Fault = "TakesOthersHop" ->
+           node # NoHop /\ FirstUnrepeated # 0 /\ AddressFollows(FirstUnrepeated)
+      [] Fault = "TakesOnlyARepeatingHop" -> UserAccess /\ NextHop \in our_ids
+      [] OTHER -> UserAccess /\ Fault # "NoUserAccess"
 
 LinkTakes ==
     IF Fault = "LinkPastItsHop"
@@ -303,7 +312,9 @@ ConsumeHop ==
     /\ preempt_at = 0
     /\ ~Holds
     /\ \E i \in NextHops :
-          /\ path[i].id \in our_ids \/ Fault = "RepeatsAnyHop"
+          /\ \/ path[i].id \in our_ids
+             \/ Fault = "RepeatsAnyHop"
+             \/ Fault = "RepeatsTheNodesHop" /\ path[i].id = node
           /\ path' = CASE Fault = "ClearsH" /\ i > 1 ->
                             [path EXCEPT ![i].h = TRUE, ![1].h = FALSE]
                        [] Fault = "RewritesTheHop" ->
@@ -457,9 +468,9 @@ RetransmittedExactly ==
     done => ((sent_on # NoPort) <=>
              ((Passed \/ Repeated # {}) /\ ~ForUs /\ ~taken /\ ~rung /\ ~linked))
 
-\* A ROSE switch takes a frame as a user's link exactly when its own hop
-\* is next with an address after it, whatever the input port's digipeat
-\* setting.
+\* A ROSE switch takes a frame as a user's link exactly when one of its
+\* access hops is next with an address after it, whatever the input
+\* port's digipeat setting.
 TakenExactly ==
     done => (taken <=> UserAccess /\ ~LinkClaims /\ ~EndpointClaims)
 
@@ -505,7 +516,8 @@ SafetyInvariant ==
 HBitsAreNeverCleared ==
     [][~Preempting => \A i \in 1..Len(path) : path[i].h => path'[Moved(i)].h]_vars
 
-\* 3.12.4: a station repeats only a hop addressed to it.
+\* 3.12.4: a station repeats only a hop addressed to it.  The ROSE
+\* node's address is one only where the station repeats as it.
 OnlyOurHopsAreRepeated ==
     [][~Preempting => \A i \in 1..Len(path) :
          NewlySet(i) => path[i].id \in our_ids \/ (Passing /\ i = n_n_at')]_vars
@@ -528,7 +540,7 @@ DecisionIsFinal ==
 \* answers the link instead.
 HopsBeforeAnAddressAreNotRepeated ==
     [][~Preempting => \A i \in 1..Len(path) :
-         NewlySet(i) /\ path[i].id \in our_ids => ~(rose /\ AddressFollows(i))]_vars
+         NewlySet(i) /\ path[i].id \in our_ids => ~(node # NoHop /\ AddressFollows(i))]_vars
 
 ClaimedHopsAreNotRepeated ==
     [][~Preempting => \A i \in 1..Len(path) :
