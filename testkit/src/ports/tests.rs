@@ -9,7 +9,7 @@ fn the_ports_are_distinct_and_outside_the_ephemeral_range() {
     seen.sort_unstable();
     seen.dedup();
     assert_eq!(seen.len(), 4, "{ports:?}");
-    assert!(ports.iter().all(|p| (20_000..49_152).contains(p)), "{ports:?}");
+    assert!(ports.iter().all(|p| (20_000..32_768).contains(p)), "{ports:?}");
 }
 
 fn start() -> u32 {
@@ -41,5 +41,5 @@ fn the_walk_steps_over_a_port_another_walk_holds() {
 fn a_walk_that_starts_at_the_end_of_the_range_names_a_registered_port() {
     let next = AtomicU32::new(AFTER - FIRST - 1);
     let [port] = free_ports_walking(&next);
-    assert!(port <= 49_151, "{port}");
+    assert!((20_000..32_768).contains(&port), "{port}");
 }
