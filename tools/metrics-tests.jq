@@ -27,7 +27,7 @@ def report($functions):
    duplication: {type1_clones: 0, clone_pairs: []}};
 def crates: [{name: "x", dir: "src"}];
 def measure($functions; $scopes):
-  snapshot(report($functions); $scopes; crates; "fixture") | {functions, tests};
+  snapshot(report($functions); $scopes; crates; crates; "fixture") | {functions, tests};
 def none: {blocked: false, violations: []};
 
 [
@@ -180,7 +180,7 @@ def none: {blocked: false, violations: []};
    want: "the analyzer and the source disagree on the functions in src/x.rs"},
 
   {name: "an incomplete clone inventory fails",
-   got: (try (snapshot(report([]) | .duplication.type1_clones = 1; []; crates; "fixture")
+   got: (try (snapshot(report([]) | .duplication.type1_clones = 1; []; crates; crates; "fixture")
               | "measured") catch .),
    want: "incomplete exact clone inventory"},
 
@@ -189,7 +189,7 @@ def none: {blocked: false, violations: []};
                 {file1: "src/x.rs", line1: 1, file2: "src/x.rs", line2: 2,
                  similar_lines: 6, clone_type: 1}]};
                [{ruleId: "source", file: "src/x.rs", text: "a\nb\n",
-                 range: {start: {line: 0}}}]; crates; "fixture") | "measured")
+                 range: {start: {line: 0}}}]; crates; crates; "fixture") | "measured")
          catch .),
    want: "invalid clone coordinates for src/x.rs"}
 ]

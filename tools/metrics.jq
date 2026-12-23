@@ -183,7 +183,7 @@ def sorted_object: to_entries | sort_by(.key) | from_entries;
 # $crates ([{name, dir}]), with $scopes, the matches of
 # metrics-scopes.yml.  `files` lists the files measured; the baseline
 # leaves it out.
-def snapshot($report; $scopes; $crates; $analyzer):
+def snapshot($report; $scopes; $crates; $members; $analyzer):
   if $report.file_count != ($report.files | length) or ($report.functions | type) != "array"
   then error("incomplete analyzer report")
   elif ($report.duplication.clone_pairs | type) != "array"
@@ -205,8 +205,9 @@ def snapshot($report; $scopes; $crates; $analyzer):
     as $measured
   | ([$crates[].name] | unique | map({key: ., value: 0}) | from_entries) as $none
   | ([$report.duplication.clone_pairs[] | select(.clone_type == 1)
-      | judge($code; $lines) + {crate: (.file1 | crate_of($crates))}
-      | select(.counts)]) as $pairs
+      | judge($code; $lines)
+        + {crate: (.file1 | crate_of($crates)), other: (.file2 | crate_of($crates))}
+      | select(.counts and (.crate == .other or $crates == $members))]) as $pairs
   | def tally($test):
       reduce ($pairs[] | select(.test == $test) | .crate) as $crate ($none; .[$crate] += 1);
     {analyzer: $analyzer,

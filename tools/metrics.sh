@@ -144,8 +144,8 @@ fi
   >"$scratch/scopes.json" 2>"$scratch/error" ||
   fail "cannot find the scopes: $(cat "$scratch/error")"
 jq -c -L tools --arg analyzer "$analyzer" --slurpfile scopes "$scratch/scopes.json" \
-  --slurpfile crates "$scratch/crates.json" '
-  include "metrics"; snapshot(.; $scopes[0]; $crates[0]; $analyzer)' \
+  --slurpfile crates "$scratch/crates.json" --slurpfile members "$scratch/members.json" '
+  include "metrics"; snapshot(.; $scopes[0]; $crates[0]; $members[0]; $analyzer)' \
   "$scratch/report.json" >"$scratch/now.json" 2>"$scratch/error" ||
   fail "cannot measure: $(cat "$scratch/error")"
 

@@ -78,6 +78,13 @@ run rebases it; nobody does so by hand.
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | The modem decodes its corpora and holds its channel minimums, and IL2P and RS agree with their references. |
 | `bench.sh` | Each receiver's real-time margin holds within 10% of this machine's baseline, measured on a preferred core of a cool, idle machine. |
 
+`metrics.sh` counts exact clones by crate.  A clone whose two copies are
+in different crates counts against the crate of the first file, and only
+when every crate is measured.  A run narrowed with `-p` counts the clones
+inside each crate that it measures, so naming a second crate does not
+change the first one's count, and only a run of the whole workspace finds
+a clone between two crates.
+
 `linux-vm.sh status|start|stop` is not a check itself; `interop.sh`
 calls it.  The guest is kept in the directory that `LINUX_VM` names,
 `/home/cross/tmp/linux-vm` by default.  The README there says how the
