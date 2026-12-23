@@ -1684,6 +1684,28 @@ fn the_size_in_force_is_the_paclen_the_call_was_retuned_to() {
 }
 
 #[test]
+fn a_call_retuned_to_a_shorter_paclen_still_takes_packets_of_the_longer_one() {
+    let (mut a, _b) = connected();
+    let shorter = NonZeroUsize::new(64).unwrap();
+    let _ = a.retune(Params { paclen: shorter, ..a.params() });
+    let taken = a.on_packet(&data_of(253));
+    let data = Bytes::from(vec![0x55; 253]);
+    assert_eq!(taken.indications, vec![Indication::Data { data, qualified: false, more: false }]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_call_retuned_to_a_shorter_paclen_is_reset_by_a_packet_longer_than_the_longer_one() {
+    let (mut a, _b) = connected();
+    let shorter = NonZeroUsize::new(64).unwrap();
+    let _ = a.retune(Params { paclen: shorter, ..a.params() });
+    let resetting = a.on_packet(&data_of(254));
+    let (cause, diagnostic) = (ResetCause::RemoteProcedure, 39);
+    assert_eq!(resetting.indications, vec![Indication::Reset { cause, diagnostic }]);
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
 fn a_call_with_message_per_packet_sends_each_message_as_one_data_packet_with_m_clear() {
     let params = Params {
         paclen: NonZeroUsize::new(4).unwrap(),
