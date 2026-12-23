@@ -95,11 +95,10 @@ impl Side {
                 Ok(dialing) => dialing.connected().await.ok(),
                 Err(_) => None,
             };
-            let told_now = match connected {
-                Some(circuit) => Told::Connected(to, Line::start(to, circuit, told.clone())),
-                None => Told::Failed(to),
-            };
-            let _ = told.send(told_now);
+            match connected {
+                Some(circuit) => Line::start(to, circuit, told, Told::Connected),
+                None => drop(told.send(Told::Failed(to))),
+            }
         });
     }
 
@@ -138,10 +137,7 @@ impl Side {
                 return rung.reject(None).await;
             }
             match rung.answer(ip()).await {
-                Ok(circuit) => {
-                    let line = Line::start(from, circuit, told.clone());
-                    let _ = told.send(Told::Answered(from, line));
-                }
+                Ok(circuit) => Line::start(from, circuit, told, Told::Answered),
                 Err(why) => tracing::warn!("answering {from}: {why}"),
             }
         });

@@ -74,11 +74,10 @@ impl Side {
                 Ok(dialing) => dialing.connected().await.ok(),
                 Err(_) => None,
             };
-            let told_now = match connected {
-                Some(circuit) => Told::Connected(to, Line::start(to, circuit, told.clone())),
-                None => Told::Failed(to),
-            };
-            let _ = told.send(told_now);
+            match connected {
+                Some(circuit) => Line::start(to, circuit, told, Told::Connected),
+                None => drop(told.send(Told::Failed(to))),
+            }
         });
     }
 
@@ -110,7 +109,7 @@ impl Side {
         tokio::spawn(async move {
             let from = rung.caller().remote.address;
             if let Ok(circuit) = rung.answer(Settings::default()).await {
-                let _ = told.send(Told::Answered(from, Line::start(from, circuit, told.clone())));
+                Line::start(from, circuit, told, Told::Answered);
             }
         });
     }

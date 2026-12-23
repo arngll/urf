@@ -163,16 +163,16 @@ impl Line {
         with: K,
         circuit: Circuit<P>,
         told: mpsc::UnboundedSender<Told<K>>,
-    ) -> Self
-    where
+        opened: fn(K, Self) -> Told<K>,
+    ) where
         P: Calls<Drops: Drops>,
         K: Copy + Send + 'static,
     {
         let (orders, ordered) = mpsc::channel(ORDERS);
         let largest = usize::try_from(circuit.writer().largest_packet()).unwrap_or(usize::MAX);
         let number = circuit.number();
+        let _ = told.send(opened(with, Self { number, orders, largest }));
         tokio::spawn(carry(with, circuit, ordered, told));
-        Self { number, orders, largest }
     }
 
     pub(crate) fn number(&self) -> u64 {
