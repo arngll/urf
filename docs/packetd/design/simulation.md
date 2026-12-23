@@ -87,7 +87,8 @@ session interface.
   `Router::step(picked, now)` does what one wake calls for, `poll` is
   the non-blocking wait, and `deadline` is its next timer or probe.
   `run` is `begin`, and then the wait, `Instant::now()` and `step`.
-- ROSE has it too: `rose::build(setup, now)`, `Rose::step(picked, now)`,
+- ROSE has it too: `rose::build(setup, now)`, `begin`, which places the
+  links to the neighbors its routes name, `Rose::step(picked, now)`,
   `poll`, and `deadline`, which is its next timer.  Every out-of-order
   mark and timer is computed from the step's time.
 - `packetd/src/sim_tests.rs` (test only) is the simulation.  A station

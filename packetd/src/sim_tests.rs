@@ -183,10 +183,12 @@ impl Station {
         }
     }
 
-    /// Start the router, if the station has one.
+    /// Start the router or ROSE, if the station has one.
     fn begin(&mut self) {
-        if let Layer::Netrom(_, Some(router)) = &mut self.layer {
-            router.begin();
+        match &mut self.layer {
+            Layer::Netrom(_, Some(router)) => router.begin(),
+            Layer::Rose(_, Some(rose)) => rose.begin(),
+            Layer::Links | Layer::Netrom(_, None) | Layer::Rose(_, None) => {}
         }
     }
 
