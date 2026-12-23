@@ -9,46 +9,46 @@ the specification.  The tests in `urf::store::wp::logic` and
 
 For each callsign, the White Pages keep the home BBS, the QTH, the
 postal code, the name, when the record last changed, when the station
-was last seen, how often it has been seen, and how good the information
-is.
+was last seen, how often it has been seen, and how reliable the
+information is.
 
 A home BBS in a profile, a White Pages record or an update is an
 `Option<message::At>`.  Input is normalized where it enters the program:
 an address that is present becomes a `message::At`, and a missing one
 becomes `None`.  JSON and SQLite store an empty string for a missing
 address, and the `?` in a broadcast becomes `None` when it is parsed.
-An update with no home BBS leaves both existing copies (below) alone.
-Lookup and routing use the typed address directly.
+An update with no home BBS leaves both copies of the existing one (see
+below) alone.  Lookup and routing use the typed address directly.
 
 Deserializing a standalone `message::At` uses the same constructor,
 which trims and uppercases an address and rejects a blank value or one
 of several words.  A missing address is represented by the optional
 field around it.
 
-There are three degrees of how good the information is: the station said
-it about itself, we inferred it from mail, or we guessed it.  A
-station's own word outranks an inference, and an inference outranks a
-guess.
+There are three degrees of reliability: the station said it about
+itself, we inferred it from mail, or we guessed it.  What a station says
+about itself outranks an inference, and an inference outranks a guess.
 
 ## Two copies
 
-The home BBS, the QTH and the postal code are each kept twice: the value
-we stand by, and the value we last heard.  A station's own word sets
-both.  Anything less sets only what we last heard, unless we had no
-value to stand by, in which case it sets that too.
+The home BBS, the QTH and the postal code are each kept twice.  The
+primary copy is the value we use and pass on, and the secondary copy is
+the value we last heard.  What a station says about itself sets both.
+An inference or a guess sets only the secondary copy, unless there is no
+primary value yet, in which case it sets both.
 
-When what we last heard has differed from what we stand by for thirty
-days, it becomes what we stand by.  This is how the records follow a
-station that moves, while a single stray message cannot move it.  Only
-the station's own word moves it at once.
+When the secondary copy has differed from the primary for thirty days,
+it is promoted: it becomes the primary.  The records therefore follow a
+station that moves, but a single stray message does not move it.  Only
+the station itself can change the primary at once.
 
 ## What is refused
 
-A callsign the White Pages will keep is three to seven characters, of
-letters, digits and a hyphen, with at least one letter and one digit.
-The reserved names a network uses for services are never kept: AMPR,
-CMS, FILE, GATEWAY, MCAST, RELAY, RMS, SERVER, SMTP, SWITCH, SYNC,
-SYSOP, SYSTEM and WINLINK.
+The White Pages keep a record only for a callsign of three to seven
+characters, made up of letters, digits and a hyphen, with at least one
+letter and one digit.  The reserved names a network uses for services
+are never kept: AMPR, CMS, FILE, GATEWAY, MCAST, RELAY, RMS, SERVER,
+SMTP, SWITCH, SYNC, SYSOP, SYSTEM and WINLINK.
 
 An update older than the record it would change is refused.  Every
 update, refused or not, counts as having seen the station.
@@ -63,34 +63,34 @@ On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle
 ```
 
 The date is when the record last changed, the letter after the callsign
-is how good the information is, and `?` stands for a field we do not
-have.  A broadcast stops at a hundred thousand octets.  Other BBSs read
-this line, so its format is fixed.  Everything described above it is our
-own choice.
+says how reliable the information is, and `?` stands for a field we do
+not have.  A broadcast stops at a hundred thousand octets.  The format
+of the line is fixed, because other BBSs read it.  Everything described
+in the sections above is our own choice.
 
 ## Taking part
 
 `services.bbs.wp_enabled` says whether the station takes part in the
 White Pages: whether it sends the broadcast to the addresses in
-`wp_broadcast_to`, and whether it takes the updates that other BBSs send
-to `WP`.
+`wp_broadcast_to`, and whether it accepts the updates that other BBSs
+send to `WP`.
 
 The station keeps White Pages of its own whatever that setting says.  It
 records the sender of a received message as seen, and learns from the R:
 lines where the sender and the BBSs the message passed are
 ([r-lines](r-lines.md)).  It records a user's own name, home BBS, QTH
-and postal code.  Housekeeping promotes what has been stable, routing
-looks up a home BBS, and the `WP` and `I` commands and the web page show
-the records.
+and postal code.  Housekeeping promotes secondary copies, routing looks
+up a home BBS, and the `WP` and `I` commands and the web page show the
+records.
 
-LinBPQ draws the line in the same place for the broadcast: `SendWP`
-gates only `CreateWPMessage` (`Housekeeping.c` 323), while the `I`
-lookup (`DoWPLookup`, `WPRoutines.c` 1240, called from `BBSUtilities.c`
-13059), the web pages (`BBSHTMLConfig.c` 591-606, 1008-1035) and the
-lookup of a home BBS when a message is sent (`BBSUtilities.c` 5495-5525)
-never check it.  LinBPQ also processes the updates sent to `WP` whatever
-`SendWP` says (`BBSUtilities.c` 6395), whereas stationd takes them only
-when it takes part.
+LinBPQ's setting, `SendWP`, controls the broadcast in the same way: it
+gates only `CreateWPMessage` (`Housekeeping.c` 323).  The `I` lookup
+(`DoWPLookup`, `WPRoutines.c` 1240, called from `BBSUtilities.c` 13059),
+the web pages (`BBSHTMLConfig.c` 591-606, 1008-1035) and the lookup of a
+home BBS when a message is sent (`BBSUtilities.c` 5495-5525) never check
+it.  LinBPQ also processes the updates sent to `WP` whatever `SendWP`
+says (`BBSUtilities.c` 6395), whereas stationd accepts them only when it
+takes part.
 
 ## Where it runs
 
@@ -102,19 +102,20 @@ when it takes part.
   refused, because a refused update still counts as a sighting.
 - Housekeeping goes through the records with `promote_if_stable` once a
   minute while mail is configured.
-- When the store is asked for a home BBS, it returns what we stand by,
-  or, if there is none, what we last heard.
-- A broadcast is `create_broadcast` over every record. stationd sends it
-  when mail housekeeping runs, as BPQ does: each address in
-  `services.bbs.wp_broadcast_to` gets a bulletin titled `WP Update` from
-  this station saying what changed in the last five days.  The changed
-  flags are cleared once it is written.
+- When the store is asked for a home BBS, it returns the primary copy
+  or, if there is none, the secondary.
+- A broadcast is made by `create_broadcast` from all the records.
+  stationd sends it when mail housekeeping runs, as BPQ does: each
+  address in `services.bbs.wp_broadcast_to` gets a bulletin titled
+  `WP Update` from this station saying what changed in the last five
+  days.  The changed flags are cleared once it is written.
 
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.
 `urf::store::profile::Handle::white_pages` returns the White Pages
 handle on it.  An `I` lookup by home BBS, area or ZIP (`Bbs::known_by`)
-can therefore be one query, a `UNION ALL` of the matching profiles with
-the matching records of stations that no matching profile names, in
-callsign order.  What a station said about itself in its profile is used
-in preference to what was heard about it.
+can therefore be one query: a `UNION ALL` of the matching profiles with
+the matching White Pages records, leaving out a record when a matching
+profile names the same station, in callsign order.  What a station said
+about itself in its profile is used in preference to what was heard
+about it.
