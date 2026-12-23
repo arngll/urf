@@ -309,7 +309,7 @@ async fn status(handles: &AprsHandles) -> String {
     }
 }
 
-async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, urf::aprs::client::Gone> {
+async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, urf::aprs::client::Error> {
     let AprsHandles { aprs, position } = handles;
     let stations = aprs.stations().await?;
     let messages_pending = aprs.messages_pending().await?;
