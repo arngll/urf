@@ -24,7 +24,7 @@ impl Address {
     pub(crate) fn broadcast_is(self, other: Ipv4Addr) -> bool {
         let IpAddr::V4(address) = self.address else { return false };
         let host = u32::MAX.checked_shr(u32::from(self.prefix)).unwrap_or(0);
-        u32::from(address) | host == u32::from(other) && host != 0
+        u32::from(address) | host == u32::from(other) && host > 1
     }
 }
 
