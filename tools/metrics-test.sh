@@ -335,6 +335,14 @@ pub fn beta(items: &[u8]) -> usize {
 EOF
 clones 'a run of closing delimiters in two files is no clone' 0 0
 rm "$ws/beta/src/alpha.rs" "$ws/beta/src/beta.rs"
+printf '%s' "$shared" >"$ws/alpha/src/shared.rs"
+printf '%s' "$shared" >"$ws/beta/src/shared.rs"
+expect 'a block duplicated in two crates, with every crate measured' 0 --snapshot
+holds 'the clone counts in the crate of its first file' \
+  '.clones == {"alpha": 1, "beta": 0, "gamma": 0, "inner": 0}'
+expect 'a block duplicated in two crates, with those two measured' 0 -p alpha -p beta --snapshot
+holds 'narrowed, a clone between two crates counts in neither' '.clones == {"alpha": 0, "beta": 0}'
+rm "$ws/alpha/src/shared.rs" "$ws/beta/src/shared.rs"
 
 # Test code is measured separately, wherever it is.
 src=$ws/beta/src
