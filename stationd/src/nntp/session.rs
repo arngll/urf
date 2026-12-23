@@ -645,8 +645,104 @@ mod tests {
             vec![Response::NewGroups]
         );
         assert_eq!(
-            session.process_line("LIST OVERVIEW.FMT", NOW),
+            session.process_line("LIST DISTRIB.PATS", NOW),
             reply("503 Data item not stored")
+        );
+    }
+
+    fn replies(lines: &[&str]) -> Vec<Response> {
+        lines.iter().map(|line| Response::Reply((*line).to_owned())).collect()
+    }
+
+    #[test]
+    fn capabilities_offers_authinfo_until_the_client_has_logged_in() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("CAPABILITIES", NOW),
+            replies(&[
+                "101 Capability list:",
+                "VERSION 2",
+                "READER",
+                "POST",
+                "NEWNEWS",
+                "HDR",
+                "OVER MSGID",
+                "LIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS",
+                "AUTHINFO USER",
+                ".",
+            ])
+        );
+        let mut session = make_auth_session();
+        assert_eq!(
+            session.process_line("CAPABILITIES", NOW),
+            replies(&[
+                "101 Capability list:",
+                "VERSION 2",
+                "READER",
+                "POST",
+                "NEWNEWS",
+                "HDR",
+                "OVER MSGID",
+                "LIST ACTIVE NEWSGROUPS OVERVIEW.FMT HEADERS",
+                ".",
+            ])
+        );
+    }
+
+    #[test]
+    fn help_names_every_command() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("HELP", NOW),
+            replies(&[
+                "100 Help text follows",
+                "ARTICLE [number|<message-id>]",
+                "AUTHINFO USER callsign, AUTHINFO PASS password",
+                "BODY [number|<message-id>]",
+                "CAPABILITIES",
+                "DATE",
+                "GROUP group",
+                "HDR field [range|<message-id>]",
+                "HEAD [number|<message-id>]",
+                "HELP",
+                "LAST",
+                "LIST [ACTIVE|NEWSGROUPS [wildmat]|OVERVIEW.FMT|HEADERS]",
+                "LISTGROUP [group [range]]",
+                "MODE READER",
+                "NEWGROUPS date time [GMT]",
+                "NEWNEWS wildmat date time [GMT]",
+                "NEXT",
+                "OVER [range|<message-id>]",
+                "POST",
+                "QUIT",
+                "STAT [number|<message-id>]",
+                "XHDR field [range|<message-id>]",
+                "XOVER [range]",
+                ".",
+            ])
+        );
+    }
+
+    #[test]
+    fn list_says_what_an_overview_has_and_that_hdr_answers_for_any_field() {
+        let mut session = make_session();
+        assert_eq!(
+            session.process_line("LIST OVERVIEW.FMT", NOW),
+            replies(&[
+                "215 Order of fields in overview database",
+                "Subject:",
+                "From:",
+                "Date:",
+                "Message-ID:",
+                "References:",
+                ":bytes",
+                ":lines",
+                ".",
+            ])
+        );
+        assert_eq!(
+            session.process_line("LIST HEADERS", NOW),
+            replies(&["215 Headers and metadata items supported", ":", ":bytes", ":lines", "."])
         );
     }
 

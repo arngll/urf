@@ -614,6 +614,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn over_and_hdr_answer_by_range_by_message_id_and_for_the_current_article() {
+        assert_eq!(
+            transcript_over(
+                &MIXED,
+                "OVER <3@n7lem>\r\nHDR Subject <3@n7lem>\r\nGROUP bbs.wx\r\nOVER\r\n\
+                 HDR Subject 1-9\r\nHDR :bytes 2\r\nHDR :lines 2\r\nOVER 5-\r\n\
+                 HDR Subject 5-\r\nOVER <9@n7lem>\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             224 Overview information follows\r\n\
+             0\tClosing\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<3@n7lem>\t\t5\t1\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             0 Closing\r\n\
+             .\r\n\
+             211 2 2 4 bbs.wx\r\n\
+             224 Overview information follows\r\n\
+             2\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<2@n7lem>\t\t5\t1\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             2 Forecast\r\n\
+             4 Storm warning\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             2 5\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             2 1\r\n\
+             .\r\n\
+             423 No articles in that range\r\n\
+             423 No articles in that range\r\n\
+             430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn next_and_last_move_through_the_articles_of_the_group() {
+        assert_eq!(
+            transcript_over(
+                &MIXED,
+                "NEXT\r\nGROUP bbs.wx\r\nLAST\r\nNEXT\r\nNEXT\r\nSTAT\r\nLAST\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             412 No newsgroup selected\r\n\
+             211 2 2 4 bbs.wx\r\n\
+             422 No previous article in this group\r\n\
+             223 4 <4@n7lem> article exists\r\n\
+             421 No next article in this group\r\n\
+             223 4 <4@n7lem> article exists\r\n\
+             223 2 <2@n7lem> article exists\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_lists_the_groups_that_its_wildmat_matches_and_describes_them() {
+        assert_eq!(
+            transcript_over(
+                &MIXED,
+                "LIST ACTIVE bbs.d*\r\nLIST NEWSGROUPS\r\nLIST NEWSGROUPS bbs.wx\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             215 List of newsgroups follows\r\n\
+             bbs.dx 3 1 y\r\n\
+             .\r\n\
+             215 Descriptions of newsgroups follow\r\n\
+             bbs.dx\tBulletins to DX\r\n\
+             bbs.wx\tBulletins to WX\r\n\
+             .\r\n\
+             215 Descriptions of newsgroups follow\r\n\
+             bbs.wx\tBulletins to WX\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn newnews_lists_the_articles_since_a_time_given_in_gmt() {
         assert_eq!(
             transcript(
