@@ -41,7 +41,6 @@ mod send;
 mod serial;
 mod service;
 mod signal;
-#[cfg(not(test))]
 mod socket;
 #[cfg(not(test))]
 mod static_text;

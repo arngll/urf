@@ -11,6 +11,9 @@ use crate::owner::{self, Owner};
 use crate::service::{self, Failure, OnExec};
 use crate::signal::{Blocked, Handler};
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const LONGEST_ADDRESS: usize = size_of::<libc::sockaddr_storage>();
 const FILLER: [u8; 1] = [0];
 const FILLING: c_int = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
