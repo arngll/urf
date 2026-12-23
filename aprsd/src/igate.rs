@@ -176,6 +176,8 @@ impl Igate {
             return actions;
         }
 
+        let info = info.split(|b| matches!(b, b'\r' | b'\n')).next().unwrap_or_default();
+
         if self.dupe.is_duplicate(source, info, now) {
             return actions;
         }
