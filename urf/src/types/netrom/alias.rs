@@ -242,4 +242,12 @@ mod tests {
         assert_eq!(Alias::try_from(*b"LEM\0  "), Err(InvalidAlias));
         assert_eq!(Alias::try_from("CIP".to_string()).map(Alias::bytes), Ok(*b"CIP   "));
     }
+
+    #[test]
+    fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
+        assert_eq!(Alias::try_from(*b"NODE  ").map(Alias::bytes), Ok(*b"NODE  "));
+        assert_eq!(Alias::try_from(*b"#lem  ").map(Alias::bytes), Ok(*b"#LEM  "));
+        assert_eq!(Alias::try_from(*b"NO\x80E  "), Err(InvalidAlias));
+        assert_eq!(Alias::try_from([0; 6]), Err(InvalidAlias));
+    }
 }

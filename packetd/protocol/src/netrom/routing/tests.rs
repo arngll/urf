@@ -5,7 +5,6 @@
 use super::aliases::ALIASES_PER_DESTINATION;
 use super::*;
 use urf::codec::netrom::header::{NetworkHeader, NodeAddress, TransportHeader};
-use urf::types::netrom::InvalidAlias;
 use urf::types::station::testing::id;
 use urf_protocol::netrom::Opcode;
 
@@ -107,40 +106,6 @@ fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
     assert!(Alias::BLANK.is_blank());
     assert_eq!(Alias::try_from(*b"NODE  ").map(|a| a.to_string()), Ok("NODE".to_string()));
     assert_eq!(format!("{:?}", alias("SYD")), "Alias(\"SYD\")");
-}
-
-#[test]
-fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
-    assert_eq!(Alias::try_from(*b"NODE  "), Ok(alias("NODE")));
-    assert_eq!(Alias::try_from(*b"#lem  "), Ok(alias("#LEM")));
-    assert_eq!(Alias::try_from(*b"NO\x80E  "), Err(InvalidAlias));
-    assert_eq!(Alias::try_from([0; 6]), Err(InvalidAlias));
-}
-
-#[test]
-fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
-    use crate::netrom::inp3::{Error, RTT_LEN, RttMessage};
-    let mut text = format!(
-        "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
-        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$N"
-    )
-    .into_bytes();
-    text.resize(RTT_LEN, b' ');
-    text[51] = 0x80;
-    assert_eq!(RttMessage::parse(&text), Err(Error::NotRtt));
-}
-
-#[test]
-fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
-    use crate::netrom::inp3::{Metric, Rif, Rip, RipOption};
-    let rif = Rif {
-        rips: vec![Rip {
-            node: id("K1A"),
-            metric: Metric::new(Duration::from_secs(1), 1),
-            options: vec![RipOption::Other { kind: 0, data: vec![0x80] }],
-        }],
-    };
-    assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
 }
 
 // --- hearing NODES ---

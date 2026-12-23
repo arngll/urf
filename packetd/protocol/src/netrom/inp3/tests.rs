@@ -199,6 +199,18 @@ fn an_rtt_message_from_a_left_aligned_sender_is_read_too() {
     assert_eq!(l3rtt(), id("L3RTT"));
 }
 
+#[test]
+fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
+    let mut text = format!(
+        "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+        100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$N"
+    )
+    .into_bytes();
+    text.resize(RTT_LEN, b' ');
+    text[51] = 0x80;
+    assert_eq!(RttMessage::parse(&text), Err(Error::NotRtt));
+}
+
 // --- the probe ---
 
 fn params() -> ProbeParams {
@@ -349,6 +361,18 @@ fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as
         RipOption::of(0x01, &[44, 1, 2, 3, 33]),
         RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 33] }
     );
+}
+
+#[test]
+fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
+    let rif = Rif {
+        rips: vec![Rip {
+            node: id("K1A"),
+            metric: Metric::new(Duration::from_secs(1), 1),
+            options: vec![RipOption::Other { kind: 0, data: vec![0x80] }],
+        }],
+    };
+    assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
 }
 
 #[test]
