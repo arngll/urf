@@ -89,14 +89,42 @@ fn three_requests_five_seconds_apart_then_host_unreachable() {
     assert_eq!(resolve.tick(t0 + secs(5), OURS), vec![request_for(W1AW_AT)]);
     assert_eq!(resolve.tick(t0 + secs(10), OURS), vec![request_for(W1AW_AT)]);
     let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &waiting).unwrap();
-    assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Write(unreachable.clone())]);
+    assert_eq!(
+        resolve.tick(t0 + secs(15), OURS),
+        vec![Action::Unreachable(Some(unreachable.clone()))]
+    );
     assert_eq!(
         resolve.packet(t0 + secs(40), OURS, W1AW_AT, packet(W1AW_AT)),
-        vec![Action::Write(unreachable)]
+        vec![Action::Unreachable(Some(unreachable))]
     );
     assert_eq!(
         resolve.packet(t0 + secs(75), OURS, W1AW_AT, packet(W1AW_AT)),
         vec![request_for(W1AW_AT)]
+    );
+}
+
+fn icmp_error(to: Ipv4Addr) -> Bytes {
+    let mut bytes = packet(to).to_vec();
+    bytes[9] = 1;
+    bytes[20] = 3;
+    Bytes::from(bytes)
+}
+
+#[test]
+fn an_icmp_error_that_cannot_be_sent_is_unreachable_with_no_error_of_its_own() {
+    let (mut resolve, t0) = (resolve(), Instant::now());
+    resolve.packet(t0, OURS, W1AW_AT, icmp_error(W1AW_AT));
+    resolve.tick(t0 + secs(5), OURS);
+    resolve.tick(t0 + secs(10), OURS);
+    assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Unreachable(None)]);
+    assert_eq!(
+        resolve.packet(t0 + secs(16), OURS, W1AW_AT, icmp_error(W1AW_AT)),
+        vec![Action::Unreachable(None)]
+    );
+    let fixed = Ipv4Addr::new(44, 0, 0, 7);
+    assert_eq!(
+        resolve.unacknowledged(t0, OURS, id("K1ABC-4"), fixed, icmp_error(fixed)),
+        vec![Action::Unreachable(None)]
     );
 }
 
@@ -231,7 +259,7 @@ fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
     let fixed = Ipv4Addr::new(44, 0, 0, 7);
     resolve.heard(t0, OURS, reply_from_w1aw());
     let unreachable =
-        |to| Action::Write(urf::codec::ip::host_unreachable(to, &packet(to)).unwrap());
+        |to| Action::Unreachable(Some(urf::codec::ip::host_unreachable(to, &packet(to)).unwrap()));
     assert_eq!(
         resolve.unacknowledged(t0, OURS, id("W1AW-5"), W1AW_AT, packet(W1AW_AT)),
         vec![unreachable(W1AW_AT)]
@@ -290,7 +318,10 @@ fn a_packet_through_a_gateway_that_never_answers_is_unreachable_from_the_gateway
     resolve.tick(t0 + secs(5), OURS);
     resolve.tick(t0 + secs(10), OURS);
     let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(far)).unwrap();
-    assert_eq!(resolve.tick(t0 + secs(15), OURS), vec![Action::Write(unreachable.clone())]);
+    assert_eq!(
+        resolve.tick(t0 + secs(15), OURS),
+        vec![Action::Unreachable(Some(unreachable.clone()))]
+    );
     assert_eq!(&unreachable[12..20], &[44, 0, 0, 9, 44, 0, 0, 1]);
 }
 
@@ -339,7 +370,7 @@ fn three_unanswered_solicitations_write_address_unreachable() {
     assert_eq!(neighbors.tick(t0 + secs(10), OURS6), vec![ask]);
     let unreachable =
         urf::codec::ipv6::address_unreachable(global(9), &packet6(global(9))).unwrap();
-    assert_eq!(neighbors.tick(t0 + secs(15), OURS6), vec![Action::Write(unreachable)]);
+    assert_eq!(neighbors.tick(t0 + secs(15), OURS6), vec![Action::Unreachable(Some(unreachable))]);
 }
 
 #[test]

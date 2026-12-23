@@ -21,7 +21,7 @@ fn packet(mark: u8) -> Bytes {
 }
 
 fn unreachable(mark: u8) -> Action<station::Id> {
-    Action::Write(urf::codec::ip::host_unreachable(NEXT, &packet(mark)).unwrap())
+    Action::Unreachable(Some(urf::codec::ip::host_unreachable(NEXT, &packet(mark)).unwrap()))
 }
 
 fn w1aw() -> station::Id {
@@ -90,6 +90,21 @@ fn a_circuit_closed_by_the_far_end_is_called_again_for_the_next_packet() {
     assert_eq!(circuits.closed(w1aw()), vec![]);
     assert_eq!(circuits.deadline(), None);
     assert_eq!(circuits.packet(t0, w1aw(), NEXT, packet(2)), vec![Action::Connect(w1aw())]);
+}
+
+#[test]
+fn an_icmp_error_that_cannot_be_sent_is_unreachable_with_no_error_of_its_own() {
+    let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Answered), Instant::now());
+    let mut icmp_error = packet(1).to_vec();
+    icmp_error[9] = 1;
+    icmp_error[20] = 3;
+    let icmp_error = Bytes::from(icmp_error);
+    circuits.packet(t0, w1aw(), NEXT, icmp_error.clone());
+    assert_eq!(circuits.failed(t0, w1aw()), vec![Action::Unreachable(None)]);
+    assert_eq!(
+        circuits.packet(t0 + secs(1), w1aw(), NEXT, icmp_error),
+        vec![Action::Unreachable(None)]
+    );
 }
 
 #[test]
@@ -215,10 +230,10 @@ impl Seen {
                     prop_assert!(self.up.remove(&to), "a Disconnect of {to}, not up");
                     self.closing.insert(to);
                 }
-                Action::Write(icmp) => {
+                Action::Unreachable(Some(icmp)) => {
                     prop_assert!(self.written.insert(Bytes::from(icmp)), "an error written twice");
                 }
-                Action::StopReading(_) | Action::Drop => {}
+                Action::StopReading(_) | Action::Drop | Action::Unreachable(None) => {}
             }
         }
         Ok(())

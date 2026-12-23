@@ -577,6 +577,17 @@ async fn a_packet_for_a_next_hop_with_no_host_is_unreachable_at_once() {
 }
 
 #[tokio::test]
+async fn an_unreachable_packet_that_ip_allows_no_error_for_is_counted() {
+    let (running, _recorder) = attached(nr0()).await;
+    let mut icmp_error = packet(Ipv4Addr::new(44, 0, 1, 8)).to_vec();
+    icmp_error[9] = 1;
+    icmp_error[20] = 3;
+    running.kernel.sends(Bytes::from(icmp_error));
+    counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
+    assert_eq!(running.kernel.received(), Vec::<Bytes>::new());
+}
+
+#[tokio::test]
 async fn a_node_with_no_route_writes_host_unreachable_and_its_hosts_stay_unreachable() {
     let (running, recorder) = attached(nr0()).await;
     recorder.no_route_to(vec![id("K1ABC-4")]);
