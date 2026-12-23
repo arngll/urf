@@ -110,7 +110,7 @@ impl Address {
 
 /// How long a process has to publish the addresses it bound.
 const TO_BIND: Duration = Duration::from_secs(20);
-const NODE: &str = "node {\n    n2-restarts-on-progress #true\n}\n";
+const RETRIES_RESTART_ON_PROGRESS: &str = "node {\n    n2-restarts-on-progress #true\n}\n\n";
 
 /// An ether: a modem with no radio in it, serving the channels given.
 pub struct Ether {
@@ -260,6 +260,7 @@ pub struct Station {
     netrom_own_addresses: Vec<String>,
     rose: Option<(String, String)>,
     rose_node: Option<String>,
+    node: &'static str,
 }
 
 impl Station {
@@ -278,7 +279,14 @@ impl Station {
             netrom_own_addresses: Vec::new(),
             rose: None,
             rose_node: None,
+            node: RETRIES_RESTART_ON_PROGRESS,
         }
+    }
+
+    #[must_use]
+    pub fn counting_retries_as_the_sdl_does(mut self) -> Self {
+        self.node = "";
+        self
     }
 
     /// Serve sessions at `socket` instead of beside the log.
@@ -422,7 +430,8 @@ impl Station {
     /// sessions at `sessions`.
     fn to_kdl(&self, sessions: &Path) -> String {
         format!(
-            "{NODE}\nsessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}sessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            node = self.node,
             sessions = sessions.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),

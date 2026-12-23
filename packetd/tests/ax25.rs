@@ -32,7 +32,9 @@ fn ether() -> Ether {
     let dir = log_dir();
     let bins = bins();
     let ether = support::Ether::start(&bins, &dir, &["2m"]);
-    let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
+    let on_ether = |callsign: &str| {
+        Station::new(callsign, &ether.at).port("vhf", "2m").counting_retries_as_the_sdl_does()
+    };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     Ether {

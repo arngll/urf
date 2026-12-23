@@ -5,7 +5,13 @@ use urf::types::station::testing::id;
 
 /// Air that does nothing to frames, and no modem that goes away.
 fn clean(pieces: u32) -> Plan {
-    Plan { protocol: Protocol::Ax25, pieces, air: Impairments::default(), resets: false }
+    Plan {
+        protocol: Protocol::Ax25,
+        pieces,
+        air: Impairments::default(),
+        resets: false,
+        retries: RetriesRestart::OnProgress,
+    }
 }
 
 /// Air that loses a tenth of the frames, repeats a twentieth, and
@@ -22,6 +28,7 @@ fn faulty(pieces: u32) -> Plan {
             jitter: Duration::from_millis(400),
         },
         resets: true,
+        retries: RetriesRestart::OnProgress,
     }
 }
 

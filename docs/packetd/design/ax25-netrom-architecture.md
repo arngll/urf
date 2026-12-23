@@ -1080,6 +1080,14 @@ written out in each configuration, not made the default, so that the
 departure from the standard is visible where it is made, with the
 reason beside it.
 
+One configuration of each kind keeps the default, so that the count of
+the figures is still run.  The live tests of an AX.25 call between two
+packetd (`packetd/tests/ax25.rs`) start their stations without the
+option.  In the simulation, the first AX.25 seeds over the faulty
+channel are also run with the default count, and seed 163 as a ROSE call
+is kept as the worked example of what the option is for: with the
+default count both links fail although every piece was delivered.
+
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
 its SABM or SABME, or an I, RR, RNR or REJ command that polls, with

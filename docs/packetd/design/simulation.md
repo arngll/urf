@@ -94,7 +94,9 @@ session interface.
 - `packetd/src/sim_tests.rs` (test only) is the simulation.  A station
   is a switch, its ports as channels, and the components that the switch
   started.  Its links count retries from the last progress
-  (`n2-restarts-on-progress`), as the example configurations do.  The
+  (`n2-restarts-on-progress`), as the example configurations do, except
+  in the two tests that give their plan the default count of the
+  standard's figures.  The
   channel between two stations' ports takes a seed and
   uses it to decide what happens to each frame.  A frame may be lost,
   corrupted, duplicated, or delayed by up to a bound, which reorders
