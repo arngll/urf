@@ -76,7 +76,7 @@ fn a_later_packet_replaces_the_one_waiting() {
     later[28] = b'y';
     let later = Bytes::from(later);
     resolve.packet(t0, OURS, W1AW_AT, first);
-    assert_eq!(resolve.packet(t0 + secs(1), OURS, W1AW_AT, later.clone()), vec![]);
+    assert_eq!(resolve.packet(t0 + secs(1), OURS, W1AW_AT, later.clone()), vec![Action::Drop]);
     assert_eq!(resolve.heard(t0 + secs(2), OURS, reply_from_w1aw()), vec![send_to_w1aw(later)]);
 }
 
@@ -354,7 +354,8 @@ fn an_unacknowledged_station_read_from_its_identifier_is_solicited() {
     let lost =
         neighbors.unacknowledged(t0, OURS6, arngll("N6DRC"), n6drc_at(), packet6(n6drc_at()));
     assert_eq!(lost, vec![ask]);
-    assert_eq!(neighbors.packet(t0 + secs(1), OURS6, n6drc_at(), packet6(n6drc_at())), vec![]);
+    let replacing = neighbors.packet(t0 + secs(1), OURS6, n6drc_at(), packet6(n6drc_at()));
+    assert_eq!(replacing, vec![Action::Drop]);
     let told = Heard { sender: Some(n6drc_at()), station: arngll("N6DRC"), asking: None };
     let sent = Action::Send { to: arngll("N6DRC"), via: n6drc_at(), packet: packet6(n6drc_at()) };
     assert_eq!(neighbors.heard(t0 + secs(2), OURS6, told), vec![sent]);

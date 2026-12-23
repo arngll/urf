@@ -40,7 +40,7 @@ fn secs(n: u64) -> Duration {
 fn a_packet_for_a_neighbor_with_no_circuit_connects_and_waits() {
     let (mut circuits, t0) = (Circuits::<station::Id>::new(Crossing::Answered), Instant::now());
     assert_eq!(circuits.packet(t0, w1aw(), NEXT, packet(1)), vec![Action::Connect(w1aw())]);
-    assert_eq!(circuits.packet(t0, w1aw(), NEXT, packet(2)), vec![]);
+    assert_eq!(circuits.packet(t0, w1aw(), NEXT, packet(2)), vec![Action::Drop]);
     assert_eq!(circuits.connected(t0 + secs(1), w1aw()), vec![send(2)]);
 }
 
@@ -77,8 +77,9 @@ fn a_circuit_idle_five_minutes_is_disconnected_and_a_packet_meanwhile_waits_for_
     assert_eq!(circuits.tick(t0 + secs(359)), vec![]);
     assert_eq!(circuits.tick(t0 + secs(360)), vec![Action::Disconnect(w1aw())]);
     assert_eq!(circuits.packet(t0 + secs(361), w1aw(), NEXT, packet(2)), vec![]);
+    assert_eq!(circuits.packet(t0 + secs(361), w1aw(), NEXT, packet(3)), vec![Action::Drop]);
     assert_eq!(circuits.closed(w1aw()), vec![Action::Connect(w1aw())]);
-    assert_eq!(circuits.connected(t0 + secs(362), w1aw()), vec![send(2)]);
+    assert_eq!(circuits.connected(t0 + secs(362), w1aw()), vec![send(3)]);
 }
 
 #[test]
@@ -187,6 +188,7 @@ impl Seen {
                 Action::Write(icmp) => {
                     prop_assert!(self.written.insert(Bytes::from(icmp)), "an error written twice");
                 }
+                Action::Drop => {}
             }
         }
         Ok(())

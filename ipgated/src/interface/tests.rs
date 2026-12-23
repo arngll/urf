@@ -281,6 +281,24 @@ async fn an_unanswered_next_hop_is_written_host_unreachable_and_counted() {
 }
 
 #[tokio::test]
+async fn a_waiting_packet_that_a_later_one_replaces_is_counted() {
+    let (running, _recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
+    running.kernel.sends(packet(W1AW_AT));
+    running.kernel.sends(packet(W1AW_AT));
+    counted(&running.handle, Counts { unsent: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
+async fn a_packet_that_waits_on_a_call_and_is_replaced_is_counted() {
+    let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
+    recorder.circuits_as(Some(established()));
+    recorder.hold_calls();
+    running.kernel.sends(packet(W1AW_AT));
+    running.kernel.sends(packet(W1AW_AT));
+    counted(&running.handle, Counts { unsent: 1, ..Counts::default() }).await;
+}
+
+#[tokio::test]
 async fn a_ui_frame_on_the_channel_comes_out_of_the_device() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     recorder.hears(1, heard("W1AW-5", "QST", 0xCC, packet(HERE)));
