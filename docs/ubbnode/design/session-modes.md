@@ -43,8 +43,9 @@ A `Session` (`ubbnode/src/session/mod.rs`) owns:
 - **State**: per-session metadata (callsign, what the caller has proved,
   idle timeout, listen ports, paclen).
 - **Mode cache**: a map of `Box<dyn Mode>` objects, indexed by mode
-  kind.  Resumable modes (Node, BBS, Chat) stay here across transitions.
-  Ephemeral modes (Gateway, FBB) are created fresh each time.
+  kind.  Resumable modes (Node, BBS, Chat, CONVERS) stay here across
+  transitions.  Ephemeral modes (Gateway, FBB, ABTP, DIDADIT) are
+  created fresh each time.
 - **Two factories**: `Maker` constructs the ephemeral modes, and
   `AppModes` the resumable ones.
 
@@ -136,8 +137,9 @@ by its own callsign.
 
 ### Mode cache: the mode IS the state
 
-Resumable modes (Node, BBS, Chat) are created on first entry and cached.
-Entering one again resumes the same object with all its state intact.
+Resumable modes (Node, BBS, Chat, CONVERS) are created on first entry
+and cached.  Entering one again resumes the same object with all its
+state intact.
 
 ```rust
 // BBS → Node → BBS:
@@ -145,8 +147,8 @@ Entering one again resumes the same object with all its state intact.
 // On re-entry, BbsMode resumes with its TextUi, Bbs
 // controller, last_listed, last_read all intact.
 
-// FBB → BBS:
-// FbbRelay returns Next::Bbs.  Session looks up the
+// BBS → DIDADIT → BBS:
+// The transfer ends with Leave::Back.  Session looks up the
 // cached BbsMode — all state preserved.  No reconstruction.
 ```
 
@@ -158,11 +160,13 @@ nothing has to be synchronized by hand on entry and exit.
 | Mode | Entry | Dependencies | Cached? |
 |------|-------|-------------|---------|
 | Node | Default for interactive sessions | `node::text_ui::TextUi` (station queries and actions) | Yes |
-| BBS | `B` command from Node, or direct entry | `TextUi` (owns `Bbs` controller) | Yes |
-| Chat | `C CHAT` from Node | `Conferences` | Yes |
-| FbbRelay | SID received in BBS, or direct relay entry | message store, forward handle | No |
+| BBS | `BBS` command from Node, or direct entry | `TextUi` (owns `Bbs` controller) | Yes |
+| Chat | `CHAT` from Node or BBS, or direct entry | `Conferences` | Yes |
+| CONVERS | `CONVERS` from Node, or direct entry | `Conferences` | Yes |
+| FbbRelay | SID received in BBS | forward handle | No |
 | Gateway | `C <call>` from Node | a call placed by stationd (`urf::station::call::Calls`) | No |
 | ABTP | ABTP mail relay protocol | message store, forward handle, identities | No |
+| DIDADIT | a file transfer asked for in the BBS | message store, forward handle | No |
 
 Modes do not construct other modes.  They return `Next::*`, and the
 session constructs the mode through one of its factories.
@@ -199,10 +203,10 @@ each application that is configured.  Modes never see either factory.
 because, for example, the BBS is not configured or chat is disabled.
 When a factory fails, or none is registered, it returns an **error
 stub** (`ErrorStub`), a trivial mode whose `run` writes an error message
-(e.g., "BBS is not available") and goes back (`Leave::Back`).  A stub
-produced for a resumable kind is cached like any resumable mode, so the
-failed factory is not retried; an ephemeral stub lives only in the
-ephemeral slot and is overwritten by the next ephemeral creation.
+(e.g., "BBS is not available") and goes back (`Leave::Back`).  A stub is
+never cached, even when it stands in for a resumable mode.  It is kept
+in the ephemeral slot until the next ephemeral mode or stub replaces it,
+and the factory is tried again the next time the user asks for the mode.
 
 Going back is right wherever the request came from.  A user at the node
 who asks for an unconfigured BBS returns to the node.  A session that
@@ -227,7 +231,8 @@ wraps its controller:
 - **Chat mode** subscribes to what the conference publishes and
   publishes what the user says.  It reads lines from the `Tty` and has a
   small set of commands of its own (`/B`, `/S`, etc.).
-- **Gateway mode** has no commands except `/B`.  It relays bytes.
+- **Gateway mode** has no commands except `/B` (or `/BYE`).  It relays
+  everything else.
 
 ### Session State
 
@@ -269,10 +274,11 @@ Mode::Gateway(name) => return gateway(config, name, caller),
 ### Relationship to existing BBS MVC
 
 The BBS is the *reference* for this pattern.  `Bbs` (the controller)
-does no IO, receives only its 4 dependencies, and returns structured
-data.  `TextUi` wraps `Bbs`, owns parsing, and produces `Response`
-values.  `LineMode<TextUi>` implements `Mode` and handles IO via the
-session's `Tty`.
+does no IO, receives only the dependencies it uses (the message and
+profile stores, the forward handle, the BBS configuration and a clock),
+and returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
+produces `Response` values.  `LineMode<TextUi>` implements `Mode` and
+handles IO via the session's `Tty`.
 
 ### Line modes
 
@@ -306,8 +312,9 @@ the ones it needs, so unrelated state is not coupled.
 
 - **Interactive** (telnet, SSH, radio): Node → BBS → (SID received) →
   FbbRelay
-- **Relay port** (raw TCP): auth → Gateway (if password$port$call) or
-  FbbRelay directly
+- **Relay port** (raw TCP): served by stationd itself
+  (`stationd/src/relay.rs`), with no ubbnode process and no mode
+  ([below](#relay-port-from-bpq32-telnetv6c-analysis))
 - **Outgoing forwarding**: started by a timer in stationd's forward task
   ([forward-session.md](forward-session.md))
 
@@ -319,11 +326,10 @@ reads anything from the client.  If the client responds with a SID
 command, the session stays in BBS mode.  This matches BPQ32's
 `ProcessLine` in BBSUtilities.c.
 
-FbbRelay is a top-level mode, not a sub-protocol of the BBS.  It can be
-entered from the BBS (SID detection), from a relay port (direct entry),
-or from a dedicated SSID connect.  When it is entered from the BBS, the
-BBS mode object stays in the cache, and its state is intact when the
-session returns to the BBS.
+FbbRelay is a mode of its own, not a sub-protocol of the BBS, though the
+BBS is the only way into it.  When the forwarding session is over, its
+`run` returns `None` and the session ends.  A partner that has exchanged
+its mail has no use for the BBS prompt.
 
 ## Relay port (from BPQ32 TelnetV6.c analysis)
 
@@ -332,19 +338,30 @@ IAC, and authenticates by callsign and password.  After that it is a
 transparent byte pipe (LoginState=2, "Data.  FBB is binary").  The relay
 never interprets commands, because it is a transport and not a mode.
 
-- Normally the caller goes to FbbRelay directly, with no BBS mode.
+stationd's relay port (`stationd/src/relay.rs`) does the same:
+
+- Normally, once the caller has logged in, the relay exchanges SIDs with
+  it and runs the answering side of the forward session
+  (`urf::mail::forward::session::answer`), which is also what FbbRelay
+  runs.
 - If the password contains `$` it is parsed as `password$port$call`, and
-  the relay connects out to that call (gateway mode).
+  the relay connects out to that call through packetd and copies bytes
+  in both directions.
 
 ## Cooked and raw mode
 
-Interactive modes (Node, BBS, Chat) share the usual terminal behavior:
-character echo, backspace/delete handling, `^W` (word kill), `^U` (line
-kill), and line accumulation until CR/LF.  This is **cooked mode**, in
-which the TTY processes control characters and gives the mode complete
-lines.  The modes do not implement any of it themselves.
+Interactive modes (Node, BBS, Chat, CONVERS, Gateway) share the usual
+terminal behavior: character echo, backspace/delete handling, `^W` (word
+kill), `^U` (line kill), and line accumulation until CR/LF.  This is
+**cooked mode**, in which the TTY processes control characters and gives
+the mode complete lines.  The modes do not implement any of it
+themselves.
 
-Non-interactive modes (Gateway, FBB, ABTP) need **raw mode**, in which
+The gateway reads its user's lines with `read_line` too, because it has
+to see `/B`, and sends each one on with a CR.  Data from the far end is
+written to the terminal as it arrives.
+
+Non-interactive modes (FBB, ABTP, DIDADIT) need **raw mode**, in which
 bytes pass through without interpretation.
 
 "Raw" applies at two levels:
@@ -359,9 +376,14 @@ bytes pass through without interpretation.
 The two are coupled, so entering raw mode at the IO level should also
 switch the transport.
 
-The switch is **explicit**: a mode calls `tty.set_mode(Mode::Raw)` or
-`tty.set_mode(Mode::Cooked)` at the start of `run`, before anything
-else.
+ABTP and DIDADIT switch **explicitly**: each calls
+`tty.set_mode(Mode::Raw)` at the start of `run`, before anything else,
+and `tty.set_mode(Mode::Cooked)` when it is done.  The gateway's factory
+does the same around placing a call, so that it can watch for the
+interrupt byte.  The other modes do not call `set_mode`, because a read
+switches the terminal too: `read_raw_bytes`, which FbbRelay uses, puts
+it in raw mode, and `read_line`, which the interactive modes use, puts
+it in cooked mode.
 
 ## IO and mode transitions
 
@@ -505,16 +527,16 @@ so the receive loop agrees on how bodies are compressed (usrv-eb0).
 
 ubbnode is the program stationd spawns for each session
 ([session-manager.md](../../stationd/design/session-manager.md),
-urf-5l8.10).  A process runs one `Session`, over its standard input
-and output, for the caller the `URF_` environment names; there is no
+urf-5l8.10).  A process runs one `Session`, over its standard input and
+output, for the caller the `URF_` environment names; there is no
 listener, router or `ModeMaker` shared between sessions.  The initial
-mode is the program's argument, `ubbnode node|bbs|chat|convers|abtp|gateway
-NAME` (`ubbnode/src/program.rs`), which stationd's router chooses
-from the service the caller reached.  The session's `Tty` is
-`urf::tty::remote`'s, so cooked and raw, and echo, go to stationd's
-discipline through station.v1 `Tty`.  `Next::Call` places its call
-through station.v1 `Call`; the Chat and CONVERS modes subscribe to
-stationd's conference events and ask through station.v1 `Conferences`; the spawn mode and `Next::Spawn` are deleted, since
-stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
-`ConversAddress`, `Call`, `FbbRelay`, `Abtp` and `Didadit`; the
-External and TTYLink rows of the table above were never built.
+mode is the program's argument, `ubbnode
+node|bbs|chat|convers|abtp|gateway NAME` (`ubbnode/src/program.rs`),
+which stationd's router chooses from the service the caller reached.
+The session's `Tty` is `urf::tty::remote`'s, so cooked and raw, and
+echo, go to stationd's discipline through station.v1 `Tty`.
+`Next::Call` places its call through station.v1 `Call`; the Chat and
+CONVERS modes subscribe to stationd's conference events and ask through
+station.v1 `Conferences`; the spawn mode and `Next::Spawn` are deleted,
+since stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
+`ConversAddress`, `Call`, `FbbRelay`, `Abtp` and `Didadit`.
