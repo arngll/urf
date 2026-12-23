@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
@@ -52,6 +53,20 @@ impl From<Invalid> for Error {
     fn from(invalid: Invalid) -> Self {
         Self::Invalid(invalid)
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FileError {
+    #[error("reading {}", .path.display())]
+    Read { path: PathBuf, source: std::io::Error },
+    #[error("parsing {}", .path.display())]
+    Parse { path: PathBuf, source: Error },
+}
+
+pub fn read<T>(path: &Path, parse: impl FnOnce(&str) -> Result<T, Error>) -> Result<T, FileError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|source| FileError::Read { path: path.to_owned(), source })?;
+    parse(&text).map_err(|source| FileError::Parse { path: path.to_owned(), source })
 }
 
 pub fn audited(input: &str, root: &'static schema::Section) -> Result<KdlDocument, Error> {

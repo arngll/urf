@@ -24,15 +24,9 @@ struct Args {
     check: bool,
 }
 
-fn read(path: &std::path::Path) -> anyhow::Result<Config> {
-    let shown = path.display();
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {shown}"))?;
-    Config::parse(&text).with_context(|| format!("parsing {shown}"))
-}
-
 fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
-    let config = read(&args.config)?;
+    let config = urf::kdl::read(&args.config, Config::parse)?;
     if args.check {
         println!("{}", config.summary().join("\n"));
         return Ok(());

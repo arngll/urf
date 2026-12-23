@@ -28,9 +28,7 @@ struct Args {
 
 fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
-    let shown = args.config.display();
-    let text = std::fs::read_to_string(&args.config).with_context(|| format!("reading {shown}"))?;
-    let config = Config::parse(&text).with_context(|| format!("parsing {shown}"))?;
+    let config = urf::kdl::read(&args.config, Config::parse)?;
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let _telemetry =

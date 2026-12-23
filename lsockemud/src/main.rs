@@ -37,15 +37,10 @@ struct Args {
     check: bool,
 }
 
-fn read(path: &Path) -> anyhow::Result<Config> {
-    let shown = path.display();
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {shown}"))?;
-    Config::parse(&text).with_context(|| format!("parsing {shown}"))
-}
-
 fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
-    let Config { daemon, socket, interfaces, users, neighbors } = read(&args.config)?;
+    let Config { daemon, socket, interfaces, users, neighbors } =
+        urf::kdl::read(&args.config, Config::parse)?;
     let interfaces = Interfaces::new(interfaces);
     let shadowed = interfaces.shadowed().context("asking the kernel for its interfaces")?;
     if let Some(interface) = shadowed {

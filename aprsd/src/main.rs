@@ -30,15 +30,9 @@ struct Args {
     port_file: Option<camino::Utf8PathBuf>,
 }
 
-fn read(path: &std::path::Path) -> anyhow::Result<Daemon> {
-    let shown = path.display();
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {shown}"))?;
-    Daemon::parse(&text).with_context(|| format!("parsing {shown}"))
-}
-
 fn main() -> anyhow::Result<()> {
     let args = <Args as clap::Parser>::parse();
-    let config = read(&args.config)?;
+    let config = urf::kdl::read(&args.config, Daemon::parse)?;
     if args.check {
         println!("{}", config.summary().join("\n"));
         return Ok(());
