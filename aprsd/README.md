@@ -90,7 +90,8 @@ These keys of the `aprs` block describe the station:
   station's own: beacons, objects, weather, messages, acknowledgments
   and answers to queries.  The default is `WIDE1-1` and `WIDE2-1`, and
   a `path` with nothing after it sends them direct, as leaving out the
-  `beacon` block does.
+  `beacon` block does.  The copies that aprsd sends to APRS-IS have
+  `TCPIP*` as their path instead.
 * `igate.path` lists the digipeaters for packets that aprsd gates from
   APRS-IS to a port.  Without it they go out direct.
 * `igate.passcode` must be the passcode for `id`.  Without one, the

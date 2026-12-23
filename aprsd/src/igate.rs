@@ -467,12 +467,10 @@ impl Igate {
     }
 
     fn beaconed(&self, info: &str) -> String {
-        let path = self.path();
-        let hops = path.iter().map(|hop| Hop { call: hop.to_string(), repeated: false });
         let line = Tnc2 {
             src: self.config.id.clone(),
             dst: self.config.dest.clone(),
-            path: Path(hops.collect()),
+            path: Path(vec![Hop { call: "TCPIP".to_owned(), repeated: true }]),
             info: info.to_owned(),
         };
         line.to_string()
