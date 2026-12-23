@@ -21,8 +21,28 @@ use support::ax25_listen;
 use support::rose_listen;
 use support::{
     Address, Ether, Packetd, Station, Taken, bins, greet_and_wait, listening, log_dir, log_says,
-    plain, serve_circuit, station, tail, until, x121,
+    plain, serve_circuit, station, tail, until, until_async, x121,
 };
+
+async fn every_neighbor_restarted(sessions: &str) {
+    let client = support::client_at(sessions).await;
+    let waiting = |why: String| format!("{sessions}: {why}");
+    until_async(Duration::from_secs(20), waiting, async || {
+        let neighbors = client.neighbors().await.map_err(|why| why.to_string())?;
+        let restarted = neighbors
+            .iter()
+            .filter(|status| status.configured)
+            .all(|status| status.rose.as_ref().is_some_and(|rose| rose.restarted));
+        if restarted { Ok(()) } else { Err(format!("a neighbor not restarted: {neighbors:?}")) }
+    })
+    .await;
+}
+
+async fn every_link_restarted(stations: &[&Packetd]) {
+    for station in stations {
+        every_neighbor_restarted(&station.sessions.url()).await;
+    }
+}
 
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
 /// `called`: the circuit once packetd has it up, which keeps the call
@@ -68,6 +88,8 @@ impl Three {
         let a = node("a", "N7LEM", "2080000001", a_routes);
         let b = node("b", "VK2DOT", "2080000002", b_routes);
         let c = node("c", "VK3XX", "2080000003", c_routes);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(every_link_restarted(&[&a, &b, &c]));
         Self {
             a_sessions: a.sessions.url(),
             b_sessions: b.sessions.url(),
@@ -250,7 +272,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _b = Packetd::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -284,6 +306,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     };
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(every_link_restarted(&[&a, &b, &c]));
 
     // C serves whatever is dialled over ROSE, before A calls.
     let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
@@ -367,7 +390,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _b = Packetd::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -405,6 +428,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     };
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(every_link_restarted(&[&a, &b, &c]));
 
     // C greets and stays; it will not live to see the end.
     let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
