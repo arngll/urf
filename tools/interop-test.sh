@@ -150,6 +150,27 @@ run() {
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
 
+ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtctl sbin/ax25rtd'
+ax25tools_programs='bin/axgetput bin/bget bin/bput bin/mheard sbin/ax25_call sbin/ax25d sbin/axctl
+  sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon sbin/kissparms sbin/mheardd
+  sbin/netrom_call sbin/netromd sbin/nrattach sbin/nrparms sbin/rose_call sbin/rsattach
+  sbin/rsdwnlnk sbin/rsparms sbin/rxecho sbin/ttylinkd'
+ax25apps_prefix=ax25-apps-interop-0ebb5a1-a98e2af
+ax25tools_prefix=ax25-tools-interop-5b4b17b-a98e2af
+stub_libraries() {
+  c="$f/tmp-$1"
+  mkdir -p "$c/libax25-interop-a98e2af/lib" || exit 1
+  : >"$c/libax25-interop-a98e2af/lib/libax25.so"
+  for b in $ax25apps_programs; do
+    install -D "$f/stubs/jnos" "$c/$ax25apps_prefix/$b" || exit 1
+  done
+  for b in $ax25tools_programs; do
+    install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" || exit 1
+  done
+  install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" || exit 1
+}
+for c in cached built stale no-linbpq neither killed rejected; do stub_libraries "$c"; done
+
 corrected=$(printf 'static VOID SendNetFrame(UCHAR * Block, DWORD Len)\r\n{\r\n\tBlock += sizeof(void *) - 4;\r\n\tif (Len > MAXDATA)\r\n\t\treturn;\r\n}\r\n')
 mkdir -p "$f/tmp-cached/linbpq-interop-build" "$f/tmp-cached/jnos2-interop-build" \
   "$f/tmp-stale/linbpq-interop-build"
@@ -176,25 +197,6 @@ fn stands_the_linux_vm_up() {
     assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
 }
 EOF
-ax25apps_programs='bin/call bin/listen sbin/ax25mond sbin/ax25rtctl sbin/ax25rtd'
-ax25tools_programs='bin/axgetput bin/bget bin/bput bin/mheard sbin/ax25_call sbin/ax25d sbin/axctl
-  sbin/axparms sbin/axspawn sbin/axwrapper sbin/beacon sbin/kissparms sbin/mheardd
-  sbin/netrom_call sbin/netromd sbin/nrattach sbin/nrparms sbin/rose_call sbin/rsattach
-  sbin/rsdwnlnk sbin/rsparms sbin/rxecho sbin/ttylinkd'
-ax25apps_prefix=ax25-apps-interop-0ebb5a1-a98e2af
-ax25tools_prefix=ax25-tools-interop-5b4b17b-a98e2af
-stub_libraries() {
-  c="$f/tmp-$1"
-  mkdir -p "$c/libax25-interop-a98e2af/lib" || exit 1
-  : >"$c/libax25-interop-a98e2af/lib/libax25.so"
-  for b in $ax25apps_programs; do
-    install -D "$f/stubs/jnos" "$c/$ax25apps_prefix/$b" || exit 1
-  done
-  for b in $ax25tools_programs; do
-    install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" || exit 1
-  done
-  install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" || exit 1
-}
 vm() {
   rm -f "$f/vm-calls"
   stub_libraries "$1"
