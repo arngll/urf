@@ -166,6 +166,7 @@ impl Double {
             ui: self.ui,
             routes: self.routes,
             status: self.status,
+            quiesce: None,
         })
     }
 }

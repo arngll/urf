@@ -118,11 +118,18 @@ impl Protocol {
     ) -> Self {
         let Sockets { control, clients, descriptors } = sockets;
         let control = Control::over(dial(&control.into()));
-        let station =
-            Station { control, clients: dial(&clients), descriptors, listeners, identity };
-        Self(Inner::Attached(Attached::new(monitor, |attaching, router| {
-            attaching.bring_up(station, router)
-        })))
+        let stopping = Stopping::default();
+        let station = Station {
+            control: control.clone(),
+            clients: dial(&clients),
+            descriptors,
+            listeners,
+            identity,
+            stopping: stopping.clone(),
+        };
+        let attached =
+            Attached::new(monitor, |attaching, router| attaching.bring_up(station, router));
+        Self(Inner::Attached(Attached { control: Some(control), stopping, ..attached }))
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -217,6 +224,30 @@ impl Protocol {
         }
     }
 
+    pub fn stop_listening(&self) {
+        if let Inner::Attached(attached) = &self.0 {
+            attached.stopping.listening.cancel();
+        }
+    }
+
+    pub fn stop_bringing_up(&self) {
+        if let Inner::Attached(attached) = &self.0 {
+            attached.stopping.bringing_up.cancel();
+        }
+    }
+
+    pub async fn quiesce(&self, answers: Duration) -> Result<u32, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => Err(ProtocolError::NotConfigured),
+            Inner::Attached(attached) => attached.quiesce(answers).await,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => match &scripted.quiesce {
+                Some(quiesce) => quiesce(),
+                None => Err(ProtocolError::NotConfigured),
+            },
+        }
+    }
+
     pub fn serving_clients(&self) -> impl Future<Output = ()> + Send + use<> {
         let registered = match &self.0 {
             Inner::Attached(attached) => Some(attached.handle.clone()),
@@ -264,7 +295,11 @@ pub struct Scripted {
     pub ui: Option<tokio::sync::mpsc::UnboundedSender<SentUi>>,
     pub routes: Option<netrom::routing::Tables>,
     pub status: Option<transport::Status>,
+    pub quiesce: Option<Quiesce>,
 }
+
+#[cfg(any(test, feature = "test-util"))]
+pub type Quiesce = Box<dyn Fn() -> Result<u32, ProtocolError> + Send + Sync>;
 
 #[cfg(any(test, feature = "test-util"))]
 impl Scripted {
@@ -313,7 +348,15 @@ pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {
     )
 }
 
+#[derive(Clone, Default)]
+struct Stopping {
+    listening: CancellationToken,
+    bringing_up: CancellationToken,
+}
+
 struct Attached {
+    control: Option<Control>,
+    stopping: Stopping,
     handle: watch::Receiver<Option<Handle>>,
     ports: Arc<Ports>,
     router: watch::Sender<Option<Arc<dyn session::Router>>>,
@@ -336,7 +379,20 @@ impl Attached {
         let running = run(attaching, waiting);
         let until = detached.clone();
         tokio::spawn(async move { until.run_until_cancelled(running).await });
-        Self { handle, ports, router, _detached: detached.drop_guard() }
+        Self {
+            control: None,
+            stopping: Stopping::default(),
+            handle,
+            ports,
+            router,
+            _detached: detached.drop_guard(),
+        }
+    }
+
+    async fn quiesce(&self, answers: Duration) -> Result<u32, ProtocolError> {
+        let control = self.control.as_ref().ok_or(ProtocolError::NotConfigured)?;
+        let info = answered_within(answers, control.info()).await?;
+        answered_within(info.disconnect_within.saturating_add(answers), control.quiesce()).await
     }
 
     fn handle(&self) -> Result<Handle, ProtocolError> {
@@ -399,6 +455,14 @@ fn established<P: Carries>(
     Ok(session::Established { id: info.circuit, protocol: info.protocol, port: info.port, circuit })
 }
 
+async fn answered_within<T>(
+    within: Duration,
+    answer: impl Future<Output = Result<T, Error>>,
+) -> Result<T, ProtocolError> {
+    let late = || failed(format_args!("packetd did not answer within {} s", within.as_secs_f64()));
+    tokio::time::timeout(within, answer).await.map_err(|_| late())?.map_err(failed)
+}
+
 fn failed(why: impl std::fmt::Display) -> ProtocolError {
     ProtocolError::Failed(why.to_string())
 }
@@ -430,6 +494,7 @@ struct Station {
     descriptors: Option<crate::dial::SocketPath>,
     listeners: Listeners,
     identity: Option<Identity>,
+    stopping: Stopping,
 }
 
 impl Attaching {
@@ -465,9 +530,14 @@ impl Attaching {
 
     async fn bring_up(self, station: Station, router: Routing) {
         loop {
-            let (handle, descriptors) = retrying()
-                .until_ok("no packet radio until packetd is brought up", || station.prepare())
-                .await;
+            let mut backoff = retrying();
+            let preparing = backoff
+                .until_ok("no packet radio until packetd is brought up", || station.prepare());
+            let bringing_up = &station.stopping.bringing_up;
+            let Some((handle, descriptors)) = bringing_up.run_until_cancelled(preparing).await
+            else {
+                return;
+            };
             let over = handle.registration().borrow().over();
             let serving = async {
                 self.offer(&handle).await;
@@ -479,6 +549,9 @@ impl Attaching {
             over.run_until_cancelled(serving).await;
             over.cancelled().await;
             let _ = self.registered.send(None);
+            if bringing_up.is_cancelled() {
+                return;
+            }
             log::warn!("packetd has ended the station's registration; bringing it up again");
         }
     }
@@ -538,7 +611,7 @@ impl Station {
                 .await;
             log::info!("packetd's ports are started");
         };
-        tokio::join!(answering, starting);
+        tokio::join!(self.stopping.listening.run_until_cancelled(answering), starting);
     }
 }
 
