@@ -9,15 +9,14 @@ station is starting stationd.
 |---|---|---|
 | `station.kdl` | stationd, ubbnode | Who the station is: its callsigns, its routes and its services, and the programs stationd starts. |
 | `timberwolf.kdl` | timberwolf | The two radios. |
+| `axinetd.kdl` | axinetd | The stations reached over the Internet, and where each is. |
 | `packetd.kdl` | packetd | The modems, the ports and the protocols' timers. |
 | `aprsd.kdl` | aprsd | The APRS beacon and gateway. |
 
 The files go in `/etc/urf`, where the `programs` section of `station.kdl`
-says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in that
-section stand for the peers' own and have to be replaced, by an address
-or by a host name, which `axinetd` looks up.  An `axinetd`
-has one UDP address and one modem socket, so there are three of them, one
-for each of the modems that `packetd.kdl` reaches over the Internet.
+says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in
+`axinetd.kdl` stand for the stations' own and have to be replaced, by an
+address or by a DNS name, which `axinetd` looks up.
 
 Each channel in `timberwolf.kdl` has a `device`, which names the sound
 card of its radio.  ALSA knows a card by an id and by a number, and
@@ -35,11 +34,15 @@ two ids can change places when the machine starts.  A udev rule that sets
 the `id` attribute of each card according to the USB port it is plugged
 into gives each an id that stays its own.
 
-Each channel of an `axinetd` has one peer.  The four stations reached by
-AXUDP, KA5D-7, HB1BBS, KY2D and N3HYM, therefore each have a channel of
-the first `axinetd` and a port of their own in `packetd.kdl`, both named
-for the station.  The four channels share one UDP address, and `axinetd`
-tells the stations apart by the address a datagram comes from.
+The five stations reached over the Internet share one channel of
+`axinetd`, `inet`, and so one port in `packetd.kdl`, as stations on one
+frequency share a radio's.  KA5D-7, HB1BBS, KY2D and N3HYM are reached by
+AXUDP and KW1U over TCP.  Each has a `route` in `axinetd.kdl` named for
+it, by which `axinetd` sends it the frames that are for it, while a
+broadcast such as NODES goes to all five.  A sixth station takes a
+`route` there and, if it is a NET/ROM neighbor, one in `station.kdl`, and
+nothing in `packetd.kdl`.  The channel `loopback` is apart from them
+because whatever is sent on it comes back.
 
 `stationd --check /etc/urf/station.kdl` says what would run, with the
 arguments of each program.

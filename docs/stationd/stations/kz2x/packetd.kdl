@@ -13,7 +13,7 @@
 // an interface needs an address the way a NIC needs a MAC.
 //
 // A port is numbered by where it stands in this file, so vhf0 is
-// port 1 and kw1u is port 8; everything that names a port names it.
+// port 1 and loopback is port 4; everything that names a port names it.
 
 // A link is given up after N2 timeouts in a row.  AX.25's figures
 // start that count over only once everything sent is acknowledged, and
@@ -41,26 +41,10 @@ modem "tw" {
     address unix "/run/timberwolf/modem.sock"
 }
 
-// AXUDP, where ax25ipd was.  udp0 reaches the other Internet-connected
-// packet stations; udp1 is the loopback the post keeps for testing.
-modem "udp0" {
-    address unix "/run/axinetd/udp0.sock"
-}
-modem "udp1" {
-    address unix "/run/axinetd/udp1.sock"
-}
-
-// AXTCP to KW1U: the same AX.25 encapsulation over a stream rather
-// than datagrams, which keeps working through a NAT and leaves the
-// ordering and retransmission to TCP instead of to AX.25 over a
-// lossy path.  This end connects, as LinBPQ's TCP-Master does:
-//
-//     axinetd --listen /run/axinetd/tcp.sock --tcp-connect kw1u=<host>:<port>
-//
-// The host and port are KW1U's to give; fill them in in station.kdl,
-// whose programs section starts axinetd, before running.
-modem "tcp" {
-    address unix "/run/axinetd/tcp.sock"
+// The Internet, where ax25ipd was.  axinetd.kdl says which stations its
+// channels reach, and how.
+modem "axinetd" {
+    address unix "/run/axinetd/axinetd.sock"
 }
 
 port "vhf0" {
@@ -87,9 +71,10 @@ port "vhf1" {
     digipeat-trace "WIDE" hops=2
 }
 
-port "ka5d" {
-    modem "udp0"
-    channel "ka5d"
+// KA5D-7, HB1BBS, KY2D, N3HYM and KW1U.
+port "inet" {
+    modem "axinetd"
+    channel "inet"
     modulation "AFSK1200"
     framing "HDLC"
     netrom {
@@ -97,50 +82,10 @@ port "ka5d" {
     }
 }
 
-port "hb1bbs" {
-    modem "udp0"
-    channel "hb1bbs"
-    modulation "AFSK1200"
-    framing "HDLC"
-    netrom {
-        quality 200
-    }
-}
-
-port "ky2d" {
-    modem "udp0"
-    channel "ky2d"
-    modulation "AFSK1200"
-    framing "HDLC"
-    netrom {
-        quality 200
-    }
-}
-
-port "n3hym" {
-    modem "udp0"
-    channel "n3hym"
-    modulation "AFSK1200"
-    framing "HDLC"
-    netrom {
-        quality 200
-    }
-}
-
-port "udp1" {
-    modem "udp1"
+// The loopback the post keeps for testing.
+port "loopback" {
+    modem "axinetd"
     channel "loopback"
-    modulation "AFSK1200"
-    framing "HDLC"
-    netrom {
-        quality 200
-    }
-}
-
-// The AXTCP link to KW1U.
-port "kw1u" {
-    modem "tcp"
-    channel "kw1u"
     modulation "AFSK1200"
     framing "HDLC"
     netrom {

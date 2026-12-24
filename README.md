@@ -155,8 +155,10 @@ protocols on a single RF "channel" simultaneously.
 ## AX.25 over IP
 
 `axinetd` is packetd's AX.25-over-IP gateway: a modem, as packetd
-sees it, whose channels carry frames to peers over UDP (AXUDP) or
-over TCP, rather than over the air, using both IPv4 and IPv6.
+sees it, whose channels carry frames to other stations over UDP
+(AXUDP) or over TCP, rather than over the air, using both IPv4 and
+IPv6.  Its configuration file names the stations on each channel and
+says where each one is.
 
 Note that AXIP is not supported: since AXIP merely defines
 an Internet protocol type for AX.25 frames encapsulated in IP

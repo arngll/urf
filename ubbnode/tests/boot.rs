@@ -102,13 +102,13 @@ fn kz2x_passes_check() {
         [
             "station: KZ2X",
             "netrom: KZ2X-3 alias KZNODE",
-            "netrom route KA5D-7: on port ka5d, quality 200, inp3",
-            "netrom route HB1BBS: on port hb1bbs, quality 200",
-            "netrom route KY2D: on port ky2d, quality 200",
-            "netrom route N3HYM: on port n3hym, quality 200",
-            "netrom route KW1U: on port kw1u, quality 200, inp3",
+            "netrom route KA5D-7: on port inet, quality 200, inp3",
+            "netrom route HB1BBS: on port inet, quality 200",
+            "netrom route KY2D: on port inet, quality 200",
+            "netrom route N3HYM: on port inet, quality 200",
+            "netrom route KW1U: on port inet, quality 200, inp3",
             "rose: KZ2X at 2403110100",
-            "rose route 2403110: via KA5D-7 on port ka5d",
+            "rose route 2403110: via KA5D-7 on port inet",
             "arngll: KZ2X",
             "tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
@@ -149,13 +149,14 @@ fn check_says_what_kz2x_would_run() {
             Some(0),
             "station: KZ2X\n\
              netrom: KZ2X-3 alias KZNODE\n\
-             netrom route KA5D-7: on port ka5d, quality 200, inp3\n\
-             netrom route HB1BBS: on port hb1bbs, quality 200\n\
-             netrom route KY2D: on port ky2d, quality 200\n\
-             netrom route N3HYM: on port n3hym, quality 200\n\
-             netrom route KW1U: on port kw1u, quality 200, inp3\n\
+             netrom route KA5D-7: on port inet, quality 200, inp3\n\
+             netrom route HB1BBS: on port inet, quality 200\n\
+             netrom route KY2D: on port inet, quality 200\n\
+             netrom route N3HYM: on port inet, quality 200\n\
+             netrom route KW1U: on port inet, quality 200, inp3\n\
              rose: KZ2X at 2403110100\n\
-             rose route 2403110: via KA5D-7 on port ka5d\n\
+             rose route 2403110: via KA5D-7 on port inet\n\
+             arngll: KZ2X\n\
              tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\

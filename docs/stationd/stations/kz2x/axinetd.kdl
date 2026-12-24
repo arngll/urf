@@ -1,0 +1,29 @@
+// KZ2X — axinetd: AX.25 over the Internet, where ax25ipd was.
+
+// packetd.kdl names the same socket in its `axinetd` modem.
+listen unix "/run/axinetd/axinetd.sock"
+
+// The sockets that datagrams are sent from and received on.  "*" is
+// every address of the machine, IPv4 and IPv6.
+socket "udp0" bind udp "*" 10093
+socket "udp1" bind udp "127.0.0.1" 10094
+
+// The stations reached over the Internet.  The addresses from 192.0.2.1
+// to 192.0.2.5 stand for the stations' own; put an address or a DNS
+// name in the place of each.
+//
+// KW1U is reached over TCP, which keeps working through a NAT and leaves
+// the ordering and retransmission to TCP instead of to AX.25 over a
+// lossy path.  This end connects, as LinBPQ's TCP-Master does.
+channel "inet" {
+    route "KA5D-7" udp "udp0" "192.0.2.1" 10093
+    route "HB1BBS" udp "udp0" "192.0.2.3" 10093
+    route "KY2D" udp "udp0" "192.0.2.4" 10093
+    route "N3HYM" udp "udp0" "192.0.2.5" 10093
+    route "KW1U" tcp connect "192.0.2.2" 10093
+}
+
+// The loopback the post keeps for testing: what is sent here comes back.
+channel "loopback" {
+    route "*" udp "udp1" "127.0.0.1" 10094
+}

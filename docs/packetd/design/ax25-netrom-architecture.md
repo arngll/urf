@@ -3521,7 +3521,7 @@ modem "tw" {
 }
 
 modem "udp" {
-    address url "http://192.0.2.7:50061"   // an axinetd on another host, whose channels are peers
+    address url "http://192.0.2.7:50061"   // an axinetd on another host
 }
 
 port "vhf" {
@@ -3616,7 +3616,7 @@ gives both a rate and a modulation is refused (ukza-mho.4).
 
 **Modems and ports (ukza-65v).**  A modem is a gRPC service that
 speaks `modem.proto` at an address: a timberwolf driving one or more
-radios, an axinetd whose channels are UDP peers, an ether in a test.
+radios, an axinetd whose stations are on the Internet, an ether in a test.
 The `modem` table names each one; a port names its modem and the
 channel on it.  The two are decoupled on purpose: a station's frames
 come from more than one source, and one modem drives more than one
@@ -3655,8 +3655,10 @@ it can wait for the file and then connect.  The program already holds
 each port when it writes it down, so nothing else can take one in
 between, as it can when a port is found free first and configured
 afterwards.  packetd names `sessions`; `ether` names `modem`;
-`axinetd` names `modem`, `udp` when a channel has a UDP peer, and
-`channel.NAME` for each channel whose peer connects to it.  A socket
+`axinetd`, which takes `--port-file` only with its other options and not
+with a configuration file, names `modem`, `udp` when a channel has a UDP
+peer, and `channel.NAME` for each address on which that channel's peer
+connects to it.  A socket
 path is not listed, since whoever asked for it knows it.  The file
 must not exist beforehand: the program refuses to start over one that
 does, rather than leave a reader with an earlier run's ports.  The
@@ -4526,35 +4528,61 @@ Neither is negotiated, since its FRMR to the XID leaves the v2.0
 defaults standing, and `MAXFRAME` and `PACLEN` are what it sends rather
 than what it will receive.
 stationd's interop tests run packetd
-the same way.  A third, `axinetd`, is a modem whose radio is the
-Internet: each channel is one UDP peer, and a frame goes to it as
-LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
-low byte first, checked and stripped on receipt so packetd sees what
-was on the air; AX.25 and ARNGLL bytes go through alike, which is
+the same way.
+
+A third modem without a radio is `axinetd`, whose stations are on the
+Internet.  A frame goes to one of them as LinBPQ and ax25ipd send it: its
+bytes and then a CRC-16/X.25 trailer, low byte first, in a UDP datagram.
+The trailer is checked and stripped on receipt, so packetd sees what
+was on the air.  AX.25 and ARNGLL bytes go through alike, which is
 what ARNGLL over UDP means, neither specification defining an
-encapsulation.  A peer is given by IP address or by DNS name, as many
-AXUDP stations have only a dynamic DNS name to be known by.  A task for
-each such name looks it up at the start and every five minutes, and the
-channel sends to the address found last (`axinetd/peer.rs`).  A failed
-lookup leaves that address in place, because a name server that does not
-answer says nothing about the peer.  Until the first lookup succeeds the
-channel has no address, and a frame transmitted on it is refused.
-A datagram is from the peer whose address and port are its source.  When
-no peer has both, it is from the peer at that address, if there is exactly
-one (`peer::sender_of`), because NAT and some implementations send from
-a port other than the one they listen on.  Frames to the peer still go to
-the configured port.
-A channel's peer may instead be one TCP connection,
-as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
-makes it and `--tcp-listen` takes it, each frame on the stream is a
-KISS frame of its bytes and trailer, the connection is made again when
-lost, and a frame transmitted while there is none is refused
-(`interop/tests/ours/packetd/axtcp.rs`,
-ukza-mho.3).  `--kiss-listen` serves a channel to
-a KISS host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface
-being one: each frame is a KISS data frame for TNC port 0, with no
-trailer, and a KISS command or a frame for another port is dropped
-(ukza-831.97).
+encapsulation.
+
+axinetd reads its sockets and channels from a file of its own, or takes
+them as options, which the tests use; [axinetd-config.md](axinetd-config.md)
+is the design of both.  A channel has a route for each station on it,
+named for the station, which says where the station is.  So one port of
+packetd's reaches every station of a channel, and axinetd chooses where
+each frame goes.  The frame is for the next station that has to handle
+it, the first digipeater that has not repeated it or else the
+destination.  If a route is named for that station, or for its callsign
+with any SSID, the frame goes there.  If none is, it goes to the address
+the station was last heard from, since axinetd learns from each frame it
+receives that the source and the digipeaters that repeated it are at the
+address it came from.  A frame for a station that is neither named nor
+learned, as every NODES broadcast is, goes to every address of the
+channel, once to each.  `Routes` in `axinetd/routes.rs` makes the choice,
+without I/O.
+
+A route gives its host by IP address or by DNS name, as many AXUDP
+stations have only a dynamic DNS name to be known by.  A task for each
+such name looks it up at the start and every five minutes, and frames go
+to the address found last (`axinetd/peer.rs`).  A failed lookup leaves
+that address in place, because a name server that does not answer says
+nothing about the station.  Until the first lookup succeeds the route has
+no address, and a frame that could go only there is refused.
+
+A datagram is from the route whose address and port are its source.  When
+no route has both, it is from the one at that address, if the routes
+there all have one port (`peer::sender_of`), because NAT and some
+implementations send from a port other than the one they listen on.
+Frames still go to the configured port.  A datagram that is from no route
+is dropped, unless a route on the socket has the host `"*"`.  That route
+takes strangers: the address becomes one of the channel's, to be learned
+from and sent to, until an hour passes with nothing from it.  A socket has
+at most 64 strangers, and a new one takes the place of the one heard least
+recently (`axinetd/strangers.rs`).
+
+A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
+`TCP-Slave` reach a peer: axinetd makes it (`tcp connect`, or
+`--tcp-connect`) or takes it (`tcp listen`, or `--tcp-listen`).  Each
+frame on the stream is a KISS frame of its bytes and trailer, the
+connection is made again when lost, and a frame transmitted while there
+is none is refused (`interop/tests/ours/packetd/axtcp.rs`, ukza-mho.3).
+A `kiss listen` route, or `--kiss-listen`, serves a channel to a KISS
+host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface being one:
+each frame is a KISS data frame for TNC port 0, with no trailer, and a
+KISS command or a frame for another port is dropped (ukza-831.97).
 
 That shared wire form is what lets `interop/tests/linbpq/packetd.rs` put
 packetd against LinBPQ itself, the switch these protocols came from:
@@ -4586,8 +4614,8 @@ through packetd to packetd; packetd through LinBPQ is in
 `interop/tests/linbpq/packetd.rs` with the rest of its configuration.
 The two repeat differently, which is the point: LinBPQ resolves each
 destination callsign to its own AXIP peer and so reaches both stations
-from one port, while packetd has a port per neighbor and each repeats to
-the other.
+from one port, while packetd in these tests has a port per neighbor and
+each repeats to the other.
 
 `interop/tests/jnos2/packetd.rs` puts packetd against JNOS2 2.0q with
 VE4KLM's AX.25 2.2 work of 2026, gated on `JNOS2_BIN` as LinBPQ's tests

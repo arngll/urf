@@ -326,11 +326,11 @@ impl Peer {
         let (connecting, framing) = match remote {
             Remote::Udp { socket, peer } => {
                 let families = opening.udp[*socket].bind.families();
-                let address = peer::follow(&reception.channel, peer, families, opening.names);
+                let address = peer::follow(&reception.channel, peer, families, &opening.names);
                 return Self::Udp { socket: *socket, address };
             }
             Remote::TcpConnect(peer) => {
-                let names = Arc::clone(opening.names);
+                let names = Arc::clone(&opening.names);
                 (Connecting::To { peer: peer.clone(), names }, Framing::Trailer)
             }
             Remote::TcpListen { socket, framing, caller } => {
@@ -414,7 +414,7 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
 
 struct Opening<'a> {
     udp: &'a [Socket],
-    names: &'a Arc<dyn NameLookup>,
+    names: Arc<dyn NameLookup>,
     expected: Vec<Vec<Expected>>,
 }
 
@@ -509,7 +509,7 @@ impl Axinetd {
     fn start_on(sockets: Sockets, config: &Config, names: Arc<dyn NameLookup>) -> Arc<Self> {
         let Sockets { udp, tcp, listeners } = sockets;
         let expected = tcp.iter().map(|_| Vec::new()).collect();
-        let mut opening = Opening { udp: &config.udp, names: &names, expected };
+        let mut opening = Opening { udp: &config.udp, names, expected };
         let channels = config
             .channels
             .iter()
@@ -518,7 +518,7 @@ impl Axinetd {
         for (bound, expected) in tcp.into_iter().zip(opening.expected) {
             let expected: Arc<[Expected]> = expected.into();
             for listener in bound {
-                tokio::spawn(accept(listener, Arc::clone(&expected), Arc::clone(&names)));
+                tokio::spawn(accept(listener, Arc::clone(&expected), Arc::clone(&opening.names)));
             }
         }
         let this = Arc::new(Self { udp, channels, listeners, mtu: config.mtu });

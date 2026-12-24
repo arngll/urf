@@ -32,16 +32,17 @@ netrom {
     id "KZ2X-3"
     alias "KZNODE"
 
-    // The neighbors over AXUDP.  A configured route is locked: it
+    // The neighbors over the Internet, which are all on the port of one
+    // channel of axinetd; axinetd.kdl says where each is.  A configured route is locked: it
     // survives an interval with nothing heard, which a learned one
     // does not.  inp3=#true on the ones that speak it, which adds a
     // measured round trip and a hop count to what NET/ROM's quality
     // alone would say.
-    route "KA5D-7" port="ka5d" quality=200 inp3=#true
-    route "HB1BBS" port="hb1bbs" quality=200
-    route "KY2D" port="ky2d" quality=200
-    route "N3HYM" port="n3hym" quality=200
-    route "KW1U" port="kw1u" quality=200 inp3=#true
+    route "KA5D-7" port="inet" quality=200 inp3=#true
+    route "HB1BBS" port="inet" quality=200
+    route "KY2D" port="inet" quality=200
+    route "N3HYM" port="inet" quality=200
+    route "KW1U" port="inet" quality=200 inp3=#true
 }
 
 // ROSE, where a caller gives an X.121 number rather than a callsign.
@@ -50,7 +51,7 @@ netrom {
 rose {
     ax25 "KZ2X"
     address "2403110100"
-    route "2403110" via="KA5D-7" port="ka5d"
+    route "2403110" via="KA5D-7" port="inet"
 }
 
 arngll {
@@ -69,12 +70,7 @@ tnc {
 
 programs {
     modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--bind" "0.0.0.0:10093" \
-        "--peer" "ka5d=192.0.2.1:10093" "--peer" "hb1bbs=192.0.2.3:10093" \
-        "--peer" "ky2d=192.0.2.4:10093" "--peer" "n3hym=192.0.2.5:10093"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp1.sock" "--bind" "127.0.0.1:10094" \
-        "--peer" "loopback=127.0.0.1:10094"
-    axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:10093"
+    axinetd "axinetd" "/etc/urf/axinetd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }

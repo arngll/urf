@@ -490,8 +490,7 @@ tnc {
 }
 programs {
     modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "ka5d=192.0.2.1:10093" \
-        "--peer" "n3hym=n3hym.example.net:10093"
+    axinetd "axinetd" "/etc/urf/axinetd.kdl"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }
@@ -516,28 +515,46 @@ stationd has to configure packetd before the others can use it.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `programs.modem` | program and arguments, repeats | none | A software modem, such as timberwolf. |
-| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Each has a UDP address and a modem socket of its own, so a station may need several.  `--peer` and `--tcp-connect` name a peer as `channel=host:port`, where the host is an IP address or a DNS name. |
+| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Its one argument is its configuration file, which gives its sockets, its channels and the stations on each.  One axinetd has as many of each as the station needs. |
 | `programs.packetd` | program and arguments | none | packetd.  The sockets that `tnc` names must be those that packetd's own configuration names. |
 | `programs.aprsd` | program and arguments | none | The APRS daemon.  `services.aprs.address` says where the node finds it. |
 | `programs.ipgated` | program and arguments | none | The gateway that carries IP over the packet protocols. |
 | `programs.kissemud` | program and arguments | none | The TNC emulator. |
 
-axinetd looks up the DNS name of a UDP peer when it starts and every five
-minutes after that, so a peer with dynamic DNS is found again after its
-address changes.  It takes the first address of the name that is IPv4 or
-IPv6 as its own `--bind` address is.  A peer whose name has not resolved
-yet does not keep axinetd from starting or affect its other channels: the
-frames for that peer are dropped until a lookup succeeds.  If a later
-lookup fails, axinetd goes on using the address it has.  Either failure is
-logged once, and so is the recovery.  The name of a TCP peer is looked up
-each time axinetd connects to it.
+[The design of axinetd's file](../packetd/design/axinetd-config.md)
+describes what the file holds, and `axinetd --check FILE` prints what
+axinetd understood of one.  A channel in it is what a port in packetd's
+configuration names, and each `route` of the channel says where one
+station is: at a host and port number over UDP, or at the other end of a
+TCP connection.
 
-A datagram belongs to the channel whose peer has the address and port it
-came from.  If no peer has both, it belongs to the peer that has the
-address, provided that only one does, so a peer behind NAT is heard
-whatever port its router sends from.  Two peers at one address are told
-apart only by their ports.  Frames to a peer always go to the port in its
-argument.  axinetd drops a datagram that belongs to no channel.
+axinetd sends a frame to the next station that has to handle it.  If a
+route is named for that station, the frame goes where the route says.
+Otherwise it goes where the station was last heard, and if it has not
+been heard, or the frame is a broadcast such as NODES, to every address
+of the channel.  packetd therefore needs one port for the channel, not
+one for each station.
+
+axinetd looks up the DNS name of a UDP route when it starts and every
+five minutes after that, so a station with dynamic DNS is found again
+after its address changes.  It takes the first address of the name that
+is of a family the route's socket has.  A name that has not resolved yet
+does not keep axinetd from starting or affect the other routes: nothing
+is sent there until a lookup succeeds.  If a later lookup fails, axinetd
+goes on using the address it has.  Either failure is logged once, and so
+is the recovery.  The name of a station that axinetd connects to over TCP
+is looked up each time it connects.
+
+A datagram belongs to the route that has the address and port it came
+from.  If none has both, it belongs to the route that has the address,
+provided that all the routes with that address have one port, so a
+station behind NAT is heard whatever port its router sends from.
+Stations at one address with different ports are told apart only by their
+ports.  Frames for the station always go to the port number in the route.
+A datagram that belongs to no route is dropped, unless a route on the
+socket has the host `"*"`.  Such a route takes datagrams from anyone, and
+axinetd then sends to the address they came from until it has been silent
+for an hour.  Anyone who can reach the socket is on that channel.
 
 ## `services` (both)
 

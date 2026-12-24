@@ -33,8 +33,8 @@ Binaries:
   routes, and tells it to serve its clients and start its ports.
 * `ether`: a modem with no radio in it, for tests.  Its channels lose
   and delay frames as decided by a seed.
-* `axinetd`: carries frames over UDP or TCP, for reaching other
-  software on a network.
+* `axinetd <axinetd.kdl>`: carries frames over UDP or TCP, for reaching
+  other stations on the Internet or other software on a network.
 * `call`: places a call, sends a datagram or prints what the node
   hears, through a node's session interface.
 
