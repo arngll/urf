@@ -107,6 +107,7 @@ services {
     spawn "DXC" {
         command "/usr/local/bin/dxc" "--radio"
         address ax25 "N7LEM-13"
+        attach "tty"
     }
 }
 ttylink {

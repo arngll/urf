@@ -56,6 +56,7 @@ services {
         command "/opt/local/sbin/axpad"
         address ax25 "KZ2X-1"
         address netrom "KZPAD" quality=235
+        attach "pty"
     }
 
     // ttylinkd at KZ2X-4: the BSD ntalk chat request, one
@@ -64,6 +65,7 @@ services {
     spawn "TTYLINK" {
         command "/opt/local/sbin/ttylinkd" "-f" "/opt/local/etc/ax25/ttylinkd.conf"
         address ax25 "KZ2X-4"
+        attach "socket"
     }
 
     // The CONVERS conference, which NOS and JNOS speak.  KZ2X-7

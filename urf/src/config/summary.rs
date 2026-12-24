@@ -340,6 +340,7 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
         address ax25 "N7LEM-4"
+        attach "pty"
     }
 }
 isp {

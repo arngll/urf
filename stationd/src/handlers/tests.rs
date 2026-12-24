@@ -154,6 +154,7 @@ fn telnet_ssh_a_spawned_service_and_ttylink_are_listeners_of_telnet_and_of_ssh()
         command "/usr/local/bin/wx"
         address ax25 "N7LEM-8"
         address tcp "127.0.0.1" 8011
+        attach "pty"
     }
     bbs { srp #true }
 }

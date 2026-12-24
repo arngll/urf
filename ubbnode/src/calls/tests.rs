@@ -60,7 +60,7 @@ netrom { id "N7LEM-3"; alias "LEM"; }
 services {
     node { address ax25 "N7LEM-9" }
     bbs { address ax25 "N7LEM-1" }
-    spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-4" }
+    spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-4" }
 }
 ttylink {
     address ax25 "N7LEM-6"

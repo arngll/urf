@@ -73,8 +73,8 @@ services {
         forward_remote { id "A" }
         forward_remote { id "B" }
     }
-    spawn "A" { command "/bin/a" }
-    spawn "B" { command "/bin/b" }
+    spawn "A" { command "/bin/a"; attach "pty" }
+    spawn "B" { command "/bin/b"; attach "pty" }
 }
 "#
         ),
@@ -116,12 +116,12 @@ fn the_number_of_values_is_audited() {
         err.lines().last().unwrap().trim(),
         "line 2: \"abtp\" in services > bbs > forward_remote takes no values, got 1"
     );
-    let err = report("services { spawn { command \"/bin/a\" } }").expect("no name");
+    let err = report("services { spawn { command \"/bin/a\"; attach \"pty\" } }").expect("no name");
     assert_eq!(
         err.lines().last().unwrap().trim(),
         "line 1: \"spawn\" in services takes 1 value, got 0"
     );
-    let err = report("services { spawn \"A\" { command } }").expect("no program");
+    let err = report("services { spawn \"A\" { command; attach \"pty\" } }").expect("no program");
     assert_eq!(
         err.lines().last().unwrap().trim(),
         "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
@@ -161,7 +161,7 @@ services {
     }
     telnet { address tcp "127.0.0.1" 8010 }
     http { address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
-    spawn "WX" { command "/usr/local/bin/wx" "--raw" }
+    spawn "WX" { command "/usr/local/bin/wx" "--raw"; attach "pty" }
 }
 "#
         ),
@@ -360,7 +360,7 @@ fn srp_is_the_bbs_s_own() {
 fn config_the_binary_sets_itself_is_not_accepted() {
     for (kdl, problem) in [
         (
-            "services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }",
+            "services { spawn \"X\" { command \"/bin/x\"; attach \"pty\"; timeout 5 } }",
             "line 1: unknown key \"timeout\" in services > spawn",
         ),
         (
@@ -507,9 +507,11 @@ fn repeated_blocks_are_allowed_where_the_schema_says_so() {
             r#"services {
     spawn "WX" {
         command "/bin/wx"
+        attach "pty"
     }
     spawn "NEWS" {
         command "/bin/news"
+        attach "pty"
     }
 }
 "#

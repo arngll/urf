@@ -289,14 +289,11 @@ pub struct SpawnServiceConfig {
     pub address: Vec<Address>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Attach {
-    #[default]
     Tty,
     Socket,
-    Pty {
-        signals: bool,
-    },
+    Pty { signals: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

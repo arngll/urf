@@ -619,7 +619,7 @@ fn a_value_that_does_not_parse_is_an_error() {
 fn a_link_names_its_remote_and_a_command_its_program() {
     assert_eq!(value_error("services { chat { link { alias \"X\" } } }"), "missing link.remote");
     assert_eq!(
-        value_error("services { spawn \"WX\" { command 7 } }"),
+        value_error("services { spawn \"WX\" { command 7; attach \"pty\" } }"),
         "command in spawn \"WX\" = \"7\": expected a string"
     );
 }
@@ -1097,11 +1097,13 @@ fn ssh_host_key_without_a_binding_is_accepted() {
 #[test]
 fn a_spawn_service_without_a_command_is_refused_by_name() {
     assert_eq!(
-        parse("services { spawn \"WX\" { address tcp \"*\" 8023 } }").unwrap_err().to_string(),
+        parse("services { spawn \"WX\" { address tcp \"*\" 8023; attach \"pty\" } }")
+            .unwrap_err()
+            .to_string(),
         "missing required parameter: command in spawn \"WX\""
     );
     assert_eq!(
-        parse("services { spawn \"WX\" { command; address tcp \"*\" 8023 } }")
+        parse("services { spawn \"WX\" { command; address tcp \"*\" 8023; attach \"pty\" } }")
             .unwrap_err()
             .to_string(),
         "configuration does not match the schema:\n  line 1: \"command\" in services > spawn takes at least 1 value, got 0",
@@ -1112,7 +1114,7 @@ fn a_spawn_service_without_a_command_is_refused_by_name() {
 #[test]
 fn a_spawn_service_may_answer_on_a_tcp_port() {
     let cfg = accept(
-        "services { spawn \"WX\" { command \"/usr/local/bin/wx\"; address tcp \"*\" 8023 } }",
+        "services { spawn \"WX\" { command \"/usr/local/bin/wx\"; address tcp \"*\" 8023; attach \"pty\" } }",
     );
     assert_eq!(
         cfg.services.unwrap().spawn[0].address,
@@ -1149,7 +1151,7 @@ fn a_binding_that_presents_the_station_certificate_needs_one() {
     assert_eq!(value_error("services { telnet { address tcp \"*\" 992 { tls {} } } }"), refused);
     assert_eq!(
         value_error(
-            "services { spawn \"ECHO\" { command \"/bin/cat\"; address tcp \"*\" 992 { tls {} } } }"
+            "services { spawn \"ECHO\" { command \"/bin/cat\"; attach \"socket\"; address tcp \"*\" 992 { tls {} } } }"
         ),
         refused
     );
@@ -1194,6 +1196,7 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx"
         address ax25 "not a callsign"
+        attach "pty"
     }
 }
 "#,
@@ -1364,6 +1367,7 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx"
         address netrom "WX"
+        attach "pty"
     }
 }
 "#,
@@ -1594,6 +1598,7 @@ services {
         command "/usr/local/bin/wx" "--raw"
         address ax25 "N7LEM-3"
         address netrom "WX" quality=200
+        attach "pty"
     }
 }
 "#,
@@ -1656,7 +1661,7 @@ services {
 fn an_ax25_address_may_answer_on_some_ports_only() {
     use config::services::{Address, Ports};
     let sc = accept(
-        r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
+        r#"services { spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
     );
     assert_eq!(
         sc.services.unwrap().spawn[0].address,
@@ -1669,7 +1674,7 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
         }]
     );
     let err = parse(
-            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports=" , " } }"#,
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-3" ports=" , " } }"#,
         )
         .unwrap_err();
     assert_eq!(

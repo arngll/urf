@@ -587,7 +587,9 @@ fn parse_attach(
     doc: &KdlDocument,
 ) -> Result<config::services::Attach, ConfigError> {
     use config::services::Attach;
-    let Some(node) = kdl_node(doc, "attach") else { return Ok(Attach::default()) };
+    let node = kdl_node(doc, "attach").ok_or_else(|| {
+        ConfigError::Missing(format!("attach in spawn \"{name}\" (\"tty\", \"pty\" or \"socket\")"))
+    })?;
     let key = format!("spawn \"{name}\" attach");
     let kind =
         node.entries().iter().find(|e| e.name().is_none()).and_then(|e| e.value().as_string());

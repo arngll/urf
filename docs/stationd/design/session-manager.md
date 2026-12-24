@@ -216,8 +216,13 @@ PTY does not echo, because the caller's own terminal does.  `tty` means
 that the program controls a line discipline itself, so it is handed the
 call as ubbnode is.  Such a program must be written for it: standard
 input is a connection to packetd, and nothing it writes to standard
-output reaches the caller.  Since `tty` is the default, an ordinary
-program with an address on the air must say `pty` or `socket`.
+output reaches the caller.  An ordinary program with an address on the
+air therefore needs `pty` or `socket`.
+
+`attach` has no default.  No kind suits every program, and one attached
+the wrong way starts and then fails its callers.  A `spawn` block that
+does not say how its program is attached is an error in the
+configuration, which `stationd --check` reports.
 
 Each `spawn` service in the station configuration names its attachment
 beside its `command` and `address` lines
