@@ -81,6 +81,15 @@ cannot be read.
 Webmail marks its session cookie `Secure` when the login came over
 HTTPS.
 
+## Who may see what
+
+Anyone who can reach the web server sees the pages about the station:
+who is connected, what has been heard, the chat rooms and the White
+Pages.  The mail page is one of them, and it lists the newest bulletins
+and nothing else.  Even the header of a personal message says who wrote
+to whom and about what, so personal mail is shown only in webmail, to
+the users it concerns, and in the sysop's mail pages.
+
 ## What it asks of which service
 
 `webd` is a client of the other services, as `ubbnode` is.  It learns

@@ -124,12 +124,13 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
     let call = &state.station.my_id;
     let scope = messagesd_client::message::Scope {
         operator: call.callsign(),
-        sysop: true,
+        sysop: false,
         last_listed: message::Id(0),
         now: state.clock.now(),
         killed: false,
     };
-    let newest = message::Selection::Last(MAIL_PAGE, Box::new(message::Selection::All));
+    let bulletins = message::Selection::Bulletins(None);
+    let newest = message::Selection::Last(MAIL_PAGE, Box::new(bulletins));
     let headers = state.messagesd.messages.select(&newest, &scope).map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
