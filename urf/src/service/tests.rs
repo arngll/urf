@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use std::io::Write;
-use std::os::fd::OwnedFd;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,14 +11,17 @@ use station_api::v1;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
-use super::{Service, pass, stanza};
+use super::{Inherited, Service, pass, passing, stanza};
 use crate::dial::Address;
+use crate::handover::Record;
 use crate::kdl::kdl_str;
 use crate::station::Socket;
 use crate::station::lookup;
 
 const CHILD: &str = "URF_SERVICE_CHILD";
 const TEST: &str = "service::tests::a_service_answers_on_the_socket_it_is_given_until_it_is_told_to_stop_or_stationd_goes";
+const PASSED_TEST: &str =
+    "service::tests::a_service_that_takes_descriptors_is_passed_each_with_what_it_is_for";
 const WITHIN: Duration = Duration::from_secs(20);
 
 struct Answers(String);
@@ -41,6 +44,18 @@ async fn as_service() {
     service.serve(answering(format!("{chatd}/{motto}"))).await.unwrap();
 }
 
+async fn as_a_service_that_takes_descriptors() {
+    let service = Service::started("testd").await.unwrap();
+    let mut passed = service.passed().unwrap();
+    assert!(matches!(service.passed(), Err(super::Error::Taken)));
+    tokio::spawn(async move {
+        while let Some(Record { number, connection }) = passed.next().await {
+            UnixStream::from(connection).write_all(&number.to_be_bytes()).unwrap();
+        }
+    });
+    service.serve(answering("unix:/testd.sock".into())).await.unwrap();
+}
+
 struct Started {
     child: Child,
     stationd: tokio::runtime::Runtime,
@@ -48,17 +63,21 @@ struct Started {
     _listener: UnixListener,
 }
 
-fn start(directory: &Path) -> Started {
+fn start(test: &str, directory: &Path, passed: Option<OwnedFd>) -> Started {
     let path = directory.join("testd.sock");
     let listener = UnixListener::bind(&path).unwrap();
     let (ours, theirs) = UnixStream::pair().unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([TEST, "--exact", "--nocapture", "--test-threads", "1"])
+        .args([test, "--exact", "--nocapture", "--test-threads", "1"])
         .env(CHILD, "1")
         .stdin(Stdio::piped());
-    let inherited = OwnedFd::from(listener.try_clone().unwrap());
-    pass(theirs.into(), inherited, &mut command).unwrap();
+    let inherited = Inherited {
+        station: theirs.into(),
+        listener: listener.try_clone().unwrap().into(),
+        passed,
+    };
+    pass(inherited, &mut command).unwrap();
     let mut child = command.spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"testd {\n    motto \"QRP\"\n}\n").unwrap();
     let stationd = tokio::runtime::Runtime::new().unwrap();
@@ -96,7 +115,7 @@ async fn a_service_answers_on_the_socket_it_is_given_until_it_is_told_to_stop_or
     let expected = Address::Unix("/chatd.sock/QRP".into());
 
     let directory = tempfile::tempdir().unwrap();
-    let told = start(directory.path());
+    let told = start(TEST, directory.path(), None);
     assert_eq!(asked(&told.path).await, expected);
     let pid = rustix::process::Pid::from_child(&told.child);
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
@@ -104,10 +123,31 @@ async fn a_service_answers_on_the_socket_it_is_given_until_it_is_told_to_stop_or
     told.stationd.shutdown_background();
 
     let directory = tempfile::tempdir().unwrap();
-    let left = start(directory.path());
+    let left = start(TEST, directory.path(), None);
     assert_eq!(asked(&left.path).await, expected);
     left.stationd.shutdown_background();
     assert!(ended(left.child).await.success(), "a service whose stationd has gone");
+}
+
+#[tokio::test]
+async fn a_service_that_takes_descriptors_is_passed_each_with_what_it_is_for() {
+    if std::env::var_os(CHILD).is_some() {
+        return as_a_service_that_takes_descriptors().await;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let (passer, taken) = passing::pair().unwrap();
+    let started = start(PASSED_TEST, directory.path(), Some(taken));
+    for number in [7, 8] {
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(WITHIN)).unwrap();
+        passer.pass(number, theirs.as_fd()).unwrap();
+        drop(theirs);
+        let mut heard = Vec::new();
+        ours.read_to_end(&mut heard).unwrap();
+        assert_eq!(heard, number.to_be_bytes());
+    }
+    started.stationd.shutdown_background();
+    assert!(ended(started.child).await.success(), "a service whose stationd has gone");
 }
 
 #[test]
@@ -123,13 +163,16 @@ fn a_stanza_that_is_not_kdl_is_refused() {
     assert!(matches!(stanza("testd", "testd {"), Err(crate::kdl::Error::Kdl(_))));
 }
 
-#[test]
-fn a_service_that_does_not_exist_is_an_error_when_its_descriptors_were_free() {
+#[tokio::test]
+async fn a_service_that_does_not_exist_is_an_error_when_its_descriptors_were_free() {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(directory.path().join("testd.sock")).unwrap();
     let (_ours, theirs) = UnixStream::pair().unwrap();
     let mut command = Command::new("/no/such/program");
-    pass(theirs.into(), listener.into(), &mut command).unwrap();
+    let (_passer, taken) = passing::pair().unwrap();
+    let inherited =
+        Inherited { station: theirs.into(), listener: listener.into(), passed: Some(taken) };
+    pass(inherited, &mut command).unwrap();
     let error = command.spawn().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 }

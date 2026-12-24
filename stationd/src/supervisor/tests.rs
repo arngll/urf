@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -66,7 +67,7 @@ fn script(dir: &Path, service: Service, body: &str) -> Program {
     let path = dir.join(format!("{service}.sh"));
     std::fs::write(&path, format!("#!/bin/sh\ncd {}\n{body}\n", dir.display())).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Program { service, path, stanza: format!("{service} {{}}\n") }
+    Program { service, path, stanza: format!("{service} {{}}\n"), takes_descriptors: false }
 }
 
 fn supervised(dir: &Path, programs: Vec<Program>) -> Supervisor {
@@ -179,6 +180,56 @@ async fn the_directory_names_each_services_socket_and_packetds() {
     assert_eq!(supervisor.directory().get(Service::Packetd), Some(&packetd));
     assert_eq!(supervisor.directory().get(Service::Chatd), None);
     supervisor.stop().await;
+}
+
+fn connection() -> OwnedFd {
+    std::os::unix::net::UnixStream::pair().unwrap().0.into()
+}
+
+#[tokio::test]
+async fn only_a_service_that_takes_descriptors_is_started_with_a_socket_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = |service| {
+        format!("[ -S /dev/fd/5 ] && echo yes > {service} || echo no > {service}\n{UNTIL_KILLED}")
+    };
+    let userd = script(dir.path(), Service::Userd, &body(Service::Userd));
+    let chatd = script(dir.path(), Service::Chatd, &body(Service::Chatd));
+    let supervisor =
+        supervised(dir.path(), vec![userd, Program { takes_descriptors: true, ..chatd }]);
+    assert_eq!(holds(dir.path().join("userd"), |text| !text.is_empty()).await, "no\n");
+    assert_eq!(holds(dir.path().join("chatd"), |text| !text.is_empty()).await, "yes\n");
+    assert!(supervisor.passer(Service::Userd).is_none());
+    assert!(supervisor.passer(Service::Chatd).is_some());
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn a_descriptor_is_passed_to_a_service_only_while_the_service_is_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let once =
+        "[ -e started ] && exec sleep 60\ntouch started\nwhile ! [ -e go ]; do sleep 0.1; done";
+    let chatd = Program { takes_descriptors: true, ..script(dir.path(), Service::Chatd, once) };
+    let supervisor = supervised(dir.path(), vec![chatd]);
+    let passer = supervisor.passer(Service::Chatd).unwrap();
+    assert!(passer.pass(1, connection()).is_ok());
+
+    std::fs::write(dir.path().join("go"), "").unwrap();
+    let refused = async {
+        while passer.pass(1, connection()).is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WITHIN, refused).await.expect("the service ends");
+    let passed_again = async {
+        while passer.pass(1, connection()).is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(WITHIN, passed_again).await.expect("the service starts again");
+
+    supervisor.stop().await;
+    let error = passer.pass(1, connection()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotConnected);
 }
 
 async fn shell(script: &str) -> Child {
