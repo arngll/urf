@@ -29,7 +29,7 @@ fn listening(services: &str, certificate: Option<&TlsConfig>) -> Result<Vec<List
 #[test]
 fn a_station_without_a_protocol_that_has_a_program_has_no_listener_for_one() {
     assert_eq!(listening("", None), Ok(vec![]));
-    assert_eq!(listening("services { telnet { address tcp \"*\" 23 } }", None), Ok(vec![]));
+    assert_eq!(listening("services { http { address tcp \"*\" 80 } }", None), Ok(vec![]));
 }
 
 #[test]
@@ -41,6 +41,7 @@ fn each_finger_address_is_a_listener_that_starts_the_program_named_finger() {
     }
 }"#;
     let on = |addr: &str| Listener {
+        name: "finger".to_owned(),
         protocol: Protocol::Finger,
         program: "/usr/lib/urf/finger".into(),
         addr: addr.parse().unwrap(),
@@ -66,6 +67,7 @@ fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
     }
 }"#;
     let plain = |protocol, program: &str, addr: &str, stanza: &str| Listener {
+        name: program.to_owned(),
         protocol,
         program: Path::new("/usr/lib/urf").join(program),
         addr: addr.parse().unwrap(),
@@ -141,6 +143,70 @@ fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
 }
 
 #[test]
+fn telnet_ssh_a_spawned_service_and_ttylink_are_listeners_of_telnet_and_of_ssh() {
+    let text = r#"services {
+    telnet {
+        address tcp "192.0.2.1" 23
+        address tcp "127.0.0.1" 992 { tls {} }
+    }
+    ssh { address tcp "127.0.0.1" 22; host_key "/var/lib/urf/key" }
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address ax25 "N7LEM-8"
+        address tcp "127.0.0.1" 8011
+    }
+    bbs { srp #true }
+}
+ttylink {
+    address ax25 "N7LEM-10"
+    address tcp "192.0.2.1" 87
+    operator { address tcp "127.0.0.1" 9030; callsign "KZ2X"; slots 1; }
+}"#;
+    let telnet = |name: &str, addr: &str, unproved: bool| Listener {
+        name: name.to_owned(),
+        protocol: Protocol::Telnet,
+        program: "/usr/lib/urf/telnet".into(),
+        addr: addr.parse().unwrap(),
+        stanza: format!(
+            "telnet {{\n    service \"{name}\"\n    srp #true\n    \
+             unproved_may_transmit #{unproved}\n}}\n"
+        ),
+        tls: None,
+    };
+    let ssh = |name: &str, addr: &str, serves: &str| Listener {
+        name: name.to_owned(),
+        protocol: Protocol::Ssh,
+        program: "/usr/lib/urf/ssh".into(),
+        addr: addr.parse().unwrap(),
+        stanza: format!("ssh {{\n    host_key \"/var/lib/urf/key\"\n    {serves}\n}}\n"),
+        tls: None,
+    };
+    let secured = Tls { starts: Starts::Immediately, files: files("station") };
+    assert_eq!(
+        listening(text, Some(&files("station"))),
+        Ok(vec![
+            telnet("telnet", "192.0.2.1:23", false),
+            Listener { tls: Some(secured), ..telnet("telnet", "127.0.0.1:992", true) },
+            telnet("WX", "127.0.0.1:8011", true),
+            telnet("ttylink", "192.0.2.1:87", false),
+            ssh("ssh", "127.0.0.1:22", "service \"ssh\""),
+            ssh("ttylink.operator", "127.0.0.1:9030", "operator \"KZ2X\""),
+        ])
+    );
+}
+
+#[test]
+fn a_station_with_ttylink_and_no_services_has_listeners_for_it() {
+    let text = r#"ttylink {
+    address tcp "127.0.0.1" 87
+    operator { address tcp "127.0.0.1" 9030; callsign "KZ2X"; slots 1; }
+}"#;
+    let names: Vec<_> =
+        listening(text, None).unwrap().into_iter().map(|listener| listener.name).collect();
+    assert_eq!(names, ["ttylink", "ttylink.operator"]);
+}
+
+#[test]
 fn a_listener_with_tls_presents_its_own_certificate_or_the_stations() {
     let services = r#"services {
     finger {
@@ -165,6 +231,7 @@ fn station() -> Station {
 
 fn listener(program: PathBuf) -> Listener {
     Listener {
+        name: "finger".to_owned(),
         protocol: Protocol::Finger,
         program,
         addr: "127.0.0.1:0".parse().unwrap(),
