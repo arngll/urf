@@ -538,7 +538,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::types::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
-        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
+        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
         let req = Request::builder()
             .method("POST")
             .uri("/mail-admin/user/W1AW")
@@ -645,7 +645,7 @@ mod tests {
     async fn add_sysop(ts: &messagesd::test_util::TestStation) {
         let operator = urf::types::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
-        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
+        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
     }
 
     async fn get_as_sysop(app: &Router, path: &str) -> (StatusCode, String) {
@@ -706,12 +706,12 @@ mod tests {
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(ts.users.profiles.get(&operator).unwrap(), None);
-        assert!(!ts.users.auth.is_sysop(&operator));
+        assert!(!ts.users.auth.is_sysop(&operator).await);
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", FORM).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().name, "Hiram");
-        assert!(ts.users.auth.is_sysop(&operator));
+        assert!(ts.users.auth.is_sysop(&operator).await);
     }
 
     #[tokio::test]

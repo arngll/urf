@@ -26,29 +26,32 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "nope").await, Err(Refused::WrongPassword));
     assert_eq!(auth.log_in("TEST", &who("W1AW"), "hunter2").await, Err(Refused::WrongPassword));
 
-    auth.grant(&who("K1ABC"), Role::Sysop).unwrap();
+    auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: true }));
-    auth.revoke(&who("K1ABC"), Role::Sysop).unwrap();
-    assert!(!auth.is_sysop(&who("K1ABC")));
+    auth.revoke(&who("K1ABC"), Role::Sysop).await.unwrap();
+    assert!(!auth.is_sysop(&who("K1ABC")).await);
 
-    auth.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
-    assert!(auth.is_disabled(&who("K1ABC")));
+    auth.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
+    assert!(auth.is_disabled(&who("K1ABC")).await);
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Disabled));
-    auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).unwrap();
-    assert_eq!(auth.flags(&who("K1ABC")).unwrap(), Flags::KEY_ONLY);
+    auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).await.unwrap();
+    assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::KEY_ONLY);
 
-    assert!(auth.has_password(&who("K1ABC")));
+    assert!(auth.has_password(&who("K1ABC")).await);
     auth.set_password(&who("K1ABC"), "").await.unwrap();
-    assert!(!auth.has_password(&who("K1ABC")));
+    assert!(!auth.has_password(&who("K1ABC")).await);
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await, Err(Refused::WrongPassword));
 }
 
-#[test]
-fn the_ssh_keys_set_are_the_keys_read() {
+#[tokio::test]
+async fn the_ssh_keys_set_are_the_keys_read() {
     let auth = served().client.auth;
-    assert_eq!(auth.ssh_keys(&who("K1ABC")).unwrap(), "");
-    auth.set_ssh_keys(&who("K1ABC"), "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two").unwrap();
-    assert_eq!(auth.ssh_keys(&who("K1ABC")).unwrap(), "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two");
+    assert_eq!(auth.ssh_keys(&who("K1ABC")).await.unwrap(), "");
+    auth.set_ssh_keys(&who("K1ABC"), "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two").await.unwrap();
+    assert_eq!(
+        auth.ssh_keys(&who("K1ABC")).await.unwrap(),
+        "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two"
+    );
 }
 
 fn answer(challenge: &Challenge, password: &str) -> (Vec<u8>, Vec<u8>, srp::Proved) {
@@ -63,25 +66,25 @@ fn answer(challenge: &Challenge, password: &str) -> (Vec<u8>, Vec<u8>, srp::Prov
 async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_the_key() {
     let auth = served().client.auth;
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    auth.grant(&who("K1ABC"), Role::Sysop).unwrap();
+    auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
 
-    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
     let (a_pub, m1, proved) = answer(&challenge, "hunter2");
-    let proven = auth.finish_srp(challenge.token, &a_pub, &m1).unwrap();
+    let proven = auth.finish_srp(challenge.token, &a_pub, &m1).await.unwrap();
     proved.verify_server(&proven.server_proof).unwrap();
     assert!(proven.sysop);
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
 
-    let challenge = auth.challenge(&who("K1ABC")).unwrap().unwrap();
+    let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, proved) = answer(&challenge, "hunter2");
-    let keyed = auth.finish_srp_keyed(challenge.token, &a_pub, &m1).unwrap().unwrap();
+    let keyed = auth.finish_srp_keyed(challenge.token, &a_pub, &m1).await.unwrap().unwrap();
     proved.verify_server(&keyed.server_proof).unwrap();
     assert_eq!(keyed.session_key, proved.session_key());
 
-    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter3");
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
-    assert_eq!(auth.srp_challenge(&who("W1AW")), None);
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
+    assert_eq!(auth.srp_challenge(&who("W1AW")).await, None);
 }
 
 fn profile(call: &str) -> user::Profile {
@@ -175,13 +178,13 @@ async fn nobody_gets_in(client: &Client) {
     let asked = Instant::now();
     let auth = &client.auth;
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Unavailable));
-    assert_eq!(auth.srp_challenge(&who("K1ABC")), None);
-    assert!(!auth.is_sysop(&who("K1ABC")));
-    assert!(auth.has_password(&who("K1ABC")), "a password is asked for");
-    assert!(auth.is_disabled(&who("K1ABC")), "the caller is not let past");
+    assert_eq!(auth.srp_challenge(&who("K1ABC")).await, None);
+    assert!(!auth.is_sysop(&who("K1ABC")).await);
+    assert!(auth.has_password(&who("K1ABC")).await, "a password is asked for");
+    assert!(auth.is_disabled(&who("K1ABC")).await, "the caller is not let past");
     let refused = [
-        auth.flags(&who("K1ABC")).map(drop),
-        auth.ssh_keys(&who("K1ABC")).map(drop),
+        auth.flags(&who("K1ABC")).await.map(drop),
+        auth.ssh_keys(&who("K1ABC")).await.map(drop),
         auth.set_password(&who("K1ABC"), "hunter2").await,
         client.profiles.get(&who("K1ABC")).map(drop),
         client.wp.lookup(&who("K1ABC")).map(drop),
@@ -220,15 +223,15 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
 
     let first = listening(listener.try_clone().unwrap(), dir.path());
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
     drop(first);
     let _second = listening(listener, dir.path());
 
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
-    let _ = auth.has_password(&who("K1ABC"));
-    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
+    let _ = auth.has_password(&who("K1ABC")).await;
+    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
-    assert!(auth.finish_srp(challenge.token, &a_pub, &m1).is_some());
+    assert!(auth.finish_srp(challenge.token, &a_pub, &m1).await.is_some());
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
 }

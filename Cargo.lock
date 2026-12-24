@@ -6321,6 +6321,7 @@ dependencies = [
  "urf-forward",
  "urf-isp",
  "urf-term",
+ "user-api",
  "userd",
  "userd-client",
 ]

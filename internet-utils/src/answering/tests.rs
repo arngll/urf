@@ -181,7 +181,7 @@ async fn sftp_is_run_for_a_caller_who_asks_for_it() {
 #[tokio::test]
 async fn a_barred_caller_is_told_so_and_one_who_speaks_sftp_is_only_hung_up_on() {
     let station = station();
-    station.users.auth.set_flags(&who("G4KLX"), userd_client::auth::Flags::DISABLED).unwrap();
+    station.users.auth.set_flags(&who("G4KLX"), userd_client::auth::Flags::DISABLED).await.unwrap();
     assert_eq!(
         station.tells("telnet", visitor("G4KLX-2")).await,
         "G4KLX-2 is not allowed here.\r\n"

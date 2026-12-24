@@ -77,7 +77,7 @@ async fn a_failed_login_is_refused_and_the_user_is_asked_again() {
     assert_eq!(telnet.says("user: ").await, "no call\r\nThat is not a callsign.\r\nuser: ");
     telnet.is_told("kz2x\rwrong\r").await;
     assert_eq!(telnet.says("user: ").await, "kz2x\r\npassword: \r\nInvalid password\r\nuser: ");
-    station.users.auth.set_flags(&who("KZ2X"), Flags::DISABLED).unwrap();
+    station.users.auth.set_flags(&who("KZ2X"), Flags::DISABLED).await.unwrap();
     telnet.is_told("kz2x\rhunter2\r").await;
     assert_eq!(telnet.says("user: ").await, "kz2x\r\npassword: \r\nAccount disabled\r\nuser: ");
 }
@@ -85,7 +85,7 @@ async fn a_failed_login_is_refused_and_the_user_is_asked_again() {
 #[tokio::test]
 async fn a_barred_user_who_has_no_password_is_told_so_and_hung_up_on() {
     let station = running().await;
-    station.users.auth.set_flags(&who("W1AW"), Flags::DISABLED).unwrap();
+    station.users.auth.set_flags(&who("W1AW"), Flags::DISABLED).await.unwrap();
     let mut telnet = telnet(&station, "HI", false).await;
     telnet.is_told("w1aw\r").await;
     assert_eq!(telnet.rest().await, "w1aw\r\nW1AW is not allowed here.\r\n");

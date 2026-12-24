@@ -40,6 +40,7 @@ futures-util.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }
 messages-api = { workspace = true }
 packet-api = { workspace = true }
+user-api = { workspace = true }
 testkit = { workspace = true }
 messagesd = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

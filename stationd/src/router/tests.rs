@@ -12,7 +12,10 @@ use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descr
 use urf::service::passing::{Passed, pair};
 use urf::types::station::testing::id;
 use urf::types::time::Clock;
+use urf::wire::ax25;
 use userd_client::sessions::Sessions;
+
+mod userd_double;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const UBBNODE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ubbnode");
@@ -149,15 +152,15 @@ fn arrival(caller: &str, called: Address) -> Arrival {
     Arrival { caller, called, service: None }
 }
 
-fn bar(station: &Station, callsign: &str) {
+async fn bar(users: &userd_client::Client, callsign: &str) {
     let operator = station::Callsign::new(callsign).unwrap();
-    station.users.auth.set_flags(&operator, userd_client::auth::Flags::DISABLED).unwrap();
+    users.auth.set_flags(&operator, userd_client::auth::Flags::DISABLED).await.unwrap();
 }
 
 #[tokio::test]
 async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_called() {
     let station = station(EVERY_SERVICE, Path::new("/nonexistent/station.kdl"));
-    bar(&station, "G4KLX");
+    bar(&station.users, "G4KLX").await;
     for (caller, called, expected) in [
         ("KZ2X-7", "N7LEM", "ubbnode node as node"),
         ("KZ2X-7", "N7LEM-3", "ubbnode node as node"),
@@ -189,7 +192,7 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
         let served = match station.router.linked(&arrival).await {
             Some(Conference::Chat) => "chat link".to_owned(),
             Some(Conference::Convers) => "convers link".to_owned(),
-            None => served_by(&station.router.serving(&arrival)),
+            None => served_by(&station.router.serving(&arrival).await),
         };
         assert_eq!(served, expected, "{caller} called {}", arrival.called);
     }
@@ -353,7 +356,9 @@ async fn a_call_for_a_program_that_controls_its_own_terminal_is_handed_to_the_pr
 
 #[tokio::test]
 async fn a_barred_caller_is_answered_told_so_and_disconnected() {
-    let station = OnTheAir::new(NODE, |station| bar(station, "W1AW")).await;
+    let users = userd::test_util::served().client;
+    bar(&users, "W1AW").await;
+    let station = OnTheAir::new(NODE, |station| station.router.auth = users.auth).await;
     station.packetd.rings(0, ax25_caller());
     station.is_sent("W1AW-5 is not allowed here.\r").await;
     soon("the circuit is disconnected", async || {
@@ -363,6 +368,25 @@ async fn a_barred_caller_is_answered_told_so_and_disconnected() {
     assert_eq!(station.packetd.hands(), []);
     assert_eq!(station.sessions.list().await.unwrap(), []);
     assert!(!station.has_started());
+}
+
+#[tokio::test]
+async fn a_call_is_served_while_userd_has_yet_to_answer_about_another_caller() {
+    let userd = userd_double::Userd::withholding("W1AW");
+    let auth = userd.client.auth.clone();
+    let station = OnTheAir::new(NODE, |station| station.router.auth = auth).await;
+    station.packetd.rings(0, ax25_caller());
+    tokio::time::timeout(WITHIN, userd.is_asked()).await.expect("userd is asked about W1AW");
+
+    station.packetd.rings(0, ax25::Caller { remote: id("VK2DOT"), ..ax25_caller() });
+    assert_eq!(station.started().await, "node VK2DOT AX.25 true true 1\n");
+    assert_eq!(station.packetd.hands().len(), 1);
+
+    userd.answers();
+    soon("W1AW-5 is served", async || {
+        (station.started().await == "node W1AW-5 AX.25 true true 2\n").then_some(())
+    })
+    .await;
 }
 
 const LINKED: &str = r#"

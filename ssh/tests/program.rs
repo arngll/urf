@@ -150,7 +150,7 @@ async fn a_password_gets_a_shell_that_runs_the_service() {
 async fn a_registered_key_gets_a_shell_and_another_key_is_refused() {
     let served = Served::running().await;
     let line = key(1).public_key().to_openssh().unwrap();
-    served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).unwrap();
+    served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).await.unwrap();
     let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
     let presents = |seed| PrivateKeyWithHashAlg::new(Arc::new(key(seed)), None);
     assert!(!session.authenticate_publickey("KZ2X", presents(2)).await.unwrap().success());
@@ -164,7 +164,7 @@ async fn a_wrong_password_and_a_password_of_one_who_is_key_only_are_refused() {
     let served = Served::running().await;
     let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
     assert!(!session.authenticate_password("KZ2X", "wrong").await.unwrap().success());
-    served.station.users.auth.set_flags(&who("KZ2X"), Flags::KEY_ONLY).unwrap();
+    served.station.users.auth.set_flags(&who("KZ2X"), Flags::KEY_ONLY).await.unwrap();
     assert!(!session.authenticate_password("KZ2X", "hunter2").await.unwrap().success());
 }
 

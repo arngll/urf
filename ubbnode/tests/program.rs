@@ -376,7 +376,7 @@ fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
     let kz2x = urf::types::station::testing::who("KZ2X");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(users.auth.set_password(&kz2x, "s3cret")).unwrap();
-    users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).unwrap();
+    runtime.block_on(users.auth.grant(&kz2x, userd_client::auth::Role::Sysop)).unwrap();
 
     let directory = Directory { userd: Some(path), ..Directory::default() };
     let services = "services {\n    bbs {}\n}\n";

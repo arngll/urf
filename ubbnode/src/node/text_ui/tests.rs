@@ -317,7 +317,7 @@ async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
 async fn a_proven_station_holding_the_role_becomes_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
+    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -346,7 +346,7 @@ async fn a_proven_station_without_the_role_is_no_sysop() {
 async fn a_wrong_password_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
+    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

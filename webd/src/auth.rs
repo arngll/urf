@@ -140,7 +140,7 @@ mod tests {
         let auth = userd::test_util::served().client.auth;
         if !password.is_empty() {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
-            auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
+            auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
         }
         Configured { auth, id: urf::types::station::testing::id("N7LEM") }
     }
