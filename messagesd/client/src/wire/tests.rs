@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use messages_api::v1;
+use proptest::prelude::*;
+use prost::Message as _;
+use tonic::Code;
+use urf::store::StoreError;
+use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::types::message::{self, Selection};
+use urf::types::station;
+
+use super::*;
+
+fn moment() -> impl Strategy<Value = Timestamp> {
+    (-60_000_000_000i64..250_000_000_000, 0i32..1_000_000_000)
+        .prop_map(|(secs, nanos)| Timestamp::new(secs, nanos).unwrap())
+}
+
+fn kind() -> impl Strategy<Value = message::Type> {
+    prop::sample::select(vec![
+        message::Type::Personal,
+        message::Type::Bulletin,
+        message::Type::Traffic,
+    ])
+}
+
+fn status() -> impl Strategy<Value = message::Status> {
+    prop::sample::select(vec![
+        message::Status::New,
+        message::Status::Read,
+        message::Status::Forwarded,
+        message::Status::Killed,
+        message::Status::Held,
+        message::Status::Delivered,
+    ])
+}
+
+fn email() -> impl Strategy<Value = urf::types::email::Address> {
+    "[a-z]{1,8}@[a-z]{1,8}\\.org".prop_map(|text| text.parse().unwrap())
+}
+
+fn destination() -> impl Strategy<Value = message::Destination> {
+    prop_oneof![
+        ("[A-Z0-9 ]{0,8}", prop::option::of("[A-Z0-9.#]{1,12}")).prop_map(|(to, at)| {
+            message::Destination::Station {
+                to: to.as_str().into(),
+                at: at.and_then(|at| message::At::new(&at)),
+            }
+        }),
+        email().prop_map(message::Destination::Email),
+    ]
+}
+
+fn originator() -> impl Strategy<Value = message::Originator> {
+    prop_oneof![
+        "[A-Z0-9]{0,8}".prop_map(message::Originator::from),
+        email().prop_map(message::Originator::Email),
+    ]
+}
+
+fn bid() -> impl Strategy<Value = message::Bid> {
+    "[!-~]{1,12}".prop_map(|text| message::Bid::new(&text).unwrap())
+}
+
+fn descriptor() -> impl Strategy<Value = message::Attachment> {
+    (".{0,12}", ".{0,12}", 0usize..1 << 40)
+        .prop_map(|(name, content_type, size)| message::Attachment { name, content_type, size })
+}
+
+fn headers() -> impl Strategy<Value = message::Header> {
+    (
+        (any::<u32>(), kind(), originator(), destination(), bid(), ".{0,40}", 0usize..1 << 40),
+        (moment(), prop::option::of(moment()), prop::option::of(moment())),
+        prop::collection::vec(descriptor(), 0..3),
+        any::<[bool; 3]>(),
+    )
+        .prop_map(|(named, times, attachments, [killed, held, delivered])| {
+            let (id, msg_type, from, dst, bid, subject, body_length) = named;
+            let (created, read_at, forwarded_at) = times;
+            message::Header {
+                id: message::Id(id),
+                msg_type,
+                from,
+                dst,
+                bid,
+                subject,
+                body_length,
+                created,
+                read_at,
+                forwarded_at,
+                attachments,
+                killed,
+                held,
+                delivered,
+            }
+        })
+}
+
+fn leaf() -> impl Strategy<Value = Selection> {
+    prop_oneof![
+        Just(Selection::All),
+        Just(Selection::New),
+        Just(Selection::Mine),
+        prop::collection::vec(any::<u32>().prop_map(message::Id), 0..5).prop_map(Selection::Ids),
+        "[A-Z0-9]{0,8}".prop_map(|call| Selection::From(call.as_str().into())),
+        "[A-Z0-9]{0,8}".prop_map(|call| Selection::To(call.as_str().into())),
+        "[A-Z0-9.]{1,8}".prop_map(|bbs| Selection::At(message::At::new(&bbs).unwrap())),
+        kind().prop_map(Selection::Kind),
+        status().prop_map(Selection::Status),
+        prop::option::of("[A-Z0-9]{0,8}")
+            .prop_map(|to| Selection::Bulletins(to.map(|to| to.as_str().into()))),
+        any::<u32>().prop_map(Selection::OlderThan),
+        (-9999i16..=9999, 1i8..=12, 1i8..=28)
+            .prop_map(|(year, month, day)| Selection::Since(jiff::civil::date(year, month, day))),
+    ]
+}
+
+fn selections() -> impl Strategy<Value = Selection> {
+    leaf().prop_recursive(5, 32, 2, |inner| {
+        prop_oneof![
+            (inner.clone(), inner.clone())
+                .prop_map(|(a, b)| Selection::And(Box::new(a), Box::new(b))),
+            (inner.clone(), inner.clone())
+                .prop_map(|(a, b)| Selection::Or(Box::new(a), Box::new(b))),
+            inner.clone().prop_map(|of| Selection::Not(Box::new(of))),
+            inner.clone().prop_map(|of| Selection::Reversed(Box::new(of))),
+            (0usize..1 << 40, inner).prop_map(|(n, of)| Selection::Last(n, Box::new(of))),
+        ]
+    })
+}
+
+fn partner() -> impl Strategy<Value = station::Id> {
+    ("[KNW][0-9][A-Z]{1,3}", 0u8..16)
+        .prop_map(|(call, ssid)| station::Id::parse(&format!("{call}-{ssid}")).unwrap())
+}
+
+fn stats() -> impl Strategy<Value = PartnerStats> {
+    (partner(), any::<(u32, u32, u32, u64, u8)>()).prop_map(
+        |(id, (rtt, success_count, fail_count, total_bytes, hops))| PartnerStats {
+            id,
+            avg_rtt: Duration::from_millis(u64::from(rtt)),
+            success_count,
+            fail_count,
+            total_bytes,
+            hops,
+        },
+    )
+}
+
+fn over_the_wire<M: prost::Message + Default>(message: &M) -> M {
+    M::decode(message.encode_to_vec().as_slice()).unwrap()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn every_header_reads_back_as_it_was(sent in headers()) {
+        let received = over_the_wire(&header(&sent));
+        prop_assert_eq!(read_header(received), Ok(sent));
+    }
+
+    #[test]
+    fn every_selection_reads_back_as_it_was(sent in selections()) {
+        let received = over_the_wire(&selection(&sent));
+        prop_assert_eq!(read_selection(received), Ok(sent));
+    }
+
+    #[test]
+    fn every_history_reads_back_as_it_was(
+        dst in "[A-Z0-9.]{0,8}",
+        partners in prop::collection::vec(stats(), 0..4),
+        selected_partner in prop::option::of(partner()),
+    ) {
+        let sent = DestinationHistory { dst, partners, selected_partner };
+        let received = over_the_wire(&history(&sent));
+        prop_assert_eq!(read_history(received), Ok(sent));
+    }
+
+    #[test]
+    fn no_bytes_that_decode_panic_a_reader(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+        if let Ok(message) = v1::Header::decode(bytes.as_slice()) {
+            let _ = read_header(message);
+        }
+        if let Ok(message) = v1::Selection::decode(bytes.as_slice()) {
+            let _ = read_selection(message);
+        }
+        if let Ok(message) = v1::CreateRequest::decode(bytes.as_slice()) {
+            let _ = read_create(message);
+        }
+        if let Ok(message) = v1::Lifetimes::decode(bytes.as_slice()) {
+            let _ = read_lifetimes(message);
+        }
+        if let Ok(message) = v1::DestinationHistory::decode(bytes.as_slice()) {
+            let _ = read_history(message);
+        }
+    }
+}
+
+#[test]
+fn the_headers_of_a_listing_are_named_by_their_ids() {
+    let now = urf::test_util::NOW;
+    let listed = [3, 5].map(|id| {
+        urf::test_util::header(id, message::Type::Personal, "KZ2X", "VK2DOT", "Lunch", now)
+    });
+    assert_eq!(
+        read_selection(selection(&Selection::Listed(listed.to_vec()))),
+        Ok(Selection::Ids(vec![message::Id(3), message::Id(5)]))
+    );
+}
+
+#[test]
+fn an_outcome_reads_back_as_it_was() {
+    let rtt = Duration::from_millis(1_250);
+    for sent in [Outcome::Delivered { rtt, bytes: 40 }, Outcome::Failed { rtt }] {
+        assert_eq!(read_outcome(Some(outcome(sent))), Ok(sent));
+    }
+}
+
+#[test]
+fn a_length_of_time_reads_back_as_it_was_and_may_be_negative() {
+    for sent in [SignedDuration::from_hours(720), SignedDuration::from_millis(-1_500)] {
+        assert_eq!(read_age("age", Some(age(sent))), Ok(sent));
+    }
+}
+
+#[test]
+fn each_refusal_reaches_the_client_as_the_error_it_was() {
+    let bid = message::Bid::new("1_N7LEM").unwrap();
+    let three = message::Id(3);
+    for (refused, code) in [
+        (StoreError::NotFound(three), Code::NotFound),
+        (StoreError::NoAttachment { id: three, index: 2 }, Code::NotFound),
+        (StoreError::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
+        (StoreError::DuplicateBid(bid), Code::AlreadyExists),
+        (StoreError::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
+    ] {
+        let status = refusal(&refused);
+        assert_eq!(status.code(), code, "{refused}");
+        assert_eq!(format!("{:?}", error(&status)), format!("{refused:?}"));
+    }
+}
+
+#[test]
+fn a_failure_of_the_store_reaches_the_client_as_what_messagesd_says_of_it() {
+    let status = refusal(&StoreError::Gone);
+    assert_eq!(status.code(), Code::Internal);
+    assert_eq!(error(&status).to_string(), "messagesd: the store's thread is gone");
+}
+
+#[test]
+fn a_status_that_only_seems_to_be_a_refusal_is_a_failure() {
+    let mut status = refusal(&StoreError::NotFound(message::Id(3)));
+    status = tonic::Status::new(status.code(), status.message());
+    assert_eq!(error(&status).to_string(), "messagesd: message 3 not found");
+}
