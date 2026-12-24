@@ -126,6 +126,35 @@ mod tests {
         }
     }
 
+    async fn welcome_of_kz2x_who_is_sysop_in_a_session_that_has(proven: Proven) -> String {
+        let (ts, _cancel) = crate::test_util::spawn_station();
+        let kz2x = urf::types::station::testing::who("KZ2X");
+        ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
+        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
+        let mut mode = make(&state).await.expect("a BBS");
+        let mut io = MockIo::with_input(vec!["/B"]);
+        mode.run(io.tty(), &mut state).await;
+        io.take_output().await.swap_remove(0)
+    }
+
+    #[tokio::test]
+    async fn one_who_holds_the_sysop_role_and_has_proved_nothing_is_welcomed_as_a_user() {
+        assert_eq!(
+            welcome_of_kz2x_who_is_sysop_in_a_session_that_has(Proven::Nothing).await,
+            "[ubb-0.1.0-FHB$]\nWelcome to the BBS, KZ2X.\n0 messages, 0 new for you.\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_who_has_proved_to_be_the_sysop_is_welcomed_as_the_sysop() {
+        assert_eq!(
+            welcome_of_kz2x_who_is_sysop_in_a_session_that_has(Proven::Sysop).await,
+            "[ubb-0.1.0-FHB$]\nWelcome to the BBS, KZ2X [Sysop].\n0 messages, 0 new for you.\n"
+        );
+    }
+
     #[tokio::test]
     async fn first_run_sends_welcome_and_prompt() {
         let mut mode = make_bbs_mode();
