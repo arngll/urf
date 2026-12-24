@@ -28,8 +28,10 @@ use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::bbs::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
+use messagesd_client::message::SequenceMark;
 use urf::types::message;
 use urf::types::message::Selection;
+use urf::types::message::sequence;
 use urf::types::station;
 use userd_client::auth::AuthService;
 
@@ -55,6 +57,12 @@ pub(crate) enum BbsCommands {
     Delivered {
         which: Vec<Selection>,
     },
+    Mark {
+        name: sequence::Name,
+        which: Selection,
+        mark: SequenceMark,
+    },
+    Sequences,
     List {
         which: Selection,
     },
@@ -134,6 +142,14 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "unkill", params: WHICH, quals: &[] },
     Signature { operation: "delivered", params: WHICH, quals: &[] },
     Signature {
+        operation: "mark",
+        params: &[
+            Reads::optional("name", ValueType::Word),
+            Reads::optional("which", ValueType::MsgList),
+        ],
+        quals: &[Reads::optional("delete", ValueType::Bool)],
+    },
+    Signature {
         operation: "list",
         params: &[Reads::optional("which", ValueType::MsgList)],
         quals: &[
@@ -160,6 +176,11 @@ const SIGNATURES: &[Signature] = &[
     },
     Signature { operation: "select-all", params: &[], quals: &[] },
     Signature { operation: "select-new", params: &[], quals: &[] },
+    Signature {
+        operation: "sequence",
+        params: &[Reads::required("name", ValueType::Word)],
+        quals: &[],
+    },
     Signature { operation: "select-mine", params: &[], quals: &[] },
     Signature {
         operation: "last",
@@ -306,6 +327,29 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
         which = Selection::Reversed(Box::new(which));
     }
     Ok(which)
+}
+
+fn sequence_name(bound: &Invocation<'_>, word: &str) -> Result<sequence::Name, Diagnostic> {
+    word.parse().map_err(|e: sequence::NotAName| Diagnostic::Malformed {
+        verb: bound.verb.name.clone(),
+        what: e.to_string(),
+    })
+}
+
+fn mark(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
+    let usage = || Diagnostic::Usage(bound.verb.usage());
+    let delete = bound.flag("delete")?;
+    let Some(name) = bound.word_opt("name")? else {
+        return if delete { Err(usage()) } else { Ok(BbsCommands::Sequences) };
+    };
+    let name = sequence_name(bound, &name)?;
+    let which = bound
+        .msg_lists("which")?
+        .into_iter()
+        .reduce(|a, b| Selection::Or(Box::new(a), Box::new(b)))
+        .ok_or_else(usage)?;
+    let mark = if delete { SequenceMark::Delete } else { SequenceMark::Add };
+    Ok(BbsCommands::Mark { name, which, mark })
 }
 
 fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
@@ -520,8 +564,19 @@ impl BbsCommands {
                 })
             }),
             Self::List { which } => {
-                let headers = bbs.list(&which).map_err(|e| store_error(&e))?;
+                let headers = bbs.select(&which).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
+            }
+            Self::Mark { name, which, mark } => {
+                let changed = bbs.mark(&name, &which, mark).map_err(|e| store_error(&e))?;
+                Ok(Evaluated::text(match mark {
+                    SequenceMark::Add => format!("{changed} added to {name}.\n"),
+                    SequenceMark::Delete => format!("{changed} taken from {name}.\n"),
+                }))
+            }
+            Self::Sequences => {
+                let sequences = bbs.sequences().map_err(|e| store_error(&e))?;
+                Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
             Self::Categories => {
                 let categories = bbs.categories().map_err(|e| store_error(&e))?;
@@ -530,7 +585,11 @@ impl BbsCommands {
                 }
                 let mut out = String::new();
                 for category in categories {
-                    let _ = writeln!(out, "{:<10} {:>5}", category.name, category.count);
+                    let _ = writeln!(
+                        out,
+                        "{:<10} {:>5} {:>5}",
+                        category.name, category.count, category.new
+                    );
                 }
                 Ok(Evaluated::text(out))
             }
@@ -655,6 +714,7 @@ impl Bound for BbsCommands {
             "kill" => Self::Kill { which: bound.msg_lists("which")? },
             "unkill" => Self::Unkill { which: bound.msg_lists("which")? },
             "delivered" => Self::Delivered { which: bound.msg_lists("which")? },
+            "mark" => mark(bound)?,
             "list" => Self::List { which: listed(bound)? },
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
@@ -669,6 +729,9 @@ impl Bound for BbsCommands {
             "status" => Self::Select(Selection::Status(status(bound)?)),
             "select-all" => Self::Select(Selection::All),
             "select-new" => Self::Select(Selection::New),
+            "sequence" => {
+                Self::Select(Selection::Sequence(sequence_name(bound, &bound.word("name")?)?))
+            }
             "select-mine" => Self::Select(Selection::Mine),
             "last" => Self::Select(Selection::Last(
                 usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),

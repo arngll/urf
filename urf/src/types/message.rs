@@ -662,8 +662,9 @@ impl Header {
 pub enum Selection {
     /// Every message the user may see.
     All,
-    /// Since the last listing.
+    /// Not yet seen by the user.
     New,
+    Sequence(sequence::Name),
     /// Addressed to the user.
     Mine,
     /// By number: `1`, `1-5`, `1,3,7-9`.
@@ -701,6 +702,7 @@ impl Selection {
             Self::Listed(headers) => headers.iter().any(|h| h.killed),
             Self::All
             | Self::New
+            | Self::Sequence(_)
             | Self::Mine
             | Self::Ids(_)
             | Self::From(_)
@@ -750,6 +752,7 @@ impl fmt::Display for Selection {
         match self {
             Self::All => f.write_str("[all]"),
             Self::New => f.write_str("[new]"),
+            Self::Sequence(name) => write!(f, "[sequence {name}]"),
             Self::Mine => f.write_str("[mine]"),
             Self::Ids(ids) => f.write_str(&ranges(ids)),
             Self::From(call) => write!(f, "[from {call}]"),

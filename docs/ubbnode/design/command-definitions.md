@@ -290,8 +290,10 @@ n` is a subquery with a LIMIT.
 
 A literal message list is numbers and ranges (`1`, `1-5`, `1,3,7-9`),
 and an `int` where a `msglist` is expected is a list of one message.
-The commands that return a selection are `all`, `new` (since the last
-listing), `mine`, `last n [of]`, `older days`, `since date`, `from
+The commands that return a selection are `all`, `new` (what the user has
+not read) and `sequence name` (the messages in the user's sequences of
+that name, as [sequences](../../messagesd/design/sequences.md)
+describes), `mine`, `last n [of]`, `older days`, `since date`, `from
 call`, `to call`, `at bbs`, `bulletins [category]`, `personal`,
 `traffic`, `status N|Y|F|H|K|D` (LinBPQ's letters: unread, read,
 forwarded, held, killed, delivered), and `and`, `or` and `not` over
@@ -300,11 +302,12 @@ it, so `[since [date -7]]` is the last week's messages.
 
 `LIST` takes one message list.  `READ`, `KILL`, `UNKILL` and `DELIVERED`
 take up to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated
-numbers, so `k 1 3 7-9`, `r [list [mine]]` and `k [older 30]` all work.
-`LIST` returns the messages it showed, as a `Listed` selection that
-prints as the listing.  When the user gives message numbers directly,
-the command answers for each number, so `R 42` says the message is not
-there rather than listing nothing.
+numbers, and so does `MARK` after its name, so `k 1 3 7-9`, `r [list
+[mine]]` and `k [older 30]` all work.  `LIST` returns the messages it
+showed, as a `Listed` selection that prints as the listing.  When the
+user gives message numbers directly, the command answers for each
+number, so `R 42` says the message is not there rather than listing
+nothing.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,

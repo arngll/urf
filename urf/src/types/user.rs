@@ -32,8 +32,6 @@ pub struct Profile {
     pub expert: bool,
     /// Lines per page for output (0 = no paging).
     pub page_len: u16,
-    /// Message ID watermark — last message listed.
-    pub last_listed: message::Id,
     /// Last login time.
     pub last_connected: Option<Timestamp>,
     /// Account creation time.
@@ -58,7 +56,6 @@ impl Profile {
             zip: String::new(),
             expert: false,
             page_len: 20,
-            last_listed: message::Id(0),
             last_connected: None,
             created: now,
             connects_in: 0,

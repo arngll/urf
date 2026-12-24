@@ -12,7 +12,6 @@ CREATE TABLE IF NOT EXISTS profiles (
     zip                 TEXT    NOT NULL DEFAULT '',
     expert              INTEGER NOT NULL DEFAULT 0,
     page_len            INTEGER NOT NULL DEFAULT 0,
-    last_listed         INTEGER NOT NULL DEFAULT 0,
     last_connected      TEXT    NOT NULL DEFAULT '',
     created             TEXT    NOT NULL DEFAULT '',
     connects_in         INTEGER NOT NULL DEFAULT 0

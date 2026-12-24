@@ -292,7 +292,6 @@ async fn handle_user_detail(
         is_sysop: sysop,
         is_expert: p.expert,
         last_connected: p.last_connected,
-        last_listed: p.last_listed.0,
         flags,
         ssh_keys: state.users.auth.ssh_keys(&operator).await?,
     };
@@ -306,7 +305,6 @@ struct UserSaveForm {
     qth: String,
     zip: String,
     page_len: u16,
-    last_listed: u32,
     #[serde(default)]
     password: String,
     #[serde(default)]
@@ -334,7 +332,6 @@ async fn handle_user_save(
     p.qth = form.qth;
     p.zip = form.zip;
     p.page_len = form.page_len;
-    p.last_listed = message::Id(form.last_listed);
     p.expert = form.expert.is_some();
     state.users.profiles.put(&p)?;
     if form.sysop.is_some() {

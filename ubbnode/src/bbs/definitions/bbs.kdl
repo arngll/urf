@@ -55,9 +55,16 @@ command "deliv*ered" category="Mail" help="Mark traffic delivered" returns="text
         param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
     }
 }
+command "mark" category="Mail" help="Add messages to a sequence of yours, or take them out" returns="text" {
+    args {
+        param "name" type="word" min=0 help="The sequence; your sequences are listed when not given"
+        param "which" type="msglist" min=0 max=16 help="Which messages: numbers, or a selection"
+        qual "d*elete" type="bool" default=#false help="Take them out"
+    }
+}
 command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
-        param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"
+        param "which" type="msglist" min=0 help="Which messages; those new to you when not given"
         qual "r*everse" type="bool" default=#false help="Newest first"
         qual "l*ast" type="int" help="Only the last so many"
         qual "to" type="station" help="Only messages to a station"
@@ -70,7 +77,7 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
         }
     }
 }
-command "lc" category="Mail" help="List the bulletin categories on offer" bind="categories" returns="text"
+command "lc" category="Mail" help="List the bulletin categories, with how many messages each has and how many are new" bind="categories" returns="text"
 abbrev "LR" "list /reverse"
 abbrev "LP" "list /personal"
 abbrev "LT" "list /traffic"
@@ -89,7 +96,12 @@ abbrev "LK" "list [status K]"
 abbrev "RM" "read [and [mine] [status N]]"
 abbrev "KM" "kill [and [mine] [status Y]]"
 command "all" category="Selections" help="Every message you may see" bind="select-all" returns="msglist"
-command "new" category="Selections" help="Messages since the last listing" bind="select-new" returns="msglist"
+command "new" category="Selections" help="Messages you have not read" bind="select-new" returns="msglist"
+command "seq*uence" category="Selections" help="Messages in your sequences of one name" returns="msglist" {
+    args {
+        param "name" type="word"
+    }
+}
 command "mine" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
 command "last" category="Selections" help="The last so many of a selection" returns="msglist" {
     args {

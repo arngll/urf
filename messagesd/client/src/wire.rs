@@ -15,7 +15,7 @@ use urf::types::{station, time};
 use urf::wire::{Malformed, length, moment, octet, span};
 
 use crate::LARGEST;
-use crate::message::{Category, Lifetimes, Scope, Traffic};
+use crate::message::{Category, Lifetimes, Scope, Sequence, SequenceMark, Traffic};
 
 pub mod forward;
 
@@ -292,6 +292,7 @@ pub fn selection(which: &Selection) -> v1::Selection {
     let selection = match which {
         Selection::All => Wire::All(v1::All {}),
         Selection::New => Wire::New(v1::New {}),
+        Selection::Sequence(name) => Wire::Sequence(name.to_string()),
         Selection::Mine => Wire::Mine(v1::Mine {}),
         Selection::Ids(listed) => Wire::Ids(v1::Ids { ids: ids(listed) }),
         Selection::Listed(headers) => {
@@ -350,6 +351,7 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
     Ok(match which.selection.ok_or_else(|| Malformed::absent("selection"))? {
         Wire::All(v1::All {}) => Selection::All,
         Wire::New(v1::New {}) => Selection::New,
+        Wire::Sequence(name) => Selection::Sequence(read_name("sequence", &name)?),
         Wire::Mine(v1::Mine {}) => Selection::Mine,
         Wire::Ids(v1::Ids { ids }) => Selection::Ids(read_ids(ids)),
         Wire::From(call) => Selection::From(call.into()),
@@ -386,7 +388,6 @@ pub fn scope(scope: &Scope) -> v1::Scope {
     v1::Scope {
         operator: scope.operator.to_string(),
         sysop: scope.sysop,
-        last_listed: scope.last_listed.0,
         now: Some(timestamp(scope.now)),
         killed: scope.killed,
     }
@@ -396,9 +397,57 @@ pub fn read_scope(scope: &v1::Scope) -> Result<Scope, Malformed> {
     Ok(Scope {
         operator: read_callsign("operator", &scope.operator)?,
         sysop: scope.sysop,
-        last_listed: message::Id(scope.last_listed),
         now: moment("now", scope.now)?,
         killed: scope.killed,
+    })
+}
+
+pub(crate) fn selected(which: &Selection, within: &Scope) -> v1::Selected {
+    v1::Selected { selection: Some(selection(which)), scope: Some(scope(within)) }
+}
+
+pub fn read_selected(selected: v1::Selected) -> Result<(Selection, Scope), Malformed> {
+    let v1::Selected { selection, scope } = selected;
+    let selection = selection.ok_or_else(|| Malformed::absent("selection"))?;
+    let scope = scope.ok_or_else(|| Malformed::absent("scope"))?;
+    Ok((
+        read_selection(selection).map_err(|e| e.within("selection"))?,
+        read_scope(&scope).map_err(|e| e.within("scope"))?,
+    ))
+}
+
+pub fn read_name(field: &str, text: &str) -> Result<message::sequence::Name, Malformed> {
+    text.parse().map_err(|why| Malformed::new(field, why))
+}
+
+pub(crate) fn sequence_mark(mark: SequenceMark) -> v1::SequenceMark {
+    match mark {
+        SequenceMark::Add => v1::SequenceMark::Add,
+        SequenceMark::Delete => v1::SequenceMark::Delete,
+    }
+}
+
+pub fn read_sequence_mark(mark: v1::SequenceMark) -> Result<SequenceMark, Malformed> {
+    match mark {
+        v1::SequenceMark::Unspecified => Err(Malformed::absent("mark")),
+        v1::SequenceMark::Add => Ok(SequenceMark::Add),
+        v1::SequenceMark::Delete => Ok(SequenceMark::Delete),
+    }
+}
+
+pub fn sequence(sequence: &Sequence) -> v1::Sequence {
+    v1::Sequence {
+        area: sequence.area.to_string(),
+        name: sequence.name.to_string(),
+        members: count(sequence.members),
+    }
+}
+
+pub(crate) fn read_sequence(sequence: v1::Sequence) -> Result<Sequence, Malformed> {
+    Ok(Sequence {
+        area: sequence.area.into(),
+        name: read_name("sequences.name", &sequence.name)?,
+        members: read_count("sequences.members", sequence.members)?,
     })
 }
 
@@ -452,6 +501,7 @@ pub fn category(category: &Category) -> v1::Category {
         count: count(category.count),
         low: category.low.0,
         high: category.high.0,
+        new: count(category.new),
     }
 }
 
@@ -461,6 +511,7 @@ pub(crate) fn read_category(category: v1::Category) -> Result<Category, Malforme
         count: read_count("categories.count", category.count)?,
         low: message::Id(category.low),
         high: message::Id(category.high),
+        new: read_count("categories.new", category.new)?,
     })
 }
 

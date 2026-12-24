@@ -10,16 +10,19 @@ use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::store::message::selection::{self, EMAIL_DST};
 use crate::store::schema::MESSAGE_SCHEMA;
-use messagesd_client::message::{Category, Found, Lifetimes, Scope, Traffic};
+use messagesd_client::message::{
+    Category, Found, Lifetimes, Scope, Sequence, SequenceMark, Traffic,
+};
 use urf::store::actor::{DbActor, Reader};
 use urf::store::error::StoreError;
 use urf::store::error::corrupt;
 use urf::store::{column_usize, param_usize, parse_db_timestamp};
 use urf::types::message;
+use urf::types::message::sequence;
 use urf::types::station;
 
 const BIDS_RECORDED: i64 = 1;
@@ -419,8 +422,29 @@ impl Handle {
         self.db.read(move |conn| headers(conn, &query.sql, query.params))
     }
 
-    pub fn categories(&self) -> Result<Vec<Category>, StoreError> {
-        self.db.read(do_categories)
+    pub fn mark_sequence(
+        &self,
+        name: &sequence::Name,
+        which: &message::Selection,
+        mark: SequenceMark,
+        scope: &Scope,
+    ) -> Result<usize, StoreError> {
+        let mark = selection::mark(name, which, mark, scope);
+        self.db
+            .write(move |tx| tx.prepare_cached(&mark.sql)?.execute(params_from_iter(mark.params)))
+    }
+
+    pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
+        let operator = *operator;
+        self.db.read(move |conn| do_sequences(conn, &operator))
+    }
+
+    pub fn categories(
+        &self,
+        operator: Option<&station::Callsign>,
+    ) -> Result<Vec<Category>, StoreError> {
+        let operator = operator.copied();
+        self.db.read(move |conn| do_categories(conn, operator.as_ref()))
     }
 
     pub fn traffic(&self) -> Result<Traffic, StoreError> {
@@ -734,6 +758,7 @@ fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreEr
     for &id in &ids {
         let id_val = i64::from(id.0);
         tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?.execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM sequences WHERE msg_id = ?1")?.execute(params![id_val])?;
         tx.prepare_cached("DELETE FROM attachment_data WHERE msg_id = ?1")?
             .execute(params![id_val])?;
         tx.prepare_cached("DELETE FROM attachments WHERE msg_id = ?1")?.execute(params![id_val])?;
@@ -1042,19 +1067,47 @@ fn do_traffic(conn: &Reader<'_>) -> Result<Traffic, StoreError> {
     })?)
 }
 
-fn do_categories(conn: &Reader<'_>) -> Result<Vec<Category>, StoreError> {
+fn do_sequences(
+    conn: &Reader<'_>,
+    operator: &station::Callsign,
+) -> Result<Vec<Sequence>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT area, name, COUNT(*) FROM sequences WHERE operator = ?1 \
+         GROUP BY area, name ORDER BY area, name",
+    )?;
+    let rows = stmt.query_map(params![operator.as_str()], |row| {
+        let name: String = row.get(1)?;
+        Ok(Sequence {
+            area: message::Recipient::from(row.get::<_, String>(0)?),
+            name: name.parse().map_err(|e: sequence::NotAName| corrupt(e.to_string()))?,
+            members: column_usize(row.get(2)?)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_categories(
+    conn: &Reader<'_>,
+    operator: Option<&station::Callsign>,
+) -> Result<Vec<Category>, StoreError> {
     let sql = format!(
-        "SELECT to_call, COUNT(*), MIN(id), MAX(id) FROM message_headers \
+        "SELECT to_call, COUNT(*), MIN(id), MAX(id), COUNT(*) - COUNT(msg_id) \
+         FROM message_headers \
+         LEFT JOIN sequences \
+         ON operator = ?1 AND area = to_call AND name = ?2 AND msg_id = id \
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
          GROUP BY to_call ORDER BY to_call"
     );
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map([], |row| {
+    let operator = operator.map(station::Callsign::as_str);
+    let seen = sequence::Name::seen();
+    let rows = stmt.query_map(params![operator, seen.as_str()], |row| {
         Ok(Category {
             name: message::Recipient::from(row.get::<_, String>(0)?),
             count: column_usize(row.get(1)?)?,
             low: message::Id(row.get(2)?),
             high: message::Id(row.get(3)?),
+            new: column_usize(row.get(4)?)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

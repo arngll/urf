@@ -141,7 +141,6 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         zip: row.get("zip")?,
         expert: row.get("expert")?,
         page_len: row.get("page_len")?,
-        last_listed: message::Id(row.get("last_listed")?),
         last_connected: match row.get::<_, String>("last_connected")?.as_str() {
             "" => None,
             at => Some(parse_db_timestamp(at)?),
@@ -176,14 +175,14 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
     conn.prepare_cached(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
-            last_listed, last_connected, created, connects_in\
+            last_connected, created, connects_in\
         ) VALUES (\
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11\
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10\
         ) ON CONFLICT(call) DO UPDATE SET \
             name = excluded.name, homebbs = excluded.homebbs, qth = excluded.qth, \
             zip = excluded.zip, \
             expert = excluded.expert, page_len = excluded.page_len, \
-            last_listed = excluded.last_listed, last_connected = excluded.last_connected, \
+            last_connected = excluded.last_connected, \
             created = excluded.created, connects_in = excluded.connects_in",
     )?
     .execute(params![
@@ -194,7 +193,6 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
         p.zip,
         p.expert,
         i64::from(p.page_len),
-        i64::from(p.last_listed.0),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
         urf::store::db_timestamp(p.created),
         i64::from(p.connects_in),

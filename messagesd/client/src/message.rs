@@ -27,8 +27,22 @@ pub const LIST_LIMIT: usize = 10_000;
 pub struct Category {
     pub name: message::Recipient,
     pub count: usize,
+    pub new: usize,
     pub low: message::Id,
     pub high: message::Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SequenceMark {
+    Add,
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sequence {
+    pub area: message::Recipient,
+    pub name: message::sequence::Name,
+    pub members: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,7 +81,6 @@ impl Traffic {
 pub struct Scope {
     pub operator: station::Callsign,
     pub sysop: bool,
-    pub last_listed: message::Id,
     pub now: Timestamp,
     pub killed: bool,
 }
@@ -267,10 +280,31 @@ impl Handle {
         which: &message::Selection,
         scope: &Scope,
     ) -> Result<Vec<message::Header>, StoreError> {
-        self.list(Which::Selected(v1::Selected {
-            selection: Some(wire::selection(which)),
-            scope: Some(wire::scope(scope)),
-        }))
+        self.list(Which::Selected(wire::selected(which, scope)))
+    }
+
+    pub fn mark_sequence(
+        &self,
+        name: &message::sequence::Name,
+        which: &message::Selection,
+        mark: SequenceMark,
+        scope: &Scope,
+    ) -> Result<usize, StoreError> {
+        let request = v1::MarkSequenceRequest {
+            selected: Some(wire::selected(which, scope)),
+            name: name.to_string(),
+            mark: wire::sequence_mark(mark).into(),
+        };
+        let reply =
+            self.messages(|mut client| async move { client.mark_sequence(request).await })?;
+        wire::replied(wire::read_count("changed", reply.changed))
+    }
+
+    pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
+        let request = v1::ListSequencesRequest { operator: operator.to_string() };
+        let reply =
+            self.messages(|mut client| async move { client.list_sequences(request).await })?;
+        wire::replied(reply.sequences.into_iter().map(wire::read_sequence).collect())
     }
 
     pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
@@ -305,8 +339,11 @@ impl Handle {
         Ok(reply.recipients.into_iter().map(message::Recipient::from).collect())
     }
 
-    pub fn categories(&self) -> Result<Vec<Category>, StoreError> {
-        let request = v1::ListCategoriesRequest {};
+    pub fn categories(
+        &self,
+        operator: Option<&station::Callsign>,
+    ) -> Result<Vec<Category>, StoreError> {
+        let request = v1::ListCategoriesRequest { operator: operator.map(ToString::to_string) };
         let reply =
             self.messages(|mut client| async move { client.list_categories(request).await })?;
         wire::replied(reply.categories.into_iter().map(wire::read_category).collect())

@@ -5,6 +5,7 @@
 //! These functions render structured data from the [`super::Bbs`] controller
 //! into text suitable for an interactive terminal session.
 
+use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
 use urf::types::user;
 
@@ -50,6 +51,17 @@ pub(crate) fn format_message(read: &Read) -> String {
         }
     }
 
+    out
+}
+
+pub(crate) fn format_sequences(sequences: &[Sequence]) -> String {
+    if sequences.is_empty() {
+        return "No sequences.\n".to_owned();
+    }
+    let mut out = String::new();
+    for Sequence { area, name, members } in sequences {
+        let _ = writeln!(out, "{area:<10} {name:<10} {members:>5}");
+    }
     out
 }
 

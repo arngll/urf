@@ -131,7 +131,6 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
     let scope = messagesd_client::message::Scope {
         operator: call.callsign(),
         sysop: false,
-        last_listed: message::Id(0),
         now: state.clock.now(),
         killed: false,
     };

@@ -144,8 +144,8 @@ state intact.
 ```rust
 // BBS → Node → BBS:
 // BbsMode sits in the cache while NodeMode runs.
-// On re-entry, BbsMode resumes with its TextUi, Bbs
-// controller, last_listed, last_read all intact.
+// On re-entry, BbsMode resumes with its TextUi and Bbs
+// controller intact.
 
 // BBS → DIDADIT → BBS:
 // The transfer ends with Leave::Back.  Session looks up the

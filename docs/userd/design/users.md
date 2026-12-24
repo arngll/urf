@@ -59,6 +59,12 @@ because the sysop's searches by home BBS and postal code read both.  How
 a White Pages record is updated and promoted is described in
 [white-pages](../../ubbnode/design/white-pages.md).
 
+A profile has the user's name, home BBS, location and postal code,
+whether they want terse prompts, how many lines make a page, when they
+first and last connected, and how many times they have.  Which messages a
+user has seen is not in it.  That is a fact about messages, and
+`messagesd` keeps it ([sequences](../../messagesd/design/sequences.md)).
+
 ## Passwords
 
 Argon2id is slow on purpose.  Its work factor says how slow: the memory

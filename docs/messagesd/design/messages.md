@@ -33,11 +33,12 @@ directory that its block of the configuration names
 
 The first holds each message's header, body and attachments; the BIDs
 the station has seen, which outlive the messages they came with; and the
-queue, which says which messages wait for which forwarding partner.
-The queue is with the messages because a message is queued and marked
-routed in one transaction.  The second holds the forwarding history: how
-each partner has done in delivering to each destination, by which the
-station chooses among partners that reach the same place.
+queue, which says which messages wait for which forwarding partner.  The
+queue is with the messages because a message is queued and marked routed
+in one transaction.  The users' sequences are there too, because they
+are sets of messages.  The second holds the forwarding history: how each
+partner has done in delivering to each destination, by which the station
+chooses among partners that reach the same place.
 
 ## The rules it applies
 
@@ -120,11 +121,13 @@ how many there are in all.
 `Mark` changes the state of one message: killed or not, held or not,
 read, or delivered.  `KillEach` kills a set of messages together, and
 `Purge` removes what was killed and the BIDs that are older than a given
-age.  `CountUnread`, `ListUnreadRecipients`, `ListCategories` and
-`CountTraffic` answer from the whole store without sending the headers.
-`KnowsBid` says whether a message offered to the station has been here
-before.  `GetNextId` and `SetNextId` read and raise the number the next
-message will get.
+age.  `MarkSequence` adds messages to a user's sequences of one name or
+takes them out, and `ListSequences` says which sequences a user has;
+[sequences](sequences.md) describes them.  `CountUnread`,
+`ListUnreadRecipients`, `ListCategories` and `CountTraffic` answer from
+the whole store without sending the headers.  `KnowsBid` says whether a
+message offered to the station has been here before.  `GetNextId` and
+`SetNextId` read and raise the number the next message will get.
 
 **`Queue`** is about messages waiting to be forwarded.  `List` answers
 with the numbers of the messages waiting for one partner, of every

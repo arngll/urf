@@ -56,20 +56,12 @@ impl Listing {
                 Self::Expired(wire::read_lifetimes(lifetimes).map_err(|e| e.within("expired"))?)
             }
             Which::Selected(selected) => {
-                Self::selected(selected).map_err(|e| e.within("selected"))?
+                let (which, scope) =
+                    wire::read_selected(selected).map_err(|e| e.within("selected"))?;
+                Self::Selected(which, scope)
             }
             Which::Everything(v1::Everything {}) => Self::Everything,
         })
-    }
-
-    fn selected(selected: v1::Selected) -> Result<Self, Malformed> {
-        let v1::Selected { selection, scope } = selected;
-        let selection = selection.ok_or_else(|| Malformed::absent("selection"))?;
-        let scope = scope.ok_or_else(|| Malformed::absent("scope"))?;
-        Ok(Self::Selected(
-            wire::read_selection(selection).map_err(|e| e.within("selection"))?,
-            wire::read_scope(&scope).map_err(|e| e.within("scope"))?,
-        ))
     }
 
     fn list(&self, store: &Handle) -> Result<Vec<Header>, StoreError> {
@@ -220,6 +212,34 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::MarkReply {}))
     }
 
+    async fn mark_sequence(
+        &self,
+        request: Request<v1::MarkSequenceRequest>,
+    ) -> Result<Response<v1::MarkSequenceReply>, Status> {
+        let request = request.into_inner();
+        let mark = well_formed(wire::read_sequence_mark(request.mark()))?;
+        let name = well_formed(wire::read_name("name", &request.name))?;
+        let selected = request.selected.ok_or_else(|| Malformed::absent("selected"));
+        let selected = selected
+            .and_then(|selected| wire::read_selected(selected).map_err(|e| e.within("selected")));
+        let (which, scope) = well_formed(selected)?;
+        let changed =
+            asked(&self.store, move |store| store.mark_sequence(&name, &which, mark, &scope))
+                .await?;
+        Ok(Response::new(v1::MarkSequenceReply { changed: wire::count(changed) }))
+    }
+
+    async fn list_sequences(
+        &self,
+        request: Request<v1::ListSequencesRequest>,
+    ) -> Result<Response<v1::ListSequencesReply>, Status> {
+        let operator = request.into_inner().operator;
+        let operator = well_formed(wire::read_callsign("operator", &operator))?;
+        let sequences = asked(&self.store, move |store| store.sequences(&operator)).await?;
+        let sequences = sequences.iter().map(wire::sequence).collect();
+        Ok(Response::new(v1::ListSequencesReply { sequences }))
+    }
+
     async fn kill_each(
         &self,
         request: Request<v1::KillEachRequest>,
@@ -250,9 +270,13 @@ impl v1::messages_server::Messages for Messages {
 
     async fn list_categories(
         &self,
-        _: Request<v1::ListCategoriesRequest>,
+        request: Request<v1::ListCategoriesRequest>,
     ) -> Result<Response<v1::ListCategoriesReply>, Status> {
-        let categories = asked(&self.store, Handle::categories).await?;
+        let operator = request.into_inner().operator;
+        let operator = operator.map(|call| wire::read_callsign("operator", &call)).transpose();
+        let operator = well_formed(operator)?;
+        let categories =
+            asked(&self.store, move |store| store.categories(operator.as_ref())).await?;
         Ok(Response::new(v1::ListCategoriesReply {
             categories: categories.iter().map(wire::category).collect(),
         }))

@@ -17,6 +17,8 @@ service Messages {
   rpc List(ListRequest) returns (stream Header);
   rpc Search(SearchRequest) returns (SearchReply);
   rpc Mark(MarkRequest) returns (MarkReply);
+  rpc MarkSequence(MarkSequenceRequest) returns (MarkSequenceReply);
+  rpc ListSequences(ListSequencesRequest) returns (ListSequencesReply);
   rpc KillEach(KillEachRequest) returns (KillEachReply);
   rpc CountUnread(CountUnreadRequest) returns (CountUnreadReply);
   rpc ListUnreadRecipients(ListUnreadRecipientsRequest) returns (ListUnreadRecipientsReply);
@@ -260,9 +262,8 @@ message Selected {
 message Scope {
   string operator = 1;
   bool sysop = 2;
-  uint32 last_listed = 3;
-  google.protobuf.Timestamp now = 4;
-  bool killed = 5;
+  google.protobuf.Timestamp now = 3;
+  bool killed = 4;
 }
 
 message Selection {
@@ -284,6 +285,7 @@ message Selection {
     Pair or = 15;
     Selection not = 16;
     Selection reversed = 17;
+    string sequence = 18;
   }
 }
 
@@ -346,6 +348,36 @@ message Delivered {}
 
 message MarkReply {}
 
+enum SequenceMark {
+  SEQUENCE_MARK_UNSPECIFIED = 0;
+  SEQUENCE_MARK_ADD = 1;
+  SEQUENCE_MARK_DELETE = 2;
+}
+
+message MarkSequenceRequest {
+  Selected selected = 1;
+  string name = 2;
+  SequenceMark mark = 3;
+}
+
+message MarkSequenceReply {
+  uint64 changed = 1;
+}
+
+message ListSequencesRequest {
+  string operator = 1;
+}
+
+message ListSequencesReply {
+  repeated Sequence sequences = 1;
+}
+
+message Sequence {
+  string area = 1;
+  string name = 2;
+  uint64 members = 3;
+}
+
 message KillEachRequest {
   repeated uint32 ids = 1;
 }
@@ -366,7 +398,9 @@ message ListUnreadRecipientsReply {
   repeated string recipients = 1;
 }
 
-message ListCategoriesRequest {}
+message ListCategoriesRequest {
+  optional string operator = 1;
+}
 
 message ListCategoriesReply {
   repeated Category categories = 1;
@@ -377,6 +411,7 @@ message Category {
   uint64 count = 2;
   uint32 low = 3;
   uint32 high = 4;
+  uint64 new = 5;
 }
 
 message CountTrafficRequest {}

@@ -12,7 +12,6 @@
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
-use crate::session::mode::Kind;
 use crate::session::mode::Mode;
 use urf::mail::BbsConfig;
 
@@ -54,13 +53,7 @@ pub(crate) fn factory(
                 }
             };
             let _ = mail.profiles.record_login(id.operator(), mail.clock.now());
-            let bbs = match Bbs::new(*id.operator(), sysop, mail) {
-                Ok(bbs) => bbs,
-                Err(e) => {
-                    log::warn!("BBS {id}: reading the caller's profile: {e}");
-                    return Err(format!("{} is not available.\n", Kind::Bbs));
-                }
-            };
+            let bbs = Bbs::new(*id.operator(), sysop, mail);
             Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, caller))) as Box<dyn Mode>)
         })
     })
@@ -428,7 +421,7 @@ mod tests {
         let mut mode = make_bbs_mode();
         let mut state = test_state();
 
-        // First run: list messages, which sets last_listed, then /B.
+        // First run: list messages, then /B.
         let mut io = MockIo::with_input(vec!["LM", "/B"]);
         let result = mode.run(io.tty(), &mut state).await;
         assert_eq!(result, Some(Leave::Back));

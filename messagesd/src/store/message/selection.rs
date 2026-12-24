@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::{SignedDuration, Timestamp};
-use messagesd_client::message::Scope;
+use messagesd_client::message::{Scope, SequenceMark};
 use rusqlite::types::Value;
 
+use urf::types::message::sequence::Name;
 use urf::types::message::{self, Selection};
 
 macro_rules! address {
@@ -52,6 +53,11 @@ const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE
 
 const READABLE: &str = concat!("(msg_type = 'B' OR ", from_station!(), " OR ", to_station!(), ")");
 
+const MEMBER: &str = "id IN (SELECT msg_id FROM sequences WHERE operator = ? AND name = ?)";
+
+const NOT_A_MEMBER: &str =
+    "id NOT IN (SELECT msg_id FROM sequences WHERE operator = ? AND name = ?)";
+
 const AMONG: &str = "id IN (SELECT value FROM json_each(?))";
 
 #[derive(Debug, Clone)]
@@ -87,14 +93,35 @@ impl Clause {
 }
 
 pub(super) fn select(which: &Selection, scope: &Scope) -> Filter {
+    let Clause { filter, descending } = admitted(which, scope);
+    let order = if descending { "DESC" } else { "ASC" };
+    let sql = format!("SELECT * FROM message_headers WHERE {} ORDER BY id {order}", filter.sql);
+    Filter { sql, params: filter.params }
+}
+
+pub(super) fn mark(name: &Name, which: &Selection, mark: SequenceMark, scope: &Scope) -> Filter {
+    let Filter { sql, params } = admitted(which, scope).filter;
+    let sql = match mark {
+        SequenceMark::Add => format!(
+            "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
+             SELECT ?, ?, to_call, id FROM message_headers WHERE {sql}"
+        ),
+        SequenceMark::Delete => format!(
+            "DELETE FROM sequences WHERE operator = ? AND name = ? \
+             AND msg_id IN (SELECT id FROM message_headers WHERE {sql})"
+        ),
+    };
+    Filter { sql, params: [owned(name, scope), params].concat() }
+}
+
+fn owned(name: &Name, scope: &Scope) -> Vec<Value> {
+    vec![text(scope.operator.as_str()), text(name.as_str())]
+}
+
+fn admitted(which: &Selection, scope: &Scope) -> Clause {
     let base = base(scope);
-    let clause = clause(which, scope, &base);
-    let order = if clause.descending { "DESC" } else { "ASC" };
-    let sql = format!(
-        "SELECT * FROM message_headers WHERE {} AND ({}) ORDER BY id {order}",
-        base.sql, clause.filter.sql
-    );
-    Filter { sql, params: [base.params, clause.filter.params].concat() }
+    let Clause { filter, descending } = clause(which, scope, &base);
+    Clause { filter: Filter::joined(base, "AND", filter), descending }
 }
 
 fn base(scope: &Scope) -> Filter {
@@ -145,7 +172,8 @@ fn last(n: usize, of: &Clause, base: &Filter) -> Clause {
 fn filter(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
     match which {
         Selection::All => Filter::new("1", Vec::new()),
-        Selection::New => Filter::new("id > ?", vec![Value::from(i64::from(scope.last_listed.0))]),
+        Selection::New => Filter::new(NOT_A_MEMBER, owned(&Name::seen(), scope)),
+        Selection::Sequence(name) => Filter::new(MEMBER, owned(name, scope)),
         Selection::Ids(ids) => among(ids.iter().copied()),
         Selection::Listed(headers) => among(headers.iter().map(|h| h.id)),
         Selection::OlderThan(days) => older_than(*days, scope.now),

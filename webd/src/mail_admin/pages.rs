@@ -285,7 +285,6 @@ pub(crate) struct UserDetail {
     pub is_sysop: bool,
     pub is_expert: bool,
     pub last_connected: Option<jiff::Timestamp>,
-    pub last_listed: u32,
     pub flags: Flags,
     pub ssh_keys: String,
 }
@@ -303,7 +302,6 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html 
                 div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
                 div.field { label { "ZIP:" } input type="text" name="zip" value=(user.zip); }
                 div.field { label { "Page Length:" } input type="number" name="page_len" value=(user.page_len); }
-                div.field { label { "Last Listed:" } input type="number" name="last_listed" value=(user.last_listed); }
             }
             div.section {
                 h3 { "Settings" }

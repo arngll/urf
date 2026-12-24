@@ -18,6 +18,8 @@ use urf::types::user;
 use urf::types::wp;
 use userd_client::profile;
 
+use crate::message::{Category, Scope, Sequence, SequenceMark};
+
 #[derive(Clone)]
 pub struct Mail {
     pub messages: crate::message::Handle,
@@ -41,10 +43,6 @@ pub struct Bbs {
     operator: station::Callsign,
     /// Whether the user has sysop privileges.
     is_sysop: bool,
-    /// Last message ID returned by a list operation.
-    last_listed: message::Id,
-    /// Last message ID read (for next/previous navigation).
-    last_read: message::Id,
     /// Message store handle (cloned, channel-based).
     messages: crate::message::Handle,
     /// Profile store handle (cloned, channel-based).
@@ -64,30 +62,13 @@ pub struct Bbs {
 impl Bbs {
     /// Create a new BBS controller for the given callsign.
     ///
-    /// Reads the caller's profile to find where NEW begins.  The UI can then
-    /// query [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
-    /// to render a welcome message appropriate for its medium.
-    pub fn new(
-        operator: station::Callsign,
-        is_sysop: bool,
-        mail: Mail,
-    ) -> Result<Self, StoreError> {
+    /// The UI can then query [`count_new`](Self::count_new) and
+    /// [`is_sysop`](Self::is_sysop) to render a welcome message appropriate
+    /// for its medium.
+    pub fn new(operator: station::Callsign, is_sysop: bool, mail: Mail) -> Self {
         let Mail { messages, profiles, forward, config, clock } = mail;
-        let last_listed = profiles.get_or_create(&operator, clock.now())?.last_listed;
         let wp = profiles.white_pages();
-        Ok(Self {
-            operator,
-            is_sysop,
-            last_listed,
-            last_read: message::Id(0),
-            composing: None,
-            messages,
-            profiles,
-            wp,
-            forward,
-            config,
-            clock,
-        })
+        Self { operator, is_sysop, composing: None, messages, profiles, wp, forward, config, clock }
     }
 
     /// Begin composing a message of the kind and to the destination that
@@ -106,7 +87,7 @@ impl Bbs {
         &mut self,
         id: message::Id,
     ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
-        let content = match self.read(id)? {
+        let content = match self.fetch(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
@@ -141,11 +122,11 @@ impl Bbs {
     }
 
     pub fn copy_to(
-        &mut self,
+        &self,
         id: message::Id,
         to: &station::Id,
     ) -> Result<Taken<SendResult>, StoreError> {
-        let content = match self.read(id)? {
+        let content = match self.fetch(id)? {
             Read::Message(content) => content,
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
@@ -196,45 +177,55 @@ impl Bbs {
     /// id order.  Each call queries the store, so the result includes
     /// changes made since the last command.
     pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
-        let scope = crate::message::Scope {
+        self.messages.select(which, &self.scope(which))
+    }
+
+    pub fn mark(
+        &self,
+        name: &message::sequence::Name,
+        which: &message::Selection,
+        mark: SequenceMark,
+    ) -> Result<usize, StoreError> {
+        self.messages.mark_sequence(name, which, mark, &self.scope(which))
+    }
+
+    pub fn sequences(&self) -> Result<Vec<Sequence>, StoreError> {
+        self.messages.sequences(&self.operator)
+    }
+
+    fn scope(&self, which: &message::Selection) -> Scope {
+        Scope {
             operator: self.operator,
             sysop: self.is_sysop,
-            last_listed: self.last_listed,
             now: self.clock.now(),
             killed: which.killed(),
-        };
-        self.messages.select(which, &scope)
-    }
-
-    /// Record that a listing was shown, so that NEW starts after its last
-    /// message in this session and the next.
-    pub fn listed(&mut self, headers: &[message::Header]) -> Result<(), StoreError> {
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-            let mut profile = self.profiles.get_or_create(&self.operator, self.clock.now())?;
-            profile.last_listed = last.id;
-            self.profiles.put(&profile)?;
         }
-        Ok(())
-    }
-
-    /// Select messages as [`select`](Self::select) does, and record them
-    /// as listed.
-    pub fn list(&mut self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
-        let headers = self.select(which)?;
-        self.listed(&headers)?;
-        Ok(headers)
     }
 
     /// Read a message by ID.
-    pub fn read(&mut self, id: message::Id) -> Result<Read, StoreError> {
+    pub fn read(&self, id: message::Id) -> Result<Read, StoreError> {
+        let read = self.fetch(id)?;
+        if matches!(read, Read::Message(_)) {
+            self.mark_seen(id);
+        }
+        Ok(read)
+    }
+
+    fn mark_seen(&self, id: message::Id) {
+        let seen = message::sequence::Name::seen();
+        let which = message::Selection::Ids(vec![id]);
+        if let Err(e) = self.mark(&seen, &which, SequenceMark::Add) {
+            log::warn!("marking message {id} seen by {}: {e}", self.operator);
+        }
+    }
+
+    fn fetch(&self, id: message::Id) -> Result<Read, StoreError> {
         let header = self.messages.get_header(id)?;
         let Some(header) = header else { return Ok(Read::NotFound) };
         if !header.readable_by(&self.operator, self.is_sysop) {
             return Ok(Read::NotYours);
         }
         let body = self.messages.read_body(id)?;
-        self.last_read = id;
 
         // Mark personal messages as read.
         if header.msg_type == message::Type::Personal && header.dst.names(self.operator.as_str()) {
@@ -339,8 +330,8 @@ impl Bbs {
         self.profiles.known_by(query)
     }
 
-    pub fn categories(&self) -> Result<Vec<crate::message::Category>, StoreError> {
-        self.messages.categories()
+    pub fn categories(&self) -> Result<Vec<Category>, StoreError> {
+        self.messages.categories(Some(&self.operator))
     }
 
     /// Filter a new message and store it.

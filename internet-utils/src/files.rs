@@ -148,7 +148,7 @@ pub fn list(
             return Ok([Some(Entry::dir("bulletins")), personal].into_iter().flatten().collect());
         }
         VPath::Bulletins => {
-            let categories = messages.categories()?;
+            let categories = messages.categories(None)?;
             return Ok(categories.into_iter().map(|c| Entry::dir(c.name.to_string())).collect());
         }
         VPath::BulletinCategory(category) => {

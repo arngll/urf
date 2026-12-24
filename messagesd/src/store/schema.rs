@@ -60,12 +60,21 @@ CREATE TABLE IF NOT EXISTS send_queue (
     PRIMARY KEY (remote_id, msg_id)
 );
 
+CREATE TABLE IF NOT EXISTS sequences (
+    operator TEXT    NOT NULL,
+    area     TEXT    NOT NULL,
+    name     TEXT    NOT NULL,
+    msg_id   INTEGER NOT NULL REFERENCES message_headers(id),
+    PRIMARY KEY (operator, area, name, msg_id)
+) WITHOUT ROWID;
+
 CREATE INDEX IF NOT EXISTS idx_headers_to     ON message_headers(to_call);
 CREATE INDEX IF NOT EXISTS idx_headers_from   ON message_headers(from_call);
 CREATE INDEX IF NOT EXISTS idx_headers_killed ON message_headers(killed);
 CREATE INDEX IF NOT EXISTS idx_headers_bid    ON message_headers(bid);
 CREATE INDEX IF NOT EXISTS idx_headers_type   ON message_headers(msg_type);
 CREATE INDEX IF NOT EXISTS idx_send_queue_msg ON send_queue(msg_id);
+CREATE INDEX IF NOT EXISTS idx_sequences_msg  ON sequences(msg_id);
 CREATE INDEX IF NOT EXISTS idx_headers_to_nocase   ON message_headers(to_call COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_headers_from_nocase ON message_headers(from_call COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_headers_at_nocase   ON message_headers(at_bbs COLLATE NOCASE);

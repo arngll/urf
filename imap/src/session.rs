@@ -289,7 +289,7 @@ pub(crate) fn load_mailbox(
 pub(crate) fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
-    let categories = messages.categories()?;
+    let categories = messages.categories(None)?;
     Ok(std::iter::once(Mailbox::Inbox)
         .chain(
             categories

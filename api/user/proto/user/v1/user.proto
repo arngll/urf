@@ -319,10 +319,9 @@ message Profile {
   string zip = 5;
   bool expert = 6;
   uint32 page_length = 7;
-  uint32 last_listed = 8;
-  google.protobuf.Timestamp last_connected = 9;
-  google.protobuf.Timestamp created = 10;
-  uint32 connects = 11;
+  google.protobuf.Timestamp last_connected = 8;
+  google.protobuf.Timestamp created = 9;
+  uint32 connects = 10;
 }
 
 message GetProfileRequest {

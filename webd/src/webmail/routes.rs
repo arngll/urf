@@ -85,9 +85,9 @@ struct WebMailState {
 }
 
 impl WebMailState {
-    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Result<Option<Bbs>, StoreError> {
-        let Some((forward, config)) = self.bbs.as_ref() else { return Ok(None) };
-        Ok(Some(Bbs::new(
+    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Option<Bbs> {
+        let (forward, config) = self.bbs.as_ref()?;
+        Some(Bbs::new(
             *operator,
             sysop,
             messagesd_client::bbs::Mail {
@@ -97,7 +97,7 @@ impl WebMailState {
                 config: config.clone(),
                 clock: self.clock.clone(),
             },
-        )?))
+        ))
     }
 }
 
@@ -201,9 +201,8 @@ impl FromRequestParts<WebMailState> for Mailbox {
     ) -> Result<Self, Self::Rejection> {
         let Caller { operator, sysop } = Caller::from_request_parts(parts, state).await?;
         match state.bbs(&operator, sysop) {
-            Ok(Some(bbs)) => Ok(Self { caller: operator, bbs }),
-            Ok(None) => Err(no_bbs(&state.node_id).into_response()),
-            Err(e) => Err(Error::Store(e).into_response()),
+            Some(bbs) => Ok(Self { caller: operator, bbs }),
+            None => Err(no_bbs(&state.node_id).into_response()),
         }
     }
 }
@@ -348,7 +347,7 @@ async fn handle_list(
 
 async fn handle_read(
     State(state): State<WebMailState>,
-    Mailbox { mut bbs, .. }: Mailbox,
+    Mailbox { bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
@@ -612,7 +611,7 @@ async fn handle_compose_submit(
 
 async fn handle_reply(
     State(state): State<WebMailState>,
-    Mailbox { caller, mut bbs }: Mailbox,
+    Mailbox { caller, bbs }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
@@ -646,7 +645,7 @@ async fn handle_reply(
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
 async fn handle_forward(
     State(state): State<WebMailState>,
-    Mailbox { mut bbs, .. }: Mailbox,
+    Mailbox { bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
@@ -670,7 +669,7 @@ async fn handle_forward(
 
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
-    Mailbox { mut bbs, .. }: Mailbox,
+    Mailbox { bbs, .. }: Mailbox,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, Error> {
     let content = match bbs.read(id)? {

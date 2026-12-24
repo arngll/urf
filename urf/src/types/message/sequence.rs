@@ -1,5 +1,54 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
+use std::str::FromStr;
+
+const SEEN: &str = "seen";
+const NEW: &str = "new";
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Name(String);
+
+impl Name {
+    pub fn seen() -> Self {
+        Self(SEEN.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotAName {
+    #[error("a sequence's name is a letter followed by letters and digits, not {0:?}")]
+    Malformed(String),
+    #[error("new is every message not in seen, and cannot name a sequence")]
+    New,
+}
+
+impl FromStr for Name {
+    type Err = NotAName;
+
+    fn from_str(text: &str) -> Result<Self, NotAName> {
+        let starts_with_a_letter = text.starts_with(|c: char| c.is_ascii_alphabetic());
+        if !starts_with_a_letter || !text.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(NotAName::Malformed(text.to_owned()));
+        }
+        let name = text.to_ascii_lowercase();
+        if name == NEW {
+            return Err(NotAName::New);
+        }
+        Ok(Self(name))
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

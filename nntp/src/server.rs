@@ -298,7 +298,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn list_groups(&mut self, list: GroupList, wildmat: &Wildmat) -> Result<(), Error> {
-        let categories = self.messages.categories();
+        let categories = self.messages.categories(None);
         let Some(categories) = self.loaded(categories).await? else { return Ok(()) };
         let status = match list {
             GroupList::Active => "215 List of newsgroups follows",
