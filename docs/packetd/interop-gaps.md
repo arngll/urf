@@ -25,12 +25,16 @@ link runs at modulo 128.  The same tests reproduce the kernel's
 departures from the standards that [the
 errata](../design/linux-ax25-errata.md) list.
 
-The Direwolf tests (`interop/tests/direwolf/packetd`) run against a
-corrected copy of Direwolf 1.8.2.  They reach Direwolf over a network
-KISS channel, and Direwolf as released runs connected mode only on the
-channels of its own modems.  Its link layer is not changed;
-[tools.md](../design/tools.md) says what is.  A test against an
-unmodified Direwolf, over audio, has still to be written.
+Most of the Direwolf tests (`interop/tests/direwolf/packetd`) run
+against a corrected copy of Direwolf 1.8.2.  They reach Direwolf over a
+network KISS channel, and Direwolf as released runs connected mode only
+on the channels of its own modems.  Its link layer is not changed;
+[tools.md](../design/tools.md) says what is.  The others
+(`packetd/audio.rs`) run against Direwolf 1.7 as Debian packages it, and
+reach it over audio.  timberwolf is packetd's modem there, and both
+modems run in the Linux guest.  They place a call from each end and send
+a UI frame each way.  They lose no frames, so recovery over audio has
+not been shown.
 
 Direwolf does not answer an XID from a station with which it has no
 link.  A call from packetd therefore waits out two XIDs before it sends

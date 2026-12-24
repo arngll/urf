@@ -71,7 +71,8 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
-needs_direwolf='binary_id(interop::direwolf)'
+over_audio='(binary_id(interop::direwolf) & test(/^packetd::audio::/))'
+needs_direwolf="(binary_id(interop::direwolf) & not $over_audio)"
 built_with_libax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_libax25::/))'
 needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|built_with_librax25|libax25|answer|datagram)::/))'
 needs_ax25apps='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|call|listen|netrom|rose|axctl|ax25mond|ax25rtd)::/))'
@@ -79,7 +80,7 @@ needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_li
 needs_fakeroot='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|user_access|axspawn|axwrapper|axgetput|ttylinkd)::/))'
 needs_fpac="(binary_id(interop::fpac) | $built_with_libax25)"
 needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_librax25::/))'
-needs_linux_vm='binary_id(interop::linux)'
+needs_linux_vm="(binary_id(interop::linux) | $over_audio)"
 
 usage() {
   jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, libax25, fpac or ours"}'

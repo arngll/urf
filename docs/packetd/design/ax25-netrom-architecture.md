@@ -4665,6 +4665,24 @@ it takes an AGW port no higher than 49151, and it cuts a configuration
 file's path short at about a hundred characters, so the file goes in a
 short directory in `/tmp`.
 
+The tests in `interop/tests/direwolf/packetd/audio.rs` put the two on
+the same audio instead.  packetd's port is a channel of timberwolf, and
+timberwolf and Direwolf both run in the Linux guest, so that the tests
+need no sound card of the host's and find the same one on every machine.
+Each opens one end of the card that the guest's `snd-aloop` module
+provides, where what one program plays the other captures.  The card
+keeps time as a real one does, which timberwolf's capture needs.
+packetd stays on the host.  ssh forwards timberwolf's socket and
+Direwolf's AGW port to it, and `Modems` in the library `interop` is the
+one type that knows where the two programs run.  The timberwolf is the
+one built on the host, copied with the loader and libraries that `ldd`
+names for it, because the guest's glibc is older.  The Direwolf is
+Debian's, unmodified, on a channel of its own modem.  At 1200 bit/s a
+frame takes up to a second or more of real time, and each end waits for
+the channel to clear, so these tests wait three minutes for what the
+others give one.  They do not assert the whole exchange of frames,
+because a timer that expires over a slow channel repeats some of it.
+
 What the Direwolf tests found.  Direwolf makes link state only for a
 SABM or a SABME, and it ignores an XID command from a station it has no
 link with, where C4.1 has a station answer DM.  A call packetd places

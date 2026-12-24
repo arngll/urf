@@ -13,6 +13,18 @@ pub fn unnumbered(frames: &[Frame]) -> Vec<String> {
         .collect()
 }
 
+pub fn ui(frames: &[Frame]) -> Vec<String> {
+    frames
+        .iter()
+        .filter(|frame| matches!(frame.control, ControlField::U { kind: UnnumberedKind::Ui, .. }))
+        .map(|frame| {
+            let pid = frame.pid.map_or(0, u8::from);
+            let text = String::from_utf8_lossy(&frame.info);
+            format!("{}>{} pid {pid:02x} {text}", frame.src, frame.dst)
+        })
+        .collect()
+}
+
 pub fn information(frames: &[Frame], src: &str) -> Vec<String> {
     frames
         .iter()

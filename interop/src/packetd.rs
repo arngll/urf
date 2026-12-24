@@ -152,6 +152,18 @@ pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
     (from, dial)
 }
 
+pub fn ax25_ui(dst: &str, src: &str, port: &str, info: &'static [u8]) -> ax25::Send {
+    ax25::Send {
+        port: port_named(port),
+        source: station(src),
+        destination: station(dst),
+        via: ax25::Path::DIRECT,
+        pid: ax25::ClientPid::TEXT,
+        info: bytes::Bytes::from_static(info),
+        mode: None,
+    }
+}
+
 pub fn netrom_dial(node: &str, user: &str) -> (netrom::Name, netrom::Dial) {
     let dial = netrom::Dial {
         destination: netrom::Called::Node(station(node)),

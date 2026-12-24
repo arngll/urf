@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
 use std::time::Duration;
 
-use tempfile::TempDir;
-use testkit::process::env_path;
+use testkit::polled;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use urf::types::ax25::Frame;
@@ -12,19 +10,19 @@ use urf::wire::calls::Ax25;
 use urf::wire::monitor::Observed;
 
 use crate::packetd::agw::Agw;
+use crate::packetd::direwolf::logged;
 use crate::packetd::frames::xids;
-use crate::packetd::lossy::{self, Lost};
+use crate::packetd::lossy::Lost;
+use crate::packetd::media::{Joined, Medium, Programs};
 use interop::packetd::{
-    Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
-    bins, connected, free_ports, listening, log_dir, spawn, tail, watch, write_file,
+    LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen, ax25_ui, bins, client_at,
+    connected, listening, log_dir, watch,
 };
 
 pub const PACKETD: &str = "K1URF";
 pub const DIREWOLF: &str = "DW1LNK";
-const PORT: &str = "direwolf";
+pub const PORT: &str = "direwolf";
 
-const CHANNEL: u8 = 5;
-const HIGHEST_AGW_PORT: u16 = 49_151;
 const QUIET: Duration = Duration::from_secs(5);
 
 pub struct Pair {
@@ -33,18 +31,17 @@ pub struct Pair {
     pub agw: Agw,
     frames: Receiver<Observed>,
     seen: Vec<Observed>,
-    dir: LogDir,
-    _root: TempDir,
-    _packetd: Packetd,
-    _direwolf: ChildGuard,
-    _axinetd: ChildGuard,
+    _dir: LogDir,
+    packetd: Packetd,
+    programs: Programs,
+    patience: Duration,
 }
 
 #[derive(Default)]
 pub struct Setup {
     peers: String,
     neighbor: Option<String>,
-    lost: Option<Lost>,
+    medium: Medium,
 }
 
 impl Setup {
@@ -61,18 +58,19 @@ impl Setup {
     }
 
     pub fn losing(mut self, lost: Lost) -> Self {
-        self.lost = Some(lost);
+        self.medium = Medium::Tnc { lost: Some(lost) };
+        self
+    }
+
+    pub fn over_audio(mut self) -> Self {
+        self.medium = Medium::Audio;
         self
     }
 
     pub fn start(self) -> Pair {
         let dir = log_dir();
         let bins = bins();
-        let (mut axinetd, modem) =
-            Axinetd::serving().kiss_listen(PORT, 0).start(&bins, &dir.join("axinetd.log"));
-        let kiss = axinetd.bound(&format!("channel.{PORT}"), Duration::from_secs(10)).port();
-        let tnc = self.lost.map_or(kiss, |lost| lossy::between(kiss, lost));
-        let (direwolf, root, agw) = direwolf(&dir, tnc);
+        let Joined { modem, agw, patience, programs } = self.medium.join(&bins, &dir);
 
         let config = Station::new(PACKETD, &modem).port(PORT, PORT).block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);
@@ -88,31 +86,12 @@ impl Setup {
             agw,
             frames,
             seen: Vec::new(),
-            dir,
-            _root: root,
-            _packetd: packetd,
-            _direwolf: direwolf,
-            _axinetd: axinetd,
+            _dir: dir,
+            packetd,
+            programs,
+            patience,
         }
     }
-}
-
-fn direwolf(dir: &Path, tnc: u16) -> (ChildGuard, TempDir, Agw) {
-    let [agw_port, audio] = free_ports();
-    assert!(agw_port <= HIGHEST_AGW_PORT, "Direwolf takes no AGWPORT above {HIGHEST_AGW_PORT}");
-    let config = format!(
-        "ADEVICE udp:{audio} null\nCHANNEL 0\nAGWPORT {agw_port}\nKISSPORT 0\nNCHANNEL {CHANNEL} 127.0.0.1 {tnc}\n"
-    );
-    let root = tempfile::Builder::new().prefix("direwolf-").tempdir_in("/tmp").unwrap();
-    let config = write_file(root.path(), "direwolf.conf", &config);
-    let child = spawn(
-        &env_path("DIREWOLF_BIN"),
-        &["-c", config.to_str().unwrap(), "-t", "0", "-d", "c"],
-        &dir.join("direwolf.log"),
-    );
-    let mut agw = Agw::attach(testkit::connect(agw_port, Duration::from_secs(20)), CHANNEL);
-    agw.register(DIREWOLF);
-    (child, root, agw)
 }
 
 impl Pair {
@@ -131,23 +110,47 @@ impl Pair {
         call
     }
 
+    pub fn packetd_sends_ui(&self, info: &'static [u8]) {
+        let ui = ax25_ui(DIREWOLF, PACKETD, PORT, info);
+        let client = self.within("the registration", client_at(&self.sessions));
+        let sent = self.within("packetd's UI frame", client.send(ui));
+        sent.expect("packetd takes the UI frame");
+    }
+
+    pub fn direwolf_prints(&self, header: &str) -> String {
+        let printed = polled(self.patience, || {
+            let printed = self.programs.direwolf_printed();
+            let (whole_lines, _) = printed.rsplit_once('\n')?;
+            let (_, text) = whole_lines.lines().find_map(|line| line.split_once(header))?;
+            Some(text.to_owned())
+        });
+        printed.unwrap_or_else(|| panic!("Direwolf never printed {header:?}\n{}", self.log()))
+    }
+
     pub fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
+        let patience = self.patience;
         self.runtime
-            .block_on(async { tokio::time::timeout(Duration::from_secs(60), future).await })
-            .unwrap_or_else(|_| panic!("{what} did not finish within a minute\n{}", self.log()))
+            .block_on(async { tokio::time::timeout(patience, future).await })
+            .unwrap_or_else(|_| panic!("{what} did not finish within {patience:?}\n{}", self.log()))
     }
 
     pub fn await_packetds_xid(&mut self) {
+        self.await_frames("packetd's XID", |frames| !xids(frames, PACKETD).is_empty());
+    }
+
+    pub fn await_frames(&mut self, what: &str, came: impl Fn(&[Frame]) -> bool) -> Vec<Frame> {
+        let patience = self.patience;
         let (seen, frames) = (&mut self.seen, &mut self.frames);
-        let answered = self.runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(60), async {
-                while xids(&ax25_frames(seen), PACKETD).is_empty() {
+        let awaited = self.runtime.block_on(async {
+            tokio::time::timeout(patience, async {
+                while !came(&ax25_frames(seen)) {
                     seen.push(frames.recv().await.expect("packetd's monitor stays open"));
                 }
             })
             .await
         });
-        assert!(answered.is_ok(), "packetd sent no XID within a minute\n{}", self.log());
+        assert!(awaited.is_ok(), "{what} did not come within {patience:?}\n{}", self.log());
+        ax25_frames(&self.seen)
     }
 
     pub fn frames(&mut self) -> Vec<Frame> {
@@ -161,7 +164,6 @@ impl Pair {
     }
 
     pub fn log(&self) -> String {
-        let logs = ["packetd.log", "direwolf.log"];
-        logs.map(|log| format!("{log}:\n{}", tail(&self.dir.join(log)))).join("\n")
+        format!("{}\n{}", logged(&self.packetd.child), self.programs.log())
     }
 }

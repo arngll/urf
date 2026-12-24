@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 const ADDRESS: usize = 10;
@@ -22,15 +22,18 @@ pub struct Message {
 }
 
 impl Agw {
-    pub fn attach(stream: TcpStream, channel: u8) -> Self {
-        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-        Self { stream, channel }
-    }
-
-    pub fn register(&mut self, call: &str) {
-        self.send('X', call, "", b"");
+    pub fn registered(at: SocketAddr, channel: u8, call: &str, patience: Duration) -> Self {
+        let stream = testkit::until(
+            Duration::from_secs(20),
+            |e| format!("Direwolf's AGW port at {at} takes no connection: {e}"),
+            || TcpStream::connect(at),
+        );
+        stream.set_read_timeout(Some(patience)).unwrap();
+        let mut agw = Self { stream, channel };
+        agw.send('X', call, "", b"");
         let registered = Message { kind: 'X', from: call.into(), to: String::new(), data: vec![1] };
-        assert_eq!(self.next(), registered);
+        assert_eq!(agw.next(), registered);
+        agw
     }
 
     pub fn call(&mut self, local: &str, remote: &str) {
@@ -39,6 +42,10 @@ impl Agw {
 
     pub fn say(&mut self, local: &str, remote: &str, data: &[u8]) {
         self.send('D', local, remote, data);
+    }
+
+    pub fn send_ui(&mut self, local: &str, remote: &str, data: &[u8]) {
+        self.send('M', local, remote, data);
     }
 
     pub fn hang_up(&mut self, local: &str, remote: &str) {

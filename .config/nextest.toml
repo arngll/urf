@@ -35,7 +35,7 @@ linux = { max-threads = 1 }
 default-filter = 'package(interop)'
 
 [[profile.interop.overrides]]
-filter = 'binary_id(interop::linux)'
+filter = 'binary_id(interop::linux) or (package(interop) and test(/^packetd::audio::/))'
 test-group = 'linux'
 
 [[profile.interop.overrides]]

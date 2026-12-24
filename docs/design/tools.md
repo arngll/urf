@@ -122,7 +122,18 @@ coverage run goes to the coverage target directory.
 `linux-vm.sh status|start|stop` is not a check itself; `interop.sh`
 calls it.  The guest is kept in the directory that `LINUX_VM` names,
 `/home/cross/tmp/linux-vm` by default.  The README there says what the
-image holds and how QEMU runs it; the script does not build it.
+image holds and how QEMU runs it; the script does not build it.  Besides
+gcc and the AX.25 tools, the tests over audio need two things of the
+guest: Debian's `direwolf` package, and a kernel that has the
+`snd-aloop` module.  The script does not look for either.  Those tests
+run `interop/src/guest/files/audio.sh` in the guest, which fails and
+names whichever is missing.
+
+`audio.sh` loads `snd-aloop` with `timer_source=hrtimer`, and loads it
+again if it is there with another source.  The module's own timer runs
+on the kernel's tick, which in the guest comes 250 times a second.  With
+that timer timberwolf logged 73 overruns and underruns in 34 seconds and
+lost frames, and with the high-resolution timer most runs had none.
 
 `status` reports whether the directory is there, whether the guest's
 QEMU is running, and whether the guest answers ssh.  It exits 0 only when
@@ -204,8 +215,9 @@ them, and because with DNS-SD Direwolf would announce itself on the
 local network.  `DIREWOLF_BIN`, if set, names a built `direwolf` to use
 instead.  When there is no source, or the build fails, or `DIREWOLF_BIN`
 names nothing that can be run, the script does not run the tests of
-`interop::direwolf`.  It lists them under `tests.missing_dependency`,
-with the reason under `missing`, as it does for LinBPQ's tests.
+`interop::direwolf`, apart from those over audio.  It lists them under
+`tests.missing_dependency`, with the reason under `missing`, as it does
+for LinBPQ's tests.
 
 The tests run against a corrected Direwolf.  Its `NCHANNEL` command maps
 a channel to a KISS TNC reached over TCP, which lets packetd reach
@@ -231,7 +243,12 @@ Because of these edits, Direwolf in the tests differs in two ways from
 Direwolf on the air.  A request to seize a channel is granted at once,
 so Direwolf acknowledges sooner than it would if it had to wait for a
 radio channel to clear.  Also, nothing reports the channel busy, so
-Direwolf never pauses T1.
+Direwolf never pauses T1.  Neither applies to the tests in
+`interop/tests/direwolf/packetd/audio.rs`.  They run the Direwolf that
+is installed in the Linux guest, uncorrected, on a channel of its own
+modem, where it hears packetd over audio.  They therefore need the guest
+and not `DIREWOLF_BIN`, and when there is no guest the script lists them
+under `tests.missing_dependency` with the tests of `interop::linux`.
 
 A `DIREWOLF_BIN` without the correction makes the tests fail, because
 Direwolf refuses the callsign they register.  If the copy in the cache
