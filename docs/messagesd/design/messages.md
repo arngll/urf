@@ -214,6 +214,12 @@ A call has thirty seconds to be answered.  After that the method returns
 an error, as it does when the connection fails, and the caller treats it
 as it does any other failure of a store.
 
+Housekeeping has no such limit.  How long a run takes depends on the size
+of the store and on how fast `userd` answers, and `messagesd` finishes it
+whether or not the caller still waits, so a caller that gave up would
+report a run that succeeded as one that failed.  It waits until
+`messagesd` answers or the connection fails.
+
 ## When messagesd restarts
 
 The databases are on disk, and each request that changes them is one

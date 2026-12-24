@@ -127,9 +127,11 @@ impl Bridge {
 
     async fn run_housekeeping(&self) -> Result<HousekeepingResult, StoreError> {
         let request = v1::RunHousekeepingRequest {};
-        let reply =
-            self.ask(|mut client| async move { client.run_housekeeping(request).await }).await?;
-        wire::replied(codec::read_housekept(&reply))
+        let mut client = self.client();
+        let asked =
+            self.calls.ask_without_limit(async move { client.run_housekeeping(request).await });
+        let reply = asked.await.map_err(|error| wire::failed(&error))?;
+        wire::replied(codec::read_housekept(reply.get_ref()))
     }
 
     fn configured(

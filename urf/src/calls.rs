@@ -77,6 +77,14 @@ impl Calls {
         answered(asked.await.map_err(|_| Error::Gone)?, within)
     }
 
+    pub async fn ask_without_limit<T: Send + 'static>(
+        &self,
+        call: impl Future<Output = Result<T, Status>> + Send + 'static,
+    ) -> Result<T, Error> {
+        let answer = self.running.runtime.spawn(call).await.map_err(|_| Error::Gone)?;
+        answer.map_err(|status| Error::Refused(Box::new(status)))
+    }
+
     pub fn run<T: Send + 'static>(
         &self,
         call: impl Future<Output = Result<T, Status>> + Send + 'static,
