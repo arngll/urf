@@ -381,6 +381,21 @@ for an AGWPE server and a WAMPES node.  They do not compile with
 come with the same collection of packages, cannot be built with librax25
 either, for the same reason.
 
+A program that builds is not always a program that is linked with the
+library.  The sockets are librax25's, so a program has them only if
+librax25 is in its process, and a package's build links `-lax25` only
+into the programs that call one of `libax25`'s functions.  ax25-tools'
+`ttylinkd`, `axgetput`, `bget` and `bput` call none: the first takes the
+socket `ax25d` gives it and asks `getpeername()` who is calling, and the
+other three read and write their standard input and output.  Built from
+source they are linked with the C library alone.  `ttylinkd` then sees
+the Unix-domain socket underneath, does not know the family of the
+address `getpeername()` returns, and exits.  With the kernel's sockets
+this did not matter, because the kernel had them whatever a program was
+linked with.  Such a program is run with librax25 preloaded, as a
+program built for `libax25` is, or its link is made to name the library
+(`-Wl,--no-as-needed -lax25`).
+
 ## Differences from libax25
 
 For well-formed input librax25 does what `libax25` does.  The table

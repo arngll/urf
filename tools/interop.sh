@@ -62,7 +62,7 @@
 # wider the window for something else to take one.
 cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 
-unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME PROGRAMS_BUILT_WITH
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
@@ -460,6 +460,11 @@ waiting=
 [ -z "$linux_vm_missing" ] || waiting="${waiting:+$waiting | }$needs_linux_vm"
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
+programs="($needs_ax25apps | $needs_ax25tools | $needs_fpac)"
+[ -z "$fakeroot_missing" ] || programs="$programs & not ($needs_fakeroot)"
+programs_missing="$libax25_missing$ax25apps_librax25_missing"
+programs_missing="$programs_missing$ax25tools_librax25_missing$fpac_librax25_missing"
+
 export PACKETD_BIN="$target/debug"
 
 if [ -z "${PACKETD_TEST_LOGS-}" ]; then
@@ -480,17 +485,31 @@ list() {
       '{reason: $reason, test: .} + if $needs == "" then {} else {needs: $needs} end'
 }
 
+live_tests() {
+  # shellcheck disable=SC2086
+  cargo nextest run $selection --run-ignored only -E "$1" --test-threads 1 \
+    --cargo-message-format json --message-format libtest-json-plus 2>"$log"
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+    "$(tail -n 30 "$log" | jq -Rs .)"
+}
+
+selects_lsockemud() {
+  list 'all()' selected | grep -q '"test":"lsockemud::'
+}
+
 {
   cargo build --workspace --bins --message-format json 2>"$log"
   status=$?
   printf '{"reason":"build","status":%d,"stderr":%s}\n' "$status" \
     "$(tail -n 30 "$log" | jq -Rs .)"
   if [ "$status" -eq 0 ]; then
-    # shellcheck disable=SC2086
-    cargo nextest run $selection --run-ignored only -E "$run" --test-threads 1 \
-      --cargo-message-format json --message-format libtest-json-plus 2>"$log"
-    printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
-      "$(tail -n 30 "$log" | jq -Rs .)"
+    live_tests "$run"
+    if [ -z "$programs_missing" ] && selects_lsockemud; then
+      (
+        export PROGRAMS_BUILT_WITH=librax25
+        live_tests "$programs"
+      ) | jq -c '{reason: "built_with_librax25", message: .}'
+    fi
   fi
   list "$skip" skipped
   [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
@@ -513,7 +532,9 @@ list() {
   --arg ax25tools_librax25 "$ax25tools_librax25_missing" \
   --arg fpac_librax25 "$fpac_librax25_missing" '
   include "test-report";
-  . as $in
+  [.[] | select(.reason == "built_with_librax25") | .message] as $built_with_librax25
+  | map(select(.reason != "built_with_librax25"))
+  | . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      direwolf: env.DIREWOLF_BIN,
@@ -534,4 +555,10 @@ list() {
   | .tests.skipped = [$in[] | select(.reason == "skipped") | .test]
   | .tests.missing_dependency = [$in[] | select(.reason == "missing_dependency") | {test, needs}]
   | .blocked = (.blocked or (.missing | length) > 0)
+  | if $built_with_librax25 == [] then . else
+      ($built_with_librax25 | report) as $second
+      | .built_with_librax25 = (($second.tests | {passed, failed, failures})
+                                + {nextest: $second.nextest})
+      | .blocked = (.blocked or $second.blocked)
+    end
   | ., if .blocked then "" | halt_error(2) else empty end'

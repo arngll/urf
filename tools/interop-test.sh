@@ -16,7 +16,7 @@
 cd "$(dirname "$0")/.." || exit 1
 
 unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC DIREWOLF_BIN DIREWOLF_SRC \
-  LINUX_VM FIXTURE_VM PACKETD_TEST_LOGS
+  LINUX_VM FIXTURE_VM PACKETD_TEST_LOGS FIXTURE_FAILS_WITH
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
@@ -24,7 +24,7 @@ f=$fixture
 mkdir -p "$f/tools" "$f/packetd/src" "$f/packetd/tests" "$f/twgpu/src" \
   "$f/twmodem/src" "$f/twmodem/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
   "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/stationd/tests" \
-  "$f/ipgated/src" "$f/ipgated/tests" || exit 1
+  "$f/ipgated/src" "$f/ipgated/tests" "$f/lsockemud/src" "$f/lsockemud/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
 mkdir -p "$f/librax25/src" "$f/librax25/include/netax25" || exit 1
 cp librax25/install.sh "$f/librax25/" || exit 1
@@ -70,10 +70,10 @@ chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
-members = ["packetd", "stationd", "ipgated", "librax25", "twgpu", "twmodem"]
+members = ["packetd", "stationd", "ipgated", "librax25", "lsockemud", "twgpu", "twmodem"]
 resolver = "2"
 EOF
-for p in packetd stationd ipgated librax25 twgpu twmodem; do
+for p in packetd stationd ipgated librax25 lsockemud twgpu twmodem; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$p" \
     >"$f/$p/Cargo.toml"
 done
@@ -81,6 +81,7 @@ printf '[lib]\nname = "rax25"\ncrate-type = ["cdylib"]\n' >>"$f/librax25/Cargo.t
 : >"$f/twmodem/src/lib.rs"
 : >"$f/stationd/src/lib.rs"
 : >"$f/ipgated/src/lib.rs"
+: >"$f/lsockemud/src/lib.rs"
 echo 'fn main() {}' >"$f/packetd/src/main.rs"
 cat >"$f/packetd/src/lib.rs" <<'EOF'
 #[test]
@@ -317,6 +318,37 @@ printf 'compile_error!("no librax25");\n' >"$f/librax25/src/lib.rs"
 ax_no_librax25=$(run ax-no-librax25 LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
 : >"$f/librax25/src/lib.rs"
 
+for t in call listen netrom rose axctl ax25mond ax25rtd ax25d beacon user_access user_call axparms \
+  nrparms rsparms mheardd axspawn netromd attach kissparms rxecho axwrapper axgetput ttylinkd fpac; do
+  cat >"$f/lsockemud/tests/$t.rs" <<'EOF'
+#[test]
+#[ignore]
+fn runs_a_program() {
+    let fails_with = std::env::var("FIXTURE_FAILS_WITH");
+    let fails = fails_with.is_ok() && fails_with == std::env::var("PROGRAMS_BUILT_WITH");
+    assert!(!(fails && env!("CARGO_CRATE_NAME") == "call"));
+}
+EOF
+done
+for t in built_with_librax25 libax25 answer datagram; do
+  cat >"$f/lsockemud/tests/$t.rs" <<'EOF'
+#[test]
+#[ignore]
+fn runs_in_the_first_pass_only() {
+    assert!(std::env::var_os("PROGRAMS_BUILT_WITH").is_none());
+}
+EOF
+done
+for c in both-builds librax25-fails no-librax25-fpac; do stub_libraries "$c"; done
+rm -r "$f/tmp-no-librax25-fpac/fpac-interop-v4.2.2-librax25-$headers" || exit 1
+both_builds=$(run both-builds LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+  PROGRAMS_BUILT_WITH=librax25)
+librax25_fails=$(run librax25-fails LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+  FIXTURE_FAILS_WITH=librax25)
+no_librax25_fpac=$(run no-librax25-fpac LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
+  FPAC_SRC="$f/nonexistent")
+rm "$f/lsockemud/tests/"*.rs
+
 cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
 #[test]
 #[ignore]
@@ -369,6 +401,8 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson ax_stale "$ax_stale" --argjson ax_no_listen "$ax_no_listen" \
   --argjson ax_no_axctl "$ax_no_axctl" --argjson ax_other "$ax_other" \
   --argjson ax_librax25 "$ax_librax25" --argjson ax_no_librax25 "$ax_no_librax25" \
+  --argjson both_builds "$both_builds" --argjson librax25_fails "$librax25_fails" \
+  --argjson no_librax25_fpac "$no_librax25_fpac" \
   --arg headers "$headers" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
@@ -392,6 +426,12 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def direwolf: {status, passed: .report.tests.passed, failed: .report.tests.failed,
                  direwolf: .report.direwolf, missing: .report.missing.direwolf,
                  missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
+  def two_passes: {status, blocked: .report.blocked, missing: .report.missing,
+                   passed: .report.tests.passed, failed: .report.tests.failed,
+                   built_with_librax25: (.report.built_with_librax25
+                     | if . == null then null
+                       else {passed, failed, failures: [.failures[].name | split("$")[0]],
+                             nextest: .nextest.status} end)};
   def ax25: {status, missing: .report.missing, apps, tools};
   def apps: ["bin/call", "bin/listen", "sbin/ax25mond", "sbin/ax25rtctl", "sbin/ax25rtd"];
   def tools: ["bin/axgetput", "bin/bget", "bin/bput", "bin/mheard", "sbin/ax25_call", "sbin/ax25d",
@@ -515,6 +555,23 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       ax25apps_librax25: "ax25-apps needs librax25, which is missing",
                       ax25tools_librax25: "ax25-tools needs librax25, which is missing",
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
+    {name: "the tests of ax25-apps, ax25-tools and FPAC run a second time, built with librax25, and are reported apart",
+     got: ($both_builds | two_passes),
+     want: {status: 0, blocked: false, missing: {}, passed: 37, failed: 0,
+            built_with_librax25: {passed: 24, failed: 0, failures: [], nextest: 0}}},
+    {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
+     got: ($librax25_fails | two_passes),
+     want: {status: 2, blocked: true, missing: {}, passed: 37, failed: 0,
+            built_with_librax25: {passed: 23, failed: 1, failures: ["lsockemud::call"], nextest: 100}}},
+    {name: "with one of the packages not built with librax25, the second pass does not run",
+     got: ($no_librax25_fpac | two_passes),
+     want: {status: 2, blocked: true,
+            missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
+            passed: 37, failed: 0, built_with_librax25: null}},
+    {name: "with no test of lsockemud among those run, there is no second pass",
+     got: ($cached | two_passes),
+     want: {status: 0, blocked: false, missing: {}, passed: 9, failed: 0,
+            built_with_librax25: null}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),
      want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},

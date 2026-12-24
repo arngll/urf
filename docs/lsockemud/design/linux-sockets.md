@@ -2441,9 +2441,41 @@ are named after librax25's headers as well as
 the commit, so a change to the headers builds the packages again.  A
 change to the library alone does not, because the programs load it from
 the directory it is installed in.  A build that fails is reported as a
-missing dependency.  One test runs `call` from the build of ax25-apps,
-with nothing preloaded, and it must exchange text with a station as the
-`call` built with `libax25` does.
+missing dependency.
+
+The tests that run programs of these three packages run twice, in two
+passes.  In the first pass each program is the one linked with
+`libax25`, and librax25 is preloaded into it.  The preloaded library
+comes first, so the program's calls to `libax25`'s functions reach
+librax25's versions of them as well, and the pass shows that a binary
+built for `libax25` works unmodified.  In the second pass each program
+is the one built with librax25, and librax25 is not preloaded.  The
+program was compiled with the structures, constants and macros of
+librax25's own headers, and `libax25` is not in the process, so this
+pass shows that librax25 can take `libax25`'s place when a program is
+built from source.  Both passes run the same tests with the same
+expected results.  A result that differs between them is a defect to
+find, so no test asks which pass it is in before it checks one.
+
+The script sets `PROGRAMS_BUILT_WITH` to `librax25` for the second pass,
+and the tests' shared support module chooses the programs and the
+preload from it.  Two of the tests' own tools stay the same in both
+passes.  `cat`, which reads the files under `/proc/net`, is linked with
+neither library and always has librax25 preloaded, and a small library
+that catches what a daemon writes to `syslog` is preloaded into the
+daemons.  `ttylinkd` has librax25 preloaded in both passes as well.  It
+calls none of `libax25`'s functions, so ax25-tools' build links it with
+the C library alone, and built from source it has the sockets only when
+librax25 is preloaded
+([libax25-api](libax25-api.md#building-a-program-from-source)).
+
+The script chooses the second pass's tests by test binary: every one
+that runs a program of the three packages.  `libax25`, `answer` and
+`datagram`, which run only C programs of ours, are in the first pass
+only, and so is `built_with_librax25`, whose one test always runs the
+`call` built with librax25.  `netrom` and `rose` have tests of `call`
+beside tests of C programs of ours, so those C programs run in both
+passes, although nothing about them changes between the two.
 
 From ax25-apps the programs are `call`, `listen`, `ax25mond`, `ax25rtd`
 and `ax25rtctl`.  From ax25-tools they are those that open an AX.25,

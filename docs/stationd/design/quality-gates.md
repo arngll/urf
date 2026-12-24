@@ -113,6 +113,10 @@ it. `tools/interop-test.sh` runs it on a fixture workspace of ignored
 tests, one of which kills nextest when asked. It requires the three
 tests that passed before the kill to be counted and nextest status 137.
 It also runs it with a config nextest rejects (96, with its reason).
+The fixture's lsockemud has a test for each program test that runs a
+second time with programs built with librax25. A test that fails only in
+that pass must block the run and be listed under `built_with_librax25`,
+with none failed under `tests`.
 
 `tools/verify-build.sh` runs `tools/lint.sh` and `tools/test.sh` rather
 than repeating their steps, on the crates `-p` names or on the whole

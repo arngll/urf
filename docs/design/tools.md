@@ -164,6 +164,17 @@ librax25 is installed in `LIBRAX25_PREFIX`.
 [linux-sockets](../lsockemud/design/linux-sockets.md#testing) describes
 both builds.
 
+After the run of all the live tests, the script runs those that use the
+three packages a second time, with `PROGRAMS_BUILT_WITH` set to
+`librax25`, which has them run the second builds.  The report keeps the
+two apart.  `tests` counts the first pass alone, and
+`built_with_librax25` has the second pass's `passed`, `failed` and
+`failures`, with nextest's status under `nextest`.  A failure in either
+pass blocks.  The second pass does not run when `libax25` or one of the
+second builds is missing, which blocks and is reported under `missing`,
+or when `-p` leaves lsockemud out.  The report then has no
+`built_with_librax25`.
+
 `interop.sh` has every test keep the logs of the processes it starts.
 It sets `PACKETD_TEST_LOGS` to `interop-logs` in its cache, empties that
 directory when a run begins, and names it as `test_logs` in its report.
