@@ -6,7 +6,7 @@ use protocol::netrom::routing::Via;
 use urf::types::arngll;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
-use urf::types::rose::{Address, Prefix};
+use urf::types::rose::{Address, MaxCalls, Prefix};
 use urf::types::station;
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
@@ -174,6 +174,7 @@ pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
     pub(crate) netrom: Option<NeighborSettings>,
+    pub(crate) max_calls: Option<MaxCalls>,
     pub(crate) options: NeighborOptions,
 }
 

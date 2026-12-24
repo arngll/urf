@@ -46,6 +46,7 @@ impl Change {
                     via,
                     mode: None,
                     netrom: None,
+                    max_calls: None,
                     options: NeighborOptions::default(),
                 };
                 add_ax25(packetd, given).await
@@ -58,6 +59,7 @@ impl Change {
                     via,
                     mode: None,
                     netrom: None,
+                    max_calls: None,
                     options: NeighborOptions::default(),
                 };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
@@ -114,6 +116,7 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             via,
             mode: None,
             netrom: None,
+            max_calls: None,
             options: NeighborOptions::default(),
         };
         packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;

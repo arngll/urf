@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use crate::packet::{Error, Handle};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
+use crate::types::rose::MaxCalls;
 use crate::types::station::Id;
 use crate::types::{arngll, port};
 use crate::wire::ax25::Path;
@@ -45,6 +46,7 @@ pub struct PortNeighbor {
     pub address: Id,
     pub via: Path,
     pub mode: Option<Mode>,
+    pub max_calls: Option<MaxCalls>,
     pub options: NeighborOptions,
 }
 
@@ -150,8 +152,15 @@ fn same(a: &Neighbor, b: &Neighbor) -> bool {
 }
 
 fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
-    let options = NeighborOptions::default();
-    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom, options }
+    Neighbor {
+        port: port.clone(),
+        address,
+        via: Path::DIRECT,
+        mode: None,
+        netrom,
+        max_calls: None,
+        options: NeighborOptions::default(),
+    }
 }
 
 fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
@@ -176,9 +185,10 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Ve
 }
 
 fn listed(port: &Port) -> impl Iterator<Item = Neighbor> {
-    port.neighbors.iter().map(|PortNeighbor { address, via, mode, options }| Neighbor {
+    port.neighbors.iter().map(|PortNeighbor { address, via, mode, max_calls, options }| Neighbor {
         via: via.clone(),
         mode: *mode,
+        max_calls: *max_calls,
         options: options.clone(),
         ..neighbor(*address, &port.identity.port, None)
     })

@@ -11,7 +11,7 @@ use crate::kdl::schema::{
 use crate::kdl::{kdl_children, kdl_str, named_options, nodes_named};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
-use crate::types::rose::Address;
+use crate::types::rose::{Address, MaxCalls};
 use crate::types::{arngll, port, station};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
@@ -52,7 +52,7 @@ pub(crate) static PORT: Section = Section {
         with(
             "neighbor",
             Type::Entries(&NEIGHBOR),
-            Args { positional: Positional::Exactly(1), properties: &["via", "mode"] },
+            Args { positional: Positional::Exactly(1), properties: &["via", "mode", "max-calls"] },
         ),
     ],
 };
@@ -253,8 +253,22 @@ fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
     let address = station_id_of(key, positional(node, key)?)?;
     let via = parsed(node, key, "via", path)?.unwrap_or(Path::DIRECT);
     let mode = parsed(node, key, "mode", mode)?;
+    let max_calls = neighbor_max_calls(&format!("{key} {address}"), node)?;
     let options = neighbor_options(key, node)?;
-    Ok(PortNeighbor { address, via, mode, options })
+    Ok(PortNeighbor { address, via, mode, max_calls, options })
+}
+
+fn neighbor_max_calls(key: &str, node: &KdlNode) -> Result<Option<MaxCalls>, Refused> {
+    let Some(limit) = node.get("max-calls") else {
+        return Ok(None);
+    };
+    let key = format!("{key} max-calls");
+    limit
+        .as_integer()
+        .and_then(|n| u32::try_from(n).ok())
+        .and_then(|n| MaxCalls::try_from(n).ok())
+        .map(Some)
+        .ok_or_else(|| invalid(&key, limit, "a channel limit is 1 to 4095"))
 }
 
 fn neighbor_options(key: &str, node: &KdlNode) -> Result<NeighborOptions, Refused> {

@@ -43,7 +43,7 @@ use protocol::netrom::routing::Via;
 use protocol::rose::access;
 use protocol::rose::far_end;
 use protocol::rose::held::{Heard, HeldFor};
-use protocol::rose::neighbor::{MaxCalls, Neighbor};
+use protocol::rose::neighbor::Neighbor;
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
 use protocol::seq::Unacknowledged;
@@ -54,7 +54,7 @@ use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{
     Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
 };
-use urf::types::rose::Address;
+use urf::types::rose::{Address, MaxCalls};
 use urf::types::station;
 use urf::wire::rose::{
     self as wire, Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData,
@@ -262,8 +262,6 @@ pub(crate) struct Setup {
     pub(crate) routes: Routes<Via<port::Num>>,
     pub(crate) far_ends: far_end::Table,
     pub(crate) params: state::Params,
-    /// How many calls a neighbor link holds at once.
-    pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
     /// A random byte, the low half of each call id this node gives
@@ -498,7 +496,6 @@ pub(crate) struct Rose {
     routes: Routes<Via<port::Num>>,
     far_ends: far_end::Table,
     params: state::Params,
-    max_calls: MaxCalls,
     out_of_order_for: Duration,
     /// The neighbors marked out of order, and until when: a link to
     /// one could not be placed or came to nothing, or it answered a
@@ -548,7 +545,6 @@ impl Rose {
             routes: setup.routes,
             far_ends: setup.far_ends,
             params: setup.params,
-            max_calls: setup.max_calls,
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
             tap: setup.tap,
@@ -862,8 +858,7 @@ impl Rose {
     fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Num> {
         let via = tapped.key.far_end();
         if let Some(session) = tapped.session.take() {
-            let max_calls = self.max_calls;
-            self.links.adopt(tapped.key, session, || Neighbor::new(max_calls));
+            self.links.adopt(tapped.key, session, Neighbor::default);
             self.out_of_order.remove(&via);
             debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
@@ -1774,7 +1769,12 @@ impl Rose {
                 || self.transits.contains_key(&key)
                 || self.held.contains_key(&key)
         };
-        self.links.own(via).and_then(|n| n.new_lci(in_use))
+        self.links.own(via).and_then(|n| n.new_lci(self.max_calls_with(via), in_use))
+    }
+
+    fn max_calls_with(&self, via: Via<port::Num>) -> MaxCalls {
+        let own = self.switch.mac(via.port).and_then(|mac| mac.max_calls(via.id));
+        own.unwrap_or_default()
     }
 
     /// A pairing is over: both sides forgotten, but the other side is
@@ -2591,8 +2591,7 @@ impl Linked<Neighbor> for Rose {
     }
 
     fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
-        let max_calls = self.max_calls;
-        self.links.open(via, &self.switch, tries, || Neighbor::new(max_calls))
+        self.links.open(via, &self.switch, tries, Neighbor::default)
     }
 
     fn relink_after(&self) -> Duration {

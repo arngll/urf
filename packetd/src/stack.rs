@@ -219,9 +219,14 @@ impl Inner {
     fn neighbors_changed(&self, on: port::Num) {
         let here = self.routes.neighbors().filter(|neighbor| neighbor.at.port == on);
         let known = here.map(|neighbor| {
-            let Neighbor { via, mode, options, .. } = neighbor;
-            let options = options.clone();
-            (neighbor.at.id, port::Neighbor { via: via.clone(), mode: *mode, options })
+            let Neighbor { at, via, mode, netrom: _, max_calls, options } = neighbor;
+            let known = port::Neighbor {
+                via: via.clone(),
+                mode: *mode,
+                max_calls: *max_calls,
+                options: options.clone(),
+            };
+            (at.id, known)
         });
         if let Some(mac) = self.switch.mac(on) {
             mac.neighbors_are(known.collect());
@@ -291,7 +296,6 @@ impl Inner {
             routes,
             far_ends: rose::far_ends(&node.far_ends),
             params: rose.config.params,
-            max_calls: rose.config.max_calls,
             out_of_order: rose.config.out_of_order,
             random: rose.random,
             clock: jiff::Timestamp::now,

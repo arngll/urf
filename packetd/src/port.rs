@@ -9,6 +9,7 @@ use bytes::Bytes;
 use protocol::ax25::state::NegotiatedParams;
 use protocol::ax25::{n_n, preempt};
 use urf::types::arngll::HamAddr;
+use urf::types::rose::MaxCalls;
 use urf::types::station;
 use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Mode, Offers};
@@ -83,6 +84,7 @@ const LONG_INFO_FIELDS_LIMIT: u16 = 260;
 pub(crate) struct Neighbor {
     pub(crate) via: Path,
     pub(crate) mode: Option<Mode>,
+    pub(crate) max_calls: Option<MaxCalls>,
     pub(crate) options: NeighborOptions,
 }
 
@@ -434,6 +436,11 @@ impl Mac {
     pub(crate) fn call_options(&self, neighbor: station::Id) -> BTreeSet<rose::Workaround> {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         neighbors.get(&neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        neighbors.get(&neighbor)?.max_calls
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {

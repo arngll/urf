@@ -115,6 +115,9 @@ fn port_neighbor(neighbor: &identity::PortNeighbor) -> KdlNode {
     if let Some(mode) = neighbor.mode {
         line.push(prop("mode", mode.to_string()));
     }
+    if let Some(max_calls) = neighbor.max_calls {
+        line.push(prop("max-calls", KdlValue::Integer(max_calls.get().into())));
+    }
     with_options(line, neighbor.options.names())
 }
 

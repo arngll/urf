@@ -21,47 +21,10 @@ use bytes::Bytes;
 
 use crate::timers::TimerChange;
 use urf::codec::rose::packet::{Lci, Packet, PacketBody, RestartCause};
+use urf::types::rose::MaxCalls;
 
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);
-
-/// How many virtual calls a neighbor link may hold at once: its
-/// channels are numbered 1 to this.  The LCI field allows 4095, the
-/// default; Linux allowed 50 (`ROSE_DEFAULT_MAXVC`), which `LINUX`
-/// names for a node that wants its behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MaxCalls(u16);
-
-/// A channel limit outside 1 to 4095.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a channel limit is 1 to 4095, not {0}")]
-pub struct BadMaxCalls(pub u16);
-
-impl MaxCalls {
-    /// The most the 12-bit LCI field allows.
-    pub const MAX: MaxCalls = MaxCalls(4095);
-    /// Linux's default, `ROSE_DEFAULT_MAXVC`.
-    pub const LINUX: MaxCalls = MaxCalls(50);
-
-    /// The limit as a number.
-    pub fn get(self) -> u16 {
-        self.0
-    }
-}
-
-impl Default for MaxCalls {
-    fn default() -> Self {
-        Self::MAX
-    }
-}
-
-impl TryFrom<u16> for MaxCalls {
-    type Error = BadMaxCalls;
-
-    fn try_from(n: u16) -> Result<Self, Self::Error> {
-        if (1..=Self::MAX.0).contains(&n) { Ok(Self(n)) } else { Err(BadMaxCalls(n)) }
-    }
-}
 
 /// What the link does: packets to send, T0 to set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -79,7 +42,6 @@ pub struct Effects {
 /// The link to one neighbor.
 #[derive(Debug, Default)]
 pub struct Neighbor {
-    max_calls: MaxCalls,
     restarted: bool,
     /// We answered the neighbor's DTE-originated request: number
     /// channels from the bottom.
@@ -89,11 +51,6 @@ pub struct Neighbor {
 }
 
 impl Neighbor {
-    /// A link that holds up to `max_calls` calls.
-    pub fn new(max_calls: MaxCalls) -> Self {
-        Self { max_calls, ..Self::default() }
-    }
-
     /// Whether the link has been restarted and takes packets.
     pub fn is_restarted(&self) -> bool {
         self.restarted
@@ -173,12 +130,12 @@ impl Neighbor {
 
     /// A free channel for a new call, given which are in use: from
     /// the bottom as the DCE, from the top as the DTE.
-    pub fn new_lci(&self, in_use: impl Fn(Lci) -> bool) -> Option<Lci> {
-        self.candidates().find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
+    pub fn new_lci(&self, max_calls: MaxCalls, in_use: impl Fn(Lci) -> bool) -> Option<Lci> {
+        self.candidates(max_calls).find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
     }
 
-    fn candidates(&self) -> Box<dyn Iterator<Item = u16>> {
-        let range = 1..=self.max_calls.get();
+    fn candidates(&self, max_calls: MaxCalls) -> Box<dyn Iterator<Item = u16>> {
+        let range = 1..=max_calls.get();
         if self.dce { Box::new(range) } else { Box::new(range.rev()) }
     }
 

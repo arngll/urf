@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use protocol::ax25::state::{Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
-use protocol::rose::neighbor::MaxCalls;
 use urf::types::arngll::HamAddr;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
@@ -401,8 +400,6 @@ pub(crate) struct NetromConfig {
 pub(crate) struct RoseConfig {
     /// The call's timers and window.
     pub(crate) params: protocol::rose::state::Params,
-    /// How many calls a neighbor link holds at once.
-    pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
     /// The port calls for this switch that no listener takes are put
@@ -1066,7 +1063,7 @@ fn port_named(
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
 /// lines (the mask is the prefix's digits unless `mask=` says), the
 /// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
-/// and `window`, `paclen`, `max-calls`, `out-of-order`, `coverage` and
+/// and `window`, `paclen`, `out-of-order`, `coverage` and
 /// `user-port`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
@@ -1079,7 +1076,6 @@ fn parse_rose(
     let read = || -> Result<RoseConfig, Invalid> {
         Ok(RoseConfig {
             params: parse_rose_params(children)?,
-            max_calls: parse_max_calls(children)?,
             out_of_order: parse_out_of_order(children)?,
             user_port: kdl_str(children, "user-port")?
                 .map(|name| port_named(&name, "user-port", ports))
@@ -1087,15 +1083,6 @@ fn parse_rose(
         })
     };
     read().map(Some).map_err(|e| e.under("rose").into())
-}
-
-/// How many calls a ROSE neighbor link holds at once: one to the LCI
-/// field's top, 4095, which is what it holds when unset.
-fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, Invalid> {
-    Ok(kdl_bounded(children, "max-calls", "an integer from 1 to 4095", |n| {
-        u16::try_from(n).ok().and_then(|n| MaxCalls::try_from(n).ok())
-    })?
-    .unwrap_or_default())
 }
 
 /// How long a ROSE neighbor that cannot be reached is out of order:

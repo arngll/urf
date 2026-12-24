@@ -3101,20 +3101,29 @@ specification (section 3.2) have a restart do and as Linux does
 link failure, the calls switched across it as a lost link ends them, and
 frees the channels held on it (`Rose::apply_channel_zero`).  One that
 answers or crosses ours comes before any call could be up.  The side
-that asked is the DTE and takes new channels from the top (`new_lci`, from the channel limit down: 4095, the LCI field, unless
-`max-calls` says less; Linux's was 50), the side that answered a DTE-originated
+that asked is the DTE and takes new channels from the top of the
+neighbor's range down (`new_lci`), the side that answered a DTE-originated
 request is the DCE and takes them from the bottom, so the two do
 not pick the same channel at once.
 
-A RATS switch accepts logical channels only up to 254 (section 6.2 of
-the descriptive specification), so packetd as the DTE, at the default
-limit, would place its first call to one on channel 4095, which the
-switch does not accept.  A node with a RATS switch for a neighbor sets
-`max-calls` to 254 or less.  The limit is the `rose` block's and so holds
-for every neighbor.  It bounds the channels this node chooses and not
-those it accepts: a neighbor may call on any channel from 1 to 4095.
-Linux treats its own limit in the same way (`rose_new_lci`,
-`rose_route_frame`), so a Linux neighbor needs no setting here.
+The range of channels belongs to the link with one neighbor, since a
+channel number identifies a call on one link only (section 6.1 of the
+descriptive specification).  It is 1 to 4095, all that the LCI field
+allows, unless the neighbor's declaration gives a lower top as its
+`max-calls`, beside its path and mode (packet-api.md, "Neighbors").  A
+RATS switch needs one of 254 or less, because it accepts channels only up
+to 254 (section 6.2).
+
+The limit is kept with the port's other settings for the neighbor, and
+`Neighbor` does not hold it.  `Rose` looks it up each time it chooses a
+channel and passes it to `new_lci`, so a neighbor that is declared again
+with another limit has it from the next call on, on a link that is
+already up too, and the calls already up keep their channels.  The limit
+bounds the channels this node chooses, for the calls it places and for
+those it switches to the neighbor, and not those it accepts: a neighbor
+may call on any channel from 1 to 4095.  Linux treats its own limit in
+the same way (`rose_new_lci`, `rose_route_frame`), so a Linux neighbor
+needs no setting here.
 
 ##### `rose::far_end`
 
@@ -4077,9 +4086,7 @@ client sets none, placed, answered or made for a user through the
 switch, and the longest DATA packet a switched call passes on (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
-one packet); `max-calls`, the calls a neighbor's
-link holds (1 to 4095, 4095 when unset, and at most 254 with a RATS
-switch for a neighbor, as `rose::neighbor` above explains); and
+one packet);
 `out-of-order`, how long a neighbor that cannot be reached is passed
 over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
 and `user-port`, the port a call for this switch
@@ -4293,7 +4300,6 @@ route.
 ```kdl
 rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet
-    max-calls 50            // calls per neighbor, 1 to 4095; 254 at most with a RATS neighbor
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
     user-port "vhf"         // where calls no listener takes reach their users
 }

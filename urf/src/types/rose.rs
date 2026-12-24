@@ -57,6 +57,42 @@ pub struct Prefix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Digit(u8);
 
+/// How many virtual calls a neighbor link may hold at once: its
+/// channels are numbered 1 to this.  The LCI field allows 4095, the
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxCalls(u16);
+
+/// A channel limit outside 1 to 4095.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("a channel limit is 1 to 4095, not {0}")]
+pub struct BadMaxCalls(pub u32);
+
+impl MaxCalls {
+    /// The most the 12-bit LCI field allows.
+    pub const MAX: MaxCalls = MaxCalls(4095);
+
+    /// The limit as a number.
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for MaxCalls {
+    fn default() -> Self {
+        Self::MAX
+    }
+}
+
+impl TryFrom<u32> for MaxCalls {
+    type Error = BadMaxCalls;
+
+    fn try_from(n: u32) -> Result<Self, Self::Error> {
+        let limit = u16::try_from(n).map_err(|_| BadMaxCalls(n))?;
+        if (1..=Self::MAX.0).contains(&limit) { Ok(Self(limit)) } else { Err(BadMaxCalls(n)) }
+    }
+}
+
 /// Error parsing a ROSE address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {

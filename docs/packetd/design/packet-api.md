@@ -1356,7 +1356,12 @@ through digipeaters.  The station configures the neighbors it knows with
 `NeighborAdd`, which gives the port and address, the digipeater path if
 any, and the modulation and framing to use with the neighbor.  If
 NET/ROM runs to the neighbor, it also gives a fixed route quality, and
-says whether to measure the route with INP3.
+says whether to measure the route with INP3.  If ROSE runs to the
+neighbor, it may give `max_calls`, from 1 to 4095, which is the highest
+channel the provider takes for a call that it sends to the neighbor.
+Without it the provider takes any channel up to 4095.  A change to the
+limit applies only to later calls, and the neighbor may itself call on
+any channel.
 
 A neighbor may also carry options, each of which is a departure from a
 standard that errata in another implementation make necessary.  A

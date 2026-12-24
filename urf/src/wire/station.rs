@@ -16,6 +16,7 @@ use super::{
     required, rose, span, wires,
 };
 use crate::types::netrom::routing;
+use crate::types::rose::MaxCalls;
 use crate::types::{arngll, port, station, time};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
@@ -216,6 +217,7 @@ pub struct Neighbor {
     pub via: ax25::Path,
     pub mode: Option<Mode>,
     pub netrom: Option<netrom::NeighborSettings>,
+    pub max_calls: Option<MaxCalls>,
     pub options: NeighborOptions,
 }
 
@@ -256,6 +258,10 @@ fn neighbor_options(link: &[i32], call: &[i32]) -> Result<NeighborOptions, Malfo
     })
 }
 
+fn max_calls(limit: u32) -> Result<MaxCalls, Malformed> {
+    MaxCalls::try_from(limit).map_err(|why| Malformed::new("max_calls", why))
+}
+
 impl TryFrom<v1::Neighbor> for Neighbor {
     type Error = Malformed;
 
@@ -267,6 +273,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
             via: ax25::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
+            max_calls: neighbor.max_calls.map(max_calls).transpose()?,
             options: neighbor_options(&neighbor.link_options, &neighbor.call_options)?,
         })
     }
@@ -280,6 +287,7 @@ impl From<Neighbor> for v1::Neighbor {
             via: neighbor.via.wire(),
             mode: neighbor.mode.map(Into::into),
             netrom: neighbor.netrom.map(Into::into),
+            max_calls: neighbor.max_calls.map(|limit| limit.get().into()),
             link_options: neighbor.options.link.into_iter().map(i32::from).collect(),
             call_options: neighbor.options.call.into_iter().map(i32::from).collect(),
         }

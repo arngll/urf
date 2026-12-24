@@ -27,13 +27,21 @@ fn neighbor(
         via: Path::DIRECT,
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     };
     let Some(configured) = configured else {
         return learned;
     };
-    let identity::Neighbor { at: _, via, mode, netrom, options } = configured;
-    Neighbor { via: via.clone(), mode: *mode, netrom: *netrom, options: options.clone(), ..learned }
+    let identity::Neighbor { at: _, via, mode, netrom, max_calls, options } = configured;
+    Neighbor {
+        via: via.clone(),
+        mode: *mode,
+        netrom: *netrom,
+        max_calls: *max_calls,
+        options: options.clone(),
+        ..learned
+    }
 }
 
 fn status(
@@ -70,7 +78,7 @@ impl Service {
     }
 
     pub(super) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Status> {
-        let Neighbor { port, address, via, mode, netrom, options } = neighbor;
+        let Neighbor { port, address, via, mode, netrom, max_calls, options } = neighbor;
         let at = self.neighbor_at(address, &port, "neighbor.port")?;
         let mac = self.0.switch.mac(at.port).ok_or_else(|| no_such_port("neighbor.port", &port))?;
         let offers = mac.described().offers;
@@ -79,7 +87,8 @@ impl Service {
             let malformed = Malformed::new("neighbor.mode", "the port does not offer it");
             return Err(refusal::field(ErrorReason::ModeNotOffered, &malformed));
         }
-        Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom, options })?)
+        let neighbor = identity::Neighbor { at, via, mode, netrom, max_calls, options };
+        Ok(self.0.stack.add_neighbor(neighbor)?)
     }
 
     async fn qualities(&self) -> Result<BTreeMap<Via<port::Num>, u8>, Status> {

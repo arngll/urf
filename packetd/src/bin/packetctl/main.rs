@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use urf::packet;
 use urf::packet::identity::{File, Identity};
 use urf::types::netrom::routing::Quality;
+use urf::types::rose::MaxCalls;
 use urf::types::{port, rose, station};
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
@@ -73,6 +74,8 @@ struct Settings {
     quality: Option<std::num::NonZeroU8>,
     #[arg(long, requires = "netrom")]
     inp3: bool,
+    #[arg(long, value_name = "CALLS")]
+    max_calls: Option<u32>,
     #[arg(long = "option", value_name = "NAME")]
     options: Vec<String>,
 }
@@ -127,13 +130,14 @@ impl Named {
 
 impl Settings {
     fn parse(&self) -> anyhow::Result<Neighbor> {
-        let Self { neighbor, via, mode: named, netrom, quality, inp3, options } = self;
+        let Self { neighbor, via, mode: named, netrom, quality, inp3, max_calls, options } = self;
         let (address, port) = neighbor.parse()?;
         let quality = quality.and_then(|quality| Quality::new(quality.get()));
         let netrom = netrom.then_some(NeighborSettings { quality, inp3: *inp3 });
         let (via, mode) = (path(via)?, mode(named)?);
+        let max_calls = max_calls.map(MaxCalls::try_from).transpose()?;
         let options = neighbor_options(options)?;
-        Ok(Neighbor { port, address, via, mode, netrom, options })
+        Ok(Neighbor { port, address, via, mode, netrom, max_calls, options })
     }
 }
 

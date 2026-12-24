@@ -76,6 +76,9 @@ fn neighbor(neighbor: &Neighbor) -> String {
     if let Some(netrom) = neighbor.netrom {
         out.push_str(&netrom_settings(netrom));
     }
+    if let Some(max_calls) = neighbor.max_calls {
+        let _ = write!(out, " max-calls {}", max_calls.get());
+    }
     out.push_str(&options(&neighbor.options.names()));
     out
 }
