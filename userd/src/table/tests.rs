@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
+use tokio::sync::oneshot::error::TryRecvError;
 
 use super::{Refused, TOLD, Table};
 use urf::transport::{Address, Protocol};
@@ -192,4 +193,49 @@ async fn only_a_session_whose_program_has_the_terminal_is_heard() {
     assert_eq!(table.hear(number(1)).await.err(), Some(Refused::HeldElsewhere));
     assert_eq!(table.hear(number(2)).await.err(), Some(Refused::NoTerminal));
     assert_eq!(table.hear(number(3)).await.err(), Some(Refused::NoSession(number(3))));
+}
+
+#[tokio::test]
+async fn a_line_told_to_all_reaches_every_terminal_that_can_take_one_and_the_rest_are_skipped() {
+    let table = Table::spawn();
+    let mut held = table.enter(opening("KZ2X", 100)).await.unwrap();
+    let program = Opening { terminal: Terminal::Program, ..opening("N7LEM", 200) };
+    let program = table.enter(program).await.unwrap();
+    let mut hearing = table.hear(program.number()).await.unwrap();
+    let mute = Opening { terminal: Terminal::Absent, ..opening("W1AW", 300) };
+    let _mute = table.enter(mute).await.unwrap();
+    let behind = table.enter(opening("VK2DOT", 400)).await.unwrap();
+    for _ in 0..TOLD {
+        table.tell(behind.number(), "not read\n".to_owned()).await.unwrap();
+    }
+    assert_eq!(table.tell_all("down in 1m\n".to_owned()).await, Ok(2));
+    assert_eq!(held.told().await.as_deref(), Some("down in 1m\n"));
+    assert_eq!(hearing.recv().await.as_deref(), Some("down in 1m\n"));
+}
+
+#[tokio::test]
+async fn a_draining_table_takes_no_session_keeps_those_it_has_and_says_when_the_last_has_left() {
+    let table = Table::spawn();
+    let first = table.enter(opening("KZ2X", 100)).await.unwrap();
+    let second = table.enter(opening("N7LEM", 200)).await.unwrap();
+    let mut draining = table.drain().await.unwrap();
+    assert_eq!(draining.sessions, 2);
+    assert_eq!(table.enter(opening("W1AW", 300)).await.err(), Some(Refused::ShuttingDown));
+    table.doing(first.number(), "mail".to_owned()).await.unwrap();
+    drop(first);
+    assert_eq!(listed(&table).await, [(2, "N7LEM".to_owned(), Some(200))]);
+    assert_eq!(draining.drained.try_recv(), Err(TryRecvError::Empty));
+    table.hang_up(second.number()).await.unwrap();
+    assert_eq!(draining.drained.await, Ok(()));
+    assert_eq!(table.enter(opening("W1AW", 300)).await.err(), Some(Refused::ShuttingDown));
+}
+
+#[tokio::test]
+async fn a_table_with_no_session_has_drained_when_it_is_asked_and_every_time_it_is_asked() {
+    let table = Table::spawn();
+    for _ in 0..2 {
+        let draining = table.drain().await.unwrap();
+        assert_eq!(draining.sessions, 0);
+        assert_eq!(draining.drained.await, Ok(()));
+    }
 }

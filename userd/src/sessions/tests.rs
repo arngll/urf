@@ -212,3 +212,44 @@ async fn a_malformed_request_is_refused_and_the_next_one_is_answered() {
     let listed = client.list(v1::ListRequest {}).await.unwrap().into_inner();
     assert_eq!(listed, v1::ListReply { sessions: Vec::new() });
 }
+
+#[tokio::test]
+async fn a_line_told_to_all_is_sent_once_for_every_session_and_the_answer_counts_those_told() {
+    let sessions = crate::test_util::sessions();
+    let mut dan = sessions.open(&opening("KZ2X")).await.unwrap();
+    let program = Opening { terminal: Terminal::Program, ..opening("N7LEM") };
+    let program = sessions.open(&program).await.unwrap();
+    let mute = Opening { terminal: Terminal::Absent, ..opening("W1AW") };
+    let _mute = sessions.open(&mute).await.unwrap();
+    assert_eq!(sessions.tell_all("The station is shutting down.\n").await.unwrap(), 2);
+    let mut heard = program.seat.hear().await.unwrap();
+    let line = Some("The station is shutting down.\n");
+    assert_eq!(dan.told.next().await.unwrap().as_deref(), line);
+    assert_eq!(heard.next().await.unwrap().as_deref(), line);
+}
+
+#[tokio::test]
+async fn a_draining_station_refuses_a_session_with_its_reason_and_reports_the_last_to_leave() {
+    let sessions = crate::test_util::sessions();
+    let opened = sessions.open(&opening("KZ2X")).await.unwrap();
+    let draining = sessions.drain().await.unwrap();
+    assert_eq!(draining.sessions, 1);
+    let refused = sessions.open(&opening("W1AW")).await.err().unwrap();
+    assert!(matches!(refused, Error::ShuttingDown), "{refused:?}");
+    assert_eq!(refused.to_string(), "the station is shutting down");
+    assert_eq!(callers(&sessions).await, ["KZ2X"]);
+    let drained = tokio::spawn(draining.drained());
+    opened.seat.doing("mail").await.unwrap();
+    assert!(!drained.is_finished());
+    drop(opened);
+    let reported = tokio::time::timeout(WITHIN, drained).await.expect("the last is reported");
+    reported.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_station_with_no_session_has_drained_as_soon_as_it_is_asked() {
+    let sessions = crate::test_util::sessions();
+    let draining = sessions.drain().await.unwrap();
+    assert_eq!(draining.sessions, 0);
+    tokio::time::timeout(WITHIN, draining.drained()).await.expect("it does not wait").unwrap();
+}
