@@ -100,7 +100,7 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCod
     let call = &state.station.my_id;
     let heard = state.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
-        StatusCode::INTERNAL_SERVER_ERROR
+        crate::unread(&e)
     })?;
     Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
@@ -132,7 +132,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
     let newest = message::Selection::Last(MAIL_PAGE, Box::new(message::Selection::All));
     let headers = state.messagesd.messages.select(&newest, &scope).map_err(|e| {
         log::error!("store error: {e}");
-        StatusCode::INTERNAL_SERVER_ERROR
+        crate::unread(&e)
     })?;
     let messages: Vec<&message::Header> = headers.iter().rev().collect();
     Ok(pages::page_mail(call, &messages))
@@ -141,7 +141,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
 async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let mut records = state.users.wp.all_records().map_err(|e| {
         log::error!("store error: {e}");
-        StatusCode::INTERNAL_SERVER_ERROR
+        crate::unread(&e)
     })?;
     records.sort_by_key(|a| a.callsign);
     Ok(pages::page_wp(&state.station.my_id, &records))
@@ -151,7 +151,7 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<Html, StatusC
     let call = &state.station.my_id;
     let mut all_profiles = state.users.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");
-        StatusCode::INTERNAL_SERVER_ERROR
+        crate::unread(&e)
     })?;
     all_profiles.sort_by_key(|a| a.call);
     Ok(pages::page_profiles(call, &all_profiles))

@@ -100,11 +100,13 @@ directly.
 The time that the station started is asked for once.  It cannot change
 while `webd` runs, because `webd` stops when stationd does.
 
-When a service does not answer, only the pages that need it fail.  The
-pages that show who is connected, and those of the conferences, answer
-503.  A page that reads messages, users' profiles or the heard list
-answers 500, and the log says what could not be read.  The pages that
-show packetd's status say that packetd is out of reach.  The clients
+When a service does not answer, only the pages that need it fail.  They
+answer 503, and the log says which service was asked and what went
+wrong.  The home, users, streams and statistics pages say how many are
+connected or who they are, so they need `userd`; what packetd is doing is
+text in a page, which says that packetd is out of reach.  A login that
+`userd` does not answer is refused as if the password were wrong,
+because the client library does not tell the two apart.  The clients
 connect again by themselves, so the pages work again when the service
 does.
 

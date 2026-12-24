@@ -165,9 +165,9 @@ pub enum EchoPolicy {
 }
 ```
 
-stationd gives telnet, SSH and web sessions character echo, except a
-telnet caller that says it echoes its own typing.  No transport starts
-with line echo.  A program can ask for it through `Tty`.
+stationd gives telnet and SSH sessions character echo, except a telnet
+caller that says it echoes its own typing, and `webd` gives it to web
+sessions.  No transport starts with line echo.  A program can ask for it through `Tty`.
 
 `None` (no echo) is used for the radio protocols and for password
 input.  A station calling over AX.25, NET/ROM or ROSE echoes its own

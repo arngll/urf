@@ -203,6 +203,7 @@ every program the handler starts.  A path gives away nothing.
 
 **A process that serves many connections.**  It would save starting a
 program for each, which matters for a protocol like HTTP whose clients
-open many connections.  HTTP is therefore served by a service, `webd`, to
-which stationd passes its connections ([webd](../../webd/design/webd.md)).  The protocols served by handlers have few, long
-conversations or, like finger, are seldom used.
+open many connections.  HTTP is therefore served by a service, `webd`,
+to which stationd passes its connections
+([webd](../../webd/design/webd.md)).  The protocols served by handlers
+have few, long conversations or, like finger, are seldom used.

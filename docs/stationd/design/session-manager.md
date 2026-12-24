@@ -172,11 +172,11 @@ stationd runs `urf-term` on the interactive sessions that it relays:
 telnet and SSH.  `webd` does the same for a web terminal, with the same
 code (`internet_utils::session`), and what this section and the next ones
 say of stationd and the program it started is true of `webd` and its
-program.  The program invoked controls that
-discipline through an explicit interface to stationd, the analogue of
-termios.  In such a session ubbnode reads lines in cooked mode and bytes
-in raw mode from stationd's discipline, and changes modes through `Tty`.
-In a call that was handed to it, ubbnode runs `urf-term` itself (4.1.2).
+program.  The program invoked controls that discipline through an
+explicit interface to stationd, the analogue of termios.  In such a
+session ubbnode reads lines in cooked mode and bytes in raw mode from
+stationd's discipline, and changes modes through `Tty`.  In a call that
+was handed to it, ubbnode runs `urf-term` itself (4.1.2).
 
 **Attachment kinds**, one per service:
 

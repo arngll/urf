@@ -76,13 +76,14 @@ depends on which program happened to start first.
 Every service does the same things with these, and `urf::service` does
 them.  `Service::started` takes the first two descriptors, reads the
 block and sets up logging and the signal handlers.  `Service::passed`
-takes the third.  `Service::serve` serves a
-tonic router on the listening socket until the service is told to stop.
-A service's `main` is these calls and whatever is particular to the
-service in between.  All three descriptors are closed in any program
-that the service starts, as `webd` starts `ubbnode` for a terminal.  The module is in `urf` and not in a crate of its
-own because it consists of parts of `urf` (the station socket, KDL,
-telemetry, signals and listening) and knows nothing of any service.
+takes the third.  `Service::serve` serves a tonic router on the
+listening socket until the service is told to stop.  A service's `main`
+is these calls and whatever is particular to the service in between.
+All three descriptors are closed in any program that the service
+starts, as `webd` starts `ubbnode` for a terminal.  The module is in
+`urf` and not in a crate of its own because it consists of parts of
+`urf` (the station socket, KDL, telemetry, signals and listening) and
+knows nothing of any service.
 
 A service stops for either of two reasons.  The first is SIGTERM, which
 is how stationd asks.  The second is that its connection to stationd has
@@ -108,9 +109,9 @@ same program would be refused, and every client would need to try again.
 
 The sockets are in one directory, named by `station.sockets` in the
 configuration.  Its default is `sockets` beside the configuration file.
-stationd makes the directory for its own user alone, which is what keeps
-other users of the host from calling a service.  The certificate that
-stationd generates for a station with no certificate of its own is
+stationd makes the directory for its own user alone, which is what
+keeps other users of the host from calling a service.  The certificate
+that stationd generates for a station with no certificate of its own is
 written there too, before any service starts.  A socket file that an
 earlier run left is replaced.  The databases' directory was not used,
 because `station.storage` may be `":memory:"`, which names no directory.

@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+use urf::store::StoreError;
 use urf::types::station;
 
 use connections::{Arrived, Connections};
@@ -88,6 +89,21 @@ impl HttpState {
 pub(crate) fn no_chatd(e: &chatd_client::Error) -> axum::http::StatusCode {
     log::error!("asking for the chat conference: {e}");
     axum::http::StatusCode::SERVICE_UNAVAILABLE
+}
+
+pub(crate) fn unread(e: &StoreError) -> axum::http::StatusCode {
+    match e {
+        StoreError::Messagesd(_) | StoreError::Userd(_) | StoreError::Gone => {
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        }
+        StoreError::Io(_)
+        | StoreError::Database(_)
+        | StoreError::NotFound(_)
+        | StoreError::NoAttachment { .. }
+        | StoreError::NextIdTaken { .. }
+        | StoreError::DuplicateBid(_)
+        | StoreError::TooLarge { .. } => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+    }
 }
 
 pub async fn serve(

@@ -13,7 +13,7 @@ use axum::routing::get;
 use maud::{Html, html};
 use serde::Deserialize;
 
-use messagesd_client::forward::Partner;
+use messagesd_client::forward::{self, Partner};
 use urf::store::StoreError;
 
 use crate::HttpState;
@@ -30,7 +30,7 @@ enum Error {
     #[error("store: {0}")]
     Store(#[from] StoreError),
     #[error("{0}")]
-    Forward(#[from] messagesd_client::forward::Error),
+    Forward(#[from] forward::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{what} not found")]
@@ -54,7 +54,15 @@ impl IntoResponse for Error {
                 },
             )
                 .into_response(),
-            Self::Store(_) | Self::Forward(_) | Self::Io(_) => {
+            Self::Store(e) | Self::Forward(forward::Error::Store(e)) => {
+                log::error!("mail admin: {self}");
+                crate::unread(e).into_response()
+            }
+            Self::Forward(forward::Error::Gone) => {
+                log::error!("mail admin: {self}");
+                StatusCode::SERVICE_UNAVAILABLE.into_response()
+            }
+            Self::Forward(forward::Error::Rejected(_)) | Self::Io(_) => {
                 log::error!("mail admin: {self}");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
@@ -520,7 +528,7 @@ mod tests {
     #[test]
     fn a_service_that_does_not_answer_is_a_503() {
         let away = || StoreError::Messagesd("no reply".to_owned());
-        let gone = messagesd_client::forward::Error::Gone;
+        let gone = forward::Error::Gone;
         let failed = [
             Error::Store(away()),
             Error::Store(StoreError::Userd("no reply".to_owned())),

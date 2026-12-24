@@ -60,9 +60,9 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         let status = match &self {
-            Self::Store(_) => {
+            Self::Store(e) => {
                 log::error!("webmail: {self}");
-                StatusCode::INTERNAL_SERVER_ERROR
+                crate::unread(e)
             }
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotYours => StatusCode::FORBIDDEN,
