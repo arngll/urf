@@ -246,6 +246,7 @@ struct State {
     last_activity: Instant,
     node_id: station::Id,   // the station's own ID
     sessions: Option<Sessions>,
+    doing: Option<Doing>,
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
@@ -254,6 +255,16 @@ struct State {
 
 Modes receive `&mut State` and can read and modify these fields.  The
 BBS checks `proven`, for example, and the node updates `listen`.
+
+As a mode starts, the session says to `userd` what its caller is doing
+([sessions](../../userd/design/sessions.md)).  The mode does not wait for
+the answer, because a `userd` that is slow or away would then hold up the
+caller at each change of mode.  One task (`session::doing`) makes the
+requests, one after the other, and takes what to say from a channel that
+holds only the newest value.  What the caller did while a request was in
+progress is skipped unless it is still the newest.  A request that fails
+is made again after a wait, with whatever is newest by then, so `userd`
+ends with what the caller is doing now.
 
 ### Initial mode selection
 

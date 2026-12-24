@@ -121,10 +121,11 @@ The new `userd` grants it unless another session has taken it, and
 numbers the sessions that come later above it.
 
 What a session was doing, and a call that it had placed, are not
-restored.  They return the next time the program reports them.  A
-program that hears its session asks for that again too, and keeps asking
-until the session has been opened again.  Another
-session can take a number in the short time before its former holder has
+restored.  They return the next time the program reports them.  `ubbnode`
+sends what its session is doing until `userd` has accepted it, so a
+change made while `userd` was away is not lost.  A program that hears its
+session asks for that again too, and keeps asking until the session has
+been opened again.  Another session can take a number in the short time before its former holder has
 asked for it.  The former holder keeps asking and is listed again when
 the other session ends, and until then what its program reports is taken
 for the other session.  This is unlikely, because the programs ask as

@@ -11,6 +11,7 @@
 //!   [`State`], a [`Maker`](mode::Maker) for ephemeral modes, and an
 //!   [`AppModes`](mode::AppModes) registry for application modes.
 
+mod doing;
 pub mod mode;
 
 use std::num::NonZeroU16;
@@ -70,7 +71,7 @@ impl Session {
         let mut trail = Trail::default();
         loop {
             log::debug!("session loop: entering mode {next:?}");
-            self.state.doing(next.doing()).await;
+            self.state.doing(next.doing());
             let mode = cache
                 .get_or_create(&next, &self.maker, &self.app_modes, &self.state, &mut self.tty)
                 .await;
@@ -196,7 +197,7 @@ pub(crate) struct State {
     /// The address this session reached.
     node_id: station::Id,
     sessions: Option<Sessions>,
-    seat: Option<Seat>,
+    doing: Option<doing::Doing>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -213,7 +214,7 @@ impl State {
             last_activity: Instant::now(),
             node_id,
             sessions: None,
-            seat: None,
+            doing: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
@@ -221,18 +222,16 @@ impl State {
     }
 
     pub(crate) fn seated(self, sessions: Option<Sessions>, seat: Option<Seat>) -> Self {
-        Self { sessions, seat, ..self }
+        Self { sessions, doing: seat.map(doing::Doing::reported_to), ..self }
     }
 
     pub(crate) fn sessions(&self) -> Option<&Sessions> {
         self.sessions.as_ref()
     }
 
-    pub(crate) async fn doing(&self, doing: &str) {
-        if let Some(seat) = &self.seat
-            && let Err(e) = seat.doing(doing).await
-        {
-            log::debug!("userd was not told this session is doing {doing}: {e}");
+    pub(crate) fn doing(&self, doing: &'static str) {
+        if let Some(reported) = &self.doing {
+            reported.now(doing);
         }
     }
 
