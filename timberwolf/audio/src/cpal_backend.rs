@@ -353,6 +353,14 @@ fn named_device<H: HostTrait>(
     id: &str,
     card_number: impl FnOnce(&str) -> Option<i32>,
 ) -> Result<H::Device, BackendError> {
+    let listed = cpal::DeviceId::new(host_id, id);
+    if let Some(device) = host
+        .devices()
+        .map_err(|e| BackendError::Other(e.to_string()))?
+        .find(|d| d.id().is_ok_and(|id| id == listed))
+    {
+        return Ok(device);
+    }
     let numbered = card::with_card(id, card_number);
     if let Some(device) = host.device_by_id(&cpal::DeviceId::new(host_id, numbered)) {
         return Ok(device);
@@ -480,6 +488,16 @@ mod tests {
             Ok(self.0.clone().into_iter())
         }
 
+        fn device_by_id(&self, id: &DeviceId) -> Option<Fake> {
+            let id = id.id();
+            let wanted = if id.contains("CARD=") && !id.contains(',') {
+                format!("{id},DEV=0")
+            } else {
+                id.to_owned()
+            };
+            self.0.iter().find(|device| device.id == wanted).cloned()
+        }
+
         fn default_input_device(&self) -> Option<Fake> {
             self.0.first().cloned()
         }
@@ -538,6 +556,23 @@ mod tests {
             find_device(&host(), HOST, "hw:CARD=Device,DEV=0", DeviceDirection::Input, card_number)
                 .unwrap(),
             CODEC
+        );
+    }
+
+    #[test]
+    fn a_listed_id_with_no_device_number_selects_the_device_that_has_it() {
+        const SYSDEFAULT: Fake = Fake { id: "sysdefault:CARD=Device", name: "USB Audio CODEC" };
+        let host = FakeHost(vec![CODEC, SYSDEFAULT]);
+        assert_eq!(
+            find_device(
+                &host,
+                HOST,
+                "sysdefault:CARD=Device",
+                DeviceDirection::Output,
+                card_number
+            )
+            .unwrap(),
+            SYSDEFAULT
         );
     }
 
