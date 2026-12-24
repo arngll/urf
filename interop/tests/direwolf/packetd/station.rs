@@ -7,11 +7,12 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use urf::types::ax25::Frame;
 use urf::wire::calls::Ax25;
+use urf::wire::link::Mode;
 use urf::wire::monitor::Observed;
 
 use crate::packetd::agw::Agw;
 use crate::packetd::direwolf::logged;
-use crate::packetd::frames::xids;
+use crate::packetd::frames::{modes, xids};
 use crate::packetd::lossy::Lost;
 use crate::packetd::media::{Joined, Medium, Programs};
 use interop::packetd::{
@@ -62,8 +63,8 @@ impl Setup {
         self
     }
 
-    pub fn over_audio(mut self) -> Self {
-        self.medium = Medium::Audio;
+    pub fn over_audio(mut self, mode: Mode) -> Self {
+        self.medium = Medium::Audio(mode);
         self
     }
 
@@ -72,7 +73,9 @@ impl Setup {
         let bins = bins();
         let Joined { modem, agw, patience, programs } = self.medium.join(&bins, &dir);
 
-        let config = Station::new(PACKETD, &modem).port(PORT, PORT).block(&self.peers);
+        let config = Station::new(PACKETD, &modem)
+            .port_in(PORT, PORT, self.medium.mode())
+            .block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);
         let sessions = packetd.sessions.url();
         let runtime = Runtime::new().unwrap();
@@ -161,6 +164,11 @@ impl Pair {
             }
         });
         ax25_frames(&self.seen)
+    }
+
+    pub fn modes(&mut self) -> Vec<String> {
+        self.frames();
+        modes(&self.seen)
     }
 
     pub fn log(&self) -> String {

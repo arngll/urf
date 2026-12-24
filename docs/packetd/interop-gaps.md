@@ -32,9 +32,10 @@ on the channels of its own modems.  Its link layer is not changed;
 [tools.md](../design/tools.md) says what is.  The others
 (`packetd/audio.rs`) run against Direwolf 1.7 as Debian packages it, and
 reach it over audio.  timberwolf is packetd's modem there, and both
-modems run in the Linux guest.  They place a call from each end and send
-a UI frame each way.  They lose no frames, so recovery over audio has
-not been shown.
+modems run in the Linux guest.  At 1200 bit/s with plain HDLC they place
+a call from each end and send a UI frame each way, and packetd also
+calls Direwolf in FX.25, in IL2P, and at 9600 bit/s with plain HDLC.
+They lose no frames, so recovery over audio has not been shown.
 
 Direwolf does not answer an XID from a station with which it has no
 link.  A call from packetd therefore waits out two XIDs before it sends

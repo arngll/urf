@@ -4683,6 +4683,16 @@ the channel to clear, so these tests wait three minutes for what the
 others give one.  They do not assert the whole exchange of frames,
 because a timer that expires over a slow channel repeats some of it.
 
+packetd also calls Direwolf in FX.25 and in IL2P, and there timberwolf
+decodes only the framing under test.  An FX.25 frame has a plain HDLC
+frame inside it, so a timberwolf that decoded both would report such a
+frame as HDLC, and Direwolf sending plain HDLC would go unnoticed.  With
+FX.25 alone, a frame that reaches packetd was sent in FX.25, and the test
+checks the mode that packetd's monitor gives for every frame.  IL2P has
+no HDLC inside it, so a call that completes shows that each end read the
+other's IL2P.  In the FX.25 test Direwolf may have read the HDLC frame
+inside packetd's FX.25, which the test cannot tell.
+
 What the Direwolf tests found.  Direwolf makes link state only for a
 SABM or a SABME, and it ignores an XID command from a station it has no
 link with, where C4.1 has a station answer DM.  A call packetd places

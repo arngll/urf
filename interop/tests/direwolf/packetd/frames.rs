@@ -1,9 +1,27 @@
 // SPDX-License-Identifier: ISC
 
 use urf::types::ax25::Frame;
+use urf::wire::link::Mode;
+use urf::wire::monitor::{How, Observed};
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
 use interop::packetd::station;
+
+pub fn modes(seen: &[Observed]) -> Vec<String> {
+    let named = |mode: Option<Mode>| mode.map_or("in no known mode".to_owned(), |m| m.to_string());
+    let mut modes: Vec<String> = seen
+        .iter()
+        .map(|observed| match observed.how {
+            How::Received(reception) => {
+                format!("received {}", named(reception.and_then(|heard| heard.mode)))
+            }
+            How::Transmitted(mode) => format!("transmitted {}", named(mode)),
+        })
+        .collect();
+    modes.sort_unstable();
+    modes.dedup();
+    modes
+}
 
 pub fn unnumbered(frames: &[Frame]) -> Vec<String> {
     frames

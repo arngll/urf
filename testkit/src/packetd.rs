@@ -12,6 +12,7 @@ use tonic_health::pb::health_check_response::ServingStatus;
 use tonic_health::pb::health_client::HealthClient;
 use urf::dial::SocketPath;
 use urf::packet::Control;
+use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::station::Step;
 
 use crate::logs::socket_beside;
@@ -328,11 +329,22 @@ impl Station {
     /// Like [`port`](Self::port), but adds the `extra` lines to the
     /// port's block, for timers or a protocol's own settings.
     #[must_use]
-    pub fn port_with(mut self, name: &str, channel: &str, extra: &str) -> Self {
+    pub fn port_with(self, name: &str, channel: &str, extra: &str) -> Self {
+        let mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+        self.port_configured(name, channel, mode, extra)
+    }
+
+    #[must_use]
+    pub fn port_in(self, name: &str, channel: &str, mode: Mode) -> Self {
+        self.port_configured(name, channel, mode, "")
+    }
+
+    fn port_configured(mut self, name: &str, channel: &str, mode: Mode, extra: &str) -> Self {
+        let Mode { modulation, framing } = mode;
         self.identities.push((name.to_owned(), Vec::new()));
         let extra: String = extra.lines().map(|line| format!("    {line}\n")).collect();
         self.ports.push(format!(
-            "port \"{name}\" {{\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n{extra}}}\n"
+            "port \"{name}\" {{\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"{modulation}\"\n    framing \"{framing}\"\n{extra}}}\n"
         ));
         self
     }

@@ -5,12 +5,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use testkit::packetd::Bins;
+use urf::wire::link::{Framing, Mode, Modulation};
 
 use crate::packetd::agw::Agw;
 use crate::packetd::direwolf::{Direwolf, logged};
 use crate::packetd::lossy::{self, Lost};
 use crate::packetd::station::{DIREWOLF, PORT};
-use interop::modems::{self, Modems};
+use interop::modems::{self, Channel, Modems};
 use interop::packetd::{Address, Axinetd, ChildGuard, free_ports};
 
 const TNC_CHANNEL: u8 = 5;
@@ -20,7 +21,7 @@ const HIGHEST_AGW_PORT: u16 = 49_151;
 #[derive(Clone, Copy)]
 pub enum Medium {
     Tnc { lost: Option<Lost> },
-    Audio,
+    Audio(Mode),
 }
 
 impl Default for Medium {
@@ -58,10 +59,17 @@ impl Programs {
 }
 
 impl Medium {
+    pub fn mode(self) -> Mode {
+        match self {
+            Self::Tnc { .. } => Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
+            Self::Audio(mode) => mode,
+        }
+    }
+
     pub fn join(self, bins: &Bins, dir: &Path) -> Joined {
         match self {
             Self::Tnc { lost } => over_a_network_tnc(bins, dir, lost),
-            Self::Audio => over_audio(bins, dir),
+            Self::Audio(mode) => over_audio(bins, dir, mode),
         }
     }
 }
@@ -83,8 +91,8 @@ fn over_a_network_tnc(bins: &Bins, dir: &Path, lost: Option<Lost>) -> Joined {
     Joined { modem, agw, patience, programs: Programs::Tnc { axinetd, direwolf } }
 }
 
-fn over_audio(bins: &Bins, dir: &Path) -> Joined {
-    let modems = Modems::start(bins, dir, PORT);
+fn over_audio(bins: &Bins, dir: &Path, mode: Mode) -> Joined {
+    let modems = Modems::start(bins, dir, &Channel { name: PORT, mode });
     let agw = Agw::registered(modems.agw_at(), AUDIO_CHANNEL, DIREWOLF, modems::PATIENCE);
     let modem = modems.timberwolf_at().clone();
     Joined { modem, agw, patience: modems::PATIENCE, programs: Programs::Audio(modems) }

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use testkit::packetd::{Address, Bins};
 use testkit::{ChildGuard, socket_at};
+use urf::wire::link::{Framing, Mode};
 
 use crate::guest::{Guest, Program};
 
@@ -13,6 +14,11 @@ pub const PATIENCE: Duration = Duration::from_secs(180);
 
 const TIMBERWOLF_SOCKET: &str = "/tmp/urf/timberwolf.sock";
 const AGW_PORT: u16 = 8000;
+
+pub struct Channel<'a> {
+    pub name: &'a str,
+    pub mode: Mode,
+}
 
 pub struct Modems {
     _forwards: [ChildGuard; 2],
@@ -23,11 +29,11 @@ pub struct Modems {
 }
 
 impl Modems {
-    pub fn start(bins: &Bins, dir: &Path, channel: &str) -> Self {
+    pub fn start(bins: &Bins, dir: &Path, channel: &Channel<'_>) -> Self {
         let guest = Guest::reset();
         guest.script("audio.sh", &[]);
         let timberwolf = timberwolf(&guest, bins, channel);
-        let direwolf = direwolf(&guest);
+        let direwolf = direwolf(&guest, channel);
 
         let socket = socket_at(dir, "timberwolf.sock");
         let to_timberwolf =
@@ -59,7 +65,10 @@ impl Modems {
     }
 }
 
-fn timberwolf(guest: &Guest, bins: &Bins, channel: &str) -> Program {
+fn timberwolf(guest: &Guest, bins: &Bins, channel: &Channel<'_>) -> Program {
+    let name = channel.name;
+    let modulation = channel.mode.modulation.to_string().to_lowercase();
+    let framing = channel.mode.framing.to_string().to_lowercase();
     let config = format!(
         r#"server {{
     listen {{
@@ -67,13 +76,13 @@ fn timberwolf(guest: &Guest, bins: &Bins, channel: &str) -> Program {
     }}
 }}
 
-channel "{channel}" {{
+channel "{name}" {{
     device "plughw:CARD=Loopback,DEV=0"
     sample-rate 48000
     modulation {{
-        afsk1200
+        {modulation}
     }}
-    framing "hdlc"
+    framing "{framing}"
     tx-delay "300ms"
     tx-tail "100ms"
     persist 255
@@ -92,9 +101,19 @@ channel "{channel}" {{
     timberwolf
 }
 
-fn direwolf(guest: &Guest) -> Program {
+fn direwolf(guest: &Guest, channel: &Channel<'_>) -> Program {
+    let Mode { modulation, framing } = channel.mode;
+    let baud = modulation.baud_rate();
+    let transmits = match framing {
+        Framing::Fx25 => "FX25TX 1\n",
+        Framing::Il2p => "IL2PTX 1\n",
+        Framing::Hdlc => "",
+        Framing::Il2pc | Framing::Ieee802154 => {
+            panic!("no test has Direwolf send {}", channel.mode)
+        }
+    };
     let config = format!(
-        "ADEVICE plughw:Loopback,1,0\nARATE 48000\nACHANNELS 1\nCHANNEL 0\nMODEM 1200\nAGWPORT {AGW_PORT}\nKISSPORT 0\n"
+        "ADEVICE plughw:Loopback,1,0\nARATE 48000\nACHANNELS 1\nCHANNEL 0\nMODEM {baud}\n{transmits}AGWPORT {AGW_PORT}\nKISSPORT 0\n"
     );
     let config = guest.write_file("direwolf.conf", &config);
     guest.start(
