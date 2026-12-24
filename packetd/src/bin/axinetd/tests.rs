@@ -345,6 +345,58 @@ async fn a_name_that_does_not_resolve_leaves_its_channel_with_no_peer_and_the_ot
     assert_eq!(received(&peer).await, with_trailer(b"found"));
 }
 
+fn sender_of(src: &str, peers: &[(&'static str, &str)]) -> Option<&'static str> {
+    let peers = peers.iter().map(|&(channel, at)| (channel, at.parse().unwrap()));
+    peer::sender_of(src.parse().unwrap(), peers)
+}
+
+#[test]
+fn a_datagram_is_from_the_peer_whose_address_and_port_it_came_from() {
+    let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
+    assert_eq!(sender_of("192.0.2.3:10093", &peers), Some("hb1bbs"));
+}
+
+#[test]
+fn a_datagram_from_another_port_is_from_the_one_peer_with_its_address() {
+    let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
+    assert_eq!(sender_of("192.0.2.3:40001", &peers), Some("hb1bbs"));
+}
+
+#[test]
+fn a_datagram_from_neither_port_of_two_peers_at_one_address_is_from_nobody() {
+    let peers = [("bbs", "192.0.2.1:10093"), ("chat", "192.0.2.1:10094")];
+    assert_eq!(sender_of("192.0.2.1:40001", &peers), None);
+}
+
+#[test]
+fn a_datagram_from_the_port_of_one_of_two_peers_at_one_address_is_from_that_one() {
+    let peers = [("bbs", "192.0.2.1:10093"), ("chat", "192.0.2.1:10094")];
+    assert_eq!(sender_of("192.0.2.1:10094", &peers), Some("chat"));
+}
+
+#[test]
+fn a_datagram_from_an_address_no_peer_has_is_from_nobody() {
+    let peers = [("ka5d", "192.0.2.1:10093"), ("hb1bbs", "192.0.2.3:10093")];
+    assert_eq!(sender_of("192.0.2.4:10093", &peers), None);
+}
+
+#[tokio::test]
+async fn a_peer_that_sends_from_another_port_is_heard_and_is_sent_to_at_its_own() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let behind_nat = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let link = [("link", Address::Ip(peer.local_addr().unwrap()))];
+    let axinetd = over_udp(&link, &no_names()).await;
+    let mut heard = hearing(&axinetd).await;
+
+    let receiving_on = axinetd.receiving_on().unwrap().unwrap();
+    behind_nat.send_to(&with_trailer(b"from another port"), receiving_on).await.unwrap();
+    let frame = next(&mut heard).await;
+    assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &b"from another port"[..]));
+
+    assert!(transmitted(&axinetd, b"in answer").await.accepted);
+    assert_eq!(received(&peer).await, with_trailer(b"in answer"));
+}
+
 mod properties {
     use proptest::prelude::*;
 
