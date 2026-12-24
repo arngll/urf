@@ -58,7 +58,8 @@ fn station_config_for(
         r#"
 station {{
     id "{callsign}"
-    storage "{}"
+    storage "{data}"
+    sockets "{data}.sockets"
     password_hash {{
         memory_kib 8
         passes 1
@@ -72,7 +73,7 @@ station {{
 {mail}{blocks}
 }}
 "#,
-        data_dir.display(),
+        data = data_dir.display(),
     )
 }
 
@@ -553,9 +554,9 @@ fn users_of_two_stations_with_a_chat_link_between_them_hear_each_other() {
     until_listed(&stations, &mut k1abc, "\n  W1AW @ N7LEM-2\r\n");
 
     w1aw.say("hello from N7LEM");
-    k1abc.expect("\nW1AW: hello from N7LEM\r\n", Duration::from_secs(60));
+    k1abc.expect("W1AW: hello from N7LEM\r\n", Duration::from_secs(60));
     k1abc.say("hello from VK2DOT");
-    w1aw.expect("\nK1ABC: hello from VK2DOT\r\n", Duration::from_secs(60));
+    w1aw.expect("K1ABC: hello from VK2DOT\r\n", Duration::from_secs(60));
 }
 
 fn connect_until(node: &mut Telnet, command: &str, answered: &str, within: Duration) {

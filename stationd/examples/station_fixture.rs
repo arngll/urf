@@ -2,26 +2,45 @@
 
 use std::io::{BufRead, Read, Write};
 
+use urf::packetd::handed::Call;
 use urf::station::lookup::Service;
 use urf::station::tty::Written;
+use urf::types::circuit::Received;
 use urf_term::{Charset, EchoPolicy, Mode};
 use userd_client::sessions::Sessions;
 
-fn environment() {
+fn environment() -> String {
+    let mut said = String::new();
     for name in ["URF_REMOTE_USER", "URF_PROTOCOL", "URF_AUTHENTICATED", "URF_CONFIG"] {
         match std::env::var(name) {
-            Ok(value) => println!("{name}={value}"),
-            Err(_) => println!("{name} unset"),
+            Ok(value) => said.push_str(&format!("{name}={value}\n")),
+            Err(_) => said.push_str(&format!("{name} unset\n")),
         }
     }
-    println!("pid {}", std::process::id());
+    said.push_str(&format!("pid {}\n", std::process::id()));
+    said
 }
 
 fn echo() {
-    environment();
+    print!("{}", environment());
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         println!("you said: {line}");
+    }
+}
+
+async fn echo_on_a_handed_call() {
+    let connection = urf::station::handed_connection().unwrap();
+    let (monitor, _) = tokio::sync::broadcast::channel(1);
+    let mut call = Call::answer(connection, monitor).await.unwrap();
+    call.circuit.send(environment().replace('\n', "\r").into()).await.unwrap();
+    let mut held = Vec::new();
+    while let Ok(Received::Data(data)) = call.circuit.recv().await {
+        held.extend_from_slice(&data);
+        for line in urf::circuit::lines(&mut held, b"\r\n") {
+            let said = format!("you said: {}\r", String::from_utf8_lossy(&line));
+            call.circuit.send(said.into()).await.unwrap();
+        }
     }
 }
 
@@ -75,6 +94,9 @@ async fn main() {
         Some("raw") => raw().await,
         Some("sessions") => sessions().await,
         Some("refused") => refused().await,
+        _ if std::env::var("URF_HANDED").is_ok_and(|handed| handed == "true") => {
+            echo_on_a_handed_call().await;
+        }
         _ => echo(),
     }
 }
