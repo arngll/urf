@@ -47,6 +47,7 @@ use protocol::rose::neighbor::{MaxCalls, Neighbor};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, Unreadable};
 use protocol::seq::Unacknowledged;
+use protocol::timers::TimerChange;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::codec::rose::facility::{Facilities, Failed, Party};
@@ -447,7 +448,7 @@ enum Timer {
     /// The call's own timer: T1, T2, T3 or the hold-back.
     Call(CallKey),
     Idle(CallKey),
-    Held(CallKey),
+    Clear(CallKey),
     /// A neighbor's restart.
     T0(Via<port::Num>),
 }
@@ -950,7 +951,12 @@ impl Rose {
         match packet.kind {
             Kind::ClearRequest { cause } if tries_next(cause) => self.switch_to_next(key),
             Kind::ClearConfirmation if self.refused_here(key) => {
-                self.refusal_confirmed(key);
+                self.refusal_over(key);
+                true
+            }
+            Kind::ClearConfirmation if self.confirms_an_earlier_clear(key) => {
+                debug!(neighbor = %key.0.id, lci = %key.1,
+                    "ROSE: a confirmation on the channel of a call not yet accepted; dropped");
                 true
             }
             _ => self.taken_by_switched_reset(key, packet),
@@ -1108,6 +1114,7 @@ impl Rose {
                 "ROSE: a call back on its own switched channel; not obtainable");
             self.send_on(key.0, &self.refusal(key.1, LOOPED));
             self.transits.entry(key).and_modify(|transit| transit.clearing = Clearing::Refused);
+            self.start_t3(key);
             return None;
         }
         let Some(diagnostic) = self.invalid_call_on_switched(key) else {
@@ -1173,6 +1180,9 @@ impl Rose {
         }
         there.clearing = there.clearing.forwarded(clear);
         self.send_octets_on(other.0, packet.on(other.1));
+        if clear {
+            self.start_t3(other);
+        }
         if over {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: switched call over");
             self.end_transit(key);
@@ -1341,14 +1351,19 @@ impl Rose {
         }
     }
 
+    fn start_t3(&mut self, key: CallKey) {
+        let t3 = TimerChange::Start(self.params.t3);
+        self.timers.change(Timer::Clear(key), Some(t3), self.now);
+    }
+
     fn hold(&mut self, key: CallKey, held: Held) {
         let t3 = held.why.timer(self.params.t3);
-        self.timers.change(Timer::Held(key), Some(t3), self.now);
+        self.timers.change(Timer::Clear(key), Some(t3), self.now);
         self.held.insert(key, held);
     }
 
     fn release(&mut self, key: CallKey) {
-        self.timers.cancel(Timer::Held(key));
+        self.timers.cancel(Timer::Clear(key));
         self.held.remove(&key);
     }
 
@@ -1766,6 +1781,7 @@ impl Rose {
     /// held while a clear is out on it.
     fn end_transit(&mut self, key: CallKey) {
         if let Some(transit) = self.transits.remove(&key) {
+            self.timers.cancel(Timer::Clear(key));
             self.forget_side(transit.other);
         }
     }
@@ -1776,7 +1792,7 @@ impl Rose {
         let Transit { clearing, switched, .. } = self.transits.remove(&key)?;
         if clearing.out() {
             let held = Held { why: HeldFor::Clearing, switched: Some(switched) };
-            self.hold(key, held);
+            self.held.insert(key, held);
             return None;
         }
         Some(switched)
@@ -1796,7 +1812,13 @@ impl Rose {
         self.transits.get(&key).is_some_and(|transit| transit.clearing == Clearing::Refused)
     }
 
-    fn refusal_confirmed(&mut self, key: CallKey) {
+    fn confirms_an_earlier_clear(&self, key: CallKey) -> bool {
+        self.transits
+            .get(&key)
+            .is_some_and(|transit| transit.attempt.is_some() && !transit.clearing.out())
+    }
+
+    fn refusal_over(&mut self, key: CallKey) {
         if let Some(transit) = self.transits.get_mut(&key) {
             transit.clearing = Clearing::No;
         }
@@ -1804,6 +1826,7 @@ impl Rose {
     }
 
     fn dead_leg(&mut self, key: CallKey, clear: Clear) {
+        self.timers.cancel(Timer::Clear(key));
         if let Some(next) = self.move_to_next(key) {
             info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
                 "ROSE: switched call's leg gone; trying the next alternative");
@@ -2289,7 +2312,7 @@ impl Rose {
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
-                Timer::Held(key) => self.never_confirmed(key),
+                Timer::Clear(key) => self.never_confirmed(key),
                 Timer::T0(via) => self.t0_expired(via),
             }
         }
@@ -2299,7 +2322,18 @@ impl Rose {
     fn never_confirmed(&mut self, key: CallKey) {
         info!(neighbor = %key.0.id, lci = %key.1,
             "ROSE: the neighbor did not confirm a clear before T3 ran out; channel freed");
-        self.release(key);
+        let Some(&Transit { other, clearing, .. }) = self.transits.get(&key) else {
+            self.release(key);
+            return;
+        };
+        match clearing {
+            Clearing::Forwarded => {
+                self.send_on(other.0, &confirmation(other.1));
+                self.end_transit(key);
+            }
+            Clearing::Refused => self.refusal_over(key),
+            Clearing::No => {}
+        }
     }
 
     fn t0_expired(&mut self, via: Via<port::Num>) {

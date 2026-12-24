@@ -60,13 +60,20 @@
 \* but a CLEAR REQUEST crossing this node's on a held channel is
 \* confirmed once, and the channel is crossed: the neighbor may never
 \* confirm the clear it was sent, and its CALL REQUEST there is taken.
-\* A neighbor may drop the clear on any held channel, crossed or not, as
-\* a Linux node drops one for a call it no longer has; the channel is
-\* then unconfirmed, and T3 running out frees it, with nothing more sent
-\* (never_confirmed).  T3 is taken to outlast the neighbor's reading of
+\* A neighbor may drop the clear on any channel, clearing or held, crossed
+\* or not, as a Linux node drops one for a call it no longer has; the
+\* channel is then unconfirmed, and stays so if its pairing ends and it is
+\* held.  T3 running out frees it, and the clear is not sent again
+\* (never_confirmed).  If the channel is paired the pairing ends: the
+\* partner, whose clear it was, is sent the CLEAR CONFIRMATION it waits
+\* for, or, when the clear refused a loop, is handled as when the refusal
+\* is confirmed.  T3 is taken to outlast the neighbor's reading of
 \* the clear, so it runs out only on an unconfirmed channel.  A
 \* confirmation that comes later still is one on a free channel or on
-\* the next call's, which a neighbor may send at any time.  A channel
+\* the next call's, which a neighbor may send at any time.  A link
+\* delivers in order, so it comes before the neighbor accepts or refuses
+\* a call this node sent on the channel since, and it is dropped while
+\* the channel is trying (confirms_an_earlier_clear).  A channel
 \* held because its call was dropped unanswered has no clear out and no
 \* T3, and is not modeled.
 \*
@@ -84,13 +91,14 @@
 \* step sends exactly one CLEAR REQUEST to each partner left unpaired
 \* that had none out and a CALL REQUEST for each call moved to an
 \* alternative; a pairing ends only when a CLEAR CONFIRMATION crosses
-\* it or is sent on it, a CALL REQUEST lands on it, or its calls are
-\* lost; and a network-level refusal, or a loss before CALL ACCEPTED,
+\* it or is sent on it, a CALL REQUEST lands on it, its calls are
+\* lost, or T3 runs out on a loop's refusal; no CLEAR CONFIRMATION
+\* reaches the caller while its call is trying with no clear out there;
+\* and a network-level refusal, or a loss before CALL ACCEPTED,
 \* reaches the caller only when no alternative remains.  And liveness:
 \* once a CLEAR REQUEST is out on a paired channel, the pairing ends,
-\* given that a neighbor answers a clear it is sent on a paired channel,
-\* for which this node runs no timer; and a held channel is freed, given
-\* only that a neighbor reads what it is sent.  A neighbor's CLEAR
+\* and a held channel is freed, given only that a neighbor reads what it
+\* is sent.  A neighbor's CLEAR
 \* CONFIRMATION on a held or clearing channel is its answer, Answers;
 \* it sends none there otherwise.
 \*
@@ -130,7 +138,7 @@ VARIABLES
     clearing,   \* the paired channels a CLEAR REQUEST is out to
     held,       \* the channels with a CLEAR REQUEST out and no pairing
     crossed,
-    unconfirmed, \* the held channels whose CLEAR REQUEST the neighbor dropped
+    unconfirmed, \* the channels clearing or held whose CLEAR REQUEST the neighbor dropped
     trying,     \* the channels a call was sent to and is not yet accepted on
     alts,       \* each channel's alternatives left, while its call is not yet accepted
     lost,       \* the neighbor whose calls this step lost, or "none": a ghost
@@ -150,7 +158,7 @@ TypeOK ==
     /\ clearing \subseteq Key
     /\ held \subseteq Key
     /\ crossed \subseteq held
-    /\ unconfirmed \subseteq held
+    /\ unconfirmed \subseteq clearing \cup held
     /\ trying \subseteq Key
     /\ alts \in [Key -> SUBSET Sides]
     /\ lost \in Sides \cup {"none"}
@@ -310,14 +318,14 @@ CallOnPaired(s, ch) ==
 \* Anything else on a paired channel goes to the partner under its
 \* channel, but a second clear for a partner with one out; a CLEAR
 \* REQUEST makes the partner clearing, and a CLEAR CONFIRMATION ends
-\* the pairing as it goes.  CALL ACCEPTED, or a clear this node does
+\* the pairing as it goes, but one on a channel that is trying.  CALL ACCEPTED, or a clear this node does
 \* not try an alternative on, ends the trying (onward).
 Forward(s, ch, kind) ==
     LET k == KeyOf(s, ch) IN
     /\ Paired(k)
     /\ kind # "CallRequest"
     /\ ~(kind = "ClearRequest" /\ pair[k] \in clearing)
-    /\ ~(kind = "ClearConfirmation" /\ k \in clearing)
+    /\ ~(kind = "ClearConfirmation" /\ k \in clearing \cup trying)
     /\ Sent(pair[k].side, pair[k].ch, kind)
     /\ IF kind = "ClearConfirmation"
          THEN EndPairing(k)
@@ -395,8 +403,9 @@ CallOnCrossed(s, ch) ==
     /\ UNCHANGED <<pair, up, out, clearing, trying, alts, looped>>
 
 \* What arrives on a held channel, or a CALL REQUEST or a second
-\* CLEAR REQUEST on a clearing one, is dropped.  That second clear is
-\* the neighbor's refusal all the same, and ends the trying there.
+\* CLEAR REQUEST on a clearing one, is dropped, and so is a CLEAR
+\* CONFIRMATION on one that is trying with no clear out.  That second
+\* clear is the neighbor's refusal all the same, and ends the trying there.
 Ignored(s, ch, kind) ==
     LET k == KeyOf(s, ch) IN
     /\ \/ /\ k \in held
@@ -404,6 +413,7 @@ Ignored(s, ch, kind) ==
           /\ kind = "ClearRequest" => k \in crossed
           /\ kind = "CallRequest" => k \notin crossed
        \/ k \in clearing /\ kind = "CallRequest"
+       \/ k \in trying \ clearing /\ kind = "ClearConfirmation"
        \/ Paired(k) /\ pair[k] \in clearing /\ kind = "ClearRequest"
     /\ IF Paired(k) /\ kind = "ClearRequest"
          THEN trying' = trying \ {k} /\ alts' = [alts EXCEPT ![k] = {}]
@@ -544,13 +554,13 @@ Reads(s) ==
     /\ landed' = NoKey
     /\ crossing' = "None"
 
-\* A neighbor drops the CLEAR REQUEST for a held channel and never
-\* confirms it.
+\* A neighbor drops the CLEAR REQUEST for a clearing or held channel and
+\* never confirms it.
 Swallows(s) ==
     /\ up[s]
     /\ Len(out[s]) > 0
     /\ Head(out[s]).kind = "ClearRequest"
-    /\ KeyOf(s, Head(out[s]).ch) \in held
+    /\ KeyOf(s, Head(out[s]).ch) \in clearing \cup held
     /\ unconfirmed' = unconfirmed \cup {KeyOf(s, Head(out[s]).ch)}
     /\ out' = [out EXCEPT ![s] = Tail(@)]
     /\ UNCHANGED <<pair, up, clearing, held, crossed, trying, alts, marked, looped, events>>
@@ -559,14 +569,22 @@ Swallows(s) ==
     /\ landed' = NoKey
     /\ crossing' = "None"
 
-\* T3 runs out on a held channel whose clear the neighbor dropped: the
-\* channel is free, and nothing is sent.
+\* T3 runs out on a channel whose clear the neighbor dropped: the channel
+\* is free, and that neighbor is sent nothing.  A pairing on it ends: the
+\* partner is sent the confirmation of the clear it asked for, or, when
+\* the clear refused a loop, the leg is dead (never_confirmed).
 T3Expires(k) ==
     /\ k \in unconfirmed
-    /\ held' = held \ {k}
     /\ crossed' = crossed \ {k}
     /\ unconfirmed' = unconfirmed \ {k}
-    /\ UNCHANGED <<pair, up, out, clearing, trying, alts, marked, looped, events>>
+    /\ IF k \in looped
+         THEN DeadLeg(k, Retry, out)
+       ELSE IF Paired(k)
+         THEN /\ Sent(pair[k].side, pair[k].ch, "ClearConfirmation")
+              /\ EndPairing(k)
+         ELSE /\ held' = held \ {k}
+              /\ UNCHANGED <<pair, out, clearing, trying, alts, looped>>
+    /\ UNCHANGED <<up, marked, events>>
     /\ lost' = "none"
     /\ refused' = NoKey
     /\ landed' = NoKey
@@ -656,7 +674,7 @@ ClearsAreHeld ==
     /\ \A k \in held : ~Paired(k)
     /\ \A k \in Key :
          Cardinality(ClearsOut(k.side, k.ch)) =
-             IF k \in clearing \cup (held \ unconfirmed) THEN 1 ELSE 0
+             IF k \in (clearing \cup held) \ unconfirmed THEN 1 ELSE 0
 
 \* A neighbor whose calls are lost, its link gone or its interface
 \* restarted, is left no pairing, and the partner of each is unpaired
@@ -686,7 +704,8 @@ LossTellsPartners ==
                        /\ \A n \in asked : Sends(n, "CallRequest")]_vars
 
 \* A pairing ends only when a CLEAR CONFIRMATION crosses it or is sent
-\* on it, a CALL REQUEST lands on it, or its calls are lost.
+\* on it, a CALL REQUEST lands on it, its calls are lost, or T3 runs out
+\* on the refusal of a loop there.
 EndsOnlyOnClearOrCallOrLoss ==
     [][\A k \in Key:
         (Paired(k) /\ pair'[k] = NoKey) =>
@@ -699,6 +718,7 @@ EndsOnlyOnClearOrCallOrLoss ==
                  /\ out[t] # <<>>
                  /\ Head(out[t]).kind = "ClearRequest"
                  /\ KeyOf(t, Head(out[t]).ch) \in {k, pair[k]}
+            \/ \E j \in {k, pair[k]} : j \in looped \cap unconfirmed /\ j \notin unconfirmed'
             \/ landed' # NoKey]_vars
 
 \* A network-level refusal reaches the caller only when no alternative
@@ -729,6 +749,14 @@ NoConfirmationForALoop ==
         => LET c == KeyOf(t, out'[t][Len(out'[t])].ch)
            IN ~(Paired(c) /\ pair[c] \in looped)]_vars
 
+\* No CLEAR CONFIRMATION is sent to the caller of a call not yet accepted
+\* while no clear is out on the channel the call was sent to.
+NoConfirmationWhileTrying ==
+    [][\A k \in trying \ clearing :
+        LET c == pair[k] IN
+        \A i \in Len(out[c.side]) + 1..Len(out'[c.side]) :
+            out'[c.side][i] # [ch |-> c.ch, kind |-> "ClearConfirmation"]]_vars
+
 \* A CALL REQUEST on a paired channel leaves the partner cleared, or
 \* with the call it placed sent to an alternative; and the channel it
 \* came on is cleared too, but in a call collision.
@@ -739,7 +767,8 @@ LandingTellsPartner ==
            \/ pair'[c] # NoKey /\ pair'[c].side \notin {landed'.side, c.side}
         /\ landed' \notin trying => landed' \in held']_vars
 
-\* Once a CLEAR REQUEST is out on a paired channel, the pairing ends.
+\* Once a CLEAR REQUEST is out on a paired channel, the pairing ends,
+\* whether or not the neighbor confirms.
 ClearedEnds == \A k \in Key: [](k \in clearing => <>(~Paired(k)))
 
 \* A held channel is freed, whether or not the neighbor confirms.
