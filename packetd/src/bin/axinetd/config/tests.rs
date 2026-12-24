@@ -89,7 +89,8 @@ fn a_file_is_read_to_its_sockets_and_channels() {
     );
     let bind = Bind::One((Ipv4Addr::new(192, 0, 2, 1), 10093).into());
     let peer = Address::new("kw1u.net".parse().unwrap(), 93);
-    let route = Route { station: Station::Any, reach: Reach::Udp { socket: 0, peer } };
+    let route =
+        Route { station: Station::Any, reach: Reach::Peer(Remote::Udp { socket: 0, peer }) };
     assert_eq!(
         config,
         Ok(Config {

@@ -48,17 +48,26 @@ pub(crate) struct Routes<A> {
 
 impl<A: Copy + Eq> Routes<A> {
     pub(crate) fn new(routes: impl IntoIterator<Item = (Station, A)>) -> Self {
-        let mut named = HashMap::new();
-        let mut addresses = Vec::new();
+        let mut this =
+            Self { named: HashMap::new(), learned: HashMap::new(), addresses: Vec::new() };
         for (station, address) in routes {
             if let Station::Named(pattern) = station {
-                named.insert(pattern, address);
+                this.named.insert(pattern, address);
             }
-            if !addresses.contains(&address) {
-                addresses.push(address);
-            }
+            this.add(address);
         }
-        Self { named, learned: HashMap::new(), addresses }
+        this
+    }
+
+    pub(crate) fn add(&mut self, address: A) {
+        if !self.addresses.contains(&address) {
+            self.addresses.push(address);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, address: A) {
+        self.addresses.retain(|known| *known != address);
+        self.learned.retain(|_, at| *at != address);
     }
 
     pub(crate) fn heard(&mut self, frame: &[u8], from: A) {

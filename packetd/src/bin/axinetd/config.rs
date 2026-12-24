@@ -17,6 +17,8 @@ use super::routes::Station;
 
 pub(crate) const DEFAULT_MTU: usize = 500;
 
+const ANYWHERE: &str = "*";
+
 static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
 const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &[] };
@@ -65,9 +67,15 @@ pub(crate) struct Route {
     pub(crate) reach: Reach,
 }
 
-/// Where a peer is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reach {
+    Peer(Remote),
+    UdpStrangers { socket: usize },
+}
+
+/// Where a peer is reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Remote {
     /// Datagrams to and from this address.
     Udp {
         socket: usize,
@@ -111,20 +119,30 @@ impl fmt::Display for Caller {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::At(host) => host.fmt(f),
-            Self::Anyone => f.write_str("*"),
+            Self::Anyone => f.write_str(ANYWHERE),
         }
     }
 }
 
 impl Reach {
+    fn is_from_anywhere(&self) -> bool {
+        match self {
+            Self::Peer(Remote::TcpListen { caller, .. }) => *caller == Caller::Anyone,
+            Self::Peer(Remote::Udp { .. } | Remote::TcpConnect(_)) => false,
+            Self::UdpStrangers { .. } => true,
+        }
+    }
+
     fn has_the_address_of(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Udp { .. }, Self::Udp { .. }) => self == other,
             (
-                Self::TcpListen { socket, caller, .. },
-                Self::TcpListen { socket: other_socket, caller: other_caller, .. },
+                Self::Peer(Remote::TcpListen { socket, caller, .. }),
+                Self::Peer(Remote::TcpListen {
+                    socket: other_socket, caller: other_caller, ..
+                }),
             ) => socket == other_socket && caller == other_caller,
-            _ => false,
+            (Self::Peer(Remote::TcpConnect(_)), _) => false,
+            _ => self == other,
         }
     }
 }
@@ -164,8 +182,8 @@ impl Config {
         out
     }
 
-    pub(crate) fn add_route(&mut self, channel: &str, reach: Reach) {
-        let route = Route { station: Station::Any, reach };
+    pub(crate) fn add_peer(&mut self, channel: &str, peer: Remote) {
+        let route = Route { station: Station::Any, reach: Reach::Peer(peer) };
         match self.channels.iter_mut().find(|known| known.name == channel) {
             Some(known) => known.routes.push(route),
             None => self.channels.push(Channel { name: channel.to_owned(), routes: vec![route] }),
@@ -175,14 +193,23 @@ impl Config {
     pub(crate) fn add_listener(&mut self, channel: &str, address: SocketAddr, framing: Framing) {
         let socket = self.tcp.len();
         self.tcp.push(Socket { name: format!("channel.{channel}"), bind: Bind::One(address) });
-        self.add_route(channel, Reach::TcpListen { socket, framing, caller: Caller::Anyone });
+        self.add_peer(channel, Remote::TcpListen { socket, framing, caller: Caller::Anyone });
     }
 
     fn described(&self, reach: &Reach) -> String {
         match reach {
-            Reach::Udp { socket, peer } => format!("udp to {peer} from {}", self.udp[*socket].name),
-            Reach::TcpConnect(peer) => format!("tcp connect to {peer}"),
-            Reach::TcpListen { socket, framing, caller } => {
+            Reach::Peer(Remote::Udp { socket, peer }) => {
+                format!("udp to {peer} from {}", self.udp[*socket].name)
+            }
+            Reach::UdpStrangers { socket } => {
+                format!("udp to and from anyone on {}", self.udp[*socket].name)
+            }
+            Reach::Peer(Remote::TcpConnect(peer)) => format!("tcp connect to {peer}"),
+            Reach::Peer(Remote::TcpListen { socket, framing, caller }) => {
+                let caller = match caller {
+                    Caller::At(host) => host.to_string(),
+                    Caller::Anyone => "anyone".to_owned(),
+                };
                 format!("{} listen on {} for {caller}", framing.name(), self.tcp[*socket].name)
             }
         }
@@ -216,6 +243,10 @@ impl Config {
         let label = format!("route \"{name}\"");
         let words: Vec<&KdlValue> = arguments(node).skip(1).collect();
         let reach = self.parse_reach(&label, &words)?;
+        if reach.is_from_anywhere() && station != Station::Any {
+            let reason = "a route whose host is \"*\" has no station to name, so its name is \"*\"";
+            return Err(invalid("route", name, reason));
+        }
         self.check_address_is_free(&reach, channel).map_err(|e| e.under(&label))?;
         Ok(Route { station, reach })
     }
@@ -237,13 +268,25 @@ impl Config {
     }
 
     fn parse_udp(&self, words: &[&KdlValue]) -> Result<Reach, Invalid> {
-        let &[socket, host, port] = words else {
-            return Err(invalid("udp", "", "expected a socket, a host and a port number"));
+        let (socket, host, port) = match *words {
+            [socket, host] if host.as_string() == Some(ANYWHERE) => {
+                let socket = socket_named(&self.udp, "UDP", "udp", socket)?;
+                return Ok(Reach::UdpStrangers { socket });
+            }
+            [_, host, port] if host.as_string() == Some(ANYWHERE) => {
+                let reason = "a route whose host is \"*\" has no port number";
+                return Err(invalid("udp", shown(port), reason));
+            }
+            [socket, host, port] => (socket, host, port),
+            _ => {
+                return Err(invalid("udp", "", "expected a socket, a host and a port number"));
+            }
         };
         let socket = socket_named(&self.udp, "UDP", "udp", socket)?;
         let host = parse_host("udp", host)?;
         self.udp[socket].check_reaches("udp", &host)?;
-        Ok(Reach::Udp { socket, peer: Address::new(host, parse_port("udp", port)?) })
+        let peer = Address::new(host, parse_port("udp", port)?);
+        Ok(Reach::Peer(Remote::Udp { socket, peer }))
     }
 
     fn parse_listener(&self, framing: Framing, words: &[&KdlValue]) -> Result<Reach, Invalid> {
@@ -252,18 +295,25 @@ impl Config {
             return Err(invalid(&key, "", "expected a socket and a host"));
         };
         let socket = socket_named(&self.tcp, "TCP", &key, socket)?;
+        if host.as_string() == Some(ANYWHERE) {
+            let caller = Caller::Anyone;
+            return Ok(Reach::Peer(Remote::TcpListen { socket, framing, caller }));
+        }
         let host = parse_host(&key, host)?;
         self.tcp[socket].check_reaches(&key, &host)?;
-        Ok(Reach::TcpListen { socket, framing, caller: Caller::At(host) })
+        Ok(Reach::Peer(Remote::TcpListen { socket, framing, caller: Caller::At(host) }))
     }
 
     fn check_address_is_free(&self, reach: &Reach, channel: &Channel) -> Result<(), Invalid> {
         let (socket, host) = match reach {
-            Reach::Udp { socket, peer } => (&self.udp[*socket].name, peer.to_string()),
-            Reach::TcpListen { socket, caller, .. } => {
+            Reach::Peer(Remote::Udp { socket, peer }) => {
+                (&self.udp[*socket].name, peer.to_string())
+            }
+            Reach::UdpStrangers { socket } => (&self.udp[*socket].name, ANYWHERE.to_owned()),
+            Reach::Peer(Remote::TcpListen { socket, caller, .. }) => {
                 (&self.tcp[*socket].name, caller.to_string())
             }
-            Reach::TcpConnect(_) => return Ok(()),
+            Reach::Peer(Remote::TcpConnect(_)) => return Ok(()),
         };
         for other in &self.channels {
             if other.routes.iter().any(|route| route.reach.has_the_address_of(reach)) {
@@ -282,10 +332,19 @@ impl Config {
     fn check_sockets_are_used(&self) -> Result<(), Invalid> {
         let reaches = || self.channels.iter().flat_map(|c| &c.routes).map(|route| &route.reach);
         let udp_used = |at: usize| {
-            reaches().any(|reach| matches!(reach, Reach::Udp { socket, .. } if *socket == at))
+            reaches().any(|reach| match reach {
+                Reach::Peer(Remote::Udp { socket, .. }) | Reach::UdpStrangers { socket } => {
+                    *socket == at
+                }
+                Reach::Peer(Remote::TcpConnect(_) | Remote::TcpListen { .. }) => false,
+            })
         };
         let tcp_used = |at: usize| {
-            reaches().any(|reach| matches!(reach, Reach::TcpListen { socket, .. } if *socket == at))
+            reaches().any(|reach| match reach {
+                Reach::Peer(Remote::TcpListen { socket, .. }) => *socket == at,
+                Reach::Peer(Remote::Udp { .. } | Remote::TcpConnect(_))
+                | Reach::UdpStrangers { .. } => false,
+            })
         };
         let unused_udp = self.udp.iter().enumerate().find(|(at, _)| !udp_used(*at));
         let unused_tcp = self.tcp.iter().enumerate().find(|(at, _)| !tcp_used(*at));
@@ -355,7 +414,7 @@ fn parse_sockets(doc: &KdlDocument) -> Result<(Vec<Socket>, Vec<Socket>), Invali
 fn parse_bind(key: &str, host: &KdlValue, port: &KdlValue) -> Result<Bind, Invalid> {
     let host = string_of(key, host)?;
     let port = ranged(key, integer_of(key, port)?, 0, u16::MAX.into())?;
-    if host == "*" {
+    if host == ANYWHERE {
         return Ok(Bind::Every { port });
     }
     let ip: IpAddr = host.parse().map_err(|_| invalid(key, host, "expected an IP address or *"))?;
@@ -367,7 +426,8 @@ fn parse_connect(words: &[&KdlValue]) -> Result<Reach, Invalid> {
         return Err(invalid("tcp connect", "", "expected a host and a port number"));
     };
     let host = parse_host("tcp connect", host)?;
-    Ok(Reach::TcpConnect(Address::new(host, parse_port("tcp connect", port)?)))
+    let peer = Address::new(host, parse_port("tcp connect", port)?);
+    Ok(Reach::Peer(Remote::TcpConnect(peer)))
 }
 
 fn parse_host(key: &str, value: &KdlValue) -> Result<Host, Invalid> {
