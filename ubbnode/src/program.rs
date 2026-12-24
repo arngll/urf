@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 
+use crate::calls::{Calls, Transmit};
 use crate::session::Proven;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
+use crate::terminal::{self, Terminal};
 use urf::config::services::{GatewayCall, Name};
 use urf::station::lookup::Service;
 use urf::transport::Endpoint;
@@ -42,11 +44,19 @@ impl Mode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    Handed,
+    Relayed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub id: station::Id,
     pub protocol: Protocol,
+    pub arrival: Arrival,
     pub authenticated: bool,
+    pub transmit: Transmit,
     pub config: PathBuf,
     pub session: Option<Number>,
 }
@@ -57,12 +67,18 @@ impl Caller {
         let user = named("URF_REMOTE_USER")?;
         let protocol = named("URF_PROTOCOL")?;
         let session = std::env::var("URF_SESSION").ok();
+        let is_true = |name: &str| std::env::var(name).is_ok_and(|value| value == "true");
         Ok(Self {
             id: station::Id::parse(&user).map_err(|e| anyhow::anyhow!("URF_REMOTE_USER: {e}"))?,
             protocol: protocol
                 .parse()
                 .map_err(|_| anyhow::anyhow!("URF_PROTOCOL {protocol:?} names no protocol"))?,
-            authenticated: std::env::var("URF_AUTHENTICATED").is_ok_and(|v| v == "true"),
+            arrival: if is_true("URF_HANDED") { Arrival::Handed } else { Arrival::Relayed },
+            authenticated: is_true("URF_AUTHENTICATED"),
+            transmit: match is_true("URF_MAY_TRANSMIT") {
+                true => Transmit::Proved,
+                false => Transmit::Unproved,
+            },
             config: PathBuf::from(named("URF_CONFIG")?),
             session: session
                 .map(|number| number.parse().with_context(|| format!("URF_SESSION {number:?}")))
@@ -113,16 +129,6 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
     Some(dir.join("ubbnode.log"))
 }
 
-fn packetd(
-    config: &urf::config::Config,
-    monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
-) -> urf::packetd::Protocol {
-    match &config.tnc {
-        Some(tnc) => urf::packetd::Protocol::attach(&tnc.address, monitor.clone()),
-        None => urf::packetd::Protocol::none(),
-    }
-}
-
 fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Client> {
     config.aprs().map(|aprs| urf::aprs::client::Client::connect(&aprs.address))
 }
@@ -149,8 +155,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         None => None,
     };
     let next = initial(&mode, &config, caller.id)?;
+    let source =
+        crate::calls::source(caller.id, caller.transmit, &crate::calls::own_callsigns(&config)?);
     let socket = urf::station::Socket::inherited().await?;
-    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty());
 
     let identities = urf::identity::store::Handle::open(&urf::store::db_path(
         &config.storage.sqlite_data_dir,
@@ -164,7 +171,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let forward = urf::station::forward::spawn(socket.channel(), config.clone());
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let packet = Arc::new(packetd(&config, &monitor_tx));
+    let Terminal { tty, line, protocol, packet } = match caller.arrival {
+        Arrival::Handed => {
+            terminal::handed(config.station.max_data_wait, monitor_tx.clone()).await?
+        }
+        Arrival::Relayed => terminal::relayed(&socket, caller.protocol, monitor_tx.clone()).await,
+    };
+    let packet = Arc::new(packet);
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let ended = tokio_util::sync::CancellationToken::new();
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
@@ -173,6 +186,10 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let sessions = sessions(&socket).await;
     let seat =
         sessions.as_ref().zip(caller.session).map(|(sessions, number)| sessions.seat(number));
+    if let Some(seat) = &seat {
+        line.hears(seat.clone(), tty.writer(), ended.clone());
+    }
+    let calls = Calls::new(caller.id, source, packet.clone(), seat.clone());
     let state = crate::session::State::new(caller.id, caller.proven(&auth), my_id)
         .seated(sessions.clone(), seat);
 
@@ -183,13 +200,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let handles = Handles {
-        packet,
-        sessions,
-        monitor_tx,
-        capture: urf::monitor::Capture::default(),
-        calls: Some(socket.calls()),
-    };
+    let handles =
+        Handles { packet, sessions, monitor_tx, capture: urf::monitor::Capture::default(), calls };
     let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
@@ -209,10 +221,12 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let app_modes = Arc::new(crate::wiring::app_modes(
         &station, &handles, &stores, &messagesd, &services, &auth,
     ));
-    log::info!("{} by {}: {mode:?}", caller.id, caller.protocol);
+    log::info!("{} by {protocol}: {mode:?}", caller.id);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);
-    session.run().await;
+    line.carry(session.run()).await;
     let _ = session.tty.flush().await;
     ended.cancel();
+    drop(session);
+    line.hang_up().await;
     Ok(())
 }

@@ -9,13 +9,13 @@
 //! remote station with a trailing CR.
 
 use urf::circuit;
-use urf::circuit::Circuit;
 use urf::types::circuit::Close;
 use urf::types::circuit::Loss;
 use urf::types::circuit::Reason;
 use urf::types::circuit::Received;
 use urf::types::circuit::Reset;
 
+use crate::calls::Placed;
 use crate::session::State;
 use urf_term::Tty;
 
@@ -29,12 +29,20 @@ use async_trait::async_trait;
 /// User input is read a line at a time with `read_line`.  The CR added to
 /// each line follows the AX.25 and NET/ROM convention.
 pub(crate) struct GatewayMode {
-    circuit: Circuit,
+    placed: Placed,
 }
 
 impl GatewayMode {
-    pub(crate) fn new(circuit: Circuit) -> Self {
-        Self { circuit }
+    pub(crate) fn new(placed: Placed) -> Self {
+        Self { placed }
+    }
+
+    async fn connected(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        if tty.send("Connected\n").await.is_err() {
+            self.placed.circuit.disconnect();
+            return None;
+        }
+        self.relay(tty, state).await
     }
 
     /// Relay data in both directions until the user leaves, the call ends,
@@ -51,7 +59,7 @@ impl GatewayMode {
                             let text = String::from_utf8_lossy(&line);
                             let trimmed = text.trim();
                             if super::is_bye(trimmed) {
-                                self.circuit.disconnect();
+                                self.placed.circuit.disconnect();
                                 log::debug!("gateway relay: user /B → back");
                                 return Some(Leave::Back);
                             }
@@ -59,7 +67,7 @@ impl GatewayMode {
                             data.push(b'\r');
                             let mut gone = false;
                             for piece in state.paclen.pieces(&data) {
-                                if self.circuit.send(piece).await.is_err() {
+                                if self.placed.circuit.send(piece).await.is_err() {
                                     gone = true;
                                     break;
                                 }
@@ -71,14 +79,14 @@ impl GatewayMode {
                             }
                         }
                         Err(e) => {
-                            self.circuit.disconnect();
+                            self.placed.circuit.disconnect();
                             log::debug!("gateway relay: tty.read_line error: {e} → None");
                             return None;
                         }
                     }
                 }
 
-                received = self.circuit.recv() => {
+                received = self.placed.circuit.recv() => {
                     match received {
                         Ok(Received::Data(data)) => {
                             if tty.send_bytes(&data).await.is_err() {
@@ -113,7 +121,7 @@ impl GatewayMode {
                 }
 
                 () = tokio::time::sleep_until(idle_deadline) => {
-                    self.circuit.disconnect();
+                    self.placed.circuit.disconnect();
                     tty.timed_out().await;
                     state.touch();
                     log::debug!("gateway relay: idle timeout → back");
@@ -146,11 +154,8 @@ fn was_lost(loss: Loss) -> String {
 #[async_trait]
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if tty.send("Connected\n").await.is_err() {
-            self.circuit.disconnect();
-            return None;
-        }
-        let left = self.relay(tty, state).await;
+        let left = self.connected(tty, state).await;
+        self.placed.ended().await;
         log::debug!("gateway run: relay returned {left:?}");
         left
     }
@@ -173,6 +178,7 @@ mod tests {
     use crate::calls::{Calls, Placed};
     use crate::session::mock_io::MockIo;
     use crate::test_util::test_state;
+    use urf::circuit::Circuit;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::test_util::Script;

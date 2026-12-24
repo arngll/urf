@@ -241,8 +241,7 @@ impl State {
         format!("{} > ", self.node_id)
     }
 
-    /// The address this session reached, which is also the source of any
-    /// call it places on the caller's behalf.
+    /// The address this session reached.
     pub(crate) fn node_id(&self) -> &station::Id {
         &self.node_id
     }

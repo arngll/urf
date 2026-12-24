@@ -99,9 +99,8 @@ caller, and has the session manager spawn the service's program over the
 circuit, with the attachment and environment given in
 [session-manager.md](session-manager.md) 4.1.1 and 4.6.  If the router
 cannot name a caller or will not serve them, it sends a line saying why
-and disconnects.  A program that stationd spawned asks for its calls
-through station.v1 `Call` (session-manager.md 4.5), and stationd places
-them on its own attachment.
+and disconnects.  ubbnode places its calls with a packetd client of its
+own (session-manager.md 4.5).
 
 ### CTEXT
 
@@ -151,7 +150,7 @@ This is what urf does with the circuits that packetd gives it.
   rather than the node.  The SSID is flipped, to 15 less the user's
   SSID, so that the same callsign and SSID are not on the air twice.
   This applies to every user, whether they arrived over the air or by
-  telnet, SSH or the web.  stationd places the call, and refuses one
+  telnet, SSH or the web.  ubbnode places the call, and refuses one
   whose source is any of the station's own callsigns
   ([session-manager](session-manager.md) 4.5).
 

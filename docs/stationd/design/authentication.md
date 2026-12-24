@@ -149,10 +149,11 @@ node.  And a listener may be configured to allow it:
 loopback listener that an operator runs for their own machine.
 
 stationd's router makes the decision once, when it routes the session,
-and keeps it with the caller as `Caller::may_transmit`.  stationd places
-every call a session asks for, so it enforces the decision there, in
-`stationd/src/session/call.rs`.  ubbnode is told only whether the caller
-proved the callsign, and keeps what the session has proved since as
+and keeps it with the caller as `Caller::may_transmit`.  It tells the
+session's program in the environment, as `URF_MAY_TRANSMIT`.  ubbnode
+places the calls its user asks for, so it enforces the decision, in
+`ubbnode/src/calls.rs`.  ubbnode is also told whether the caller proved
+the callsign, and keeps what the session has proved since as
 `session::Proven`, which decides sysop rights and not transmission.
 
 `urf::auth::AuthService` is the application's view of this: the node's

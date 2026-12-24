@@ -132,7 +132,7 @@ tonic-types = { workspace = true, optional = true }
 aprs-api = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true, features = ["net"] }
+rustix = { workspace = true, optional = true, features = ["net", "stdio"] }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

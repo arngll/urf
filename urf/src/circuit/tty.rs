@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{Circuit, Reader, Sender};
@@ -36,6 +37,7 @@ pub struct Attachment {
     pub writer: TtyWriter,
     pub sender: Sender,
     pub hung_up: CancellationToken,
+    pub hearing: AbortHandle,
 }
 
 pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
@@ -43,8 +45,8 @@ pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (tty_reader, writer, feed) =
         urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
     let hung_up = CancellationToken::new();
-    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
-    Attachment { reader: tty_reader, writer, sender, hung_up }
+    let hearing = tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone())).abort_handle();
+    Attachment { reader: tty_reader, writer, sender, hung_up, hearing }
 }
 
 async fn heard(

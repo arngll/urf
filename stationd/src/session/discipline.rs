@@ -82,7 +82,7 @@ where
     C: AsyncRead + AsyncWrite + Send + 'static,
 {
     let line_ending = terminal.config.line_ending;
-    let Attachment { reader: tty_reader, writer, sender, hung_up } = attach(circuit, terminal);
+    let Attachment { reader: tty_reader, writer, sender, hung_up, .. } = attach(circuit, terminal);
     let (from_child, to_child) = tokio::io::split(child);
     tokio::spawn(typed(tty_reader, to_child));
     let (requests, asked) = mpsc::channel(REQUESTS);

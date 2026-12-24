@@ -163,10 +163,12 @@ so.
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
 | `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  Once 4096 bytes are held they are sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet, SSH and web sessions is not held (stationd). |
 
-## `tnc` (both)
+## `tnc` (stationd)
 
 Where to reach packetd, which does for the station what a TNC used to
-do.  If the section is absent, the binary runs without packetd.
+do.  If the section is absent, the station runs without packetd.  A
+session's ubbnode asks stationd for packetd's address, so it uses the one
+that stationd was started with.
 
 stationd gives packetd its identity on the control socket and tells it to
 serve its clients.  It then connects at `tnc.address`, opens its
@@ -177,9 +179,9 @@ packet radio, and stationd logs a warning each time it fails.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration.  ubbnode does not use it. |
+| `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
-| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd hands a call to the `ubbnode` that will answer it on this socket.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims.  ubbnode does not use it. |
+| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd hands a call to the `ubbnode` that will answer it on this socket.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
 
 ## `netrom` (both)
 

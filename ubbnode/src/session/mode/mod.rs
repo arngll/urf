@@ -306,7 +306,7 @@ pub struct Handles {
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<urf::wire::monitor::Event>,
     pub capture: urf::monitor::Capture,
-    pub calls: Option<urf::station::call::Calls>,
+    pub calls: crate::calls::Calls,
 }
 
 /// Optional service handles — present when the service is configured.
@@ -397,16 +397,12 @@ impl Maker {
         Self { handles, mail: Some(mail) }
     }
 
-    /// Build a Gateway mode for an outbound connect, by asking stationd to
-    /// place the call.  Returns an [`ErrorStub`] if the call fails or the
-    /// user interrupts it.
+    /// Build a Gateway mode for an outbound connect, by placing the call.
+    /// Returns an [`ErrorStub`] if the call fails or the user interrupts it.
     pub(crate) async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> {
         use self::gateway::GatewayMode;
 
-        let Some(calls) = &self.handles.calls else {
-            return Box::new(ErrorStub::new("No station socket\n".into()));
-        };
-        let connecting = calls.connect(endpoint);
+        let connecting = self.handles.calls.place(endpoint);
         let mut typed = Vec::new();
         tty.set_mode(urf_term::Mode::Raw);
         let answered = tokio::select! {
@@ -419,13 +415,10 @@ impl Maker {
         let Some(answered) = answered else {
             return Box::new(ErrorStub::new("Connect canceled\n".into()));
         };
-        let established = match answered {
-            Ok(placed) => placed.established,
-            Err(refused) => {
-                return Box::new(ErrorStub::new(format!("Connect failed: {refused}\n")));
-            }
-        };
-        Box::new(GatewayMode::new(established.circuit))
+        match answered {
+            Ok(placed) => Box::new(GatewayMode::new(placed)),
+            Err(why) => Box::new(ErrorStub::new(format!("Connect failed: {why}\n"))),
+        }
     }
 
     /// Build an FBB relay mode for a station offering us mail.

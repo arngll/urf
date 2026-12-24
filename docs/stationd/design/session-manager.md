@@ -153,7 +153,8 @@ stationd is the station.  It reads the station configuration and:
    there again under the same number.  If `userd` does not answer within
    five seconds the session runs all the same and is not listed.
 5. **Passes the caller in the environment** (4.6): `URF_REMOTE_USER`,
-   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_CONFIG`, `URF_SESSION`.
+   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_MAY_TRANSMIT`,
+   `URF_CONFIG`, `URF_SESSION`.
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
 
@@ -282,16 +283,16 @@ environment (4.6).  It:
 - runs one `Session` over its standard input and output, reading
   lines in cooked mode and bytes in raw mode from stationd's
   discipline, and setting mode and echo through `Tty` (4.1.1);
-- places outgoing calls through the station socket (4.5);
+- places outgoing calls with its own packetd client (4.5);
 - takes part in chat and CONVERS through `Conferences` (4.4.1), and
   reaches forwarding through the station socket;
-- finds `userd` through `Lookup` (4.4) and calls it to list the sessions
+- finds `userd` and packetd through `Lookup` (4.4), and calls `userd` to
+  list the sessions
   for USERS, INFO, STATS, DUMP and LINKED, to tell a session something
   for SEND, and to say what its own session is doing as it enters each
   mode;
 - subscribes to packetd's `Monitor` for the MONITOR command, and reads
   NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packetd`;
-  it places no call there;
 - asks aprsd directly for the APRS commands;
 - exits when the session ends.
 
@@ -314,7 +315,7 @@ All other shared state and station services are in stationd too.
 | chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component | — |
 | CONVERS host links | stationd's CONVERS component | — |
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
-| outgoing calls for a session | stationd | station socket, `Call` |
+| outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
 | finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
@@ -499,30 +500,27 @@ A member here is told to the other hosts once it has a name.
 
 A program run for a user never connects out as the station's callsign.
 
-A session's `CONNECT` is a `Call` on its station socket: a bidirectional
-stream whose first message names the endpoint
-(`ubbnode/src/node/connect.rs`'s forms: a NET/ROM callsign, a port and
-callsign with digipeaters, a ROSE address).  stationd places the circuit
-on its own packetd attachment, from the source address described in
-session-wiring.md: the caller's callsign with the SSID flipped, whether
-the caller arrived over the air or by telnet, SSH or the web.  The
-stream then carries the circuit's bytes both ways and ends with the
-circuit's close reason.  The child relays its standard input and output
-to it (`ubbnode/src/session/mode/gateway.rs`) until the user leaves.
+A session's `CONNECT` names an endpoint in one of the forms that
+`ubbnode/src/node/connect.rs` reads: a NET/ROM callsign, a port and
+callsign with digipeaters, or a ROSE address.  ubbnode places the
+circuit with its own packetd client, from the source address described
+in session-wiring.md: the caller's callsign with the SSID flipped,
+whether the caller arrived over the air or by telnet, SSH or the web.
+It relays the circuit to its terminal
+(`ubbnode/src/session/mode/gateway.rs`) until the user leaves.
 
-stationd refuses the call, `PERMISSION_DENIED`, when that source is any
-of the station's own callsigns: the station callsign, the node's AX.25
-callsign, `netrom.id`, or any address a service answers at.  It refuses
-a caller who has not proved they may transmit (`Caller::may_transmit`)
-the same way.
+ubbnode refuses the call when that source is any of the station's own
+callsigns: the station callsign, the node's AX.25 callsign, `netrom.id`,
+or any address a service answers at.  It refuses a caller who has not
+proved they may transmit in the same way.  stationd tells it whether the
+caller has, in `URF_MAY_TRANSMIT` (4.6), because that depends on how the
+caller logged in.
 
-This is enforced at the station socket because packetd cannot do it:
-packet.v1 lets any client use any callsign (packet-api.md, BN2), and
-stationd and its children are all packet.v1 clients.  Placing every call
-from stationd also means that a child never calls from an address held
-by stationd's listener, which would fail with `IN_USE`.  It is not a
-security boundary, because children run as stationd's user and can reach
-packetd's socket (4.6).
+packetd cannot make these checks, because packet.v1 lets any client use
+any callsign (packet-api.md, BN2).  They are not a security boundary,
+because ubbnode runs as stationd's user and can reach packetd's socket
+(4.6).  Why ubbnode places the calls, and not stationd, is in
+[rf-calls](../../ubbnode/design/rf-calls.md).
 
 ### 4.6 Identity and authentication
 
@@ -549,14 +547,14 @@ at spawn.  The whole set:
 | `URF_REMOTE_USER` | the caller's callsign, uppercase ASCII, with `-SSID` when the SSID is not 0: `KZ2X`, `KZ2X-7`.  A telnet, SSH or web login names an operator, with no SSID. | always |
 | `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
 | `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
+| `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 The environment does not carry the node, which is in the configuration,
 or the caller's roles, which are in `identity.db`.  It does not carry
-the paclen, remote address or port either.  stationd keeps those,
-because it holds the circuit, places the calls and opens the session in
-`userd`.
+the paclen, remote address or port either.  stationd uses the last two
+to open the session in `userd`.
 
 ### 4.7 Where each piece is
 

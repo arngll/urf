@@ -69,7 +69,7 @@ pub(crate) struct Operator {
 impl Operator {
     pub(crate) async fn operate(self) {
         let Self { slots, slot, attached } = self;
-        let Attachment { reader, writer, sender, hung_up } = attached;
+        let Attachment { reader, writer, sender, hung_up, .. } = attached;
         let mut tty = Tty::new(reader, writer);
         loop {
             tokio::select! {
@@ -144,7 +144,7 @@ impl Port {
         let notice =
             format!("\x07*** TTY-Link call from {} by {} at {at}", call.caller, call.protocol);
         say(&to_operator, &notice).await;
-        let Attachment { reader, writer, sender, hung_up } = attached;
+        let Attachment { reader, writer, sender, hung_up, .. } = attached;
         let mut tty = Tty::new(reader, writer.clone());
         loop {
             tokio::select! {

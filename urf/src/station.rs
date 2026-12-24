@@ -7,7 +7,7 @@ pub mod forward;
 pub mod lookup;
 pub mod tty;
 
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -81,6 +81,12 @@ pub(crate) fn inherited_descriptor() -> Result<OwnedFd, Error> {
     // here establishes that 3 is open, or that nothing else in the program
     // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
     Ok(unsafe { OwnedFd::from_raw_fd(descriptors::STATION) })
+}
+
+pub fn handed_connection() -> std::io::Result<OwnedFd> {
+    let connection = std::io::stdin().as_fd().try_clone_to_owned()?;
+    rustix::stdio::dup2_stdin(std::fs::File::open("/dev/null")?)?;
+    Ok(connection)
 }
 
 pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {

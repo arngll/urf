@@ -123,12 +123,16 @@ impl Manager {
             .env("URF_PROTOCOL", caller.protocol.env_word())
             .env("URF_CONFIG", &self.config)
             .env_remove("URF_SESSION")
-            .env_remove("URF_AUTHENTICATED");
+            .env_remove("URF_AUTHENTICATED")
+            .env_remove("URF_MAY_TRANSMIT");
         if let Some(number) = number {
             command.env("URF_SESSION", number.to_string());
         }
         if caller.authenticated {
             command.env("URF_AUTHENTICATED", "true");
+        }
+        if caller.may_transmit {
+            command.env("URF_MAY_TRANSMIT", "true");
         }
         command
     }

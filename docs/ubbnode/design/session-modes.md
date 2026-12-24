@@ -535,7 +535,7 @@ node|bbs|chat|convers|abtp|gateway NAME` (`ubbnode/src/program.rs`),
 which stationd's router chooses from the service the caller reached.
 The session's `Tty` is `urf_term::remote`'s, so cooked and raw, and
 echo, go to stationd's discipline through station.v1 `Tty`.
-`Next::Call` places its call through station.v1 `Call`; the Chat and
+`Next::Call` places its call with ubbnode's own packetd client; the Chat and
 CONVERS modes subscribe to stationd's conference events and ask through
 station.v1 `Conferences`; the spawn mode and `Next::Spawn` are deleted,
 since stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
