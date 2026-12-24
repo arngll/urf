@@ -1,6 +1,6 @@
 # Chat link model
 
-[`docs/ubbnode/formal/chat_links.tla`](/docs/ubbnode/formal/chat_links.tla)
+[`docs/chatd/formal/chat_links.tla`](/docs/chatd/formal/chat_links.tla)
 specifies BPQ chat nodes linked in a graph that may have cycles.  It
 covers links coming up and going down, users joining, leaving and
 changing topic, the gossip of user, topic and node presence between
@@ -287,7 +287,7 @@ breaks the cycle instead (below).
 
 stationd does not keep LinBPQ's window.  It finds a cycle of links and
 breaks it, as its CONVERS does
-([convers](/docs/ubbnode/design/convers.md)) and as JNOS2 does
+([convers](/docs/chatd/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941).  `BreakLoops` is that behavior.  The
 configurations that show a fault without it keep it off, so that each
 shows only the one thing it names.
@@ -330,7 +330,7 @@ shows only the one thing it names.
   up.  An end that closed a link as a loop, or dropped it on `OK`
   because its node became known meanwhile, waits a minute before asking,
   then twice as long each time up to ten minutes, as CONVERS does
-  ([chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)).  An end
+  ([chat-link-tasks](/docs/chatd/design/chat-link-tasks.md)).  An end
   that only saw its link close waits the usual 5 seconds.  A triangle
   configured on purpose settles with one link down, or with two if its
   links came up at once, until the node cut off calls back.
@@ -343,7 +343,7 @@ tell a link what that link must now forget.  Three repair rules (keeping
 a user whose node was known on another circuit, answering a leave,
 answering an unlink) each fix one case of that, but on a cycle each only
 moves the failure elsewhere
-([chat-link-told](/docs/ubbnode/design/chat-link-told.md)).  With
+([chat-link-told](/docs/chatd/design/chat-link-told.md)).  With
 `BreakLoops`, stationd instead records what it has told each link.
 
 - Each end of a link holds `told[n][c]`: the nodes it sent a node
@@ -384,7 +384,7 @@ be stale, some node would have to tell a link something it heard only on
 that link, which the comparison never does.  When a node loses its link
 to another node that it now hears of only on a second link, it sends
 that second link the unlink, which is the first counterexample in
-[chat-link-told](/docs/ubbnode/design/chat-link-told.md).
+[chat-link-told](/docs/chatd/design/chat-link-told.md).
 
 The receiving rules are LinBPQ's.  Against a LinBPQ far end a told set
 can hold what LinBPQ did not record (a node link for a node it knows on

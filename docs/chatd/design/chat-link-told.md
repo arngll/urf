@@ -9,7 +9,7 @@ Three rules were tried to make up for the closed link: `link_drop` keeps
 a user whose node is known on another circuit, a leave for a user known
 elsewhere is answered with the user, and an unlink for a node known
 elsewhere is answered with a node link.  With them, the model in
-`docs/ubbnode/formal/chat_links.tla` still violated
+`docs/chatd/formal/chat_links.tla` still violated
 `PresenceAgreesWhenQuiet` on a cycle of three nodes.  TLC found two
 counterexamples, the second after a patch for the first:
 

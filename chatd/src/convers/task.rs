@@ -2,7 +2,7 @@
 
 //! The task that runs the CONVERS conference.
 //!
-//! Design: [convers](/docs/ubbnode/design/convers.md)
+//! Design: [convers](/docs/chatd/design/convers.md)
 //!
 //! One task per configured link keeps that link up.  It opens a circuit,
 //! relays lines until the circuit ends, waits, and opens another.

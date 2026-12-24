@@ -77,9 +77,9 @@ before changing what they govern.
 * `docs/Archive/service-daemons.md`: why APRS and the TNC
   emulator are daemons of their own, and why MQTT monitoring is in
   packetd.
-* `docs/stationd/design/monitor.md`, `docs/ubbnode/design/convers.md`,
-  `chat-link-tasks.md`, `http-terminal.md`: the monitor, CONVERS, chat
-  and the web terminal.
+* `docs/stationd/design/monitor.md`, `docs/chatd/design/convers.md`
+  and `chat-link-tasks.md`, `docs/ubbnode/design/http-terminal.md`: the
+  monitor, CONVERS, chat and the web terminal.
 * `docs/stationd/design/scope.md` and `docs/Archive/onair-audit.md`:
   what is in scope, and how the node and BBS commands compare with
   LinBPQ's.

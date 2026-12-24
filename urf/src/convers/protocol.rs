@@ -2,7 +2,7 @@
 
 //! The commands that CONVERS hosts send each other.
 //!
-//! Design: [convers](/docs/ubbnode/design/convers.md)
+//! Design: [convers](/docs/chatd/design/convers.md)
 //!
 //! A host command is a line beginning with `/`, then `0xFF 0x80`, then a
 //! four-letter verb.  Those two bytes distinguish a host command from a

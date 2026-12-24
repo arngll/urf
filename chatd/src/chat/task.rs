@@ -2,7 +2,7 @@
 
 //! The task that runs the chat system.
 //!
-//! Design: [chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)
+//! Design: [chat-link-tasks](/docs/chatd/design/chat-link-tasks.md)
 //!
 //! The chat server runs in a task of its own, which receives [`Command`]
 //! values on a channel.  Each configured link also has a **link task**
@@ -362,7 +362,7 @@ enum Ended {
 impl LinkTask {
     /// Run one chat link until the task is cancelled, reconnecting it
     /// whenever it is lost.  See
-    /// `docs/ubbnode/design/chat-link-tasks.md`.
+    /// `docs/chatd/design/chat-link-tasks.md`.
     async fn run(mut self) {
         let mut called: Option<Circuit> = None;
 

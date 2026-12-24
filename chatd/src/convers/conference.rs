@@ -2,7 +2,7 @@
 
 //! The conference: who is on which channel, here and elsewhere.
 //!
-//! Design: [convers](/docs/ubbnode/design/convers.md)
+//! Design: [convers](/docs/chatd/design/convers.md)
 //!
 //! This module does no I/O.  Each event is a method call that returns
 //! what to say and to whom, and the caller delivers it.

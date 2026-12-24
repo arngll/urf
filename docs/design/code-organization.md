@@ -676,8 +676,9 @@ program that has the code it governs.  Today:
 
 | Directory | Its documents are about code that is in |
 |---|---|
-| `docs/ubbnode/design` (16) | **stationd and `urf`:** `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md`, `mail-routing.md`, `mail-filters.md`, `white-pages.md`, `r-lines.md`, `fbb-forward-model.md`, `forward-session.md`, `abtp-wiring.md`, `http-terminal.md` (which says of itself that the terminal is stationd's).  **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `session-modes.md` |
-| `docs/ubbnode/formal` (30) | **stationd and `urf`:** the `chat_links` models (stationd's `chat`) and the `fbb_forward` models (`urf::mail::fbb` and stationd's `forward`) |
+| `docs/chatd/design` (4), `docs/chatd/formal` (17) | **chatd:** `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md` and the `chat_links` models, which were under `docs/ubbnode` until the code moved to chatd |
+| `docs/ubbnode/design` (12) | **stationd and `urf`:** `mail-routing.md`, `mail-filters.md`, `white-pages.md`, `r-lines.md`, `fbb-forward-model.md`, `forward-session.md`, `abtp-wiring.md`, `http-terminal.md` (which says of itself that the terminal is stationd's).  **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `session-modes.md` |
+| `docs/ubbnode/formal` (14) | **stationd and `urf`:** the `fbb_forward` models (`urf::mail::fbb` and stationd's `forward`) |
 | `docs/stationd/design` (13) | **`urf`:** `tty.md`, `monitor.md`, `authentication.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `keyboard-to-keyboard.md`, `scope.md`.  **Records of past decisions:** now in `docs/Archive/`, see below |
 | `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-gate.md`, `decode-gate.md`, `coverage-gate.md`, `fuzz-gate.md`) |
 | `docs/design` (3) | `layering.md`, `tools.md`, `linux-ax25-errata.md` |

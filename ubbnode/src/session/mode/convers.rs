@@ -2,7 +2,7 @@
 
 //! The CONVERS conference as a session mode.
 //!
-//! Design: [convers](/docs/ubbnode/design/convers.md),
+//! Design: [convers](/docs/chatd/design/convers.md),
 //! [session-modes](/docs/ubbnode/design/session-modes.md)
 
 use std::collections::BTreeMap;
