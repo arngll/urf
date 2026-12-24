@@ -4,6 +4,7 @@ mod frames;
 mod peer;
 mod station;
 
+mod audio;
 mod ax25;
 mod errata;
 mod netrom;
