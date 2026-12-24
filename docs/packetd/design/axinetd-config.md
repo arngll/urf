@@ -269,10 +269,15 @@ option names no station, as a route named `"*"` in the file, so its
 stations are learned.  An option that names a channel twice adds a
 second route to it, so a test that gives each channel one peer reads as
 it does now, and a test of a channel with several needs no file.
-`--port-file` has no key in the file: it exists so a test can learn the
-ports axinetd was given.  axinetd is given a file or it is given
-options, and refuses both together, so that there is never a question
-of which of two answers it took.
+axinetd is given a file or it is given these options, and refuses both
+together, so that there is never a question of which of two answers it
+took.
+
+`--port-file` may accompany either.  It says nothing of sockets or
+routes: it names a file in which axinetd writes the address of each
+socket it has bound, so that a test can bind port 0 and learn the port
+axinetd was given.  A socket of the configuration file is listed there
+under its own name.
 
 `--peer` keeps its name.
 

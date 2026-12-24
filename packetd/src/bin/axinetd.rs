@@ -205,9 +205,8 @@ struct Args {
         value_name = "FILE",
         conflicts_with_all = [
             "listen", "bind", "peers", "tcp_connects", "tcp_listens", "kiss_listens", "mtu",
-            "port_file",
         ],
-        help = "The configuration file, which is given in place of every option but --check"
+        help = "The configuration file, which is given in place of every option but --check and --port-file"
     )]
     file: Option<std::path::PathBuf>,
 
