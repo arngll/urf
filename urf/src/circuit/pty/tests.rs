@@ -7,6 +7,20 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 
+fn size(slave: &OwnedFd) -> Size {
+    let size = rustix::termios::tcgetwinsize(slave).unwrap();
+    Size { columns: size.ws_col, rows: size.ws_row }
+}
+
+#[tokio::test]
+async fn a_terminal_has_the_size_its_window_is_given() {
+    let (master, slave) = open(Settings { signals: true, echo: true }).unwrap();
+    assert_eq!(size(&slave), Size { columns: 0, rows: 0 });
+    let window = master.window().unwrap();
+    window.resize(Size { columns: 132, rows: 43 }).unwrap();
+    assert_eq!(size(&slave), Size { columns: 132, rows: 43 });
+}
+
 const SEEN_BY_A_PROGRAM_IN_LINES: OutputModes = OutputModes::OPOST.union(OutputModes::ONLCR);
 
 fn modes(settings: Settings) -> (bool, bool, bool, bool, bool) {

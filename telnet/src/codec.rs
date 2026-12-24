@@ -298,6 +298,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::DuplexStream;
+
     use super::*;
 
     #[tokio::test]
@@ -506,6 +508,58 @@ mod tests {
         );
     }
 
+    async fn asked_for_its_window() -> (tokio::io::DuplexStream, TelnetStream<DuplexStream>) {
+        use tokio::io::AsyncReadExt;
+        let (mut client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        ts.ask_for_window().await.unwrap();
+        let mut asked = [0; 3];
+        client.read_exact(&mut asked).await.unwrap();
+        assert_eq!(asked, [IAC, DO, 31]);
+        (client, ts)
+    }
+
+    async fn next(ts: &mut TelnetStream<DuplexStream>) -> TelnetEvent {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), ts.reader.next());
+        next.await.unwrap().unwrap().unwrap()
+    }
+
+    fn window(columns: u16, rows: u16) -> TelnetEvent {
+        TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))
+    }
+
+    #[tokio::test]
+    async fn a_client_asked_for_its_window_is_read_each_time_it_gives_the_size() {
+        use tokio::io::AsyncWriteExt;
+        let (mut client, mut ts) = asked_for_its_window().await;
+        client.write_all(&[IAC, SB, 31, 0, 80, 0, 24, IAC, SE, b'x']).await.unwrap();
+        assert_eq!(next(&mut ts).await, window(80, 24));
+        assert_eq!(next(&mut ts).await, TelnetEvent::Character(b'x'));
+        client.write_all(&[IAC, SB, 31, 1, 0, 0, IAC, IAC, IAC, SE]).await.unwrap();
+        assert_eq!(next(&mut ts).await, window(256, 255));
+    }
+
+    #[tokio::test]
+    async fn a_window_of_the_wrong_length_and_any_other_subnegotiation_are_passed_over() {
+        use tokio::io::AsyncWriteExt;
+        let (mut client, mut ts) = asked_for_its_window().await;
+        client.write_all(&[IAC, SB, 31, 0, 80, 0, IAC, SE]).await.unwrap();
+        client.write_all(&[IAC, SB, 31, 0, 80, 0, 24, 0, IAC, SE]).await.unwrap();
+        client.write_all(&[IAC, SB, 24, 0, 80, 0, 24, IAC, SE]).await.unwrap();
+        client.write_all(&[IAC, SB, IAC, SE, b'x']).await.unwrap();
+        assert_eq!(next(&mut ts).await, TelnetEvent::Character(b'x'));
+    }
+
+    #[tokio::test]
+    async fn an_offer_of_the_window_is_refused_unless_it_was_asked_for() {
+        let (_client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        let offered = TelnetEvent::Will(TelnetOption::NAWS);
+        assert_eq!(ts.reply(&offered), Some(TelnetEvent::Dont(TelnetOption::NAWS)));
+        ts.ask_for_window().await.unwrap();
+        assert_eq!(ts.reply(&offered), None);
+    }
+
     #[tokio::test]
     async fn negotiate_sends_will_echo_sga() {
         let (client, server) = tokio::io::duplex(1024);
@@ -537,7 +591,11 @@ mod tests {
         use super::super::*;
 
         fn events(chunks: &[&[u8]]) -> Vec<TelnetEvent> {
-            let (mut codec, mut buf) = (Decode::default(), BytesMut::new());
+            events_from(Decode::default(), chunks)
+        }
+
+        fn events_from(mut codec: Decode, chunks: &[&[u8]]) -> Vec<TelnetEvent> {
+            let mut buf = BytesMut::new();
             let mut events = Vec::new();
             for chunk in chunks {
                 buf.extend_from_slice(chunk);
@@ -571,6 +629,34 @@ mod tests {
                 let heard: Vec<TelnetEvent> =
                     data.into_iter().map(TelnetEvent::Character).collect();
                 prop_assert_eq!(events(&[&sent]), heard);
+            }
+
+            #[test]
+            fn a_window_given_with_its_iacs_doubled_decodes_to_its_size(
+                (columns, rows) in any::<(u16, u16)>(),
+            ) {
+                let size = [columns.to_be_bytes(), rows.to_be_bytes()].concat();
+                let doubled = size
+                    .into_iter()
+                    .flat_map(|b| std::iter::repeat_n(b, if b == IAC { 2 } else { 1 }));
+                let sent: Vec<u8> =
+                    [IAC, SB, 31].into_iter().chain(doubled).chain([IAC, SE]).collect();
+                let asked = Decode { window: true, ..Decode::default() };
+                let window = SubnegotiationType::WindowSize(columns, rows);
+                prop_assert_eq!(events_from(asked, &[&sent]), [TelnetEvent::Subnegotiate(window)]);
+            }
+
+            #[test]
+            fn any_bytes_from_a_client_asked_for_its_window_decode_the_same_however_split(
+                stream in stream(),
+                at in any::<Index>(),
+            ) {
+                let asked = || Decode { window: true, ..Decode::default() };
+                let (first, rest) = stream.split_at(at.index(stream.len() + 1));
+                prop_assert_eq!(
+                    events_from(asked(), &[first, rest]),
+                    events_from(asked(), &[&stream])
+                );
             }
 
             #[test]

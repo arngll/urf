@@ -7,7 +7,7 @@ use tokio::process::Command;
 
 use super::*;
 use crate::circuit::pair;
-use crate::types::circuit::{Close, Received};
+use crate::types::circuit::{Close, Received, Size, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -45,6 +45,37 @@ async fn a_program_on_a_terminal_leads_a_session_that_the_terminal_controls() {
     let attachment = Attachment::terminal(settings).unwrap();
     let script = "test -t 0 && test -t 1 && test -t 2 && read line && echo \"$line\" > /dev/tty";
     assert_eq!(run(attachment, script, b"KZ2X\r").await, b"KZ2X\r\n");
+}
+
+#[tokio::test]
+async fn a_program_on_a_terminal_sees_the_size_it_starts_with_and_each_change_of_it() {
+    let settings = pty::Settings { signals: true, echo: false };
+    let attachment = Attachment::terminal(settings).unwrap();
+    attachment.ours.resize(Size { columns: 80, rows: 24 }).unwrap();
+    let (near, mut far) = pair(4);
+    let mut command = Command::new("/bin/sh");
+    let script = "trap 'stty size; exit 0' WINCH; stty size; while :; do sleep 0.1; done";
+    command.args(["-c", script]);
+    attachment.program.attach(&mut command).unwrap();
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let _pumped = attachment.ours.pump(near);
+    hears(&mut far, b"24 80\r\n").await;
+    let larger = Terminal::Size(Size { columns: 132, rows: 43 });
+    far.sender().set_terminal(larger).await.unwrap();
+    hears(&mut far, b"43 132\r\n").await;
+    assert!(child.wait().await.unwrap().success());
+}
+
+async fn hears(far: &mut Circuit, expected: &[u8]) {
+    let mut heard = Vec::new();
+    while heard.len() < expected.len() {
+        match tokio::time::timeout(WITHIN, far.recv()).await.unwrap() {
+            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+            other => panic!("{other:?} after {heard:?}"),
+        }
+    }
+    assert_eq!(heard, expected);
 }
 
 #[tokio::test]
