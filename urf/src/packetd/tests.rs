@@ -572,6 +572,7 @@ async fn a_station_with_no_packetd_is_not_waited_for() {
 #[tokio::test]
 async fn a_program_that_acts_for_a_client_calls_as_that_client_and_does_not_register() {
     let (double, packetd) = Double::recording();
+    packetd.identity_as(node_identity());
     packetd.netrom_circuits_as(Some(netrom_established()));
     let address = serve_at(double).await;
     let registered = Protocol::attach(&address, broadcast::channel(4).0);
@@ -583,7 +584,7 @@ async fn a_program_that_acts_for_a_client_calls_as_that_client_and_does_not_regi
     let placed = soon(acting.connect(endpoint)).await.unwrap();
     assert_eq!(placed.protocol, Over::Netrom);
     assert_eq!(acting.client(), Some(client));
-    assert_eq!(packetd.steps(), ["register"]);
+    assert_eq!(packetd.steps(), ["register", "bind"]);
     assert_eq!(packetd.netrom_connects().len(), 1);
 }
 

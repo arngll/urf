@@ -363,6 +363,7 @@ fn spawn_ports(
         })?;
         threads.push(thread);
     }
+    drop(running);
     Ok(threads)
 }
 

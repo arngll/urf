@@ -41,6 +41,21 @@ fn test_router_holding(
 fn test_router_with(
     configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
 ) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<crate::port::Leaving>) {
+    let Commanded { router, small, large, frames, commands: _ } = commanded_router_with(configure);
+    (router, small, large, frames)
+}
+
+struct Commanded {
+    router: Router,
+    small: port::Num,
+    large: port::Num,
+    frames: crossbeam_channel::Receiver<crate::port::Leaving>,
+    commands: crossbeam_channel::Sender<Command>,
+}
+
+fn commanded_router_with(
+    configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
+) -> Commanded {
     let small = port::Num::new(1).expect("a port");
     let large = port::Num::new(2).expect("a port");
     let (small_mac, small_rx) = test_mac("hf", 60);
@@ -49,7 +64,7 @@ fn test_router_with(
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
     let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"), mgmt);
-    let (_commands, commands_rx) = crossbeam_channel::unbounded();
+    let (commands, commands_rx) = crossbeam_channel::unbounded();
     let nodes_rx = no_nodes();
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
         .into_iter()
@@ -72,7 +87,8 @@ fn test_router_with(
         ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
-    (Router::new(setup, commands_rx, nodes_rx, Instant::now()), small, large, small_rx)
+    let router = Router::new(setup, commands_rx, nodes_rx, Instant::now());
+    Commanded { router, small, large, frames: small_rx, commands }
 }
 
 fn link_to(via: Via<port::Num>) -> LinkKey {
@@ -2234,7 +2250,7 @@ fn a_router_that_quiesces_disconnects_each_circuit_once_its_data_is_acknowledged
 
 #[test]
 fn a_router_that_quiesces_reads_what_its_sessions_have_written_before_it_disconnects_them() {
-    let (mut router, small, _large, _frames) = test_router();
+    let Commanded { mut router, small, commands: _commands, .. } = commanded_router_with(|_, _| {});
     let via = Via { id: id("VK2AAA"), port: small };
     let (circuit, link, caller) = circuit_up_to(&mut router, via);
     let now = router.now;
