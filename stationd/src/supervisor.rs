@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -68,9 +68,9 @@ impl Passer {
         self.running().is_some()
     }
 
-    pub fn pass(&self, number: u64, connection: OwnedFd) -> std::io::Result<()> {
+    pub fn pass(&self, number: u64, connection: BorrowedFd<'_>) -> std::io::Result<()> {
         match self.running().as_ref() {
-            Some(running) => running.pass(number, connection.as_fd()),
+            Some(running) => running.pass(number, connection),
             None => Err(std::io::ErrorKind::NotConnected.into()),
         }
     }

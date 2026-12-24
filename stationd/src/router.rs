@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::ffi::OsString;
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -190,7 +191,7 @@ impl Router {
             Ok(connection) => connection,
             Err(e) => return rejected(&e),
         };
-        match passer.pass(conference.number(), connection) {
+        match passer.pass(conference.number(), connection.as_fd()) {
             Ok(()) => log::info!(
                 "{} called {}: a {conference:?} link, passed to chatd",
                 arrival.caller.id,

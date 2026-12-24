@@ -131,14 +131,14 @@ pub(super) async fn relay<M: Relay>(
                     Then::Leave(leave) => return leave,
                 }
             }
-            heard = mode.attached().heard() => match heard {
-                Some(down) => mode.heard(&down),
-                None => {
+            heard = mode.attached().heard() => {
+                let Some(down) = heard else {
                     let kind = mode.attached().kind;
                     let _ = tty.send(&format!("*** {kind} has closed, so you have left it.\n")).await;
                     return Some(Leave::Back);
-                }
-            },
+                };
+                mode.heard(&down)
+            }
             () = tokio::time::sleep_until(idle_deadline) => {
                 tty.timed_out().await;
                 state.touch();

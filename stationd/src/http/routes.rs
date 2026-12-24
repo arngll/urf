@@ -193,7 +193,7 @@ async fn handle_chat_topics(State(state): State<HttpState>) -> Result<Html, Stat
     };
 
     let mut topics: BTreeMap<Topic, usize> = BTreeMap::new();
-    for user in chat.users().await.map_err(super::no_chatd)? {
+    for user in chat.users().await.map_err(|e| super::no_chatd(&e))? {
         *topics.entry(user.topic).or_default() += 1;
     }
     let topics: Vec<_> = topics.into_iter().collect();
@@ -222,7 +222,7 @@ async fn handle_chat_messages(
     };
 
     let room = chatd_client::conference::Topic::Chat(topic.clone());
-    let said = chat.history(&room).await.map_err(super::no_chatd)?;
+    let said = chat.history(&room).await.map_err(|e| super::no_chatd(&e))?;
     let shown = &said[said.len().saturating_sub(MESSAGES_SHOWN)..];
     Ok(pages::page_chat_messages(call, &topic, Some(shown)))
 }
@@ -247,7 +247,7 @@ async fn handle_chat_send(
     {
         let caller = urf::types::station::Id::from(auth.operator);
         let room = chatd_client::conference::Topic::Chat(room);
-        chat.post(&caller, &room, &text).await.map_err(super::no_chatd)?;
+        chat.post(&caller, &room, &text).await.map_err(|e| super::no_chatd(&e))?;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
     Ok(axum::response::Redirect::to(&back).into_response())

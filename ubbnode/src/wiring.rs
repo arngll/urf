@@ -167,7 +167,7 @@ mod tests {
             urf::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
-        ts.users.profiles.put(profile).unwrap();
+        ts.users.profiles.put(&profile).unwrap();
         let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };

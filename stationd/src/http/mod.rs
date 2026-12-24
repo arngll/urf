@@ -92,7 +92,7 @@ impl HttpState {
     }
 }
 
-pub(crate) fn no_chatd(e: chatd_client::Error) -> axum::http::StatusCode {
+pub(crate) fn no_chatd(e: &chatd_client::Error) -> axum::http::StatusCode {
     log::error!("asking for the chat conference: {e}");
     axum::http::StatusCode::SERVICE_UNAVAILABLE
 }

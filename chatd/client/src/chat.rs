@@ -126,6 +126,7 @@ impl Life {
         matches!(self, Self::Answering)
     }
 
+    #[must_use]
     pub fn answered(self) -> Self {
         match self {
             Self::Connecting | Self::Greeting | Self::Answering => Self::Linked,

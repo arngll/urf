@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -211,24 +211,24 @@ async fn a_descriptor_is_passed_to_a_service_only_while_the_service_is_running()
     let chatd = Program { takes_descriptors: true, ..script(dir.path(), Service::Chatd, once) };
     let supervisor = supervised(dir.path(), vec![chatd]);
     let passer = supervisor.passer(Service::Chatd).unwrap();
-    assert!(passer.pass(1, connection()).is_ok());
+    assert!(passer.pass(1, connection().as_fd()).is_ok());
 
     std::fs::write(dir.path().join("go"), "").unwrap();
     let refused = async {
-        while passer.pass(1, connection()).is_ok() {
+        while passer.pass(1, connection().as_fd()).is_ok() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
     tokio::time::timeout(WITHIN, refused).await.expect("the service ends");
     let passed_again = async {
-        while passer.pass(1, connection()).is_err() {
+        while passer.pass(1, connection().as_fd()).is_err() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
     tokio::time::timeout(WITHIN, passed_again).await.expect("the service starts again");
 
     supervisor.stop().await;
-    let error = passer.pass(1, connection()).unwrap_err();
+    let error = passer.pass(1, connection().as_fd()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotConnected);
 }
 

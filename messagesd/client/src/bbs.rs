@@ -209,7 +209,7 @@ impl Bbs {
             self.last_listed = last.id;
             let mut profile = self.profiles.get_or_create(&self.operator, self.clock.now())?;
             profile.last_listed = last.id;
-            self.profiles.put(profile)?;
+            self.profiles.put(&profile)?;
         }
         Ok(())
     }
@@ -390,7 +390,7 @@ impl Bbs {
         let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.name = name.to_string();
-        self.profiles.put(profile)?;
+        self.profiles.put(&profile)?;
         self.wp_update(&wp::UpdateInfo { name: Some(name.to_string()), ..Default::default() }, now);
         Ok(())
     }
@@ -400,7 +400,7 @@ impl Bbs {
         let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.homebbs = Some(homebbs.clone());
-        self.profiles.put(profile)?;
+        self.profiles.put(&profile)?;
         self.wp_update(
             &wp::UpdateInfo { homebbs: Some(homebbs.clone()), ..Default::default() },
             now,
@@ -413,7 +413,7 @@ impl Bbs {
         let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.qth = qth.to_string();
-        self.profiles.put(profile)?;
+        self.profiles.put(&profile)?;
         self.wp_update(&wp::UpdateInfo { qth: Some(qth.to_string()), ..Default::default() }, now);
         Ok(())
     }
@@ -423,7 +423,7 @@ impl Bbs {
         let now = self.clock.now();
         let mut profile = self.profiles.get_or_create(&self.operator, now)?;
         profile.zip = zip.to_string();
-        self.profiles.put(profile)?;
+        self.profiles.put(&profile)?;
         self.wp_update(&wp::UpdateInfo { zip: Some(zip.to_string()), ..Default::default() }, now);
         Ok(())
     }

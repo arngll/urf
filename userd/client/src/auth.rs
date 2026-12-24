@@ -92,7 +92,10 @@ impl AuthService {
     {
         let client =
             AccountsClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
+        self.calls
+            .run(call(client))
+            .map_err(|error| wire::failed(&error))
+            .map(tonic::Response::into_inner)
     }
 
     async fn aside<T: Send + 'static>(
@@ -117,7 +120,7 @@ impl AuthService {
             .aside(|auth| {
                 let reply =
                     auth.accounts(|mut client| async move { client.log_in(request).await })?;
-                wire::read_login(reply).map_err(wire::unreadable)
+                wire::read_login(reply).map_err(|malformed| wire::unreadable(&malformed))
             })
             .await;
         match answered {
@@ -145,8 +148,10 @@ impl AuthService {
         let reply = self.accounts(|mut client| async move { client.describe(request).await })?;
         Ok(Account {
             has_password: reply.has_password,
-            roles: wire::read_roles(&reply.roles).map_err(wire::unreadable)?,
-            flags: wire::read_flags(&reply.flags).map_err(wire::unreadable)?,
+            roles: wire::read_roles(&reply.roles)
+                .map_err(|malformed| wire::unreadable(&malformed))?,
+            flags: wire::read_flags(&reply.flags)
+                .map_err(|malformed| wire::unreadable(&malformed))?,
         })
     }
 
@@ -199,9 +204,12 @@ impl AuthService {
     }
 
     pub fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        let proven = self
-            .prove(wire::proof(token, a_pub, m1))
-            .and_then(|proven| proven.map(wire::read_proven).transpose().map_err(wire::unreadable));
+        let proven = self.prove(wire::proof(token, a_pub, m1)).and_then(|proven| {
+            proven
+                .map(wire::read_proven)
+                .transpose()
+                .map_err(|malformed| wire::unreadable(&malformed))
+        });
         proven.unwrap_or_else(|e| {
             log::warn!("checking an SRP proof: {e}");
             None
@@ -216,7 +224,7 @@ impl AuthService {
     ) -> Result<Option<Keyed>, StoreError> {
         let request = v1::ProveRequest { session_key: true, ..wire::proof(token, a_pub, m1) };
         let proven = self.prove(request)?;
-        proven.map(wire::read_keyed).transpose().map_err(wire::unreadable)
+        proven.map(wire::read_keyed).transpose().map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub async fn set_password(

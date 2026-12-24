@@ -105,7 +105,7 @@ fn a_profile_changed_is_the_profile_read_back() {
     let created = profiles.get_or_create(&who("W1AW"), NOW).unwrap();
     assert_eq!(created, user::Profile::new(&who("W1AW"), NOW));
 
-    profiles.put(profile("W1AW")).unwrap();
+    profiles.put(&profile("W1AW")).unwrap();
     assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(profile("W1AW")));
     assert_eq!(
         profiles.lookup_homebbs(&who("W1AW")).unwrap(),

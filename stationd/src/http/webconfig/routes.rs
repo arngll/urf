@@ -47,7 +47,7 @@ async fn handle_chat_status(
         return Ok(pages::page_chat_status(call, &[], &[]));
     };
 
-    let users = chat.users().await.map_err(crate::http::no_chatd)?;
-    let links = chat.links().await.map_err(crate::http::no_chatd)?;
+    let users = chat.users().await.map_err(|e| crate::http::no_chatd(&e))?;
+    let links = chat.links().await.map_err(|e| crate::http::no_chatd(&e))?;
     Ok(pages::page_chat_status(call, &users, &links))
 }

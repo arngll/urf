@@ -517,7 +517,7 @@ mod tests {
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = message::At::new("W1AW");
-        profiles.put(p).unwrap();
+        profiles.put(&p).unwrap();
 
         let mut partner = make_partner("RELAY");
         partner.at_calls = vec!["W1AW".parse().unwrap()];
@@ -541,7 +541,7 @@ mod tests {
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = message::At::new("PROFILE_BBS");
-        profiles.put(p).unwrap();
+        profiles.put(&p).unwrap();
 
         // WP says N7LEM's home BBS is "WP_BBS"
         let wp = make_wp_store();

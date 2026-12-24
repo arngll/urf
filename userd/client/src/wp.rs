@@ -32,7 +32,10 @@ impl Handle {
     {
         let client =
             WhitePagesClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
+        self.calls
+            .run(call(client))
+            .map_err(|error| wire::failed(&error))
+            .map(tonic::Response::into_inner)
     }
 
     pub fn update(
@@ -60,7 +63,11 @@ impl Handle {
     pub fn lookup(&self, call: &station::Callsign) -> Result<Option<Record>, StoreError> {
         let request = v1::LookUpRequest { callsign: call.to_string() };
         let reply = self.white_pages(|mut client| async move { client.look_up(request).await })?;
-        reply.record.map(wire::read_record).transpose().map_err(wire::unreadable)
+        reply
+            .record
+            .map(wire::read_record)
+            .transpose()
+            .map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn lookup_homebbs(
@@ -73,13 +80,13 @@ impl Handle {
     pub fn record_count(&self) -> Result<usize, StoreError> {
         let request = v1::CountRecordsRequest {};
         let reply = self.white_pages(|mut client| async move { client.count(request).await })?;
-        wire::read_count("count", reply.count).map_err(wire::unreadable)
+        wire::read_count("count", reply.count).map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn all_records(&self) -> Result<Vec<Record>, StoreError> {
         let request = v1::ListRecordsRequest {};
         let reply = self.white_pages(|mut client| async move { client.list(request).await })?;
         let records: Result<_, _> = reply.records.into_iter().map(wire::read_record).collect();
-        records.map_err(wire::unreadable)
+        records.map_err(|malformed| wire::unreadable(&malformed))
     }
 }

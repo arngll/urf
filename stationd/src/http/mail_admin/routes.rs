@@ -328,7 +328,7 @@ async fn handle_user_save(
     p.page_len = form.page_len;
     p.last_listed = message::Id(form.last_listed);
     p.expert = form.expert.is_some();
-    state.users.profiles.put(p)?;
+    state.users.profiles.put(&p)?;
     if form.sysop.is_some() {
         state.users.auth.grant(&operator, Role::Sysop)?;
     } else {

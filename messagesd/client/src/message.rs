@@ -89,7 +89,10 @@ impl Handle {
     {
         let client =
             MessagesClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
+        self.calls
+            .run(call(client))
+            .map_err(|error| wire::failed(&error))
+            .map(tonic::Response::into_inner)
     }
 
     fn queue<T, F>(&self, call: impl FnOnce(QueueClient<Channel>) -> F) -> Result<T, StoreError>
@@ -98,7 +101,10 @@ impl Handle {
         F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
     {
         let client = QueueClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
+        self.calls
+            .run(call(client))
+            .map_err(|error| wire::failed(&error))
+            .map(tonic::Response::into_inner)
     }
 
     pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, StoreError> {
@@ -200,7 +206,7 @@ impl Handle {
             }
             Ok(listed)
         });
-        let listed = listed.map_err(wire::failed)?;
+        let listed = listed.map_err(|error| wire::failed(&error))?;
         wire::replied(listed.into_iter().map(wire::read_header).collect())
     }
 

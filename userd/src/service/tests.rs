@@ -245,7 +245,7 @@ fn a_login_after_the_last_that_can_be_counted_leaves_the_count_as_it_is() {
         last_connected: Some(NOW),
         ..Profile::new(&who("KZ2X"), NOW)
     };
-    profiles.put(full.clone()).unwrap();
+    profiles.put(&full).unwrap();
     profiles.record_login(&who("KZ2X"), NOW).unwrap();
     assert_eq!(profiles.all_profiles().unwrap(), [full]);
 }

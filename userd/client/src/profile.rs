@@ -32,15 +32,18 @@ impl Handle {
     {
         let client =
             ProfilesClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
+        self.calls
+            .run(call(client))
+            .map_err(|error| wire::failed(&error))
+            .map(tonic::Response::into_inner)
     }
 
     pub fn white_pages(&self) -> wp::Handle {
         wp::Handle::new(self.calls.clone())
     }
 
-    pub fn put(&self, profile: Profile) -> Result<(), StoreError> {
-        let request = v1::PutProfileRequest { profile: Some(wire::profile(&profile)) };
+    pub fn put(&self, profile: &Profile) -> Result<(), StoreError> {
+        let request = v1::PutProfileRequest { profile: Some(wire::profile(profile)) };
         self.profiles(|mut client| async move { client.put(request).await }).map(drop)
     }
 
@@ -55,7 +58,7 @@ impl Handle {
         };
         let reply =
             self.profiles(|mut client| async move { client.get_or_create(request).await })?;
-        wire::required_profile(reply.profile).map_err(wire::unreadable)
+        wire::required_profile(reply.profile).map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn record_login(
@@ -73,20 +76,24 @@ impl Handle {
     pub fn get(&self, operator: &station::Callsign) -> Result<Option<Profile>, StoreError> {
         let request = v1::GetProfileRequest { callsign: operator.to_string() };
         let reply = self.profiles(|mut client| async move { client.get(request).await })?;
-        reply.profile.map(wire::read_profile).transpose().map_err(wire::unreadable)
+        reply
+            .profile
+            .map(wire::read_profile)
+            .transpose()
+            .map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn profile_count(&self) -> Result<usize, StoreError> {
         let request = v1::CountProfilesRequest {};
         let reply = self.profiles(|mut client| async move { client.count(request).await })?;
-        wire::read_count("count", reply.count).map_err(wire::unreadable)
+        wire::read_count("count", reply.count).map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn all_profiles(&self) -> Result<Vec<Profile>, StoreError> {
         let request = v1::ListProfilesRequest {};
         let reply = self.profiles(|mut client| async move { client.list(request).await })?;
         let profiles: Result<_, _> = reply.profiles.into_iter().map(wire::read_profile).collect();
-        profiles.map_err(wire::unreadable)
+        profiles.map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn lookup_homebbs(
@@ -100,6 +107,6 @@ impl Handle {
         let request = v1::KnownByRequest { query: Some(wire::query(query)) };
         let reply = self.profiles(|mut client| async move { client.known_by(request).await })?;
         let known: Result<_, _> = reply.known.into_iter().map(wire::read_known).collect();
-        known.map_err(wire::unreadable)
+        known.map_err(|malformed| wire::unreadable(&malformed))
     }
 }

@@ -14,11 +14,11 @@ use crate::auth::{Challenge, Flags, Keyed, Login, Proven, Refused, Role, Token};
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn failed(error: calls::Error) -> StoreError {
+pub(crate) fn failed(error: &calls::Error) -> StoreError {
     StoreError::Userd(error.to_string())
 }
 
-pub(crate) fn unreadable(malformed: Malformed) -> StoreError {
+pub(crate) fn unreadable(malformed: &Malformed) -> StoreError {
     StoreError::Userd(format!("the reply is malformed: {malformed}"))
 }
 
