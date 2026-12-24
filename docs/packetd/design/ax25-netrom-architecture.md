@@ -4635,10 +4635,12 @@ time.  Each begins by reloading the guest's modules through the guest's
 own `up.sh`, which leaves no link, route, node or program from the test
 before.  The first two frames the guest sends after `up.sh` never reach
 the host, for a reason not found, so the reset ends with four beacons.
-The guest's half of each test is
-`interop/tests/linux/packetd/guest/sock.c`, a program of ours built in
-the guest against the kernel's socket interface, which prints each
-`read` on a line of its own so that record boundaries show.  The calls
+The guest's half of each test is `interop/src/guest/files/sock.c`, a
+program of ours built in the guest against the kernel's socket interface,
+which prints each `read` on a line of its own so that record boundaries
+show.  It is kept with the scripts that set the guest up, beside the
+module of the library `interop` that copies them there, because the
+Direwolf tests use the guest too.  The calls
 cross each way in each protocol, and the errata's steps under "To
 reproduce" are run entry by entry; the entries that need packets packetd
 does not send use a ROSE peer of the test's own, an AX.25 station on the
