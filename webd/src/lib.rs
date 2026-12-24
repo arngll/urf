@@ -13,6 +13,7 @@ pub(crate) mod layout;
 pub(crate) mod logviewer;
 pub(crate) mod mail_admin;
 pub(crate) mod metrics;
+mod origin;
 pub(crate) mod pages;
 pub(crate) mod routes;
 pub(crate) mod style;

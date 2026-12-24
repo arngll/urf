@@ -669,6 +669,48 @@ mod tests {
         assert!(body.contains("W1AW"), "{body}");
     }
 
+    async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &'static str) -> StatusCode {
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("authorization", SYSOP)
+            .header("sec-fetch-site", site)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(form))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn a_sysops_form_sent_by_another_site_changes_nothing() {
+        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&last_listed=0&sysop=on";
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let operator = urf::test_util::who("W1AW");
+
+        let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(ts.users.profiles.get(&operator).unwrap(), None);
+        assert!(!ts.users.auth.is_sysop(&operator));
+
+        let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", FORM).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().name, "Hiram");
+        assert!(ts.users.auth.is_sysop(&operator));
+    }
+
+    #[tokio::test]
+    async fn every_part_of_the_site_that_changes_something_refuses_another_sites_form() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        for path in ["/chat/send", "/mail-admin/next", "/config/editor", "/webmail/login"] {
+            let status = post_as_sysop(&app, path, "cross-site", "").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+
     #[tokio::test]
     async fn the_public_mail_page_lists_bulletins_and_no_personal_message() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
