@@ -271,6 +271,7 @@ tls {
 }
 services {
     telnet { address tcp "127.0.0.1" 0 { tls {} } }
+    finger { address tcp "127.0.0.1" 0 { tls {} } }
     bbs {
         smtp { address tcp "127.0.0.1" 0 { tls {} } }
     }
@@ -280,11 +281,14 @@ services {
     let mut child = support::spawn_stationd(&config, &[], &[]);
     let telnet = child.bound("telnet", WITHIN).port();
     let smtp = child.bound("smtp", WITHIN).port();
+    let finger = child.bound("finger", WITHIN).port();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (telnet, smtp) =
-        runtime.block_on(async { (certificate(telnet).await, certificate(smtp).await) });
+    let (telnet, smtp, finger) = runtime.block_on(async {
+        (certificate(telnet).await, certificate(smtp).await, certificate(finger).await)
+    });
     assert!(!telnet.is_empty());
     assert_eq!(telnet, smtp);
+    assert_eq!(telnet, finger);
 }
 
 struct Ftp<S> {

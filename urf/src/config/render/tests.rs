@@ -927,6 +927,20 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
 }
 
 #[test]
+fn fingers_stanza_is_its_block_with_each_address_and_its_certificate() {
+    let address = |port, tls| services::TcpBinding { addr: ([127, 0, 0, 1], port).into(), tls };
+    let own = services::TlsConfig { cert: "/own/cert.pem".into(), key: "/own/key.pem".into() };
+    let bindings = vec![address(79, None), address(80, Some(services::Tls::Own(own)))];
+    let finger = cfg::FingerConfig { tcp: bindings.try_into().unwrap() };
+    assert_eq!(
+        finger.stanza(),
+        "finger {\n    address \"tcp\" \"127.0.0.1\" 79\n    \
+         address \"tcp\" \"127.0.0.1\" 80 {\n        tls {\n            \
+         cert \"/own/cert.pem\"\n            key \"/own/key.pem\"\n        }\n    }\n}\n"
+    );
+}
+
+#[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
     let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {

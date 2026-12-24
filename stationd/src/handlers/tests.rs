@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: ISC
+
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::*;
+use internet_utils::handler::Starts;
+use urf::dial::Address;
+use urf::station::lookup::Service;
+
+const WITHIN: Duration = Duration::from_secs(20);
+
+fn config(services: &str) -> Config {
+    let text = format!("station {{ id \"N7LEM\" }}\ntls {{ auto_cert #true }}\n{services}");
+    urf::config::parse_kdl_station_config(&text).unwrap().into_config()
+}
+
+fn files(name: &str) -> TlsConfig {
+    TlsConfig { cert: format!("/{name}/cert.pem").into(), key: format!("/{name}/key.pem").into() }
+}
+
+fn listening(services: &str, certificate: Option<&TlsConfig>) -> Result<Vec<Listener>, String> {
+    listeners(&config(services), Path::new("/usr/lib/urf"), certificate).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_station_without_finger_has_no_listener_for_a_handler() {
+    assert_eq!(listening("", None), Ok(vec![]));
+    assert_eq!(listening("services { telnet { address tcp \"*\" 23 } }", None), Ok(vec![]));
+}
+
+#[test]
+fn each_finger_address_is_a_listener_that_starts_the_program_named_finger() {
+    let services = r#"services {
+    finger {
+        address tcp "127.0.0.1" 79
+        address tcp "::1" 7979
+    }
+}"#;
+    let on = |addr: &str| Listener {
+        protocol: Protocol::Finger,
+        program: "/usr/lib/urf/finger".into(),
+        addr: addr.parse().unwrap(),
+        stanza: "finger {\n    address \"tcp\" \"127.0.0.1\" 79\n    \
+                 address \"tcp\" \"::1\" 7979\n}\n"
+            .to_owned(),
+        tls: None,
+    };
+    assert_eq!(listening(services, None), Ok(vec![on("127.0.0.1:79"), on("[::1]:7979")]));
+}
+
+#[test]
+fn a_listener_with_tls_presents_its_own_certificate_or_the_stations() {
+    let services = r#"services {
+    finger {
+        address tcp "127.0.0.1" 79 { tls { cert "/own/cert.pem"; key "/own/key.pem" } }
+        address tcp "127.0.0.1" 80 { tls {} }
+    }
+}"#;
+    let listeners = listening(services, Some(&files("station"))).unwrap();
+    let presented: Vec<_> = listeners.into_iter().map(|listener| listener.tls).collect();
+    let at_once = |files| Some(Tls { starts: Starts::Immediately, files });
+    assert_eq!(presented, [at_once(files("own")), at_once(files("station"))]);
+    assert_eq!(
+        listening(services, None),
+        Err("127.0.0.1:80: tls asks for the station's certificate, and the station has none"
+            .to_owned())
+    );
+}
+
+fn station() -> Station {
+    Station { id: station::Id::parse("N7LEM").unwrap(), config: "/etc/urf/station.kdl".into() }
+}
+
+fn listener(program: PathBuf) -> Listener {
+    Listener {
+        protocol: Protocol::Finger,
+        program,
+        addr: "127.0.0.1:0".parse().unwrap(),
+        stanza: "finger {\n}\n".to_owned(),
+        tls: None,
+    }
+}
+
+fn variables(listener: &Listener, remote: &str, local: &str) -> Vec<(&'static str, OsString)> {
+    station().gives(listener, remote.parse().unwrap(), local.parse().unwrap()).variables()
+}
+
+#[test]
+fn a_handler_is_given_the_connection_the_station_and_its_stanza() {
+    let plain = listener("/usr/lib/urf/finger".into());
+    let given: Vec<(&str, OsString)> = vec![
+        ("URF_PROTOCOL", "finger".into()),
+        ("URF_STATION", "N7LEM".into()),
+        ("URF_REMOTE_ADDRESS", "[2001:db8::7]:4711".into()),
+        ("URF_LOCAL_ADDRESS", "[2001:db8::1]:79".into()),
+        ("URF_CONFIG", "/etc/urf/station.kdl".into()),
+        ("URF_STANZA", "finger {\n}\n".into()),
+    ];
+    assert_eq!(variables(&plain, "[2001:db8::7]:4711", "[2001:db8::1]:79"), given);
+}
+
+#[test]
+fn a_handler_for_a_listener_with_tls_is_given_the_certificate_too() {
+    let secured = Listener {
+        tls: Some(Tls { starts: Starts::Immediately, files: files("station") }),
+        ..listener("/usr/lib/urf/finger".into())
+    };
+    let given: Vec<(&str, OsString)> = vec![
+        ("URF_TLS", "immediately".into()),
+        ("URF_TLS_CERT", "/station/cert.pem".into()),
+        ("URF_TLS_KEY", "/station/key.pem".into()),
+    ];
+    assert_eq!(variables(&secured, "192.0.2.7:4711", "192.0.2.1:79")[6..], given);
+}
+
+#[test]
+fn an_ipv4_caller_of_an_ipv6_socket_is_given_as_the_ipv4_address_it_has() {
+    let plain = listener("/usr/lib/urf/finger".into());
+    let given: Vec<(&str, OsString)> = vec![
+        ("URF_REMOTE_ADDRESS", "192.0.2.7:4711".into()),
+        ("URF_LOCAL_ADDRESS", "192.0.2.1:79".into()),
+    ];
+    let mapped = variables(&plain, "[::ffff:192.0.2.7]:4711", "[::ffff:192.0.2.1]:79");
+    assert_eq!(mapped[2..4], given);
+}
+
+fn script(dir: &Path, body: &str) -> PathBuf {
+    let path = dir.join("handler.sh");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+async fn handling(program: PathBuf) -> (Handlers, SocketAddr) {
+    let userd = (Service::Userd, Address::Unix("/run/urf/userd.sock".into()));
+    let mut handlers = Handlers::new(
+        station(),
+        [userd].into_iter().collect(),
+        &TelemetryConfig::default(),
+        CancellationToken::new(),
+    );
+    let mut published = Listeners::default();
+    handlers.start(vec![listener(program)], &mut published).await.unwrap();
+    (handlers, published.at("finger").unwrap())
+}
+
+async fn rest(client: &mut TcpStream) -> String {
+    let mut heard = String::new();
+    tokio::time::timeout(WITHIN, client.read_to_string(&mut heard)).await.unwrap().unwrap();
+    heard
+}
+
+#[tokio::test]
+async fn a_connection_starts_the_program_with_the_connection_and_what_is_known_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(
+        dir.path(),
+        "read -r line\necho \"heard $line\"\n[ -S /dev/fd/3 ] && echo station\n\
+         env | grep '^URF_' | LC_ALL=C sort",
+    );
+    let (handlers, at) = handling(program).await;
+    let mut client = TcpStream::connect(at).await.unwrap();
+    let remote = client.local_addr().unwrap();
+    client.write_all(b"hello\n").await.unwrap();
+    assert_eq!(
+        rest(&mut client).await,
+        format!(
+            "heard hello\nstation\nURF_CONFIG=/etc/urf/station.kdl\nURF_LOCAL_ADDRESS={at}\n\
+             URF_PROTOCOL=finger\nURF_REMOTE_ADDRESS={remote}\nURF_STANZA=finger {{\n\
+             URF_STATION=N7LEM\n"
+        )
+    );
+    handlers.stop().await;
+}
+
+#[tokio::test]
+async fn a_program_that_does_not_exist_closes_the_connection_and_the_next_is_accepted() {
+    let (handlers, at) = handling("/no/such/program".into()).await;
+    for _ in 0..2 {
+        let mut client = TcpStream::connect(at).await.unwrap();
+        assert_eq!(rest(&mut client).await, "");
+    }
+    handlers.stop().await;
+}
+
+#[tokio::test]
+async fn stopping_ends_a_running_handler_and_accepts_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(
+        dir.path(),
+        "trap 'echo stopped; exit 0' TERM\necho up\nwhile :; do sleep 0.1; done",
+    );
+    let (handlers, at) = handling(program).await;
+    let mut client = TcpStream::connect(at).await.unwrap();
+    let mut up = [0; 3];
+    tokio::time::timeout(WITHIN, client.read_exact(&mut up)).await.unwrap().unwrap();
+    assert_eq!(&up, b"up\n");
+    handlers.stop().await;
+    assert_eq!(rest(&mut client).await, "stopped\n");
+    let refused = TcpStream::connect(at).await.unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+}
