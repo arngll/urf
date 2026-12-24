@@ -203,19 +203,14 @@ async fn a_station_with_no_packetd_never_has_one_serving_clients() {
 }
 
 #[tokio::test]
-async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_again() {
+async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_once_it_is_back() {
     let (double, packetd) = Double::recording();
     packetd.neighbors_as(Vec::new());
     packetd.routes_as(Routes::default());
     packetd.restarts_before_routes();
     let (_dir, _protocol) = brought_up(double).await;
-    assert_eq!(
-        stepped(&packetd, "register", 1).await,
-        ["configure", "configure", "serve_clients", "register"]
-    );
-    let given = packetd.configures();
-    assert_eq!(given.len(), 2);
-    assert_eq!(given[0], given[1]);
+    assert_eq!(stepped(&packetd, "register", 1).await, ["configure", "serve_clients", "register"]);
+    assert_eq!(packetd.configures().len(), 1);
 }
 
 fn vhf() -> port::Name {

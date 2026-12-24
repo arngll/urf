@@ -124,7 +124,10 @@ impl Identity {
     }
 
     pub async fn apply(&self, control: &Control) -> Result<u64, Error> {
-        let routed = self.apply_neighbors_and_routes(control).await;
+        let routed = match self.apply_neighbors_and_routes(control).await {
+            Err(why) if why.is_out_of_reach() => return Err(why),
+            routed => routed,
+        };
         let configure = Configure { identity: self.station.clone(), expected_generation: None };
         let generation = control.configure(configure).await?;
         routed.map(|()| generation)
