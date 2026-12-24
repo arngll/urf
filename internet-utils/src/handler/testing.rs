@@ -15,6 +15,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{Given, Protocol};
+use crate::session::Manager;
 use crate::station_socket;
 use urf::config::MailConfig;
 use urf::dial::Address;
@@ -22,8 +23,10 @@ use urf::station::lookup::Service;
 use urf::test_util::serving::Listening;
 use urf::test_util::test_call;
 use urf::types::time::Clock;
+use userd_client::sessions::Sessions;
 
 const WITHIN: Duration = Duration::from_secs(20);
+const GRACE: Duration = Duration::from_secs(1);
 
 pub struct Station {
     pub users: userd_client::Client,
@@ -87,6 +90,15 @@ impl Station {
         self.with(service, nobody)
     }
 
+    pub fn sessions(&self) -> Sessions {
+        Sessions::at(&self.running[&Service::Userd])
+    }
+
+    pub fn manager(&self) -> Manager {
+        let directory = self.running.clone().into_iter().collect();
+        Manager::new(self.config.clone(), self.sessions(), directory, GRACE)
+    }
+
     pub async fn starts(&self, program: &str, protocol: Protocol, stanza: &str) -> Program {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
         let local = listener.local_addr().expect("the listener's address");
@@ -115,7 +127,7 @@ impl Station {
             .kill_on_drop(true);
         urf::station::pass(theirs.into(), command.as_std_mut()).expect("descriptor 3");
         let child = command.spawn().expect("the program");
-        Program { client, child, _station: ended.drop_guard() }
+        Program { client, running: Running { child, _station: ended.drop_guard() } }
     }
 }
 
@@ -127,8 +139,25 @@ fn blocking(connection: TcpStream) -> OwnedFd {
 
 pub struct Program {
     pub client: TcpStream,
+    pub running: Running,
+}
+
+pub struct Running {
     child: Child,
     _station: DropGuard,
+}
+
+impl Running {
+    pub fn is_told_to_stop(&self) {
+        let pid = self.child.id().and_then(|pid| i32::try_from(pid).ok());
+        let pid = pid.and_then(rustix::process::Pid::from_raw).expect("the program runs");
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("a signal");
+    }
+
+    pub async fn ended(mut self) -> ExitStatus {
+        let ended = tokio::time::timeout(WITHIN, self.child.wait()).await;
+        ended.expect("the program ends").expect("the program's status")
+    }
 }
 
 impl Program {
@@ -161,14 +190,10 @@ impl Program {
         heard
     }
 
-    pub fn is_told_to_stop(&self) {
-        let pid = self.child.id().and_then(|pid| i32::try_from(pid).ok());
-        let pid = pid.and_then(rustix::process::Pid::from_raw).expect("the program runs");
-        rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("a signal");
-    }
-
-    pub async fn ended(mut self) -> ExitStatus {
-        let ended = tokio::time::timeout(WITHIN, self.child.wait()).await;
-        ended.expect("the program ends").expect("the program's status")
+    pub async fn ended(self) -> ExitStatus {
+        let Self { client, running } = self;
+        let ended = running.ended().await;
+        drop(client);
+        ended
     }
 }
