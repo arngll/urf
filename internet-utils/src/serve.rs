@@ -6,6 +6,7 @@ use std::fmt::Display;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -26,6 +27,15 @@ use crate::tls;
 /// A generous limit that prevents runaway resource exhaustion without
 /// meaningfully constraining normal operation on modern hardware.
 const MAX_CONNECTIONS: usize = 1024;
+
+const PAUSE_WITHOUT_RESOURCES: Duration = Duration::from_secs(1);
+
+fn pause_after(error: &std::io::Error) -> Option<Duration> {
+    use rustix::io::Errno;
+    let errno = Errno::from_io_error(error)?;
+    matches!(errno, Errno::MFILE | Errno::NFILE | Errno::NOBUFS | Errno::NOMEM)
+        .then_some(PAUSE_WITHOUT_RESOURCES)
+}
 
 pub type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 
@@ -153,6 +163,9 @@ where
                     Ok(conn) => conn,
                     Err(e) => {
                         log::warn!("{name}: accept error: {e}");
+                        if let Some(pause) = pause_after(&e) {
+                            cancel.run_until_cancelled(tokio::time::sleep(pause)).await;
+                        }
                         continue;
                     }
                 };
