@@ -112,8 +112,8 @@ impl Answering {
         Runs::of(&service, &self.programs.join("ubbnode"))
     }
 
-    fn is_barred(&self, id: &station::Id) -> bool {
-        let barred = self.auth.is_disabled(id.operator());
+    async fn is_barred(&self, id: &station::Id) -> bool {
+        let barred = self.auth.is_disabled(id.operator()).await;
         if barred {
             log::info!("{id} from {}: refused, the station is barred", self.remote);
         }
@@ -132,7 +132,7 @@ impl Answering {
     }
 
     pub async fn answer(&self, service: &Name, visitor: Visitor, circuit: Circuit) {
-        if self.is_barred(&visitor.id) {
+        if self.is_barred(&visitor.id).await {
             let line = format!("{} is not allowed here.\r\n", visitor.id);
             let _ = circuit.send(Bytes::from(line)).await;
             circuit.disconnect();
@@ -162,7 +162,7 @@ impl Answering {
     }
 
     pub async fn sftp(&self, visitor: Visitor, circuit: Circuit) {
-        if self.is_barred(&visitor.id) {
+        if self.is_barred(&visitor.id).await {
             circuit.disconnect();
             return;
         }
@@ -185,7 +185,7 @@ impl Answering {
     }
 
     pub async fn operate(&self, operator: station::Callsign, circuit: Circuit) -> Option<Attached> {
-        if self.is_barred(&operator.into()) {
+        if self.is_barred(&operator.into()).await {
             circuit.disconnect();
             return None;
         }

@@ -155,7 +155,7 @@ impl russh::server::Handler for Caller {
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
         let remote = self.given.remote;
-        match self.answering.auth().flags(&operator) {
+        match self.answering.auth().flags(&operator).await {
             Ok(flags) if flags.contains(Flags::KEY_ONLY) => {
                 log::info!("SSH from {remote}: {user} is key only");
                 return Ok(rejected());
@@ -180,7 +180,7 @@ impl russh::server::Handler for Caller {
         presented: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
-        let registered = self.answering.auth().ssh_keys(&operator).unwrap_or_else(|e| {
+        let registered = self.answering.auth().ssh_keys(&operator).await.unwrap_or_else(|e| {
             log::warn!("SSH from {}: asking for the keys of {user}: {e}", self.given.remote);
             String::new()
         });

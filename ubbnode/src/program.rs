@@ -87,12 +87,11 @@ impl Caller {
         })
     }
 
-    fn proven(&self, auth: &userd_client::auth::AuthService) -> Proven {
-        match self.authenticated {
-            true if auth.is_sysop(self.id.operator()) => Proven::Sysop,
-            true => Proven::Callsign,
-            false => Proven::Nothing,
+    async fn proven(&self, auth: &userd_client::auth::AuthService) -> Proven {
+        if !self.authenticated {
+            return Proven::Nothing;
         }
+        if auth.is_sysop(self.id.operator()).await { Proven::Sysop } else { Proven::Callsign }
     }
 }
 
@@ -194,9 +193,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         line.hears(seat.clone(), tty.writer(), ended.clone());
     }
     let calls = Calls::new(caller.id, source, packet.clone(), seat.clone());
-    let state =
-        crate::session::State::new(caller.id, caller.proven(&users.auth), my_id, sessions.clone())
-            .seated(seat);
+    let proven = caller.proven(&users.auth).await;
+    let state = crate::session::State::new(caller.id, proven, my_id, sessions.clone()).seated(seat);
 
     let station = StationView {
         my_id,

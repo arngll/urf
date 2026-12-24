@@ -172,7 +172,7 @@ async fn a_wrong_password_and_a_password_of_one_who_is_key_only_are_refused() {
 async fn a_password_and_a_registered_key_are_refused_while_userd_does_not_answer() {
     let served = Served::by(Station::running().away(Service::Userd)).await;
     let line = key(1).public_key().to_openssh().unwrap();
-    served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).unwrap();
+    served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).await.unwrap();
     let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
     let registered = PrivateKeyWithHashAlg::new(Arc::new(key(1)), None);
     assert!(!session.authenticate_publickey("KZ2X", registered).await.unwrap().success());

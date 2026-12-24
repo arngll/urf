@@ -275,8 +275,8 @@ async fn handle_user_detail(
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
 ) -> Page {
-    let sysop = state.users.auth.is_sysop(&operator);
-    let flags = state.users.auth.flags(&operator)?;
+    let sysop = state.users.auth.is_sysop(&operator).await;
+    let flags = state.users.auth.flags(&operator).await?;
     let p = state
         .users
         .profiles
@@ -294,7 +294,7 @@ async fn handle_user_detail(
         last_connected: p.last_connected,
         last_listed: p.last_listed.0,
         flags,
-        ssh_keys: state.users.auth.ssh_keys(&operator)?,
+        ssh_keys: state.users.auth.ssh_keys(&operator).await?,
     };
     Ok(pages::page_user_detail(state.station.bbs_id(), &user))
 }
@@ -338,9 +338,9 @@ async fn handle_user_save(
     p.expert = form.expert.is_some();
     state.users.profiles.put(&p)?;
     if form.sysop.is_some() {
-        state.users.auth.grant(&operator, Role::Sysop)?;
+        state.users.auth.grant(&operator, Role::Sysop).await?;
     } else {
-        state.users.auth.revoke(&operator, Role::Sysop)?;
+        state.users.auth.revoke(&operator, Role::Sysop).await?;
     }
     if !form.password.is_empty() {
         state.users.auth.set_password(&operator, &form.password).await?;
@@ -348,8 +348,8 @@ async fn handle_user_save(
     let mut flags = Flags::empty();
     flags.set(Flags::DISABLED, form.disabled.is_some());
     flags.set(Flags::KEY_ONLY, form.key_only.is_some());
-    state.users.auth.set_flags(&operator, flags)?;
-    state.users.auth.set_ssh_keys(&operator, form.ssh_keys.trim())?;
+    state.users.auth.set_flags(&operator, flags).await?;
+    state.users.auth.set_ssh_keys(&operator, form.ssh_keys.trim()).await?;
     Ok(pages::page_saved("User profile", state.station.bbs_id()))
 }
 

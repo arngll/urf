@@ -45,7 +45,7 @@ pub(crate) fn factory(
         let auth = auth.clone();
         let mail = mail.clone();
         Box::pin(async move {
-            let sysop = authenticated_sysop || auth.is_sysop(id.operator());
+            let sysop = authenticated_sysop || auth.is_sysop(id.operator()).await;
             let caller = match mail.forward.offer(&id).await {
                 Ok(Some(offer)) => Caller::ForwardingPartner(offer),
                 Ok(None) => Caller::User,

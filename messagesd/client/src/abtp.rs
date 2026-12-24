@@ -97,8 +97,11 @@ async fn identify_caller(
     if hello.id() != remote {
         return Err(Refusal::WrongCaller { named: *hello.id(), caller: *remote });
     }
-    let challenge =
-        answering.auth.challenge(remote.operator())?.ok_or_else(|| Refusal::NoPassword(*remote))?;
+    let challenge = answering
+        .auth
+        .challenge(remote.operator())
+        .await?
+        .ok_or_else(|| Refusal::NoPassword(*remote))?;
     let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
     link.send(framed(&frame)).await?;
     let frame =
@@ -106,7 +109,8 @@ async fn identify_caller(
     let (a_pub, m1) = handshake::proof(&frame)?;
     let proven = answering
         .auth
-        .finish_srp_keyed(challenge.token, &a_pub, &m1)?
+        .finish_srp_keyed(challenge.token, &a_pub, &m1)
+        .await?
         .ok_or(handshake::Error::BadProof)?;
     let confirmation = handshake::confirmation(&proven.server_proof);
     link.send(framed(&confirmation)).await?;

@@ -81,13 +81,13 @@ impl Router {
         Self { destinations, chatd, auth, mheard, manager, settings }
     }
 
-    fn is_barred(&self, caller: &station::Id) -> bool {
-        self.auth.is_disabled(caller.operator())
+    async fn is_barred(&self, caller: &station::Id) -> bool {
+        self.auth.is_disabled(caller.operator()).await
     }
 
     async fn linked(&self, arrival: &Arrival) -> Option<Conference> {
         let caller = &arrival.caller.id;
-        if self.is_barred(caller) {
+        if self.is_barred(caller).await {
             return None;
         }
         let services = &self.settings.services;
@@ -140,8 +140,8 @@ impl Router {
         }
     }
 
-    fn serving(&self, arrival: &Arrival) -> Serving {
-        if self.is_barred(&arrival.caller.id) {
+    async fn serving(&self, arrival: &Arrival) -> Serving {
+        if self.is_barred(&arrival.caller.id).await {
             return Serving::Stationd(Answerer::Barred);
         }
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
@@ -237,7 +237,7 @@ impl urf::session::Router for Router {
         if let Some(conference) = self.linked(&arrival).await {
             return self.link(conference, &arrival, call).await;
         }
-        match self.serving(&arrival) {
+        match self.serving(&arrival).await {
             Serving::Program(program) => {
                 self.manager.hand(program, arrival.caller, call).await;
             }

@@ -270,8 +270,12 @@ proved the callsign, and keeps what the session has proved since as
 `userd_client::Client` holds three handles, one for each service:
 `AuthService`, `profile::Handle` and `wp::Handle`.  Their methods take
 and return the types the rest of the station uses, and a reply is parsed
-before a caller sees it.  Most of the methods are ordinary functions
-that wait for the reply.  The calls themselves are made by a thread of
-the client's own, so a program can use a handle inside or outside an
-asynchronous runtime.  `messagesd-client` works in the same way, and both
-use `urf::calls`.
+before a caller sees it.  The calls themselves are made by a thread of
+the client's own, through `urf::calls`, which `messagesd-client` uses too.
+
+The methods of `AuthService` are asynchronous.  They are called while
+someone is arriving or logging in, by programs that serve others at the
+same time, so a caller that waits for `userd` must not hold a thread of
+its runtime.  Those of `profile::Handle` and `wp::Handle` are ordinary
+functions that hold the caller's thread until the reply comes, and can be
+called from code that is not asynchronous.

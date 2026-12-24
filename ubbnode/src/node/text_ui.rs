@@ -183,7 +183,7 @@ impl TextUi {
     /// Handle the PASSWORD command, with which the caller proves who they
     /// are.
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
-        match self.auth.srp_challenge(session.id.operator()) {
+        match self.auth.srp_challenge(session.id.operator()).await {
             Some(challenge) => {
                 let line = format!(
                     "SRP {} {}\n",
@@ -230,7 +230,7 @@ impl TextUi {
             .split_once(' ')
             .and_then(|(a_pub, m1)| Some((hex::decode(a_pub).ok()?, hex::decode(m1).ok()?)));
         let proven = match offered {
-            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1),
+            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1).await,
             None => None,
         };
         let Some(proven) = proven else {
