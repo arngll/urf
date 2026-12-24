@@ -709,6 +709,10 @@
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "internet-utils rfc822::tests::properties::any_text_is_content"
   },
+  "internet-utils/src/ttylink.rs::Party": {
+    "round_trip": "internet-utils ttylink::tests::a_party_comes_back",
+    "never_panics": "internet-utils ttylink::tests::any_party_parses_or_is_refused"
+  },
   "ubbnode/src/node/connect.rs::Target": {
     "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
     "never_panics": "ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"
@@ -797,6 +801,14 @@
   "urf/src/circuit.rs::Delimited<E>": {
     "round_trip": "urf circuit::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",
     "never_panics": "urf circuit::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"
+  },
+  "urf/src/config/listener.rs::Ssh": {
+    "round_trip": "urf config::render::tests::an_ssh_listeners_stanza_is_read_back_as_the_settings_it_was_written_from",
+    "never_panics": "urf config::render::tests::any_values_are_a_telnet_and_an_ssh_listeners_settings_or_are_refused"
+  },
+  "urf/src/config/listener.rs::Telnet": {
+    "round_trip": "urf config::render::tests::a_telnet_listeners_stanza_is_read_back_as_the_settings_it_was_written_from",
+    "never_panics": "urf config::render::tests::any_values_are_a_telnet_and_an_ssh_listeners_settings_or_are_refused"
   },
   "urf/src/config/mod.rs::Invocation": {
     "not_a_codec": "parse reads the command line a binary was started with, not bytes from a station or a client"

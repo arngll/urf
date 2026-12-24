@@ -12,6 +12,7 @@
 
 mod kdl_parse;
 pub use kdl_parse::password_hash;
+pub mod listener;
 pub mod programs;
 pub mod reference;
 #[cfg(test)]

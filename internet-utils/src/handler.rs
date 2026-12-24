@@ -13,6 +13,7 @@ use kdl::KdlDocument;
 use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 use tokio_util::either::Either;
+use tokio_util::sync::CancellationToken;
 
 use crate::serve::Connection;
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
@@ -237,6 +238,7 @@ pub struct Handler {
     pub given: Given,
     pub settings: KdlDocument,
     pub station: urf::station::Socket,
+    pub stop: CancellationToken,
     stream: TcpStream,
     tls: Option<Presented>,
     signals: Signals,
@@ -255,7 +257,8 @@ impl Handler {
         let settings = given.settings()?;
         let tls = given.tls.as_ref().map(Presented::load).transpose()?;
         let station = urf::station::Socket::inherited().await?;
-        Ok(Self { given, settings, station, stream, tls, signals, _telemetry: telemetry })
+        let stop = CancellationToken::new();
+        Ok(Self { given, settings, station, stop, stream, tls, signals, _telemetry: telemetry })
     }
 
     pub async fn serve<F, Fut, E>(self, conversation: F)
@@ -264,23 +267,43 @@ impl Handler {
         Fut: Future<Output = Result<(), E>>,
         E: Display,
     {
-        let Self { given, stream, tls, signals, _telemetry, .. } = self;
+        let stop = self.stop.clone();
+        self.serve_until_stopped(|opened| async move {
+            stop.run_until_cancelled(conversation(opened)).await.unwrap_or(Ok(()))
+        })
+        .await;
+    }
+
+    pub async fn serve_until_stopped<F, Fut, E>(self, conversation: F)
+    where
+        F: FnOnce(Opened) -> Fut,
+        Fut: Future<Output = Result<(), E>>,
+        E: Display,
+    {
+        let Self { given, stop, stream, tls, signals, _telemetry, .. } = self;
         let remote = given.remote;
         let served = async {
-            let opened = match opened(stream, tls).await {
-                Ok(opened) => opened,
-                Err(e) => {
+            let opened = match stop.run_until_cancelled(opened(stream, tls)).await {
+                Some(Ok(opened)) => opened,
+                Some(Err(e)) => {
                     log::debug!("{remote}: {e}");
                     return;
                 }
+                None => return,
             };
             if let Err(e) = conversation(opened).await {
                 log::debug!("{remote}: {e}");
             }
         };
+        let asked = async {
+            signals.received().await;
+            log::info!("{remote}: asked to stop");
+            stop.cancel();
+            std::future::pending().await
+        };
         tokio::select! {
             () = served => {}
-            () = signals.received() => log::info!("{remote}: asked to stop"),
+            () = asked => {}
         }
     }
 }
