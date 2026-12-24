@@ -20,7 +20,6 @@ use urf::transport::Protocol;
 use urf::types::{port, station};
 use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
-pub(crate) mod call;
 mod discipline;
 mod forward;
 mod listing;
@@ -54,7 +53,6 @@ pub(crate) struct Manager {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
-    calls: call::Calls,
     conferencing: socket::Conferencing,
     forward: Option<urf::mail::forward::Handle>,
     grace: Duration,
@@ -87,12 +85,11 @@ impl Manager {
         config: PathBuf,
         sessions: Sessions,
         directory: Directory,
-        calls: call::Calls,
         conferencing: socket::Conferencing,
         forward: Option<urf::mail::forward::Handle>,
         grace: Duration,
     ) -> Self {
-        Self { config, sessions, directory, calls, conferencing, forward, grace }
+        Self { config, sessions, directory, conferencing, forward, grace }
     }
 
     async fn listed(
@@ -235,11 +232,6 @@ impl Manager {
         let services = socket::Services {
             discipline,
             directory: self.directory.clone(),
-            call: call::Call {
-                calls: self.calls.clone(),
-                caller: caller.clone(),
-                seat: seat.clone(),
-            },
             conferences: socket::Conferences {
                 conferencing: self.conferencing.clone(),
                 caller: caller.id,

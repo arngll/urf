@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-pub mod call;
 pub mod conference;
 pub(crate) mod descriptors;
 pub mod forward;
@@ -57,10 +56,6 @@ impl Socket {
 
     pub fn conferences(&self) -> conference::Conferences {
         conference::Conferences::new(self.channel.clone())
-    }
-
-    pub fn calls(&self) -> call::Calls {
-        call::Calls::new(self.channel.clone())
     }
 
     pub fn lookup(&self) -> lookup::Lookup {

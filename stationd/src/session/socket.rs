@@ -281,7 +281,6 @@ impl v1::conferences_server::Conferences for Conferences {
 pub(super) struct Services {
     pub(super) discipline: Option<Discipline>,
     pub(super) directory: Directory,
-    pub(super) call: super::call::Call,
     pub(super) conferences: Conferences,
     pub(super) forward: Option<super::forward::Forward>,
 }
@@ -291,11 +290,10 @@ pub(super) fn serve(
     services: Services,
     ended: CancellationToken,
 ) -> std::io::Result<()> {
-    let Services { discipline, directory, call, conferences, forward } = services;
+    let Services { discipline, directory, conferences, forward } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
         .add_service(v1::lookup_server::LookupServer::new(directory))
-        .add_service(v1::call_server::CallServer::new(call))
         .add_service(v1::conferences_server::ConferencesServer::new(conferences))
         .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));
     stationd::station_socket::serve(server, socket, ended)

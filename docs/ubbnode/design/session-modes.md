@@ -164,7 +164,7 @@ nothing has to be synchronized by hand on entry and exit.
 | Chat | `CHAT` from Node or BBS, or direct entry | `Conferences` | Yes |
 | CONVERS | `CONVERS` from Node, or direct entry | `Conferences` | Yes |
 | FbbRelay | SID received in BBS | forward handle | No |
-| Gateway | `C <call>` from Node | a call placed by stationd (`urf::station::call::Calls`) | No |
+| Gateway | `C <call>` from Node | a call placed by the program's own packetd client (`ubbnode/src/calls.rs`) | No |
 | ABTP | ABTP mail relay protocol | message store, forward handle, identities | No |
 | DIDADIT | a file transfer asked for in the BBS | message store, forward handle | No |
 
@@ -418,9 +418,9 @@ pass buffers to each other.
 
 ## Key design points
 
-- The gateway mode's calls are placed by stationd
-  (`urf::station::call::Calls`), and forwarding calls by its forward
-  task through `urf::packetd::Protocol`.
+- The gateway mode's calls are placed by `ubbnode` itself, with its own
+  packetd client (`ubbnode/src/calls.rs`), and forwarding calls by
+  stationd's forward task through `urf::packetd::Protocol`.
 - Forwarding and ABTP need the transport to switch to raw mode (telnet
   stops IAC processing, and on SSH nothing changes).
 - `RelayAPPL` is always "BBS" in practice; configurable but never

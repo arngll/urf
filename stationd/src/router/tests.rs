@@ -5,7 +5,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::session::{Conferencing, call};
+use crate::session::Conferencing;
 use urf::config::services::Name;
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
@@ -48,7 +48,6 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         config_path.to_owned(),
         sessions.clone(),
         stationd::lookup::Directory::default(),
-        call::Calls::new(None, std::collections::BTreeSet::new()),
         Conferencing::default(),
         None,
         Duration::from_secs(1),

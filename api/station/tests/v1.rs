@@ -144,34 +144,6 @@ fn every_event_published_carries_its_time_origin_and_sequence() {
 }
 
 #[test]
-fn a_call_names_its_endpoint_first_and_ends_with_a_reason() {
-    use v1::endpoint::Endpoint as E;
-    for endpoint in [
-        E::Netrom(v1::NetRom { destination: Some(kz2x()) }),
-        E::Ax25(v1::Ax25 { port: "vhf".into(), destination: Some(kz2x()), via: vec![kz2x()] }),
-        E::Rose(v1::Rose { dnic: "3100".into(), number: "555123".into(), called: Some(kz2x()) }),
-    ] {
-        round_trip(&v1::CallUp {
-            message: Some(v1::call_up::Message::Endpoint(v1::Endpoint {
-                endpoint: Some(endpoint),
-            })),
-        });
-    }
-    round_trip(&v1::CallUp { message: Some(v1::call_up::Message::Data(b"hello\r".to_vec())) });
-    let ended = v1::CallDown {
-        message: Some(v1::call_down::Message::Ended(v1::Ended {
-            reason: v1::ended::Reason::Busy.into(),
-        })),
-    };
-    assert_eq!(ended.encode_to_vec(), [0x1a, 2, 0x08, 2]);
-    round_trip(&ended);
-    round_trip(&v1::CallDown {
-        message: Some(v1::call_down::Message::Connected(v1::Connected { source: Some(kz2x()) })),
-    });
-    round_trip(&v1::CallDown { message: Some(v1::call_down::Message::Data(b"=>".to_vec())) });
-}
-
-#[test]
 fn every_forward_request_and_reply_round_trips() {
     let remote = || Some(kz2x());
     round_trip(&v1::ReceiveMessageRequest {
@@ -323,6 +295,5 @@ fn the_services_are_named_in_their_package() {
     assert_eq!(v1::lookup_server::SERVICE_NAME, "station.v1.Lookup");
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
     assert_eq!(v1::conferences_server::SERVICE_NAME, "station.v1.Conferences");
-    assert_eq!(v1::call_server::SERVICE_NAME, "station.v1.Call");
     assert_eq!(v1::forward_server::SERVICE_NAME, "station.v1.Forward");
 }

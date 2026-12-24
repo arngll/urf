@@ -441,7 +441,6 @@ session ends.  The services:
 
 - **`Tty`**: the line discipline's control (4.1.1).
 - **`Conferences`**: chat and CONVERS (4.4.1).
-- **`Call`**: an outgoing call for this session (4.5).
 - **`Forward`**: the requests that need the schedule: `ReceiveMessage`,
   `Dispositions`, `Reached`, `SessionEnded`, `ForwardNow`,
   `RoutePending`, `RunHousekeeping`, `Partners`, `Partner`, `TxQueue`,

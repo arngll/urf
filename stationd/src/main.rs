@@ -14,7 +14,6 @@ mod sim_tests;
 mod sync;
 mod ttylink;
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,17 +100,6 @@ fn packetd(
     Ok(Some(Arc::new(protocol)))
 }
 
-fn own_callsigns(
-    sc: &urf::config::Config,
-    destinations: &Destinations<ttylink::Port>,
-) -> BTreeSet<urf::types::station::Id> {
-    let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
-    own.insert(sc.station.id);
-    own.extend(sc.node_ax25_callsign().copied());
-    own.extend(sc.netrom.as_ref().map(|netrom| netrom.id));
-    own
-}
-
 fn components(
     sc: &urf::config::Config,
     packetd: Option<&Arc<urf::packetd::Protocol>>,
@@ -196,7 +184,6 @@ async fn main() -> anyhow::Result<()> {
         monitor: &monitor,
     };
     let (forward, running) = services::start(&station, &cancel);
-    let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
     std::fs::create_dir_all(&sc.storage.data_dir)?;
     let publisher = chatd::hub::Publisher::bind(&format!(
         "ipc://{}",
@@ -218,7 +205,6 @@ async fn main() -> anyhow::Result<()> {
         config_path,
         sessions.clone(),
         supervisor.directory().clone(),
-        calls,
         conferencing,
         Some(forward.clone()),
         GRACE,
