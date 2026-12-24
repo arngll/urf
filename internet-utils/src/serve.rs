@@ -238,9 +238,29 @@ pub fn command_and_args(line: &str) -> (String, &str) {
 
 #[cfg(test)]
 mod tests {
+    use rustix::io::Errno;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+
+    fn pause_after_errno(errno: Errno) -> Option<Duration> {
+        pause_after(&std::io::Error::from_raw_os_error(errno.raw_os_error()))
+    }
+
+    #[test]
+    fn accepting_waits_a_second_after_the_system_had_no_descriptor_or_memory_for_a_connection() {
+        let a_second = Some(Duration::from_secs(1));
+        assert_eq!(pause_after_errno(Errno::MFILE), a_second);
+        assert_eq!(pause_after_errno(Errno::NFILE), a_second);
+        assert_eq!(pause_after_errno(Errno::NOBUFS), a_second);
+        assert_eq!(pause_after_errno(Errno::NOMEM), a_second);
+    }
+
+    #[test]
+    fn accepting_goes_on_at_once_after_an_error_that_was_one_connections_own() {
+        assert_eq!(pause_after_errno(Errno::CONNABORTED), None);
+        assert_eq!(pause_after(&std::io::Error::other("not from the system")), None);
+    }
 
     #[tokio::test]
     async fn lines_are_read_without_their_ending_and_written_with_it() {
