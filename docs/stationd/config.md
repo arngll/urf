@@ -531,9 +531,9 @@ TCP connection.
 axinetd sends a frame to the next station that has to handle it.  If a
 route is named for that station, the frame goes where the route says.
 Otherwise it goes where the station was last heard, and if it has not
-been heard, or the frame is a broadcast such as NODES, to every address
-of the channel.  packetd therefore needs one port for the channel, not
-one for each station.
+been heard in the last hour, or the frame is a broadcast such as NODES,
+to every address of the channel.  packetd therefore needs one port for
+the channel, not one for each station.
 
 axinetd looks up the DNS name of a UDP route when it starts and every
 five minutes after that, so a station with dynamic DNS is found again

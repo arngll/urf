@@ -5,8 +5,10 @@ use std::net::SocketAddr;
 
 use tokio::time::Instant;
 
+use super::heard;
 use super::routes::{Routes, Station};
-use super::strangers::Strangers;
+
+const MOST_STRANGERS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Address {
@@ -17,7 +19,7 @@ pub(crate) enum Address {
 #[derive(Debug)]
 pub(crate) struct Stations {
     routes: Routes<Address>,
-    strangers: BTreeMap<usize, Strangers>,
+    strangers: BTreeMap<usize, heard::Table<SocketAddr, ()>>,
 }
 
 impl Stations {
@@ -26,7 +28,8 @@ impl Stations {
         open_sockets: impl IntoIterator<Item = usize>,
     ) -> Self {
         let peers = peers.into_iter().map(|(station, peer)| (station, Address::Peer(peer)));
-        let strangers = open_sockets.into_iter().map(|socket| (socket, Strangers::default()));
+        let strangers =
+            open_sockets.into_iter().map(|socket| (socket, heard::Table::holding(MOST_STRANGERS)));
         Self { routes: Routes::new(peers), strangers: strangers.collect() }
     }
 
@@ -34,8 +37,8 @@ impl Stations {
         self.strangers.contains_key(&socket)
     }
 
-    pub(crate) fn heard(&mut self, frame: &[u8], peer: usize) {
-        self.routes.heard(frame, Address::Peer(peer));
+    pub(crate) fn heard(&mut self, frame: &[u8], peer: usize, now: Instant) {
+        self.routes.heard(frame, Address::Peer(peer), now);
     }
 
     pub(crate) fn heard_stranger(
@@ -47,21 +50,21 @@ impl Stations {
     ) {
         self.forget_silent(now);
         let Some(strangers) = self.strangers.get_mut(&socket) else { return };
-        let known = strangers.arrived(at, now);
+        if frame.is_none() && strangers.get(&at).is_none() {
+            return;
+        }
+        if let Some(forgotten) = strangers.heard(at, (), now) {
+            self.routes.forget(Address::Stranger { socket, at: forgotten });
+        }
         let Some(frame) = frame else { return };
         let address = Address::Stranger { socket, at };
-        if !known {
-            if let Some(forgotten) = strangers.add(at, now) {
-                self.routes.forget(Address::Stranger { socket, at: forgotten });
-            }
-            self.routes.add(address);
-        }
-        self.routes.heard(frame, address);
+        self.routes.add(address);
+        self.routes.heard(frame, address, now);
     }
 
     pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Vec<Address> {
         self.forget_silent(now);
-        self.routes.addresses_for(frame)
+        self.routes.addresses_for(frame, now)
     }
 
     fn forget_silent(&mut self, now: Instant) {

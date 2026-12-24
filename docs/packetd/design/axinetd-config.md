@@ -215,8 +215,18 @@ there.  A named station does not move: a frame that claims to be from
 it and comes from somewhere else is still a frame received, and frames
 for the station keep going where the file says.
 
+A learned station is forgotten after an hour in which no frame came from
+it, and a channel remembers at most 1024, forgetting the one heard
+longest ago to make room for another.  The bounds are there as they are
+for strangers: the source address of a frame is whatever its sender
+writes, so one sender that invents them could otherwise fill the table.
+Forgetting a station costs little, since the next frame for it goes to
+every address of the channel, as the next paragraph says, and the station
+is learned again from its answer.  A station that a route names is never
+forgotten.
+
 The third is everyone.  A frame for a station that no route names and
-that has not been heard goes to every address of the channel, once to
+that axinetd has not learned goes to every address of the channel, once to
 each.  That is how a NODES broadcast or a beacon reaches every peer,
 since nothing is ever heard from NODES, with no list of broadcast
 addresses and no flag on the routes that take them, both of which

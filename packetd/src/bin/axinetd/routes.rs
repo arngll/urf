@@ -4,8 +4,13 @@ use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
+use tokio::time::Instant;
 use urf::codec::ax25::Addressed;
 use urf::types::station::{self, Callsign, Id, Pattern};
+
+use super::heard;
+
+const MOST_LEARNED: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Station {
@@ -42,14 +47,14 @@ impl fmt::Display for Station {
 #[derive(Debug)]
 pub(crate) struct Routes<A> {
     named: HashMap<Pattern, A>,
-    learned: HashMap<Id, A>,
+    learned: heard::Table<Id, A>,
     addresses: Vec<A>,
 }
 
 impl<A: Copy + Eq> Routes<A> {
     pub(crate) fn new(routes: impl IntoIterator<Item = (Station, A)>) -> Self {
-        let mut this =
-            Self { named: HashMap::new(), learned: HashMap::new(), addresses: Vec::new() };
+        let learned = heard::Table::holding(MOST_LEARNED);
+        let mut this = Self { named: HashMap::new(), learned, addresses: Vec::new() };
         for (station, address) in routes {
             if let Station::Named(pattern) = station {
                 this.named.insert(pattern, address);
@@ -67,21 +72,23 @@ impl<A: Copy + Eq> Routes<A> {
 
     pub(crate) fn forget(&mut self, address: A) {
         self.addresses.retain(|known| *known != address);
-        self.learned.retain(|_, at| *at != address);
+        self.learned.forget_value(&address);
     }
 
-    pub(crate) fn heard(&mut self, frame: &[u8], from: A) {
+    pub(crate) fn heard(&mut self, frame: &[u8], from: A, now: Instant) {
+        self.learned.forget_silent(now);
         let Ok(frame) = Addressed::parse(frame) else { return };
         let path = frame.path();
         let repeaters = path.hops().filter(|&(_, repeated)| repeated).map(|(id, _)| id);
         for id in std::iter::once(*path.src_id()).chain(repeaters) {
             if self.named(id).is_none() {
-                self.learned.insert(id, from);
+                self.learned.heard(id, from, now);
             }
         }
     }
 
-    pub(crate) fn addresses_for(&self, frame: &[u8]) -> Vec<A> {
+    pub(crate) fn addresses_for(&mut self, frame: &[u8], now: Instant) -> Vec<A> {
+        self.learned.forget_silent(now);
         let next = Addressed::parse(frame).ok().map(|frame| frame.path().next_hop());
         let known = next.and_then(|id| self.named(id).or_else(|| self.learned.get(&id).copied()));
         match known {

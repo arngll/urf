@@ -82,6 +82,8 @@ use stations::{Address, Stations};
 mod callers;
 #[path = "axinetd/config.rs"]
 mod config;
+#[path = "axinetd/heard.rs"]
+mod heard;
 #[path = "axinetd/peer.rs"]
 mod peer;
 #[path = "axinetd/routes.rs"]
@@ -90,8 +92,6 @@ mod routes;
 mod sockets;
 #[path = "axinetd/stations.rs"]
 mod stations;
-#[path = "axinetd/strangers.rs"]
-mod strangers;
 #[cfg(test)]
 #[path = "axinetd/testing.rs"]
 mod testing;
@@ -377,7 +377,7 @@ impl Reception {
     }
 
     fn heard(&self, frame: &[u8], peer: usize) {
-        self.stations().heard(frame, peer);
+        self.stations().heard(frame, peer, Instant::now());
         self.deliver(frame);
     }
 

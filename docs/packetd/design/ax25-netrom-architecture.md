@@ -4549,7 +4549,10 @@ destination.  If a route is named for that station, or for its callsign
 with any SSID, the frame goes there.  If none is, it goes to the address
 the station was last heard from, since axinetd learns from each frame it
 receives that the source and the digipeaters that repeated it are at the
-address it came from.  A frame for a station that is neither named nor
+address it came from.  It forgets a station after an hour without a
+frame from it, and remembers at most 1024 on a channel, dropping the one
+heard longest ago for a new one, so that a sender of invented addresses
+cannot fill its memory.  A frame for a station that is neither named nor
 learned, as every NODES broadcast is, goes to every address of the
 channel, once to each.  `Routes` in `axinetd/routes.rs` makes the choice,
 without I/O.
@@ -4571,7 +4574,8 @@ is dropped, unless a route on the socket has the host `"*"`.  That route
 takes strangers: the address becomes one of the channel's, to be learned
 from and sent to, until an hour passes with nothing from it.  A socket has
 at most 64 strangers, and a new one takes the place of the one heard least
-recently (`axinetd/strangers.rs`).
+recently.  Strangers and learned stations are kept in the same kind of
+table (`heard::Table` in `axinetd/heard.rs`).
 
 A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
 `TCP-Slave` reach a peer: axinetd makes it (`tcp connect`, or
