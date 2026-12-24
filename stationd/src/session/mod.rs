@@ -14,10 +14,11 @@ use stationd::lookup::Directory;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
 use urf::config::services::Attach;
+use urf::session::Ringing;
 use urf::transport::Address;
 use urf::transport::Protocol;
 use urf::types::{port, station};
-use userd_client::sessions::{self, Number, Opening, Sessions};
+use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 pub(crate) mod call;
 mod discipline;
@@ -94,7 +95,12 @@ impl Manager {
         Self { config, sessions, directory, calls, conferencing, forward, grace }
     }
 
-    async fn listed(&self, program: &Program, caller: &Caller) -> Option<Listing> {
+    async fn listed(
+        &self,
+        program: &Program,
+        caller: &Caller,
+        terminal: sessions::Terminal,
+    ) -> Option<Listing> {
         let opening = Opening {
             number: None,
             caller: caller.id,
@@ -104,10 +110,7 @@ impl Manager {
             since: jiff::Timestamp::now(),
             remote: caller.remote.clone(),
             port: caller.port.clone(),
-            terminal: match program.attach {
-                Attach::Tty => sessions::Terminal::Holder,
-                Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
-            },
+            terminal,
         };
         Listing::open(&self.sessions, opening)
             .await
@@ -123,6 +126,7 @@ impl Manager {
             .env("URF_PROTOCOL", caller.protocol.env_word())
             .env("URF_CONFIG", &self.config)
             .env_remove("URF_SESSION")
+            .env_remove("URF_HANDED")
             .env_remove("URF_AUTHENTICATED")
             .env_remove("URF_MAY_TRANSMIT");
         if let Some(number) = number {
@@ -160,29 +164,61 @@ impl Manager {
         command.spawn()
     }
 
-    pub(crate) async fn run(
+    fn spawn_handed(
         &self,
-        program: Program,
-        caller: Caller,
-        terminal: Terminal,
-        circuit: Circuit,
-    ) {
-        let listing = self.listed(&program, &caller).await;
+        program: &Program,
+        caller: &Caller,
+        number: Option<Number>,
+        connection: OwnedFd,
+        station: OwnedFd,
+    ) -> std::io::Result<Child> {
+        let mut command = self.command(program, caller, number);
+        command.env("URF_HANDED", "true").stdin(Stdio::from(connection));
+        urf::station::pass(station, command.as_std_mut())?;
+        command.spawn()
+    }
+
+    pub(crate) async fn hand(&self, program: Program, caller: Caller, call: Box<dyn Ringing>) {
+        let connection = match call.hand().await {
+            Ok(connection) => connection,
+            Err(e) => {
+                log::warn!("{} for {}: packetd kept the call: {e}", program.service, caller.id);
+                return;
+            }
+        };
+        let listing = self.listed(&program, &caller, sessions::Terminal::Program).await;
         let number = listing.as_ref().map(Listing::number);
-        let started = attachment(program.attach).and_then(|(ours, theirs)| {
-            let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
-            let child = self.spawn(&program, &caller, number, &theirs, station_child.into())?;
-            Ok((ours, station, child))
-        });
-        let (ours, station, mut child) = match started {
+        let started =
+            std::os::unix::net::UnixStream::pair().and_then(|(station, station_child)| {
+                let station_child = station_child.into();
+                let child =
+                    self.spawn_handed(&program, &caller, number, connection, station_child)?;
+                Ok((station, child))
+            });
+        let (station, mut child) = match started {
             Ok(started) => started,
             Err(e) => {
-                log::warn!("{}: cannot run {}: {e}", program.service, program.path.display());
-                circuit.disconnect();
+                cannot_run(&program, &e);
                 abandon(listing).await;
                 return;
             }
         };
+        let running = self.running(&program, &caller, &child, listing, None, station).await;
+        if let Err(e) = child.wait().await {
+            log::warn!("{}: waiting for pid {}: {e}", program.service, running.pid);
+        }
+        running.ended(&program, &caller).await;
+    }
+
+    async fn running(
+        &self,
+        program: &Program,
+        caller: &Caller,
+        child: &Child,
+        listing: Option<Listing>,
+        discipline: Option<discipline::Discipline>,
+        station: std::os::unix::net::UnixStream,
+    ) -> Running {
         let pid = child.id().unwrap_or_default();
         log::info!(
             "{} ({}) for {} by {}: pid {pid}",
@@ -191,25 +227,13 @@ impl Manager {
             caller.id,
             caller.protocol
         );
-        let ended = CancellationToken::new();
-        let bridged = match bridge(ours, program.attach, terminal, circuit) {
-            Ok(bridged) => bridged,
-            Err(e) => {
-                log::warn!("{}: cannot attach to pid {pid}: {e}", program.service);
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                abandon(listing).await;
-                return;
-            }
-        };
+        let over = CancellationToken::new();
         let seat = match listing {
-            Some(listing) => {
-                Some(listing.started(pid, bridged.discipline.clone(), ended.clone()).await)
-            }
+            Some(listing) => Some(listing.started(pid, discipline.clone(), over.clone()).await),
             None => None,
         };
         let services = socket::Services {
-            discipline: bridged.discipline,
+            discipline,
             directory: self.directory.clone(),
             call: call::Call {
                 calls: self.calls.clone(),
@@ -223,15 +247,53 @@ impl Manager {
             },
             forward: self.forward.clone().map(|handle| forward::Forward { handle }),
         };
-        if let Err(e) = socket::serve(station, services, ended.clone()) {
+        if let Err(e) = socket::serve(station, services, over.clone()) {
             log::warn!("{}: no station socket for pid {pid}: {e}", program.service);
         }
+        Running { pid, over, seat }
+    }
+
+    pub(crate) async fn run(
+        &self,
+        program: Program,
+        caller: Caller,
+        terminal: Terminal,
+        circuit: Circuit,
+    ) {
+        let shown = match program.attach {
+            Attach::Tty => sessions::Terminal::Holder,
+            Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
+        };
+        let listing = self.listed(&program, &caller, shown).await;
+        let number = listing.as_ref().map(Listing::number);
+        let started = attachment(program.attach).and_then(|(ours, theirs)| {
+            let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
+            let child = self.spawn(&program, &caller, number, &theirs, station_child.into())?;
+            Ok((ours, station, child))
+        });
+        let (ours, station, mut child) = match started {
+            Ok(started) => started,
+            Err(e) => {
+                cannot_run(&program, &e);
+                circuit.disconnect();
+                abandon(listing).await;
+                return;
+            }
+        };
+        let bridged = match bridge(ours, program.attach, terminal, circuit) {
+            Ok(bridged) => bridged,
+            Err(e) => {
+                log::warn!("{}: cannot attach to {}: {e}", program.service, program.path.display());
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                abandon(listing).await;
+                return;
+            }
+        };
+        let running =
+            self.running(&program, &caller, &child, listing, bridged.discipline, station).await;
         self.supervise(&mut child, bridged.hung_up, bridged.done).await;
-        ended.cancel();
-        if let Some(seat) = seat {
-            listing::hang_up(&seat).await;
-        }
-        log::info!("{} for {}: pid {pid} ended", program.service, caller.id);
+        running.ended(&program, &caller).await;
     }
 
     async fn supervise(
@@ -255,6 +317,26 @@ impl Manager {
         }
         let _ = stationd::supervisor::terminate(child, self.grace).await;
     }
+}
+
+struct Running {
+    pid: u32,
+    over: CancellationToken,
+    seat: Option<Seat>,
+}
+
+impl Running {
+    async fn ended(self, program: &Program, caller: &Caller) {
+        self.over.cancel();
+        if let Some(seat) = &self.seat {
+            listing::hang_up(seat).await;
+        }
+        log::info!("{} for {}: pid {} ended", program.service, caller.id, self.pid);
+    }
+}
+
+fn cannot_run(program: &Program, why: &std::io::Error) {
+    log::warn!("{}: cannot run {}: {why}", program.service, program.path.display());
 }
 
 async fn abandon(listing: Option<Listing>) {

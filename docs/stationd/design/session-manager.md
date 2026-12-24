@@ -32,8 +32,8 @@ divided as follows:
 
 The spawn model is ax25d's.  stationd routes an incoming session by its
 destination to a registered service and invokes that service's program
-with plain fork/exec.  Children inherit their descriptors, so no
-descriptor has to be passed between processes ([scope.md](scope.md)).
+with plain fork/exec.  Children inherit their descriptors, so
+stationd passes none to them over a socket ([scope.md](scope.md)).
 Telnet and SSH are treated like any other session-level protocol, so
 their callers are routed the same way.
 
@@ -137,7 +137,9 @@ stationd is the station.  It reads the station configuration and:
    Before routing it refuses a barred caller, records a layer 3 caller
    in MHEARD, and decides what the caller has proved.
 4. **Spawns the service's program** with fork/exec, one process per
-   session, attached as the service's configuration says (4.1.1).
+   session.  A call over the air for a service that ubbnode runs is
+   handed to ubbnode while it still rings (4.1.2).  Any other session is
+   attached as the service's configuration says (4.1.1), and
    stationd copies bytes between the session (circuit, telnet, SSH
    channel, WebSocket) and the child.  When packet.v1's flow control
    holds output back, the child sees a full socket.  The session ends
@@ -147,25 +149,25 @@ stationd is the station.  It reads the station configuration and:
    child.
    stationd opens the session in `userd`
    ([sessions](../../userd/design/sessions.md)) before it spawns the
-   program, and holds it open until the session ends.  It writes the
-   lines that others tell the session to the user's terminal, through the
-   line discipline.  If `userd` restarts, stationd opens the session
-   there again under the same number.  If `userd` does not answer within
-   five seconds the session runs all the same and is not listed.
-5. **Passes the caller in the environment** (4.6): `URF_REMOTE_USER`,
-   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_MAY_TRANSMIT`,
-   `URF_CONFIG`, `URF_SESSION`.
+   program, and holds it open until the session ends.  When stationd
+   runs the session's line discipline, it writes the lines that others
+   tell the session to the user's terminal.  If `userd` restarts,
+   stationd opens the session there again under the same number.  If
+   `userd` does not answer within five seconds the session runs all the
+   same and is not listed.
+5. **Passes the caller in the environment** (4.6).
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
 
 ### 4.1.1 Attachment and the line discipline
 
-stationd runs `urf-term` on interactive sessions: telnet, SSH, the web
-terminal, and RF sessions that invoke ubbnode.  The program it invokes
-controls that discipline through an explicit interface to stationd, the
-analogue of termios.  ubbnode does not run `urf-term` itself.  It reads
-lines in cooked mode and bytes in raw mode from stationd's discipline,
-and changes modes through `Tty`.
+stationd runs `urf-term` on the interactive sessions that it relays:
+telnet, SSH, the web terminal, and calls over the air to a `spawn`
+service attached `tty`.  The program it invokes controls that discipline
+through an explicit interface to stationd, the analogue of termios.  In
+such a session ubbnode reads lines in cooked mode and bytes in raw mode
+from stationd's discipline, and changes modes through `Tty`.  In a call
+that was handed to it, ubbnode runs `urf-term` itself (4.1.2).
 
 **Attachment kinds**, one per service:
 
@@ -197,8 +199,8 @@ spawn "TIP" {
 ```
 
 The node, BBS and chat services are not `spawn` blocks.  They have
-blocks of their own, and stationd runs ubbnode for them, attached `tty`
-(below, "Which program").
+blocks of their own, and stationd runs ubbnode for them (below, "Which
+program"), attached `tty` unless the call is handed over.
 
 **What the discipline does where.**  stationd sets each session's
 initial terminal from its origin:
@@ -261,8 +263,7 @@ the origin's in cooked mode and left alone in raw.
 **Which program.**  The node, BBS, chat, CONVERS and ABTP services have
 their own blocks in the station configuration.  For them stationd runs
 the ubbnode found beside its own program, as `ubbnode node`, `ubbnode
-bbs`, `ubbnode chat`, `ubbnode convers` or `ubbnode abtp`, attached
-`tty`.  A gateway is `ubbnode gateway NAME`.  A `spawn` block names any
+bbs`, `ubbnode chat`, `ubbnode convers` or `ubbnode abtp`.  A gateway is `ubbnode gateway NAME`.  A `spawn` block names any
 other program.  stationd reads the whole station configuration.
 
 **Lifetime.**  `Tty` exists from the spawn to the end of the session.
@@ -270,19 +271,95 @@ On a `socket` or `pty` session every `Tty` call is
 `FAILED_PRECONDITION`.  When the session ends, stationd closes the
 station socket with it.
 
+### 4.1.2 Calls over the air
+
+A call over AX.25, NET/ROM or ROSE rings at packetd before anyone
+answers it, and packetd lets the program that hears the ring give the
+call to another process (`Packet.Hand`,
+[packet-api](../../packetd/design/packet-api.md)).  stationd uses this
+for every call that ubbnode serves.  It decides who serves the call,
+gives the call away unanswered, and carries none of its data.
+
+**The problem** is that a session relayed through stationd depends on
+stationd.  Every byte crosses it, and every caller is disconnected when
+it restarts.  A call that ubbnode holds itself does neither.  How
+ubbnode serves such a call is in
+[rf-calls](../../ubbnode/design/rf-calls.md).
+
+**The decision.**  The router (`stationd/src/router.rs`) sees a call
+while it rings, as a `urf::session::Ringing`, which it can answer, hand
+over, or drop.  A dropped call is rejected.  The router first works out
+who serves the call, which needs only who is calling and what they
+called.  The answer is a value, `Serving`, and the code that answers or
+hands over the call acts on it:
+
+| Who calls, and what | Served by | The call is |
+|---|---|---|
+| a barred caller | stationd, which tells them so and disconnects | answered |
+| a configured chat or CONVERS link partner, at that service's address | the component, in stationd's process | answered |
+| anyone else, at the node, BBS, chat, CONVERS, ABTP or a gateway | ubbnode | handed over |
+| anyone else, at the ttylink address | the operator's port (4.8) | answered |
+| anyone else, at a `spawn` service | its program, on a socket pair or PTY | answered |
+
+A caller whose callsign nobody has given, such as a ROSE caller known
+only by number, cannot be served, and the call is rejected.  Sessions
+that arrive over the Internet are decided by the same function, but have
+no ring to hand over and are never taken for a link.
+
+The alternative was to answer every call first, as stationd must for the
+others, and to pass on the connected circuit.  packetd hands over only
+calls that are ringing, because an answered circuit has data and
+settings that belong to the client that answered it.
+
+**Handing over.**  packetd passes a descriptor on a socket of its own,
+`tnc.descriptors` in the station configuration.  stationd connects to it
+after each registration, because the socket serves one registration.  A
+station at which ubbnode can be called needs that socket, so its absence
+is a configuration error, which `stationd --check` reports as well.  The
+alternative was to relay such calls when the socket is missing, and then
+a mistake in the configuration would show only as sessions lost at the
+next restart.
+
+If packetd refuses to hand the call over, stationd logs why, the call is
+rejected and no program is started.
+
+**Starting the program.**  Once stationd has the new connection it opens
+the session in `userd`, saying that the program has the terminal, and
+starts ubbnode with:
+
+- the connection as standard input;
+- stationd's own standard output and standard error;
+- the station socket on descriptor 3, as for any session (4.4);
+- the environment of 4.6, with `URF_HANDED=true`.
+
+stationd's copy of the connection closes as soon as the program has
+started.  If the program cannot be started, that closes the only copy,
+and packetd rejects the call.
+
+**Afterwards** stationd keeps the session listed in `userd`, serves its
+station socket, and waits for the process.  It never ends a handed
+session, and when it exits it leaves the process running.  (A service
+manager may still end it.  systemd by default stops every process of a
+unit, which `KillMode=process` changes.)  A session
+whose stationd has gone continues at the node and the BBS, which need
+only packetd and the stores.  It cannot take part in the conferences or
+reach the forwarding schedule, both of which are in stationd, and it is
+no longer in `userd`'s list, because stationd held its entry.  A new
+stationd does not take the old sessions over.
+
 ### 4.2 ubbnode, the per-session program
 
-ubbnode is started by stationd with the session on standard input and
-output, its station socket on descriptor 3, and the caller in the
-environment (4.6).  It:
+ubbnode is started by stationd with its station socket on descriptor 3
+and the caller in the environment (4.6).  Its session is a call handed
+to it on standard input (4.1.2), or is relayed on standard input and
+output (4.1.1).  It:
 
 - opens `identity.db` and the profile, WP and MHEARD stores directly,
   which SQLite allows many processes to do at once (section 3);
 - finds `messagesd` through `Lookup` (4.4) and asks it for the messages
   and the forwarding history;
-- runs one `Session` over its standard input and output, reading
-  lines in cooked mode and bytes in raw mode from stationd's
-  discipline, and setting mode and echo through `Tty` (4.1.1);
+- runs one `Session` over its terminal, whose line discipline is its
+  own for a call it was handed and stationd's otherwise;
 - places outgoing calls with its own packetd client (4.5);
 - takes part in chat and CONVERS through `Conferences` (4.4.1), and
   reaches forwarding through the station socket;
@@ -548,6 +625,7 @@ at spawn.  The whole set:
 | `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
 | `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
 | `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
+| `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
@@ -562,7 +640,7 @@ to open the session in `userd`.
 |---|---|
 | the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
-| `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
+| `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it |
 | the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
@@ -570,7 +648,7 @@ to open the session in `userd`.
 | chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |
 | who is connected | `userd` (`userd/`); stationd's side is `stationd/src/session/listing.rs` |
 | the message store | `messagesd` (`messagesd/`), and its client `messagesd/client` |
-| `urf::packet`, `urf::packetd` | stationd's attachment, and children's reads of the monitor and routing tables |
+| `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
 | `sim_tests` | in stationd, with the forwarding code; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
 

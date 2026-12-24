@@ -1,7 +1,10 @@
 # TTY — Transport-Agnostic Line Discipline
 
-**Where it runs.**  `urf-term` runs in stationd, one per `tty` session.
-The program that stationd spawns for the session controls it through
+**Where it runs.**  `urf-term` runs in the process that has the
+session's circuit.  For a call over the air that ubbnode serves, that is
+ubbnode ([rf-calls](../../ubbnode/design/rf-calls.md)).  For any other
+`tty` session it is stationd, and
+the program that stationd spawns for the session controls it through
 station.v1 `Tty` on descriptor 3
 ([session-manager.md](session-manager.md) 4.1.1).  In that program,
 `urf_term::remote::spawn` gives the session the same `Tty` interface, a
@@ -133,7 +136,7 @@ read, because it follows from the mode.
 When the session switches mode, the TTY also notifies the
 `NetworkHandle` via `set_mode`.  This allows transports to adjust their
 behavior (e.g., telnet option renegotiation, SSH handler-side echo
-suppression).  The TTY runs in stationd on the session's circuit, so its
+suppression).  The TTY runs on the session's circuit, so its
 handle sends the change on the circuit (`Terminal::Binary`) in order
 with the data around it.  The code at the telnet or SSH end of the
 circuit then applies it to the transport.
@@ -386,7 +389,7 @@ time-sensitive:
 
 ## Output Buffering
 
-On a circuit that came over the air, stationd's `NetworkHandle` holds
+On a circuit that came over the air, the `NetworkHandle` holds
 output for a short time, so that a burst of small writes goes out in few
 packets:
 

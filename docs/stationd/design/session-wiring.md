@@ -90,16 +90,18 @@ the packet client and the in-process circuits.
 
 ### Arrival
 
-`Protocol::listen(router)` answers each call that rings at one of the
-station's endpoints.  It hands the circuit to stationd's `Router`
-(`stationd/src/router.rs`) with its `Info`: who called, what they
-called, and over which protocol and port.  The router resolves the
-called address against the station's `Destinations`, refuses a barred
-caller, and has the session manager spawn the service's program over the
-circuit, with the attachment and environment given in
-[session-manager.md](session-manager.md) 4.1.1 and 4.6.  If the router
-cannot name a caller or will not serve them, it sends a line saying why
-and disconnects.  ubbnode places its calls with a packetd client of its
+`Protocol::listen(router)` gives stationd's `Router`
+(`stationd/src/router.rs`) each call that rings at one of the station's
+endpoints, with its `Info`: who called, what they called, and over which
+protocol and port.  The router resolves the called address against the
+station's `Destinations` and decides who serves the call.  If ubbnode
+does, the router hands it the ringing call, and ubbnode answers
+([session-manager.md](session-manager.md) 4.1.2).  Otherwise it answers
+the call and serves the circuit in stationd or has the session manager
+spawn the service's program over it, with the attachment and environment
+given in 4.1.1 and 4.6 there.  A barred caller is answered, sent a line
+saying why, and disconnected.  If the router cannot name a caller, it
+rejects the call.  ubbnode places its calls with a packetd client of its
 own (session-manager.md 4.5).
 
 ### CTEXT

@@ -87,6 +87,10 @@ impl Handle {
         &self.service
     }
 
+    pub async fn answers(&self, caller: &station::Id) -> bool {
+        self.links.contains_key(caller) || self.heard_of(caller).await
+    }
+
     pub async fn answer(&self, caller: &station::Id, circuit: Circuit) -> Result<(), Circuit> {
         if let Some(link) = self.links.get(caller) {
             return link.send(circuit).await.map_err(|mpsc::error::SendError(circuit)| circuit);

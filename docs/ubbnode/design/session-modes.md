@@ -527,15 +527,16 @@ so the receive loop agrees on how bodies are compressed (usrv-eb0).
 
 ubbnode is the program stationd spawns for each session
 ([session-manager.md](../../stationd/design/session-manager.md),
-urf-5l8.10).  A process runs one `Session`, over its standard input and
-output, for the caller the `URF_` environment names; there is no
-listener, router or `ModeMaker` shared between sessions.  The initial
+urf-5l8.10).  A process runs one `Session`, over its terminal
+([rf-calls](rf-calls.md)), for the caller the `URF_` environment names;
+there is no listener, router or `ModeMaker` shared between sessions.  The initial
 mode is the program's argument, `ubbnode
 node|bbs|chat|convers|abtp|gateway NAME` (`ubbnode/src/program.rs`),
 which stationd's router chooses from the service the caller reached.
-The session's `Tty` is `urf_term::remote`'s, so cooked and raw, and
-echo, go to stationd's discipline through station.v1 `Tty`.
-`Next::Call` places its call with ubbnode's own packetd client; the Chat and
+The session's `Tty` is its own discipline's for a call it was handed,
+and otherwise `urf_term::remote`'s, so cooked and raw, and echo, go to
+stationd's discipline through station.v1 `Tty`.  `Next::Call` places its
+call with ubbnode's own packetd client; the Chat and
 CONVERS modes subscribe to stationd's conference events and ask through
 station.v1 `Conferences`; the spawn mode and `Next::Spawn` are deleted,
 since stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,

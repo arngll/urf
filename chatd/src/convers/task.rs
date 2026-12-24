@@ -93,8 +93,12 @@ impl Handle {
     pub fn service(&self) -> &Service {
         &self.service
     }
+    pub fn answers(&self, caller: &station::Id) -> bool {
+        self.partners.contains(caller)
+    }
+
     pub async fn answer(&self, caller: &station::Id, circuit: Circuit) -> Result<(), Circuit> {
-        if !self.partners.contains(caller) {
+        if !self.answers(caller) {
             return Err(circuit);
         }
         self.answered.send(circuit).await.map_err(|mpsc::error::SendError(circuit)| circuit)

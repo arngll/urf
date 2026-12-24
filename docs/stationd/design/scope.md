@@ -18,7 +18,7 @@ explicitly not a goal.
 | Device | `axinetd` | The same shape as timberwolf: a gRPC frame source and sink, which tunnels AX.25 over UDP.  packetd attaches to any frame transport, RF and IP alike. |
 | Protocol | packetd | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  Its state is restricted to the protocol state machines. |
 | Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols.  It implements telnet and SSH and accepts incoming RF sessions from packetd.  It owns the session and its semantics (endpoints, registry, auth), routes each caller by destination, and spawns a program for the session.  It also hosts what is long-running: the chat and CONVERS conferences and their links, forwarding, beacons, and the station's HTTP/HTTPS (web app and terminal) and other Internet servers. |
-| Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It holds the session on standard input and output and reaches the station's services through the station socket. |
+| Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It answers a call over the air itself, or holds the session on standard input and output, and reaches the station's services through the station socket. |
 
 [session-manager.md](session-manager.md) describes the session and
 application layers.
@@ -43,8 +43,8 @@ semantics are in stationd.
 
 The spawn model is ax25d's.  stationd routes an incoming session by
 destination callsign to a registered service and invokes the program
-with plain fork/exec.  Children inherit their descriptors, so no
-descriptor has to be passed between processes.  `SpawnServiceConfig`
+with plain fork/exec.  Children inherit their descriptors, so
+stationd passes none to them over a socket.  `SpawnServiceConfig`
 configures such a service.
 
 ## Must-haves
