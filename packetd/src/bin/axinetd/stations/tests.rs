@@ -51,7 +51,18 @@ fn a_datagram_that_is_no_frame_makes_no_stranger_known_and_keeps_a_known_one() {
 
     stations.heard_stranger(UDP0, at(1), Some(&from("N7LEM")), start);
     stations.heard_stranger(UDP0, at(1), None, start + HOUR / 2);
-    assert_eq!(stations.addresses_for(&to("N7LEM"), start + HOUR), [stranger(UDP0, 1)]);
+    assert_eq!(stations.addresses_for(&to("NODES"), start + HOUR), [KW1U, stranger(UDP0, 1)]);
+}
+
+#[test]
+fn a_silent_station_is_forgotten_though_datagrams_that_are_no_frames_keep_its_stranger() {
+    let start = Instant::now();
+    let mut stations = stations();
+    stations.heard_stranger(UDP0, at(1), Some(&from("N7LEM")), start);
+    stations.heard_stranger(UDP0, at(1), None, start + HOUR / 2);
+    let known = start + HOUR - Duration::from_secs(1);
+    assert_eq!(stations.addresses_for(&to("N7LEM"), known), [stranger(UDP0, 1)]);
+    assert_eq!(stations.addresses_for(&to("N7LEM"), start + HOUR), [KW1U, stranger(UDP0, 1)]);
 }
 
 #[test]
@@ -65,9 +76,10 @@ fn a_forgotten_strangers_stations_are_forgotten_with_it() {
 #[test]
 fn a_station_that_moves_from_a_stranger_to_a_peer_outlives_the_stranger() {
     let start = Instant::now();
-    let mut stations = stations();
+    let routes = [("kw1u".parse().unwrap(), 0), ("hb1bbs".parse().unwrap(), 1)];
+    let mut stations = Stations::new(routes, [UDP0]);
     stations.heard_stranger(UDP0, at(1), Some(&from("N7LEM")), start);
-    stations.heard(&from("N7LEM"), 0);
+    stations.heard(&from("N7LEM"), 0, start + HOUR / 2);
     assert_eq!(stations.addresses_for(&to("N7LEM"), start + HOUR), [KW1U]);
 }
 
@@ -77,6 +89,18 @@ fn a_stranger_cannot_take_a_named_stations_frames() {
     let mut stations = stations();
     stations.heard_stranger(UDP0, at(1), Some(&from("KW1U")), now);
     assert_eq!(stations.addresses_for(&to("KW1U"), now), [KW1U]);
+}
+
+#[test]
+fn an_address_and_another_port_of_it_are_two_strangers() {
+    let now = Instant::now();
+    let mut stations = stations();
+    let another_port = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 10094));
+    stations.heard_stranger(UDP0, at(1), Some(&from("N7LEM")), now);
+    stations.heard_stranger(UDP0, another_port, Some(&from("VK2DOT")), now);
+    let other = Address::Stranger { socket: UDP0, at: another_port };
+    assert_eq!(stations.addresses_for(&to("N7LEM"), now), [stranger(UDP0, 1)]);
+    assert_eq!(stations.addresses_for(&to("VK2DOT"), now), [other]);
 }
 
 #[test]
