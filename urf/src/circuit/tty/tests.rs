@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+
+use super::*;
+use crate::types::circuit::{Close, Reason};
+use urf_term::{Change, Charset, Error, LineEnding, Read};
+
+const HOLD: Duration = Duration::from_millis(20);
+
+fn attached(hold: Duration) -> (Attachment, Circuit) {
+    let (near, far) = crate::circuit::pair(16);
+    (attach(near, Terminal::radio(hold)), far)
+}
+
+async fn hear(far: &mut Circuit) -> Received {
+    tokio::time::timeout(Duration::from_secs(3600), far.recv())
+        .await
+        .expect("the circuit hears something within the hour")
+        .expect("the circuit is up")
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_within_the_hold_go_out_together_when_it_ends() {
+    let (attachment, mut far) = attached(HOLD);
+    let began = tokio::time::Instant::now();
+    attachment.writer.write_str("one\n").await.unwrap();
+    attachment.writer.write_str("two\n").await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\rtwo\r")));
+    assert_eq!(began.elapsed(), HOLD);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flush_sends_what_is_held_at_once() {
+    let (attachment, mut far) = attached(HOLD);
+    let began = tokio::time::Instant::now();
+    attachment.writer.write_str("prompt> ").await.unwrap();
+    attachment.writer.flush().await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"prompt> ")));
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
+    let (attachment, mut far) = attached(HOLD);
+    let began = tokio::time::Instant::now();
+    attachment.writer.write_str("go ahead\n").await.unwrap();
+    attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"go ahead\r")));
+    let binary = crate::types::circuit::Terminal::Binary(true);
+    assert_eq!(hear(&mut far).await, Received::Terminal(binary));
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_much_output_as_can_be_held_goes_at_once() {
+    let (attachment, mut far) = attached(HOLD);
+    let began = tokio::time::Instant::now();
+    let output = Bytes::from(vec![b'x'; 4096]);
+    attachment.writer.write_text(output.clone()).await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(output));
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_with_no_hold_goes_out_as_it_is_written() {
+    let (attachment, mut far) = attached(Duration::ZERO);
+    let began = tokio::time::Instant::now();
+    attachment.writer.write_str("one\n").await.unwrap();
+    attachment.writer.write_str("two\n").await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\r")));
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"two\r")));
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+#[test]
+fn a_radio_terminal_echoes_nothing_and_ends_its_lines_with_a_cr() {
+    let Terminal { config, hold } = Terminal::radio(HOLD);
+    assert_eq!(
+        (config.echo, config.line_ending, config.mode, config.charset, hold),
+        (None, LineEnding::Cr, Mode::Cooked, Charset::Ascii, HOLD)
+    );
+}
+
+#[tokio::test]
+async fn a_line_typed_on_a_radio_circuit_is_read_once_and_not_echoed() {
+    let (mut attachment, mut far) = attached(Duration::ZERO);
+    far.send(Bytes::from_static(b"US")).await.unwrap();
+    far.send(Bytes::from_static(b"ERS\r")).await.unwrap();
+    let read = attachment.reader.read(80).await;
+    assert_eq!(read, Ok(Read::Line(Bytes::from_static(b"USERS"))));
+    attachment.writer.write_str("done\n").await.unwrap();
+    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"done\r")));
+}
+
+#[tokio::test]
+async fn a_circuit_that_ends_hangs_up_and_its_reader_is_disconnected() {
+    let (mut attachment, far) = attached(Duration::ZERO);
+    far.sender().close(Close { reason: Reason::Timeout, detail: String::new() });
+    attachment.hung_up.cancelled().await;
+    assert_eq!(attachment.reader.read(80).await, Err(Error::Disconnected));
+}
