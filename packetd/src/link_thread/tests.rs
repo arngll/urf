@@ -5219,3 +5219,61 @@ fn what_a_network_layer_hears_on_a_link_puts_off_the_end_of_a_quiet_text_circuit
     lt.reap_if_idle_at(heard_at + KILL_TIMEOUT);
     assert_eq!(text.try_recv(), Some(Received::Closed(Closed::Idle)));
 }
+
+fn told_to_quiesce(lt: &mut LinkThread) {
+    assert!(lt.step(Woke::Control(Ok(switch::Control::Quiesce)), Instant::now()));
+}
+
+#[test]
+fn a_link_that_quiesces_disconnects_once_what_was_written_is_acknowledged_and_says_why() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+
+    told_to_quiesce(&mut lt);
+    assert_eq!(controls(&port_rx), vec![], "what the session wrote has not been read yet");
+    let woke = lt.poll().expect("the session's write wakes the link");
+    assert!(lt.step(woke, Instant::now()));
+    assert_eq!(i_frame_info(&port_rx), b"73");
+    assert_eq!(controls(&port_rx), vec![], "nor acknowledged");
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    let woke = lt.poll().expect("the acknowledgment wakes the link");
+    assert!(lt.step(woke, Instant::now()));
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert!(lt.step(Woke::ChannelClear, Instant::now()));
+    assert_eq!(controls(&port_rx), vec![], "the DISC is sent once");
+
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    frame_tx.send(&ua).unwrap();
+    let woke = lt.poll().expect("the UA wakes the link");
+    assert!(!lt.step(woke, Instant::now()), "the link is finished");
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::DaemonShutdown)));
+}
+
+#[test]
+fn a_link_with_no_session_that_quiesces_disconnects_at_once() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert!(is_ua(sent(&port_rx, "the UA").control()));
+    told_to_quiesce(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_link_that_quiesces_does_not_wait_out_the_lifetime_of_a_call_given_up() {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let (attachment, _session) = session::attach();
+    let frame_lifetime = Some(Duration::from_secs(60));
+    let link_params = LinkParams { version: Version::V20, frame_lifetime, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let served = switch::Served::Session(attachment);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        link_thread_of(born(key, link_params, origin, served), Instant::now());
+    port_rx.try_recv().expect("the SABM");
+    let dm = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final);
+    deliver(&mut lt, &frame_tx, &dm);
+    assert!(!lt.finished(), "the link waits out the lifetime");
+    assert!(!lt.step(Woke::Control(Ok(switch::Control::Quiesce)), Instant::now()));
+    assert_eq!(controls(&port_rx), vec![]);
+}

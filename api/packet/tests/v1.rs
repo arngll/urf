@@ -51,6 +51,14 @@ fn the_replies_of_the_two_steps_say_whether_each_was_taken_before() {
 }
 
 #[test]
+fn a_quiesce_says_how_many_links_it_left_and_info_how_long_it_takes_at_most() {
+    assert_eq!(v1::QuiesceReply { links_left: 3 }.encode_to_vec(), [0x08, 3]);
+    let half_a_minute = prost_types::Duration { seconds: 30, nanos: 0 };
+    let info = v1::InfoReply { disconnect_within: Some(half_a_minute), ..Default::default() };
+    assert_eq!(info.encode_to_vec(), [0x62, 2, 0x08, 30]);
+}
+
+#[test]
 fn a_rose_reject_carries_its_descriptor_and_cause_in_one_arm() {
     let reject = v1::RejectRequest {
         protocol: Some(v1::reject_request::Protocol::Rose(rose::Reject {

@@ -1314,10 +1314,10 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
         offered(),
         offered(),
         any::<(bool, u32, u32)>(),
-        length(),
+        (length(), length()),
         any::<(bool, bool)>(),
     )
-        .prop_map(|(instance, software, ax25, netrom, rose, figures, keepalive, steps)| Info {
+        .prop_map(|(instance, software, ax25, netrom, rose, figures, times, steps)| Info {
             instance: Instance(instance),
             software,
             ax25,
@@ -1326,9 +1326,10 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
             arngll: figures.0,
             max_queued: figures.1,
             stream_window: figures.2,
-            keepalive,
+            keepalive: times.0,
             serves_clients: steps.0,
             ports_started: steps.1,
+            disconnect_within: times.1,
         })
 }
 

@@ -436,3 +436,21 @@ fn run_loop_processes_frame_from_channel() {
     let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
     assert!(matches!(cmd, switch::Command::NewLink { .. }), "expected NewLink command");
 }
+
+#[test]
+fn a_port_told_to_stop_gives_the_modem_what_was_sent_to_it_first() {
+    let (in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(4);
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (mut port, switch) =
+        port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx), mgmt_tx);
+    let frames = [sabm("N7LEM", "VK3XX"), sabm("W1AW", "VK3XX"), sabm("KZ2X", "VK3XX")];
+    for frame in &frames {
+        switch.transmit_on_port(num(1), frame.clone(), None);
+    }
+    port.shutdown.store(true, Ordering::Relaxed);
+    port.run();
+    drop(in_tx);
+    let given = std::iter::from_fn(|| out_rx.try_recv().ok().map(|request| request.payload));
+    assert_eq!(given.collect::<Vec<_>>(), frames);
+}

@@ -118,8 +118,9 @@ async fn the_client_socket_serves_every_service_but_control() {
         code(control.route_remove(v1::RouteRemoveRequest::default()).await),
         code(control.serve_clients(v1::ServeClientsRequest {}).await),
         code(control.start_ports(v1::StartPortsRequest {}).await),
+        code(control.quiesce(v1::QuiesceRequest {}).await),
     ];
-    assert_eq!(refused, [Code::Unimplemented; 7]);
+    assert_eq!(refused, [Code::Unimplemented; 8]);
     assert_eq!(at.steps().await, (true, false), "nothing it asked for was done");
 }
 
@@ -262,4 +263,64 @@ async fn nothing_is_sent_until_the_ports_are_started_and_kept_links_are_placed_t
     assert_eq!(control.start_ports().await.unwrap(), Taken);
     assert_eq!(station.sends().await.0, id("W1AW"));
     station.stack.shutdown();
+}
+
+fn ua_from_n7lem() -> Frame {
+    Frame::response_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Ua, Final::Final)
+}
+
+#[tokio::test]
+async fn quiescing_disconnects_a_circuit_so_its_far_end_hears_a_disc_and_answers_once_it_is_down() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _events, ringing) = station.ringing(&client).await;
+    connected(station.answer_ax25(&client, &ringing).await.unwrap());
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+
+    let control = station.control().await;
+    let quiescing = tokio::spawn(async move { control.quiesce().await });
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
+    assert!(!quiescing.is_finished());
+    station.hears(&ua_from_n7lem());
+    assert_eq!(soon(quiescing).await.unwrap().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_call_ringing_when_packetd_quiesces_is_refused_and_so_is_every_call_after_it() {
+    let station = station();
+    let client = station.registered().await;
+    let (endpoint, mut events, ringing) = station.ringing(&client).await;
+    let control = station.control().await;
+    assert_eq!(soon(control.quiesce()).await.unwrap(), 0);
+    let stopping = Cause::Local(Local::Stopping);
+    assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Abandoned(ringing, stopping));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
+
+    station.hears(&sabm("W1AW", "KZ2X-7"));
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Dm));
+    let mut events = station.connect_ax25(&client, &endpoint, to_w1aw()).await.unwrap();
+    dialing::<Ax25, _>(&mut events).await;
+    let refused = Outcome::<Ax25>::Failed(Cause::Local(Local::Stopping));
+    assert_eq!(outcome::<Ax25, _>(&mut events).await, refused);
+}
+
+#[tokio::test]
+async fn quiescing_answers_when_its_time_is_up_with_the_links_that_are_left() {
+    let mut station = station();
+    let within = Duration::from_millis(200);
+    let stack = Stack::new(station.switch.clone(), None, None).disconnecting_within(within);
+    let clients = ClientSocket::at(None, HealthReporter::new());
+    let timers = Timers::elapsing();
+    station.service =
+        Service::start(station.switch.clone(), Arc::new(stack), timers, clients).unwrap();
+    let client = station.registered().await;
+    let (_endpoint, _events, ringing) = station.ringing(&client).await;
+    connected(station.answer_ax25(&client, &ringing).await.unwrap());
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+
+    let control = station.control().await;
+    assert_eq!(control.info().await.unwrap().disconnect_within, within);
+    assert_eq!(soon(control.quiesce()).await.unwrap(), 1);
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
+    assert_eq!(soon(control.quiesce()).await.unwrap(), 1, "its time is not given again");
 }

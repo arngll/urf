@@ -45,6 +45,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
         keepalive: Duration::from_secs(20),
         serves_clients: false,
         ports_started: true,
+        disconnect_within: Duration::from_secs(30),
     };
     assert_eq!(station.info(&registered.client).await, expected);
 

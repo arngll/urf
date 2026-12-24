@@ -4813,3 +4813,56 @@ fn a_call_placed_here_with_no_free_channel_toward_the_next_switch_tells_its_sess
     placing_ends(&mut rose, crate::session::Closed::Busy);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
+
+fn quiesced(rose: &mut super::Rose) -> crossbeam_channel::Receiver<()> {
+    let (down, heard) = crossbeam_channel::bounded(1);
+    rose.on_command(super::Command::Quiesce(down));
+    heard
+}
+
+#[test]
+fn a_rose_switch_that_quiesces_clears_a_call_placed_here_and_answers_once_it_is_confirmed() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = r.heard();
+    let _ = told(&mut reader);
+
+    let down = quiesced(&mut rose);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    assert_eq!(down.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    settle(&mut rose);
+    assert_eq!(down.try_recv(), Ok(()));
+    let closed = crate::session::Received::Closed(crate::session::Closed::DaemonShutdown);
+    assert_eq!(told(&mut reader), vec![closed]);
+}
+
+#[test]
+fn a_rose_switch_that_quiesces_clears_both_sides_of_a_switched_call_and_waits_for_both() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    let down = quiesced(&mut rose);
+    settle(&mut rose);
+    assert_eq!(l.heard(), vec![on(lci(7), clear_request(Cause::DteOriginated))]);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
+    settle(&mut rose);
+    assert_eq!(down.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    settle(&mut rose);
+    assert_eq!(down.try_recv(), Ok(()));
+}
+
+#[test]
+fn a_rose_switch_that_quiesces_places_no_call_and_clears_one_that_arrives_as_out_of_order() {
+    let (mut rose, l, r) = switching();
+    let _down = quiesced(&mut rose);
+    let (mut reader, _writer) = place_call(&mut rose);
+    let closed = crate::session::Received::Closed(crate::session::Closed::DaemonShutdown);
+    assert_eq!(told(&mut reader), vec![closed]);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+    assert_eq!(r.heard(), vec![]);
+}

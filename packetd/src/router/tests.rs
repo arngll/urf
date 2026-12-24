@@ -2167,3 +2167,128 @@ fn a_datagram_to_a_node_with_no_route_is_refused() {
     assert_eq!(refused, Err(NotSent::NoRoute));
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
 }
+
+fn quiesced(router: &mut Router) -> crossbeam_channel::Receiver<()> {
+    let (down, heard) = crossbeam_channel::bounded(1);
+    router.on_command(Command::Quiesce(down));
+    heard
+}
+
+fn circuit_up_to(
+    router: &mut Router,
+    via: Via<port::Num>,
+) -> (CircuitId, Attachment, session::Session) {
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session, || None);
+    let (_, caller) = places(router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    router.on_local(via, &said_on(circuit, via, Opcode::ConnectAck, (5, 9), &[2]));
+    let _ = netrom_frames_sent(&link);
+    (circuit, link, caller)
+}
+
+fn said_on(
+    circuit: CircuitId,
+    via: Via<port::Num>,
+    opcode: Opcode,
+    (tx, rx): (u8, u8),
+    info: &[u8],
+) -> Frame {
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    Frame::new(network, &TransportHeader::new(circuit.index, circuit.id, tx, rx, opcode), info)
+}
+
+fn opcodes_sent(link: &Attachment) -> Vec<Opcode> {
+    let sent = netrom_frames_sent(link);
+    sent.iter().map(|frame| frame.transport().unwrap().0.opcode()).collect()
+}
+
+#[test]
+fn a_router_that_quiesces_disconnects_each_circuit_once_its_data_is_acknowledged_and_then_answers()
+{
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, caller) = circuit_up_to(&mut router, via);
+    let (mut reader, writer) = caller.split();
+    while let Ok(Some(_)) = reader.try_recv() {}
+    let now = router.now;
+    let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
+    assert!(router.step(Picked::Session(circuit, Ok(last)), now));
+    assert_eq!(opcodes_sent(&link), [Opcode::Information]);
+
+    let down = quiesced(&mut router);
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(opcodes_sent(&link), [], "the far end has yet to acknowledge the data");
+    router.on_local(via, &said_on(circuit, via, Opcode::InformationAck, (0, 1), b""));
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(opcodes_sent(&link), [Opcode::DisconnectRequest]);
+    assert_eq!(down.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+
+    router.on_local(via, &said_on(circuit, via, Opcode::DisconnectAck, (0, 0), b""));
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(down.try_recv(), Ok(()));
+    assert!(router.circuits.is_empty());
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(session::Closed::DaemonShutdown))));
+    drop(writer);
+}
+
+#[test]
+fn a_router_that_quiesces_reads_what_its_sessions_have_written_before_it_disconnects_them() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, caller) = circuit_up_to(&mut router, via);
+    let now = router.now;
+    caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+    let _down = quiesced(&mut router);
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(opcodes_sent(&link), []);
+    let picked = router.poll();
+    assert!(matches!(picked, Picked::Session(on, Ok(Request::Data { .. })) if on == circuit));
+    assert!(router.step(picked, now));
+    assert_eq!(opcodes_sent(&link), [Opcode::Information]);
+}
+
+#[test]
+fn a_router_with_no_circuit_answers_a_quiesce_at_once_and_again_when_asked_again() {
+    let (mut router, _small, _large, _frames) = test_router();
+    let now = router.now;
+    for _ in 0..2 {
+        let down = quiesced(&mut router);
+        assert!(router.step(Picked::Nothing, now));
+        assert_eq!(down.try_recv(), Ok(()));
+    }
+}
+
+#[test]
+fn a_router_that_quiesces_places_no_circuit_and_refuses_one_asked_of_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session, || None);
+    let _down = quiesced(&mut router);
+
+    let (placed, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    assert_eq!(placed, Err(NotPlaced::Stopping));
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: id("VK2AAA-3"),
+        node: id("VK2AAA"),
+        t1: None,
+    };
+    let asking = Frame::new(
+        NetworkHeader::new(id("VK2AAA").into(), id("NJ7P-1").into(), 7),
+        &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+        &request.encode(),
+    );
+    router.on_local(via, &asking);
+    assert!(calls.try_take().is_none());
+    assert_eq!(
+        netrom_frames_sent(&link),
+        [Frame::new(
+            NetworkHeader::new(id("NJ7P-1").into(), id("VK2AAA").into(), 7),
+            &TransportHeader::new(5, 9, 1, 1, Opcode::ConnectAck).with_flags(false, false, true),
+            b""
+        )]
+    );
+}

@@ -3912,3 +3912,55 @@ fn a_frame_of_our_own_from_the_rose_node_heard_back_is_no_station_heard() {
     let heard = handle.mac(VHF).unwrap().observed(Instant::now());
     assert_eq!(heard.keys().copied().collect::<Vec<_>>(), []);
 }
+
+#[test]
+fn a_switch_that_takes_no_more_links_refuses_a_call_with_dm_and_places_none() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.take_no_more_links();
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
+    assert!(calls.try_take().is_none());
+    let placed = handle.dial(LinkKey::between(VHF, "W1AW", "NJ7P-7"), vec![], None, &[]);
+    assert_eq!(placed.err(), Some(CallRefused::Stopping));
+    assert_eq!(handle.link_count(), 0);
+    assert!(mgmt_rx.try_recv().is_err(), "no link is asked for");
+}
+
+#[test]
+fn a_call_that_rings_when_the_switch_takes_no_more_links_is_abandoned_and_refused_with_dm() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    let Some(crate::listener::Incoming::Held { mut held, .. }) = calls.try_take() else {
+        panic!("the call rings");
+    };
+    handle.take_no_more_links();
+    let abandoned = futures_util::FutureExt::now_or_never(held.abandoned());
+    assert_eq!(abandoned, Some(session::Closed::DaemonShutdown));
+    assert!(port_rx.try_recv().is_err());
+    drop(held);
+    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
+}
+
+#[test]
+fn the_links_are_told_to_quiesce_and_the_last_to_go_is_reported() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+    let keys = [LinkKey::between(VHF, "N7LEM", "NJ7P"), LinkKey::between(VHF, "W1AW", "NJ7P")];
+    let inboxes = keys.map(|key| {
+        let (entry, inbox) = LinkEntry::new();
+        handle.insert_link(key, entry);
+        inbox
+    });
+    handle.take_no_more_links();
+    let down = handle.quiesce_links();
+    let told = inboxes.map(|inbox| inbox.control.try_recv());
+    assert_eq!(told, [Ok(Control::Quiesce), Ok(Control::Quiesce)]);
+    drop(handle.registered(keys[0]));
+    assert_eq!(down.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+    assert_eq!(handle.links_up(), 1);
+    drop(handle.registered(keys[1]));
+    assert_eq!(down.try_recv(), Ok(()));
+    assert_eq!(handle.links_up(), 0);
+    assert_eq!(handle.quiesce_links().try_recv(), Ok(()), "with no link there is none to wait for");
+}
