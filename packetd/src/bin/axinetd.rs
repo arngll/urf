@@ -74,6 +74,8 @@ use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
 use routes::{Routes, Station};
 
+#[path = "axinetd/config.rs"]
+mod config;
 #[path = "axinetd/peer.rs"]
 mod peer;
 #[path = "axinetd/routes.rs"]

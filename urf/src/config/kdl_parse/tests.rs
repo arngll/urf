@@ -2364,6 +2364,12 @@ programs {{
 }
 
 #[test]
+fn axinetd_is_started_with_its_file_as_its_one_argument() {
+    let sc = accept("programs { axinetd \"axinetd\" \"/etc/urf/axinetd.kdl\"; }");
+    assert_eq!(sc.programs.axinetd, [command_line("axinetd", &["/etc/urf/axinetd.kdl"])]);
+}
+
+#[test]
 fn programs_are_listed_in_the_order_they_are_started_whatever_the_order_of_the_file() {
     let sc = accept(&format!(
         r#"{TNC}

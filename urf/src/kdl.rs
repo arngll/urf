@@ -525,6 +525,33 @@ mod tests {
     }
 
     #[test]
+    fn a_service_listens_on_a_tcp_address_or_a_socket_path_and_on_nothing_else() {
+        use crate::listen::Listen;
+
+        let listen = |text: &str| {
+            let doc: KdlDocument = text.parse().expect("KDL");
+            listen_address(doc.get("listen").expect("a listen node"), "listen")
+        };
+        assert_eq!(
+            listen(r#"listen tcp "127.0.0.1" 50051"#),
+            Ok(Listen::Tcp((std::net::Ipv4Addr::LOCALHOST, 50051).into()))
+        );
+        assert_eq!(
+            listen(r#"listen unix "/run/axinetd.sock""#),
+            Ok(Listen::Unix("/run/axinetd.sock".into()))
+        );
+        assert_eq!(
+            listen(r#"listen tcp "kz2x.net" 50051"#),
+            Err(invalid("listen tcp", "kz2x.net", "expected an IP address"))
+        );
+        assert_eq!(listen("listen unix"), Err(invalid("listen unix", "", "expected a path")));
+        assert_eq!(
+            listen(r#"listen url "http://127.0.0.1:50051""#),
+            Err(invalid("listen", "url", "expected tcp or unix"))
+        );
+    }
+
+    #[test]
     fn a_url_that_is_not_an_endpoint_is_refused_and_says_why() {
         assert_eq!(
             address(r#"address url "ftp://127.0.0.1:60052""#),

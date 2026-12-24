@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::Ipv4Addr;
+
+use super::*;
+
+const STATION: &str = r#"
+listen unix "/run/urf/axinetd/axinetd.sock"
+
+socket "udp0" bind udp "*" 10093
+socket "udp1" bind udp "127.0.0.1" 10094
+socket "tcp0" bind tcp "*" 10093
+
+channel "inet" {
+    route "kz2x-12" udp "udp1" "localhost"          10095
+    route "kw1u"    udp "udp0" "kw1u.net"           10093
+    route "kw1u-0"  udp "udp0" "kw1u.net"           10093
+    route "gb7xyz"  tcp connect "gb7xyz.example.net" 8093
+    route "gb7zyx"  tcp listen "tcp0" "gb7zyx.ampr.org"
+    route "n7lem"   kiss listen "tcp0" "192.0.2.9"
+}
+
+channel "f6bvp" {
+    route "f6bvp" udp "udp0" "2001:db8::1" 10096
+}
+"#;
+
+fn refusal(input: &str) -> String {
+    Config::parse(input).unwrap_err().to_string()
+}
+
+fn with_routes(routes: &str) -> String {
+    format!(
+        "listen unix \"/run/axinetd.sock\"\n\
+         socket \"udp0\" bind udp \"*\" 10093\n\
+         channel \"a\" {{\n    route \"kw1u\" udp \"udp0\" \"kw1u.net\" 10093\n}}\n\
+         channel \"b\" {{\n{routes}\n}}\n"
+    )
+}
+
+fn refused_route(route: &str) -> String {
+    refusal(&with_routes(route))
+}
+
+fn with_tcp(more: &str) -> String {
+    format!(
+        "listen unix \"/run/axinetd.sock\"\n\
+         socket \"tcp0\" bind tcp \"*\" 10093\n\
+         channel \"a\" {{\n    route \"kw1u\" tcp listen \"tcp0\" \"kw1u.net\"\n}}\n{more}\n"
+    )
+}
+
+fn refused_socket(socket: &str) -> String {
+    refusal(&with_tcp(socket))
+}
+
+#[test]
+fn check_says_what_was_read() {
+    assert_eq!(
+        Config::parse(STATION).unwrap().summary().join("\n"),
+        "listen: unix:/run/urf/axinetd/axinetd.sock\n\
+         mtu: 500\n\
+         socket udp0: udp *:10093\n\
+         socket udp1: udp 127.0.0.1:10094\n\
+         socket tcp0: tcp *:10093\n\
+         channel inet route KZ2X-12: udp to localhost:10095 from udp1\n\
+         channel inet route KW1U: udp to kw1u.net:10093 from udp0\n\
+         channel inet route KW1U-0: udp to kw1u.net:10093 from udp0\n\
+         channel inet route GB7XYZ: tcp connect to gb7xyz.example.net:8093\n\
+         channel inet route GB7ZYX: tcp listen on tcp0 for gb7zyx.ampr.org\n\
+         channel inet route N7LEM: kiss listen on tcp0 for 192.0.2.9\n\
+         channel f6bvp route F6BVP: udp to [2001:db8::1]:10096 from udp0"
+    );
+}
+
+#[test]
+fn a_file_is_read_to_its_sockets_and_channels() {
+    let config = Config::parse(
+        "listen tcp \"127.0.0.1\" 50051\nmtu 330\n\
+         socket \"udp0\" bind udp \"192.0.2.1\" 10093\n\
+         channel \"inet\" { route \"*\" udp \"udp0\" \"KW1U.net\" 93; }",
+    );
+    let bind = Bind::One((Ipv4Addr::new(192, 0, 2, 1), 10093).into());
+    let peer = Address::new("kw1u.net".parse().unwrap(), 93);
+    let route = Route { station: Station::Any, reach: Reach::Udp { socket: 0, peer } };
+    assert_eq!(
+        config,
+        Ok(Config {
+            listen: Listen::Tcp((Ipv4Addr::LOCALHOST, 50051).into()),
+            mtu: 330,
+            udp: vec![Socket { name: "udp0".into(), bind }],
+            tcp: vec![],
+            channels: vec![Channel { name: "inet".into(), routes: vec![route] }],
+        })
+    );
+}
+
+#[test]
+fn a_file_without_listen_is_refused() {
+    let input = with_tcp("").replace("listen unix \"/run/axinetd.sock\"\n", "");
+    assert_eq!(refusal(&input), "missing listen");
+}
+
+#[test]
+fn a_second_listen_is_refused() {
+    assert_eq!(
+        refused_socket("listen tcp \"127.0.0.1\" 50051"),
+        "listen = \"tcp\": the modem interface is served in one place"
+    );
+}
+
+#[test]
+fn a_key_that_is_not_known_is_refused_with_its_line() {
+    assert_eq!(
+        refused_socket("mut 330"),
+        "configuration does not match the schema:\n  \
+         line 6: unknown key \"mut\" at the top level (did you mean \"mtu\"?)"
+    );
+    assert_eq!(
+        refused_route("    rout \"kw1u\" udp \"udp0\" \"kw1u.net\" 93"),
+        "configuration does not match the schema:\n  \
+         line 7: unknown key \"rout\" in channel (did you mean \"route\"?)"
+    );
+}
+
+#[test]
+fn a_file_without_a_channel_is_refused() {
+    assert_eq!(refusal("listen unix \"/run/axinetd.sock\""), "missing channel");
+}
+
+#[test]
+fn a_channel_without_a_route_is_refused() {
+    assert_eq!(refused_route(""), "missing channel \"b\" route");
+}
+
+#[test]
+fn two_channels_with_one_name_are_refused() {
+    let route = "route \"n7lem\" tcp listen \"tcp0\" \"n7lem.net\"";
+    assert_eq!(
+        refused_socket(&format!("channel \"a\" {{ {route}; }}")),
+        "channel = \"a\": duplicate channel name"
+    );
+}
+
+#[test]
+fn two_routes_of_a_channel_with_one_name_are_refused_whatever_their_case() {
+    assert_eq!(
+        refused_route(
+            "route \"n7lem\" udp \"udp0\" \"n7lem.net\" 93\n\
+             route \"N7LEM\" udp \"udp0\" \"n7lem.net\" 94"
+        ),
+        "channel \"b\" route = \"N7LEM\": duplicate route name"
+    );
+}
+
+#[test]
+fn a_route_whose_name_is_no_station_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem-16\" udp \"udp0\" \"n7lem.net\" 93"),
+        "channel \"b\" route = \"n7lem-16\": SSID out of range (0-15): 16"
+    );
+}
+
+#[test]
+fn a_route_of_another_kind_is_refused() {
+    let reason = "expected udp, tcp connect, tcp listen or kiss listen";
+    assert_eq!(
+        refused_route("route \"n7lem\" sctp \"udp0\" \"n7lem.net\" 93"),
+        format!("channel \"b\" route \"n7lem\" = \"sctp\": {reason}")
+    );
+    assert_eq!(
+        refused_route("route \"n7lem\" kiss connect \"n7lem.net\" 93"),
+        format!("channel \"b\" route \"n7lem\" = \"kiss\": {reason}")
+    );
+}
+
+#[test]
+fn a_route_with_too_much_or_too_little_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"n7lem.net\""),
+        "channel \"b\" route \"n7lem\" udp = \"\": expected a socket, a host and a port number"
+    );
+    assert_eq!(
+        refused_route("route \"n7lem\" tcp connect \"n7lem.net\""),
+        "channel \"b\" route \"n7lem\" tcp connect = \"\": expected a host and a port number"
+    );
+    assert_eq!(
+        refused_route("route \"n7lem\" kiss listen \"tcp0\" \"n7lem.net\" 93"),
+        "channel \"b\" route \"n7lem\" kiss listen = \"\": expected a socket and a host"
+    );
+}
+
+#[test]
+fn a_route_on_a_socket_that_is_not_there_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp9\" \"n7lem.net\" 93"),
+        "channel \"b\" route \"n7lem\" udp = \"udp9\": no UDP socket has this name"
+    );
+    assert_eq!(
+        refused_route("route \"n7lem\" tcp listen \"udp0\" \"n7lem.net\""),
+        "channel \"b\" route \"n7lem\" tcp listen = \"udp0\": no TCP socket has this name"
+    );
+}
+
+#[test]
+fn a_route_whose_host_is_neither_an_address_nor_a_name_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"two words\" 93"),
+        "channel \"b\" route \"n7lem\" udp = \"two words\": \
+         the host is not an IP address or a DNS name"
+    );
+}
+
+#[test]
+fn a_route_whose_port_number_is_out_of_range_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"n7lem.net\" 0"),
+        "channel \"b\" route \"n7lem\" udp = \"0\": expected an integer from 1 to 65535"
+    );
+}
+
+#[test]
+fn a_route_to_an_address_of_a_family_its_socket_does_not_have_is_refused() {
+    let channel = "channel \"b\" { route \"n7lem\" udp \"udp1\" \"2001:db8::1\" 93; }";
+    assert_eq!(
+        refused_socket(&format!("socket \"udp1\" bind udp \"127.0.0.1\" 10094\n{channel}")),
+        "channel \"b\" route \"n7lem\" udp = \"2001:db8::1\": \
+         socket \"udp1\" has no IPv6 address"
+    );
+}
+
+#[test]
+fn routes_of_two_channels_with_one_socket_host_and_port_are_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"KW1U.net\" 10093"),
+        "channel \"b\" route \"n7lem\" socket \"udp0\" = \"kw1u.net:10093\": \
+         already on channel \"a\" from this socket"
+    );
+    assert_eq!(
+        refused_socket("channel \"b\" { route \"n7lem\" kiss listen \"tcp0\" \"kw1u.net\"; }"),
+        "channel \"b\" route \"n7lem\" socket \"tcp0\" = \"kw1u.net\": \
+         already on channel \"a\" from this socket"
+    );
+}
+
+#[test]
+fn routes_of_two_channels_to_two_ports_of_one_host_are_accepted() {
+    let input = with_routes("route \"n7lem\" udp \"udp0\" \"kw1u.net\" 10094");
+    assert_eq!(Config::parse(&input).map(|config| config.channels.len()), Ok(2));
+}
+
+#[test]
+fn a_caller_that_is_both_a_tcp_peer_and_a_kiss_host_is_refused() {
+    assert_eq!(
+        refusal(&with_tcp("").replace(
+            "\"kw1u.net\"\n",
+            "\"kw1u.net\"\n    route \"n7lem\" kiss listen \"tcp0\" \"kw1u.net\"\n"
+        )),
+        "channel \"a\" route \"n7lem\" socket \"tcp0\" = \"kw1u.net\": \
+         another route of the channel has it with the other of tcp and kiss"
+    );
+}
+
+#[test]
+fn a_socket_that_no_route_uses_is_refused() {
+    assert_eq!(
+        refused_socket("socket \"udp0\" bind udp \"*\" 10093"),
+        "socket = \"udp0\": no route uses it"
+    );
+    assert_eq!(
+        refused_socket("socket \"tcp1\" bind tcp \"*\" 10094"),
+        "socket = \"tcp1\": no route uses it"
+    );
+}
+
+#[test]
+fn two_sockets_with_one_name_are_refused() {
+    assert_eq!(
+        refused_socket("socket \"tcp0\" bind udp \"*\" 10094"),
+        "socket = \"tcp0\": duplicate socket name"
+    );
+}
+
+#[test]
+fn two_sockets_with_one_address_are_refused() {
+    assert_eq!(
+        refused_socket("socket \"tcp1\" bind tcp \"*\" 10093"),
+        "socket \"tcp1\" bind tcp = \"*:10093\": already socket \"tcp0\""
+    );
+}
+
+#[test]
+fn a_socket_that_is_not_bound_to_a_udp_or_tcp_address_is_refused() {
+    assert_eq!(
+        refused_socket("socket \"udp0\" to udp \"*\" 10093"),
+        "socket \"udp0\" = \"to\": expected bind"
+    );
+    assert_eq!(
+        refused_socket("socket \"udp0\" bind sctp \"*\" 10093"),
+        "socket \"udp0\" bind = \"sctp\": expected udp or tcp"
+    );
+    assert_eq!(
+        refused_socket("socket \"udp0\" bind udp \"kz2x.net\" 10093"),
+        "socket \"udp0\" bind udp = \"kz2x.net\": expected an IP address or *"
+    );
+    assert_eq!(
+        refused_socket("socket \"udp0\" bind udp \"*\" 65536"),
+        "socket \"udp0\" bind udp = \"65536\": expected an integer from 0 to 65535"
+    );
+}
+
+#[test]
+fn a_socket_of_every_address_has_both_families_and_one_of_an_address_has_its_own() {
+    let one = |address: &str| Bind::One(address.parse().unwrap()).families();
+    assert_eq!(Bind::Every { port: 10093 }.families(), Families::Both);
+    assert_eq!(one("127.0.0.1:10093"), Families::V4);
+    assert_eq!(one("[::1]:10093"), Families::V6);
+}
