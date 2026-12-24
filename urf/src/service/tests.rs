@@ -48,6 +48,9 @@ async fn as_a_service_that_takes_descriptors() {
     let service = Service::started("testd").await.unwrap();
     let mut passed = service.passed().unwrap();
     assert!(matches!(service.passed(), Err(super::Error::Taken)));
+    let open = "for n in 3 4 5; do [ -e /dev/fd/$n ] && echo $n; done; true";
+    let started = Command::new("/bin/sh").args(["-c", open]).output().unwrap();
+    assert_eq!(String::from_utf8(started.stdout).unwrap(), "");
     tokio::spawn(async move {
         while let Some(Record { number, connection }) = passed.next().await {
             UnixStream::from(connection).write_all(&number.to_be_bytes()).unwrap();
