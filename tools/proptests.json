@@ -1317,17 +1317,13 @@
     "decode_only": "packetctl's file is written by hand",
     "never_panics": "urf packet::identity::tests::any_text_is_a_packetctl_file_or_is_refused"
   },
-  "urf/src/station.rs::Protocol": {
-    "round_trip": "urf station::properties::a_protocol_a_conference_and_a_kind_come_back",
-    "never_panics": "urf station::properties::only_an_unspecified_protocol_conference_or_kind_is_refused"
-  },
   "urf/src/station/conference.rs::Conference": {
-    "round_trip": "urf station::properties::a_protocol_a_conference_and_a_kind_come_back",
-    "never_panics": "urf station::properties::only_an_unspecified_protocol_conference_or_kind_is_refused"
+    "round_trip": "urf station::properties::a_conference_and_a_kind_come_back",
+    "never_panics": "urf station::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
   "urf/src/station/conference.rs::Kind": {
-    "round_trip": "urf station::properties::a_protocol_a_conference_and_a_kind_come_back",
-    "never_panics": "urf station::properties::only_an_unspecified_protocol_conference_or_kind_is_refused"
+    "round_trip": "urf station::properties::a_conference_and_a_kind_come_back",
+    "never_panics": "urf station::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
   "urf/src/station/lookup.rs::Service": {
     "round_trip": "urf station::properties::a_service_comes_back",

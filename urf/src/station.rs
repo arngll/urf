@@ -5,18 +5,14 @@ pub mod conference;
 pub(crate) mod descriptors;
 pub mod forward;
 pub mod lookup;
-pub mod sessions;
 pub mod tty;
 
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use station_api::v1;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint};
-
-use crate::transport::Protocol;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
@@ -32,37 +28,6 @@ pub enum Error {
     Status(#[from] tonic::Status),
     #[error("stationd sent a malformed {0}")]
     Malformed(&'static str),
-}
-
-impl From<Protocol> for v1::Protocol {
-    fn from(protocol: Protocol) -> Self {
-        match protocol {
-            Protocol::Ax25 => Self::Ax25,
-            Protocol::Netrom => Self::Netrom,
-            Protocol::Rose => Self::Rose,
-            Protocol::Telnet => Self::Telnet,
-            Protocol::Ssh => Self::Ssh,
-            Protocol::Sftp => Self::Sftp,
-            Protocol::Http => Self::Http,
-        }
-    }
-}
-
-impl TryFrom<v1::Protocol> for Protocol {
-    type Error = Error;
-
-    fn try_from(protocol: v1::Protocol) -> Result<Self, Error> {
-        match protocol {
-            v1::Protocol::Unspecified => Err(Error::Malformed("protocol")),
-            v1::Protocol::Ax25 => Ok(Self::Ax25),
-            v1::Protocol::Netrom => Ok(Self::Netrom),
-            v1::Protocol::Rose => Ok(Self::Rose),
-            v1::Protocol::Telnet => Ok(Self::Telnet),
-            v1::Protocol::Ssh => Ok(Self::Ssh),
-            v1::Protocol::Sftp => Ok(Self::Sftp),
-            v1::Protocol::Http => Ok(Self::Http),
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -100,10 +65,6 @@ impl Socket {
 
     pub fn lookup(&self) -> lookup::Lookup {
         lookup::Lookup::new(self.channel.clone())
-    }
-
-    pub fn sessions(&self) -> sessions::Sessions {
-        sessions::Sessions::new(self.channel.clone())
     }
 
     pub fn channel(&self) -> Channel {

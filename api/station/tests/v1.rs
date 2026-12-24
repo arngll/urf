@@ -311,33 +311,6 @@ fn every_forward_request_and_reply_round_trips() {
 }
 
 #[test]
-fn a_session_names_its_caller_protocol_service_pid_arrival_doing_and_placed_call() {
-    let session = v1::Session {
-        number: 1,
-        caller: "KZ2X-7".into(),
-        protocol: v1::Protocol::Ax25.into(),
-        service: "NODE".into(),
-        pid: 4242,
-        since: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
-        remote: "KZ2X-7".into(),
-        port: "vhf0".into(),
-        doing: "call".into(),
-        placed: Some(v1::Placed {
-            protocol: v1::Protocol::Netrom.into(),
-            called: "N7LEM".into(),
-            port: String::new(),
-        }),
-    };
-    round_trip(&session);
-    round_trip(&v1::ListRequest {});
-    round_trip(&v1::ListReply { sessions: vec![session.clone(), session] });
-    round_trip(&v1::DoingRequest { doing: "BBS".into() });
-    round_trip(&v1::DoingReply {});
-    round_trip(&v1::TellRequest { number: 3, text: "\n*** KZ2X: hello\n".into() });
-    round_trip(&v1::TellReply {});
-}
-
-#[test]
 fn a_lookup_names_a_service_and_is_answered_with_its_address() {
     let find = v1::FindRequest { service: v1::Service::Chatd.into() };
     assert_eq!(find.encode_to_vec(), [0x08, 3]);
@@ -352,5 +325,4 @@ fn the_services_are_named_in_their_package() {
     assert_eq!(v1::conferences_server::SERVICE_NAME, "station.v1.Conferences");
     assert_eq!(v1::call_server::SERVICE_NAME, "station.v1.Call");
     assert_eq!(v1::forward_server::SERVICE_NAME, "station.v1.Forward");
-    assert_eq!(v1::sessions_server::SERVICE_NAME, "station.v1.Sessions");
 }

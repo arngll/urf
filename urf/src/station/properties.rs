@@ -7,18 +7,7 @@ use station_api::v1;
 use super::conference::{Conference, Kind};
 use super::lookup::Service;
 use super::tty::{Delivered, Terminal, Written};
-use crate::transport::Protocol;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
-
-const PROTOCOLS: [Protocol; 7] = [
-    Protocol::Ax25,
-    Protocol::Netrom,
-    Protocol::Rose,
-    Protocol::Telnet,
-    Protocol::Ssh,
-    Protocol::Sftp,
-    Protocol::Http,
-];
 
 fn terminal() -> impl Strategy<Value = Terminal> {
     (
@@ -43,12 +32,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn a_protocol_a_conference_and_a_kind_come_back(
-        protocol in select(PROTOCOLS.to_vec()),
+    fn a_conference_and_a_kind_come_back(
         conference in select(vec![Conference::Chat, Conference::Convers]),
         kind in select(vec![Kind::Line, Kind::Action, Kind::Notice]),
     ) {
-        prop_assert_eq!(Protocol::try_from(v1::Protocol::from(protocol)).ok(), Some(protocol));
         prop_assert_eq!(
             Conference::try_from(v1::Conference::from(conference)).ok(),
             Some(conference)
@@ -57,11 +44,7 @@ proptest! {
     }
 
     #[test]
-    fn only_an_unspecified_protocol_conference_or_kind_is_refused(number in -1i32..16) {
-        if let Ok(wire) = v1::Protocol::try_from(number) {
-            let named = (wire != v1::Protocol::Unspecified).then_some(wire);
-            prop_assert_eq!(Protocol::try_from(wire).ok().map(v1::Protocol::from), named);
-        }
+    fn only_an_unspecified_conference_or_kind_is_refused(number in -1i32..16) {
         if let Ok(wire) = v1::Conference::try_from(number) {
             let named = (wire != v1::Conference::Unspecified).then_some(wire);
             prop_assert_eq!(Conference::try_from(wire).ok().map(v1::Conference::from), named);

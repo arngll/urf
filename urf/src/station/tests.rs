@@ -9,49 +9,6 @@ use super::Socket;
 const CHILD: &str = "URF_STATION_SOCKET_CHILD";
 const TEST: &str = "station::tests::a_child_reaches_stationd_over_the_socket_it_inherits";
 
-struct Table;
-
-#[tonic::async_trait]
-impl v1::sessions_server::Sessions for Table {
-    async fn list(
-        &self,
-        _: tonic::Request<v1::ListRequest>,
-    ) -> Result<tonic::Response<v1::ListReply>, tonic::Status> {
-        Ok(tonic::Response::new(v1::ListReply {
-            sessions: vec![v1::Session {
-                number: 7,
-                caller: "KZ2X-7".into(),
-                protocol: v1::Protocol::Ax25.into(),
-                service: "NODE".into(),
-                pid: 4242,
-                since: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
-                remote: String::new(),
-                port: "vhf0".into(),
-                doing: "BBS".into(),
-                placed: Some(v1::Placed {
-                    protocol: v1::Protocol::Netrom.into(),
-                    called: "N7LEM".into(),
-                    port: String::new(),
-                }),
-            }],
-        }))
-    }
-
-    async fn doing(
-        &self,
-        _: tonic::Request<v1::DoingRequest>,
-    ) -> Result<tonic::Response<v1::DoingReply>, tonic::Status> {
-        Ok(tonic::Response::new(v1::DoingReply {}))
-    }
-
-    async fn tell(
-        &self,
-        _: tonic::Request<v1::TellRequest>,
-    ) -> Result<tonic::Response<v1::TellReply>, tonic::Status> {
-        Ok(tonic::Response::new(v1::TellReply {}))
-    }
-}
-
 struct Discipline;
 
 #[tonic::async_trait]
@@ -102,20 +59,6 @@ impl v1::tty_server::Tty for Discipline {
 async fn as_child() {
     let socket = Socket::inherited().await.unwrap();
     assert!(matches!(Socket::inherited().await, Err(super::Error::Taken)));
-    for session in socket.sessions().list().await.unwrap() {
-        eprintln!(
-            "{} {} {} {} {} {} {} {} {}",
-            session.number,
-            session.caller,
-            session.protocol,
-            session.service,
-            session.pid,
-            session.since,
-            session.port.map(|port| port.to_string()).unwrap_or_default(),
-            session.doing.unwrap_or_default(),
-            session.placed.map(|placed| placed.to_string()).unwrap_or_default(),
-        );
-    }
     let mut tty = socket.tty();
     eprintln!("{:?}", tty.get().await.unwrap());
     eprintln!("{:?}", tty.set_mode(urf_term::Mode::Raw, super::tty::Written(20)).await.unwrap());
@@ -141,9 +84,7 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
     drop(command);
     let child = tokio::task::spawn_blocking(move || child.wait_with_output());
     let server = tokio::spawn(crate::test_util::serve_station(
-        tonic::transport::Server::builder()
-            .add_service(v1::sessions_server::SessionsServer::new(Table))
-            .add_service(v1::tty_server::TtyServer::new(Discipline)),
+        tonic::transport::Server::builder().add_service(v1::tty_server::TtyServer::new(Discipline)),
         ours,
     ));
     let output = child.await.unwrap().unwrap();
@@ -153,7 +94,6 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
     assert_eq!(
         printed.lines().collect::<Vec<_>>(),
         [
-            "7 KZ2X-7 AX.25 NODE 4242 2025-10-09T08:53:20Z vhf0 BBS N7LEM (NET/ROM)",
             "Terminal { mode: Cooked, echo: Some(Character), line_ending: CrLf, charset: Ascii, \
              delivered: Delivered(3), written: Written(11) }",
             "Delivered(120)",
@@ -171,25 +111,4 @@ fn a_program_that_does_not_exist_is_an_error_when_descriptor_3_was_free() {
     super::pass(socket, &mut command).unwrap();
     let error = command.spawn().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-}
-
-#[test]
-fn every_protocol_crosses_the_station_socket_and_comes_back() {
-    use crate::transport::Protocol;
-    for protocol in [
-        Protocol::Ax25,
-        Protocol::Netrom,
-        Protocol::Rose,
-        Protocol::Telnet,
-        Protocol::Ssh,
-        Protocol::Sftp,
-        Protocol::Http,
-    ] {
-        assert_eq!(Protocol::try_from(v1::Protocol::from(protocol)).unwrap(), protocol);
-    }
-    assert_eq!(v1::Protocol::from(Protocol::Sftp), v1::Protocol::Sftp);
-    assert!(matches!(
-        Protocol::try_from(v1::Protocol::Unspecified),
-        Err(super::Error::Malformed("protocol"))
-    ));
 }
