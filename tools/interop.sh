@@ -72,11 +72,12 @@ skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(
 needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
 needs_direwolf='binary_id(interop::direwolf)'
-needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_librax25|libax25|answer|datagram)::/))'
-needs_ax25apps='(binary_id(interop::libax25) & test(/^lsockemud::(call|listen|netrom|rose|axctl|ax25mond|ax25rtd)::/))'
-needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|beacon|user_access|user_call|axparms|axctl|nrparms|rsparms|mheardd|ax25mond|axspawn|netromd|attach|kissparms|rxecho|axwrapper|axgetput|ttylinkd)::/))'
+built_with_libax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_libax25::/))'
+needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|built_with_librax25|libax25|answer|datagram)::/))'
+needs_ax25apps='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|call|listen|netrom|rose|axctl|ax25mond|ax25rtd)::/))'
+needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|ax25d|beacon|user_access|user_call|axparms|axctl|nrparms|rsparms|mheardd|ax25mond|axspawn|netromd|attach|kissparms|rxecho|axwrapper|axgetput|ttylinkd)::/))'
 needs_fakeroot='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|user_access|axspawn|axwrapper|axgetput|ttylinkd)::/))'
-needs_fpac='binary_id(interop::fpac)'
+needs_fpac="(binary_id(interop::fpac) | $built_with_libax25)"
 needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_librax25::/))'
 needs_linux_vm='binary_id(interop::linux)'
 
@@ -466,10 +467,11 @@ waiting=
 [ -z "$fpac_missing" ] || waiting="${waiting:+$waiting | }$needs_fpac"
 [ -z "$ax25apps_librax25_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps_librax25"
 [ -z "$linux_vm_missing" ] || waiting="${waiting:+$waiting | }$needs_linux_vm"
-run="($selected)${waiting:+ & not ($waiting)}"
+run="($selected)${waiting:+ & not ($waiting)} & not ($needs_ax25apps_librax25)"
 
 programs="($needs_ax25apps | $needs_ax25tools | $needs_fpac)"
-[ -z "$fakeroot_missing" ] || programs="$programs & not ($needs_fakeroot)"
+[ -z "$fakeroot_missing" ] || programs="($programs & not ($needs_fakeroot))"
+programs_with_librax25="(($programs & not ($built_with_libax25)) | $needs_ax25apps_librax25)"
 programs_missing="$libax25_missing$ax25apps_librax25_missing"
 programs_missing="$programs_missing$ax25tools_librax25_missing$fpac_librax25_missing"
 
@@ -534,10 +536,11 @@ unit_tests() {
       [ "$status" -ne 0 ] || status=$units
     fi
     nextest_record "$status"
-    if [ -z "$programs_missing" ] && [ -n "$(list_live selected '' "$programs")" ]; then
+    list_live built_with_libax25 '' "$programs & ($run)"
+    if [ -z "$programs_missing" ] && [ -n "$(list_live selected '' "$programs_with_librax25")" ]; then
       (
         export PROGRAMS_BUILT_WITH=librax25
-        live_tests "($selected) & $programs"
+        live_tests "($selected) & $programs_with_librax25"
         nextest_record "$?"
       ) | jq -c '{reason: "built_with_librax25", message: .}'
     fi
@@ -566,6 +569,7 @@ unit_tests() {
   [.[] | select(.reason == "built_with_librax25") | .message] as $built_with_librax25
   | map(select(.reason != "built_with_librax25"))
   | . as $in
+  | [.[] | select(.reason == "built_with_libax25") | .test | sub(" "; "$")] as $with_libax25
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      direwolf: env.DIREWOLF_BIN,
@@ -586,6 +590,13 @@ unit_tests() {
   | .tests.skipped = [$in[] | select(.reason == "skipped") | .test]
   | .tests.missing_dependency = [$in[] | select(.reason == "missing_dependency") | {test, needs}]
   | .blocked = (.blocked or (.missing | length) > 0)
+  | if $with_libax25 == [] then . else
+      .built_with_libax25 =
+        ([$in[] | select(.type == "test" and (.name | IN($with_libax25[])))]
+         | {passed: (map(select(.event == "ok")) | length),
+            failed: (map(select(.event == "failed")) | length),
+            failures: [.[] | select(.event == "failed") | {name, exec_time, stdout}]})
+    end
   | if $built_with_librax25 == [] then . else
       ($built_with_librax25 | report) as $second
       | .built_with_librax25 = (($second.tests | {passed, failed, failures})

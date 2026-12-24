@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
 use std::env::VarError;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::sync::LazyLock;
@@ -129,6 +132,42 @@ pub fn preload_variable_with(library: &Path) -> (&'static str, String) {
         None => library.display().to_string(),
     };
     ("LD_PRELOAD", libraries)
+}
+
+#[derive(Debug, Default)]
+pub struct Linked {
+    pub ax25_libraries: BTreeMap<String, usize>,
+    pub needing_none: Vec<String>,
+}
+
+pub fn linked_programs() -> Linked {
+    let mut linked = Linked::default();
+    for prefix in [ax25_apps(), ax25_tools(), fpac()] {
+        for directory in ["bin", "sbin"] {
+            for entry in std::fs::read_dir(prefix.join(directory)).unwrap() {
+                let file = entry.unwrap().path();
+                if !is_elf(&file) {
+                    continue;
+                }
+                let libraries = program::ax25_libraries_needed(&file);
+                if libraries.is_empty() {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    linked.needing_none.push(format!("{directory}/{name}"));
+                }
+                for library in libraries {
+                    *linked.ax25_libraries.entry(library).or_default() += 1;
+                }
+            }
+        }
+    }
+    linked.needing_none.sort();
+    linked
+}
+
+fn is_elf(file: &Path) -> bool {
+    let mut magic = [0; 4];
+    let read = File::open(file).and_then(|mut file| file.read_exact(&mut magic));
+    read.is_ok() && magic == *b"\x7fELF"
 }
 
 pub const PATIENCE: Duration = Duration::from_secs(10);

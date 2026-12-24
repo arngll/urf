@@ -40,34 +40,9 @@ fn library() -> PathBuf {
     program::library(Path::new(SOURCES.target_tmpdir)).join("librax25.so")
 }
 
-fn dynamic_entries(file: &Path, tag: &str) -> Vec<String> {
-    let output = Command::new("readelf")
-        .args(["--dynamic", "--wide"])
-        .arg(file)
-        .env("LC_ALL", "C")
-        .output()
-        .expect("readelf runs");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .filter(|line| line.contains(tag))
-        .map(|line| {
-            let (_, name) = line.split_once('[').unwrap();
-            name.trim_end().trim_end_matches(']').to_owned()
-        })
-        .collect()
-}
-
-fn ax25_libraries_needed(program: &Path) -> Vec<String> {
-    let mut needed = dynamic_entries(program, "(NEEDED)");
-    needed.retain(|name| name.contains("ax25"));
-    needed
-}
-
 #[test]
 fn the_shared_library_is_named_librax25_so() {
-    assert_eq!(dynamic_entries(&library(), "(SONAME)"), ["librax25.so"]);
+    assert_eq!(program::dynamic_entries(&library(), "(SONAME)"), ["librax25.so"]);
 }
 
 #[test]
@@ -79,7 +54,7 @@ fn a_program_linked_through_an_alias_needs_librax25_so() {
     let mut arguments: Vec<OsString> = vec!["-I".into(), INCLUDE.into()];
     arguments.extend(program::dynamic(directory.path(), "ax25"));
     program::compile(&source, &executable, &arguments);
-    assert_eq!(ax25_libraries_needed(&executable), ["librax25.so"]);
+    assert_eq!(program::ax25_libraries_needed(&executable), ["librax25.so"]);
 }
 
 fn install(prefix: &Path) {
@@ -167,7 +142,7 @@ fn a_program_built_from_what_install_sh_installed_runs_with_librax25_alone() {
         "-lax25io".into(),
     ];
     program::compile(&source, &executable, &arguments);
-    assert_eq!(ax25_libraries_needed(&executable), ["librax25.so"]);
+    assert_eq!(program::ax25_libraries_needed(&executable), ["librax25.so"]);
 
     let output = Command::new(executable).output().expect("the program starts");
     assert!(output.status.success(), "{}", output.status);

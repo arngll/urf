@@ -85,6 +85,31 @@ pub fn dynamic(directory: &Path, library: &str) -> [OsString; 3] {
     [search, format!("-l{library}").into(), run_path]
 }
 
+pub fn dynamic_entries(file: &Path, tag: &str) -> Vec<String> {
+    let output = Command::new("readelf")
+        .args(["--dynamic", "--wide"])
+        .arg(file)
+        .env("LC_ALL", "C")
+        .output()
+        .expect("readelf runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(tag))
+        .map(|line| {
+            let (_, name) = line.split_once('[').unwrap();
+            name.trim_end().trim_end_matches(']').to_owned()
+        })
+        .collect()
+}
+
+pub fn ax25_libraries_needed(program: &Path) -> Vec<String> {
+    let mut needed = dynamic_entries(program, "(NEEDED)");
+    needed.retain(|name| name.contains("ax25"));
+    needed
+}
+
 impl Sources {
     pub fn build(&self, source: &str, linking: Linking) -> Program {
         self.build_with(source, linking, &[])
