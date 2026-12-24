@@ -311,8 +311,79 @@ reserve {
             [
                 "station: KZ2X",
                 "netrom: KZ2X-3 alias KZNODE",
+                "rose: KZ2X at 3100617001, covers 3100617002",
                 "reserve: netrom KZ2X-5, netrom KZ2X-6, rose 3100617002",
                 "tnc: not attached"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_summary_lists_the_rose_node_and_the_static_routes_of_both_protocols() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+netrom {
+    id "KZ2X-3"
+    alias "KZNODE"
+    route "KZ2Y-7" port="vhf" quality=200 inp3=#true
+    route "KZ2Z" port="uhf" quality=120
+}
+rose {
+    ax25 "KZ2X-9"
+    address "3100617001"
+    address "3100617005"
+    route "2080" via="KZ2Y-11" port="vhf"
+    route "3100555123" via="KZ2Z-11" port="uhf"
+}
+reserve { address rose "3100617003"; }
+tnc { address unix "/run/packetd/sessions.sock" }
+lsockemud {
+    interface "rscheck0" { rose { address "3100617002"; }; }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "netrom: KZ2X-3 alias KZNODE",
+                "netrom route KZ2Y-7: on port vhf, quality 200, inp3",
+                "netrom route KZ2Z: on port uhf, quality 120",
+                "rose: KZ2X-9 at 3100617001, covers 3100617005, 3100617002, 3100617003",
+                "rose route 2080: via KZ2Y-11 on port vhf",
+                "rose route 3100555123: via KZ2Z-11 on port uhf",
+                "reserve: rose 3100617003",
+                "tnc: unix:/run/packetd/sessions.sock",
+                "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
+                "lsockemud interface rscheck0: rose 3100617002",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rose_route_shows_the_digits_its_mask_counts() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+rose {
+    ax25 "KZ2X-9"
+    address "3100617001"
+    route "2080" via="KZ2Y-11" port="vhf" mask=3
+    route "2080" via="KZ2Y-11" port="vhf" mask=6
+    route "0" via="KZ2Z-11" port="uhf" mask=0
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "rose: KZ2X-9 at 3100617001",
+                "rose route 208: via KZ2Y-11 on port vhf",
+                "rose route 208000: via KZ2Y-11 on port vhf",
+                "rose route 0 mask 0: via KZ2Z-11 on port uhf",
+                "tnc: not attached",
             ]
         );
     }
