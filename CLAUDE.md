@@ -159,6 +159,7 @@ is and may depend on.
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
 | `term` | The program that answers one call over the air for a program that knows nothing of packetd, which stationd starts; the package is `urf-rf-term` |
 | `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |
+| `webd` | The web server: the status and administration pages, webmail and the terminal over a WebSocket.  A service to which stationd passes each HTTP connection |
 | `ubbnode` | The node and BBS application, one process per session |
 | `aprsd` | APRS |
 | `kissemud` | The TNC emulator |

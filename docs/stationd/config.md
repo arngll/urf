@@ -156,7 +156,7 @@ so.
 | `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
-| `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (stationd). |
+| `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (webd). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees.  The `APRS` command and the APRS web pages measure distances from it.  The position that aprsd beacons is `aprs.position` in its own file. |
 | `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor used when a password is set at the BBS, by `userd add-sysop` or in the web interface's user form (userd).  An existing hash keeps the factor it was made with. |
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
@@ -426,6 +426,10 @@ Every listening service takes `address`.  Only telnet and SSH take
 
 ### `services.http`
 
+stationd starts `webd`, the web server, if this block is present, and
+passes it each connection to these addresses
+([webd](../webd/design/webd.md)).
+
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.http.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
@@ -579,7 +583,7 @@ its listeners.  The BBS runs if this block is present.
 
 APRS itself (the digipeater, the IGate, the beacon and the station
 database) belongs to aprsd, which is configured in its own file.
-ubbnode reads the database for its `APRS` command, and stationd reads it
+ubbnode reads the database for its `APRS` command, and `webd` reads it
 for the web pages.
 
 | Key | Type | Default | Meaning |

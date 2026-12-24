@@ -13,11 +13,11 @@ use axum::routing::get;
 
 use maud::Html;
 
-use crate::http::HttpState;
+use crate::HttpState;
 
 use super::pages;
-use crate::http::auth::SysopAuth;
-use crate::http::editor;
+use crate::auth::SysopAuth;
+use crate::editor;
 
 /// Build the webconfig sub-router.
 ///
@@ -47,7 +47,7 @@ async fn handle_chat_status(
         return Ok(pages::page_chat_status(call, &[], &[]));
     };
 
-    let users = chat.users().await.map_err(|e| crate::http::no_chatd(&e))?;
-    let links = chat.links().await.map_err(|e| crate::http::no_chatd(&e))?;
+    let users = chat.users().await.map_err(|e| crate::no_chatd(&e))?;
+    let links = chat.links().await.map_err(|e| crate::no_chatd(&e))?;
     Ok(pages::page_chat_status(call, &users, &links))
 }

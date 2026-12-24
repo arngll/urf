@@ -24,7 +24,6 @@ pub(crate) enum Channel {
 pub(crate) enum Login {
     Telnet { authenticated: bool, local_echo: bool },
     Ssh(Channel),
-    Web,
 }
 
 impl Login {
@@ -34,7 +33,6 @@ impl Login {
             Self::Ssh(Channel::Shell) => "SSH",
             Self::Ssh(Channel::Sftp) => "SFTP",
             Self::Ssh(Channel::Operator(_)) => "TTY-Link operator",
-            Self::Web => "web terminal",
         }
     }
 }

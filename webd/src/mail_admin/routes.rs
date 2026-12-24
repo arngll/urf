@@ -16,12 +16,12 @@ use serde::Deserialize;
 use messagesd_client::forward::Partner;
 use urf::store::StoreError;
 
-use crate::http::HttpState;
+use crate::HttpState;
 use urf::types::message;
 use urf::types::station;
 use userd_client::auth::{Flags, Role};
 
-use crate::http::auth::SysopAuth;
+use crate::auth::SysopAuth;
 
 use super::pages;
 
@@ -220,7 +220,7 @@ async fn handle_msg_download(
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            crate::http::attachment_disposition(&format!("SavedMsg{msg_id:05}.txt")),
+            crate::attachment_disposition(&format!("SavedMsg{msg_id:05}.txt")),
         )
         .body(axum::body::Body::from(text))
         .unwrap())
@@ -242,7 +242,7 @@ async fn handle_msg_attachment(
     let data = state.messagesd.messages.read_attachment(msg_id, idx)?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_DISPOSITION, crate::http::attachment_disposition(&attachment.name))
+        .header(header::CONTENT_DISPOSITION, crate::attachment_disposition(&attachment.name))
         .body(axum::body::Body::from(data))
         .unwrap())
 }

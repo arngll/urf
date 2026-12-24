@@ -7,7 +7,7 @@
 
 use maud::{Html, html};
 
-use crate::http::layout;
+use crate::layout;
 use chatd_client::chat::{User, Via};
 use chatd_client::conference::ChatLink;
 use urf::types::station;

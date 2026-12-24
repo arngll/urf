@@ -10,9 +10,9 @@ use urf::types::message;
 use maud::{Html, html};
 use urf::types::station;
 
-use crate::http::link;
+use crate::link;
 
-use crate::http::layout;
+use crate::layout;
 
 /// The date a message was created, or dashes if the store has none.
 pub(crate) fn date(at: jiff::Timestamp) -> String {

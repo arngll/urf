@@ -77,7 +77,9 @@ pub(crate) fn inherited_descriptor() -> Result<OwnedFd, Error> {
     // socket as descriptor 3, which is how stationd starts one. Nothing
     // here establishes that 3 is open, or that nothing else in the program
     // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
-    Ok(unsafe { OwnedFd::from_raw_fd(descriptors::STATION) })
+    let station = unsafe { OwnedFd::from_raw_fd(descriptors::STATION) };
+    descriptors::keep(&station).map_err(Error::NotASocket)?;
+    Ok(station)
 }
 
 pub fn handed_connection() -> std::io::Result<OwnedFd> {

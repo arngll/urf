@@ -101,7 +101,10 @@ The workspace's crates, from the bottom:
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
   modem, `axinetd`, packetd and the services, calls the forwarding partners, and hosts the
-  beacons, the web pages, the Internet mail servers and the ttylink operator port.
+  beacons, the Internet mail servers and the ttylink operator port.
+* `webd`: the web server: the status and administration pages, webmail
+  and the web terminal.  stationd starts it and passes it each HTTP
+  connection.
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.
 * `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.

@@ -51,6 +51,7 @@ members = [
   "ubbnode",
   "userd",
   "userd/client",
+  "webd",
 ]
 resolver = "3"
 
@@ -61,7 +62,7 @@ rust-version = "1.95"
 license = "ISC"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(packetd_loom)", "cfg(stationd_loom)", "cfg(timberwolf_loom)", "cfg(tokio_unstable)", "cfg(ubbnode_loom)", "cfg(urf_loom)", "cfg(userd_loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(packetd_loom)", "cfg(timberwolf_loom)", "cfg(tokio_unstable)", "cfg(ubbnode_loom)", "cfg(urf_loom)", "cfg(userd_loom)", "cfg(webd_loom)"] }
 
 [workspace.lints.clippy]
 return_self_not_must_use = "warn"

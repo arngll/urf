@@ -1,0 +1,119 @@
+# webd: the web server
+
+`webd` is the station's HTTP server.  It serves the pages that show the
+station's status, the pages with which a sysop administers the mail and
+edits the configuration, webmail for the station's users, a page of
+metrics for a Prometheus scraper, and the sysop's terminal
+([http-terminal](http-terminal.md)).  It is a service that stationd
+starts ([supervision](../../stationd/design/supervision.md)), if the
+station's configuration has a `services.http` block.
+
+## Why a service
+
+stationd starts a program for each finger connection
+([handlers](../../stationd/design/handlers.md)), and could do the same
+for HTTP.  A browser, however, opens several connections for one page and
+keeps them open for the next.  webmail remembers who has logged in from
+one request to another, and the page that shows the monitor needs frames
+that were heard before the page was asked for.  One process that keeps
+running has all of this in memory.
+
+It is a process apart from stationd because it reads what anyone on the
+Internet sends it.  If it fails, the sessions, the forwarding and the
+other servers go on, and stationd starts it again.
+
+## What it is given
+
+stationd gives `webd` what it gives every service, and two things more.
+
+The first is the path of the station's configuration, in `URF_CONFIG`.
+Other services are given their own block of the configuration on standard
+input and need nothing else.  The web pages show the whole of it, and
+one of them edits the file, so `webd` reads the file itself, with the
+parser that every program uses.  Its block on standard input is empty.
+
+The second is the socket on which stationd passes it connections.
+
+It has a listening socket like every service, but offers nothing there:
+a request on it is answered that there is no such service.
+
+## How a connection arrives
+
+stationd listens on each address of `services.http.address`, because it
+has every Internet listener of the station.  It accepts a connection and
+passes it to `webd` at once, with the number 1 if the address serves HTTP
+and 2 if it serves HTTPS (`internet_utils::web::Scheme`).  It reads
+nothing from the connection and has no part in TLS.  If `webd` is not
+running, or has fallen so far behind that the socket is full, stationd
+closes the connection and logs why.  A browser is then told at once
+that the station does not answer, and can try again.
+
+`webd` takes the connections in the order they were passed
+(`webd::connections`).  It reads the local and the remote address from
+the socket itself.  Each connection is then opened in a task of its own,
+which for HTTPS means the TLS handshake.  A handshake may take ten
+seconds, and one that fails or stalls holds up no other connection.
+When the connection is ready it is given to axum, which serves the pages
+on it as on any connection that it had accepted for itself.
+
+At most 1024 connections are served at once (`connections::MOST`).  One
+that arrives over that number is closed and logged.  A connection counts
+from the moment `webd` takes it until it closes, so handshakes in
+progress and open terminals are included.
+
+## TLS
+
+The certificate for a connection is the one that the configuration names
+for the address it came to: the address's own, or the station's.  `webd`
+finds the address by the connection's local address.  An exact address
+is preferred to a wildcard, and an exact port to port 0, which stands for
+whichever port the system chose.  If two addresses with port 0 are the
+same host address and name different certificates, the first is used for
+both, because nothing in the connection tells them apart.
+
+If the station's certificate is self-signed, stationd generates it each
+time it starts and writes it in the directory of the services' sockets,
+which only the station's user can read.  It does this before it starts
+any service, so `webd` finds the certificate that the other servers
+present.  `webd` reads the certificates when it starts, and stops if one
+cannot be read.
+
+Webmail marks its session cookie `Secure` when the login came over
+HTTPS.
+
+## What it asks of which service
+
+`webd` is a client of the other services, as `ubbnode` is.  It learns
+their addresses from stationd when it starts (`Lookup`) and calls each
+directly.
+
+| What | From |
+|---|---|
+| who is connected; users, profiles and the White Pages; whether a password is right | `userd` |
+| messages, for webmail and the mail administration pages; the forwarding partners and their queues; and that a message sent from webmail be routed | `messagesd` |
+| the chat rooms, and saying a line in one | `chatd` |
+| packetd's status, and the frames that the monitor page shows | packetd, to which `webd` attaches itself |
+| the APRS stations | `aprsd`, at `services.aprs.address` |
+| the heard list | its database, which every program opens for itself |
+| when the station started | stationd, on the station socket (`Station`) |
+
+The time that the station started is asked for once.  It cannot change
+while `webd` runs, because `webd` stops when stationd does.
+
+When a service does not answer, only the pages that need it fail.  The
+pages that show who is connected, and those of the conferences, answer
+503.  A page that reads messages, users' profiles or the heard list
+answers 500, and the log says what could not be read.  The pages that
+show packetd's status say that packetd is out of reach.  The clients
+connect again by themselves, so the pages work again when the service
+does.
+
+If the station keeps its databases in memory (`station.storage` is
+`":memory:"`), the heard list that `webd` opens is its own and stays
+empty, as it does in `ubbnode`.
+
+## Stopping
+
+`webd` stops when stationd asks it to or is gone, as every service does.
+The requests in progress have a second to finish.  Terminals end with
+`webd`.

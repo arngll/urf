@@ -88,6 +88,7 @@ impl Service {
         // nothing else in the program owns it. `PASSED_TAKEN` keeps us from
         // making a second `OwnedFd` for it.
         let socket = UnixStream::from(unsafe { OwnedFd::from_raw_fd(descriptors::PASSED) });
+        descriptors::keep(&socket).map_err(Error::NotASocket)?;
         socket.peer_addr().map_err(Error::NotASocket)?;
         passing::Passed::over(socket.into()).map_err(Error::NotASocket)
     }
@@ -137,6 +138,7 @@ fn inherited_listener() -> Result<Bound, Error> {
     // here establishes that 4 is open, or that nothing else in the program
     // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
     let listener = UnixListener::from(unsafe { OwnedFd::from_raw_fd(descriptors::LISTENER) });
+    descriptors::keep(&listener).map_err(Error::NotAListener)?;
     let address = listener.local_addr().map_err(Error::NotAListener)?;
     let path = address.as_pathname().unwrap_or(std::path::Path::new("")).to_owned();
     listener.set_nonblocking(true).map_err(Error::NotAListener)?;

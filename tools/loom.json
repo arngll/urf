@@ -56,15 +56,6 @@
       "ubbnode session::loom_models::two_paclens_set_at_once_leave_one_of_them"
     ]
   },
-  "stationd": {
-    "cfg": [
-      "stationd_loom"
-    ],
-    "models": [
-      "stationd::bin/stationd http::webmail::routes::loom_models::a_session_logged_out_while_a_request_checks_it_stays_out",
-      "stationd::bin/stationd http::webmail::routes::loom_models::two_logins_at_once_get_sessions_of_their_own"
-    ]
-  },
   "userd": {
     "cfg": [
       "userd_loom"
@@ -72,6 +63,15 @@
     "models": [
       "userd identity::local::loom_models::a_challenge_answered_twice_at_once_is_proven_once",
       "userd identity::local::loom_models::two_challenges_at_once_are_told_apart"
+    ]
+  },
+  "webd": {
+    "cfg": [
+      "webd_loom"
+    ],
+    "models": [
+      "webd webmail::routes::loom_models::a_session_logged_out_while_a_request_checks_it_stays_out",
+      "webd webmail::routes::loom_models::two_logins_at_once_get_sessions_of_their_own"
     ]
   }
 }

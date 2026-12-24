@@ -26,7 +26,6 @@ enum Origin {
     Radio,
     Telnet { local_echo: bool },
     Ssh,
-    Web,
 }
 
 impl Origin {
@@ -37,7 +36,6 @@ impl Origin {
             Self::Telnet { local_echo: false } | Self::Ssh => {
                 (Some(EchoPolicy::Character), LineEnding::CrLf)
             }
-            Self::Web => (Some(EchoPolicy::Character), LineEnding::Lf),
         };
         let config =
             urf_term::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii };
@@ -246,8 +244,9 @@ impl Router {
             (Origin::Radio, Attach::Pty { signals: true }) => &["pty", "--"],
             (Origin::Radio, Attach::Pty { signals: false }) => &["pty", "--no-signals", "--"],
             (Origin::Radio, Attach::Socket) => &["socket", "--"],
-            (Origin::Radio, Attach::Tty)
-            | (Origin::Telnet { .. } | Origin::Ssh | Origin::Web, _) => return program,
+            (Origin::Radio, Attach::Tty) | (Origin::Telnet { .. } | Origin::Ssh, _) => {
+                return program;
+            }
         };
         let how = how.iter().map(OsString::from);
         let args = how.chain([path.into()]).chain(program.args).collect();
@@ -339,7 +338,6 @@ impl Router {
                 (Protocol::Ssh, Origin::Ssh, Wanted::Operator(port), true)
             }
             Login::Ssh(Channel::Sftp) => (Protocol::Sftp, Origin::Ssh, Wanted::Sftp, true),
-            Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };
         let may_transmit =
             authenticated || self.settings.services.transmit_at(&offer.local).allows(&offer.local);

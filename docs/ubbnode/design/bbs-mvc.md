@@ -35,10 +35,10 @@ The BBS is divided into a model, a view and a controller (MVC):
     names an operation on the controller.  HELP is defined in a separate
     list that belongs to the UI, and the UI looks a command up in that
     list before it tries the stack.
-  - `stationd::http::webmail` parses HTTP requests and renders HTML.
+  - `webd::webmail` parses HTTP requests and renders HTML.
   - Both go through the `Bbs` controller for every BBS operation, and
     neither bypasses it by using the stores directly.
-  - The sysop's mail pages, `stationd::http::mail_admin`, do not use the
+  - The sysop's mail pages, `webd::mail_admin`, do not use the
     controller.  They administer the stores themselves, and show, hold,
     release and kill messages and edit user profiles through the store
     handles.  They answer only to a sysop, who may do any of this to any
@@ -96,7 +96,7 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 
 - Controller: `messagesd/client/src/bbs.rs` for `Bbs`
 - Views: `bbs::TextUi` (`ubbnode/src/bbs/mod.rs`), and webmail
-  (`stationd/src/http/webmail/`)
+  (`webd/src/webmail/`)
 - `messagesd/src/` holds the rules about messages: routing, filters,
   the forwarding queue, expiry and the White Pages messages.
   `Bbs::store` submits a message to `messagesd`, which applies them.

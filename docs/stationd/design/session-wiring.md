@@ -83,8 +83,9 @@ the packet client and the in-process circuits.
   queue, apart from the `QUEUE` chunks at most that a `Sender` holds
   ahead of it, so backpressure comes from packetd's RNR or choke and not
   from a buffer of ours.
-- **The terminals.**  stationd serves telnet, SSH and the web terminal
-  itself, and offers each logged-in caller to its router as a circuit.
+- **The terminals.**  stationd serves telnet and SSH itself, and offers
+  each logged-in caller to its router as a circuit.  `webd` serves the web
+  terminal and has a circuit between the WebSocket and the program.
 - **Tests** use `circuit::pair` directly, or a `Reader` that scripts
   what a session hears.
 

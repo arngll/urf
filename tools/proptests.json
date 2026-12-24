@@ -659,7 +659,7 @@
     "decode_only": "parse reads a value a caller typed; values are not written back as text",
     "never_panics": "ubbnode definitions::properties::any_text_is_a_value_or_is_refused"
   },
-  "stationd/src/http/metrics.rs::Metrics": {
+  "webd/src/metrics.rs::Metrics": {
     "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
   },
   "urf/src/mail/abtp.rs::Envelope": {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::mem::ManuallyDrop;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -14,6 +14,10 @@ struct Passed {
     number: i32,
     socket: OwnedFd,
     _reserved: OwnedFd,
+}
+
+pub(crate) fn keep(inherited: &impl AsFd) -> std::io::Result<()> {
+    Ok(rustix::io::fcntl_setfd(inherited, rustix::io::FdFlags::CLOEXEC)?)
 }
 
 pub(crate) fn pass(

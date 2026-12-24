@@ -13,7 +13,7 @@ use urf::types::station;
 
 use maud::{Html, html};
 
-use crate::http::layout;
+use crate::layout;
 use urf::types::message;
 use userd_client::auth::Flags;
 
@@ -128,9 +128,8 @@ pub(crate) fn page_status(
 }
 
 fn pager(page_num: usize, total_pages: usize, filter: &str) -> Html {
-    let page = |n: usize| {
-        crate::http::link("/mail-admin/msgs", &[("page", &n.to_string()), ("filter", filter)])
-    };
+    let page =
+        |n: usize| crate::link("/mail-admin/msgs", &[("page", &n.to_string()), ("filter", filter)]);
     html! {
         @if total_pages > 1 {
             p {

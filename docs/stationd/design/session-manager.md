@@ -12,10 +12,12 @@ each wants one of several services.  The work of answering them is
 divided as follows:
 
 - stationd manages sessions and has every Internet protocol listener:
-  telnet, SSH and SFTP, HTTP and the web terminal, SMTP, POP3, IMAP,
-  NNTP, FTP, finger and the rest.  It serves them itself, except for
-  finger, for which it starts a program for each connection
-  ([handlers](handlers.md)).  Its configuration is the station's.
+  telnet, SSH and SFTP, HTTP, SMTP, POP3, IMAP, NNTP, FTP, finger and
+  the rest.  It serves them itself, except for two.  For finger it starts
+  a program for each connection ([handlers](handlers.md)), and it passes
+  each HTTP connection to `webd`, which serves the pages and runs the web
+  terminal ([webd](../../webd/design/webd.md)).  Its configuration is the
+  station's.
 - stationd treats packetd and the host's IP stack as two parallel
   implementations of protocols.  packet.v1 is to packetd what BSD
   sockets are to the kernel.  stationd listens and accepts on each the
@@ -23,7 +25,7 @@ divided as follows:
   `Route*`) from the station configuration, as a host's boot configures
   its interfaces and routes.
 - Each established session runs its own process, invoked by stationd as
-  ax25d would.  ubbnode is such a program and nothing more, and it
+  ax25d would, or by `webd` for a web terminal.  ubbnode is such a program and nothing more, and it
   listens for nothing.
 - packetd does not depend on stationd.  A pure digipeater is packetd and
   packetctl.
@@ -145,8 +147,8 @@ configuration names, and keeps them and its services running
    session.  A call over the air that a program serves is handed over
    while it still rings (4.1.2), and stationd copies none of its bytes.
    A session from the Internet is attached as the service's configuration
-   says (4.1.1), and stationd copies bytes between the session (telnet,
-   SSH channel, WebSocket) and the child.  When the caller's connection
+   says (4.1.1), and stationd copies bytes between the session (telnet
+   or SSH channel) and the child.  When the caller's connection
    holds output back, the child sees a full socket.  The session ends
    when either side ends.  When the child exits, stationd disconnects
    the circuit.  When the circuit ends, it closes the child's descriptor
@@ -167,7 +169,10 @@ configuration names, and keeps them and its services running
 ### 4.1.1 Attachment and the line discipline
 
 stationd runs `urf-term` on the interactive sessions that it relays:
-telnet, SSH and the web terminal.  The program it invokes controls that
+telnet and SSH.  `webd` does the same for a web terminal, with the same
+code (`internet_utils::session`), and what this section and the next ones
+say of stationd and the program it started is true of `webd` and its
+program.  The program invoked controls that
 discipline through an explicit interface to stationd, the analogue of
 termios.  In such a session ubbnode reads lines in cooked mode and bytes
 in raw mode from stationd's discipline, and changes modes through `Tty`.
@@ -414,8 +419,8 @@ It listens for nothing and serves nothing.
 
 `userd` knows the station's users and who is connected, `messagesd`
 keeps the messages, and `chatd` has the chat and CONVERS conferences
-with their links to other nodes.  All other shared state and station
-services are in stationd.
+with their links to other nodes.  `webd` serves the web pages and the web
+terminal.  All other shared state and station services are in stationd.
 
 | What | Where | Reached by a session through |
 |---|---|---|
@@ -425,7 +430,8 @@ services are in stationd.
 | partners' timers, outbound forward sessions, connect scripts | stationd | `messagesd`, which asks stationd to place a call |
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
-| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
+| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal) | `webd` ([webd](../../webd/design/webd.md)) | — |
+| SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
 | finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
 | the ttylink operator port | stationd (4.8) | — |
 | messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
@@ -441,11 +447,12 @@ commands and formatting what is heard is in those modes.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
-heard list, which both open (`urf::store::mheard`), and the types of a
-message and its parts (`urf::types`); and the FBB, B1/B2, ABTP and
-DIDADIT protocols (`urf::mail`).  What only stationd uses is in stationd:
-the partners' timers, connect scripts, the outbound forward sessions
-(`stationd::forward`) and every server.  The rules about messages are in
+heard list, which both open, as `webd` does (`urf::store::mheard`), and
+the types of a message and its parts (`urf::types`); and the FBB, B1/B2,
+ABTP and DIDADIT protocols (`urf::mail`).  What only stationd uses is in
+stationd: the partners' timers, connect scripts, the outbound forward
+sessions (`stationd::forward`) and every server but the web server.  The
+rules about messages are in
 `messagesd`: filters, routing, R: lines, expiry, the White Pages
 messages and the forwarding queue
 ([messages](../../messagesd/design/messages.md)).  The BBS's operations,
@@ -504,10 +511,10 @@ because ubbnode runs as stationd's user and can reach packetd's socket
   as the same user.  There is no per-service user or group.
   Protecting data is the administrator's job, with ordinary file
   permissions.
-- **Internet callers log in at stationd**: telnet (callsign and
-  password, or SRP-6a), SSH (password or key), the web terminal (HTTP
-  login), all of which ask `userd`
-  ([users](../../userd/design/users.md)).
+- **Internet callers log in where their connection is served**: at
+  stationd for telnet (callsign and password, or SRP-6a) and SSH
+  (password or key), and at `webd` for the web terminal (HTTP login).
+  Both ask `userd` ([users](../../userd/design/users.md)).
 - **RF callers are identified by packetd**, as the operator it names
   behind the circuit or, if it names none, by the caller's address.
 - **Sysop at the node prompt**: the PASSWORD challenge runs in
@@ -515,14 +522,14 @@ because ubbnode runs as stationd's user and can reach packetd's socket
   also asks `userd` for an authenticated caller's roles.
 - The mail servers check passwords in stationd, which asks `userd`.
 
-The child learns who the caller is from the environment stationd sets
-at spawn.  The whole set:
+The child learns who the caller is from the environment that stationd,
+or `webd` for a web terminal, sets at spawn.  The whole set:
 
 | Variable | Value | Set |
 |---|---|---|
 | `URF_REMOTE_USER` | the caller's callsign, uppercase ASCII, with `-SSID` when the SSID is not 0: `KZ2X`, `KZ2X-7`.  A telnet, SSH or web login names an operator, with no SSID. | always |
 | `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
-| `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
+| `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd or `webd`.  Unset or any other value means not authenticated. | only when true |
 | `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
 | `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true; `term` removes it for the program it runs |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
@@ -542,12 +549,13 @@ terminal behaves and how long the circuit's packets are
 | the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `internet_utils::session` |
-| `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it |
+| `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in `webd`, for a web terminal; in ubbnode, for a call handed to it |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
-| attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which stationd and `term` share |
-| the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
+| attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which `internet_utils::session` and `term` share |
+| the Internet servers, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
-| the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
+| the web server (`webd/`) | a service; stationd's side, which passes it each connection, is `stationd/src/web.rs` |
+| the web terminal (`webd/src/terminal.rs`, `ws_io.rs`) | `webd`; each WebSocket is a session that spawns ubbnode ([http-terminal](../../webd/design/http-terminal.md)) |
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
 | identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; the White Pages messages are in `messagesd/src/wp/` |

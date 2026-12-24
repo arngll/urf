@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: ISC
+
+use std::io::{self, IoSlice};
+use std::net::{IpAddr, SocketAddr};
+use std::os::fd::OwnedFd;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use axum::extract::connect_info::Connected;
+use axum::serve::{IncomingStream, Listener};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::TcpStream;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio_util::either::Either;
+
+use internet_utils::serve;
+use internet_utils::tls::{self, HandshakeError, TlsError, TlsState};
+use internet_utils::web::{NotAScheme, Scheme};
+use urf::config::Config;
+use urf::config::services::Tls;
+use urf::handover::Record;
+use urf::service::passing::Passed;
+
+pub const MOST: usize = 1024;
+
+const READY: usize = 16;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CertificateError {
+    #[error("{0}: tls asks for the station's certificate, and the station has none")]
+    NoStationCertificate(SocketAddr),
+    #[error("the certificate for {address}")]
+    Unreadable { address: SocketAddr, source: TlsError },
+}
+
+pub struct Certificates(Vec<(SocketAddr, TlsState)>);
+
+impl FromIterator<(SocketAddr, TlsState)> for Certificates {
+    fn from_iter<I: IntoIterator<Item = (SocketAddr, TlsState)>>(presented: I) -> Self {
+        Self(presented.into_iter().collect())
+    }
+}
+
+impl Certificates {
+    pub fn load(config: &Config) -> Result<Self, CertificateError> {
+        let station = tls::files(config.tls.as_ref(), &config.storage.socket_dir());
+        let http = config.services.as_ref().and_then(|services| services.http.as_ref());
+        http.into_iter()
+            .flat_map(|http| http.tcp.iter())
+            .filter_map(|binding| Some((binding.addr, binding.tls.as_ref()?)))
+            .map(|(address, tls)| {
+                let files = match tls {
+                    Tls::Own(own) => own,
+                    Tls::Station => {
+                        station.as_ref().ok_or(CertificateError::NoStationCertificate(address))?
+                    }
+                };
+                let presented = tls::load_from_pem(&files.cert, &files.key)
+                    .map_err(|source| CertificateError::Unreadable { address, source })?;
+                Ok((address, presented))
+            })
+            .collect()
+    }
+}
+
+fn presented_at<T>(bindings: &[(SocketAddr, T)], local: SocketAddr) -> Option<&T> {
+    let ip = local.ip().to_canonical();
+    let covers = |bound: IpAddr| match bound {
+        IpAddr::V4(v4) if v4.is_unspecified() => ip.is_ipv4(),
+        IpAddr::V6(v6) if v6.is_unspecified() => true,
+        bound => bound.to_canonical() == ip,
+    };
+    bindings
+        .iter()
+        .filter(|(bound, _)| [0, local.port()].contains(&bound.port()) && covers(bound.ip()))
+        .min_by_key(|(bound, _)| (bound.port() == 0, bound.ip().is_unspecified()))
+        .map(|(_, presented)| presented)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrived {
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+    pub secure: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Refused {
+    #[error(transparent)]
+    NotAScheme(#[from] NotAScheme),
+    #[error("not a TCP connection: {0}")]
+    NotTcp(#[from] io::Error),
+    #[error("{0} has no certificate to show")]
+    NoCertificate(SocketAddr),
+    #[error("{0}: {1}")]
+    Handshake(SocketAddr, HandshakeError),
+}
+
+pub struct Connection {
+    stream: serve::Connection,
+    _place: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Connection {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Connection {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+}
+
+pub struct Connections(mpsc::Receiver<(Connection, Arrived)>);
+
+impl Connections {
+    pub fn new(passed: Passed, certificates: Certificates, most: usize) -> Self {
+        let (ready, connections) = mpsc::channel(READY);
+        tokio::spawn(admit(passed, Arc::new(certificates), most, ready));
+        Self(connections)
+    }
+}
+
+async fn admit(
+    mut passed: Passed,
+    certificates: Arc<Certificates>,
+    most: usize,
+    ready: mpsc::Sender<(Connection, Arrived)>,
+) {
+    let places = Arc::new(Semaphore::new(most));
+    while let Some(Record { number, connection }) = passed.next().await {
+        let Ok(place) = places.clone().try_acquire_owned() else {
+            log::warn!("closing a connection, because {most} are being served");
+            continue;
+        };
+        let (certificates, ready) = (certificates.clone(), ready.clone());
+        tokio::spawn(async move {
+            match opened(number, connection, &certificates).await {
+                Ok((stream, arrived)) => {
+                    let _ = ready.send((Connection { stream, _place: place }, arrived)).await;
+                }
+                Err(Refused::Handshake(browser, e)) => log::debug!("HTTPS: {browser}: {e}"),
+                Err(e) => log::warn!("closing a connection that stationd passed: {e}"),
+            }
+        });
+    }
+}
+
+async fn opened(
+    number: u64,
+    connection: OwnedFd,
+    certificates: &Certificates,
+) -> Result<(serve::Connection, Arrived), Refused> {
+    let scheme = Scheme::try_from(number)?;
+    let stream = std::net::TcpStream::from(connection);
+    stream.set_nonblocking(true)?;
+    let stream = TcpStream::from_std(stream)?;
+    let (local, remote) = (stream.local_addr()?, stream.peer_addr()?);
+    match scheme {
+        Scheme::Http => Ok((Either::Left(stream), Arrived { local, remote, secure: false })),
+        Scheme::Https => {
+            let presented =
+                presented_at(&certificates.0, local).ok_or(Refused::NoCertificate(local))?;
+            let secured = tls::accept_within(presented.acceptor(), stream, tls::HANDSHAKE_TIMEOUT)
+                .await
+                .map_err(|e| Refused::Handshake(remote, e))?;
+            Ok((Either::Right(secured), Arrived { local, remote, secure: true }))
+        }
+    }
+}
+
+impl Listener for Connections {
+    type Io = Connection;
+    type Addr = Arrived;
+
+    async fn accept(&mut self) -> (Connection, Arrived) {
+        match self.0.recv().await {
+            Some(accepted) => accepted,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Arrived> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl Connected<IncomingStream<'_, Connections>> for Arrived {
+    fn connect_info(stream: IncomingStream<'_, Connections>) -> Self {
+        *stream.remote_addr()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -6,21 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-axum = { workspace = true, features = ["ws", "multipart"] }
-maud = { workspace = true, features = ["axum"] }
-tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
-tower = { workspace = true, features = ["util"] }
-percent-encoding.workspace = true
-prometheus-client.workspace = true
-axum-extra = { workspace = true, features = ["cookie", "typed-header"] }
-form_urlencoded.workspace = true
 bitflags.workspace = true
-http.workspace = true
 winnow.workspace = true
-tokio-rustls.workspace = true
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
-strum = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 futures-util.workspace = true
 hex.workspace = true
@@ -32,7 +19,6 @@ thiserror.workspace = true
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tonic.workspace = true
-tokio-stream = { workspace = true, features = ["net"] }
 station-api = { workspace = true }
 chatd-client.workspace = true
 internet-utils.workspace = true
@@ -55,21 +41,16 @@ messagesd-client.workspace = true
 anyhow = { workspace = true }
 async-channel.workspace = true
 
-
-[target.'cfg(stationd_loom)'.dependencies]
-loom = "0.7.2"
-
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
-rustix = { workspace = true }
 russh-sftp.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 proptest = { workspace = true }
 rcgen.workspace = true
+rustix = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-http-body-util = "0.1"
 tokio-tungstenite = "0.30"
 futures-util.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-#[cfg(stationd_loom)]
+#[cfg(webd_loom)]
 pub(crate) use loom::sync::Mutex;
-#[cfg(not(stationd_loom))]
+#[cfg(not(webd_loom))]
 pub(crate) use std::sync::Mutex;

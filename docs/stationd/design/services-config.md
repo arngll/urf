@@ -257,8 +257,8 @@ parse, the station does not start.
 
 ## Application clocks
 
-SMTP, NNTP and IMAP connections own a `urf::types::time::Clock`.  HTTP
-state owns one too, shared with webmail and its BBS controller.  The
+SMTP, NNTP and IMAP connections own a `urf::types::time::Clock`.
+`webd`'s state owns one too, shared with webmail and its BBS controller.  The
 production entry points use the system clock, and tests inject fixed
 moments into the same state.  Message identifiers, read times, profile
 creation and login times, uptime and displayed ages derive from these

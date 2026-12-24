@@ -10,7 +10,7 @@ modem or a frame.
 
 | Binary | What it is |
 |--------|------------|
-| `stationd` | The station daemon and session manager.  It starts the station's modem, `axinetd`, packetd and services, listens on packetd and for telnet and SSH callers, logs them in against the identity database, routes each caller by destination and spawns a program for the session.  It also hosts the bus and the chat and CONVERS links, the forwarding schedule, beacons, the web pages, the internet mail servers and the ttylink operator port. |
+| `stationd` | The station daemon and session manager.  It starts the station's modem, `axinetd`, packetd and services, listens on packetd and for telnet and SSH callers, logs them in against the identity database, routes each caller by destination and spawns a program for the session.  It also calls the forwarding partners, and hosts the beacons, the internet mail servers and the ttylink operator port. |
 | `ubbnode` | The node, run for one session.  It provides the command interface, the BBS and the answering side of its mail forwarding (FBB and ABTP), and the chat and CONVERS user interfaces.  It reaches stationd through the station socket (`station.v1`) on descriptor 3. |
 
 `urf` holds what the two share: the configuration, the stores, mail, and
@@ -80,8 +80,9 @@ before changing what they govern.
   emulator are daemons of their own, and why MQTT monitoring is in
   packetd.
 * `docs/stationd/design/monitor.md`, `docs/chatd/design/convers.md`
-  and `chat-link-tasks.md`, `docs/ubbnode/design/http-terminal.md`: the
-  monitor, CONVERS, chat and the web terminal.
+  and `chat-link-tasks.md`: the monitor, CONVERS and chat.
+* `docs/webd/design/webd.md` and `http-terminal.md`: the web server,
+  which stationd starts and passes connections to, and the web terminal.
 * `docs/stationd/design/scope.md` and `docs/Archive/onair-audit.md`:
   what is in scope, and how the node and BBS commands compare with
   LinBPQ's.

@@ -140,12 +140,9 @@ impl SelfSigned {
         Ok(Self { cert, key })
     }
 
-    fn write(&self, directory: &Path) -> Result<TlsConfig, TlsError> {
-        let files =
-            TlsConfig { cert: directory.join("tls-cert.pem"), key: directory.join("tls-key.pem") };
+    fn write(&self, files: &TlsConfig) -> Result<(), TlsError> {
         write_private(&files.cert, &self.cert.pem())?;
-        write_private(&files.key, &self.key.serialize_pem())?;
-        Ok(files)
+        write_private(&files.key, &self.key.serialize_pem())
     }
 }
 
@@ -191,18 +188,25 @@ fn build_tls_state(
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
 
+pub fn files(tls: Option<&config::Tls>, directory: &Path) -> Option<TlsConfig> {
+    Some(match tls? {
+        config::Tls::Pem { cert, key } => TlsConfig { cert: cert.clone(), key: key.clone() },
+        config::Tls::SelfSigned => {
+            TlsConfig { cert: directory.join("tls-cert.pem"), key: directory.join("tls-key.pem") }
+        }
+    })
+}
+
 pub fn certificate(
     tls: Option<&config::Tls>,
     hostname: &str,
     directory: &Path,
 ) -> Result<Option<TlsConfig>, TlsError> {
-    match tls {
-        Some(config::Tls::Pem { cert, key }) => {
-            Ok(Some(TlsConfig { cert: cert.clone(), key: key.clone() }))
-        }
-        Some(config::Tls::SelfSigned) => SelfSigned::generate(hostname)?.write(directory).map(Some),
-        None => Ok(None),
+    let files = files(tls, directory);
+    if let (Some(config::Tls::SelfSigned), Some(files)) = (tls, &files) {
+        SelfSigned::generate(hostname)?.write(files)?;
     }
+    Ok(files)
 }
 
 #[cfg(test)]

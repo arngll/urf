@@ -67,7 +67,6 @@ fn webmail_station(
             messagesd::test_util::bbs::bbs_config(),
         )),
         sessions,
-        secure: false,
     });
     (ts, router, format!("webmail_session={key}"))
 }
@@ -102,11 +101,15 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             auth: ts.users.auth.clone(),
             bbs: None,
             sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
-            secure,
         });
         let request = axum::http::Request::builder()
             .method("POST")
             .uri("/login")
+            .extension(ConnectInfo(Arrived {
+                local: "127.0.0.1:8080".parse().unwrap(),
+                remote: "127.0.0.1:50000".parse().unwrap(),
+                secure,
+            }))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(Body::from("call=k1abc&password=hunter2"))
             .unwrap();

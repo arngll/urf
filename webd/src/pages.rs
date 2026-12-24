@@ -555,7 +555,7 @@ mod tests {
         assert!(body.contains(">7<"), "sessions count");
         assert!(body.contains("Sessions"), "Sessions label");
         assert!(body.contains("not attached"), "packetd absence is stated");
-        assert!(body.contains("<p>stationd 0.1.0</p>"), "{body}");
+        assert!(body.contains("<p>webd 0.1.0</p>"), "{body}");
         assert!(!body.contains("usrv"), "{body}");
     }
 
@@ -570,7 +570,7 @@ mod tests {
         )
         .into_string();
         assert!(body.contains("<tr><td>Station</td><td>N7LEM (TEST)</td></tr>"), "{body}");
-        assert!(body.contains("<tr><td>Version</td><td>stationd 0.1.0</td></tr>"), "{body}");
+        assert!(body.contains("<tr><td>Version</td><td>webd 0.1.0</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Uptime</td><td>1h</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Sessions</td><td>6</td></tr>"), "{body}");
         assert!(

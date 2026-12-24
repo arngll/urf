@@ -2,7 +2,7 @@
 
 //! WebSocket-based sysop terminal.
 //!
-//! Design: [http-terminal](/docs/ubbnode/design/http-terminal.md)
+//! Design: [http-terminal](/docs/webd/design/http-terminal.md)
 //!
 //! The sysop's browser opens a WebSocket connection, and
 //! [`ws_bridge`](super::ws_io::ws_bridge) carries it to a session.  The
@@ -10,6 +10,8 @@
 //! the same modes (BBS, Chat, Gateway).
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
@@ -18,12 +20,56 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{Html, html};
 
+use internet_utils::session::{Caller, Manager, Program};
+use urf::circuit::tty::Terminal;
+use urf::config::services::Attach;
+use urf::transport::{Address, Protocol};
 use urf::types::station;
+use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
 use super::HttpState;
 use super::auth::SysopAuth;
+use super::connections::Arrived;
 
 const CIRCUIT_QUEUE: usize = 32;
+
+const TERMINAL: Terminal = Terminal {
+    config: urf_term::Config {
+        echo: Some(EchoPolicy::Character),
+        line_ending: LineEnding::Lf,
+        mode: Mode::Cooked,
+        charset: Charset::Ascii,
+    },
+    hold: Duration::ZERO,
+};
+
+#[derive(Clone)]
+pub struct Node {
+    pub manager: Manager,
+    pub ubbnode: PathBuf,
+}
+
+impl Node {
+    fn program(&self) -> Program {
+        Program {
+            path: self.ubbnode.clone(),
+            args: vec!["node".into()],
+            attach: Attach::Tty,
+            service: "node".to_owned(),
+        }
+    }
+}
+
+fn sysop(operator: station::Callsign, browser: SocketAddr) -> Caller {
+    Caller {
+        id: station::Id::from(operator),
+        protocol: Protocol::Http,
+        authenticated: true,
+        may_transmit: true,
+        remote: Some(Address::Socket(browser)),
+        port: None,
+    }
+}
 
 /// Build the WebSocket terminal sub-router.
 pub(crate) fn router(state: HttpState) -> Router {
@@ -45,39 +91,27 @@ async fn handle_terminal_page(
 async fn handle_terminal_ws(
     auth: SysopAuth,
     ws: WebSocketUpgrade,
-    ConnectInfo(super::Peer(browser)): ConnectInfo<super::Peer>,
+    ConnectInfo(arrived): ConnectInfo<Arrived>,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| run_terminal_session(socket, state, auth.operator, browser))
+    ws.on_upgrade(move |socket| {
+        run_terminal_session(socket, state.node, auth.operator, arrived.remote)
+    })
 }
 
 /// Run a WebSocket terminal session.
 ///
-/// Offers one end of a circuit to the session manager, as a login by the
-/// sysop who authenticated, and bridges the socket to the other end until
-/// either side closes.
+/// Bridges the socket to one end of a circuit until either side closes.
 async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
-    state: HttpState,
+    node: Node,
     operator: station::Callsign,
     browser: SocketAddr,
 ) {
     log::info!("WS terminal: session opened by {operator}");
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
-    let offer = crate::internet::Offer {
-        login: crate::internet::Login::Web,
-        service: urf::config::services::Name::given("http"),
-        local: state.listening.local,
-        remote: Some(browser),
-        user: station::Id::from(operator),
-        circuit: theirs,
-        answered: None,
-    };
-    if state.offers.send(offer).await.is_err() {
-        log::warn!("WS terminal: no session manager to run it");
-        return;
-    }
-    super::ws_io::ws_bridge(socket, ours).await;
+    let running = node.manager.run(node.program(), sysop(operator, browser), TERMINAL, theirs);
+    tokio::join!(running, super::ws_io::ws_bridge(socket, ours));
     log::info!("WS terminal: session closed");
 }
 
@@ -219,6 +253,8 @@ fn client_js() -> &'static str {
 })();"
 }
 
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

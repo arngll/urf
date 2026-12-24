@@ -14,9 +14,11 @@ stationd: they serve only programs of the station, take their
 configuration from stationd, and cannot run without it.  They are
 `userd` ([users](../../userd/design/users.md),
 [sessions](../../userd/design/sessions.md)), `messagesd`
-([messages](../../messagesd/design/messages.md)) and `chatd`
-([conferences](../../chatd/design/conferences.md)).  `chatd` is run only
-if the station's configuration has a chat or CONVERS conference.
+([messages](../../messagesd/design/messages.md)), `chatd`
+([conferences](../../chatd/design/conferences.md)) and `webd`
+([webd](../../webd/design/webd.md)), in that order.  `chatd` is run only
+if the station's configuration has a chat or CONVERS conference, and
+`webd` only if it has a `services.http` block.
 
 The other kind can run without stationd, and each has a configuration of
 its own: the modem, `axinetd`, packetd, and the programs that are
@@ -56,19 +58,20 @@ depends on which program happened to start first.
 - **Descriptor 5 is a socket on which stationd passes it connections**,
   if the service is one that takes them ("Passing a connection to a
   running service", below).  `chatd` is, for the calls of the nodes it
-  is linked to.
+  is linked to, and so is `webd`, for every connection to an address of
+  `services.http`.
 - **Standard input is the service's own block of the station's
-  configuration**, as KDL text, and then end of file.  There is one
-  configuration file and stationd is the only program that opens it for
-  a service, so a service cannot read a different version of it than
-  stationd did.
+  configuration**, as KDL text, and then end of file.  A service that
+  needs no more than its block does not open the configuration file, so
+  it cannot read a different version of it than stationd did.
 - **Standard output and standard error are stationd's**, so a service
   logs where stationd does.  Logging is set up before a service has any
   configuration, so its settings are in the environment, in the variables
   that `urf::telemetry` reads.
 - **`URF_CONFIG` is the path of the station's configuration**, for a
-  service whose work needs all of it and not one block.  Its
-  `ServiceProgram` says so.  For any other service the variable is not set.
+  service whose work needs all of it and not one block, which is
+  `webd`.  Its `ServiceProgram` says so.  For any other service the
+  variable is not set.
 
 Every service does the same things with these, and `urf::service` does
 them.  `Service::started` takes the first two descriptors, reads the
@@ -76,7 +79,8 @@ block and sets up logging and the signal handlers.  `Service::passed`
 takes the third.  `Service::serve` serves a
 tonic router on the listening socket until the service is told to stop.
 A service's `main` is these calls and whatever is particular to the
-service in between.  The module is in `urf` and not in a crate of its
+service in between.  All three descriptors are closed in any program
+that the service starts, as `webd` starts `ubbnode` for a terminal.  The module is in `urf` and not in a crate of its
 own because it consists of parts of `urf` (the station socket, KDL,
 telemetry, signals and listening) and knows nothing of any service.
 
@@ -105,7 +109,9 @@ same program would be refused, and every client would need to try again.
 The sockets are in one directory, named by `station.sockets` in the
 configuration.  Its default is `sockets` beside the configuration file.
 stationd makes the directory for its own user alone, which is what keeps
-other users of the host from calling a service.  A socket file that an
+other users of the host from calling a service.  The certificate that
+stationd generates for a station with no certificate of its own is
+written there too, before any service starts.  A socket file that an
 earlier run left is replaced.  The databases' directory was not used,
 because `station.storage` may be `":memory:"`, which names no directory.
 

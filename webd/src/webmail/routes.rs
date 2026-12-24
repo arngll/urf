@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::multipart::MultipartError;
-use axum::extract::{FromRequestParts, Multipart, Path, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
@@ -38,6 +38,7 @@ use urf::types::station;
 
 use super::pages;
 use super::session::SessionStore;
+use crate::connections::Arrived;
 use crate::sync::Mutex;
 use userd_client::auth::Login;
 
@@ -81,7 +82,6 @@ struct WebMailState {
     auth: userd_client::auth::AuthService,
     bbs: Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
-    secure: bool,
 }
 
 impl WebMailState {
@@ -112,7 +112,7 @@ const PAGE_SIZE: usize = 35;
 ///
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
-pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
+pub(crate) fn router(http_state: crate::HttpState) -> Router {
     let bbs = http_state.bbs();
     routes(WebMailState {
         clock: http_state.clock,
@@ -122,7 +122,6 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         profiles: http_state.users.profiles,
         auth: http_state.users.auth,
         bbs,
-        secure: http_state.listening.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
 }
@@ -209,12 +208,12 @@ impl FromRequestParts<WebMailState> for Mailbox {
     }
 }
 
-fn session_cookie(state: &WebMailState, key: String) -> Cookie<'static> {
+fn session_cookie(key: String, secure: bool) -> Cookie<'static> {
     Cookie::build((SESSION_COOKIE, key))
         .path("/webmail")
         .http_only(true)
         .same_site(SameSite::Strict)
-        .secure(state.secure)
+        .secure(secure)
         .build()
 }
 
@@ -238,6 +237,7 @@ struct LoginForm {
 
 async fn handle_login_submit(
     State(state): State<WebMailState>,
+    ConnectInfo(arrived): ConnectInfo<Arrived>,
     jar: CookieJar,
     axum::Form(form): axum::Form<LoginForm>,
 ) -> impl IntoResponse {
@@ -263,7 +263,7 @@ async fn handle_login_submit(
             } else {
                 return pages::page_login(node_id, Some("Internal server error")).into_response();
             };
-            let jar = jar.add(session_cookie(&state, session_key));
+            let jar = jar.add(session_cookie(session_key, arrived.secure));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
         Err(userd_client::auth::Refused::Disabled) => {
@@ -385,7 +385,7 @@ async fn handle_attachment(
         header::CONTENT_TYPE,
         content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
     );
-    resp_headers.insert(header::CONTENT_DISPOSITION, crate::http::attachment_disposition(&name));
+    resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&name));
 
     Ok((resp_headers, Body::from(data)).into_response())
 }
@@ -777,7 +777,7 @@ async fn require_session(
     next.run(request).await
 }
 
-#[cfg(all(test, stationd_loom))]
+#[cfg(all(test, webd_loom))]
 mod loom_models;
 
 #[cfg(test)]

@@ -33,9 +33,9 @@ use super::terminal;
 
 /// Build the axum Router with all status page routes.
 pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>) -> Router {
-    let webmail = crate::http::webmail::routes::router(state.clone());
-    let webconfig = crate::http::webconfig::routes::router(state.clone());
-    let mail_admin = crate::http::mail_admin::routes::mail_admin_router(state.clone());
+    let webmail = crate::webmail::routes::router(state.clone());
+    let webconfig = crate::webconfig::routes::router(state.clone());
+    let mail_admin = crate::mail_admin::routes::mail_admin_router(state.clone());
     let term_router = terminal::router(state.clone());
 
     Router::new()
@@ -493,6 +493,9 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    use crate::test_util::state_for;
+
     /// Send a GET request to the router and return (status, body).
     ///
     /// The `CancellationToken` is held for the duration of the request so
@@ -506,33 +509,6 @@ mod tests {
     fn app_for(ts: &messagesd::test_util::TestStation) -> Router {
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
         build_router(state_for(ts), metrics)
-    }
-
-    fn state_for(ts: &messagesd::test_util::TestStation) -> HttpState {
-        HttpState {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            station: super::super::Station {
-                my_id: ts.my_id,
-                my_alias: None,
-                config: ts.config.clone(),
-                monitor_log: urf::monitor::MonitorLog::new(16),
-                started_at: jiff::Timestamp::now(),
-            },
-            packetd: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
-            sessions: userd::test_util::sessions(),
-            users: ts.users.clone(),
-            mheard: ts.mheard.clone(),
-            messagesd: ts.messagesd.clone(),
-            aprs: None,
-            bbs: None,
-            chat: None,
-            forward: None,
-            offers: async_channel::bounded(1).0,
-            listening: super::super::Listening {
-                local: std::net::SocketAddr::from(([127, 0, 0, 1], 8080)),
-                secure: false,
-            },
-        }
     }
 
     #[tokio::test]
@@ -629,7 +605,7 @@ mod tests {
 
     #[tokio::test]
     async fn packetd_pages_are_absent() {
-        // stationd has no pages for packetd's ports, nodes, routes and
+        // webd has no pages for packetd's ports, nodes, routes and
         // links.
         for path in ["/ports", "/nodes", "/routes", "/links"] {
             let (status, _body) = get(path).await;

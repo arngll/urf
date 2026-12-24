@@ -3,14 +3,12 @@
 //! Design: [session-daemon](/docs/Archive/session-daemon.md)
 
 mod forward;
-mod http;
 mod internet;
 mod mail;
 mod router;
 mod services;
 #[cfg(test)]
 mod sim_tests;
-mod sync;
 mod ttylink;
 
 use std::path::{Path, PathBuf};
@@ -59,7 +57,11 @@ fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
     Ok(programs()?.join(program))
 }
 
-fn services(sc: &urf::config::Config, station: Station) -> anyhow::Result<Services> {
+fn services(
+    sc: &urf::config::Config,
+    config_path: &Path,
+    station: Station,
+) -> anyhow::Result<Services> {
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
     let userd = ServiceProgram {
         service: Service::Userd,
@@ -89,7 +91,19 @@ fn services(sc: &urf::config::Config, station: Station) -> anyhow::Result<Servic
             })
         })
         .transpose()?;
-    let programs = [userd, messagesd].into_iter().chain(chatd).collect();
+    let http = sc.services.as_ref().and_then(|services| services.http.as_ref());
+    let webd = http
+        .map(|_| {
+            anyhow::Ok(ServiceProgram {
+                service: Service::Webd,
+                path: beside("webd")?,
+                stanza: "webd {\n}\n".to_owned(),
+                config: Some(config_path.to_owned()),
+                takes_descriptors: true,
+            })
+        })
+        .transpose()?;
+    let programs = [userd, messagesd].into_iter().chain(chatd).chain(webd).collect();
     Services::bind(&sockets, programs, packetd, &sc.telemetry, station)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
@@ -147,12 +161,6 @@ async fn until_packetd_answers(packetd: &urf::packetd::Protocol) {
     }
 }
 
-fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
-    let aprs = sc.aprs()?;
-    log::info!("APRS daemon: {}", aprs.address);
-    Some(urf::aprs::client::Client::connect(&aprs.address))
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
@@ -178,13 +186,18 @@ async fn main() -> anyhow::Result<()> {
         ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
-    let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let sockets = packetd_sockets(sc, &destinations)?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
     let clients_of_packetd = named(sc.programs.clients_of_packetd())?;
-    let started = jiff::Timestamp::now();
-    let services = services(sc, Station { started })?;
+    let services = services(sc, &config_path, Station { started: jiff::Timestamp::now() })?;
+    let certificate = internet_utils::tls::certificate(
+        sc.tls.as_ref(),
+        &my_id.to_string(),
+        &sc.storage.socket_dir(),
+    )
+    .context("TLS configuration error")?;
     let chatd = chatd(&services);
+    let webd = services.passer(Service::Webd);
     let Services { directory, programs: services, .. } = services;
     let cancel = tokio_util::sync::CancellationToken::new();
     let mut supervisor = Supervisor::default();
@@ -223,10 +236,6 @@ async fn main() -> anyhow::Result<()> {
         directory.clone(),
         GRACE,
     );
-    let chat = chatd
-        .as_ref()
-        .filter(|_| sc.services.as_ref().is_some_and(|services| services.chat.is_some()))
-        .map(|chatd| chatd.conferences.clone());
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         users.auth.clone(),
@@ -243,15 +252,8 @@ async fn main() -> anyhow::Result<()> {
         chatd,
     ));
 
-    urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());
     let (offers, offered) = async_channel::bounded(internet::BACKLOG);
     tokio::spawn(router::serve_offers(router.clone(), offered));
-    let certificate = internet_utils::tls::certificate(
-        sc.tls.as_ref(),
-        &my_id.to_string(),
-        &sc.storage.socket_dir(),
-    )
-    .context("TLS configuration error")?;
     let tls = certificate
         .as_ref()
         .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
@@ -278,32 +280,12 @@ async fn main() -> anyhow::Result<()> {
     servers.start(&offered, &mut listeners).await?;
     let handled = stationd::handlers::listeners(sc, &programs()?, certificate.as_ref())?;
     handlers.start(handled, &mut listeners).await?;
-    if let Some(cfg) = &offered.http {
-        let station = http::Station {
-            my_id,
-            my_alias: sc.node_alias().copied(),
-            config: Arc::new(sc.clone()),
-            monitor_log,
-            started_at: started,
-        };
-        let aprs = aprs(sc);
-        let bbs = urf::mail::BbsConfig::from_station_config(sc);
-        let state = |listening| http::HttpState {
-            clock: urf::types::time::Clock::system(),
-            station: station.clone(),
-            packetd: servers.packetd.clone(),
-            sessions: servers.sessions.clone(),
-            users: servers.users.clone(),
-            mheard: mheard.clone(),
-            messagesd: servers.messagesd.clone(),
-            aprs: aprs.clone(),
-            bbs: bbs.clone(),
-            chat: chat.clone(),
-            forward: servers.forward.clone(),
-            offers: offers.clone(),
-            listening,
-        };
-        http::start(state, &cfg.tcp, &servers, &mut listeners).await?;
+    if let Some((http, webd)) = offered.http.as_ref().zip(webd) {
+        servers
+            .serve("http", &http.tcp, &mut listeners, |binding| {
+                stationd::web::serve(binding, webd.clone())
+            })
+            .await?;
     }
 
     listeners.publish(invocation.port_file.as_deref())?;

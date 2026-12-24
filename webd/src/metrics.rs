@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Prometheus metrics endpoint for stationd.
+//! Prometheus metrics endpoint for webd.
 //!
 //! The `/metrics` handler reads the uptime and the number of sessions at
 //! scrape time and encodes them in the OpenMetrics text format.  There
@@ -17,7 +17,7 @@ use prometheus_client::encoding::text;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 
-/// The registry of stationd's metrics.
+/// The registry of webd's metrics.
 pub struct Metrics {
     registry: Registry,
     uptime: Gauge<f64, AtomicU64>,

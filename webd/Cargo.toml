@@ -1,0 +1,55 @@
+[package]
+name = "webd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The station's web server: the status and administration pages, webmail, and the terminal over a WebSocket"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, features = ["ws", "multipart"] }
+axum-extra = { workspace = true, features = ["cookie", "typed-header"] }
+bytes.workspace = true
+chatd-client.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+internet-utils.workspace = true
+jiff.workspace = true
+log.workspace = true
+maud = { workspace = true, features = ["axum"] }
+messagesd-client.workspace = true
+percent-encoding.workspace = true
+prometheus-client.workspace = true
+rand.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+strum = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
+urf.workspace = true
+urf-term.workspace = true
+userd-client.workspace = true
+
+[target.'cfg(webd_loom)'.dependencies]
+loom = "0.7.2"
+
+[dev-dependencies]
+chatd = { workspace = true, features = ["test-util"] }
+http-body-util = "0.1"
+internet-utils = { workspace = true, features = ["test-util"] }
+messagesd = { workspace = true, features = ["test-util"] }
+rustls-pki-types = { workspace = true, features = ["std"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = "0.30"
+tower = { workspace = true, features = ["util"] }
+urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }
