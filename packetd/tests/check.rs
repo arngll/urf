@@ -24,9 +24,12 @@ fn check_says_what_kz2x_would_run_and_exits() {
              modem udp1: unix:/run/axinetd/udp1.sock\n\
              port 1 vhf0: modem tw channel 2m, AFSK1200 HDLC\n\
              port 2 vhf1: modem tw channel aprs, AFSK1200 HDLC\n\
-             port 3 udp0: modem udp0 channel peers, AFSK1200 HDLC\n\
-             port 4 udp1: modem udp1 channel loopback, AFSK1200 HDLC\n\
-             port 5 kw1u: modem tcp channel kw1u, AFSK1200 HDLC\n\
+             port 3 ka5d: modem udp0 channel ka5d, AFSK1200 HDLC\n\
+             port 4 hb1bbs: modem udp0 channel hb1bbs, AFSK1200 HDLC\n\
+             port 5 ky2d: modem udp0 channel ky2d, AFSK1200 HDLC\n\
+             port 6 n3hym: modem udp0 channel n3hym, AFSK1200 HDLC\n\
+             port 7 udp1: modem udp1 channel loopback, AFSK1200 HDLC\n\
+             port 8 kw1u: modem tcp channel kw1u, AFSK1200 HDLC\n\
              netrom\n\
              rose\n"
         ),

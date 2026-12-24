@@ -1930,7 +1930,7 @@ fn kz2x_is_a_configuration() {
     assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["tcp", "tw", "udp0", "udp1"]);
     assert_eq!(
         config.ports.keys().map(ToString::to_string).collect::<Vec<_>>(),
-        ["kw1u", "udp0", "udp1", "vhf0", "vhf1"]
+        ["hb1bbs", "ka5d", "kw1u", "ky2d", "n3hym", "udp1", "vhf0", "vhf1"]
     );
 }
 

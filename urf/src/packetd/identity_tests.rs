@@ -194,10 +194,10 @@ fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
         })
         .collect();
     let expected = [
-        ("KA5D-7", "udp0", true),
-        ("HB1BBS", "udp0", false),
-        ("KY2D", "udp0", false),
-        ("N3HYM", "udp0", false),
+        ("KA5D-7", "ka5d", true),
+        ("HB1BBS", "hb1bbs", false),
+        ("KY2D", "ky2d", false),
+        ("N3HYM", "n3hym", false),
         ("KW1U", "kw1u", true),
     ];
     let expected = expected.map(|(call, port, inp3)| (call.to_owned(), port.to_owned(), inp3));
