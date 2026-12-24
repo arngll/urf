@@ -765,9 +765,7 @@ fn is_running(pid: i32) -> bool {
     rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
 }
 
-#[test]
-#[ignore = "stands a live packetd up: tools/interop.sh"]
-fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
+fn stationd_that_runs_its_packetd(grace: &str) -> (Stations, u16) {
     let mut stations = Stations::new(Bins::from_env());
     let dir = stations.dir.path().to_owned();
     let [near, far] = free_ports::<2>();
@@ -787,7 +785,20 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
         words(&stations.bin.bin("axinetd"), &axinetd),
         words(&stations.bin.packetd(), &[packetd.config.display().to_string()]),
     );
-    stations.stationd(&[packetd.tnc(), programs, station.to_packetctl()].concat());
+    let tnc = [packetd.tnc(), programs, station.to_packetctl()].concat();
+    let config = station_config(&dir.join("data"), &tnc).replacen(
+        "station {\n",
+        &format!("station {{\n    shutdown_grace {grace}\n"),
+        1,
+    );
+    let telnet = stations.spawn(&write_file(&dir, "stationd.kdl", &config));
+    (stations, telnet)
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
+    let (mut stations, _) = stationd_that_runs_its_packetd("60");
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
             &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
@@ -816,6 +827,75 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     let left: Vec<_> = started.into_iter().filter(|(_, pid)| is_running(*pid)).collect();
     assert_eq!(left, []);
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn callers_are_told_of_a_shutdown_and_disconnected_and_no_caller_is_taken_in_the_meantime() {
+    let (mut stations, telnet_port) = stationd_that_runs_its_packetd("20");
+    let sessions = stations.sessions(0);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let client = Handle::register(channel).await.unwrap();
+        let mut circuit = greeted_in_time(&stations, &client, "N7LEM", "N7LEM > ").await;
+        let mut telnet = support::login(telnet_port, "KZ2X", "N7LEM").unwrap();
+        let started: Vec<(&str, i32)> = ["axinetd", "packetd", "userd", "messagesd", "chatd"]
+            .into_iter()
+            .flat_map(|name| {
+                support::pids(&stations.stationds[0], name).into_iter().map(move |pid| (name, pid))
+            })
+            .collect();
+        assert_eq!(started.len(), 5, "{started:?}");
+
+        let stationd = stations.stationds.remove(0);
+        stationd.sigterm();
+
+        let line = "*** N7LEM: the station is shutting down in 20s";
+        telnet.expect(line, Duration::from_secs(10));
+        let told = hears_until(&mut circuit, &format!("{line}\r")).await;
+        assert!(told.is_ok(), "{told:?}\n{}", stationd.output_so_far());
+
+        let refused = tried_until_refused(telnet_port).await;
+        assert_eq!(refused, std::io::ErrorKind::ConnectionRefused);
+        let late = greeted(&client, "N7LEM", "N7LEM > ").await;
+        assert!(late.is_err(), "a caller was taken\n{}", stationd.output_so_far());
+
+        circuit.send("VERSION\r".into()).await.unwrap();
+        let answered = hears_until(&mut circuit, "N7LEM > ").await.unwrap();
+        assert!(answered.contains(env!("CARGO_PKG_VERSION")), "{answered:?}");
+
+        let ended = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                if let closed @ Received::Closed(_) = circuit.recv().await {
+                    break closed;
+                }
+            }
+        });
+        let ended = ended.await;
+        assert!(ended.is_ok(), "the RF caller stays connected\n{}", stationd.output_so_far());
+        let closed = telnet.try_expect("nothing says this", Duration::from_secs(30)).unwrap_err();
+        assert!(closed.starts_with("telnet closed"), "{closed}");
+
+        let output = stationd.wait_exit(Duration::from_secs(60));
+        assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(!said.contains("bringing it up again"), "{said}");
+        let left: Vec<_> = started.into_iter().filter(|(_, pid)| is_running(*pid)).collect();
+        assert_eq!(left, []);
+    });
+}
+
+async fn tried_until_refused(port: u16) -> std::io::ErrorKind {
+    let refused = async {
+        loop {
+            match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Err(why) => break why.kind(),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), refused).await.expect("the listener is closed")
 }
 
 const ABTP_PASSWORD: &str = "n7lem-at-vk2dot";
