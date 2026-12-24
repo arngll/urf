@@ -27,6 +27,7 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
     nodes.extend(cfg.ttylink.as_ref().map(ttylink));
+    nodes.extend(cfg.userd.clone());
     document(nodes)
 }
 
@@ -248,6 +249,7 @@ fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
         }),
     );
     children.push(value("storage", path(&cfg.storage.sqlite_data_dir)));
+    children.extend(cfg.storage.sockets.as_deref().map(|dir| value("sockets", path(dir))));
     let params = &station.password_hash;
     children.push(block(
         "password_hash",

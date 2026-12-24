@@ -104,6 +104,7 @@ static STATION_STANZA: Section = Section {
         key("locator", Type::Value),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
+        key("sockets", Type::Value),
         key("password_hash", Type::Block(&PASSWORD_HASH)),
         key("max_data_wait", Type::Value),
     ],
@@ -119,6 +120,8 @@ static TNC: Section = Section {
         key("address", Type::Addresses(&SERVICE_ADDRESS)),
     ],
 };
+
+static USERD: Section = Section { keys: &[] };
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
@@ -390,6 +393,7 @@ pub(crate) static STATION: Section = Section {
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),
         key("ttylink", Type::Block(&TTYLINK)),
+        key("userd", Type::Block(&USERD)),
     ],
 };
 

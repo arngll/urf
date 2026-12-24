@@ -26,7 +26,7 @@ use crate::packet::identity;
 pub(crate) use crate::types::geo::Position;
 use crate::types::message;
 use crate::types::{port, station};
-use kdl::KdlDocument;
+use kdl::{KdlDocument, KdlNode};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -578,6 +578,7 @@ pub struct StorageConfig {
     pub data_dir: PathBuf,
     /// Directory for SQLite database files.
     pub sqlite_data_dir: PathBuf,
+    pub sockets: Option<PathBuf>,
 }
 
 impl StorageConfig {
@@ -586,11 +587,20 @@ impl StorageConfig {
     pub fn in_memory(&self) -> bool {
         self.sqlite_data_dir == std::path::Path::new(":memory:")
     }
+
+    pub fn socket_dir(&self) -> PathBuf {
+        self.sockets.clone().unwrap_or_else(|| self.data_dir.join("sockets"))
+    }
 }
 
 impl Default for StorageConfig {
     fn default() -> Self {
-        Self { config_file_path: None, data_dir: ".".into(), sqlite_data_dir: "./data".into() }
+        Self {
+            config_file_path: None,
+            data_dir: ".".into(),
+            sqlite_data_dir: "./data".into(),
+            sockets: None,
+        }
     }
 }
 
@@ -959,6 +969,7 @@ pub struct Config {
     /// ISP gateway configuration.
     pub isp: Option<IspConfig>,
     pub ttylink: Option<ttylink::TtyLink>,
+    pub userd: Option<KdlNode>,
 }
 
 impl Config {
@@ -977,7 +988,14 @@ impl Config {
             storage: StorageConfig::default(),
             isp: None,
             ttylink: None,
+            userd: None,
         }
+    }
+
+    pub fn userd_stanza(&self) -> String {
+        let Some(mut userd) = self.userd.clone() else { return String::new() };
+        userd.autoformat();
+        userd.to_string()
     }
 
     /// The BBS, when the station runs one.

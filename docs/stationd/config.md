@@ -151,6 +151,7 @@ so.
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
+| `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (stationd). |
@@ -292,6 +293,16 @@ leads callers to the block's first `ax25` address, so a block with a
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
 | `telemetry.service_name` | string | the binary's name (`stationd` or `ubbnode`) | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
+
+## `userd` (stationd)
+
+stationd starts `userd`, the service that knows who is connected, and
+gives it this block.  `userd` has no settings yet, so the block may be
+left out and is empty when it is there.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `userd` | block | none | The settings of `userd`. |
 
 ## `services` (both)
 

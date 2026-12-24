@@ -1185,6 +1185,12 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 // Top-level crate::config::Config parser
 // ---------------------------------------------------------------------------
 
+fn unformatted(node: &KdlNode) -> KdlNode {
+    let mut node = node.clone();
+    node.clear_format_recursive();
+    node
+}
+
 /// Parse a [`KdlDocument`] into a [`crate::config::Config`].
 pub(crate) fn parse_station_config(
     doc: &KdlDocument,
@@ -1210,10 +1216,12 @@ pub(crate) fn parse_station_config(
         ttylink: kdl_children(doc, "ttylink").map(parse_ttylink).transpose()?,
         tnc: None,
         storage: config::StorageConfig::default(),
+        userd: kdl_node(doc, "userd").map(unformatted),
     };
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
     }
+    cfg.storage.sockets = kdl_str(station_doc, "sockets")?.map(Into::into);
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for packetd
     // and did not say where it is.
