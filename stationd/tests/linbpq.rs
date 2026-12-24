@@ -205,7 +205,7 @@ impl Network {
             .iter()
             .map(|child| format!("\n{}:\n{}\n", child.name(), child.tail()))
             .collect();
-        if let Ok(ubbnode) = std::fs::read_to_string(self.dir.path().join("data/ubbnode.log")) {
+        if let Ok(ubbnode) = std::fs::read_to_string(self.dir.path().join("ubbnode.log")) {
             logs.push_str(&format!("\nubbnode:\n{ubbnode}"));
         }
         logs
