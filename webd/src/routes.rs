@@ -28,6 +28,7 @@ use super::aprs_pages;
 use super::auth::{SysopAuth, UserAuth};
 use super::logviewer;
 use super::metrics;
+use super::origin;
 use super::pages;
 use super::terminal;
 
@@ -73,6 +74,7 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .nest_service("/config", webconfig)
         .route("/metrics", get(metrics::handle_metrics))
         .fallback_service(static_files(&state))
+        .layer(axum::middleware::from_fn(origin::refuse_other_sites))
         .layer(Extension(prom_metrics))
         .layer(TraceLayer::new_for_http())
         .layer(CompressionLayer::new())

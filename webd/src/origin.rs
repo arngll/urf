@@ -1,7 +1,50 @@
 // SPDX-License-Identifier: ISC
 
+use axum::extract::Request;
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+const FETCH_SITE: &str = "sec-fetch-site";
+
+pub(crate) async fn refuse_other_sites(request: Request, next: Next) -> Response {
+    if admits(request.method(), request.headers()) {
+        return next.run(request).await;
+    }
+    log::warn!("HTTP: {} {} refused: another site sent it", request.method(), request.uri().path());
+    (StatusCode::FORBIDDEN, "This request was sent by another site.").into_response()
+}
+
+fn admits(method: &Method, headers: &HeaderMap) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    if let Some(site) = headers.get(FETCH_SITE) {
+        return site == "same-origin" || site == "none";
+    }
+    let Some(origin) = headers.get(header::ORIGIN) else { return true };
+    headers.get(header::HOST).is_some_and(|host| is_origin_of(origin, host))
+}
+
+fn is_origin_of(origin: &HeaderValue, host: &HeaderValue) -> bool {
+    let Ok(origin) = Uri::try_from(origin.as_bytes()) else { return false };
+    let Ok(host) = Authority::try_from(host.as_bytes()) else { return false };
+    let default_port = match origin.scheme_str() {
+        Some("http") => 80,
+        Some("https") => 443,
+        _ => return false,
+    };
+    let port = |authority: &Authority| authority.port_u16().unwrap_or(default_port);
+    origin.authority().is_some_and(|origin| {
+        origin.host().eq_ignore_ascii_case(host.host()) && port(origin) == port(&host)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderName;
+
     use super::*;
 
     const HOST: (&str, &str) = ("host", "station.example:8080");

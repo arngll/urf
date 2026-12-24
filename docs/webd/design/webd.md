@@ -96,6 +96,37 @@ users have told the BBS about themselves.  The public pages link to it
 all the same, and the browser asks for the login when the link is
 followed.
 
+## Requests that another site sends
+
+A browser that has logged in to the sysop's pages sends the credentials
+with every later request to the station, whichever page caused the
+request.  A form on another site could therefore be addressed to the
+station, and a sysop who was led to send it would change a user, the
+configuration or a message without knowing it.  Webmail's cookie is
+marked `SameSite=Strict`, so a browser that knows the attribute does not
+send it from another site.  That does not protect the login form, which
+needs no cookie: another site could log a browser in as a user of its
+own choosing.
+
+`webd` refuses such a request with 403 before any page sees it
+(`webd::origin`).  The check is made on the whole site, so a page that
+is added later has it too.  It applies to every method but `GET`, `HEAD`
+and `OPTIONS`, with which the forms change nothing.
+
+Current browsers say in `Sec-Fetch-Site` where a request came from, and
+`webd` admits `same-origin`, which is one of the station's own pages, and
+`none`, which is the user.  A page on another host of the same domain is
+refused, because it is not the station's.  Browsers send the header only
+over HTTPS and to the local machine.  Without it `webd` compares the
+`Origin` header, which browsers send with every form that is posted,
+with the `Host` that the request names: the host and the port have to be
+equal.  A reverse proxy in front of a station that is used over plain
+HTTP must therefore pass `Host` on unchanged.
+
+A request with neither header is admitted.  It comes from a program such
+as `curl`, which sends credentials only if its user gave them to it, and
+no web page can make it do so.
+
 ## What it asks of which service
 
 `webd` is a client of the other services, as `ubbnode` is.  It learns
