@@ -972,6 +972,34 @@ services {
     assert_eq!(mail.autofwd.reselect_interval, Duration::from_secs(7200));
 }
 
+#[test]
+fn the_services_sockets_are_beside_the_configuration_unless_it_names_a_directory() {
+    let finalized = |kdl: &str| {
+        crate::config::parse_kdl_station_config(kdl)
+            .unwrap()
+            .finalize(std::path::Path::new("/nonexistent/station.kdl"))
+    };
+    assert_eq!(
+        finalized(r#"station { id "N7LEM" }"#).storage.socket_dir(),
+        std::path::Path::new("/nonexistent/sockets")
+    );
+    assert_eq!(
+        finalized(r#"station { id "N7LEM"; sockets "/run/urf" }"#).storage.socket_dir(),
+        std::path::Path::new("/run/urf")
+    );
+}
+
+#[test]
+fn userd_is_given_its_block_and_nothing_else_of_the_configuration() {
+    let given = |kdl: &str| {
+        let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+        let stanza: KdlDocument = config.userd_stanza().parse().unwrap();
+        stanza.nodes().iter().map(|node| node.name().value().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(given(r#"station { id "N7LEM" }"#), Vec::<String>::new());
+    assert_eq!(given("station { id \"N7LEM\" }\nuserd {}\n"), ["userd"]);
+}
+
 // ── Strict parsing regressions ───────────────────────────────
 //
 // Design: [config-schema](/docs/stationd/design/config-schema.md).  Each
