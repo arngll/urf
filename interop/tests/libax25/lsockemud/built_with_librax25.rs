@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+
 use testkit::process::env_path;
 use tokio::process::Command;
 use urf::types::station;
 
 use interop::lsockemud as support;
+
+#[test]
+fn every_program_built_with_librax25_needs_no_other_ax25_library_and_runs_with_none_preloaded() {
+    let linked = support::linked_programs();
+    assert_eq!(linked.ax25_libraries, BTreeMap::from([("librax25.so".to_owned(), 45)]));
+    assert_eq!(
+        linked.needing_none,
+        ["bin/axgetput", "bin/bget", "bin/bput", "bin/fpacmd5", "sbin/fpaccfg", "sbin/ttylinkd"]
+    );
+    assert_eq!(support::preload(), None);
+}
 
 #[test]
 fn a_call_built_from_source_with_librax25_alone_connects_to_a_station_and_exchanges_text() {

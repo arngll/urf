@@ -11,6 +11,7 @@ mod axparms;
 mod axspawn;
 mod axwrapper;
 mod beacon;
+mod built_with_libax25;
 mod built_with_librax25;
 mod call;
 mod datagram;

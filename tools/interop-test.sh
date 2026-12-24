@@ -206,15 +206,26 @@ runs_in_the_first_pass_only() {
     }
 EOF
 }
+runs_in_the_second_pass_only() {
+  cat <<EOF
+    mod $1 {
+        #[test]
+        fn runs_in_the_second_pass_only() {
+            assert_eq!(std::env::var("PROGRAMS_BUILT_WITH").as_deref(), Ok("librax25"));
+        }
+    }
+EOF
+}
 {
   echo 'mod lsockemud {'
   for t in call listen netrom rose axctl ax25mond ax25rtd ax25d beacon user_access user_call axparms \
     nrparms rsparms mheardd axspawn netromd attach kissparms rxecho axwrapper axgetput ttylinkd; do
     runs_a_program "$t"
   done
-  for t in built_with_librax25 libax25 answer datagram; do
+  for t in built_with_libax25 libax25 answer datagram; do
     runs_in_the_first_pass_only "$t"
   done
+  runs_in_the_second_pass_only built_with_librax25
   echo '}'
 } >"$f/interop/tests/libax25.rs"
 {
@@ -489,6 +500,9 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                  missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
   def two_passes: {status, blocked: .report.blocked, missing: .report.missing,
                    passed: .report.tests.passed, failed: .report.tests.failed,
+                   built_with_libax25: (.report.built_with_libax25
+                     | if . == null then null
+                       else {passed, failed, failures: [.failures[].name]} end),
                    built_with_librax25: (.report.built_with_librax25
                      | if . == null then null
                        else {passed, failed, failures: [.failures[].name],
@@ -616,26 +630,31 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       ax25apps_librax25: "ax25-apps needs librax25, which is missing",
                       ax25tools_librax25: "ax25-tools needs librax25, which is missing",
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
-    {name: "the tests of ax25-apps, ax25-tools and FPAC run a second time, built with librax25, and are reported apart",
+    {name: "the tests of ax25-apps, ax25-tools and FPAC run twice, built with libax25 and built with librax25, and each run is reported apart",
      got: ($both_builds | two_passes),
      want: {status: 0, blocked: false, missing: {}, passed: 40, failed: 0,
-            built_with_librax25: {passed: 24, failed: 0, failures: [], nextest: 0}}},
+            built_with_libax25: {passed: 25, failed: 0, failures: []},
+            built_with_librax25: {passed: 25, failed: 0, failures: [], nextest: 0}}},
     {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
      got: ($librax25_fails | two_passes),
      want: {status: 2, blocked: true, missing: {}, passed: 40, failed: 0,
-            built_with_librax25: {passed: 23, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
+            built_with_libax25: {passed: 25, failed: 0, failures: []},
+            built_with_librax25: {passed: 24, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
     {name: "with one of the packages not built with librax25, the second pass does not run",
      got: ($no_librax25_fpac | two_passes),
      want: {status: 2, blocked: true,
             missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
-            passed: 40, failed: 0, built_with_librax25: null}},
+            passed: 40, failed: 0,
+            built_with_libax25: {passed: 25, failed: 0, failures: []},
+            built_with_librax25: null}},
     {name: "the peers named are the only ones whose tests run, and with none of the programs among them there is no second pass",
      got: ($two_peers | two_passes + {skipped: .report.tests.skipped}),
      want: {status: 0, blocked: false, missing: {}, passed: 7, failed: 0,
-            built_with_librax25: null, skipped: []}},
+            built_with_libax25: null, built_with_librax25: null, skipped: []}},
     {name: "a peer whose programs are built with librax25 too has a second pass of its own tests",
      got: ($fpac_only | two_passes),
      want: {status: 0, blocked: false, missing: {}, passed: 1, failed: 0,
+            built_with_libax25: {passed: 1, failed: 0, failures: []},
             built_with_librax25: {passed: 1, failed: 0, failures: [], nextest: 0}}},
     {name: "a peer that is not one of them blocks and says which there are",
      got: $no_such_peer,
