@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use messagesd::test_util::{listening, served};
+use messagesd::Station;
+use messagesd::test_util::{listening, listening_as, served, station, stores};
 use messagesd_client::Client;
+use messagesd_client::forward::HousekeepingResult;
+use urf::config::{MailConfig, WpConfig};
 use urf::dial::Address;
 use urf::store::StoreError;
-use urf::test_util::{NOW, new_message};
+use urf::test_util::serving::Listening;
+use urf::test_util::{NOW, new_message, test_call};
 use urf::types::message;
 
 const BOUND: Duration = Duration::from_secs(10);
@@ -59,10 +64,51 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
     let client = Client::at_within(&Address::Unix(path), within).unwrap();
     let forward = client.forward(&[]);
     assert_eq!(
-        forward.run_housekeeping().await.unwrap_err().to_string(),
+        forward.route_pending().await.unwrap_err().to_string(),
         "forward: messagesd: no reply within 200ms"
     );
     assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
+}
+
+fn broadcasting_white_pages_of(userd: &Path, userd_within: Duration, at: &Path) -> Listening {
+    let broadcast_to = vec!["WP@W1AW".parse().unwrap()];
+    let station = Station {
+        mail: Some(MailConfig { wp: Some(WpConfig { broadcast_to }), ..MailConfig::default() }),
+        users: userd_client::Client::at_within(&Address::Unix(userd.into()), userd_within).unwrap(),
+        ..station(&test_call())
+    };
+    listening_as(UnixListener::bind(at).unwrap(), stores(), station)
+}
+
+#[tokio::test]
+async fn housekeeping_is_waited_for_after_the_time_that_any_other_request_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let (userd, messagesd) = (dir.path().join("userd"), dir.path().join("messagesd"));
+    let _silent = UnixListener::bind(&userd).unwrap();
+    let held_back = Duration::from_secs(1);
+    let _serving = broadcasting_white_pages_of(&userd, held_back, &messagesd);
+    let within = Duration::from_millis(200);
+    let client = Client::at_within(&Address::Unix(messagesd), within).unwrap();
+    let asked = Instant::now();
+    let result = client.forward(&[]).run_housekeeping().await.unwrap();
+    assert!(asked.elapsed() >= held_back, "{:?}", asked.elapsed());
+    assert_eq!(result, HousekeepingResult::default());
+}
+
+#[tokio::test]
+async fn housekeeping_is_waited_for_no_longer_than_the_connection_to_messagesd_lasts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (userd, messagesd) = (dir.path().join("userd"), dir.path().join("messagesd"));
+    let silent = UnixListener::bind(&userd).unwrap();
+    let serving = broadcasting_white_pages_of(&userd, BOUND * 6, &messagesd);
+    let client = Client::at(&Address::Unix(messagesd)).unwrap();
+    let forward = client.forward(&[]);
+    let asked = tokio::spawn(async move { forward.run_housekeeping().await });
+    let _under_way = tokio::task::spawn_blocking(move || silent.accept()).await.unwrap().unwrap();
+    drop(serving);
+    let answer = tokio::time::timeout(BOUND, asked).await.expect("the wait ends").unwrap();
+    let error = answer.unwrap_err().to_string();
+    assert!(error.starts_with("forward: messagesd: "), "{error}");
 }
 
 #[test]
