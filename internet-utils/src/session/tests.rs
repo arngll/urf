@@ -223,8 +223,7 @@ async fn a_program_on_a_pseudo_terminal_starts_with_the_size_of_the_callers_wind
     let program = Program { attach: Attach::Pty { signals: true }, ..shell("stty size") };
     let terminal = Terminal { size: Some(Size { columns: 132, rows: 43 }), ..terminal() };
     let manager = manager(userd::test_util::sessions());
-    let running =
-        tokio::spawn(async move { manager.run(program, w1aw(), terminal, near).await });
+    let running = tokio::spawn(async move { manager.run(program, w1aw(), terminal, near).await });
     hears(&mut far, "43 132\r\n").await;
     tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
 }

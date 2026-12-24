@@ -77,7 +77,7 @@ async fn output_with_no_hold_goes_out_as_it_is_written() {
 
 #[test]
 fn a_radio_terminal_echoes_nothing_and_ends_its_lines_with_a_cr() {
-    let Terminal { config, hold } = Terminal::radio(HOLD);
+    let Terminal { config, hold, .. } = Terminal::radio(HOLD);
     assert_eq!(
         (config.echo, config.line_ending, config.mode, config.charset, hold),
         (None, LineEnding::Cr, Mode::Cooked, Charset::Ascii, HOLD)

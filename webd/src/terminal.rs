@@ -20,9 +20,8 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{Html, html};
 
-use internet_utils::session::{Caller, Manager, Program};
+use internet_utils::session::{self, Caller, Manager};
 use urf::circuit::tty::Terminal;
-use urf::config::services::Attach;
 use urf::transport::{Address, Protocol};
 use urf::types::station;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
@@ -41,23 +40,13 @@ const TERMINAL: Terminal = Terminal {
         charset: Charset::Ascii,
     },
     hold: Duration::ZERO,
+    size: None,
 };
 
 #[derive(Clone)]
 pub struct Node {
     pub manager: Manager,
     pub ubbnode: PathBuf,
-}
-
-impl Node {
-    fn program(&self) -> Program {
-        Program {
-            path: self.ubbnode.clone(),
-            args: vec!["node".into()],
-            attach: Attach::Tty,
-            service: "node".to_owned(),
-        }
-    }
 }
 
 fn sysop(operator: station::Callsign, browser: SocketAddr) -> Caller {
@@ -110,7 +99,8 @@ async fn run_terminal_session(
 ) {
     log::info!("WS terminal: session opened by {operator}");
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
-    let running = node.manager.run(node.program(), sysop(operator, browser), TERMINAL, theirs);
+    let running =
+        node.manager.run(session::node(&node.ubbnode), sysop(operator, browser), TERMINAL, theirs);
     tokio::join!(running, super::ws_io::ws_bridge(socket, ours));
     log::info!("WS terminal: session closed");
 }

@@ -204,7 +204,7 @@ mod tests {
                 mode: Mode::Cooked,
                 charset: Charset::Ascii,
             };
-            let terminal = Terminal { config, hold: Duration::ZERO };
+            let terminal = Terminal { config, hold: Duration::ZERO, size: None };
             let bridged = start(near, ours, terminal);
             assert!(bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n").await);
             let mut heard = Vec::new();

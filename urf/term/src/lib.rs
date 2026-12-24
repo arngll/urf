@@ -272,6 +272,7 @@ pub trait NetworkHandle: Send + 'static {
 // ── Configuration ────────────────────────────────────────────────
 
 /// Configuration for constructing a TTY.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     /// Initial echo policy.  `None` = no echo.
     pub echo: Option<EchoPolicy>,

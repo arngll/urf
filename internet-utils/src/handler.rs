@@ -31,6 +31,9 @@ const TLS: &str = "URF_TLS";
 const TLS_CERT: &str = "URF_TLS_CERT";
 const TLS_KEY: &str = "URF_TLS_KEY";
 
+pub(crate) const OF_THE_CONNECTION: [&str; 7] =
+    [STATION, REMOTE_ADDRESS, LOCAL_ADDRESS, STANZA, TLS, TLS_CERT, TLS_KEY];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString)]
 #[strum(serialize_all = "lowercase")]
 pub enum Protocol {

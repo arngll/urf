@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
+use internet_utils::session::internet_terminal;
 use urf::circuit::Circuit;
 use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::transport::Protocol;
 use urf::types::station;
 use urf::types::time::Clock;
-use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
+use urf_term::{Tty, TtyWriter};
 
 mod slots;
 
@@ -34,16 +34,6 @@ pub(crate) struct Port {
     clock: Clock,
     address: std::net::SocketAddr,
     operator: station::Callsign,
-}
-
-fn operator_terminal() -> Terminal {
-    let config = urf_term::Config {
-        echo: Some(EchoPolicy::Character),
-        line_ending: LineEnding::CrLf,
-        mode: Mode::Cooked,
-        charset: Charset::Ascii,
-    };
-    Terminal { config, hold: Duration::ZERO }
 }
 
 async fn say(writer: &TtyWriter, text: &str) {
@@ -120,7 +110,7 @@ impl Port {
     }
 
     pub(crate) async fn open(&self, circuit: Circuit) -> Option<Operator> {
-        let attached = attach(circuit, operator_terminal());
+        let attached = attach(circuit, internet_terminal(false));
         let Some(slot) = self.slots.open(attached.writer.clone()).await else {
             hang_up(&attached, "*** Every slot is open already.").await;
             return None;

@@ -127,13 +127,12 @@ ttylink {
 
 fn served_by(serving: &Serving) -> String {
     match serving {
-        Serving::Ubbnode { program: ubbnode, mode } => {
-            assert_eq!(ubbnode.path, Path::new(UBBNODE));
+        Serving::Program { program: ubbnode, mode } if ubbnode.path == Path::new(UBBNODE) => {
             assert_eq!(ubbnode.attach, Attach::Tty);
             let args: Vec<_> = ubbnode.args.iter().map(|arg| arg.to_str().unwrap()).collect();
             format!("ubbnode {} as {}, {mode:?}", args.join(" "), ubbnode.service)
         }
-        Serving::Spawned(program) => {
+        Serving::Program { program, .. } => {
             let path =
                 if program.path == Path::new(TERM) { Path::new("term") } else { &program.path };
             let args: Vec<_> = program.args.iter().map(|arg| arg.to_str().unwrap()).collect();

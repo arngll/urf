@@ -10,15 +10,15 @@ use bytes::Bytes;
 
 use crate::internet::{Channel, Login, Offer};
 use chatd_client::conference::{Conference, Conferences};
-use internet_utils::session::{Caller, Manager, Program};
+use internet_utils::session::{Caller, Manager, Program, Runs, internet_terminal};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
-use urf::config::services::{Attach, SpawnServiceConfig};
+use urf::config::services::Attach;
 use urf::session::{Destinations, Ringing, Service};
 use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
-use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+use urf_term::Mode;
 use userd_client::auth::AuthService;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,16 +30,11 @@ enum Origin {
 
 impl Origin {
     fn terminal(self, max_data_wait: Duration) -> Terminal {
-        let (echo, line_ending) = match self {
-            Self::Radio => return Terminal::radio(max_data_wait),
-            Self::Telnet { local_echo: true } => (None, LineEnding::CrLf),
-            Self::Telnet { local_echo: false } | Self::Ssh => {
-                (Some(EchoPolicy::Character), LineEnding::CrLf)
-            }
-        };
-        let config =
-            urf_term::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii };
-        Terminal { config, hold: Duration::ZERO }
+        match self {
+            Self::Radio => Terminal::radio(max_data_wait),
+            Self::Telnet { local_echo } => internet_terminal(local_echo),
+            Self::Ssh => internet_terminal(false),
+        }
     }
 }
 
@@ -50,8 +45,7 @@ enum Wanted {
 }
 
 enum Serving {
-    Ubbnode { program: Program, mode: Mode },
-    Spawned(Program),
+    Program { program: Program, mode: Mode },
     Stationd(Answerer),
 }
 
@@ -92,27 +86,6 @@ pub(crate) struct Router {
     messagesd: messagesd_client::Client,
     manager: Manager,
     settings: Settings,
-}
-
-enum Run<'a, T> {
-    Ubbnode(Vec<&'a str>),
-    Spawn(&'a SpawnServiceConfig),
-    TtyLink(&'a T),
-}
-
-impl<'a, T> From<&'a Service<T>> for Run<'a, T> {
-    fn from(service: &'a Service<T>) -> Self {
-        Self::Ubbnode(match service {
-            Service::Node => vec!["node"],
-            Service::Bbs => vec!["bbs"],
-            Service::Chat => vec!["chat"],
-            Service::Convers => vec!["convers"],
-            Service::Abtp => vec!["abtp"],
-            Service::Gateway(gateway) => vec!["gateway", gateway.name.as_str()],
-            Service::Spawn(spawn) => return Self::Spawn(spawn),
-            Service::TtyLink(port) => return Self::TtyLink(port),
-        })
-    }
 }
 
 pub(crate) fn hands_calls_over<T: Clone>(
@@ -213,43 +186,27 @@ impl Router {
 
     fn serving_session(&self, arrival: &Arrival) -> Serving {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
-        match Run::from(&service) {
-            Run::Ubbnode(args) => Serving::Ubbnode {
-                program: self.ubbnode(&args),
-                mode: if matches!(service, Service::Abtp) { Mode::Raw } else { Mode::Cooked },
+        match Runs::of(&service, &self.settings.ubbnode) {
+            Runs::Program { program, mode } => Serving::Program {
+                program: match arrival.origin {
+                    Origin::Radio => self.over_the_air(program),
+                    Origin::Telnet { .. } | Origin::Ssh => program,
+                },
+                mode,
             },
-            Run::Spawn(spawn) => Serving::Spawned(self.spawned(spawn, arrival.origin)),
-            Run::TtyLink(port) => Serving::Stationd(Answerer::TtyLink(port.clone())),
+            Runs::TtyLink(port) => Serving::Stationd(Answerer::TtyLink(port)),
         }
     }
 
-    fn ubbnode(&self, args: &[&str]) -> Program {
-        Program {
-            path: self.settings.ubbnode.clone(),
-            service: args[0].to_owned(),
-            args: args.iter().map(OsString::from).collect(),
-            attach: Attach::Tty,
-        }
-    }
-
-    fn spawned(&self, spawn: &SpawnServiceConfig, origin: Origin) -> Program {
-        let path = spawn.program.as_path();
-        let program = Program {
-            path: path.to_path_buf(),
-            args: spawn.args.clone(),
-            attach: spawn.attach,
-            service: spawn.name.to_string(),
-        };
-        let how: &[&str] = match (origin, spawn.attach) {
-            (Origin::Radio, Attach::Pty { signals: true }) => &["pty", "--"],
-            (Origin::Radio, Attach::Pty { signals: false }) => &["pty", "--no-signals", "--"],
-            (Origin::Radio, Attach::Socket) => &["socket", "--"],
-            (Origin::Radio, Attach::Tty) | (Origin::Telnet { .. } | Origin::Ssh, _) => {
-                return program;
-            }
+    fn over_the_air(&self, program: Program) -> Program {
+        let how: &[&str] = match program.attach {
+            Attach::Tty => return program,
+            Attach::Pty { signals: true } => &["pty", "--"],
+            Attach::Pty { signals: false } => &["pty", "--no-signals", "--"],
+            Attach::Socket => &["socket", "--"],
         };
         let how = how.iter().map(OsString::from);
-        let args = how.chain([path.into()]).chain(program.args).collect();
+        let args = how.chain([program.path.into()]).chain(program.args).collect();
         Program { path: self.settings.term.clone(), args, ..program }
     }
 
@@ -356,13 +313,9 @@ impl Router {
             service: Some(offer.service),
         };
         match self.serving(&arrival) {
-            Serving::Ubbnode { program, mode } => {
+            Serving::Program { program, mode } => {
                 let mut terminal = self.terminal(arrival.origin);
                 terminal.config.mode = mode;
-                self.run(program, arrival.caller, terminal, offer.circuit);
-            }
-            Serving::Spawned(program) => {
-                let terminal = self.terminal(arrival.origin);
                 self.run(program, arrival.caller, terminal, offer.circuit);
             }
             Serving::Stationd(answerer) => self.answer(answerer, arrival, offer.circuit).await,
@@ -403,7 +356,7 @@ impl urf::session::Router for Router {
             return self.link(conference, &arrival, call).await;
         }
         match self.serving(&arrival) {
-            Serving::Ubbnode { program, .. } | Serving::Spawned(program) => {
+            Serving::Program { program, .. } => {
                 self.manager.hand(program, arrival.caller, call).await;
             }
             Serving::Stationd(answerer) => {

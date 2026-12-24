@@ -8,7 +8,7 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{Circuit, Reader, Sender};
-use crate::types::circuit::{self, Received};
+use crate::types::circuit::{self, Received, Size};
 use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode, TtyReader, TtyWriter};
 
 mod network;
@@ -18,6 +18,7 @@ use network::Network;
 pub struct Terminal {
     pub config: Config,
     pub hold: Duration,
+    pub size: Option<Size>,
 }
 
 impl Terminal {
@@ -28,7 +29,7 @@ impl Terminal {
             mode: Mode::Cooked,
             charset: Charset::Ascii,
         };
-        Self { config, hold }
+        Self { config, hold, size: None }
     }
 }
 

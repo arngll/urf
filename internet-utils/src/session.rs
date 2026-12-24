@@ -10,6 +10,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::handler;
 use crate::station_socket::Directory;
 use urf::circuit::program::{Attached, Attachment, End};
 use urf::circuit::pty;
@@ -24,9 +25,11 @@ use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 mod discipline;
 mod listing;
+mod runs;
 mod socket;
 
 use listing::Listing;
+pub use runs::{Runs, internet_terminal, node};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
@@ -59,6 +62,18 @@ pub struct Manager {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("The station is shutting down.")]
 struct ShuttingDown;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Errors {
+    ToTheCaller,
+    Logged,
+}
+
+struct Ran {
+    listing: Option<Listing>,
+    terminal: Terminal,
+    errors: Errors,
+}
 
 fn attachment(attach: Attach) -> std::io::Result<Attachment> {
     match attach {
@@ -123,6 +138,9 @@ impl Manager {
             .env_remove("URF_HANDED")
             .env_remove("URF_AUTHENTICATED")
             .env_remove("URF_MAY_TRANSMIT");
+        for name in handler::OF_THE_CONNECTION {
+            command.env_remove(name);
+        }
         if let Some(number) = number {
             command.env("URF_SESSION", number.to_string());
         }
@@ -142,9 +160,13 @@ impl Manager {
         number: Option<Number>,
         end: End,
         station: OwnedFd,
+        errors: Errors,
     ) -> std::io::Result<Child> {
         let mut command = self.command(program, caller, number);
         end.attach(&mut command)?;
+        if errors == Errors::Logged {
+            command.stderr(Stdio::inherit());
+        }
         urf::station::pass(station, command.as_std_mut())?;
         command.spawn()
     }
@@ -256,10 +278,29 @@ impl Manager {
                 return;
             }
         };
+        let ran = Ran { listing, terminal, errors: Errors::ToTheCaller };
+        self.carry(program, caller, ran, circuit).await;
+    }
+
+    pub async fn run_aside(&self, program: Program, caller: Caller, circuit: Circuit) {
+        let _running = self.running.token();
+        if self.ending.is_cancelled() {
+            circuit.disconnect();
+            return;
+        }
+        let ran = Ran { listing: None, terminal: internet_terminal(true), errors: Errors::Logged };
+        self.carry(program, caller, ran, circuit).await;
+    }
+
+    async fn carry(&self, program: Program, caller: Caller, ran: Ran, circuit: Circuit) {
+        let Ran { listing, terminal, errors } = ran;
         let number = listing.as_ref().map(Listing::number);
         let started = attachment(program.attach).and_then(|Attachment { ours, program: end }| {
             let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
-            let child = self.spawn(&program, &caller, number, end, station_child.into())?;
+            if let Some(size) = terminal.size {
+                ours.resize(size)?;
+            }
+            let child = self.spawn(&program, &caller, number, end, station_child.into(), errors)?;
             Ok((ours, station, child))
         });
         let (ours, station, mut child) = match started {
