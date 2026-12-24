@@ -71,8 +71,8 @@ with the caller knows, so those checks are in the client library, in
 `messagesd_client::bbs`, and run in that program.
 
 `messagesd` calls nobody and has no attachment to packetd.  The sessions
-that carry forwarding are in stationd, which calls the partners, and in
-`ubbnode` and stationd's relay port, which answer them.  They ask
+that carry forwarding are in `rfmsgsfwd`, which stationd starts to call a
+partner, and in `ubbnode` and `relay`, which answer them.  They ask
 `messagesd` what to offer and tell it what was accepted and what was sent
 ([forward-session](../../ubbnode/design/forward-session.md)).
 

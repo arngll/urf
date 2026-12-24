@@ -6262,7 +6262,6 @@ dependencies = [
  "anyhow",
  "async-channel",
  "async-trait",
- "bitflags 2.13.2",
  "bytes",
  "chatd",
  "chatd-client",
@@ -6277,6 +6276,7 @@ dependencies = [
  "packet-api",
  "rand 0.10.5",
  "rcgen",
+ "rfmsgsfwd",
  "russh",
  "russh-sftp",
  "rustix 1.1.6",
@@ -6298,7 +6298,6 @@ dependencies = [
  "urf-term",
  "userd",
  "userd-client",
- "winnow 1.0.5",
 ]
 
 [[package]]

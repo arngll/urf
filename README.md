@@ -90,6 +90,10 @@ The workspace's crates, from the bottom:
   what each forwarding partner is sent.  stationd starts it.
   `messagesd/client` is the library by which the other programs ask it,
   with the BBS's operations on the messages.
+* `rfmsgsfwd`: the program that calls one forwarding partner and exchanges
+  messages with it.  stationd starts one for each call.  `forward` is the
+  library of the FBB, DIDADIT and ABTP protocols that it shares with the
+  programs that answer a partner.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio

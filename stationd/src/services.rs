@@ -6,11 +6,15 @@ pub(crate) mod mail_timer;
 pub(crate) mod mheard;
 pub(crate) mod periodic;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use internet_utils::station_socket::Directory;
+use stationd::forwards;
+use stationd::forwards::program::{self, Rfmsgsfwd};
 use urf::types::station;
 use urf::wire::monitor::Event;
 
@@ -21,25 +25,38 @@ pub(crate) struct Station<'a> {
     pub(crate) mheard: &'a urf::store::mheard::Handle,
     pub(crate) messagesd: &'a messagesd_client::Client,
     pub(crate) monitor: &'a broadcast::Sender<Event>,
+    pub(crate) directory: &'a Directory,
+    pub(crate) rfmsgsfwd: PathBuf,
 }
 
-fn forward(station: &Station<'_>, cancel: &CancellationToken) -> messagesd_client::forward::Handle {
+fn forward(
+    station: &Station<'_>,
+    cancel: &CancellationToken,
+) -> (messagesd_client::forward::Handle, Option<tokio::task::JoinHandle<()>>) {
     let sc = station.config;
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let partners = sc.mail().map(|mail| mail.forward_remotes.clone()).unwrap_or_default();
     let forward = station.messagesd.forward(&partners);
     let clock = urf::types::time::Clock::system();
-    crate::forward::calls::spawn(
-        crate::forward::calls::Setup {
-            forward: forward.clone(),
-            partners: partners.clone(),
+    let running = sc.mail().map(|mail| {
+        let program = Rfmsgsfwd::new(program::Settings {
+            path: station.rfmsgsfwd.clone(),
+            station: sc.station.id,
+            mail,
+            directory: station.directory.clone(),
             packet: station.packet.clone(),
-            my_id: sc.station.id,
-            clock: clock.clone(),
-            rng: rand::make_rng(),
-        },
-        cancel.child_token(),
-    );
+            telemetry: &sc.telemetry,
+            longest: program::LONGEST,
+        });
+        forwards::spawn(
+            forwards::Setup {
+                forward: forward.clone(),
+                partners: partners.iter().map(|partner| partner.id).collect(),
+                program: Arc::new(program),
+            },
+            cancel.child_token(),
+        )
+    });
     crate::forward::schedule::spawn(
         crate::forward::schedule::Setup {
             forward: forward.clone(),
@@ -51,7 +68,7 @@ fn forward(station: &Station<'_>, cancel: &CancellationToken) -> messagesd_clien
         },
         cancel,
     );
-    forward
+    (forward, running)
 }
 
 fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToken) {
@@ -84,7 +101,7 @@ pub(crate) fn start(
     let sc = station.config;
     let my_id = sc.station.id;
     mheard::spawn_mheard_updater(station.monitor, station.mheard.clone(), cancel.child_token());
-    let forward = forward(station, cancel);
+    let (forward, forwarding) = forward(station, cancel);
     beacons(station, &my_id, cancel);
     if sc.mail().is_some() {
         tokio::spawn(mail_timer::run_mail_timer(
@@ -93,7 +110,7 @@ pub(crate) fn start(
             cancel.child_token(),
         ));
     }
-    let mut running = Vec::new();
+    let mut running: Vec<_> = forwarding.into_iter().collect();
     if let Some(isp) = &sc.isp {
         running.push(urf_isp::gateway::start_isp_gateway(
             isp.clone(),

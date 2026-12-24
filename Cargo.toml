@@ -144,6 +144,7 @@ prost-types = "0.14"
 rand = "0.10"
 rcgen = "0.14"
 retrocompressor = "1.0.1"
+rfmsgsfwd = { path = "rfmsgsfwd" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 russh = "0.66"
 russh-sftp = "4.0"

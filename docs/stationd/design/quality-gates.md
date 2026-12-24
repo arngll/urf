@@ -198,12 +198,13 @@ in its design document. `tools/verify-build.sh` runs
 `stationd/src/sim_tests.rs` is a deterministic simulation of two
 stations, N7LEM and NJ7P, forwarding mail to each other in one process.
 Each has in-memory stores, `messagesd`'s forward task, stationd's timers
-and the task that places its calls, and the answering side's FBB and
-ABTP protocols (`messagesd_client::forward`) that answer the other's
-calls. In the station `messagesd` is a process of its own; here its
-forward task is on the same runtime and reads the handle's commands
-directly, because a socket between them would let the order of a run
-vary. Between the stations, in place of packetd, is a connector whose
+and the task that starts a forward for each call, and the answering
+side's FBB and ABTP protocols (`messagesd_client::forward`) that answer
+the other's calls. In the station `messagesd` and each `rfmsgsfwd` are
+processes of their own; here the forward task and `rfmsgsfwd`'s library
+are on the same runtime, and the handle's commands are read directly,
+because a socket between them would let the order of a run vary.
+Between the stations, in place of packetd, is a connector whose
 circuits pass each piece sent through a faulty link.
 
 Everything runs on one current-thread tokio runtime with its clock

@@ -6,7 +6,7 @@ BBSes: the SID exchange, proposal batches, the `FS` answers, the bodies,
 the turns, `FF` and `FQ`, which side hangs up, and what happens when the
 link is lost.  It is written from the protocol and from the decisions
 made for ubbnode (listed under Sources), not from the code in
-`urf::mail::session`, so that the code can be checked against it.  The
+`urf_forward::session`, so that the code can be checked against it.  The
 specification and its configurations have no comments beyond an SPDX
 line, and this document explains them.
 
@@ -55,7 +55,7 @@ bound the faults: lost links, deferrals and failed stores.  `fqSeen` and
 
 A proposal block is one record, because `FA`, `FB` and `FC` lines behave
 alike for turns, receipts and settling.  The `F>` checksum is left to
-the tests of `urf::mail::fbb::proposal`.  Which of B0, B1, B2 or `FC`
+the tests of `urf_forward::fbb::proposal`.  Which of B0, B1, B2 or `FC`
 the SIDs agree on matters only to the body codec, so the model assumes
 they have agreed.  A body is one record, because a partial body is never
 stored.
@@ -177,9 +177,9 @@ The model leaves out:
 
 | Model | Code |
 |---|---|
-| `Call` | `stationd::forward::calls` spawning `stationd::forward::session::run_forward_session`; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `messagesd_client::forward::session::answer` |
-| `ReadSid` | `urf::mail::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
-| `TakeTurn` | `urf::mail::session`'s `our_turn`, `propose`, `Queue::next_batch` |
+| `Call` | `stationd::forwards` starting `rfmsgsfwd`, whose `run_forward_session` is the caller; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `messagesd_client::forward::session::answer` |
+| `ReadSid` | `urf_forward::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
+| `TakeTurn` | `urf_forward::session`'s `our_turn`, `propose`, `Queue::next_batch` |
 | `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `messagesd_client::forward::session::run_phases`, `messagesd`'s `Forwarding::dispositions`, `Deciding::decide` |
 | `ReadFs` | `AwaitingFs::process_line`, `partners_turn` |
 | `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `ForwardHandle::store`, which ends the session on a failed store, `messagesd`'s `Forwarding::receive_message` |

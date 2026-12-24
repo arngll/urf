@@ -17,9 +17,10 @@ explicitly not a goal.
 | Device | timberwolf | Softmodem; a gRPC frame source and sink.  It is the device model: there are no legacy hardware TNCs. |
 | Device | `axinetd` | The same shape as timberwolf: a gRPC frame source and sink, which tunnels AX.25 over UDP.  packetd attaches to any frame transport, RF and IP alike. |
 | Protocol | packetd | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  Its state is restricted to the protocol state machines. |
-| Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols.  It implements telnet and SSH and accepts incoming RF sessions from packetd.  It owns the session and its semantics (endpoints, registry, auth), routes each caller by destination, and spawns a program for the session.  It starts the station's services, and also hosts what is long-running: forwarding, beacons, and the station's Internet servers. |
+| Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols.  It implements telnet and SSH and accepts incoming RF sessions from packetd.  It owns the session and its semantics (endpoints, registry, auth), routes each caller by destination, and spawns a program for the session.  It starts the station's services, and also hosts what is long-running: the forwarding partners' timers, beacons, and the station's Internet servers. |
 | Session | webd | The station's HTTP/HTTPS server: the web pages, webmail and the web terminal, for which it spawns a program as stationd does.  stationd starts it and passes it each connection. |
 | Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It answers a call over the air itself, or holds the session on standard input and output, and reaches the station's services through the station socket. |
+| Application | `rfmsgsfwd` | Calls one forwarding partner and exchanges messages with it.  stationd starts one for each call to a partner. |
 | Application | `term` | Answers a call over the air for a program that has no packetd client, and runs that program on a PTY or a socket.  stationd starts one for each such call. |
 
 [session-manager.md](session-manager.md) describes the session and

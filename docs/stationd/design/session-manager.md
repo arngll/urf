@@ -427,7 +427,8 @@ terminal.  All other shared state and station services are in stationd.
 | who is connected | `userd` | `userd-client`, at the address `Lookup` gives |
 | the chat rooms and CONVERS channels | `chatd` | `chatd-client`, at the address `Lookup` gives, and the `PUB` socket |
 | chat links to other nodes, and CONVERS host links | `chatd` | — |
-| partners' timers, outbound forward sessions, connect scripts | stationd | `messagesd`, which asks stationd to place a call |
+| partners' timers | stationd | — |
+| outbound forward sessions, connect scripts | `rfmsgsfwd`, one process per call ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)) | `messagesd`, which asks stationd to place a call |
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal) | `webd` ([webd](../../webd/design/webd.md)) | — |
@@ -448,11 +449,11 @@ commands and formatting what is heard is in those modes.
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
 heard list, which both open, as `webd` does (`urf::store::mheard`), and
-the types of a message and its parts (`urf::types`); and the FBB, B1/B2,
-ABTP and DIDADIT protocols (`urf::mail`).  What only stationd uses is in
-stationd: the partners' timers, connect scripts, the outbound forward
-sessions (`stationd::forward`) and every server but the web server.  The
-rules about messages are in
+the types of a message and its parts (`urf::types`).  The FBB, B1/B2, ABTP
+and DIDADIT protocols are in a library of their own, `urf-forward`.  What
+only stationd uses is in stationd: the partners' timers
+(`stationd::forward`), the starting of `rfmsgsfwd` (`stationd::forwards`),
+and the serving of telnet, SSH and SFTP.  The rules about messages are in
 `messagesd`: filters, routing, R: lines, expiry, the White Pages
 messages and the forwarding queue
 ([messages](../../messagesd/design/messages.md)).  The BBS's operations,
@@ -563,7 +564,7 @@ terminal behaves and how long the circuit's packets are
 | the message store, routing, filters, housekeeping and the forwarding queue | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
-| `sim_tests` | in stationd, with the code that calls partners; it drives `messagesd`'s forward task, stationd's timers and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
+| `sim_tests` | in stationd; it drives `rfmsgsfwd`'s library, `messagesd`'s forward task, stationd's timers and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
 
 ### 4.8 The ttylink operator port
 

@@ -240,6 +240,8 @@ async fn main() -> anyhow::Result<()> {
         mheard: &mheard,
         messagesd: &messagesd,
         monitor: &monitor,
+        directory: &directory,
+        rfmsgsfwd: beside("rfmsgsfwd")?,
     };
     let running = services::start(&station, &cancel);
     let mut handlers = Handlers::new(

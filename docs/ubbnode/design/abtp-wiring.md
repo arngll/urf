@@ -5,7 +5,7 @@
 ABTP, the Authenticated Block Transfer Protocol, carries mail in both
 directions between two BBSs.  It is authenticated with a session key
 that the two agree on in an SRP-6a exchange.  The protocol layer
-(`urf/src/mail/abtp/`) provides a sans-IO state machine (`AbtpSession`),
+(`forward/src/abtp/`) provides a sans-IO state machine (`AbtpSession`),
 COBS framing (`framing::frames`), and frames authenticated with
 HMAC-SHA256.  This document describes how that protocol is connected to
 the session modes and the message store.
@@ -19,8 +19,9 @@ Like FBB forwarding, ABTP starts in one of two ways:
 1. **Inbound**: a remote station connects to us.  The session is a
    `Mode` of ubbnode, entered through `Next::Abtp`.
 2. **Outbound**: we connect to a remote ABTP endpoint.  The session is a
-   task of its own in stationd, as in `stationd/src/forward/session.rs`,
-   and does not use the `Mode` trait.
+   process of its own, `rfmsgsfwd`, as an outgoing FBB session is
+   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), and does not use
+   the `Mode` trait.
 
 ### Inbound: AbtpMode
 
@@ -38,7 +39,7 @@ line processing touches the caller's frames before the mode runs.
 `AbtpMode::run`:
 1. Set the TTY to `Mode::Raw`, because the transport is binary.
 2. Run the SRP-6a exchange described below, then create
-   `urf::mail::abtp::Inbound` with the session key.
+   `urf_forward::abtp::Inbound` with the session key.
 3. Loop: read raw bytes, decode the COBS framing, call
    `inbound.on_frame()` and perform the steps it returns.  A
    `Step::Send` frame is written to the circuit.  For each complete
@@ -52,9 +53,9 @@ line processing touches the caller's frames before the mode runs.
 Steps 2 and 3 are `messagesd_client::forward::abtp::answer`, which the mode
 calls.
 
-### Outbound: ABTP Forward Task
+### Outbound: ABTP Forward
 
-stationd starts `stationd::forward::abtp::run_abtp_session`
+`rfmsgsfwd` runs `run_abtp_session` (`rfmsgsfwd/src/abtp.rs`)
 instead of the FBB runner when the partner's block has `abtp`.  It dials
 `abtp.id`, or the partner's own callsign when there is none, in the way
 `via` says.  A partner with `send_new` gets a session as soon as a
@@ -65,11 +66,11 @@ NOW` calls the partner even so.
 
 `run_abtp_session` has the same steps as the FBB runner:
 
-1. `forward::dial`, which the FBB runner uses too, opens the session's
+1. `dial`, which the FBB runner uses too, opens the session's
    `Ledger` and connects to the partner.  The SRP-6a exchange follows,
    in which we are the caller and use the password in the partner's
    block.
-2. Build `urf::mail::abtp::Outbound` from the transmit queue with the
+2. Build `urf_forward::abtp::Outbound` from the transmit queue with the
    session key.
 3. Perform its steps: send frames to the circuit, pass each
    `MarkForwarded` to `Handle::confirm_sent`, and log each refusal.
@@ -80,7 +81,7 @@ NOW` calls the partner even so.
    the partner is silent for `ANSWER_WAIT` (five minutes), resets the
    circuit or hangs up, the session ends and the number of messages
    still unanswered is logged.  Those messages stay queued.
-5. `forward::disconnect` hangs up and closes the `Ledger`.
+5. `disconnect` hangs up and closes the `Ledger`.
 
 ### Message Framing over ABTP
 
@@ -99,7 +100,7 @@ The envelope header fields are `from`, `to`, `at`, `bid`, `subject` and
 `msg_type` (`P`, `B` or `T`).  There is no field for the length of the
 body, because it is the length of the payload minus the header and the
 NUL.  A NUL cannot occur inside JSON, so the first NUL is the separator
-(`urf::mail::abtp::Envelope`).
+(`urf_forward::abtp::Envelope`).
 
 ### Acknowledgment
 
@@ -184,20 +185,20 @@ because a report comes back every half window, before the window fills.
 
 ### Sequencers
 
-`urf::mail::abtp::Outbound` takes the transmit queue and sends one
+`urf_forward::abtp::Outbound` takes the transmit queue and sends one
 message at a time, moving to the next on `ACK` or `NAK`.  It yields
 `Step::Send` (a frame to write), `Step::MarkForwarded`, `Step::Refused`
-and `Step::Done`.  `urf::mail::abtp::Inbound` accepts the transfers and
+and `Step::Done`.  `urf_forward::abtp::Inbound` accepts the transfers and
 yields `Step::Send` and `Step::Store(delivery)`, which holds the message
 as a `urf::mail::Delivery`.  Its caller reports the outcome with
 `stored(Ok(()))` or `stored(Err(reason))` and sends the frames that call
 returns.  Both are sans-IO over `AbtpSession`.  The code around them
-only moves bytes and calls handles, as `stationd::forward::session` does
-over `urf::mail::session`.
+only moves bytes and calls handles, as `rfmsgsfwd/src/session.rs` does
+over `urf_forward::session`.
 
 ### SRP-6a Key Exchange
 
-The exchange (`urf::mail::abtp::handshake`, sans-IO over
+The exchange (`urf_forward::abtp::handshake`, sans-IO over
 `urf::types::crypto::srp`) takes place on the raw circuit, COBS-framed,
 before the first ABTP frame.  Each of its messages begins with a type
 byte:

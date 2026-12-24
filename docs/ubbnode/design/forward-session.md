@@ -6,21 +6,23 @@ A forward session exchanges messages with a remote BBS, a *partner*, in
 the FBB forwarding protocol.  `messagesd` decides what each partner is
 sent and keeps the queue
 ([messages](../../messagesd/design/messages.md)), and other programs
-carry the sessions.  stationd calls each partner on a configurable
-schedule.  When a partner calls us, the BBS session it reaches is a
-ubbnode process.  All of them ask `messagesd` through
-`messagesd_client::forward::Handle`.  The code is in four layers:
+carry the sessions.  stationd starts `rfmsgsfwd` to call each partner on a
+configurable schedule
+([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  When a partner calls
+us, the BBS session it reaches is a ubbnode process.  All of them ask
+`messagesd` through `messagesd_client::forward::Handle`.  The code is in four layers:
 
 1. **Forwarding** (`messagesd/src/forwarding.rs`) keeps the partners'
    configuration, and builds each transmit (TX) queue.  The **forward
    task** (`messagesd/src/forward.rs`) owns it, and answers the requests
    one at a time.
-2. **stationd** (`stationd/src/forward/`) keeps the timers, places the
-   calls that `messagesd` asks for, and starts the individual sessions.
-3. The **state machine** (`urf::mail::session`) is the protocol logic,
+2. **stationd** (`stationd/src/forward/`, `stationd/src/forwards.rs`)
+   keeps the timers, and starts `rfmsgsfwd` for each call that `messagesd`
+   asks for.
+3. The **state machine** (`urf_forward::session`) is the protocol logic,
    with no I/O.
 4. The **session runner** (`messagesd_client::forward::session`, and
-   `stationd::forward::session` for the outgoing call and its connect
+   `rfmsgsfwd/src/session.rs` for the outgoing call and its connect
    script) does the async I/O and drives the state machine.
 
 ## File Locations
@@ -34,9 +36,9 @@ ubbnode process.  All of them ask `messagesd` through
 | Session runner   | `messagesd/client/src/forward/session.rs` |
 | Partners' timers | `stationd/src/forward/timers.rs`          |
 | The periodic requests | `stationd/src/forward/schedule.rs`   |
-| Placing calls    | `stationd/src/forward/calls.rs`           |
-| Outgoing call and connect script | `stationd/src/forward/session.rs` |
-| State machine    | `urf/src/mail/session.rs`                 |
+| Starting the program for a call | `stationd/src/forwards.rs` |
+| Outgoing call and connect script | `rfmsgsfwd/src/session.rs`, `rfmsgsfwd/src/script/` |
+| State machine    | `forward/src/session.rs`                  |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs` |
 | Receive over TCP | `relay/src/lib.rs`                        |
 
@@ -111,14 +113,17 @@ messagesd: nothing queued and no reverse call due → skip
            otherwise → a call to place
   ↓
 stationd, for each call to place:
-  ├─ a session to the partner is still running → already forwarding
-  ├─ a block with `abtp` → tokio::spawn(run_abtp_session(...))
-  └─ else tokio::spawn(run_forward_session(...))
+  ├─ a program for the partner is still running → already forwarding
+  └─ else start `rfmsgsfwd <partner>`
+  ↓
+rfmsgsfwd:
+  ├─ a block with `abtp` → run_abtp_session(...)
+  └─ else run_forward_session(...)
 ```
 
 `messagesd` cannot place a call, because it has no attachment to
-packetd.  stationd therefore asks for the calls to place once, with
-`place_calls`, and keeps the answer open.  `messagesd` sends the partner
+packetd and starts no programs.  stationd therefore asks for the calls to
+place once, with `place_calls`, and keeps the answer open.  `messagesd` sends the partner
 to call down it, whether the reason is a timer, a new message for a
 partner with `send_new`, or the sysop's `FWD <partner> NOW`, and
 stationd replies with what became of the call: started, already
@@ -191,7 +196,7 @@ more:
 
 ## State Machine
 
-`urf::mail::session` models the FBB forwarding protocol as typestate
+`urf_forward::session` models the FBB forwarding protocol as typestate
 phases.  [fbb-forward-model.md](fbb-forward-model.md) specifies the
 exchange between two BBSes in TLA+.
 
@@ -268,8 +273,8 @@ The first of these that applies is used:
   compressed forwarding`.  LinBPQ no longer accepts uncompressed
   blocked forwarding either.
 
-`urf::mail::fbb::bodies::Bodies` packs a body to send and unpacks one
-received.  `urf::mail::fbb::lzhuf` is the codec, byte-compatible with
+`urf_forward::fbb::bodies::Bodies` packs a body to send and unpacks one
+received.  `urf_forward::fbb::lzhuf` is the codec, byte-compatible with
 LinBPQ's `LZHUF.c`.  `propose` packs each message of a batch once, so
 the `FC` sizes are known when the proposal is written, and `AwaitingFs`
 holds the batch as the bytes that go on the wire.
@@ -428,8 +433,9 @@ The session runner is given only the handles it needs:
 ### Pure Async I/O
 
 All session I/O is async on the circuit, and nothing blocks.
-stationd's timers and the task that places calls stop on the station's
-cancellation token, and a running session ends when its circuit does.
+stationd's timers and the task that starts `rfmsgsfwd` stop on the
+station's cancellation token, which also ends the programs that run.  A
+session ends when its circuit does.
 
 ## Configuration
 
@@ -464,11 +470,11 @@ ABTP partner is not called this way, because an ABTP caller only sends.
 ## ABTP
 
 A partner whose block has `abtp` is called by
-`stationd::forward::abtp::run_abtp_session`, for the same reasons and
+`run_abtp_session` (`rfmsgsfwd/src/abtp.rs`), for the same reasons and
 with the same TX queue.  It dials and hangs up through the same
-`stationd::forward::{dial, disconnect}` as the FBB runner, which open
+`dial` and `disconnect` as the FBB runner (`rfmsgsfwd/src/lib.rs`), which open
 and close the session's `Ledger`.  The protocol is
-`urf::mail::abtp::Outbound` over `urf::mail::abtp::AbtpSession`.  See
+`urf_forward::abtp::Outbound` over `urf_forward::abtp::AbtpSession`.  See
 [abtp-wiring.md](abtp-wiring.md).
 
 ## FBB transfer headers
