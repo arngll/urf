@@ -13,6 +13,7 @@ use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Rose};
 use urf::wire::link::{Link, Medium};
 use urf::wire::rose::{self as wire, Digipeaters, Identifiers, Path, Station, UserData};
+use urf::wire::station::Identity;
 
 use super::*;
 
@@ -54,6 +55,13 @@ fn ip() -> UserData {
 
 async fn side() -> (Side, Recorder) {
     let (double, recorder) = Double::recording();
+    let node = wire::Node {
+        ax25: id("N7LEM"),
+        address: here(),
+        coverage: Vec::new(),
+        far_ends: Default::default(),
+    };
+    recorder.identity_as(Identity { rose: Some(node), ..Identity::default() });
     let address = serve_at(double).await;
     let handle =
         urf::packet::Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();

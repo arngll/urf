@@ -183,6 +183,7 @@ impl Network {
             .port("udp", "2m")
             .block(&Netrom::every(5).forgetting_after(30).kdl())
             .netrom_alias("LEMNOD")
+            .netrom_own_address("N7LEM-2")
             .netrom_route(r#"route "W9BPQ" port="udp" quality=200"#);
         let packetd = Packetd::configured(&bins, dir.path(), "packetd", &station);
         let tnc = packetd.tnc();

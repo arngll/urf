@@ -231,6 +231,29 @@ mod tests {
     }
 
     #[test]
+    fn the_netrom_line_lists_the_further_addresses_configured() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+netrom {
+    id "KZ2X-3"
+    alias "KZNODE"
+    own_address "KZ2X-6"
+    own_address "KZ2X-5"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "netrom: KZ2X-3 alias KZNODE own KZ2X-5 KZ2X-6",
+                "tnc: not attached"
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_names_everything_that_would_run() {
         let got = lines(
             r#"

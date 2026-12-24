@@ -38,6 +38,12 @@ port "vhf" {
     address "N7LEM-3"
     digipeat "RELAY"
 }
+services {
+    chat {
+        address ax25 "N7LEM-2"
+        address netrom "LEMCHT" quality=200
+    }
+}
 "#;
 
 fn id(call: &str) -> station::Id {
@@ -94,7 +100,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         netrom: Some(netrom::Node {
             address: id("N7LEM-3"),
             alias: Some(Alias::parse("LEMNOD").unwrap()),
-            own_addresses: Default::default(),
+            own_addresses: [id("N7LEM-2")].into(),
         }),
         rose: Some(rose::Node {
             ax25: id("N7LEM-3"),

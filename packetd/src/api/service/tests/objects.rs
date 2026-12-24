@@ -461,7 +461,7 @@ async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
 async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     let station = station_with(true, true);
     let client = station.registered().await;
-    station.configure(&client, identity(), None).await.unwrap();
+    station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
     let netrom = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
     let at = rose::Station { address: X121::parse_str("2043651002").unwrap(), ax25: id("KZ2X") };
     let asked = Bind::<Rose> { name: rose::Name::new(at), backlog: None, answer_time: None };

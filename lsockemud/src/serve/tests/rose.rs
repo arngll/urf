@@ -1031,7 +1031,10 @@ async fn siocrssl2call_succeeds_for_the_callsign_of_the_stations_rose_node_and_i
 
 #[tokio::test]
 async fn siocrsgl2call_with_packetd_refusing_its_configuration_is_the_errno_of_the_refusal() {
-    let (lsockemud, _recorder) = recorded().await;
+    let (directory, path) = service_path();
+    let packetd = attached_to(Double::default()).await;
+    let neighbors = Neighbors::default();
+    let lsockemud = Lsockemud::start(directory, path, packetd, Vec::new(), neighbors).await;
     let socket = lsockemud.rose().await;
     assert_eq!(lsockemud.call(&socket, ioctl(SIOCRSGL2CALL, &[])).await, failed(libc::EIO));
 }

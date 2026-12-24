@@ -440,6 +440,7 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
         (ErrorReason::Malformed, Errno::INVAL),
         (ErrorReason::NoSuchPort, Errno::ADDRNOTAVAIL),
         (ErrorReason::SourceNotBound, Errno::ADDRNOTAVAIL),
+        (ErrorReason::AddressNotAvailable, Errno::ADDRNOTAVAIL),
         (ErrorReason::ModeNotOffered, Errno::OPNOTSUPP),
         (ErrorReason::NotLive, Errno::INVAL),
         (ErrorReason::NotAttachedFirst, Errno::PROTO),

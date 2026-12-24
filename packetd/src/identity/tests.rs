@@ -31,18 +31,36 @@ fn node(call: &str) -> Identity {
 }
 
 #[test]
-fn netrom_nodes_that_differ_in_anything_but_their_further_addresses_are_told_apart() {
+fn a_netrom_node_only_gains_addresses_when_it_loses_none_and_nothing_else_differs() {
     let node = NetromNode {
         address: id("N7LEM"),
         alias: Alias::BLANK,
         own_addresses: BTreeSet::from([id("N7LEM-5")]),
     };
-    let listed = NetromNode { own_addresses: BTreeSet::from([id("N7LEM-6")]), ..node.clone() };
-    assert!(listed.differs_only_in_own_addresses(&node));
+    let both = BTreeSet::from([id("N7LEM-5"), id("N7LEM-6")]);
+    let listed = NetromNode { own_addresses: both, ..node.clone() };
+    assert!(listed.only_gains_addresses_on(&node));
+    assert!(!node.only_gains_addresses_on(&listed));
+    let other = NetromNode { own_addresses: BTreeSet::from([id("N7LEM-6")]), ..node.clone() };
+    assert!(!other.only_gains_addresses_on(&node));
     let moved = NetromNode { address: id("N7LEM-1"), ..listed.clone() };
-    assert!(!moved.differs_only_in_own_addresses(&node));
+    assert!(!moved.only_gains_addresses_on(&node));
     let renamed = NetromNode { alias: Alias::new("SALEM").unwrap(), ..listed };
-    assert!(!renamed.differs_only_in_own_addresses(&node));
+    assert!(!renamed.only_gains_addresses_on(&node));
+}
+
+#[test]
+fn a_rose_nodes_addresses_are_its_own_and_those_it_covers() {
+    let address = |digits| Address::parse_str(digits).unwrap();
+    let node = RoseNode {
+        ax25: id("N7LEM-1"),
+        address: address("3100123456"),
+        coverage: vec![address("3100123457")],
+        far_ends: FarEnds::new(),
+    };
+    assert!(node.is_at(address("3100123456")));
+    assert!(node.is_at(address("3100123457")));
+    assert!(!node.is_at(address("3100123458")));
 }
 
 #[test]

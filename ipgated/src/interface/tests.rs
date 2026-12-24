@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,7 @@ use urf::types::station::testing::id;
 use urf::types::{port, station};
 use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
+use urf::wire::station::Identity;
 
 use super::*;
 use crate::config::{self, Mode};
@@ -162,8 +163,24 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
     Running { handle, kernel, clock }
 }
 
+fn identity() -> Identity {
+    let netrom = urf::wire::netrom::Node {
+        address: id("N7LEM"),
+        alias: None,
+        own_addresses: BTreeSet::new(),
+    };
+    let rose = urf::wire::rose::Node {
+        ax25: id("N7LEM"),
+        address: x121("2403110100"),
+        coverage: Vec::new(),
+        far_ends: Default::default(),
+    };
+    Identity { netrom: Some(netrom), rose: Some(rose), arngll: None, ports: Vec::new() }
+}
+
 async fn attached(interface: config::Interface) -> (Running, Recorder) {
     let (double, recorder) = Double::recording();
+    recorder.identity_as(identity());
     let running = start_at(&serve_at(double).await, interface);
     until(|| (running.kernel.carrier() == Some(true)).then_some(())).await;
     (running, recorder)

@@ -2501,8 +2501,9 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
 }
 
 #[test]
-fn a_name_bound_at_another_address_is_called_there() {
+fn a_name_bound_at_a_covered_address_is_called_there() {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
+    rose.coverage = vec![address(ELSEWHERE)];
     let bound =
         crate::listener::Address::Rose { address: address(ELSEWHERE), ax25: Some(id("NJ7P-5")) };
     let (_listener, calls) = rose.switch.listeners().open(
@@ -2610,8 +2611,9 @@ fn a_call_that_gives_only_one_callsign_is_not_put_through_to_a_user() {
 }
 
 #[test]
-fn an_endpoint_naming_another_address_alone_takes_its_calls_and_leaves_this_nodes_unanswered() {
+fn an_endpoint_naming_a_covered_address_alone_takes_its_calls_and_leaves_this_nodes_unanswered() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
+    rose.coverage = vec![address(ELSEWHERE)];
     rose.user_port = None;
     let every = crate::listener::Ports::Every;
     let (_elsewhere, elsewhere) =
@@ -2629,6 +2631,33 @@ fn an_endpoint_naming_another_address_alone_takes_its_calls_and_leaves_this_node
     let refused = cleared_here(lci(2), Cause::NetworkCongestion, 120, &here());
     assert_eq!(r.heard(), vec![refused]);
     assert!(mgmt_rx.try_recv().is_err(), "no link placed");
+}
+
+#[test]
+fn a_call_to_an_address_not_this_nodes_is_switched_on_though_a_listener_names_it() {
+    let (mut rose, l, r) = switching();
+    let calls = answering(&rose, address_alone(THERE));
+    l.sends(&mut rose, &call_for(ELSEWHERE, THERE, "VK2DOT"));
+    let heard = r.heard();
+    let [Packet { body: PacketBody::CallRequest { dest, .. }, .. }] = &heard[..] else {
+        panic!("a CALL REQUEST, not {heard:?}");
+    };
+    assert_eq!(*dest, address(THERE));
+    assert!(calls.try_take().is_none());
+}
+
+#[test]
+fn a_call_from_this_node_to_an_address_not_its_own_goes_out_though_a_listener_names_it() {
+    let (mut rose, _l, r) = switching();
+    let calls = answering(&rose, address_alone(THERE));
+    let (attachment, _session) = crate::session::attach();
+    rose.connect(from(id("N7LEM")), dial(THERE, id("VK2DOT")), attachment);
+    let heard = r.heard();
+    let [Packet { body: PacketBody::CallRequest { dest, .. }, .. }] = &heard[..] else {
+        panic!("a CALL REQUEST, not {heard:?}");
+    };
+    assert_eq!(*dest, address(THERE));
+    assert!(calls.try_take().is_none());
 }
 
 /// A call the far end clears tells its session the clear's own cause

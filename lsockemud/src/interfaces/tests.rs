@@ -3,6 +3,8 @@
 use rustix::io::Errno;
 use urf::types::station::testing::id;
 use urf::types::{port, rose};
+use urf::wire::station::Identity;
+use urf::wire::{self, netrom};
 
 use super::*;
 use crate::config::{Address, Addressing, Config};
@@ -232,44 +234,83 @@ interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
     assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
 }
 
-fn node(address: &str, own_addresses: &[&str]) -> Node {
-    Node {
+fn netrom_node(address: &str, own_addresses: &[&str]) -> netrom::Node {
+    netrom::Node {
         address: id(address),
         alias: None,
         own_addresses: own_addresses.iter().map(|&address| id(address)).collect(),
     }
 }
 
-fn missing(node: Option<&Node>) -> Option<(String, station::Id)> {
-    let interfaces = interfaces();
-    interfaces.not_at(node).map(|(interface, at)| (interface.name.as_str().to_owned(), at))
+fn rose_node(address: &str, coverage: &[&str]) -> wire::rose::Node {
+    wire::rose::Node {
+        ax25: id("KZ2X"),
+        address: rose::Address::parse_str(address).unwrap(),
+        coverage: coverage.iter().map(|&to| rose::Address::parse_str(to).unwrap()).collect(),
+        far_ends: Default::default(),
+    }
 }
+
+fn station(netrom: Option<netrom::Node>, rose: Option<wire::rose::Node>) -> Identity {
+    Identity { netrom, rose, arngll: None, ports: Vec::new() }
+}
+
+fn elsewhere(station: &Identity) -> Option<String> {
+    interfaces().elsewhere(station).map(|elsewhere| elsewhere.to_string())
+}
+
+const NR0_ELSEWHERE: &str = "interface nr0 has the NET/ROM address KZ2X-2, which is not one of the \
+    station's; add `own_address \"KZ2X-2\"` to the `netrom` block of the station's configuration";
+
+const ROSE0_ELSEWHERE: &str = "interface rose0 has the ROSE address 3100123456, which is not one \
+    of the station's; add `address \"3100123456\"` to the `rose` block of the station's \
+    configuration";
 
 #[test]
 fn a_netrom_interface_is_at_the_nodes_address_or_one_of_its_further_ones() {
-    assert_eq!(missing(Some(&node("KZ2X-2", &[]))), None);
-    assert_eq!(missing(Some(&node("KZ2X", &["KZ2X-5", "KZ2X-2"]))), None);
+    let rose = Some(rose_node("3100123456", &[]));
+    assert_eq!(elsewhere(&station(Some(netrom_node("KZ2X-2", &[])), rose.clone())), None);
+    let further = netrom_node("KZ2X", &["KZ2X-5", "KZ2X-2"]);
+    assert_eq!(elsewhere(&station(Some(further), rose)), None);
 }
 
 #[test]
-fn a_netrom_interface_at_any_other_address_is_named_with_it() {
-    let nr0 = Some(("nr0".to_owned(), id("KZ2X-2")));
-    assert_eq!(missing(None), nr0);
-    assert_eq!(missing(Some(&node("KZ2X", &["KZ2X-1", "KZ2X-3"]))), nr0);
+fn a_netrom_interface_at_any_other_address_is_named_with_the_line_to_add() {
+    let rose = Some(rose_node("3100123456", &[]));
+    let without = station(None, rose.clone());
+    assert_eq!(elsewhere(&without).as_deref(), Some(NR0_ELSEWHERE));
+    let others = station(Some(netrom_node("KZ2X", &["KZ2X-1", "KZ2X-3"])), rose);
+    assert_eq!(elsewhere(&others).as_deref(), Some(NR0_ELSEWHERE));
 }
 
 #[test]
-fn ax25_and_rose_interfaces_need_no_netrom_address() {
+fn a_rose_interface_is_at_the_nodes_address_or_one_it_covers() {
+    let netrom = Some(netrom_node("KZ2X-2", &[]));
+    let covered = rose_node("3100123400", &["3100123455", "3100123456"]);
+    assert_eq!(elsewhere(&station(netrom, Some(covered))), None);
+}
+
+#[test]
+fn a_rose_interface_at_any_other_address_is_named_with_the_line_to_add() {
+    let netrom = Some(netrom_node("KZ2X-2", &[]));
+    let without = station(netrom.clone(), None);
+    assert_eq!(elsewhere(&without).as_deref(), Some(ROSE0_ELSEWHERE));
+    let others = station(netrom, Some(rose_node("3100123400", &["3100123455"])));
+    assert_eq!(elsewhere(&others).as_deref(), Some(ROSE0_ELSEWHERE));
+}
+
+#[test]
+fn ax25_interfaces_need_no_address_of_the_stations() {
     let config = Config::parse(
         r#"daemon { address unix "/run/packetd/sessions.sock"; }
 interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
-interface "rose0" { rose { address "3100123456"; }; }
 "#,
     )
     .unwrap();
-    let interfaces = Interfaces::new(config.interfaces);
-    assert!(!interfaces.has_netrom());
-    assert_eq!(interfaces.not_at(None), None);
+    let ax25_only = Interfaces::new(config.interfaces);
+    assert!(!ax25_only.need_the_stations_addresses());
+    assert_eq!(ax25_only.elsewhere(&station(None, None)), None);
+    assert!(interfaces().need_the_stations_addresses());
 }
 
 #[test]

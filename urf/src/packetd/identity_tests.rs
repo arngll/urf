@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::packet::identity::Identity;
+use crate::session::Destinations;
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::station::testing::id;
@@ -15,6 +16,17 @@ fn config(kdl: &str) -> Config {
     crate::config::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
         .unwrap()
         .into_config()
+}
+
+fn listeners(config: &Config) -> super::Listeners {
+    let destinations = Destinations::from_config(config).unwrap();
+    let netrom = config.netrom.as_ref().map(|netrom| &netrom.id);
+    super::Listeners::new(&config.station.id, netrom, &destinations)
+}
+
+fn stated(kdl: &str) -> Option<Identity> {
+    let config = config(kdl);
+    super::identity(&config, &listeners(&config))
 }
 
 fn vhf() -> port::Name {
@@ -43,12 +55,12 @@ fn lemnod() -> netrom::Node {
 
 #[test]
 fn a_station_that_names_no_identity_leaves_packetds_alone() {
-    assert_eq!(super::identity(&config("")), None);
+    assert_eq!(stated(""), None);
 }
 
 #[test]
 fn the_identity_and_routes_are_what_the_configuration_names() {
-    let identity = super::identity(&config(
+    let identity = stated(
         r#"
 netrom {
     id "N7LEM-3"
@@ -66,7 +78,7 @@ port "vhf" {
     digipeat "RELAY"
 }
 "#,
-    ));
+    );
     let expected = Identity {
         station: station::Identity {
             netrom: Some(lemnod()),
@@ -109,14 +121,14 @@ fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
         neighbors: vec![vk2dot(false)],
         routes: Vec::new(),
     };
-    assert_eq!(super::identity(&config(NETROM)).unwrap(), expected);
+    assert_eq!(stated(NETROM).unwrap(), expected);
     let packetctl = crate::packet::identity::File::parse(NETROM).unwrap().identity;
     assert_eq!(packetctl, expected);
 }
 
 #[test]
 fn a_netrom_block_without_an_alias_gives_the_node_none() {
-    let identity = super::identity(&config("netrom {\n    id \"N7LEM-3\"\n}\n")).unwrap();
+    let identity = stated("netrom {\n    id \"N7LEM-3\"\n}\n").unwrap();
     assert_eq!(
         identity.station.netrom,
         Some(netrom::Node {
@@ -125,4 +137,46 @@ fn a_netrom_block_without_an_alias_gives_the_node_none() {
             own_addresses: Default::default()
         })
     );
+}
+
+const SERVICES: &str = r#"
+netrom {
+    id "N7LEM-3"
+    alias "LEMNOD"
+    own_address "N7LEM-9"
+}
+services {
+    node { address ax25 "N7LEM-3" }
+    bbs { address ax25 "N7LEM-1"; address netrom "LEMBBS" quality=200 }
+    chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" quality=200 }
+}
+"#;
+
+#[test]
+fn the_identity_has_the_address_of_every_service_advertised_beside_those_configured() {
+    let node = stated(SERVICES).unwrap().station.netrom.unwrap();
+    assert_eq!(node.address, id("N7LEM-3"));
+    assert_eq!(node.own_addresses, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-9")].into());
+}
+
+#[test]
+fn every_netrom_name_listened_on_is_an_address_of_the_identitys() {
+    let config = config(SERVICES);
+    let listeners = listeners(&config);
+    let node = super::identity(&config, &listeners).unwrap().station.netrom.unwrap();
+    let names = listeners.netrom();
+    let at: Vec<_> = names.iter().map(|name| name.whole_address().unwrap()).collect();
+    assert_eq!(at, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-3")]);
+    assert!(names.iter().all(|name| name.is_at(&node.addresses())));
+}
+
+#[test]
+fn services_advertised_by_a_station_with_no_netrom_block_make_it_no_node() {
+    let services = r#"
+port "vhf" { address "N7LEM-1" }
+services {
+    bbs { address ax25 "N7LEM-1"; address netrom "LEMBBS" quality=200 }
+}
+"#;
+    assert_eq!(stated(services).unwrap().station.netrom, None);
 }

@@ -50,8 +50,12 @@ async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
     let address = serve_at(double).await;
     let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let destinations = crate::session::Destinations::from_config(&config).unwrap();
+    let node = config.netrom.as_ref().map(|netrom| &netrom.id);
+    let listeners = Listeners::new(&config.station.id, node, &destinations);
+    let identity = identity(&config, &listeners);
     let monitor = broadcast::channel(4).0;
-    let protocol = Protocol::bring_up(&control, &address, listeners(), identity(&config), monitor);
+    let protocol = Protocol::bring_up(&control, &address, listeners, identity, monitor);
     (dir, protocol)
 }
 
@@ -77,6 +81,25 @@ async fn the_ports_are_started_once_packetd_is_configured_and_every_listener_is_
     assert_eq!(stepped(&packetd, "register", 1).await, ["configure", "serve_clients", "register"]);
     protocol.listen(Arc::new(NobodyHome));
     assert_eq!(stepped(&packetd, "start_ports", 1).await, BROUGHT_UP);
+}
+
+#[tokio::test]
+async fn a_station_whose_own_identity_names_no_netrom_node_listens_at_no_netrom_address() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    let dir = tempfile::tempdir().unwrap();
+    let control = crate::dial::SocketPath::new(dir.path().join("control.sock")).unwrap();
+    serve_control(double.clone(), &control).await;
+    let address = serve_at(double).await;
+    let kdl = "station { id \"N7LEM\" }\nport \"vhf\" { address \"N7LEM-1\" }\n";
+    let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let identity = identity(&config, &listeners());
+    let monitor = broadcast::channel(4).0;
+    let protocol = Protocol::bring_up(&control, &address, listeners(), identity, monitor);
+    protocol.listen(Arc::new(NobodyHome));
+    let steps = stepped(&packetd, "start_ports", 1).await;
+    assert_eq!(steps, ["configure", "serve_clients", "register", "bind", "start_ports"]);
 }
 
 #[tokio::test]

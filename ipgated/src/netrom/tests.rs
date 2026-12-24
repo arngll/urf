@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -9,11 +10,14 @@ use urf::packet::double::{Double, Recorder, serve_at};
 use urf::types::station::testing::id;
 use urf::wire::calls::{Bind, Netrom};
 use urf::wire::netrom::{self as wire, ClientFamily, Families};
+use urf::wire::station::Identity;
 
 use super::*;
 
 async fn side() -> (Side, Recorder) {
     let (double, recorder) = Double::recording();
+    let node = wire::Node { address: id("N7LEM"), alias: None, own_addresses: BTreeSet::new() };
+    recorder.identity_as(Identity { netrom: Some(node), ..Identity::default() });
     let address = serve_at(double).await;
     let handle =
         urf::packet::Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();

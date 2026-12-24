@@ -11,11 +11,13 @@ use rax25_wire::{Family, Kind, Reply, Request};
 use tokio::runtime::Runtime;
 use urf::packet::double::{Double, Recorder};
 use urf::types::port;
+use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Effective, Ended, Established, Path as Digipeaters, Version};
 use urf::wire::calls::{Cause, Figures};
 use urf::wire::link::{Link, Medium};
 use urf::wire::netrom::Node;
+use urf::wire::rose;
 use urf::wire::station::Identity;
 
 use crate::SOURCES;
@@ -40,7 +42,7 @@ impl Station {
     pub fn serving(interfaces: &str, ready: &str) -> Self {
         let packetd = Runtime::new().unwrap();
         let (double, recorder) = Double::recording();
-        recorder.identity_as(at_nr0());
+        recorder.identity_as(at_every_interface());
         let served = packetd.block_on(Packetd::serve(double));
         let lsockemud = Daemon::start(&served, interfaces, ready);
         Self { lsockemud, recorder, _served: served, _packetd: packetd }
@@ -51,9 +53,15 @@ impl Station {
     }
 }
 
-pub fn at_nr0() -> Identity {
+pub fn at_every_interface() -> Identity {
     let node = Node { address: id("KZ2X"), alias: None, own_addresses: [id("KZ2X-2")].into() };
-    Identity { netrom: Some(node), rose: None, arngll: None, ports: Vec::new() }
+    let rose = rose::Node {
+        ax25: id("KZ2X"),
+        address: Address::parse_str("3100123456").unwrap(),
+        coverage: Vec::new(),
+        far_ends: Default::default(),
+    };
+    Identity { netrom: Some(node), rose: Some(rose), arngll: None, ports: Vec::new() }
 }
 
 pub fn until(check: impl Fn() -> bool) {

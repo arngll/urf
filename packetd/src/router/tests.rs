@@ -281,6 +281,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
 fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
+    router.table.own_are([call("NJ7P-2")].into());
     // A service of ours, advertised as this node answers for it.
     router.table.advertise(
         call("NJ7P-2"),
@@ -325,16 +326,12 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 }
 
 /// A service that answers on no advertised alias is still ours.
-///
-/// The table holds what this node advertises; a process attached
-/// over the session interface registers a listener and advertises
-/// nothing, so a circuit to it used to be refused as "no route"
-/// even though the station answers there.
 #[test]
 fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
-    assert!(!router.table.is_local(call("NJ7P-4")), "nothing advertises it, which is the point");
+    router.table.own_are([call("NJ7P-4")].into());
+    assert_eq!(router.table.advertised_here(Alias::new("CHAT").unwrap()), None);
     let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-4")),
@@ -356,6 +353,47 @@ fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     };
     assert_eq!(through.port, port::LOCAL);
     assert_eq!(dialled, call("NJ7P-4"));
+}
+
+fn listening_at(router: &Router, address: &str) -> crate::listener::Arrivals {
+    let at = crate::listener::Address::Station(id(address));
+    router.switch.listeners().open(Kind::Netrom, at, crate::listener::Ports::Every).1
+}
+
+#[test]
+fn a_circuit_to_an_address_not_the_stations_is_not_served_here_though_a_listener_names_it() {
+    let (mut router, _small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-4");
+    let (session, _caller) = session::attach();
+    let (placed, routed) = tokio::sync::oneshot::channel();
+    let call = calling(id("NJ7P-4"), id("N7LEM"));
+    router.on_command(Command::Connect { call, session, placed });
+    assert_eq!(routed.blocking_recv().expect("answered"), Err(NotPlaced::NoRoute));
+    assert!(calls.try_take().is_none());
+}
+
+#[test]
+fn a_frame_for_an_address_not_the_stations_is_sent_on_though_a_listener_names_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "VK2BBB");
+    let (to_vk2bbb, link) = session::attach();
+    router.links.adopt(link_to(Via { id: id("VK2BBB"), port: small }), link, || None);
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: id("VK2AAA-3"),
+        node: id("VK2AAA"),
+        t1: None,
+    };
+    let asking = |ttl| {
+        Frame::new(
+            NetworkHeader::new(id("VK2AAA").into(), id("VK2BBB").into(), ttl),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+            &request.encode(),
+        )
+    };
+    router.route(Via { id: id("VK2AAA"), port: small }, asking(7));
+    assert_eq!(netrom_frames_sent(&to_vk2bbb), [asking(6)]);
+    assert!(calls.try_take().is_none());
 }
 
 #[test]
@@ -1289,9 +1327,9 @@ fn a_circuit_asked_for_at_an_address_only_the_identity_names_is_refused_and_not_
 #[test]
 fn the_addresses_the_router_starts_with_are_the_stations_own() {
     let (router, _small, _large, _frames) = test_router();
-    assert!(router.table.is_local(id("NJ7P-1")));
-    assert!(router.table.is_local(id("NJ7P-6")));
-    assert!(!router.table.is_local(id("NJ7P-5")));
+    assert!(router.table.is_our_own(id("NJ7P-1")));
+    assert!(router.table.is_our_own(id("NJ7P-6")));
+    assert!(!router.table.is_our_own(id("NJ7P-5")));
 }
 
 #[tokio::test]
@@ -1451,6 +1489,7 @@ fn an_alias_is_the_best_routed_node_that_advertises_it() {
 fn an_alias_of_this_node_is_called_here_unless_a_first_neighbor_is_given() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
+    router.on_command(Command::Addresses(Addresses::Own([id("NJ7P-2")].into())));
     router.table.advertise(id("NJ7P-2"), Alias::new("BBS").expect("an alias"), quality(200));
     hears_nodes(&mut router, via, &[("W1AW", "BBS", 100)]);
     assert_eq!(places(&mut router, to_alias("BBS", None)).0, Ok(id("NJ7P-2")));

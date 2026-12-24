@@ -2,12 +2,8 @@
 
 use rax25_testkit::program::{Linking, Sources};
 use urf::packet::double::Double;
-use urf::types::rose::Address;
-use urf::types::station::testing::id;
-use urf::wire::rose::Node;
-use urf::wire::station::Identity;
 
-use crate::calls::at_nr0;
+use crate::calls::at_every_interface;
 use crate::lsockemud::{Daemon, Packetd};
 
 const LIBRAX25S_SOURCES: Sources = Sources {
@@ -21,10 +17,10 @@ interface "rose0" { rose { address "3100123456"; }; }
 interface "ax2" { ax25 { port "hf"; id "KZ2X-5"; }; }
 "#;
 
-fn answers_with_interfaces(identity: Identity, ready: &str, source: &str, file: &str) -> String {
+fn answers_with_interfaces(ready: &str, source: &str, file: &str) -> String {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (double, recorder) = Double::recording();
-    recorder.identity_as(identity);
+    recorder.identity_as(at_every_interface());
     let packetd = runtime.block_on(Packetd::serve(double));
     let lsockemud = Daemon::start(&packetd, INTERFACES, ready);
     let directory = tempfile::tempdir().unwrap();
@@ -36,24 +32,17 @@ fn answers_with_interfaces(identity: Identity, ready: &str, source: &str, file: 
 #[test]
 fn an_ax25_port_is_on_the_interface_lsockemud_serves_with_its_callsign() {
     let expected = include_str!("../../../librax25/tests/c/axports.interfaces.txt");
-    assert_eq!(answers_with_interfaces(at_nr0(), "ax0", "axports.c", "axports"), expected);
+    assert_eq!(answers_with_interfaces("ax0", "axports.c", "axports"), expected);
 }
 
 #[test]
 fn a_netrom_port_is_on_the_interface_lsockemud_serves_with_its_callsign() {
     let expected = include_str!("../../../librax25/tests/c/nrports.interfaces.txt");
-    assert_eq!(answers_with_interfaces(at_nr0(), "nr0", "nrports.c", "nrports"), expected);
+    assert_eq!(answers_with_interfaces("nr0", "nrports.c", "nrports"), expected);
 }
 
 #[test]
 fn a_rose_port_is_on_the_interface_lsockemud_serves_with_its_address() {
-    let node = Node {
-        ax25: id("KZ2X"),
-        address: Address::parse_str("3100123456").unwrap(),
-        coverage: Vec::new(),
-        far_ends: Default::default(),
-    };
-    let identity = Identity { rose: Some(node), ..at_nr0() };
     let expected = include_str!("../../../librax25/tests/c/rsports.interfaces.txt");
-    assert_eq!(answers_with_interfaces(identity, "rose0", "rsports.c", "rsports"), expected);
+    assert_eq!(answers_with_interfaces("rose0", "rsports.c", "rsports"), expected);
 }

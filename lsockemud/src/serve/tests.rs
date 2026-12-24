@@ -37,7 +37,7 @@ use crate::testing::addresses::{
 };
 use crate::testing::calls::{bind, connect, connect_nonblocking, ioctl};
 use crate::testing::{
-    bind_request, close_request, interfaces, pipe, sockaddr_ax25, to_n0call, until,
+    bind_request, close_request, identity, interfaces, pipe, sockaddr_ax25, to_n0call, until,
 };
 
 const WAITING: Monotonic = Monotonic { nanoseconds: 0 };
@@ -112,7 +112,9 @@ fn service_path() -> (TempDir, PathBuf) {
 }
 
 async fn attached() -> watch::Receiver<Option<packet::Handle>> {
-    attached_to(Double::default()).await
+    let (double, recorder) = Double::recording();
+    recorder.identity_as(identity());
+    attached_to(double).await
 }
 
 async fn attached_to(double: Double) -> watch::Receiver<Option<packet::Handle>> {
@@ -129,6 +131,7 @@ async fn lsockemud() -> Lsockemud {
 
 async fn recorded_with_users(users: Vec<User>) -> (Lsockemud, Recorder) {
     let (double, recorder) = Double::recording();
+    recorder.identity_as(identity());
     let (directory, path) = service_path();
     (
         Lsockemud::start(directory, path, attached_to(double).await, users, Neighbors::default())
@@ -143,6 +146,7 @@ async fn recorded() -> (Lsockemud, Recorder) {
 
 async fn recorded_with_neighbors(neighbors: Neighbors) -> (Lsockemud, Recorder) {
     let (double, recorder) = Double::recording();
+    recorder.identity_as(identity());
     let (directory, path) = service_path();
     let packetd = attached_to(double).await;
     (Lsockemud::start(directory, path, packetd, Vec::new(), neighbors).await, recorder)

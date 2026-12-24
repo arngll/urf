@@ -4,7 +4,7 @@ use rax25_testkit::program::Linking;
 use urf::packet::double::Double;
 
 use crate::SOURCES;
-use crate::calls::at_nr0;
+use crate::calls::at_every_interface;
 use crate::lsockemud::{Daemon, Packetd};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -17,7 +17,7 @@ interface "ax1" { ax25 { port "hf"; id "KZ2X-3"; }; }
 fn a_port_loader_finds_the_configured_ax25_interfaces_through_proc_net_dev_and_siocgifhwaddr() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (double, recorder) = Double::recording();
-    recorder.identity_as(at_nr0());
+    recorder.identity_as(at_every_interface());
     let packetd = runtime.block_on(Packetd::serve(double));
     let lsockemud = Daemon::start(&packetd, INTERFACES, "ax0");
     let program = SOURCES.build("port_loader.c", Linking::Linked).start(lsockemud.path(), &[]);

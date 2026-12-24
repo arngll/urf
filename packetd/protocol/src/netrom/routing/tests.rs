@@ -668,7 +668,7 @@ fn another_alias_for_the_nodes_address_is_an_entry_beside_the_one_it_was_configu
     t.withdraw(id("NJ7P"), alias("NJCHAT"));
     t.withdraw(id("NJ7P"), alias("NJBBS"));
     assert_eq!(t.nodes_for(1, 236), vec![Nodes { alias: alias("NJ7P"), entries: vec![] }.encode()]);
-    assert!(t.is_local(id("NJ7P")), "the node is still itself");
+    assert!(t.is_our_own(id("NJ7P")), "the node is still itself");
 }
 
 #[test]
@@ -703,11 +703,9 @@ fn every_alias_of_an_address_is_advertised_at_its_own_quality_until_it_is_withdr
     t.withdraw(id("KZ2X-3"), alias("KZBBS"));
     assert_eq!(advertised(&t), [entry("KZCHAT", 255), entry("KZNODE", 150)]);
     assert_eq!(here(&t, "KZBBS"), None);
-    assert!(t.is_local(id("KZ2X-3")));
     t.withdraw(id("KZ2X-3"), alias("KZCHAT"));
     t.withdraw(id("KZ2X-3"), alias("KZNODE"));
     assert_eq!(advertised(&t), []);
-    assert!(!t.is_local(id("KZ2X-3")));
 }
 
 #[test]
@@ -788,10 +786,11 @@ fn an_alias_is_the_node_advertising_it_with_the_best_route() {
 #[test]
 fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     let mut t = table();
+    t.own_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
-    assert!(t.is_local(id("NJ7P-2")));
-    assert!(t.is_local(id("NJ7P")));
-    assert!(!t.is_local(id("W1AW")));
+    assert!(t.is_our_own(id("NJ7P-2")));
+    assert!(t.is_our_own(id("NJ7P")));
+    assert!(!t.is_our_own(id("W1AW")));
     assert_eq!(
         parse_all(&t.nodes_for(1, 236)),
         vec![NodesEntry {
@@ -817,7 +816,7 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
         parse_all(&t.nodes_for(2, 236)).into_iter().map(|e| e.destination).collect();
     assert_eq!(advertised, vec![id("NJ7P-2"), id("VK2RZA"), id("W1AW")]);
     t.withdraw(id("NJ7P-2"), alias("BBS"));
-    assert!(!t.is_local(id("NJ7P-2")));
+    assert!(t.is_our_own(id("NJ7P-2")), "whatever is advertised there");
     assert_eq!(parse_all(&t.nodes_for(1, 236)).len(), 2);
 }
 
@@ -1335,10 +1334,10 @@ fn an_application_is_told_negative_when_its_last_alias_is_withdrawn_but_the_node
 #[test]
 fn an_address_an_application_is_advertised_at_is_told_as_ours_alone() {
     let (mut t, b) = told_of_nj7p_2(100);
+    t.own_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
     let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
     assert_eq!(told(&t.rifs_for(b, Telling::Everything, 236)), ours);
-    t.own_are([id("NJ7P-2")].into());
     assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
 }
 
@@ -1617,8 +1616,8 @@ fn a_listed_address_is_local_and_told_to_no_neighbor() {
     let to = via("VK2RZA", 1);
     t.interlink(to, peer(20), PORT);
     t.own_are([id("NJ7P-2"), id("NJ7P-3")].into());
-    assert!(t.is_local(id("NJ7P-2")));
-    assert!(t.is_local(id("NJ7P-3")));
+    assert!(t.is_our_own(id("NJ7P-2")));
+    assert!(t.is_our_own(id("NJ7P-3")));
     assert_eq!(parse_all(&t.nodes_for(1, 236)), []);
     assert_eq!(told(&t.rifs_for(to, Telling::Everything, 236)), [(id("NJ7P"), 1, 1)]);
 }
@@ -1632,7 +1631,7 @@ fn an_address_takes_routes_again_once_it_is_not_listed() {
     t.heard_nodes(from, PORT, &heard);
     assert_eq!(qualities(&t, "NJ7P-2"), []);
     t.own_are([].into());
-    assert!(!t.is_local(id("NJ7P-2")));
+    assert!(!t.is_our_own(id("NJ7P-2")));
     t.heard_nodes(from, PORT, &heard);
     assert_eq!(qualities(&t, "NJ7P-2"), [(from, 199)]);
 }
@@ -1675,6 +1674,18 @@ fn a_frame_to_a_listed_address_is_local_and_one_from_it_makes_no_destination() {
     t.route(frame("NJ7P-2", "NJ7P", 7));
     t.learn(id("NJ7P-2"), via("VK2RZA", 1), PORT);
     assert_eq!(t.find("NJ7P-2"), None);
+}
+
+#[test]
+fn an_alias_makes_the_address_it_is_advertised_for_none_of_ours() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.advertise(id("KZ2X-3"), alias("KZCHAT"), q(200));
+    assert!(!t.is_our_own(id("KZ2X-3")));
+    t.heard_nodes(from, PORT, &nodes(vec![entry("KZ2X-3", "KZ2X-3", 200)]));
+    assert_eq!(qualities(&t, "KZ2X-3"), [(from, 199)]);
+    assert_eq!(t.route(frame("W1AW", "KZ2X-9", 7)), Routed::NoRoute);
+    assert!(matches!(t.route(frame("W1AW", "KZ2X-3", 7)), Routed::Forward { .. }));
 }
 
 #[test]

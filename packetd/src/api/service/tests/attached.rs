@@ -65,7 +65,7 @@ impl Attachment {
         let netrom = config.netrom.as_ref().map(|netrom| &netrom.id);
         let listeners = Listeners::new(&config.station.id, netrom, &destinations);
         let (events, monitor) = broadcast::channel(64);
-        let identity = urf::packetd::identity(&config);
+        let identity = urf::packetd::identity(&config, &listeners);
         let protocol = Attached::bring_up(control, &at.clone().into(), listeners, identity, events);
         let (arrived, calls) = mpsc::unbounded_channel();
         protocol.listen(Arc::new(Recorder(arrived)));
@@ -223,7 +223,9 @@ async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
     let station = station_with(true, true);
     let at = station.serve().await;
     let client = client::registered(&at).await;
-    let attached = Attachment::to(&station, &at, IDENTITY).await;
+    let identity = IDENTITY
+        .replace("alias", "own_address \"KZ2X-7\"\n    own_address \"KZXCHT-2\"\n    alias");
+    let attached = Attachment::to(&station, &at, &identity).await;
     let advertisement = |alias: &str| netrom::Advertisement {
         alias: Alias::new(alias).unwrap(),
         quality: Quality::new(255).unwrap(),

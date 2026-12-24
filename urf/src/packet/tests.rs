@@ -13,6 +13,7 @@ fn a_status_is_a_lost_connection_a_lost_registration_an_ended_object_or_a_refusa
         (ErrorReason::Stopping, Fault::Lost),
         (ErrorReason::Malformed, Fault::Refused),
         (ErrorReason::InUse, Fault::Refused),
+        (ErrorReason::AddressNotAvailable, Fault::Refused),
     ];
     for (reason, fault) in cases {
         assert_eq!(Fault::from(&refused(reason, "")), fault, "{reason:?}");
@@ -518,10 +519,17 @@ mod datagrams {
     use crate::types::station::testing::id;
     use crate::wire::calls::{Bind, Netrom};
     use crate::wire::netrom::{self, ClientFamily, Families};
+    use crate::wire::station::Identity;
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
         Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn n7lem() -> Identity {
+        let address = id("N7LEM");
+        let node = netrom::Node { address, alias: None, own_addresses: Default::default() };
+        Identity { netrom: Some(node), ..Default::default() }
     }
 
     fn datagrams() -> Bind<Netrom> {
@@ -542,6 +550,7 @@ mod datagrams {
     #[tokio::test]
     async fn a_netrom_bind_is_recorded_and_a_datagram_fed_arrives() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(n7lem());
         let client = client(double).await;
         let mut endpoint = client.bind::<Netrom>(datagrams()).await.unwrap();
         let bound = v1::BindRequest {
@@ -589,6 +598,7 @@ mod netrom_calls {
     use crate::wire::ax25::NeighborLinked;
     use crate::wire::calls::{Bind, Cause, Netrom};
     use crate::wire::link::{Link, Medium};
+    use crate::wire::station::Identity;
     use crate::wire::{Bounded, Local, Settings, netrom};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -596,6 +606,12 @@ mod netrom_calls {
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
         Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
+    }
+
+    fn kz2x() -> Identity {
+        let own_addresses = [id("KZ2X-3")].into();
+        let node = netrom::Node { address: id("KZ2X"), alias: None, own_addresses };
+        Identity { netrom: Some(node), ..Default::default() }
     }
 
     fn name() -> netrom::Name {
@@ -657,6 +673,7 @@ mod netrom_calls {
     #[tokio::test]
     async fn a_netrom_connect_is_recorded_and_its_circuit_carries_takes_options_and_disconnects() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(kz2x());
         recorder.netrom_circuits_as(Some(established()));
         let client = client(double).await;
         let endpoint = bound(&client).await;
@@ -688,6 +705,7 @@ mod netrom_calls {
     async fn a_netrom_connect_with_no_circuit_set_is_refused_and_one_to_a_node_without_a_route_has_no_route()
      {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(kz2x());
         recorder.no_route_to(vec![id("K1ABC-4")]);
         let client = client(double).await;
         let endpoint = bound(&client).await;
@@ -705,6 +723,7 @@ mod netrom_calls {
     #[tokio::test]
     async fn a_call_to_a_node_or_alias_names_its_user_and_is_placed_from_no_address() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(kz2x());
         recorder.netrom_circuits_as(Some(established()));
         recorder.no_route_to(vec![id("KZXBBS")]);
         let client = client(double).await;
@@ -725,6 +744,7 @@ mod netrom_calls {
     #[tokio::test]
     async fn a_held_netrom_call_connects_or_fails_when_the_test_says() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(kz2x());
         recorder.netrom_circuits_as(Some(established()));
         recorder.hold_calls();
         let client = client(double).await;
@@ -758,6 +778,7 @@ mod netrom_calls {
     #[tokio::test]
     async fn a_netrom_ring_answered_is_recorded_and_its_circuit_carries() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(kz2x());
         recorder.netrom_circuits_as(Some(established()));
         let client = client(double).await;
         let mut endpoint = bound(&client).await;
@@ -786,6 +807,7 @@ mod rose_calls {
 
     use bytes::Bytes;
     use packet_api::v1;
+    use packet_api::v1::ErrorReason;
 
     use crate::codec::rose::packet::InterruptData;
     use crate::packet::double::{Double, Recorder, serve_at};
@@ -809,6 +831,17 @@ mod rose_calls {
 
     fn at(digits: &str) -> Station {
         Station { address: Address::parse_str(digits).unwrap(), ax25: id("IP") }
+    }
+
+    fn identity() -> Identity {
+        let Station { address, .. } = at("2403110100");
+        let node = Node {
+            ax25: id("KZ2X-1"),
+            address,
+            coverage: Vec::new(),
+            far_ends: Default::default(),
+        };
+        Identity { rose: Some(node), ..Default::default() }
     }
 
     fn name() -> rose::Name {
@@ -848,6 +881,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_bind_lists_its_identifiers() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         bound(&recorder, &client).await;
         let bind = Bind::<Rose> { name: name(), backlog: None, answer_time: None };
@@ -859,6 +893,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_connect_is_recorded_with_its_user_data_and_carries() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let dial = rose::Dial {
@@ -888,6 +923,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_ring_answered_carries_data_and_qualified_data() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let mut endpoint = bound(&recorder, &client).await;
         let caller = rose::Caller {
@@ -943,6 +979,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_circuit_records_qualified_data_options_and_the_clear_it_is_disconnected_with() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
@@ -974,6 +1011,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_circuit_sends_interrupts_has_each_answered_and_hears_the_far_ends() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
@@ -990,6 +1028,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_call_with_no_circuit_set_is_cleared_with_the_cause_the_test_gives() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = client
             .bind::<Rose>(Bind { name: name(), backlog: None, answer_time: None })
@@ -1010,6 +1049,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_held_rose_call_connects_when_the_test_says() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         recorder.hold_calls();
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
@@ -1023,6 +1063,7 @@ mod rose_calls {
     #[tokio::test]
     async fn a_rose_circuit_is_told_of_a_reset_with_its_cause() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
@@ -1034,6 +1075,7 @@ mod rose_calls {
     #[tokio::test]
     async fn after_a_reset_what_is_written_is_cut_at_the_largest_packet_the_circuit_takes_now() {
         let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
         recorder.figures_as(Some(Figures::default()));
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
@@ -1063,6 +1105,21 @@ mod rose_calls {
         let client = client(double).await;
         let configuration = client.configuration().await.unwrap();
         assert_eq!(configuration.identity, identity);
+    }
+
+    #[tokio::test]
+    async fn a_double_refuses_a_name_that_is_none_of_the_stations_as_packetd_does() {
+        let (double, recorder) = Double::recording();
+        let client = client(double).await;
+        let refused = async |asked: rose::Name| {
+            let bind = Bind { name: asked, backlog: None, answer_time: None };
+            client.bind::<Rose>(bind).await.err().map(|why| why.reason())
+        };
+        let elsewhere = rose::Name::new(at("2403110200"));
+        assert_eq!(refused(name()).await, Some(Some(ErrorReason::NotConfigured)));
+        recorder.identity_as(identity());
+        assert_eq!(refused(elsewhere).await, Some(Some(ErrorReason::AddressNotAvailable)));
+        assert_eq!(refused(name()).await, None);
     }
 }
 

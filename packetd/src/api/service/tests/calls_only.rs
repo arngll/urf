@@ -41,8 +41,8 @@ fn seq(n: u8) -> Seq {
     Seq::new(n, Modulus::Mod8).unwrap()
 }
 
-fn netrom_frame(from: &str, info: &'static [u8]) -> Frame {
-    let info = Bytes::from_static(info);
+pub(super) fn netrom_frame(from: &str, info: impl Into<Bytes>) -> Frame {
+    let info = info.into();
     Frame::command_i(id(NODE), id(from), seq(0), seq(0), Poll::NoPoll, Pid::NetRom, info)
 }
 
@@ -53,7 +53,7 @@ impl Station {
         self.is_linked_to(NEIGHBOR).await;
     }
 
-    async fn learns(&self, neighbor: &str, destination: &str) {
+    pub(super) async fn learns(&self, neighbor: &str, destination: &str) {
         self.hears(&nodes_naming(neighbor, destination));
         self.until("the broadcast is heard", async || self.knows(destination).await.then_some(()))
             .await;
@@ -72,7 +72,7 @@ impl Station {
         .await
     }
 
-    async fn is_linked_to(&self, neighbor: &str) {
+    pub(super) async fn is_linked_to(&self, neighbor: &str) {
         self.hears(&sabm(neighbor, NODE));
         let accepts = |frame: &Frame| {
             let ControlField::U { kind, .. } = frame.control() else { return false };
@@ -81,7 +81,7 @@ impl Station {
         self.sends_frame(accepts).await;
     }
 
-    async fn sends_netrom(&self, neighbor: &str) -> Bytes {
+    pub(super) async fn sends_netrom(&self, neighbor: &str) -> Bytes {
         let carries = |frame: &Frame| {
             *frame.dst_id() == id(neighbor)
                 && matches!(frame.control(), ControlField::I { .. })
@@ -122,6 +122,7 @@ async fn two_clients_place_calls_for_one_user_from_endpoints_with_no_address() {
 async fn an_endpoint_with_no_address_hears_no_calls_and_is_closed_as_any_other() {
     let station = station_with(true, false);
     let client = station.registered().await;
+    station.configure(&client, node(), None).await.unwrap();
     let bound = station.bind_calls_only(&client).await.unwrap();
     let refused = station.listen_netrom(&client, &bound.endpoint).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::Malformed);
@@ -135,6 +136,7 @@ async fn an_endpoint_with_no_address_hears_no_calls_and_is_closed_as_any_other()
 async fn an_endpoint_with_no_address_is_no_loopback_route() {
     let station = station_with(true, false);
     let client = station.registered().await;
+    station.configure(&client, node(), None).await.unwrap();
     station.bind_calls_only(&client).await.unwrap();
     let reply = station.service.route_stat(from(&client, v1::RouteStatRequest {})).await.unwrap();
     let routes = station_wire::Routes::try_from(reply.into_inner()).unwrap();
@@ -164,7 +166,7 @@ async fn a_node_named_as_a_user_with_a_call_out_keeps_its_route_and_its_frames_g
     station.is_linked_to("K1ABC").await;
     station.hears(&netrom_frame(
         "K1ABC",
-        &[
+        vec![
             0x96, 0x62, 0x82, 0x84, 0x86, 0x40, 0x60, 0xae, 0x62, 0x82, 0x84, 0x86, 0x40, 0x61,
             0x05, 0x05, 0x09, 0x00, 0x00, 0x05, 0xde, 0xad,
         ],

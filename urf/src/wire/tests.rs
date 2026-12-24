@@ -1560,6 +1560,7 @@ fn each_reason_has_the_status_the_interface_gives_it() {
         (ErrorReason::StaleInstance, "STALE_INSTANCE", Code::FailedPrecondition),
         (ErrorReason::NotConfigured, "NOT_CONFIGURED", Code::FailedPrecondition),
         (ErrorReason::NeighborInUse, "NEIGHBOR_IN_USE", Code::FailedPrecondition),
+        (ErrorReason::AddressNotAvailable, "ADDRESS_NOT_AVAILABLE", Code::FailedPrecondition),
         (ErrorReason::UnknownDescriptor, "UNKNOWN_DESCRIPTOR", Code::NotFound),
         (ErrorReason::Ended, "ENDED", Code::NotFound),
         (ErrorReason::NeighborNotFound, "NEIGHBOR_NOT_FOUND", Code::NotFound),

@@ -15,9 +15,8 @@ use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::link::{Link, Medium};
 use urf::wire::rose::{
-    self as wire, Caller, Cause, Cleared, Established, Node, Path as Digipeaters, UserData,
+    self as wire, Caller, Cause, Cleared, Established, Path as Digipeaters, UserData,
 };
-use urf::wire::station::Identity;
 
 use crate::answers::hello_answered;
 use crate::calls::{
@@ -74,20 +73,7 @@ fn caller() -> Caller {
 }
 
 fn serving() -> Station {
-    let daemon = Station::serving(ROSE0, "rose0");
-    let node = Node {
-        ax25: id("KZ2X"),
-        address: Address::parse_str("3100123456").unwrap(),
-        coverage: Vec::new(),
-        far_ends: Default::default(),
-    };
-    daemon.recorder.identity_as(Identity {
-        netrom: None,
-        rose: Some(node),
-        arngll: None,
-        ports: Vec::new(),
-    });
-    daemon
+    Station::serving(ROSE0, "rose0")
 }
 
 fn x121(dnic: &str, number: &str) -> v1::rose::Address {

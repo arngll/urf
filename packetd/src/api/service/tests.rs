@@ -539,20 +539,14 @@ async fn a_connect_names_a_pid_its_endpoint_lists() {
 #[tokio::test]
 async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_own() {
     let station = station_with(true, false);
-    let node = crate::identity::NetromNode {
-        address: id("NJ7P"),
-        alias: Alias::new("OZARK").unwrap(),
-        own_addresses: Default::default(),
-    };
-    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
-    station.stack.configure(None, identity).unwrap();
     let [stationd, ipgated, other] =
         [station.registered().await, station.registered().await, station.registered().await];
+    station.configure(&other, netrom_at(&["NJ7P-9"]), None).await.unwrap();
     station.bind_netrom(&stationd, "NJ7P", &[]).await.unwrap();
     station.bind_datagrams(&ipgated, "NJ7P").await.unwrap();
     let refused = station.bind_datagrams(&other, "NJ7P").await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
-    let refused = station.bind_datagrams(&other, "KZ2X").await.unwrap_err();
+    let refused = station.bind_datagrams(&other, "NJ7P-9").await.unwrap_err();
     assert_eq!(
         (reason(&refused), refused.message()),
         (
@@ -566,14 +560,8 @@ async fn a_datagram_endpoint_is_bound_at_the_nodes_address_beside_the_stations_o
 async fn a_datagram_is_sent_only_from_an_endpoint_that_lists_its_family_and_only_where_there_is_a_route()
  {
     let station = station_with(true, false);
-    let node = crate::identity::NetromNode {
-        address: id("NJ7P"),
-        alias: Alias::new("OZARK").unwrap(),
-        own_addresses: Default::default(),
-    };
-    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
-    station.stack.configure(None, identity).unwrap();
     let (ipgated, other) = (station.registered().await, station.registered().await);
+    station.configure(&other, netrom_at(&[]), None).await.unwrap();
     station.bind_datagrams(&ipgated, "NJ7P").await.unwrap();
     let datagram = netrom::Send {
         source: id("NJ7P"),
@@ -1225,6 +1213,7 @@ fn held<S: Send + 'static>() -> (Held<S>, Abandoning) {
 async fn a_netrom_call_says_who_calls_and_through_whom() {
     let mut station = station_with(true, false);
     let client = station.registered().await;
+    station.configure(&client, netrom_at(&["KZ2X-7"]), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
     assert_eq!((bound.backlog, bound.answer_time), (16, Duration::from_secs(30)));
     let endpoint = Some(bound.endpoint.into());
@@ -1260,6 +1249,7 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
 async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let mut station = station_with(false, true);
     let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let name = rose::Name::new(rose::Station { address, ax25: id("KZ2X-7") });
     let asked = Bind::<Rose> { name: name.clone(), backlog: None, answer_time: None };
@@ -1320,6 +1310,7 @@ fn rose_address_alone(address: X121) -> v1::bind_request::Protocol {
 async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called() {
     let station = station_with(false, true);
     let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
@@ -1360,6 +1351,7 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
 async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
     let station = station_with(false, true);
     let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
@@ -1391,11 +1383,12 @@ async fn a_rose_call_that_gives_no_callsigns_rings_without_them() {
 async fn a_rose_address_alone_is_one_clients_and_a_callsign_there_another_clients() {
     let station = station_with(false, true);
     let (one, two) = (station.registered().await, station.registered().await);
+    station.configure(&one, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     station.bind(&one, rose_address_alone(address)).await.unwrap();
     let refused = station.bind(&two, rose_address_alone(address)).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
-    station.bind_rose(&two, rose::Station { address, ax25: id("KZ2X-7") }).await;
+    station.bind_rose(&two, rose::Station { address, ax25: id("KZ2X-7") }).await.unwrap();
     let elsewhere = X121::parse_str("2043651002").unwrap();
     station.bind(&two, rose_address_alone(elsewhere)).await.unwrap();
 }
@@ -1404,6 +1397,7 @@ async fn a_rose_address_alone_is_one_clients_and_a_callsign_there_another_client
 async fn a_rose_endpoint_that_names_no_callsign_places_no_calls() {
     let station = station_with(false, true);
     let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let bound = station.bind(&client, rose_address_alone(address)).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
@@ -1449,6 +1443,7 @@ fn accepts<S: Send + 'static>(
 async fn a_netrom_call_is_answered_with_the_options_its_answer_gives() {
     let station = station_with(true, false);
     let client = station.registered().await;
+    station.configure(&client, netrom_at(&["KZ2X-7"]), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
     let request =
         from(&client, v1::netrom::ListenRequest { endpoint: Some(bound.endpoint.into()) });
@@ -1485,6 +1480,7 @@ async fn a_netrom_call_is_answered_with_the_options_its_answer_gives() {
 async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() {
     let station = station_with(true, false);
     let client = station.registered().await;
+    station.configure(&client, netrom_at(&["KZ2X-7"]), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
     let request =
         from(&client, v1::netrom::ListenRequest { endpoint: Some(bound.endpoint.into()) });
@@ -1527,6 +1523,7 @@ async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() 
 async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let station = station_with(false, true);
     let client = station.registered().await;
+    station.configure(&client, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let calling = X121::parse_str("3100201002").unwrap();
     let name = rose::Name::new(rose::Station { address, ax25: id("KZ2X-7") });
@@ -1594,22 +1591,31 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
 async fn an_alias_is_advertised_for_one_callsign_and_never_the_nodes_own() {
     let station = station_with(true, false);
     let client = station.registered().await;
+    let further = ["KZ2X-7", "KZ2X-8", "KZ2X-9"];
+    station.configure(&client, netrom_at(&further), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &["CHAT"]).await.unwrap();
     let refused = station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::AliasInUse);
     let endpoint = v1::close_request::Endpoint::Netrom(bound.endpoint.into());
     assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
-
-    let node = crate::identity::NetromNode {
-        address: id("NJ7P"),
-        alias: Alias::new("OZARK").unwrap(),
-        own_addresses: Default::default(),
-    };
-    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
-    station.stack.configure(None, identity).unwrap();
     let refused = station.bind_netrom(&client, "KZ2X-9", &["OZARK"]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::AliasInUse);
+}
+
+fn further(addresses: &[&str]) -> station_wire::Identity {
+    let mut identity = identity();
+    let node = identity.netrom.as_mut().unwrap();
+    node.own_addresses = addresses.iter().copied().map(id).collect();
+    identity
+}
+
+fn netrom_at(addresses: &[&str]) -> station_wire::Identity {
+    station_wire::Identity { rose: None, ..further(addresses) }
+}
+
+fn rose_alone() -> station_wire::Identity {
+    station_wire::Identity { netrom: None, ..identity() }
 }
 
 fn identity() -> station_wire::Identity {
@@ -1742,19 +1748,23 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
 }
 
 #[tokio::test]
-async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
+async fn an_alias_bound_before_the_node_is_renamed_is_advertised_once_it_runs_again() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
+    let mut unnamed = further(&["KZ2X-7"]);
+    unnamed.netrom.as_mut().unwrap().alias = None;
+    station.configure(&client, unnamed, None).await.unwrap();
     let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
     let _chat = station.answers_netrom(&client, "KZ2X-7", &["CHAT"]).await;
-    station.configure(&client, identity(), None).await.unwrap();
+    station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
     let advertised = tokio::time::timeout(SOON, async {
         loop {
             let nodes = station
                 .vhf
                 .try_iter()
                 .map(|bytes| Frame::parse(&bytes).unwrap())
-                .find(|frame| *frame.dst_id() == id("NODES") && frame.info().len() > 7);
+                .filter(|frame| *frame.dst_id() == id("NODES") && frame.info().len() > 7)
+                .find(|frame| frame.info().starts_with(b"\xFFOZARK "));
             if let Some(nodes) = nodes {
                 return nodes.info().slice(1..20);
             }
@@ -1770,21 +1780,21 @@ async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
 async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
+    let named = |alias: &str| {
+        let mut identity = further(&["KZ2X-7", "KZ2X-8"]);
+        identity.netrom.as_mut().unwrap().alias = Alias::new(alias);
+        identity
+    };
+    station.configure(&client, named("BLUFF"), None).await.unwrap();
     let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
     let _ozark = station.answers_netrom(&client, "KZ2X-7", &["OZARK"]).await;
     let _chat = station.answers_netrom(&client, "KZ2X-8", &["CHAT"]).await;
-    station.configure(&client, identity(), None).await.unwrap();
+    station.configure(&client, named("OZARK"), None).await.unwrap();
     let entry = |call, alias: &str| (id(call), alias.to_owned());
     let chat = [entry("KZ2X-8", "CHAT")];
     assert_eq!(station.broadcast_as("OZARK", "CHAT").await, chat);
 
-    let node = netrom::Node {
-        address: id("NJ7P"),
-        alias: Alias::new("PINES"),
-        own_addresses: Default::default(),
-    };
-    let renamed = station_wire::Identity { netrom: Some(node), ..identity() };
-    station.configure(&client, renamed, None).await.unwrap();
+    station.configure(&client, named("PINES"), None).await.unwrap();
     let both = [entry("KZ2X-7", "OZARK"), entry("KZ2X-8", "CHAT")];
     assert_eq!(station.broadcast_as("PINES", "CHAT").await, both);
 }
@@ -1793,8 +1803,8 @@ async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
 async fn every_alias_of_an_address_is_broadcast_while_an_endpoint_naming_it_is_listened_on() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
+    station.configure(&client, further(&["KZ2X-3", "KZ2X-4"]), None).await.unwrap();
     let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
-    station.configure(&client, identity(), None).await.unwrap();
     let two = station.answers_netrom(&client, "KZ2X-3", &["KZCHAT", "KZBBS"]).await;
     let _others = station.answers_netrom(&client, "KZ2X-3", &["CHAT", "KZNODE"]).await;
     let unheard = station.bind_netrom(&client, "KZ2X-4", &["ATTIC"]).await.unwrap();
@@ -1884,7 +1894,7 @@ impl Station {
         client: &Client,
         dial: netrom::Dial,
     ) -> Result<Events<v1::netrom::ConnectEvent>, Status> {
-        let endpoint = self.bind_calls_only(client).await.unwrap().endpoint;
+        let endpoint = self.bind_calls_only(client).await?.endpoint;
         self.connect_netrom(client, endpoint, dial).await
     }
 
@@ -1899,11 +1909,27 @@ impl Station {
         Ok(placed.await?.into_inner())
     }
 
-    async fn bind_rose(&self, client: &Client, name: rose::Station) -> Endpoint<Rose> {
+    async fn bind_rose(
+        &self,
+        client: &Client,
+        name: rose::Station,
+    ) -> Result<Endpoint<Rose>, Status> {
         let asked = Bind::<Rose> { name: rose::Name::new(name), backlog: None, answer_time: None };
-        let bound = self.bind(client, v1::bind_request::Protocol::Rose(asked.into())).await;
-        let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
-        Bound::<Rose>::try_from(bound).unwrap().endpoint
+        match self.bind(client, v1::bind_request::Protocol::Rose(asked.into())).await? {
+            v1::bound::Protocol::Rose(bound) => {
+                Ok(Bound::<Rose>::try_from(bound).unwrap().endpoint)
+            }
+            other => panic!("bound {other:?}"),
+        }
+    }
+
+    async fn listen_rose(
+        &self,
+        client: &Client,
+        endpoint: Endpoint<Rose>,
+    ) -> Events<v1::rose::ListenEvent> {
+        let request = from(client, v1::rose::ListenRequest { endpoint: Some(endpoint.into()) });
+        rose_server::Rose::listen(&self.service, request).await.unwrap().into_inner()
     }
 
     async fn dial_rose(
@@ -1912,7 +1938,7 @@ impl Station {
         source: rose::Station,
         dial: rose::Dial,
     ) -> Result<Events<v1::rose::ConnectEvent>, Status> {
-        let endpoint = self.bind_rose(client, source).await;
+        let endpoint = self.bind_rose(client, source).await?;
         let asked = ConnectRequest::<Rose> { endpoint, dial };
         let placed = rose_server::Rose::connect(&self.service, from(client, asked.into()));
         Ok(placed.await?.into_inner())
@@ -2219,7 +2245,7 @@ async fn a_netrom_call_says_which_node_it_reached() {
     let alias = || netrom::Called::Alias(Alias::new("KZXBBS").unwrap());
     let refused = station.dial_netrom(&client, to_node(alias())).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::NotConfigured);
-    station.configure(&client, identity(), None).await.unwrap();
+    station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &["KZXBBS"]).await.unwrap();
     let mut listening = station.listen_netrom(&client, &bound.endpoint).await.unwrap();
     let mut events = station.dial_netrom(&client, to_node(alias())).await.unwrap();
@@ -2255,10 +2281,8 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     station.configure(&client, identity(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let name = rose::Station { address, ax25: id("KZ2X-7") };
-    let endpoint = Some(station.bind_rose(&client, name).await.into());
-    let listening = from(&client, v1::rose::ListenRequest { endpoint });
-    let listening = rose_server::Rose::listen(&station.service, listening).await;
-    let mut listening = listening.unwrap().into_inner();
+    let endpoint = station.bind_rose(&client, name).await.unwrap();
+    let mut listening = station.listen_rose(&client, endpoint).await;
     let dial = rose::Dial {
         destination: address,
         called: Some(id("KZ2X-7")),
@@ -2269,7 +2293,7 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     let elsewhere = X121::parse_str("2043651009").unwrap();
     let source = rose::Station { address: elsewhere, ax25: id("N7LEM") };
     let refused = station.dial_rose(&client, source, dial.clone()).await;
-    assert_eq!(reason(&refused.err().unwrap()), ErrorReason::NotConfigured);
+    assert_eq!(reason(&refused.err().unwrap()), ErrorReason::AddressNotAvailable);
     let covered = X121::parse_str("2043651002").unwrap();
     let source = rose::Station { address: covered, ..source };
     let mut events = station.dial_rose(&client, source, dial).await.unwrap();

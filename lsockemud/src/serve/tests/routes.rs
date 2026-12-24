@@ -86,6 +86,7 @@ fn route_to_far() -> Route {
 
 async fn with_neighbor_table() -> (Lsockemud, Recorder) {
     let (double, recorder) = Double::recording();
+    recorder.identity_as(identity());
     recorder.neighbors_as(Vec::new());
     let (directory, path) = service_path();
     let at = SocketPath::new(directory.path().join("control.sock")).unwrap();
