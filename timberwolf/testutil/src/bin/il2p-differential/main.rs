@@ -24,7 +24,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_distr::{Bernoulli, Distribution};
 use reference::Reference;
 use serde_json::{Value, json};
-use twl2::il2p::{Il2pDecoder, TrailingCrc};
+use twl2::il2p::{FecLevelBit, Il2pDecoder, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
 const SYNC_TOLERANCE: u32 = 2;
@@ -52,7 +52,7 @@ fn compare(
     class: Class,
     packet: &[u8],
 ) -> Result<Vec<&'static str>, Box<dyn Error>> {
-    let ours = il2p_encode(packet, TrailingCrc::Present)?;
+    let ours = il2p_encode(packet, TrailingCrc::Present, FecLevelBit::Clear)?;
     let theirs = reference.encode(packet)?;
     let type_0 = match class {
         Class::Disputed => Some(reference.encode_type_0(packet)?),

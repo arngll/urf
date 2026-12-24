@@ -73,6 +73,7 @@ pub struct ChannelConfig {
     pub modulations: Vec<ModulationConfig>,
     /// Framing types active on this channel.
     pub framings: Vec<Framing>,
+    pub il2p_fec_level_bit: FecLevelBit,
     /// PTT control method.  Default is NoOp (receive-only).
     pub ptt: PttConfig,
     /// DCD deassert hold time.  If `None`, it is chosen at channel startup
@@ -216,7 +217,7 @@ impl ModulationConfig {
     }
 }
 
-pub use twl2::il2p::TrailingCrc;
+pub use twl2::il2p::{FecLevelBit, TrailingCrc};
 pub use twmodem::framing::Framing;
 
 impl DaemonConfig {
@@ -353,6 +354,8 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             id
         );
 
+        let il2p_fec_level_bit = parse_il2p_fec_level_bit(children, &id, &framings)?;
+
         // 802.15.4 requires O-QPSK (it uses DSSS at the PHY layer).
         if framings.contains(&Framing::Ieee802154) {
             let has_oqpsk = modulations.iter().any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
@@ -372,6 +375,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             sample_rate,
             modulations,
             framings,
+            il2p_fec_level_bit,
             ptt,
             dcd_hold,
             tx_delay,
@@ -520,6 +524,26 @@ fn duration(
     let dur = humantime::parse_duration(s)
         .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
     Ok(Some(dur))
+}
+
+fn parse_il2p_fec_level_bit(
+    channel_children: &KdlDocument,
+    id: &str,
+    framings: &[Framing],
+) -> Result<FecLevelBit> {
+    let Some(v) = channel_children.get_arg("il2p-max-fec-bit") else {
+        return Ok(FecLevelBit::Clear);
+    };
+    ensure!(
+        framings.iter().any(|framing| matches!(framing, Framing::Il2p(_))),
+        "channel '{}': il2p-max-fec-bit requires framing 'il2p' or 'il2pc'",
+        id
+    );
+    match v.as_bool() {
+        Some(true) => Ok(FecLevelBit::Set),
+        Some(false) => Ok(FecLevelBit::Clear),
+        None => bail!("channel '{}': il2p-max-fec-bit must be #true or #false", id),
+    }
 }
 
 fn parse_access(channel_children: &KdlDocument, id: &str) -> Result<Access> {

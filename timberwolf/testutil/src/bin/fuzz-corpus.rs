@@ -17,7 +17,7 @@ use twl2::fx25::TAGS;
 use twl2::fx25_encode::{fx25_encode, select_tag};
 use twl2::hdlc_encode::hdlc_encode;
 use twl2::ieee802154::Ieee802154Encoder;
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::fec::ldpc::{self, LDPCCode};
@@ -62,7 +62,7 @@ fn soft(bit: bool) -> f32 {
 fn burst(framing: Framing, modulation: Modulation) -> Result<Vec<bool>, String> {
     Ok(framing::burst(
         &framing::preamble(framing, modulation, None),
-        &[framing::frame(&FRAME, framing)?],
+        &[framing::frame(&FRAME, framing, FecLevelBit::Clear)?],
         &framing::tail(framing, modulation, None),
     ))
 }
@@ -97,7 +97,8 @@ fn rs_fx25() -> Result<Vec<u8>, String> {
 /// Returns FRAME's 15-byte IL2P header block, preceded by the byte that
 /// selects IL2P's two-root code and the length byte that means 15.
 fn rs_il2p() -> Result<Vec<u8>, String> {
-    let wire = il2p_encode(&FRAME, TrailingCrc::Absent).map_err(|e| e.to_string())?;
+    let wire =
+        il2p_encode(&FRAME, TrailingCrc::Absent, FecLevelBit::Clear).map_err(|e| e.to_string())?;
     Ok([vec![1, 12], wire[3..18].to_vec()].concat())
 }
 
@@ -112,7 +113,7 @@ fn chase() -> Vec<u8> {
 }
 
 fn viterbi() -> Vec<u8> {
-    let bits = framing::frame(&FRAME, Framing::Hdlc).unwrap_or_default();
+    let bits = framing::frame(&FRAME, Framing::Hdlc, FecLevelBit::Clear).unwrap_or_default();
     floats(viterbi::encode(&bits).into_iter().flat_map(|(a, b)| [soft(a), soft(b)]))
 }
 
@@ -166,7 +167,7 @@ type Seed = (&'static str, &'static str, Vec<u8>);
 /// Returns the bits of FRAME as sent with `framing`, packed the way the
 /// fuzz targets unpack them.
 fn framed(framing: Framing) -> Result<Vec<u8>, String> {
-    Ok(packed(&framing::frame(&FRAME, framing)?))
+    Ok(packed(&framing::frame(&FRAME, framing, FecLevelBit::Clear)?))
 }
 
 /// Returns the seeds for the targets that decode frames and codewords.

@@ -115,6 +115,7 @@ pub struct Transmitting {
     pub stream: StreamConfig,
     pub tx_delay: Option<std::time::Duration>,
     pub tx_tail: Option<std::time::Duration>,
+    pub il2p_fec_level_bit: config::FecLevelBit,
 }
 
 /// The longest time that PTT stays keyed for one transmission.  This is the
@@ -260,6 +261,7 @@ fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: I
 struct Burst {
     modulation: Modulation,
     framing: config::Framing,
+    il2p_fec_level_bit: config::FecLevelBit,
     air: twmodem::channel::Modulation,
     preamble: Vec<bool>,
     tail: Vec<bool>,
@@ -286,6 +288,7 @@ impl Burst {
         let mut burst = Self {
             modulation: request.modulation,
             framing: request.framing,
+            il2p_fec_level_bit: channel.il2p_fec_level_bit,
             air,
             preamble: framing::preamble(request.framing, air, channel.tx_delay),
             tail: framing::tail(request.framing, air, channel.tx_tail),
@@ -323,7 +326,7 @@ impl Burst {
         if (request.modulation, request.framing) != (self.modulation, self.framing) {
             return Some(request);
         }
-        let frame = match framing::frame(&request.payload, self.framing) {
+        let frame = match framing::frame(&request.payload, self.framing, self.il2p_fec_level_bit) {
             Ok(frame) => frame,
             Err(error) => {
                 let _ = request.reply.send(TxResult::Error(error));

@@ -106,6 +106,12 @@ impl TrailingCrc {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FecLevelBit {
+    Clear,
+    Set,
+}
+
 /// A decoded IL2P frame.
 #[derive(Debug, Clone)]
 pub struct Il2pFrame {

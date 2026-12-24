@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twmodem::channel::receive::Receiver;
 use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing::{self, Framing};
@@ -65,7 +65,10 @@ fn transmission(modulation: Modulation, framings: &[Framing]) -> Signal {
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
     let mut bursts = framings.iter().map(|&framing| {
         let frames: Vec<Vec<bool>> = (0..4)
-            .map(|index| framing::frame(&payload(index), framing).expect("the frame encodes"))
+            .map(|index| {
+                framing::frame(&payload(index), framing, FecLevelBit::Clear)
+                    .expect("the frame encodes")
+            })
             .collect();
         let bits = framing::burst(
             &framing::preamble(framing, modulation, None),

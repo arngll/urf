@@ -3,12 +3,14 @@
 //! Encodes the payload of a gRPC transmit request as the TX thread does: it
 //! is framed, given the framing's preamble and tail, and modulated. The
 //! first byte selects the modulation, the PSK mode and code, the framing,
-//! and whether IL2P has its trailing CRC. The rest is the payload.
+//! whether IL2P has its trailing CRC, and IL2P's old FEC level bit. The
+//! rest is the payload.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use timberwolf_fuzz::{framings, trailing_crc};
+use twl2::il2p::FecLevelBit;
 use twmodem::channel::{Modulation, Tx};
 use twmodem::framing;
 use twmodem::psk::Mode;
@@ -33,7 +35,8 @@ fuzz_target!(|data: &[u8]| {
     };
     let modulation = modulation(*selector);
     let framing = framings(trailing_crc(selector >> 4))[usize::from(selector >> 2) % 4];
-    let Ok(frame) = framing::frame(payload, framing) else {
+    let fec_level_bit = if selector & 0x80 == 0 { FecLevelBit::Clear } else { FecLevelBit::Set };
+    let Ok(frame) = framing::frame(payload, framing, fec_level_bit) else {
         return;
     };
     let bits = framing::burst(

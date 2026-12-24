@@ -263,6 +263,7 @@ async fn main() -> Result<()> {
             let tx_modulations = ch.modulations.clone();
             let tx_delay = ch.tx_delay;
             let tx_tail = ch.tx_tail;
+            let il2p_fec_level_bit = ch.il2p_fec_level_bit;
             let transmitter = tx_thread::Transmitter::new(
                 ch.access,
                 dcd_active.clone(),
@@ -282,6 +283,7 @@ async fn main() -> Result<()> {
                             stream,
                             tx_delay,
                             tx_tail,
+                            il2p_fec_level_bit,
                         },
                         transmitter,
                         &tx_recv,

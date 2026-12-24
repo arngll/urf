@@ -55,6 +55,12 @@ channel "vhf" {
     // Use "il2pc" in place of "il2p" to send and expect IL2P's trailing
     // CRC, as NinoTNC's IL2Pc modes do.  Both stations must use the same
     // one.
+    // Direwolf 1.7 and 1.8.1 cannot decode IL2P frames that carry data
+    // unless a bit in the header, which the current IL2P draft reserves
+    // and leaves clear, is set.  Set il2p-max-fec-bit to #true if stations
+    // on the channel run Direwolf.  It changes only what this channel
+    // sends.  The default is #false.
+    // il2p-max-fec-bit #true
     framing "hdlc" "fx25" "il2p"
 }
 

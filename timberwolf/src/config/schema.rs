@@ -63,6 +63,7 @@ static CHANNEL: Section = Section {
         key("sample-rate", Type::Value),
         key("modulation", Type::Block(&MODULATION)),
         with("framing", Type::Value, some_values()),
+        key("il2p-max-fec-bit", Type::Value),
         key("ptt", Type::Block(&PTT)),
         key("dcd-hold", Type::Value),
         key("tx-delay", Type::Value),

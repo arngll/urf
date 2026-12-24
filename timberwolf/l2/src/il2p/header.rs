@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use super::{HEADER_DATA_BYTES, Il2pError, TrailingCrc};
+use super::{FecLevelBit, HEADER_DATA_BYTES, Il2pError, TrailingCrc};
 
 /// AX.25 U-frame control bytes with P/F clear, indexed by IL2P opcode.
 const OPCODES: [u8; 8] = [0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03, 0xaf, 0xe3];
@@ -224,10 +224,16 @@ fn translate(packet: &[u8]) -> Option<([u8; HEADER_DATA_BYTES], usize)> {
 /// payload blocks must carry.  The header is Type 1 if every known decoder
 /// reconstructs the packet unchanged from the translation, and Type 0
 /// otherwise.
-pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
+pub(crate) fn encode(
+    packet: &[u8],
+    fec_level_bit: FecLevelBit,
+) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
     let (mut header, payload) = translate(packet)
         .map_or(([0; HEADER_DATA_BYTES], packet), |(header, length)| (header, &packet[length..]));
     set_field(&mut header[2..12], 7, payload.len());
+    if fec_level_bit == FecLevelBit::Set {
+        header[0] |= 0x80;
+    }
     (header, payload)
 }
 

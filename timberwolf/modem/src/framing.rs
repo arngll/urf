@@ -3,7 +3,7 @@
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 use twl2::ieee802154::Ieee802154Encoder;
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
 use crate::channel::Modulation;
@@ -68,7 +68,11 @@ impl Framing {
     }
 }
 
-pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
+pub fn encode(
+    payload: &[u8],
+    framing: Framing,
+    il2p_fec_level_bit: FecLevelBit,
+) -> Result<Vec<u8>, String> {
     match framing {
         Framing::Hdlc => {
             let mut buf = [0u8; 8192];
@@ -82,7 +86,9 @@ pub fn encode(payload: &[u8], framing: Framing) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
             fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
         }
-        Framing::Il2p(crc) => il2p_encode(payload, crc).map_err(|e| format!("IL2P encode: {}", e)),
+        Framing::Il2p(crc) => {
+            il2p_encode(payload, crc, il2p_fec_level_bit).map_err(|e| format!("IL2P encode: {}", e))
+        }
         Framing::Ieee802154 => {
             let mut buf = [0u8; 256];
             Ieee802154Encoder::encode(payload, &mut buf)
@@ -174,13 +180,20 @@ fn idle(framing: Framing, fill: &Fill, octets: usize) -> Vec<bool> {
 
 /// Returns the bits of one frame as encoded by its framing, without a
 /// preamble or tail.
-pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
+pub fn frame(
+    payload: &[u8],
+    framing: Framing,
+    il2p_fec_level_bit: FecLevelBit,
+) -> Result<Vec<bool>, String> {
     if framing == Framing::Hdlc {
         let mut buf = [0u8; 8192];
         let len = hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
         return Ok(buf.iter().flat_map(|&octet| framing.octet_bits(octet)).take(len).collect());
     }
-    Ok(encode(payload, framing)?.into_iter().flat_map(|octet| framing.octet_bits(octet)).collect())
+    Ok(encode(payload, framing, il2p_fec_level_bit)?
+        .into_iter()
+        .flat_map(|octet| framing.octet_bits(octet))
+        .collect())
 }
 
 /// Returns the bits of one burst: the preamble, the frames back to back,

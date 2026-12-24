@@ -7,6 +7,7 @@ use rand_chacha::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use twl2::il2p::FecLevelBit;
 use twmodem::channel::receive::{self, Receiver};
 use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing;
@@ -58,7 +59,7 @@ fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> 
     let modulation = modulation(profile);
     let bits = framing::burst(
         &framing::preamble(framing, modulation, None),
-        &[framing::frame(frame, framing)?],
+        &[framing::frame(frame, framing, FecLevelBit::Clear)?],
         &framing::tail(framing, modulation, None),
     );
     Ok(tx.burst(&bits, framing))

@@ -110,10 +110,17 @@ Without the trailing CRC, the decoder also requires the address and
 control fields of the header to be zero.  With the CRC it does not check
 them, and neither does il2p-test, which reads only the count.  The
 reason is that RS correction of the header can change something outside
-the count, and the CRC then decides whether the packet is good.  The
-high bit of header byte zero is accepted for compatibility with legacy
-maximum-FEC transmitters.  Payload blocks use the fixed 16-symbol parity
-format of v0.6.  This decoder does not support legacy adaptive FEC.
+the count, and the CRC then decides whether the packet is good.
+
+Bit 7 of header byte 0 is never checked, with or without the CRC, in
+either type of header.  In draft v0.4 it was the FEC level.  A set bit
+meant Max FEC, with 16 parity symbols on every payload block, and a
+clear bit meant Baseline FEC, with 2, 4, 6 or 8 symbols depending on the
+size of the block.  Draft v0.6 removed Baseline FEC, reserved the bit,
+and puts 16 parity symbols on every payload block.  The decoder accepts
+either value of the bit and expects 16 symbols in both cases, so it
+reads v0.6 packets and also packets from transmitters that still set the
+bit for Max FEC.  It cannot read Baseline FEC.
 
 For a Type 1 packet, the decoder reconstructs the two AX.25 addresses
 from SIXBIT callsigns and SSIDs, and then translates the control and PID
@@ -128,11 +135,13 @@ still yields the complete reconstructed AX.25 packet.
 ## What the encoder translates
 
 The decoder follows Postel's advice and accepts what the reference coder
-sends, while the encoder sends only what every known decoder reads the
-same way.  The encoder therefore uses a Type 1 header only when both
+sends.  The encoder translates a packet only in ways that every known
+decoder reads alike.  It therefore uses a Type 1 header only when both
 il2p-test and Dire Wolf reconstruct the original packet from it, and
-sends every other packet as Type 0.  The three implementations disagree
-in these places:
+sends every other packet as Type 0.  The old FEC level bit is a separate
+matter, described after the table, because Dire Wolf misreads the value
+that v0.6 has the encoder send.  The three implementations disagree in
+these places:
 
 | Field | v0.6 spec | il2p-test | Dire Wolf | timberwolf decodes | timberwolf sends |
 |-------|-----------|-----------|-----------|--------------------|------------------|
@@ -140,10 +149,32 @@ in these places:
 | IL2P PIDs 0x7-0xA | Future | 0xC3, 0xC4, 0xCA, 0xCB (`il2p.c:132-141`, `il2p.c:328`) | never sent; decoded as 0xF0 (`il2p_header.c:160-163`) | 0xC3, 0xC4, 0xCA, 0xCB | never; those PIDs go Type 0 |
 | Callsign characters | DEC SIXBIT | any of 0x20-0x5F (`kiss-frame-handlers.c:154`) | decodes uppercase and digits before trailing spaces only (`il2p_header.c:463`, `:481`) | any SIXBIT | uppercase and digits, then spaces |
 | I-frame C bit | omitted; I-frames are commands | translated either way | translated either way | command | response I-frames go Type 0 |
+| Header byte 0, bit 7 (FEC level in v0.4) | reserved; clear in the examples | sent clear, not read | sent set by default; clear is read as Baseline FEC | either value, always 16 parity symbols | clear, or set on a channel with `il2p-max-fec-bit #true` |
 
 il2p-test is <https://github.com/ninocarrillo/il2p-test> at commit
 87145b8; Dire Wolf line numbers refer to `src/il2p_header.c` in the
 reference tree at `/home/cross/reference/direwolf`.
+
+Dire Wolf 1.7 and 1.8.1 still give the last row's bit its v0.4 meaning.
+By default they send it set, with 16 parity symbols, which timberwolf
+reads.  When they receive a header with the bit clear, they expect the 2
+to 8 parity symbols of Baseline FEC on each payload block.  They
+therefore cannot decode a v0.6 packet that has a payload, although a
+packet that is only a header gets through.
+
+By default timberwolf sends the bit clear, as v0.6's examples and
+il2p-test do, and Dire Wolf then loses every timberwolf packet that has
+a payload.  A channel whose configuration has `il2p-max-fec-bit #true`
+sends the bit set, in Type 0 and Type 1 headers alike, and all three
+implementations read its packets.  Only the scrambled header and its
+parity differ between the two forms.  The payload blocks have 16 parity
+symbols in both, and the trailing CRC is the same.
+
+The key applies only to what the channel transmits, and is refused on a
+channel that has neither `il2p` nor `il2pc` among its framings.  It is
+not a framing of its own because a receiver reads both forms, so clients
+of the modem have no choice to make.  In the encoder the bit's value is
+`FecLevelBit`.
 
 ## Trailing CRC
 
@@ -276,7 +307,8 @@ header, or decode one.  The `il2p-differential` binary drives it with
 seeded packets in four classes: translatable, UI, untranslatable
 (digipeaters, seven-bit callsign characters, foreign PIDs, SABME and
 unknown U-frames, reserved and C bits out of place, random bytes), and
-disputed (the table above).  Both coders use the trailing CRC.
+disputed (the first four rows of the table above).  Both coders use the
+trailing CRC and send the old FEC level bit clear.
 
 For every packet, the check requires the two encodings to be byte
 identical, except that timberwolf must send a disputed packet in the
@@ -320,19 +352,25 @@ The [v0.6 specification](../il2p/il2p-specification_draft_v0-6.pdf)
 defines the processing order on pages 3–4 and 9.  The S, UI and I
 examples published on pages 14–15 are used as literal fixtures.  The
 encoder produces them byte for byte with the trailing CRC, and the
-decoder reconstructs them with and without it.  Tests also corrupt each
-of the 15 header symbols in turn, and require one reported correction
-and the exact original packet.  They also require that the next packet
-is recovered after a malformed header.
+decoder reconstructs them with and without it.  The same three packets
+with the old FEC level bit set are literal fixtures too, calculated
+independently of timberwolf's code.  Tests also corrupt each of the 15
+header symbols in turn, and require one reported correction and the
+exact original packet.  They also require that the next packet is
+recovered after a malformed header.
 
 The fixture for a transmitted Type 0 header was calculated
 independently, using the specified LFSR and polynomial division over
 GF(256), modulus 0x11d, by (x + 1)(x + 2).  For a 16-byte payload its
 scrambled header is 0f70b36f43984826747de0ff87 and its parity is 71f6.
-These literal answers are needed because an encoder and decoder with
-matching mistakes would pass a round trip.  The fixtures for the table
-above are il2p-test's own encodings, produced by
-`tools/il2p-reference.c`.
+With the FEC level bit set they are 87b859b7a1cc24df96a144ecbd and 6401.
+Because the scrambler and the RS code are linear, setting the bit
+changes the same bits of every scrambled header and its parity.  The
+values with the bit set were calculated from that difference, which the
+three examples share.  These literal answers are needed because an
+encoder and decoder with matching mistakes would pass a round trip.  The
+fixtures for the first four rows of the table above are il2p-test's own
+encodings, produced by `tools/il2p-reference.c`.
 
 Without its optional trailing CRC, IL2P relies on RS and on the
 structure of the header, which do not detect every possible corruption.

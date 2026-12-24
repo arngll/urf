@@ -14,8 +14,8 @@
 
 use crate::fcs::X25;
 use crate::il2p::{
-    BlockLayout, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD, TrailingCrc, hamming,
-    header, scramble_block,
+    BlockLayout, FecLevelBit, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD,
+    TrailingCrc, hamming, header, scramble_block,
 };
 use crate::rs::RsCodec;
 
@@ -43,11 +43,15 @@ fn rs_block(data: &[u8], check_symbols: usize) -> Vec<u8> {
 ///
 /// The output is the 3-byte sync word, the scrambled header, the scrambled
 /// payload blocks and, if `crc` is `Present`, the Hamming-coded CRC.
-pub fn il2p_encode(packet: &[u8], crc: TrailingCrc) -> Result<Vec<u8>, Il2pEncodeError> {
+pub fn il2p_encode(
+    packet: &[u8],
+    crc: TrailingCrc,
+    fec_level_bit: FecLevelBit,
+) -> Result<Vec<u8>, Il2pEncodeError> {
     if packet.is_empty() {
         return Err(Il2pEncodeError::EmptyPayload);
     }
-    let (header, payload) = header::encode(packet);
+    let (header, payload) = header::encode(packet, fec_level_bit);
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Il2pEncodeError::PayloadTooLarge(payload.len()));
     }
