@@ -29,7 +29,7 @@ use crate::packet::identity;
 pub(crate) use crate::types::geo::Position;
 use crate::types::message;
 use crate::types::{port, station};
-use kdl::{KdlDocument, KdlEntry, KdlNode};
+use kdl::KdlDocument;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -1015,24 +1015,6 @@ impl Config {
             messagesd: MessagesdConfig::default(),
             programs: programs::Programs::default(),
         }
-    }
-
-    pub fn messagesd_stanza(&self) -> String {
-        let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
-        let mut settings = KdlDocument::new();
-        for (name, value) in
-            [("id", self.station.id.to_string()), ("storage", storage.display().to_string())]
-        {
-            let mut setting = KdlNode::new(name);
-            setting.push(KdlEntry::new(value));
-            settings.nodes_mut().push(setting);
-        }
-        let mut messagesd = KdlNode::new("messagesd");
-        messagesd.set_children(settings);
-        let mut stanza = KdlDocument::new();
-        stanza.nodes_mut().push(messagesd);
-        stanza.autoformat();
-        stanza.to_string()
     }
 
     /// The BBS, when the station runs one.

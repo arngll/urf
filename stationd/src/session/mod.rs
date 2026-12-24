@@ -22,7 +22,6 @@ use urf::types::{port, station};
 use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 mod discipline;
-mod forward;
 mod listing;
 mod socket;
 
@@ -51,7 +50,6 @@ pub(crate) struct Manager {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
-    forward: Option<messagesd_client::forward::Handle>,
     grace: Duration,
 }
 
@@ -67,10 +65,9 @@ impl Manager {
         config: PathBuf,
         sessions: Sessions,
         directory: Directory,
-        forward: Option<messagesd_client::forward::Handle>,
         grace: Duration,
     ) -> Self {
-        Self { config, sessions, directory, forward, grace }
+        Self { config, sessions, directory, grace }
     }
 
     async fn listed(
@@ -205,11 +202,7 @@ impl Manager {
             Some(listing) => Some(listing.started(pid, discipline.clone(), over.clone()).await),
             None => None,
         };
-        let services = socket::Services {
-            discipline,
-            directory: self.directory.clone(),
-            forward: self.forward.clone().map(|handle| forward::Forward { handle }),
-        };
+        let services = socket::Services { discipline, directory: self.directory.clone() };
         if let Err(e) = socket::serve(station, services, over.clone()) {
             log::warn!("{}: no station socket for pid {pid}: {e}", program.service);
         }

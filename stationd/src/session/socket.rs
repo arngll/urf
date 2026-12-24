@@ -78,7 +78,6 @@ impl v1::tty_server::Tty for Tty {
 pub(super) struct Services {
     pub(super) discipline: Option<Discipline>,
     pub(super) directory: Directory,
-    pub(super) forward: Option<super::forward::Forward>,
 }
 
 pub(super) fn serve(
@@ -86,10 +85,9 @@ pub(super) fn serve(
     services: Services,
     ended: CancellationToken,
 ) -> std::io::Result<()> {
-    let Services { discipline, directory, forward } = services;
+    let Services { discipline, directory } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
-        .add_service(v1::lookup_server::LookupServer::new(directory))
-        .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));
+        .add_service(v1::lookup_server::LookupServer::new(directory));
     stationd::station_socket::serve(server, socket, ended)
 }

@@ -57,7 +57,7 @@ pub struct Bbs {
     forward: crate::forward::Handle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
-    /// BBS configuration (sysop calls, filters, etc.).
+    /// BBS configuration.
     config: BbsConfig,
 }
 
@@ -346,7 +346,7 @@ impl Bbs {
     /// the forward task to do that, through [`forward`](Self::forward);
     /// if it never does, the task finds the message on its own timer.
     pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, StoreError> {
-        use crate::delivery::{Accepted, Taking};
+        use crate::delivery::Accepted;
         use crate::forward::Rejection;
         let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
         let delivery = urf::mail::Delivery {
@@ -358,12 +358,7 @@ impl Bbs {
             body: bytes::Bytes::from(body),
             attachments,
         };
-        let taking = Taking {
-            store: &self.messages,
-            filters: &self.config.filters,
-            sysop: &self.config.sysop,
-        };
-        match taking.accept(delivery, None, self.clock.now()) {
+        match self.messages.submit(delivery) {
             Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(id)),
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),

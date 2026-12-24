@@ -10,9 +10,10 @@ use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::message as message_store;
-use urf::config::LifetimeOverride;
-use urf::mail::sysop;
+use urf::config::{LifetimeOverride, MailConfig};
 use urf::types::message;
+
+use crate::sysop;
 
 /// Configuration for housekeeping lifetimes.
 #[derive(Debug, Clone)]
@@ -53,11 +54,9 @@ impl Default for HousekeepingConfig {
 
 impl HousekeepingConfig {
     /// Build housekeeping configuration from station config.
-    ///
-    /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
-        let m = config.mail()?;
-        Some(Self {
+    pub fn of(m: &MailConfig, packet_logs: Option<PathBuf>) -> Self {
+        let kept = m.maint.as_ref().and_then(|maint| maint.packet_log_days);
+        Self {
             personal: days(m.lifetimes.personal),
             bulletin: days(m.lifetimes.bulletin),
             traffic: days(m.lifetimes.traffic),
@@ -65,12 +64,10 @@ impl HousekeepingConfig {
             lifetime_from: m.lifetimes.from.clone(),
             lifetime_to: m.lifetimes.to.clone(),
             lifetime_at: m.lifetimes.at.clone(),
-            packet_logs: m
-                .maint
-                .as_ref()
-                .and_then(|maint| maint.packet_log_days)
-                .map(|kept| PacketLogs { dir: config.storage.data_dir.clone(), keep: days(kept) }),
-        })
+            packet_logs: packet_logs
+                .zip(kept)
+                .map(|(dir, kept)| PacketLogs { dir, keep: days(kept) }),
+        }
     }
 }
 
@@ -188,8 +185,7 @@ mod tests {
         config: &HousekeepingConfig,
         now: Timestamp,
     ) -> Expiry {
-        let served = messagesd::test_util::served();
-        let store = served.client.messages;
+        let store = crate::test_util::stores().messages;
         for header in headers {
             let new = message::New {
                 msg_type: header.msg_type,
@@ -203,7 +199,7 @@ mod tests {
             };
             let id = store.create_message(new, "").unwrap();
             assert_eq!(id, header.id, "headers are numbered from 1 in order");
-            served.stores.messages.set_times(id, header.read_at, header.forwarded_at).unwrap();
+            store.set_times(id, header.read_at, header.forwarded_at).unwrap();
             if header.killed {
                 store.kill_by_ids(&[id]).unwrap();
             }

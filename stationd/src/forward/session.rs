@@ -2,10 +2,10 @@
 
 //! A task that forwards mail to one remote.
 //!
-//! The forward task spawns one when a remote's forward timer fires or
-//! when somebody asks for a session.  It connects to the remote through
-//! packetd, runs the FBB protocol, and asks the forward task to store the
-//! messages it receives and to mark the ones it sent.
+//! [`calls`](super::calls) spawns one when messagesd asks for a call.
+//! It connects to the remote through packetd, runs the FBB protocol, and
+//! asks messagesd to store the messages it receives and to mark the ones
+//! it sent.
 
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -21,7 +21,6 @@ use urf::circuit::Circuit;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
 use urf::mail::fbb::take_line;
-use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
 use urf::types::station;
@@ -54,20 +53,18 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 pub(crate) async fn run_forward_session(
     packet: Arc<urf::packetd::Protocol>,
     fwd: ForwardHandle,
-    remote: station::Id,
     endpoint: Endpoint,
     partner: Arc<ForwardRemoteConfig>,
-    tx_queue: Vec<TxEntry>,
     now: Timestamp,
 ) {
+    let remote = partner.id;
     let dst = endpoint.to_string();
-    let Some((mut circuit, ledger)) = dial(&packet, &fwd, &remote, endpoint, &tx_queue).await
+    let Some((mut circuit, mut tx_queue, ledger)) = dial(&packet, &fwd, &remote, endpoint).await
     else {
         return;
     };
     let l4 = &mut circuit;
 
-    let mut tx_queue = tx_queue;
     let mut partner = Cow::Borrowed(&*partner);
     let mut idle = Some(BBS_IDLE_TIME);
     if !partner.connect_script.is_empty() {
@@ -96,7 +93,7 @@ pub(crate) async fn run_forward_session(
     }
 
     if let Err(e) = fwd.reached(&remote).await {
-        log::warn!("Forward[{remote}]: telling the forward task the partner was reached: {e}");
+        log::warn!("Forward[{remote}]: telling messagesd the partner was reached: {e}");
     }
 
     let ended = call(&fwd, &remote, l4, &partner, tx_queue, ledger, idle).await;
@@ -222,19 +219,17 @@ mod tests {
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
-        let (tx, mut rx) = mpsc::channel(4);
-        tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        let fwd = ForwardHandle::new(tx);
+        let (fwd, _recorded) = messagesd_client::test_util::recording_forward(None, |_| {
+            panic!("the partner sends nothing")
+        });
         let remote = station::Id::parse("VK2DOT").unwrap();
         let endpoint = Endpoint::Netrom { dst: remote, user: remote };
         let started = Instant::now();
         let session = tokio::spawn(run_forward_session(
             packet,
             fwd,
-            remote,
             endpoint,
             Arc::new(ForwardRemoteConfig::new(remote)),
-            Vec::new(),
             Timestamp::UNIX_EPOCH,
         ));
         let (_, mut partner) = calls.recv().await.unwrap();

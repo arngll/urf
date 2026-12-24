@@ -316,8 +316,13 @@ the White Pages.  The block may be left out.
 
 stationd starts `messagesd`, the service that keeps the station's
 messages and its forwarding history, and gives it this block together
-with the station's address.  Only `messagesd` opens the two databases,
-`messages.db` and `hadr.db`.  The block may be left out.
+with the station's address.  When the station has a BBS, `messagesd` is
+also given what `services.bbs` says about messages: the partners, the
+filters, the lifetimes and the White Pages.  When
+`services.bbs.maint.packet_log_days` is set, it is given the directory of
+the packet logs too, because housekeeping prunes them.  Only `messagesd`
+opens the two databases, `messages.db` and `hadr.db`.  The block may be
+left out.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

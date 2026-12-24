@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use messages_api::v1;
+use urf::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
+use urf::mail::fbb::sid::{Offer, SidFlags};
+use urf::mail::session::TxEntry;
+use urf::mail::{Attachment, Delivery};
+use urf::types::fwd_history::Outcome;
+use urf::types::{message, station};
+use urf::wire::{Malformed, length, moment, span};
+
+use super::{
+    count, delivered, destination, failed_after, ids, kind, read_at, read_bid, read_count,
+    read_delivered, read_destination, read_failed, read_ids, read_kind, read_partner, timestamp,
+};
+use crate::delivery::Accepted;
+use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
+
+pub fn within_largest(delivery: &Delivery) -> Result<(), urf::store::StoreError> {
+    super::size_allowed(delivery.body.len(), delivery.attachments.iter().map(|a| a.data.len()))
+}
+
+pub fn delivery(delivery: Delivery) -> v1::Delivery {
+    v1::Delivery {
+        r#type: kind(delivery.msg_type).into(),
+        from: delivery.from.to_string(),
+        dst: Some(destination(&delivery.dst)),
+        bid: delivery.bid.as_ref().map(ToString::to_string),
+        subject: delivery.subject,
+        body: delivery.body.into(),
+        attachments: delivery
+            .attachments
+            .into_iter()
+            .map(|Attachment { name, content_type, data }| v1::NewAttachment {
+                name,
+                content_type,
+                data: data.into(),
+            })
+            .collect(),
+    }
+}
+
+pub fn read_delivery(delivery: Option<v1::Delivery>) -> Result<Delivery, Malformed> {
+    let delivery = delivery.ok_or_else(|| Malformed::absent("delivery"))?;
+    let read = || {
+        Ok(Delivery {
+            msg_type: read_kind(delivery.r#type())?,
+            from: delivery.from.into(),
+            dst: read_destination(delivery.dst)?,
+            bid: delivery.bid.as_deref().map(read_bid).transpose()?,
+            subject: delivery.subject,
+            body: Bytes::from(delivery.body),
+            attachments: delivery
+                .attachments
+                .into_iter()
+                .map(|a| Attachment::new(a.name, a.content_type, a.data))
+                .collect(),
+        })
+    };
+    read().map_err(|e: Malformed| e.within("delivery"))
+}
+
+pub fn accepted(accepted: Accepted) -> v1::Verdict {
+    use v1::verdict::Verdict;
+    let verdict = match accepted {
+        Accepted::Stored(id) => Verdict::Stored(id.0),
+        Accepted::Held(id) => Verdict::Held(id.0),
+    };
+    v1::Verdict { verdict: Some(verdict) }
+}
+
+pub fn rejected(rejection: Rejection) -> Result<v1::Verdict, urf::store::StoreError> {
+    use v1::verdict::Verdict;
+    let verdict = match rejection {
+        Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
+        Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_string()),
+        Rejection::Store(e) => return Err(e),
+    };
+    Ok(v1::Verdict { verdict: Some(verdict) })
+}
+
+pub(crate) fn read_verdict(
+    verdict: Option<v1::Verdict>,
+) -> Result<Result<Accepted, Rejection>, Malformed> {
+    use v1::verdict::Verdict;
+    Ok(match verdict.and_then(|v| v.verdict).ok_or_else(|| Malformed::absent("verdict"))? {
+        Verdict::Stored(id) => Ok(Accepted::Stored(message::Id(id))),
+        Verdict::Held(id) => Ok(Accepted::Held(message::Id(id))),
+        Verdict::Filtered(v1::Filtered {}) => Err(Rejection::Filtered),
+        Verdict::DuplicateBid(bid) => Err(Rejection::DuplicateBid(read_bid(&bid)?)),
+    })
+}
+
+fn format(kind: Kind) -> v1::ProposalFormat {
+    match kind {
+        Kind::Ascii => v1::ProposalFormat::Ascii,
+        Kind::Binary => v1::ProposalFormat::Binary,
+    }
+}
+
+fn read_format(kind: v1::ProposalFormat) -> Result<Kind, Malformed> {
+    match kind {
+        v1::ProposalFormat::Unspecified => Err(Malformed::absent("format")),
+        v1::ProposalFormat::Ascii => Ok(Kind::Ascii),
+        v1::ProposalFormat::Binary => Ok(Kind::Binary),
+    }
+}
+
+fn proposed(message: &proposal::Message) -> v1::ProposedMessage {
+    v1::ProposedMessage {
+        format: format(message.format).into(),
+        r#type: kind(message.header.msg_type).into(),
+        from: message.header.from.to_string(),
+        to: message.header.to.to_string(),
+        at: message.header.at_bbs.as_ref().map(ToString::to_string).unwrap_or_default(),
+        bid: message.header.bid.to_string(),
+        size: count(message.size),
+    }
+}
+
+fn read_proposed(message: v1::ProposedMessage) -> Result<proposal::Message, Malformed> {
+    Ok(proposal::Message {
+        format: read_format(message.format())?,
+        header: proposal::Header {
+            msg_type: read_kind(message.r#type())?,
+            from: message.from.into(),
+            to: message.to.into(),
+            at_bbs: message::At::new(&message.at),
+            bid: read_bid(&message.bid)?,
+        },
+        size: read_count("size", message.size)?,
+    })
+}
+
+pub(crate) fn proposal(proposal: &Proposal) -> v1::Proposal {
+    use v1::proposal::Proposal as Wire;
+    let proposal = match proposal {
+        Proposal::Message(message) => Wire::Message(proposed(message)),
+        Proposal::Encapsulated { bid, size, compressed_size } => {
+            Wire::Encapsulated(v1::Encapsulated {
+                bid: bid.to_string(),
+                size: count(*size),
+                compressed_size: count(*compressed_size),
+            })
+        }
+    };
+    v1::Proposal { proposal: Some(proposal) }
+}
+
+fn read_proposal(proposal: v1::Proposal) -> Result<Proposal, Malformed> {
+    use v1::proposal::Proposal as Wire;
+    Ok(match proposal.proposal.ok_or_else(|| Malformed::absent("proposal"))? {
+        Wire::Message(message) => Proposal::Message(read_proposed(message)?),
+        Wire::Encapsulated(v1::Encapsulated { bid, size, compressed_size }) => {
+            Proposal::Encapsulated {
+                bid: read_bid(&bid)?,
+                size: read_count("size", size)?,
+                compressed_size: read_count("compressed_size", compressed_size)?,
+            }
+        }
+    })
+}
+
+pub fn read_proposals(proposals: Vec<v1::Proposal>) -> Result<Vec<Proposal>, Malformed> {
+    proposals
+        .into_iter()
+        .enumerate()
+        .map(|(at, proposal)| {
+            read_proposal(proposal).map_err(|e| e.within(&format!("proposals[{at}]")))
+        })
+        .collect()
+}
+
+pub fn disposition(disposition: &Disposition) -> v1::Disposition {
+    use v1::disposition::Disposition as Wire;
+    let disposition = match disposition {
+        Disposition::Accept => Wire::Accept(v1::Accept {}),
+        Disposition::Reject => Wire::Reject(v1::Reject {}),
+        Disposition::Defer => Wire::Defer(v1::Defer {}),
+        Disposition::Restart(offset) => Wire::Restart(count(*offset)),
+    };
+    v1::Disposition { disposition: Some(disposition) }
+}
+
+pub(crate) fn read_disposition(disposition: v1::Disposition) -> Result<Disposition, Malformed> {
+    use v1::disposition::Disposition as Wire;
+    Ok(match disposition.disposition.ok_or_else(|| Malformed::absent("disposition"))? {
+        Wire::Accept(v1::Accept {}) => Disposition::Accept,
+        Wire::Reject(v1::Reject {}) => Disposition::Reject,
+        Wire::Defer(v1::Defer {}) => Disposition::Defer,
+        Wire::Restart(offset) => Disposition::Restart(read_count("restart", offset)?),
+    })
+}
+
+pub fn outgoing(entry: TxEntry) -> v1::OutgoingMessage {
+    v1::OutgoingMessage {
+        id: entry.msg_id.0,
+        proposal: Some(proposed(&entry.proposal)),
+        body: entry.body,
+        created: Some(timestamp(entry.created)),
+        subject: entry.subject,
+    }
+}
+
+pub(crate) fn read_outgoing(message: v1::OutgoingMessage) -> Result<TxEntry, Malformed> {
+    let proposal = message.proposal.ok_or_else(|| Malformed::absent("proposal"))?;
+    Ok(TxEntry {
+        proposal: read_proposed(proposal).map_err(|e| e.within("proposal"))?,
+        msg_id: message::Id(message.id),
+        body: message.body,
+        created: moment("created", message.created)?,
+        subject: message.subject,
+    })
+}
+
+pub(crate) fn session_ended(
+    remote: &station::Id,
+    destinations: &[message::At],
+    outcome: Outcome,
+) -> v1::EndSessionRequest {
+    use v1::end_session_request::Outcome as Wire;
+    let outcome = match outcome {
+        Outcome::Delivered { rtt, bytes } => Wire::Delivered(delivered(rtt, bytes)),
+        Outcome::Failed { rtt } => Wire::Failed(failed_after(rtt)),
+    };
+    v1::EndSessionRequest {
+        partner: remote.to_string(),
+        destinations: destinations.iter().map(ToString::to_string).collect(),
+        outcome: Some(outcome),
+    }
+}
+
+pub struct Ended {
+    pub remote: station::Id,
+    pub destinations: Vec<message::At>,
+    pub outcome: Outcome,
+}
+
+pub fn read_session_ended(request: v1::EndSessionRequest) -> Result<Ended, Malformed> {
+    use v1::end_session_request::Outcome as Wire;
+    let outcome = match request.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
+        Wire::Delivered(delivered) => read_delivered(&delivered)?,
+        Wire::Failed(failed) => read_failed(&failed)?,
+    };
+    let destinations = request
+        .destinations
+        .iter()
+        .enumerate()
+        .map(|(at, dst)| read_at(&format!("destinations[{at}]"), dst))
+        .collect::<Result<_, _>>()?;
+    Ok(Ended { remote: read_partner("partner", &request.partner)?, destinations, outcome })
+}
+
+pub fn housekept(result: &HousekeepingResult) -> v1::RunHousekeepingReply {
+    v1::RunHousekeepingReply {
+        expired: count(result.expired),
+        purged: count(result.purged),
+        bids_removed: count(result.bids_removed),
+        old_logs_deleted: count(result.old_logs_deleted),
+        non_delivery_reports: count(result.non_delivery_reports),
+    }
+}
+
+pub(crate) fn read_housekept(
+    reply: &v1::RunHousekeepingReply,
+) -> Result<HousekeepingResult, Malformed> {
+    Ok(HousekeepingResult {
+        expired: read_count("expired", reply.expired)?,
+        purged: read_count("purged", reply.purged)?,
+        bids_removed: read_count("bids_removed", reply.bids_removed)?,
+        old_logs_deleted: read_count("old_logs_deleted", reply.old_logs_deleted)?,
+        non_delivery_reports: read_count("non_delivery_reports", reply.non_delivery_reports)?,
+    })
+}
+
+pub fn called(called: Called) -> v1::CallOutcome {
+    match called {
+        Called::Started => v1::CallOutcome::Started,
+        Called::AlreadyForwarding => v1::CallOutcome::AlreadyForwarding,
+        Called::NotAPartner => v1::CallOutcome::NotAPartner,
+        Called::Failed => v1::CallOutcome::Failed,
+    }
+}
+
+pub fn read_called(called: v1::CallOutcome) -> Result<Called, Malformed> {
+    match called {
+        v1::CallOutcome::Unspecified => Err(Malformed::absent("outcome")),
+        v1::CallOutcome::Started => Ok(Called::Started),
+        v1::CallOutcome::AlreadyForwarding => Ok(Called::AlreadyForwarding),
+        v1::CallOutcome::NotAPartner => Ok(Called::NotAPartner),
+        v1::CallOutcome::Failed => Ok(Called::Failed),
+    }
+}
+
+pub fn queuing(queuing: &Queuing) -> v1::QueueForReply {
+    use v1::queue_for_reply::Outcome;
+    let message = |queued: &Queued| match queued {
+        Queued::Queued(id) => v1::QueuedMessage { id: id.0, found: true },
+        Queued::NotFound(id) => v1::QueuedMessage { id: id.0, found: false },
+    };
+    let outcome = match queuing {
+        Queuing::NotAPartner => Outcome::NotAPartner(v1::NotAPartner {}),
+        Queuing::Queued(each) => {
+            Outcome::Queued(v1::QueuedMessages { messages: each.iter().map(message).collect() })
+        }
+    };
+    v1::QueueForReply { outcome: Some(outcome) }
+}
+
+pub(crate) fn queue_for(remote: &station::Id, messages: &[message::Id]) -> v1::QueueForRequest {
+    v1::QueueForRequest { partner: remote.to_string(), ids: ids(messages) }
+}
+
+pub fn read_queue_for(
+    request: v1::QueueForRequest,
+) -> Result<(station::Id, Vec<message::Id>), Malformed> {
+    Ok((read_partner("partner", &request.partner)?, read_ids(request.ids)))
+}
+
+pub(crate) fn read_queuing(reply: v1::QueueForReply) -> Result<Queuing, Malformed> {
+    use v1::queue_for_reply::Outcome;
+    let message = |queued: v1::QueuedMessage| {
+        let id = message::Id(queued.id);
+        if queued.found { Queued::Queued(id) } else { Queued::NotFound(id) }
+    };
+    Ok(match reply.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
+        Outcome::NotAPartner(v1::NotAPartner {}) => Queuing::NotAPartner,
+        Outcome::Queued(v1::QueuedMessages { messages }) => {
+            Queuing::Queued(messages.into_iter().map(message).collect())
+        }
+    })
+}
+
+pub fn offer(offer: &Offer) -> v1::Offer {
+    let sid = offer.sid;
+    v1::Offer {
+        sid: Some(v1::SidFlags {
+            blocked: sid.contains(SidFlags::BLOCKED),
+            hierarchical: sid.contains(SidFlags::HIERARCHICAL),
+            compressed: sid.contains(SidFlags::COMPRESSED),
+            b1: sid.contains(SidFlags::B1),
+            b2: sid.contains(SidFlags::B2),
+            didadit: sid.contains(SidFlags::DIDADIT),
+        }),
+        open_for: Some(span(offer.open_for)),
+    }
+}
+
+pub(crate) fn read_offer(offer: v1::Offer) -> Result<Offer, Malformed> {
+    let sid = offer.sid.ok_or_else(|| Malformed::absent("sid"))?;
+    let mut flags = SidFlags::empty();
+    flags.set(SidFlags::BLOCKED, sid.blocked);
+    flags.set(SidFlags::HIERARCHICAL, sid.hierarchical);
+    flags.set(SidFlags::COMPRESSED, sid.compressed);
+    flags.set(SidFlags::B1, sid.b1);
+    flags.set(SidFlags::B2, sid.b2);
+    flags.set(SidFlags::DIDADIT, sid.didadit);
+    Ok(Offer { sid: flags, open_for: length("open_for", offer.open_for)? })
+}

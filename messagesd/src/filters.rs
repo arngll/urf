@@ -2,17 +2,15 @@
 
 //! What a message must pass before it is kept: the operator's filters.
 //!
-//! Design: [mail-filters](/docs/ubbnode/design/mail-filters.md)
+//! Design: [mail-filters](/docs/messagesd/design/mail-filters.md)
 
 use wildmatch::WildMatch;
 
-use crate::config::FbbFilterConfig;
-
-use crate::config::FilterResult;
-
-use crate::config::MailFilterConfig;
-use crate::types::message;
-use crate::types::station;
+use urf::config::FbbFilterConfig;
+use urf::config::FilterResult;
+use urf::config::MailFilterConfig;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {
@@ -26,21 +24,19 @@ pub struct Message<'a> {
     pub length: usize,
 }
 
-impl FbbFilterConfig {
-    fn matches(&self, message: &Message<'_>) -> bool {
-        let named = |pattern: &Option<String>, text: &str| {
-            pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
-        };
-        self.msg_type.is_none_or(|kind| kind == message.kind)
-            && named(&self.from, message.from)
-            && named(&self.to, message.to)
-            && named(&self.at, message.at)
-            && self
-                .bid
-                .as_ref()
-                .is_none_or(|pattern| message.bid.is_some_and(|bid| wildcard_match(pattern, bid)))
-            && self.min_len.is_none_or(|least| message.length >= least)
-    }
+fn matches(rule: &FbbFilterConfig, message: &Message<'_>) -> bool {
+    let named = |pattern: &Option<String>, text: &str| {
+        pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
+    };
+    rule.msg_type.is_none_or(|kind| kind == message.kind)
+        && named(&rule.from, message.from)
+        && named(&rule.to, message.to)
+        && named(&rule.at, message.at)
+        && rule
+            .bid
+            .as_ref()
+            .is_none_or(|pattern| message.bid.is_some_and(|bid| wildcard_match(pattern, bid)))
+        && rule.min_len.is_none_or(|least| message.length >= least)
 }
 
 fn wildcard_match(pattern: &str, text: &str) -> bool {
@@ -51,54 +47,52 @@ fn any(patterns: &[String], text: &str) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
 }
 
-impl MailFilterConfig {
-    fn rejects(&self, message: &Message<'_>) -> bool {
-        any(&self.rej_from, message.from)
-            || any(&self.rej_to, message.to)
-            || any(&self.rej_at, message.at)
-            || message.bid.is_some_and(|bid| any(&self.rej_bid, bid))
-    }
+fn rejects(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
+    any(&filters.rej_from, message.from)
+        || any(&filters.rej_to, message.to)
+        || any(&filters.rej_at, message.at)
+        || message.bid.is_some_and(|bid| any(&filters.rej_bid, bid))
+}
 
-    fn holds(&self, message: &Message<'_>) -> bool {
-        any(&self.hold_from, message.from)
-            || any(&self.hold_to, message.to)
-            || any(&self.hold_at, message.at)
-            || message.bid.is_some_and(|bid| any(&self.hold_bid, bid))
-    }
+fn holds(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
+    any(&filters.hold_from, message.from)
+        || any(&filters.hold_to, message.to)
+        || any(&filters.hold_at, message.at)
+        || message.bid.is_some_and(|bid| any(&filters.hold_bid, bid))
+}
 
-    fn says_a_bad_word(&self, message: &Message<'_>) -> bool {
-        let said = format!("{} {}", message.subject, message.body).to_ascii_uppercase();
-        self.bad_words.iter().any(|word| said.contains(&word.to_ascii_uppercase()))
-    }
+fn says_a_bad_word(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
+    let said = format!("{} {}", message.subject, message.body).to_ascii_uppercase();
+    filters.bad_words.iter().any(|word| said.contains(&word.to_ascii_uppercase()))
+}
 
-    fn refuses(&self, message: &Message<'_>) -> bool {
-        (self.refuse_bulls && message.kind == message::Type::Bulletin)
-            || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
-            || (!self.dont_check_from_call && station::Callsign::new(message.from).is_err())
-    }
+fn refuses(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
+    (filters.refuse_bulls && message.kind == message::Type::Bulletin)
+        || (filters.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
+        || (!filters.dont_check_from_call && station::Callsign::new(message.from).is_err())
+}
 
-    fn by_rule(&self, message: &Message<'_>) -> Option<FilterResult> {
-        match self.fbb_filters.iter().find(|rule| rule.matches(message))?.action {
-            FilterResult::Accept => None,
-            said => Some(said),
-        }
+fn by_rule(filters: &MailFilterConfig, message: &Message<'_>) -> Option<FilterResult> {
+    match filters.fbb_filters.iter().find(|rule| matches(rule, message))?.action {
+        FilterResult::Accept => None,
+        said => Some(said),
     }
+}
 
-    pub fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
-        if self.refuses(message) {
-            return FilterResult::Reject;
-        }
-        if let Some(said) = self.by_rule(message) {
-            return said;
-        }
-        if self.rejects(message) {
-            return FilterResult::Reject;
-        }
-        if self.says_a_bad_word(message) || self.holds(message) {
-            return FilterResult::Hold;
-        }
-        FilterResult::Accept
+pub fn what_to_do(filters: &MailFilterConfig, message: &Message<'_>) -> FilterResult {
+    if refuses(filters, message) {
+        return FilterResult::Reject;
     }
+    if let Some(said) = by_rule(filters, message) {
+        return said;
+    }
+    if rejects(filters, message) {
+        return FilterResult::Reject;
+    }
+    if says_a_bad_word(filters, message) || holds(filters, message) {
+        return FilterResult::Hold;
+    }
+    FilterResult::Accept
 }
 
 #[cfg(test)]
@@ -152,9 +146,9 @@ mod tests {
                 "at" => config.rej_at = vec![pattern.into()],
                 _ => config.rej_bid = vec![pattern.into()],
             }
-            assert_eq!(config.what_to_do(&message()), FilterResult::Reject, "{field}");
+            assert_eq!(what_to_do(&config, &message()), FilterResult::Reject, "{field}");
         }
-        assert_eq!(MailFilterConfig::default().what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(what_to_do(&MailFilterConfig::default(), &message()), FilterResult::Accept);
     }
 
     #[test]
@@ -163,23 +157,23 @@ mod tests {
         for from in ["N7LEM@W1AW", "", "JOHN.DOE", "TOOLONGCALL"] {
             let from: message::Sender = from.into();
             let message = Message { from: &from, ..message() };
-            assert_eq!(checking.what_to_do(&message), FilterResult::Reject, "{from:?}");
+            assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from:?}");
         }
         assert_eq!(
-            checking.what_to_do(&Message { from: "SYSOP", ..message() }),
+            what_to_do(&checking, &Message { from: "SYSOP", ..message() }),
             FilterResult::Accept
         );
         let not_checking =
             MailFilterConfig { dont_check_from_call: true, ..MailFilterConfig::default() };
         let message = Message { from: "JOHN.DOE", ..message() };
-        assert_eq!(not_checking.what_to_do(&message), FilterResult::Accept);
+        assert_eq!(what_to_do(&not_checking, &message), FilterResult::Accept);
     }
 
     #[test]
     fn a_message_a_hold_pattern_names_waits_for_the_sysop() {
         let config =
             MailFilterConfig { hold_from: vec!["N7LEM".into()], ..MailFilterConfig::default() };
-        assert_eq!(config.what_to_do(&message()), FilterResult::Hold);
+        assert_eq!(what_to_do(&config, &message()), FilterResult::Hold);
     }
 
     #[test]
@@ -187,12 +181,12 @@ mod tests {
         let config =
             MailFilterConfig { bad_words: vec!["SPAM".into()], ..MailFilterConfig::default() };
         let subject = Message { subject: "Cheap spam here", ..message() };
-        assert_eq!(config.what_to_do(&subject), FilterResult::Hold);
+        assert_eq!(what_to_do(&config, &subject), FilterResult::Hold);
         let body = Message { body: "buy SPAM now", ..message() };
-        assert_eq!(config.what_to_do(&body), FilterResult::Hold);
-        assert_eq!(config.what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(what_to_do(&config, &body), FilterResult::Hold);
+        assert_eq!(what_to_do(&config, &message()), FilterResult::Accept);
         let none = MailFilterConfig::default();
-        assert_eq!(none.what_to_do(&subject), FilterResult::Accept);
+        assert_eq!(what_to_do(&none, &subject), FilterResult::Accept);
     }
 
     #[test]
@@ -201,15 +195,15 @@ mod tests {
             fbb_filters: vec![rule(FilterResult::Reject, None)],
             ..MailFilterConfig::default()
         };
-        assert_eq!(reject_all.what_to_do(&message()), FilterResult::Reject);
+        assert_eq!(what_to_do(&reject_all, &message()), FilterResult::Reject);
 
         let hold_bulletins = MailFilterConfig {
             fbb_filters: vec![rule(FilterResult::Hold, Some(Bulletin))],
             ..MailFilterConfig::default()
         };
-        assert_eq!(hold_bulletins.what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(what_to_do(&hold_bulletins, &message()), FilterResult::Accept);
         let bulletin = Message { kind: Bulletin, ..message() };
-        assert_eq!(hold_bulletins.what_to_do(&bulletin), FilterResult::Hold);
+        assert_eq!(what_to_do(&hold_bulletins, &bulletin), FilterResult::Hold);
 
         let accept_first = MailFilterConfig {
             fbb_filters: vec![
@@ -220,7 +214,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         assert_eq!(
-            accept_first.what_to_do(&message()),
+            what_to_do(&accept_first, &message()),
             FilterResult::Reject,
             "accepting stops the rules, not the patterns"
         );
@@ -238,9 +232,9 @@ mod tests {
         let small = Message { length: 999, ..message() };
         let exact = Message { length: 1000, ..message() };
         let large = Message { length: 5000, ..message() };
-        assert_eq!(config.what_to_do(&small), FilterResult::Accept);
-        assert_eq!(config.what_to_do(&exact), FilterResult::Reject);
-        assert_eq!(config.what_to_do(&large), FilterResult::Reject);
+        assert_eq!(what_to_do(&config, &small), FilterResult::Accept);
+        assert_eq!(what_to_do(&config, &exact), FilterResult::Reject);
+        assert_eq!(what_to_do(&config, &large), FilterResult::Reject);
     }
 
     #[test]
@@ -253,24 +247,28 @@ mod tests {
             }],
             ..MailFilterConfig::default()
         };
-        assert_eq!(config.what_to_do(&message()), FilterResult::Accept, "the from does not match");
+        assert_eq!(
+            what_to_do(&config, &message()),
+            FilterResult::Accept,
+            "the from does not match"
+        );
         let theirs = Message { from: "VK2DOT", ..message() };
-        assert_eq!(config.what_to_do(&theirs), FilterResult::Reject);
+        assert_eq!(what_to_do(&config, &theirs), FilterResult::Reject);
     }
 
     #[test]
     fn what_the_operator_refuses_outright_is_refused_before_any_rule() {
         let bulletins = MailFilterConfig { refuse_bulls: true, ..MailFilterConfig::default() };
         let bulletin = Message { kind: Bulletin, ..message() };
-        assert_eq!(bulletins.what_to_do(&bulletin), FilterResult::Reject);
-        assert_eq!(bulletins.what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(what_to_do(&bulletins, &bulletin), FilterResult::Reject);
+        assert_eq!(what_to_do(&bulletins, &message()), FilterResult::Accept);
         let traffic = Message { kind: Traffic, ..message() };
-        assert_eq!(bulletins.what_to_do(&traffic), FilterResult::Accept);
+        assert_eq!(what_to_do(&bulletins, &traffic), FilterResult::Accept);
 
         let wp = MailFilterConfig { filter_wp_bulls: true, ..MailFilterConfig::default() };
         let to_wp = Message { to: "WP", ..message() };
-        assert_eq!(wp.what_to_do(&to_wp), FilterResult::Reject);
-        assert_eq!(wp.what_to_do(&message()), FilterResult::Accept);
+        assert_eq!(what_to_do(&wp, &to_wp), FilterResult::Reject);
+        assert_eq!(what_to_do(&wp, &message()), FilterResult::Accept);
 
         let both = MailFilterConfig {
             refuse_bulls: true,
@@ -278,7 +276,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         assert_eq!(
-            both.what_to_do(&bulletin),
+            what_to_do(&both, &bulletin),
             FilterResult::Reject,
             "no rule saves what the operator refuses"
         );
@@ -292,7 +290,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         let without = Message { bid: None, ..message() };
-        assert_eq!(config.what_to_do(&without), FilterResult::Accept);
+        assert_eq!(what_to_do(&config, &without), FilterResult::Accept);
     }
 
     #[test]
@@ -305,7 +303,7 @@ mod tests {
             ..MailFilterConfig::default()
         };
         let without = Message { bid: None, ..message() };
-        assert_eq!(config.what_to_do(&without), FilterResult::Accept);
-        assert_eq!(config.what_to_do(&message()), FilterResult::Reject);
+        assert_eq!(what_to_do(&config, &without), FilterResult::Accept);
+        assert_eq!(what_to_do(&config, &message()), FilterResult::Reject);
     }
 }

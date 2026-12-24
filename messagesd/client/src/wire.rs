@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
@@ -15,6 +16,8 @@ use urf::wire::{Malformed, length, moment, octet, span};
 
 use crate::LARGEST;
 use crate::message::{Category, Lifetimes, Scope, Traffic};
+
+pub mod forward;
 
 #[cfg(test)]
 mod tests;
@@ -210,7 +213,11 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
 }
 
 pub fn within_largest(body: &str, attachments: &[Vec<u8>]) -> Result<(), StoreError> {
-    let size = attachments.iter().map(Vec::len).fold(body.len(), usize::saturating_add);
+    size_allowed(body.len(), attachments.iter().map(Vec::len))
+}
+
+fn size_allowed(body: usize, attachments: impl Iterator<Item = usize>) -> Result<(), StoreError> {
+    let size = attachments.fold(body, usize::saturating_add);
     if size > LARGEST {
         return Err(StoreError::TooLarge { size, limit: LARGEST });
     }
@@ -480,26 +487,35 @@ pub(crate) fn read_traffic(reply: &v1::CountTrafficReply) -> Result<Traffic, Mal
 pub fn outcome(outcome: Outcome) -> v1::record_request::Outcome {
     match outcome {
         Outcome::Delivered { rtt, bytes } => {
-            v1::record_request::Outcome::Delivered(v1::DeliveredOutcome {
-                round_trip: Some(span(rtt)),
-                bytes,
-            })
+            v1::record_request::Outcome::Delivered(delivered(rtt, bytes))
         }
-        Outcome::Failed { rtt } => {
-            v1::record_request::Outcome::Failed(v1::FailedOutcome { round_trip: Some(span(rtt)) })
-        }
+        Outcome::Failed { rtt } => v1::record_request::Outcome::Failed(failed_after(rtt)),
     }
+}
+
+fn delivered(rtt: Duration, bytes: u64) -> v1::DeliveredOutcome {
+    v1::DeliveredOutcome { round_trip: Some(span(rtt)), bytes }
+}
+
+fn failed_after(rtt: Duration) -> v1::FailedOutcome {
+    v1::FailedOutcome { round_trip: Some(span(rtt)) }
+}
+
+fn read_delivered(delivered: &v1::DeliveredOutcome) -> Result<Outcome, Malformed> {
+    Ok(Outcome::Delivered {
+        rtt: length("delivered.round_trip", delivered.round_trip)?,
+        bytes: delivered.bytes,
+    })
+}
+
+fn read_failed(failed: &v1::FailedOutcome) -> Result<Outcome, Malformed> {
+    Ok(Outcome::Failed { rtt: length("failed.round_trip", failed.round_trip)? })
 }
 
 pub fn read_outcome(outcome: Option<v1::record_request::Outcome>) -> Result<Outcome, Malformed> {
     match outcome.ok_or_else(|| Malformed::absent("outcome"))? {
-        v1::record_request::Outcome::Delivered(delivered) => Ok(Outcome::Delivered {
-            rtt: length("delivered.round_trip", delivered.round_trip)?,
-            bytes: delivered.bytes,
-        }),
-        v1::record_request::Outcome::Failed(failed) => {
-            Ok(Outcome::Failed { rtt: length("failed.round_trip", failed.round_trip)? })
-        }
+        v1::record_request::Outcome::Delivered(delivered) => read_delivered(&delivered),
+        v1::record_request::Outcome::Failed(failed) => read_failed(&failed),
     }
 }
 

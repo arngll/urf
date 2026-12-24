@@ -97,5 +97,6 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 - Controller: `messagesd/client/src/bbs.rs` for `Bbs`
 - Views: `bbs::TextUi` (`ubbnode/src/bbs/mod.rs`), and webmail
   (`stationd/src/http/webmail/`)
-- `urf/src/mail/` and `stationd/src/mail/` hold only domain logic:
-  forwarding, routing, filters, WP parsing
+- `messagesd/src/` holds the rules about messages: routing, filters,
+  the forwarding queue, expiry and the White Pages messages.
+  `Bbs::store` submits a message to `messagesd`, which applies them.

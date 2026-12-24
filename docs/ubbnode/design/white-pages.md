@@ -3,7 +3,7 @@
 The White Pages are what the network knows about a station: where its
 mail goes, who the operator is, and where they are.  This document is
 the specification.  The tests in `userd::store::wp::logic` and
-`stationd::mail::wp` check the code against it.
+`messagesd::wp` check the code against it.
 
 ## What is kept
 
@@ -84,7 +84,7 @@ send to `WP`.
 The station keeps White Pages of its own whatever that setting says.  It
 records the sender of a received message as seen, and learns from the R:
 lines where the sender and the BBSs the message passed are
-([r-lines](r-lines.md)).  It records a user's own name, home BBS, QTH
+([r-lines](../../messagesd/design/r-lines.md)).  It records a user's own name, home BBS, QTH
 and postal code.  Housekeeping promotes secondary copies, routing looks
 up a home BBS, and the `WP` and `I` commands and the web page show the
 records.
@@ -95,7 +95,7 @@ gates only `CreateWPMessage` (`Housekeeping.c` 323).  The `I` lookup
 the web pages (`BBSHTMLConfig.c` 591-606, 1008-1035) and the lookup of a
 home BBS when a message is sent (`BBSUtilities.c` 5495-5525) never check
 it.  LinBPQ also processes the updates sent to `WP` whatever `SendWP`
-says (`BBSUtilities.c` 6395), whereas stationd accepts them only when it
+says (`BBSUtilities.c` 6395), whereas `messagesd` accepts them only when it
 takes part.
 
 ## Where it runs
@@ -113,7 +113,7 @@ database:
 - A record's home BBS (`wp::Record::homebbs`) is the primary copy or, if
   there is none, the secondary.
 - A broadcast is made by `create_broadcast` from all the records.
-  stationd sends it when mail housekeeping runs, as BPQ does: each
+  `messagesd` sends it when housekeeping runs, as BPQ does: each
   address in `services.bbs.wp_broadcast_to` gets a bulletin titled
   `WP Update` from this station saying what changed in the last five
   days.  The changed flags are cleared once it is written.

@@ -3,7 +3,7 @@
 When a message is entered here or arrives from a partner, routing
 decides which partners it is queued for.  This document specifies that
 decision in terms of messages and partners, and the tests in
-`stationd::mail::routing` check the same rules in code.  The behavior is
+`messagesd::routing` check the same rules in code.  The behavior is
 fixed by interoperability, because the other BBSs in a packet network
 expect a BBS to route this way.  Only the code and the wording of the
 rules are our own.

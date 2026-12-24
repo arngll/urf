@@ -29,7 +29,7 @@ of the `abtp` service reaches `Service::Abtp`.  stationd's router then
 starts `ubbnode abtp`, and that program begins in `Next::Abtp`.  Nothing
 else enters the mode.
 
-`Maker::abtp(state)` asks the forward task whether the caller is a
+`Maker::abtp(state)` asks `messagesd` whether the caller is a
 partner (`Handle::is_partner` in `messagesd_client::forward`), and a caller
 that no `forward_remote` block names is disconnected.  The TTY of a
 session that starts in `Next::Abtp` is raw from the first byte, so no
@@ -54,7 +54,7 @@ calls.
 
 ### Outbound: ABTP Forward Task
 
-The forward task starts `stationd::forward::abtp::run_abtp_session`
+stationd starts `stationd::forward::abtp::run_abtp_session`
 instead of the FBB runner when the partner's block has `abtp`.  It dials
 `abtp.id`, or the partner's own callsign when there is none, in the way
 `via` says.  A partner with `send_new` gets a session as soon as a

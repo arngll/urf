@@ -25,26 +25,33 @@ pub(crate) struct Station<'a> {
 
 fn forward(station: &Station<'_>, cancel: &CancellationToken) -> messagesd_client::forward::Handle {
     let sc = station.config;
-    let my_id = sc.station.id;
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
-    crate::forward::task::spawn_forward_task(
-        crate::forward::task::Setup {
-            clock: urf::types::time::Clock::system(),
-            forwarding: crate::mail::Forwarding::from_station_config(sc, my_id),
-            housekeeping: crate::mail::HousekeepingConfig::from_station_config(sc)
-                .unwrap_or_default(),
-            profiles: station.users.profiles.clone(),
-            wp: station.users.wp.clone(),
-            messagesd: station.messagesd.clone(),
-            autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
-            maint_interval,
+    let partners = sc.mail().map(|mail| mail.forward_remotes.clone()).unwrap_or_default();
+    let forward = station.messagesd.forward(&partners);
+    let clock = urf::types::time::Clock::system();
+    crate::forward::calls::spawn(
+        crate::forward::calls::Setup {
+            forward: forward.clone(),
+            partners: partners.clone(),
             packet: station.packet.clone(),
-            my_id,
-            wp_config: sc.mail().and_then(|mail| mail.wp.clone()),
+            my_id: sc.station.id,
+            clock: clock.clone(),
             rng: rand::make_rng(),
         },
         cancel.child_token(),
-    )
+    );
+    crate::forward::schedule::spawn(
+        crate::forward::schedule::Setup {
+            forward: forward.clone(),
+            hadr: station.messagesd.hadr.clone(),
+            partners,
+            maint_interval,
+            packet: station.packet.clone(),
+            clock,
+        },
+        cancel,
+    );
+    forward
 }
 
 fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToken) {

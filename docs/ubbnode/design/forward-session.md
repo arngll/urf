@@ -3,17 +3,20 @@
 ## Overview
 
 A forward session exchanges messages with a remote BBS, a *partner*, in
-the FBB forwarding protocol. stationd calls each partner on a
-configurable schedule
-([session-manager.md](../../stationd/design/session-manager.md) 4.3).
-When a partner calls us, the BBS session it reaches is a ubbnode
-process, which uses stationd's forward task through station.v1
-`Forward`.  The code is in four layers:
+the FBB forwarding protocol.  `messagesd` decides what each partner is
+sent and keeps the queue
+([messages](../../messagesd/design/messages.md)), and other programs
+carry the sessions.  stationd calls each partner on a configurable
+schedule.  When a partner calls us, the BBS session it reaches is a
+ubbnode process.  All of them ask `messagesd` through
+`messagesd_client::forward::Handle`.  The code is in four layers:
 
-1. **Forwarding** (`stationd/src/mail/forwarding.rs`) keeps the timers
-   and the partners' configuration, and builds each transmit (TX) queue.
-2. The **forward task** (`stationd/src/forward/task.rs`) runs for as
-   long as stationd does and starts the individual sessions.
+1. **Forwarding** (`messagesd/src/forwarding.rs`) keeps the partners'
+   configuration, and builds each transmit (TX) queue.  The **forward
+   task** (`messagesd/src/forward.rs`) owns it, and answers the requests
+   one at a time.
+2. **stationd** (`stationd/src/forward/`) keeps the timers, places the
+   calls that `messagesd` asks for, and starts the individual sessions.
 3. The **state machine** (`urf::mail::session`) is the protocol logic,
    with no I/O.
 4. The **session runner** (`messagesd_client::forward::session`, and
@@ -24,30 +27,40 @@ process, which uses stationd's forward task through station.v1
 
 | Component        | Path                                      |
 |------------------|-------------------------------------------|
-| Task             | `stationd/src/forward/task.rs`            |
-| Session runner   | `messagesd/client/src/forward/session.rs` |
-| Outgoing call and connect script | `stationd/src/forward/session.rs` |
+| Forwarding and the queue | `messagesd/src/forwarding.rs`     |
+| Forward task     | `messagesd/src/forward.rs`                |
+| The requests as served | `messagesd/src/service/forward.rs`  |
 | Command types and handle | `messagesd/client/src/forward.rs` |
-| Forwarding       | `stationd/src/mail/forwarding.rs`         |
+| Session runner   | `messagesd/client/src/forward/session.rs` |
+| Partners' timers | `stationd/src/forward/timers.rs`          |
+| The periodic requests | `stationd/src/forward/schedule.rs`   |
+| Placing calls    | `stationd/src/forward/calls.rs`           |
+| Outgoing call and connect script | `stationd/src/forward/session.rs` |
 | State machine    | `urf/src/mail/session.rs`                 |
-| Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs`, through `urf::station::forward` |
+| Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs` |
 | Receive over TCP | `relay/src/lib.rs`                        |
 
 ## Triggering Mechanism
 
 ### Timer-Based Scheduling
 
-The forward task runs a 60-second interval timer.  On each tick it calls
-`forwarding.timer_tick(elapsed, now)`, which counts down the timer of
-each enabled partner.  When a timer runs out it starts over from
+stationd runs a 60-second interval timer.  On each tick it asks
+`messagesd` to route whatever has not been routed yet, and calls
+`Timers::timer_tick(elapsed, now)`, which counts down the timer of each
+enabled partner.  When a timer runs out it starts over from
 `fwd_interval`, and the partner is returned as ready if `now` falls in
-one of its `fwd_times`.
+one of its `fwd_times`.  stationd then tells `messagesd` to run that
+partner's queue.
+
+On the same tick stationd reads packetd's route table and records how
+many hops away each partner in the forwarding history is, where INP3 has
+measured it and the number has changed.
 
 ### Housekeeping
 
-The forward task can also run housekeeping at a configurable interval.
-It calls `forwarding.run_housekeeping()`, which expires old messages,
-cleans up BIDs and, when `maint.packet_log_days` is set, deletes packet
+stationd asks `messagesd` to run housekeeping at a configurable interval
+(`maint.interval`).  `Forwarding::run_housekeeping` expires old
+messages, cleans up BIDs and, when `maint.packet_log_days` is set, deletes packet
 logs older than that.
 
 The not-forwarded lifetime applies to a personal message that is queued
@@ -76,35 +89,54 @@ The forward task responds to the commands in
   <partner> SEND <msglist>`.
 - `Reroute`: route again every message routed and not yet sent, for the
   sysop's `REROUTEMSGS`.
-- `TxQueue`: give a session that answers a partner's call the messages
-  waiting for that partner.
+- `RunQueue`: a partner's timer has run out.  A call is asked for if
+  something can be sent to the partner or a reverse call is due.
+- `PlaceCalls`: stationd asks for the calls to place, and gets each as
+  it is wanted (see below).
+- `TxQueue`: give a session the messages waiting for its partner.
 - `Reached`, `SessionEnded`: what a session reports back.
-- `Offer`, `IsPartner`, `Partners`, `Partner`: what the BBS and the
+- `Offer`, `Partners`, `Partner`: what the BBS and the
   admin pages ask about partners.
 
 ## Connection Flow
 
 ```
-Timer tick fires
+stationd: timer tick fires
   ↓
-forwarding.timer_tick(elapsed, now) → ready partners
+timers.timer_tick(elapsed, now) → ready partners
   ↓
-For each ready partner:
-  ├─ forwarding.remote_config(partner) — its Arc<ForwardRemoteConfig>
-  ├─ forwarding.build_tx_queue(partner) — read message headers + bodies
-  ├─ nothing queued and no reverse call due → skip
+For each ready partner: run_queue(partner)
+  ↓
+messagesd: nothing queued and no reverse call due → skip
+           otherwise → a call to place
+  ↓
+stationd, for each call to place:
+  ├─ a session to the partner is still running → already forwarding
   ├─ a block with `abtp` → tokio::spawn(run_abtp_session(...))
   └─ else tokio::spawn(run_forward_session(...))
 ```
+
+`messagesd` cannot place a call, because it has no attachment to
+packetd.  stationd therefore asks for the calls to place once, with
+`place_calls`, and keeps the answer open.  `messagesd` sends the partner
+to call down it, whether the reason is a timer, a new message for a
+partner with `send_new`, or the sysop's `FWD <partner> NOW`, and
+stationd replies with what became of the call: started, already
+forwarding, or failed.  That reply is what the sysop is told.  When
+nothing has asked to place calls, or a reply takes more than ten
+seconds, the call has failed and the messages stay queued.  When
+`messagesd` restarts the stream ends, and stationd asks again after five
+seconds.  If two programs ask, the calls go to the one that asked last.
 
 ### Session Startup
 
 1. The station to call is the partner's id, or the first `C call` of
    its connect script
-2. `packet.connect(endpoint)` → `Established { circuit, .. }`
-3. Run the connect script, if any, on the circuit
-4. `AwaitingSid::new_outgoing(&partner, tx_queue)`
-5. Enter the event loop.  We send our SID only after the partner has
+2. `fwd.tx_queue(partner)`, the messages to send
+3. `packet.connect(endpoint)` → `Established { circuit, .. }`
+4. Run the connect script, if any, on the circuit
+5. `AwaitingSid::new_outgoing(&partner, tx_queue)`
+6. Enter the event loop.  We send our SID only after the partner has
    sent its SID and prompt.
 
 ## TX Queue
@@ -115,7 +147,7 @@ for the partner from the message store and makes a `TxEntry` of each:
 - **proposal**: the FBB metadata (type, addresses, size, BID)
 - **msg_id**: the local database ID, for confirmation
 - **body**: the stored body, headed by this BBS's R: line
-  ([r-lines](r-lines.md))
+  ([r-lines](../../messagesd/design/r-lines.md))
 - **created**: the timestamp
 - **subject**: for the B2 EM container
 
@@ -129,17 +161,24 @@ partner that stops talking does not hold the link for ever.
 ## ForwardHandle Interface
 
 `messagesd_client::forward::Handle`, which the session code imports as
-`ForwardHandle`, is a cloneable wrapper around the forward task's
-command channel.  `receive_message(delivery)`, `route_pending()`,
-`confirm_sent(msg_id, remote)`, `run_housekeeping()`, `reached(remote)`,
-`session_ended(remote, destinations, outcome)`, `offer(remote)` and
-`is_partner(remote)` each send the command of that name.  The rest
-return more:
+`ForwardHandle`, is a cloneable wrapper around a command channel.
+Outside `messagesd`, `messagesd_client::Client::forward` makes one whose
+commands become requests to the service, and a request that `messagesd`
+does not answer within thirty seconds fails.  Inside it, and in tests
+that run everything in one process, the forward task reads the commands
+itself.  Every method reports a failure.
+
+`receive_message(delivery)`, `route_pending()`, `confirm_sent(msg_id,
+remote)`, `run_housekeeping()`, `run_queue(remote)`, `place_calls()`,
+`reached(remote)`, `session_ended(remote, destinations, outcome)` and
+`offer(remote)` each send the command of that name.  A station is a
+partner (`is_partner(remote)`) if it has an offer.  The rest return
+more:
 
 - `dispositions(proposals)`: a BID the store knows is declined, and one
   it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
   `FB` proposal that the mail filters would reject is declined too
-  ([mail-filters.md](mail-filters.md)).
+  ([mail-filters](../../messagesd/design/mail-filters.md)).
 - `forward_now(remote)`: started, already forwarding, not a partner, or
   failed.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is
@@ -388,9 +427,9 @@ The session runner is given only the handles it needs:
 
 ### Pure Async I/O
 
-All session I/O is async on the circuit, and nothing blocks.  The
-forward task stops on the station's cancellation token, and a running
-session ends when its circuit does.
+All session I/O is async on the circuit, and nothing blocks.
+stationd's timers and the task that places calls stop on the station's
+cancellation token, and a running session ends when its circuit does.
 
 ## Configuration
 
@@ -408,8 +447,8 @@ station { id "N7LEM" }
 ```
 
 `Forwarding` keeps a `Vec<Scheduled>` with one entry per partner: its
-`Arc<ForwardRemoteConfig>`, its countdown timer, and when a call last
-reached it.  A partner with `enabled #false` is never called and nothing
+`Arc<ForwardRemoteConfig>` and when a call last reached it.  stationd's
+`Timers` has each partner's countdown timer.  A partner with `enabled #false` is never called and nothing
 is routed to it, though it is answered when it calls.  A partner with
 `fwd_times` is called only when the tick falls inside one of its bands
 (UTC, whole minutes, a band may pass midnight), as LinBPQ's
@@ -425,7 +464,7 @@ ABTP partner is not called this way, because an ABTP caller only sends.
 ## ABTP
 
 A partner whose block has `abtp` is called by
-`stationd::forward::abtp::run_abtp_session`, from the same timer and
+`stationd::forward::abtp::run_abtp_session`, for the same reasons and
 with the same TX queue.  It dials and hangs up through the same
 `stationd::forward::{dial, disconnect}` as the FBB runner, which open
 and close the session's `Ledger`.  The protocol is

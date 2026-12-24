@@ -12,9 +12,12 @@ use messages_api::v1::queue_list_request::Which as Waiting;
 use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
+use urf::mail::Delivery;
 use urf::store::StoreError;
 use urf::types::{message, station};
 
+use crate::delivery::Accepted;
+use crate::forward::Rejection;
 use crate::wire;
 
 /// The most messages one listing returns to a protocol.
@@ -121,6 +124,13 @@ impl Handle {
         let request = wire::create(new, body, attachment_data);
         let reply = self.messages(|mut client| async move { client.create(request).await })?;
         Ok(message::Id(reply.id))
+    }
+
+    pub fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
+        wire::forward::within_largest(&delivery)?;
+        let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
+        let reply = self.messages(|mut client| async move { client.submit(request).await })?;
+        wire::replied(wire::forward::read_verdict(reply.verdict))?
     }
 
     fn mark(&self, id: message::Id, mark: Mark) -> Result<(), StoreError> {
@@ -389,20 +399,6 @@ impl Handle {
         now: Timestamp,
     ) -> Result<(), StoreError> {
         self.enqueue(id, remotes, now, true)
-    }
-
-    pub fn confirm_sent(
-        &self,
-        id: message::Id,
-        remote: &station::Id,
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
-        let request = v1::ConfirmSentRequest {
-            id: id.0,
-            partner: remote.to_string(),
-            now: Some(wire::timestamp(now)),
-        };
-        self.queue(|mut client| async move { client.confirm_sent(request).await }).map(drop)
     }
 
     pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {

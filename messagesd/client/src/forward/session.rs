@@ -245,6 +245,12 @@ async fn next_data<L: Link>(l4: &mut L, idle: Option<Duration>) -> Result<Bytes,
     }
 }
 
+async fn confirm(fwd: &ForwardHandle, remote: &station::Id, msg_id: message::Id) {
+    if let Err(e) = fwd.confirm_sent(msg_id, *remote).await {
+        log::warn!("Forward[{remote}]: confirming that #{msg_id} was sent: {e}");
+    }
+}
+
 async fn dispatch_fwd_actions<L: Link>(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
@@ -260,10 +266,10 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::StoreMessage(delivery) => fwd.store(delivery, remote).await?,
             FwdAction::MarkForwarded { msg_id } => {
                 ledger.taken(msg_id);
-                let _ = fwd.confirm_sent(msg_id, *remote).await;
+                confirm(fwd, remote, msg_id).await;
             }
             FwdAction::MarkRefused { msg_id } => {
-                let _ = fwd.confirm_sent(msg_id, *remote).await;
+                confirm(fwd, remote, msg_id).await;
             }
             FwdAction::Error(e) => return Err(e.into()),
         }

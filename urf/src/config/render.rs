@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use kdl::{KdlNode, KdlValue};
 
 use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
-    addresses, bindings, block, chat, comma_joined, convers, document, entry, finger, integer,
-    node, password_hash, path, prop, tcp_address, value, with_children,
+    addresses, bindings, block, chat, comma_joined, convers, document, duration, duration_text,
+    entry, finger, integer, mail, node, password_hash, path, prop, tcp_address, value,
+    with_children,
 };
-use crate::config::{
-    self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
-    LifetimeOverride, MailConfig, Security, Transmit, ttylink,
-};
+use crate::config::{self, IspConfig, Security, Transmit, ttylink};
 use crate::packet::identity;
-use crate::types::ha;
 use crate::types::rose::Prefix;
 use crate::wire::rose;
 
@@ -158,27 +154,6 @@ fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
     let mut c = addresses(&port.addresses);
     c.push(block("operator", children));
     block("ttylink", c)
-}
-
-fn items(name: &str, texts: impl IntoIterator<Item = String>) -> Option<KdlNode> {
-    let dashes: Vec<KdlNode> = texts.into_iter().map(|text| value("-", text)).collect();
-    (!dashes.is_empty()).then(|| block(name, dashes))
-}
-
-fn duration(name: &str, d: Duration) -> KdlNode {
-    if d.subsec_nanos() == 0 { integer(name, d.as_secs()) } else { value(name, duration_text(d)) }
-}
-
-fn duration_or_block(name: &str, d: Duration) -> KdlNode {
-    if d.subsec_nanos() == 0 {
-        integer(name, d.as_secs())
-    } else {
-        block(name, vec![integer("secs", d.as_secs()), integer("nanos", d.subsec_nanos())])
-    }
-}
-
-fn duration_text(d: Duration) -> String {
-    format!("PT{}.{:09}S", d.as_secs(), d.subsec_nanos())
 }
 
 fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
@@ -399,183 +374,6 @@ fn beacon(b: &config::services::BeaconConfig) -> KdlNode {
         entries.push(prop("port", comma_joined(&b.ports)));
     }
     node("beacon", entries)
-}
-
-fn route(address: &ha::Address) -> String {
-    address.elements().iter().rev().map(String::as_str).collect::<Vec<_>>().join(".")
-}
-
-fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
-    let dashes: Vec<KdlNode> = overrides
-        .iter()
-        .map(|o| block("-", vec![value("call", o.call.as_str()), integer("days", o.days)]))
-        .collect();
-    (!dashes.is_empty()).then(|| block(name, dashes))
-}
-
-fn mail(mail: &MailConfig) -> KdlNode {
-    let mut c = vec![value("data_dir", path(&mail.data_dir))];
-    c.extend(mail.otp_keyphrase.as_deref().map(|k| value("otp_keyphrase", k)));
-    c.extend(mail.operator.as_ref().map(|o| value("operator", o.to_string())));
-    c.push(value("wp_enabled", mail.wp.is_some()));
-    c.extend(mail.wp.iter().flat_map(wp_broadcast_to));
-    c.push(value("srp", mail.srp));
-    let lifetimes_of = &mail.lifetimes;
-    c.push(integer("personal_lifetime_days", lifetimes_of.personal));
-    c.push(integer("bulletin_lifetime_days", lifetimes_of.bulletin));
-    c.push(integer("traffic_lifetime_days", lifetimes_of.traffic));
-    c.push(integer("bid_lifetime_days", lifetimes_of.bid));
-    c.push(integer("max_age_days", lifetimes_of.max_age));
-    c.extend(lifetimes("lifetime_from", &lifetimes_of.from));
-    c.extend(lifetimes("lifetime_to", &lifetimes_of.to));
-    c.extend(lifetimes("lifetime_at", &lifetimes_of.at));
-    c.extend(mail.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
-    c.push(value("four_char_continents", mail.continents == ha::Continents::FourLetter));
-    c.push(value("forward_personal_to_many", mail.forward_personal_to_many));
-    c.push(value("sys_messages_to_sysop", mail.sys_messages_to_sysop));
-    c.extend(mail.forward_remotes.iter().map(forward_remote));
-    c.push(filters(&mail.filters));
-    c.push(block(
-        "autofwd",
-        vec![
-            value("enabled", mail.autofwd.enabled),
-            duration("reselect_interval", mail.autofwd.reselect_interval),
-        ],
-    ));
-    c.extend(addresses(&mail.address));
-    c.extend(listeners(&mail.listeners));
-    c.extend(mail.maint.as_ref().map(maint));
-    c.extend(mail.beacon.as_ref().map(mail_beacon));
-    c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(&abtp.address))));
-    block("bbs", c)
-}
-
-fn wp_broadcast_to(wp: &config::WpConfig) -> Vec<KdlNode> {
-    wp.broadcast_to.iter().map(|to| value("wp_broadcast_to", to.to_string())).collect()
-}
-
-fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {
-    let mut c = Vec::new();
-    c.extend(listeners.smtp.as_ref().map(|l| block("smtp", bindings(&l.tcp))));
-    c.extend(listeners.pop3.as_ref().map(|l| block("pop3", bindings(&l.tcp))));
-    c.extend(listeners.nntp.as_ref().map(|l| block("nntp", bindings(&l.tcp))));
-    c.extend(listeners.imap.as_ref().map(|l| block("imap", bindings(&l.tcp))));
-    c.extend(listeners.ftp.as_ref().map(ftp));
-    c
-}
-
-fn ftp(ftp: &config::FtpConfig) -> KdlNode {
-    let mut f = bindings(&ftp.tcp);
-    let (lo, hi) = ftp.passive_ports;
-    f.push(node(
-        "passive_ports",
-        [entry(KdlValue::Integer(lo.into())), entry(KdlValue::Integer(hi.into()))],
-    ));
-    block("ftp", f)
-}
-
-fn maint(maint: &config::MaintConfig) -> KdlNode {
-    let mut m = vec![duration_or_block("interval", maint.interval)];
-    m.extend(maint.packet_log_days.map(|days| integer("packet_log_days", days)));
-    block("maint", m)
-}
-
-fn mail_beacon(beacon: &config::MailBeaconConfig) -> KdlNode {
-    let mut b = vec![duration_or_block("every", beacon.every)];
-    if !beacon.ports.is_empty() {
-        b.push(node("port", beacon.ports.iter().map(|p| entry(p.to_string()))));
-    }
-    b.push(value("headers", beacon.headers));
-    b.push(value("mail_for", beacon.mail_for));
-    block("beacon", b)
-}
-
-fn filters(f: &config::MailFilterConfig) -> KdlNode {
-    let lists = [
-        ("rej_from", &f.rej_from),
-        ("rej_to", &f.rej_to),
-        ("rej_at", &f.rej_at),
-        ("rej_bid", &f.rej_bid),
-        ("hold_from", &f.hold_from),
-        ("hold_to", &f.hold_to),
-        ("hold_at", &f.hold_at),
-        ("hold_bid", &f.hold_bid),
-        ("bad_words", &f.bad_words),
-    ];
-    let mut c: Vec<KdlNode> =
-        lists.into_iter().filter_map(|(name, list)| items(name, list.iter().cloned())).collect();
-    c.push(value("filter_wp_bulls", f.filter_wp_bulls));
-    c.push(value("dont_check_from_call", f.dont_check_from_call));
-    c.push(value("refuse_bulls", f.refuse_bulls));
-    c.extend(f.fbb_filters.iter().map(|filter| {
-        let action = match filter.action {
-            FilterResult::Accept => "A",
-            FilterResult::Reject => "R",
-            FilterResult::Hold => "H",
-        };
-        let msg_type = filter.msg_type.map_or('*', crate::types::message::Type::as_char);
-        let mut b = vec![value("action", action), value("msg_type", msg_type.to_string())];
-        for (name, pattern) in
-            [("from", &filter.from), ("at", &filter.at), ("to", &filter.to), ("bid", &filter.bid)]
-        {
-            b.extend(pattern.as_deref().map(|p| value(name, p)));
-        }
-        b.extend(filter.min_len.map(|len| integer("min_len", u64::try_from(len).expect("fits"))));
-        block("fbb_filter", b)
-    }));
-    block("filters", c)
-}
-
-fn forward_remote(r: &ForwardRemoteConfig) -> KdlNode {
-    let mut c = vec![value("id", r.id.to_string())];
-    if let ForwardVia::Ax25 { port, via } = &r.via {
-        let mut entries = vec![prop("port", port.to_string())];
-        if !via.is_empty() {
-            entries.push(prop("via", comma_joined(via)));
-        }
-        c.push(node("ax25", entries));
-    }
-    c.extend(r.abtp.as_ref().map(|abtp| {
-        let mut entries = vec![prop("password", abtp.password.as_str())];
-        entries.extend(abtp.id.as_ref().map(|id| prop("id", id.to_string())));
-        node("abtp", entries)
-    }));
-    c.push(value("enabled", r.enabled));
-    c.extend(items("to_calls", r.to_calls.iter().map(ToString::to_string)));
-    c.extend(items("at_calls", r.at_calls.iter().map(AtCall::to_string)));
-    c.extend(items("ha_patterns", r.ha_patterns.iter().cloned()));
-    c.extend(items("ha_patterns_personal", r.ha_patterns_personal.iter().cloned()));
-    c.push(duration("fwd_interval", r.fwd_interval.unwrap_or(Duration::ZERO)));
-    c.extend(
-        r.reverse.and_then(|reverse| reverse.interval).map(|d| duration("rev_fwd_interval", d)),
-    );
-    c.push(value("reverse_flag", r.reverse.is_some()));
-    c.push(integer("max_fbb_block_size", u64::try_from(r.max_fbb_block_size).expect("fits")));
-    match r.forwarding {
-        Forwarding::Fbb { allow_b1, allow_b2 } => {
-            c.push(value("allow_b1", allow_b1));
-            c.push(value("allow_b2", allow_b2));
-        }
-        Forwarding::Mbl { ctrl_z } => c.push(node("mbl", [prop("ctrl_z", ctrl_z)])),
-    }
-    c.push(value("personal_only", r.personal_only));
-    c.push(value("send_new", r.send_new));
-    c.push(duration("con_timeout", r.con_timeout));
-    c.extend(r.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
-    c.extend(items(
-        "fwd_times",
-        r.fwd_times.iter().map(|band| {
-            format!(
-                "{:02}{:02}-{:02}{:02}",
-                band.start.hour(),
-                band.start.minute(),
-                band.end.hour(),
-                band.end.minute()
-            )
-        }),
-    ));
-    c.extend(items("connect_script", r.connect_script.iter().cloned()));
-    block("forward_remote", c)
 }
 
 mod tests;

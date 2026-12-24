@@ -3,7 +3,7 @@
 Every message that is entered here or arrives from a partner is checked
 against the operator's filters, which accept it, hold it for the sysop,
 or refuse it.  This document is the specification.  The tests in
-`urf::mail::filters` check the code against it.
+`messagesd::filters` check the code against it.
 
 ## What a filter is given
 

@@ -90,7 +90,6 @@ full = [
     "dep:cobs",
     "dep:sha2-11",
     "dep:retrocompressor",
-    "dep:wildmatch",
     "dep:hmac",
     "dep:crc",
     "dep:crc32fast",
@@ -156,7 +155,6 @@ md-5 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 cobs = { workspace = true, optional = true }
 retrocompressor = { workspace = true, optional = true }
-wildmatch = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 crc = { workspace = true, optional = true }
 crc32fast = { workspace = true, optional = true }

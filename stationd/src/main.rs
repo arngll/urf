@@ -208,13 +208,7 @@ async fn main() -> anyhow::Result<()> {
         &sc.telemetry,
         cancel.child_token(),
     );
-    let manager = session::Manager::new(
-        config_path,
-        sessions.clone(),
-        directory.clone(),
-        Some(forward.clone()),
-        GRACE,
-    );
+    let manager = session::Manager::new(config_path, sessions.clone(), directory.clone(), GRACE);
     let chat = chatd
         .as_ref()
         .filter(|_| sc.services.as_ref().is_some_and(|services| services.chat.is_some()))

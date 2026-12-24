@@ -5,8 +5,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::config::MailFilterConfig;
-
 /// Configuration for the BBS subsystem.
 ///
 /// The presence of `BbsConfig` indicates the BBS is enabled; there is no
@@ -16,11 +14,8 @@ pub struct BbsConfig {
     pub data_dir: PathBuf,
     /// OTP keyphrase for AUTH command (`None` = OTP disabled).
     pub otp_keyphrase: Option<String>,
-    /// Message filtering configuration.
-    pub filters: MailFilterConfig,
     /// Idle timeout for BBS sessions.
     pub session_timeout: Duration,
-    pub sysop: crate::mail::sysop::Address,
     /// Address of the talk service, where the `O` command reaches a
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
@@ -33,9 +28,7 @@ impl Default for BbsConfig {
         Self {
             data_dir: "./mail".into(),
             otp_keyphrase: None,
-            filters: MailFilterConfig::default(),
             session_timeout: Duration::from_secs(30 * 60),
-            sysop: crate::mail::sysop::Address::default(),
             operator: None,
             isp_gateway: false,
         }
@@ -51,8 +44,6 @@ impl BbsConfig {
         Some(Self {
             data_dir: mail.data_dir.clone(),
             otp_keyphrase: mail.otp_keyphrase.clone(),
-            filters: mail.filters.clone(),
-            sysop: crate::mail::sysop::Address::from_station_config(config),
             operator: mail.operator,
             isp_gateway: config.isp.is_some(),
             ..Self::default()

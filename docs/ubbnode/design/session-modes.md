@@ -315,7 +315,7 @@ the ones it needs, so unrelated state is not coupled.
 - **Relay port** (raw TCP): served by stationd itself
   (`relay/src/lib.rs`), with no ubbnode process and no mode
   ([below](#relay-port-from-bpq32-telnetv6c-analysis))
-- **Outgoing forwarding**: started by a timer in stationd's forward task
+- **Outgoing forwarding**: started by a timer in stationd
   ([forward-session.md](forward-session.md))
 
 ## BBS/Forwarding protocol flow
@@ -420,7 +420,7 @@ pass buffers to each other.
 
 - The gateway mode's calls are placed by `ubbnode` itself, with its own
   packetd client (`ubbnode/src/calls.rs`), and forwarding calls by
-  stationd's forward task through `urf::packetd::Protocol`.
+  stationd through `urf::packetd::Protocol`.
 - Forwarding and ABTP need the transport to switch to raw mode (telnet
   stops IAC processing, and on SSH nothing changes).
 - `RelayAPPL` is always "BBS" in practice; configurable but never

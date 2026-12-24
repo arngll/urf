@@ -63,6 +63,20 @@ impl Calls {
         self.channel.clone()
     }
 
+    pub fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.running.runtime.spawn(task);
+    }
+
+    pub async fn ask<T: Send + 'static>(
+        &self,
+        call: impl Future<Output = Result<T, Status>> + Send + 'static,
+    ) -> Result<T, Error> {
+        let within = self.within;
+        let asked =
+            self.running.runtime.spawn(async move { tokio::time::timeout(within, call).await });
+        answered(asked.await.map_err(|_| Error::Gone)?, within)
+    }
+
     pub fn run<T: Send + 'static>(
         &self,
         call: impl Future<Output = Result<T, Status>> + Send + 'static,
@@ -72,10 +86,17 @@ impl Calls {
         self.running.runtime.spawn(async move {
             let _ = answer.send(tokio::time::timeout(within, call).await);
         });
-        match actor::reply(&answers).map_err(|_| Error::Gone)? {
-            Ok(Ok(answered)) => Ok(answered),
-            Ok(Err(status)) => Err(Error::Refused(Box::new(status))),
-            Err(_) => Err(Error::NoReply(within)),
-        }
+        answered(actor::reply(&answers).map_err(|_| Error::Gone)?, within)
+    }
+}
+
+fn answered<T>(
+    answer: Result<Result<T, Status>, tokio::time::error::Elapsed>,
+    within: Duration,
+) -> Result<T, Error> {
+    match answer {
+        Ok(Ok(answered)) => Ok(answered),
+        Ok(Err(status)) => Err(Error::Refused(Box::new(status))),
+        Err(_) => Err(Error::NoReply(within)),
     }
 }

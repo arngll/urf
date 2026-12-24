@@ -20,6 +20,7 @@ use crate::store::message::Handle;
 
 pub(super) struct Messages {
     pub(super) store: Handle,
+    pub(super) taking: super::Taking,
 }
 
 enum Listing {
@@ -140,6 +141,20 @@ impl v1::messages_server::Messages for Messages {
         })
         .await?;
         Ok(Response::new(v1::CreateReply { id: id.0 }))
+    }
+
+    async fn submit(
+        &self,
+        request: Request<v1::SubmitRequest>,
+    ) -> Result<Response<v1::SubmitReply>, Status> {
+        let delivery = well_formed(wire::forward::read_delivery(request.into_inner().delivery))?;
+        wire::forward::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
+        let verdict = asked(&self.taking, move |taking| match taking.accept(delivery) {
+            Ok(accepted) => Ok(wire::forward::accepted(accepted)),
+            Err(rejection) => wire::forward::rejected(rejection),
+        })
+        .await?;
+        Ok(Response::new(v1::SubmitReply { verdict: Some(verdict) }))
     }
 
     async fn get_header(

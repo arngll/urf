@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Scheduling of forward sessions, transmit queues, and the configuration
-//! of remotes.
+//! Transmit queues, and the configuration of remotes.
 //!
 //! The message store is passed in by reference and is not owned here.
 //! The send queue, which says which messages are waiting for which
@@ -9,7 +8,6 @@
 //! `message::Handle::enqueue_and_mark_routed` and related methods).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use jiff::Timestamp;
 
@@ -19,21 +17,21 @@ use urf::mail::fbb::proposal::Disposition;
 
 use urf::mail::fbb::proposal::Kind;
 
-use crate::mail::housekeeping;
-use crate::mail::housekeeping::HousekeepingConfig;
-use crate::mail::r_line;
-use crate::mail::routing;
-use messagesd_client::delivery::{Accepted, Taking};
+use crate::delivery::Rules;
+use crate::filters::{self, what_to_do};
+use crate::housekeeping::{self, HousekeepingConfig};
+use crate::r_line;
+use crate::routing;
+use crate::store::message as message_store;
+use crate::sysop::Hold;
+use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
-use messagesd_client::message as message_store;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
-use urf::config::MailFilterConfig;
+use urf::config::MailConfig;
 use urf::mail::Delivery;
 use urf::mail::fbb::proposal::Proposal;
-use urf::mail::filters;
 use urf::mail::session::TxEntry;
-use urf::mail::sysop::Hold;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -41,13 +39,10 @@ use userd_client::{profile, wp};
 
 struct Scheduled {
     config: Arc<ForwardRemoteConfig>,
-    /// Countdown timer (decremented each tick, fires at 0).
-    timer: Duration,
     reached: Option<Timestamp>,
 }
 
-/// The remotes that mail is forwarded to, with their configuration and
-/// timers.
+/// The remotes that mail is forwarded to, with their configuration.
 pub struct Forwarding {
     local: station::Id,
     bbs: r_line::Bbs,
@@ -55,9 +50,7 @@ pub struct Forwarding {
     partners: Vec<Scheduled>,
     /// The routing table: which partner a message goes to.
     routes: routing::Routes,
-    /// Message filter configuration for inbound forwarded messages.
-    filters: MailFilterConfig,
-    sysop: urf::mail::sysop::Address,
+    rules: Rules,
 }
 
 impl Forwarding {
@@ -75,11 +68,7 @@ impl Forwarding {
         let routes = routing::Routes::new(&partners, &settings);
         let partners = partners
             .into_iter()
-            .map(|config| Scheduled {
-                timer: config.fwd_interval.unwrap_or_default(),
-                reached: None,
-                config: Arc::new(config),
-            })
+            .map(|config| Scheduled { reached: None, config: Arc::new(config) })
             .collect();
         Self {
             local,
@@ -90,60 +79,22 @@ impl Forwarding {
             },
             partners,
             routes,
-            filters: MailFilterConfig::default(),
-            sysop: urf::mail::sysop::Address::Mailbox,
+            rules: Rules::default(),
         }
     }
 
-    pub fn from_station_config(config: &urf::config::Config, local: station::Id) -> Self {
-        match config.mail() {
-            Some(mail) => Self {
-                filters: mail.filters.clone(),
-                sysop: urf::mail::sysop::Address::from_station_config(config),
-                horizon: r_line::Horizon::of(mail.lifetimes.bid, mail.lifetimes.max_age),
-                ..Self::with_routing(
-                    mail.forward_remotes.clone(),
-                    local,
-                    routing::Settings {
-                        hierarchical_address: mail.hierarchical_address.clone(),
-                        continents: mail.continents,
-                        forward_personal_to_many: mail.forward_personal_to_many,
-                        ..Default::default()
-                    },
-                )
-            },
-            None => Self::new(Vec::new(), local),
+    pub fn of(mail: &MailConfig, local: station::Id) -> Self {
+        let settings = routing::Settings {
+            hierarchical_address: mail.hierarchical_address.clone(),
+            continents: mail.continents,
+            forward_personal_to_many: mail.forward_personal_to_many,
+            ..Default::default()
+        };
+        Self {
+            rules: Rules::of(mail, &local),
+            horizon: r_line::Horizon::of(mail.lifetimes.bid, mail.lifetimes.max_age),
+            ..Self::with_routing(mail.forward_remotes.clone(), local, settings)
         }
-    }
-
-    /// Number of configured remotes.
-    pub(crate) fn remote_count(&self) -> usize {
-        self.partners.len()
-    }
-
-    /// Subtract `elapsed` from each remote's timer, and return the
-    /// remotes that are due for a session.  The forward task calls this
-    /// about every 60 seconds.
-    pub(crate) fn timer_tick(&mut self, elapsed: Duration, now: Timestamp) -> Vec<station::Id> {
-        let mut ready = Vec::new();
-        for partner in &mut self.partners {
-            let config = &partner.config;
-            if !config.enabled {
-                continue;
-            }
-            let Some(interval) = config.fwd_interval else { continue };
-            if partner.timer > elapsed {
-                partner.timer -= elapsed;
-                continue;
-            }
-            partner.timer = interval;
-            let in_band =
-                config.fwd_times.is_empty() || config.fwd_times.iter().any(|b| b.admits(now));
-            if in_band {
-                ready.push(config.id);
-            }
-        }
-        ready
     }
 
     pub(crate) fn reverse_due(&self, remote: &station::Id, now: Timestamp) -> bool {
@@ -178,13 +129,43 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Vec<station::Id>, StoreError> {
-        let remote_ids = self.routes.for_message(msg, wp, profiles, history);
+        let remote_ids = self.routes.for_message(msg, wp, profiles, history)?;
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not
         // consider either of them again.
-        store.enqueue_and_mark_routed(msg.id, &remote_ids, now)?;
+        store.enqueue_and_mark_routed(msg.id, remote_ids.clone(), now)?;
         Ok(remote_ids)
+    }
+
+    fn sendable(
+        remote: &station::Id,
+        store: &message_store::Handle,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let mut sendable = Vec::new();
+        for msg_id in store.pending_for_remote(remote)? {
+            let Some(header) = store.get_header(msg_id)? else { continue };
+
+            // Skip killed/held messages
+            if header.killed || header.held {
+                continue;
+            }
+            if matches!(header.dst, message::Destination::Station { .. }) {
+                sendable.push(header);
+            }
+        }
+        Ok(sendable)
+    }
+
+    pub(crate) fn is_due(
+        &self,
+        remote: &station::Id,
+        store: &message_store::Handle,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let Some(partner) = self.find(remote) else { return Ok(false) };
+        Ok(!Self::sendable(remote, store)?.is_empty()
+            || (partner.config.abtp.is_none() && self.reverse_due(remote, now)))
     }
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
@@ -193,17 +174,10 @@ impl Forwarding {
         remote: &station::Id,
         store: &message_store::Handle,
     ) -> Result<Vec<TxEntry>, StoreError> {
-        let pending = store.pending_for_remote(remote)?;
         let mut queue = Vec::new();
 
-        for msg_id in pending {
-            let Some(header) = store.get_header(msg_id)? else { continue };
-
-            // Skip killed/held messages
-            if header.killed || header.held {
-                continue;
-            }
-
+        for header in Self::sendable(remote, store)? {
+            let msg_id = header.id;
             let message::Destination::Station { to, at } = &header.dst else { continue };
             let body = r_line::stamp(
                 store.read_body(msg_id)?.as_bytes(),
@@ -249,7 +223,7 @@ impl Forwarding {
             .map(|prop| {
                 let would_throw_away = match prop {
                     Proposal::Message(m) => {
-                        self.filters.what_to_do(&filters::Message {
+                        let proposed = filters::Message {
                             kind: m.header.msg_type,
                             from: &m.header.from.to_string(),
                             to: m.header.to.as_str(),
@@ -258,7 +232,8 @@ impl Forwarding {
                             subject: "",
                             body: "",
                             length: m.size,
-                        }) == FilterResult::Reject
+                        };
+                        what_to_do(&self.rules.filters, &proposed) == FilterResult::Reject
                     }
                     Proposal::Encapsulated { .. } => false,
                 };
@@ -288,8 +263,7 @@ impl Forwarding {
         now: Timestamp,
     ) -> Result<message::Id, Rejection> {
         let traveled = self.traveled(&delivery.body, now);
-        let taking = Taking { store, filters: &self.filters, sysop: &self.sysop };
-        taking.accept(delivery, traveled, now).map(Accepted::id)
+        self.rules.accept(store, delivery, traveled, now).map(Accepted::id)
     }
 
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {
@@ -369,7 +343,7 @@ impl Forwarding {
 
         let left = store.traffic().unwrap_or_default();
         let said = format!("{result}\n\n{}", housekeeping::generate_traffic_report(&left));
-        let (notice, text) = self.sysop.housekeeping(&said, now);
+        let (notice, text) = self.rules.sysop.housekeeping(&said, now);
         if let Err(e) = store.create_message(notice, &text) {
             log::warn!("Housekeeping: report to the sysop: {e}");
         }

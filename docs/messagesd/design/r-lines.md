@@ -6,7 +6,7 @@ BBS is.  The lines accumulate as the message travels, newest first, so
 the last one names the BBS where the message started.  A BBS that
 receives the message takes the BBS named in that last line to be the
 sender's home BBS, and routes a reply there.  This document is the
-specification.  The tests in `stationd::mail::r_line` check the code
+specification.  The tests in `messagesd::r_line` check the code
 against it.
 
 ## What a line says
@@ -43,7 +43,7 @@ alone is written.
 ## Writing
 
 A line is written each time a message is forwarded, at every hop.  It is
-written in one place, `Forwarding::build_tx_queue` in stationd, which
+written in one place, `Forwarding::build_tx_queue` in `messagesd`, which
 turns a stored message into the body that a session sends.  Every way of
 forwarding starts there, so they all write the line: FBB with B0 or B1
 bodies, B2, MBL text, DIDADIT and ABTP.  In B2 the line comes first in
@@ -80,7 +80,7 @@ No home BBS is then learned for the sender, and the message is held (see
 
 ## What the White Pages learn
 
-When a message is received, the [White Pages](white-pages.md) are
+When a message is received, the [White Pages](../../ubbnode/design/white-pages.md) are
 updated from its R: lines:
 
 - The sender is recorded as seen, with the home BBS named in the last R:
@@ -109,7 +109,7 @@ passed here twice.  It is held as looping, with a notice to the sysop
 saying so, as LinBPQ does (`BBSUtilities.c` 6255-6356).  A single R:
 line naming this BBS is not treated as a loop.  A message that this BBS
 forwarded and is then offered back is refused by its BID before it is
-received (see [fbb-forward-model](fbb-forward-model.md)).
+received (see [fbb-forward-model](../../ubbnode/design/fbb-forward-model.md)).
 
 ## Dates
 

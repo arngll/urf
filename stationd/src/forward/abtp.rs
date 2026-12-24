@@ -29,7 +29,6 @@ pub(crate) struct Call {
     pub(crate) remote: station::Id,
     pub(crate) endpoint: Endpoint,
     pub(crate) caller: Caller,
-    pub(crate) tx_queue: Vec<TxEntry>,
 }
 
 pub(crate) async fn run_abtp_session(
@@ -37,9 +36,9 @@ pub(crate) async fn run_abtp_session(
     fwd: messagesd_client::forward::Handle,
     call: Call,
 ) {
-    let Call { remote, endpoint, caller, tx_queue } = call;
+    let Call { remote, endpoint, caller } = call;
     let dst = endpoint.to_string();
-    let Some((mut circuit, mut ledger)) = dial(&packet, &fwd, &remote, endpoint, &tx_queue).await
+    let Some((mut circuit, tx_queue, mut ledger)) = dial(&packet, &fwd, &remote, endpoint).await
     else {
         return;
     };

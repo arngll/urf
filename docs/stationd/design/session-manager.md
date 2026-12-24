@@ -376,8 +376,8 @@ whole unit has to stop with stationd, because the next stationd starts
 another packetd.)  A session
 whose stationd has gone continues at the node and the BBS, which need
 only packetd and the stores, and in a program that `term` runs, which
-needs only packetd.  It cannot reach the forwarding schedule, which is
-in stationd, or the conferences, because `chatd` stops with stationd,
+needs only packetd.  It cannot reach forwarding or the conferences,
+because `messagesd` and `chatd` stop with stationd,
 and it is no longer in `userd`'s list, because stationd held its entry.
 A new
 stationd does not take the old sessions over.
@@ -391,14 +391,14 @@ output (4.1.1).  It:
 
 - opens the heard list directly, which SQLite allows many processes to
   do at once (section 3);
-- finds `messagesd` through `Lookup` (4.4) and asks it for the messages
-  and the forwarding history;
+- finds `messagesd` through `Lookup` (4.4) and asks it for the
+  messages, the forwarding history, and whatever a forwarding session
+  needs;
 - runs one `Session` over its terminal, whose line discipline is its
   own for a call it was handed and stationd's otherwise;
 - places outgoing calls with its own packetd client (4.5);
 - finds `chatd` through `Lookup` (4.4) when the station has a
   conference, and takes part in chat and CONVERS through it;
-- reaches forwarding through the station socket;
 - finds `userd` and packetd through `Lookup` (4.4), and calls `userd`
   for identities, profiles and the White Pages, to list the sessions for
   USERS, INFO, STATS, DUMP and LINKED, to tell a session something for
@@ -422,13 +422,13 @@ services are in stationd.
 | who is connected | `userd` | `userd-client`, at the address `Lookup` gives |
 | the chat rooms and CONVERS channels | `chatd` | `chatd-client`, at the address `Lookup` gives, and the `PUB` socket |
 | chat links to other nodes, and CONVERS host links | `chatd` | — |
-| forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
+| partners' timers, outbound forward sessions, connect scripts | stationd | `messagesd`, which asks stationd to place a call |
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
 | finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
 | the ttylink operator port | stationd (4.8) | — |
-| messages, the forwarding queue and history | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
+| messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
 | identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
 | the heard list | an SQLite file | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
@@ -442,15 +442,16 @@ commands and formatting what is heard is in those modes.
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
 heard list, which both open (`urf::store::mheard`), and the types of a
-message and its parts (`urf::types`); mail filters and delivery, the
-FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer
-FBB's and DIDADIT's (`urf::mail`).  What only stationd uses is in stationd:
-the forwarding schedule (`stationd::mail::forwarding`), mail
-routing, R: lines, RFC 822 mail, White Pages, connect scripts, the
-outbound forward sessions (`stationd::forward::{session, abtp}`) and
-every server.  The BBS's operations and rules, which the web mail uses as
-`ubbnode` does, are in `messagesd-client`, and so is the answering side
-of an ABTP session, which logs its caller in through `userd-client`.  The node, the BBS, the command language and the session
+message and its parts (`urf::types`); and the FBB, B1/B2, ABTP and
+DIDADIT protocols (`urf::mail`).  What only stationd uses is in stationd:
+the partners' timers, connect scripts, the outbound forward sessions
+(`stationd::forward`) and every server.  The rules about messages are in
+`messagesd`: filters, routing, R: lines, expiry, the White Pages
+messages and the forwarding queue
+([messages](../../messagesd/design/messages.md)).  The BBS's operations,
+which the web mail uses as `ubbnode` does, are in `messagesd-client`, and
+so are the sessions that answer a partner in FBB, DIDADIT and ABTP; the
+last logs its caller in through `userd-client`.  The node, the BBS, the command language and the session
 modes are in ubbnode.
 
 ### 4.4 The station socket
@@ -465,12 +466,6 @@ act only for its own session's caller.  stationd closes it when the
 session ends.  The services:
 
 - **`Tty`**: the line discipline's control (4.1.1).
-- **`Forward`**: the requests that need the schedule: `ReceiveMessage`,
-  `Dispositions`, `Reached`, `SessionEnded`, `ForwardNow`,
-  `RoutePending`, `RunHousekeeping`, `Partners`, `Partner`, `TxQueue`,
-  `Offer`, `ConfirmSent`, `QueueFor`, `Reroute`, `IsPartner`.  An inbound forward session in ubbnode (one the BBS starts
-  when it receives a SID, or an ABTP one) speaks the protocol itself and
-  asks through `Forward` for whatever the schedule decides.
 - **`Lookup`**: the address of a service that the station runs
   ([supervision](supervision.md), "Finding a service").
 
@@ -551,12 +546,12 @@ terminal behaves and how long the circuit's packets are
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
-| identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; stationd's White Pages messages are in `stationd/src/mail/wp/` |
+| identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; the White Pages messages are in `messagesd/src/wp/` |
 | who is connected | `userd`; stationd's side is `stationd/src/session/listing.rs` |
-| the message store | `messagesd` (`messagesd/`), and its client `messagesd/client` |
+| the message store, routing, filters, housekeeping and the forwarding queue | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
-| `sim_tests` | in stationd, with the forwarding code; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
+| `sim_tests` | in stationd, with the code that calls partners; it drives `messagesd`'s forward task, stationd's timers and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
 
 ### 4.8 The ttylink operator port
 

@@ -2,9 +2,9 @@
 
 use jiff::Timestamp;
 
-use crate::types::message;
-
-use crate::types::station;
+use urf::config::MailConfig;
+use urf::types::message;
+use urf::types::station;
 
 pub const SYSTEM: &str = "SYSTEM";
 
@@ -16,13 +16,8 @@ pub enum Address {
 }
 
 impl Address {
-    pub fn from_station_config(config: &crate::config::Config) -> Self {
-        match config.mail() {
-            Some(mail) if mail.sys_messages_to_sysop => {
-                Self::Operator(*config.station.id.operator())
-            }
-            _ => Self::Mailbox,
-        }
+    pub fn of(mail: &MailConfig, local: &station::Id) -> Self {
+        if mail.sys_messages_to_sysop { Self::Operator(*local.operator()) } else { Self::Mailbox }
     }
 
     pub fn housekeeping(&self, said: &str, now: Timestamp) -> (message::New, String) {

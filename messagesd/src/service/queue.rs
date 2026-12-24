@@ -78,17 +78,6 @@ impl v1::queue_server::Queue for Queue {
         Ok(Response::new(v1::EnqueueReply {}))
     }
 
-    async fn confirm_sent(
-        &self,
-        request: Request<v1::ConfirmSentRequest>,
-    ) -> Result<Response<v1::ConfirmSentReply>, Status> {
-        let v1::ConfirmSentRequest { id, partner, now } = request.into_inner();
-        let partner = well_formed(wire::read_partner("partner", &partner))?;
-        let now = well_formed(moment("now", now))?;
-        asked(&self.store, move |store| store.confirm_sent(message::Id(id), &partner, now)).await?;
-        Ok(Response::new(v1::ConfirmSentReply {}))
-    }
-
     async fn unroute_unsent(
         &self,
         _: Request<v1::UnrouteUnsentRequest>,

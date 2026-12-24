@@ -3,12 +3,13 @@
 //! Forward task command types and handle.
 //!
 //! The [`Handle`] wraps a command channel to the forward task.  The
-//! task itself is in stationd (`forward::task`), where it can directly
-//! spawn outgoing forward sessions.
+//! task itself is in messagesd (`messagesd::forward`).
 
 pub mod abtp;
-pub mod bridge;
+mod bridge;
 pub mod session;
+
+pub(crate) use bridge::spawn;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -110,6 +111,8 @@ impl std::fmt::Display for HousekeepingResult {
 /// Channel capacity for forward commands.
 pub const FORWARD_CMD_CAPACITY: usize = 64;
 
+pub type Reply<T> = oneshot::Sender<Result<T, StoreError>>;
+
 /// Commands sent to the forward task.
 #[derive(Debug)]
 pub enum Command {
@@ -121,61 +124,72 @@ pub enum Command {
     /// Decide which of a partner's proposals to accept.
     Dispositions {
         proposals: Vec<Proposal>,
-        reply: oneshot::Sender<Vec<Disposition>>,
+        reply: Reply<Vec<Disposition>>,
     },
     /// Route every message that has not yet been considered.
     RoutePending {
-        reply: oneshot::Sender<usize>,
+        reply: Reply<usize>,
     },
     /// Confirm successful delivery of a message to a remote.
     ConfirmSent {
         msg_id: message::Id,
         remote: station::Id,
+        reply: Reply<()>,
     },
     /// Run housekeeping immediately and return result stats.
     RunHousekeeping {
-        reply: oneshot::Sender<HousekeepingResult>,
+        reply: Reply<HousekeepingResult>,
     },
     Partners {
-        reply: oneshot::Sender<Result<Vec<(station::Id, Partner)>, StoreError>>,
+        reply: Reply<Vec<(station::Id, Partner)>>,
     },
     Partner {
         remote: station::Id,
-        reply: oneshot::Sender<Result<Option<Partner>, StoreError>>,
+        reply: Reply<Option<Partner>>,
     },
     TxQueue {
         remote: station::Id,
-        reply: oneshot::Sender<Result<Vec<TxEntry>, StoreError>>,
+        reply: Reply<Vec<TxEntry>>,
     },
     Reached {
         remote: station::Id,
+        reply: Reply<()>,
     },
     SessionEnded {
         remote: station::Id,
         destinations: Vec<message::At>,
         outcome: Outcome,
-        reply: oneshot::Sender<()>,
+        reply: Reply<()>,
     },
     Offer {
         remote: station::Id,
-        reply: oneshot::Sender<Option<Offer>>,
+        reply: Reply<Option<Offer>>,
     },
     ForwardNow {
         remote: station::Id,
-        reply: oneshot::Sender<Called>,
+        reply: Reply<Called>,
+    },
+    RunQueue {
+        remote: station::Id,
+        reply: Reply<()>,
+    },
+    PlaceCalls {
+        reply: Reply<mpsc::Receiver<Call>>,
     },
     QueueFor {
         remote: station::Id,
         msg_ids: Vec<message::Id>,
-        reply: oneshot::Sender<Result<Queuing, StoreError>>,
+        reply: Reply<Queuing>,
     },
     Reroute {
-        reply: oneshot::Sender<Result<usize, StoreError>>,
+        reply: Reply<usize>,
     },
-    IsPartner {
-        remote: station::Id,
-        reply: oneshot::Sender<bool>,
-    },
+}
+
+#[derive(Debug)]
+pub struct Call {
+    pub remote: station::Id,
+    pub reply: Reply<Called>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,30 +224,34 @@ impl Handle {
         Self { tx }
     }
 
+    async fn ask<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> Result<T, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.tx.send(command(reply)).await.map_err(|_| Error::Gone)?;
+        answer.await.map_err(|_| Error::Gone)
+    }
+
     /// Tell the task that a message was put in the store, so that it
     /// routes every message it has not yet considered.  Returns how many
     /// it considered.
     ///
     /// Anything that writes a message calls this, and does not have to
     /// know how routing works or whether it succeeded.  Forgetting the
-    /// call only delays the message until the next tick: the task also
-    /// scans on its own timer, and the store records whether each message
+    /// call only delays the message until the next tick: stationd also
+    /// asks on its own timer, and the store records whether each message
     /// has been considered, so one stored while the daemon was down is
     /// picked up when it comes back.
     pub async fn route_pending(&self) -> Result<usize, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx.send(Command::RoutePending { reply: reply_tx }).await.map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::RoutePending { reply }).await??)
     }
 
     /// Receive a forwarded message from a remote station.
     pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::ReceiveMessage { delivery, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)?.map_err(Error::Rejected)
+        self.ask(|reply| Command::ReceiveMessage { delivery, reply })
+            .await?
+            .map_err(Error::Rejected)
     }
 
     pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
@@ -254,12 +272,7 @@ impl Handle {
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
     pub async fn dispositions(&self, proposals: Vec<Proposal>) -> Result<Vec<Disposition>, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::Dispositions { proposals, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::Dispositions { proposals, reply }).await??)
     }
 
     /// Confirm successful delivery of a message to a remote.
@@ -268,45 +281,28 @@ impl Handle {
         msg_id: message::Id,
         remote: station::Id,
     ) -> Result<(), Error> {
-        self.tx.send(Command::ConfirmSent { msg_id, remote }).await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::ConfirmSent { msg_id, remote, reply }).await??)
     }
 
     /// Run housekeeping and return its counts.
     pub async fn run_housekeeping(&self) -> Result<HousekeepingResult, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::RunHousekeeping { reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::RunHousekeeping { reply }).await??)
     }
 
     pub async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx.send(Command::Partners { reply: reply_tx }).await.map_err(|_| Error::Gone)?;
-        Ok(reply_rx.await.map_err(|_| Error::Gone)??)
+        Ok(self.ask(|reply| Command::Partners { reply }).await??)
     }
 
     pub async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::Partner { remote: *remote, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        Ok(reply_rx.await.map_err(|_| Error::Gone)??)
+        Ok(self.ask(|reply| Command::Partner { remote: *remote, reply }).await??)
     }
 
     pub async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::TxQueue { remote: *remote, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        Ok(reply_rx.await.map_err(|_| Error::Gone)??)
+        Ok(self.ask(|reply| Command::TxQueue { remote: *remote, reply }).await??)
     }
 
     pub async fn reached(&self, remote: &station::Id) -> Result<(), Error> {
-        self.tx.send(Command::Reached { remote: *remote }).await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::Reached { remote: *remote, reply }).await??)
     }
 
     pub async fn session_ended(
@@ -315,30 +311,26 @@ impl Handle {
         destinations: Vec<message::At>,
         outcome: Outcome,
     ) -> Result<(), Error> {
-        let (reply, completed) = oneshot::channel();
-        self.tx
-            .send(Command::SessionEnded { remote: *remote, destinations, outcome, reply })
-            .await
-            .map_err(|_| Error::Gone)?;
-        completed.await.map_err(|_| Error::Gone)
+        let remote = *remote;
+        Ok(self
+            .ask(|reply| Command::SessionEnded { remote, destinations, outcome, reply })
+            .await??)
     }
 
     pub async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::Offer { remote: *remote, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::Offer { remote: *remote, reply }).await??)
     }
 
     pub async fn forward_now(&self, remote: &station::Id) -> Result<Called, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::ForwardNow { remote: *remote, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.ask(|reply| Command::ForwardNow { remote: *remote, reply }).await??)
+    }
+
+    pub async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {
+        Ok(self.ask(|reply| Command::RunQueue { remote: *remote, reply }).await??)
+    }
+
+    pub async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {
+        Ok(self.ask(|reply| Command::PlaceCalls { reply }).await??)
     }
 
     pub async fn queue_for(
@@ -346,27 +338,15 @@ impl Handle {
         remote: &station::Id,
         msg_ids: Vec<message::Id>,
     ) -> Result<Queuing, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::QueueFor { remote: *remote, msg_ids, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        Ok(reply_rx.await.map_err(|_| Error::Gone)??)
+        Ok(self.ask(|reply| Command::QueueFor { remote: *remote, msg_ids, reply }).await??)
     }
 
     pub async fn reroute(&self) -> Result<usize, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx.send(Command::Reroute { reply: reply_tx }).await.map_err(|_| Error::Gone)?;
-        Ok(reply_rx.await.map_err(|_| Error::Gone)??)
+        Ok(self.ask(|reply| Command::Reroute { reply }).await??)
     }
 
     pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, Error> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(Command::IsPartner { remote: *remote, reply: reply_tx })
-            .await
-            .map_err(|_| Error::Gone)?;
-        reply_rx.await.map_err(|_| Error::Gone)
+        Ok(self.offer(remote).await?.is_some())
     }
 }
 

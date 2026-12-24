@@ -3427,6 +3427,7 @@ name = "messagesd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "jiff",
  "kdl",
  "log",
@@ -3437,6 +3438,7 @@ dependencies = [
  "rusqlite",
  "rustix 1.1.6",
  "serde_json",
+ "strum",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -3445,6 +3447,8 @@ dependencies = [
  "urf",
  "userd",
  "userd-client",
+ "wildmatch",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -3460,10 +3464,10 @@ dependencies = [
  "proptest",
  "prost",
  "prost-types",
- "station-api",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tonic",
  "tonic-types",
@@ -6214,7 +6218,6 @@ name = "station-api"
 version = "0.1.0"
 dependencies = [
  "prost",
- "prost-types",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
@@ -7352,7 +7355,6 @@ dependencies = [
  "tracing-subscriber",
  "urf-protocol",
  "urf-term",
- "wildmatch",
  "winnow 1.0.5",
 ]
 

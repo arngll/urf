@@ -84,9 +84,10 @@ The workspace's crates, from the bottom:
   said.  stationd starts it.  `chatd/client` is the library by which the
   other programs ask it.
 * `messagesd`: the service that keeps the station's messages and its
-  forwarding history, which stationd starts.  `messagesd/client` is the
-  library by which the other programs ask it, with the BBS's operations
-  on the messages.
+  forwarding history, applies the BBS's rules about messages and decides
+  what each forwarding partner is sent.  stationd starts it.
+  `messagesd/client` is the library by which the other programs ask it,
+  with the BBS's operations on the messages.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio
@@ -99,8 +100,8 @@ The workspace's crates, from the bottom:
   live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
-  modem, `axinetd`, packetd and the services, and hosts the forwarding schedule, beacons, the web pages, the Internet mail servers and
-  the ttylink operator port.
+  modem, `axinetd`, packetd and the services, calls the forwarding partners, and hosts the
+  beacons, the web pages, the Internet mail servers and the ttylink operator port.
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.
 * `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.

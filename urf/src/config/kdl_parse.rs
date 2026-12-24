@@ -239,6 +239,12 @@ impl config::ChatConfig {
     }
 }
 
+impl MailConfig {
+    pub fn parse(bbs: &KdlDocument) -> Result<Self, ConfigError> {
+        parse_mail_config(bbs)
+    }
+}
+
 impl config::ConversConfig {
     pub fn parse(convers: &KdlDocument) -> Result<Self, ConfigError> {
         parse_convers_config(convers)

@@ -2,7 +2,7 @@
 
 //! Hierarchical addresses: the areas an @BBS names, widest first.
 //!
-//! Design: [mail-routing](/docs/ubbnode/design/mail-routing.md)
+//! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
 pub(crate) mod tables;
 

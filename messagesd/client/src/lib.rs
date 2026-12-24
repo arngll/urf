@@ -14,6 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use urf::calls::Calls;
+use urf::config::ForwardRemoteConfig;
 use urf::dial::Address;
 use urf::store::StoreError;
 
@@ -27,6 +28,7 @@ const THREAD: &str = "messagesd-calls";
 pub struct Client {
     pub messages: message::Handle,
     pub hadr: hadr::Handle,
+    calls: Calls,
 }
 
 impl Client {
@@ -47,6 +49,14 @@ impl Client {
     }
 
     fn calling(calls: Calls) -> Self {
-        Self { messages: message::Handle::new(calls.clone()), hadr: hadr::Handle::new(calls) }
+        Self {
+            messages: message::Handle::new(calls.clone()),
+            hadr: hadr::Handle::new(calls.clone()),
+            calls,
+        }
+    }
+
+    pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
+        forward::spawn(&self.calls, partners)
     }
 }

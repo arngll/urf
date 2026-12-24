@@ -173,7 +173,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let users = userd_client::Client::at(&userd)?;
     let messagesd = socket.lookup().find(Service::Messagesd).await?;
     let messagesd = messagesd_client::Client::at(&messagesd)?;
-    let forward = messagesd_client::forward::bridge::spawn(socket.channel(), config.clone());
+    let partners = config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
+    let forward = messagesd.forward(partners);
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
     let Terminal { tty, line, protocol, packet } = match caller.arrival {

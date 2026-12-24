@@ -10,6 +10,7 @@ import "google/protobuf/timestamp.proto";
 
 service Messages {
   rpc Create(CreateRequest) returns (CreateReply);
+  rpc Submit(SubmitRequest) returns (SubmitReply);
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
   rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
   rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
@@ -30,8 +31,26 @@ service Messages {
 service Queue {
   rpc List(QueueListRequest) returns (QueueListReply);
   rpc Enqueue(EnqueueRequest) returns (EnqueueReply);
-  rpc ConfirmSent(ConfirmSentRequest) returns (ConfirmSentReply);
   rpc UnrouteUnsent(UnrouteUnsentRequest) returns (UnrouteUnsentReply);
+}
+
+service Forward {
+  rpc Receive(ReceiveRequest) returns (ReceiveReply);
+  rpc Decide(DecideRequest) returns (DecideReply);
+  rpc RoutePending(RoutePendingRequest) returns (RoutePendingReply);
+  rpc Reroute(RerouteRequest) returns (RerouteReply);
+  rpc RunHousekeeping(RunHousekeepingRequest) returns (RunHousekeepingReply);
+  rpc ListPartners(ListPartnersRequest) returns (ListPartnersReply);
+  rpc GetPartner(GetPartnerRequest) returns (GetPartnerReply);
+  rpc GetOffer(GetOfferRequest) returns (GetOfferReply);
+  rpc ListOutgoing(ListOutgoingRequest) returns (stream OutgoingMessage);
+  rpc ConfirmSent(ConfirmSentRequest) returns (ConfirmSentReply);
+  rpc NoteReached(NoteReachedRequest) returns (NoteReachedReply);
+  rpc EndSession(EndSessionRequest) returns (EndSessionReply);
+  rpc QueueFor(QueueForRequest) returns (QueueForReply);
+  rpc ForwardNow(ForwardNowRequest) returns (ForwardNowReply);
+  rpc RunQueue(RunQueueRequest) returns (RunQueueReply);
+  rpc PlaceCalls(stream PlacedCall) returns (stream CallToPlace);
 }
 
 service History {
@@ -123,6 +142,35 @@ message CreateRequest {
 
 message CreateReply {
   uint32 id = 1;
+}
+
+message Delivery {
+  MessageType type = 1;
+  string from = 2;
+  Destination dst = 3;
+  optional string bid = 4;
+  string subject = 5;
+  bytes body = 6;
+  repeated NewAttachment attachments = 7;
+}
+
+message Verdict {
+  oneof verdict {
+    uint32 stored = 1;
+    uint32 held = 2;
+    Filtered filtered = 3;
+    string duplicate_bid = 4;
+  }
+}
+
+message Filtered {}
+
+message SubmitRequest {
+  Delivery delivery = 1;
+}
+
+message SubmitReply {
+  Verdict verdict = 1;
 }
 
 message GetHeaderRequest {
@@ -396,18 +444,222 @@ message EnqueueRequest {
 
 message EnqueueReply {}
 
-message ConfirmSentRequest {
-  uint32 id = 1;
-  string partner = 2;
-  google.protobuf.Timestamp now = 3;
-}
-
-message ConfirmSentReply {}
-
 message UnrouteUnsentRequest {}
 
 message UnrouteUnsentReply {
   repeated uint32 ids = 1;
+}
+
+message ReceiveRequest {
+  Delivery delivery = 1;
+}
+
+message ReceiveReply {
+  Verdict verdict = 1;
+}
+
+enum ProposalFormat {
+  PROPOSAL_FORMAT_UNSPECIFIED = 0;
+  PROPOSAL_FORMAT_ASCII = 1;
+  PROPOSAL_FORMAT_BINARY = 2;
+}
+
+message Proposal {
+  oneof proposal {
+    ProposedMessage message = 1;
+    Encapsulated encapsulated = 2;
+  }
+}
+
+message ProposedMessage {
+  ProposalFormat format = 1;
+  MessageType type = 2;
+  string from = 3;
+  string to = 4;
+  string at = 5;
+  string bid = 6;
+  uint64 size = 7;
+}
+
+message Encapsulated {
+  string bid = 1;
+  uint64 size = 2;
+  uint64 compressed_size = 3;
+}
+
+message DecideRequest {
+  repeated Proposal proposals = 1;
+}
+
+message Disposition {
+  oneof disposition {
+    Accept accept = 1;
+    Reject reject = 2;
+    Defer defer = 3;
+    uint64 restart = 4;
+  }
+}
+
+message Accept {}
+
+message Reject {}
+
+message Defer {}
+
+message DecideReply {
+  repeated Disposition dispositions = 1;
+}
+
+message RoutePendingRequest {}
+
+message RoutePendingReply {
+  uint64 routed = 1;
+}
+
+message RerouteRequest {}
+
+message RerouteReply {
+  uint64 routed = 1;
+}
+
+message RunHousekeepingRequest {}
+
+message RunHousekeepingReply {
+  uint64 expired = 1;
+  uint64 purged = 2;
+  uint64 bids_removed = 3;
+  uint64 old_logs_deleted = 4;
+  uint64 non_delivery_reports = 5;
+}
+
+message ListPartnersRequest {}
+
+message ListPartnersReply {
+  repeated Partner partners = 1;
+}
+
+message Partner {
+  string partner = 1;
+  uint64 queued = 2;
+}
+
+message GetPartnerRequest {
+  string partner = 1;
+}
+
+message GetPartnerReply {
+  optional Partner partner = 1;
+}
+
+message GetOfferRequest {
+  string partner = 1;
+}
+
+message GetOfferReply {
+  optional Offer offer = 1;
+}
+
+message Offer {
+  SidFlags sid = 1;
+  google.protobuf.Duration open_for = 2;
+}
+
+message SidFlags {
+  bool blocked = 1;
+  bool hierarchical = 2;
+  bool compressed = 3;
+  bool b1 = 4;
+  bool b2 = 5;
+  bool didadit = 6;
+}
+
+message ListOutgoingRequest {
+  string partner = 1;
+}
+
+message OutgoingMessage {
+  uint32 id = 1;
+  ProposedMessage proposal = 2;
+  bytes body = 3;
+  google.protobuf.Timestamp created = 4;
+  string subject = 5;
+}
+
+message ConfirmSentRequest {
+  uint32 id = 1;
+  string partner = 2;
+}
+
+message ConfirmSentReply {}
+
+message NoteReachedRequest {
+  string partner = 1;
+}
+
+message NoteReachedReply {}
+
+message EndSessionRequest {
+  string partner = 1;
+  repeated string destinations = 2;
+  oneof outcome {
+    DeliveredOutcome delivered = 3;
+    FailedOutcome failed = 4;
+  }
+}
+
+message EndSessionReply {}
+
+message QueueForRequest {
+  string partner = 1;
+  repeated uint32 ids = 2;
+}
+
+message QueueForReply {
+  oneof outcome {
+    NotAPartner not_a_partner = 1;
+    QueuedMessages queued = 2;
+  }
+}
+
+message NotAPartner {}
+
+message QueuedMessages {
+  repeated QueuedMessage messages = 1;
+}
+
+message QueuedMessage {
+  uint32 id = 1;
+  bool found = 2;
+}
+
+enum CallOutcome {
+  CALL_OUTCOME_UNSPECIFIED = 0;
+  CALL_OUTCOME_STARTED = 1;
+  CALL_OUTCOME_ALREADY_FORWARDING = 2;
+  CALL_OUTCOME_NOT_A_PARTNER = 3;
+  CALL_OUTCOME_FAILED = 4;
+}
+
+message ForwardNowRequest {
+  string partner = 1;
+}
+
+message ForwardNowReply {
+  CallOutcome outcome = 1;
+}
+
+message RunQueueRequest {
+  string partner = 1;
+}
+
+message RunQueueReply {}
+
+message CallToPlace {
+  string partner = 1;
+}
+
+message PlacedCall {
+  CallOutcome outcome = 1;
 }
 
 message RecordRequest {
