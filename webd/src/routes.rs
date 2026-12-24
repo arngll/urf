@@ -25,7 +25,7 @@ use urf::types::message;
 
 use super::HttpState;
 use super::aprs_pages;
-use super::auth::UserAuth;
+use super::auth::{SysopAuth, UserAuth};
 use super::logviewer;
 use super::metrics;
 use super::pages;
@@ -148,7 +148,10 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     Ok(pages::page_wp(&state.station.my_id, &records))
 }
 
-async fn handle_profiles(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+async fn handle_profiles(
+    _auth: SysopAuth,
+    State(state): State<HttpState>,
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let mut all_profiles = state.users.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");

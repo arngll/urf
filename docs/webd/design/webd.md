@@ -90,6 +90,12 @@ and nothing else.  Even the header of a personal message says who wrote
 to whom and about what, so personal mail is shown only in webmail, to
 the users it concerns, and in the sysop's mail pages.
 
+The page of users' profiles needs the sysop's login, as the list of
+users in the mail administration pages does, because both show what
+users have told the BBS about themselves.  The public pages link to it
+all the same, and the browser asks for the login when the link is
+followed.
+
 ## What it asks of which service
 
 `webd` is a client of the other services, as `ubbnode` is.  It learns
