@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 bytes.workspace = true
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
 nectar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
