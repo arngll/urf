@@ -3,6 +3,7 @@
 # timberwolf each configured in their own repositories.
 
 [profile.default]
+default-filter = 'all() - package(interop)'
 # A red run reports every test, not only those before the first
 # failure; tools/test-test.sh specifies it.
 fail-fast = false
@@ -39,4 +40,15 @@ test-group = 'stations'
 
 [[profile.default.overrides]]
 filter = 'package(lsockemud) and kind(test)'
+test-group = 'axports'
+
+[profile.interop]
+default-filter = 'package(interop)'
+
+[[profile.interop.overrides]]
+filter = 'package(interop) and test(/^packetd::/)'
+test-group = 'stations'
+
+[[profile.interop.overrides]]
+filter = 'package(interop) and test(/^lsockemud::/)'
 test-group = 'axports'

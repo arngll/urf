@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: ISC
+
+[package]
+name = "interop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The tests that start other programs, a test binary for each peer: LinBPQ, JNOS2, Direwolf, the Linux kernel, programs built with libax25, FPAC, and our own"
+
+[dependencies]
+bytes.workspace = true
+rax25-testkit = { path = "../librax25/testkit" }
+rax25-wire = { path = "../librax25/wire" }
+rustix = { workspace = true, features = ["process"] }
+testkit.workspace = true
+tokio.workspace = true
+urf = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

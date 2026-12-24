@@ -26,6 +26,7 @@ members = [
   "ftp",
   "imap",
   "internet-utils",
+  "interop",
   "ipgated",
   "isp",
   "kissemud",

@@ -9,7 +9,7 @@ use urf::types::station;
 use urf::wire::calls::Rose as RoseCalls;
 use urf::wire::rose;
 
-mod support;
+use interop::lsockemud as support;
 use support::{AXPORTS, Caller, FAR_X121, Listener, NEAR_X121, NRPORTS, PATIENCE, RSPORTS, x121};
 
 fn id(callsign: &str) -> station::Id {
@@ -160,7 +160,6 @@ fn stopped(fpad: ChildGuard, fpacwpd: ChildGuard) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
@@ -197,7 +196,6 @@ fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
 }
 
 #[test]
-#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn fpad_clears_the_rose_call_when_the_user_disconnects() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
@@ -225,7 +223,6 @@ fn fpad_clears_the_rose_call_when_the_user_disconnects() {
 }
 
 #[test]
-#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn a_rose_call_to_the_nodes_callsign_is_answered_by_fpacnode_with_a_line_each_way() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
@@ -245,7 +242,6 @@ fn a_rose_call_to_the_nodes_callsign_is_answered_by_fpacnode_with_a_line_each_wa
 }
 
 #[test]
-#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
@@ -274,7 +270,6 @@ fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address
 }
 
 #[test]
-#[ignore = "builds libax25 and FPAC: tools/interop.sh"]
 fn a_rose_call_for_a_users_callsign_comes_out_through_fpad_as_an_ax25_call_through_the_node() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 

@@ -2749,6 +2749,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "interop"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "rax25-testkit",
+ "rax25-wire",
+ "rustix 1.1.6",
+ "testkit",
+ "tokio",
+ "urf",
+]
+
+[[package]]
 name = "io-kit-sys"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
