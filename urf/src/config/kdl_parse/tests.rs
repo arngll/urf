@@ -598,7 +598,7 @@ fn a_link_names_its_remote_and_a_command_its_program() {
     assert_eq!(value_error("services { chat { link { alias \"X\" } } }"), "missing link.remote");
     assert_eq!(
         value_error("services { spawn \"WX\" { command 7 } }"),
-        "command = \"7\": expected a string"
+        "command in spawn \"WX\" = \"7\": expected a string"
     );
 }
 

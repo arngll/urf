@@ -237,11 +237,11 @@ pub struct Ended {
     pub outcome: Outcome,
 }
 
-pub fn read_session_ended(request: v1::EndSessionRequest) -> Result<Ended, Malformed> {
+pub fn read_session_ended(request: &v1::EndSessionRequest) -> Result<Ended, Malformed> {
     use v1::end_session_request::Outcome as Wire;
-    let outcome = match request.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
-        Wire::Delivered(delivered) => read_delivered(&delivered)?,
-        Wire::Failed(failed) => read_failed(&failed)?,
+    let outcome = match request.outcome.as_ref().ok_or_else(|| Malformed::absent("outcome"))? {
+        Wire::Delivered(delivered) => read_delivered(delivered)?,
+        Wire::Failed(failed) => read_failed(failed)?,
     };
     let destinations = request
         .destinations

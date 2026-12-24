@@ -28,7 +28,7 @@ fn a_message_the_filters_refuse_is_not_stored() {
     let store = store();
     let filters = MailFilterConfig { rej_to: vec!["VK2DOT".into()], ..Default::default() };
     let rules = Rules { filters, sysop: sysop::Address::Mailbox };
-    assert!(matches!(rules.accept(&store, note(b"hi"), None, NOW), Err(Rejection::Filtered)));
+    assert!(matches!(rules.accept(&store, &note(b"hi"), None, NOW), Err(Rejection::Filtered)));
     assert_eq!(store.get_header(message::Id(1)).unwrap(), None);
 }
 
@@ -37,7 +37,7 @@ fn a_message_is_stored_as_text_however_its_bytes_read() {
     let store = store();
     let rules = Rules { filters: MailFilterConfig::default(), sysop: sysop::Address::Mailbox };
     assert_eq!(
-        rules.accept(&store, note(b"caf\xe9"), None, NOW).unwrap(),
+        rules.accept(&store, &note(b"caf\xe9"), None, NOW).unwrap(),
         Accepted::Stored(message::Id(1))
     );
     assert_eq!(store.read_body(message::Id(1)).unwrap(), "caf\u{fffd}");
@@ -53,7 +53,7 @@ fn a_hold_the_filters_or_the_caller_name_holds_it_and_tells_the_sysop_why() {
         let store = store();
         let rules = Rules { filters, sysop: sysop::Address::Mailbox };
         let body = Bytes::copy_from_slice(body);
-        let held = rules.accept(&store, Delivery { body, ..note(b"") }, also, NOW).unwrap();
+        let held = rules.accept(&store, &Delivery { body, ..note(b"") }, also, NOW).unwrap();
         assert_eq!(held, Accepted::Held(message::Id(1)));
         assert!(store.get_header(message::Id(1)).unwrap().unwrap().held);
         assert_eq!(

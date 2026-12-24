@@ -27,12 +27,12 @@ impl Rules {
     pub fn accept(
         &self,
         store: &Handle,
-        delivery: Delivery,
+        delivery: &Delivery,
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
         let text = String::from_utf8_lossy(&delivery.body);
-        let hold = match self.filtered(&delivery, &text) {
+        let hold = match self.filtered(delivery, &text) {
             FilterResult::Reject => {
                 log::info!("Message from {} to {} rejected by filter", delivery.from, delivery.dst);
                 return Err(Rejection::Filtered);
@@ -40,7 +40,7 @@ impl Rules {
             FilterResult::Hold => Some(Hold::Filter),
             FilterResult::Accept => also,
         };
-        let Delivery { msg_type, from, dst, bid, subject, attachments, .. } = &delivery;
+        let Delivery { msg_type, from, dst, bid, subject, attachments, .. } = delivery;
         let header = message::New {
             msg_type: *msg_type,
             from: from.clone(),
