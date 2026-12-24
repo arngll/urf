@@ -219,13 +219,12 @@ fn tls(tls: &config::Tls) -> KdlNode {
 }
 
 fn tnc(tnc: &config::TncConfig) -> KdlNode {
-    let control = tnc.control.as_ref();
-    let mut children: Vec<KdlNode> = control
-        .map(|at| node("control", [entry("unix"), entry(path(at.path()))]))
-        .into_iter()
-        .collect();
-    children.push(daemon_address(&tnc.address));
-    block("tnc", children)
+    let socket =
+        |name, at: &crate::dial::SocketPath| node(name, [entry("unix"), entry(path(at.path()))]);
+    let control = tnc.control.as_ref().map(|at| socket("control", at));
+    let descriptors = tnc.descriptors.as_ref().map(|at| socket("descriptors", at));
+    let address = daemon_address(&tnc.address);
+    block("tnc", control.into_iter().chain([address]).chain(descriptors).collect())
 }
 
 fn daemon_address(address: &crate::dial::Address) -> KdlNode {

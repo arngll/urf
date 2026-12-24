@@ -11,6 +11,7 @@ use crate::internet::{Channel, Login, Offer};
 use crate::session::{Caller, Manager, Program};
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
+use urf::config::services::{Attach, SpawnServiceConfig};
 use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
 use urf::transport::{Address, Protocol};
@@ -108,6 +109,40 @@ fn caller_of(info: &Info) -> Option<station::Id> {
     }
 }
 
+enum Run<'a, T> {
+    Ubbnode(Vec<&'a str>),
+    Spawn(&'a SpawnServiceConfig),
+    TtyLink(&'a T),
+}
+
+impl<'a, T> From<&'a Service<T>> for Run<'a, T> {
+    fn from(service: &'a Service<T>) -> Self {
+        Self::Ubbnode(match service {
+            Service::Node => vec!["node"],
+            Service::Bbs => vec!["bbs"],
+            Service::Chat => vec!["chat"],
+            Service::Convers => vec!["convers"],
+            Service::Abtp => vec!["abtp"],
+            Service::Gateway(gateway) => vec!["gateway", gateway.name.as_str()],
+            Service::Spawn(spawn) => return Self::Spawn(spawn),
+            Service::TtyLink(port) => return Self::TtyLink(port),
+        })
+    }
+}
+
+pub(crate) fn ubbnode_answers_calls<T: Clone>(
+    config: &urf::config::Config,
+    destinations: &Destinations<T>,
+) -> bool {
+    let netrom = config.netrom.as_ref().map(|netrom| netrom.id);
+    let mut called = destinations.ids().map(|(id, _)| *id).chain([config.station.id]).chain(netrom);
+    config.rose.is_some()
+        || called.any(|id| {
+            let service = destinations.service_for(&Address::Station(id), None);
+            matches!(Run::from(&service), Run::Ubbnode(_))
+        })
+}
+
 impl Router {
     pub(crate) fn new(
         destinations: Destinations<crate::ttylink::Port>,
@@ -121,33 +156,22 @@ impl Router {
         Self { destinations, components, auth, stores, messagesd, manager, settings }
     }
 
-    fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
-        let mut args: Vec<OsString> = vec![mode.into()];
-        args.extend(more.iter().map(OsString::from));
-        Program {
-            path: self.settings.ubbnode.clone(),
-            args,
-            attach: urf::config::services::Attach::Tty,
-            service: mode.to_owned(),
-        }
-    }
-
-    fn answerer(&self, service: Service<crate::ttylink::Port>) -> Answerer {
-        Answerer::Program(match service {
-            Service::Node => self.ubbnode("node", &[]),
-            Service::Bbs => self.ubbnode("bbs", &[]),
-            Service::Chat => self.ubbnode("chat", &[]),
-            Service::Convers => self.ubbnode("convers", &[]),
-            Service::Abtp => self.ubbnode("abtp", &[]),
-            Service::Gateway(gateway) => self.ubbnode("gateway", &[gateway.name.as_str()]),
-            Service::Spawn(spawn) => Program {
+    fn answerer(&self, service: &Service<crate::ttylink::Port>) -> Answerer {
+        match Run::from(service) {
+            Run::Ubbnode(args) => Answerer::Program(Program {
+                path: self.settings.ubbnode.clone(),
+                service: args[0].to_owned(),
+                args: args.into_iter().map(OsString::from).collect(),
+                attach: Attach::Tty,
+            }),
+            Run::Spawn(spawn) => Answerer::Program(Program {
                 path: spawn.program.as_path().to_path_buf(),
                 args: spawn.args.clone(),
                 attach: spawn.attach,
                 service: spawn.name.to_string(),
-            },
-            Service::TtyLink(port) => return Answerer::TtyLink(port),
-        })
+            }),
+            Run::TtyLink(port) => Answerer::TtyLink(port.clone()),
+        }
     }
 
     fn heard(&self, caller: station::Id, port: Option<urf::types::port::Name>) {
@@ -230,7 +254,7 @@ impl Router {
         if matches!(service, Service::Abtp) {
             terminal.config.mode = Mode::Raw;
         }
-        let program = match self.answerer(service) {
+        let program = match self.answerer(&service) {
             Answerer::Program(program) => program,
             Answerer::TtyLink(port) => return Self::talk(port, &arrival, terminal, circuit),
         };

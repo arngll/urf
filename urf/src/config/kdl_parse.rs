@@ -1233,11 +1233,13 @@ pub(crate) fn parse_station_config(
     // than an unattached station: the operator asked for packetd
     // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
+        let socket = |key, name| {
+            kdl_node(d, key).map(|node| crate::kdl::socket_path(node, name)).transpose()
+        };
         cfg.tnc = Some(config::TncConfig {
-            control: kdl_node(d, "control")
-                .map(|node| crate::kdl::socket_path(node, "tnc.control"))
-                .transpose()?,
+            control: socket("control", "tnc.control")?,
             address: session_interface(d, "tnc")?,
+            descriptors: socket("descriptors", "tnc.descriptors")?,
         });
     }
     Ok(cfg)

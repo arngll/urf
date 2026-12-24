@@ -451,15 +451,13 @@ impl Station {
 
     /// The contents of the station's configuration file, which serves
     /// sessions at `sessions`.
-    fn to_kdl(&self, control: &Path, sessions: &Path) -> String {
-        let descriptors = self.descriptors.as_ref().map_or_else(String::new, |socket| {
-            format!("    descriptors unix \"{}\"\n", socket.display())
-        });
+    fn to_kdl(&self, control: &Path, sessions: &Path, descriptors: &Path) -> String {
         format!(
-            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n{descriptors}}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n    descriptors unix \"{descriptors}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             node = self.node,
             control = control.display(),
             sessions = sessions.display(),
+            descriptors = descriptors.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),
             blocks = self.blocks.join("\n"),
@@ -474,6 +472,7 @@ pub struct Packetd {
     pub control: PathBuf,
     /// The address where it serves sessions.
     pub sessions: Address,
+    pub descriptors: PathBuf,
 }
 
 impl Packetd {
@@ -514,7 +513,7 @@ impl Packetd {
     }
 
     pub fn tnc(&self) -> String {
-        tnc(&self.control, &self.sessions)
+        tnc(&self.control, &self.sessions, &self.descriptors)
     }
 
     fn controlled(
@@ -555,7 +554,12 @@ impl Packetd {
             .control
             .clone()
             .unwrap_or_else(|| socket_beside(&dir.join(format!("{name}-control.log"))));
-        let config = write_file(dir, &format!("{name}.kdl"), &station.to_kdl(&control, &sessions));
+        let descriptors = station
+            .descriptors
+            .clone()
+            .unwrap_or_else(|| socket_beside(&dir.join(format!("{name}-descriptors.log"))));
+        let config = station.to_kdl(&control, &sessions, &descriptors);
+        let config = write_file(dir, &format!("{name}.kdl"), &config);
         let child = spawn_with(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
@@ -563,7 +567,7 @@ impl Packetd {
             &[("RUST_LOG", &level())],
         );
         crate::wait::wait_for_socket(&format!("packetd {name}"), &control, TO_BIND);
-        Self { child, control, sessions: Address::Unix(sessions) }
+        Self { child, control, sessions: Address::Unix(sessions), descriptors }
     }
 }
 
@@ -588,11 +592,12 @@ async fn serving(sessions: &str) -> Result<(), String> {
     }
 }
 
-fn tnc(control: &Path, sessions: &Address) -> String {
+fn tnc(control: &Path, sessions: &Address, descriptors: &Path) -> String {
     format!(
-        "tnc {{\n    control unix \"{}\"\n    address {}\n}}\n",
+        "tnc {{\n    control unix \"{}\"\n    address {}\n    descriptors unix \"{}\"\n}}\n",
         control.display(),
-        sessions.kdl()
+        sessions.kdl(),
+        descriptors.display()
     )
 }
 

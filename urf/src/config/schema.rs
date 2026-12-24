@@ -118,6 +118,7 @@ static TNC: Section = Section {
     keys: &[
         key("control", Type::Addresses(&SOCKET_ADDRESS)),
         key("address", Type::Addresses(&SERVICE_ADDRESS)),
+        key("descriptors", Type::Addresses(&SOCKET_ADDRESS)),
     ],
 };
 

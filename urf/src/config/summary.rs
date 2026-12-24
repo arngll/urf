@@ -31,13 +31,7 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
 fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     out.extend(sc.netrom.as_ref().map(netrom_line));
-    out.push(match &sc.tnc {
-        Some(TncConfig { control: Some(control), address }) => {
-            format!("tnc: {address}, configured at {control}")
-        }
-        Some(TncConfig { control: None, address }) => format!("tnc: {address}"),
-        None => "tnc: not attached".to_string(),
-    });
+    out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     match &sc.tls {
         Some(crate::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
@@ -49,6 +43,17 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     }
     out.extend(password_hash(&sc.station.password_hash));
     out
+}
+
+fn tnc_line(tnc: &TncConfig) -> String {
+    let mut line = format!("tnc: {}", tnc.address);
+    if let Some(control) = &tnc.control {
+        line.push_str(&format!(", configured at {control}"));
+    }
+    if let Some(descriptors) = &tnc.descriptors {
+        line.push_str(&format!(", calls handed over at {descriptors}"));
+    }
+    line
 }
 
 fn netrom_line(netrom: &Netrom) -> String {

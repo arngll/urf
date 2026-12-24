@@ -41,6 +41,7 @@ netrom {
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 telemetry {
     log_filter "info"
@@ -178,6 +179,7 @@ packet radio, and stationd logs a warning each time it fails.
 | --- | --- | --- | --- |
 | `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration.  ubbnode does not use it. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
+| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd hands a call to the `ubbnode` that will answer it on this socket.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims.  ubbnode does not use it. |
 
 ## `netrom` (both)
 

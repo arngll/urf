@@ -25,6 +25,7 @@ use stationd::handlers::Handlers;
 use stationd::supervisor::{Program, Supervisor};
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
+use urf::session::Destinations;
 use urf::station::lookup::Service;
 
 const GRACE: Duration = Duration::from_secs(5);
@@ -40,7 +41,7 @@ fn packetd_state(sc: &urf::config::Config) -> String {
 
 fn check(invocation: &Invocation) -> anyhow::Result<()> {
     let config = invocation.load()?;
-    packetd_sockets(&config)?;
+    packetd_sockets(&config, &Destinations::from_config(&config)?)?;
     for line in summary(&config) {
         println!("{line}");
     }
@@ -76,18 +77,24 @@ struct PacketdSockets<'a> {
     clients: &'a urf::dial::Address,
 }
 
-fn packetd_sockets(sc: &urf::config::Config) -> anyhow::Result<Option<PacketdSockets<'_>>> {
+fn packetd_sockets<'a, T: Clone>(
+    sc: &'a urf::config::Config,
+    destinations: &Destinations<T>,
+) -> Result<Option<PacketdSockets<'a>>, ConfigError> {
     let Some(tnc) = &sc.tnc else { return Ok(None) };
     let control = tnc.control.as_ref().ok_or_else(|| ConfigError::Missing("tnc.control".into()))?;
+    if tnc.descriptors.is_none() && router::ubbnode_answers_calls(sc, destinations) {
+        return Err(ConfigError::Missing("tnc.descriptors".into()));
+    }
     Ok(Some(PacketdSockets { control, clients: &tnc.address }))
 }
 
 fn packetd(
     sc: &urf::config::Config,
-    destinations: &urf::session::Destinations<ttylink::Port>,
+    destinations: &Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 ) -> anyhow::Result<Option<Arc<urf::packetd::Protocol>>> {
-    let Some(sockets) = packetd_sockets(sc)? else { return Ok(None) };
+    let Some(sockets) = packetd_sockets(sc, destinations)? else { return Ok(None) };
     let listeners = urf::packetd::Listeners::new(
         &sc.station.id,
         sc.netrom.as_ref().map(|netrom| &netrom.id),
@@ -102,7 +109,7 @@ fn packetd(
 
 fn own_callsigns(
     sc: &urf::config::Config,
-    destinations: &urf::session::Destinations<ttylink::Port>,
+    destinations: &Destinations<ttylink::Port>,
 ) -> BTreeSet<urf::types::station::Id> {
     let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
     own.insert(sc.station.id);
@@ -174,7 +181,7 @@ async fn main() -> anyhow::Result<()> {
 
     let auth = authentication(sc)?;
     let stores = urf::store::open_stores(sc)?;
-    let destinations = urf::session::Destinations::with_ttylink(sc, |config| {
+    let destinations = Destinations::with_ttylink(sc, |config| {
         ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);

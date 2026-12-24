@@ -23,6 +23,7 @@ tnc {
     // packetd is the radio side.
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 services {
     // ── Internet services ──────────────────────────────────────

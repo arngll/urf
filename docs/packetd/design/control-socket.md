@@ -351,12 +351,14 @@ configured apart from `ifconfig` and `route`.
 
 ### stationd
 
-stationd configures the station.  Its `tnc` stanza names both sockets:
+stationd configures the station.  Its `tnc` stanza names both sockets,
+and the one on which packetd passes file descriptors:
 
 ```kdl
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 ```
 

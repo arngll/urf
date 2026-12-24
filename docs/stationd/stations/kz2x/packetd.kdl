@@ -33,6 +33,7 @@ control {
 
 sessions {
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 
 // The radio, over timberwolf's socket: one modem, two channels.

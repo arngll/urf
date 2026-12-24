@@ -42,6 +42,7 @@ tls {
 tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 
 // Services: presence means enabled, and every field a service needs
