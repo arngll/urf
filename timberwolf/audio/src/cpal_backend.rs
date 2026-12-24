@@ -342,6 +342,7 @@ fn named_device<H: HostTrait>(
         .ok_or_else(|| BackendError::DeviceNotFound(id.into()))
 }
 
+mod card;
 #[cfg(all(test, timberwolf_loom))]
 mod loom_models;
 
@@ -475,10 +476,18 @@ mod tests {
         FakeHost(vec![NAMED_LIKE_AN_ID, CODEC, PULSE])
     }
 
+    fn card_number(id: &str) -> Option<i32> {
+        match id {
+            "Device" => Some(1),
+            _ => None,
+        }
+    }
+
     #[test]
     fn a_configured_name_selects_the_device_with_that_id_before_one_described_by_it() {
         assert_eq!(
-            find_device(&host(), HOST, "hw:CARD=1,DEV=0", DeviceDirection::Input).unwrap(),
+            find_device(&host(), HOST, "hw:CARD=1,DEV=0", DeviceDirection::Input, card_number)
+                .unwrap(),
             CODEC
         );
     }
@@ -486,7 +495,8 @@ mod tests {
     #[test]
     fn a_configured_name_no_device_has_as_its_id_selects_the_device_it_describes() {
         assert_eq!(
-            find_device(&host(), HOST, "USB Audio CODEC", DeviceDirection::Output).unwrap(),
+            find_device(&host(), HOST, "USB Audio CODEC", DeviceDirection::Output, card_number)
+                .unwrap(),
             CODEC
         );
     }
@@ -494,18 +504,60 @@ mod tests {
     #[test]
     fn a_configured_name_no_device_has_or_describes_is_not_found() {
         assert_eq!(
-            find_device(&host(), HOST, "hw:9,0", DeviceDirection::Input).unwrap_err().to_string(),
+            find_device(&host(), HOST, "hw:9,0", DeviceDirection::Input, card_number)
+                .unwrap_err()
+                .to_string(),
             "device not found: hw:9,0"
         );
     }
 
     #[test]
+    fn a_configured_card_id_selects_the_device_listed_by_that_cards_number() {
+        assert_eq!(
+            find_device(&host(), HOST, "hw:CARD=Device,DEV=0", DeviceDirection::Input, card_number)
+                .unwrap(),
+            CODEC
+        );
+    }
+
+    #[test]
+    fn an_unknown_card_id_is_reported_as_it_was_configured() {
+        assert_eq!(
+            find_device(&host(), HOST, "hw:CARD=Other,DEV=0", DeviceDirection::Input, card_number)
+                .unwrap_err()
+                .to_string(),
+            "device not found: hw:CARD=Other,DEV=0"
+        );
+    }
+
+    #[test]
+    fn a_device_that_a_known_card_lacks_is_reported_as_it_was_configured() {
+        assert_eq!(
+            find_device(&host(), HOST, "hw:CARD=Device,DEV=7", DeviceDirection::Input, card_number)
+                .unwrap_err()
+                .to_string(),
+            "device not found: hw:CARD=Device,DEV=7"
+        );
+    }
+
+    #[test]
+    fn the_listing_names_a_card_by_its_id_where_the_id_is_known() {
+        let card_id = |number: &str| (number == "1").then(|| "Device".to_owned());
+        let ids: Vec<String> =
+            listed_devices(&host(), card_id).into_iter().map(|device| device.id).collect();
+        assert_eq!(ids, ["plughw:CARD=2,DEV=0", "hw:CARD=Device,DEV=0", "pulse"]);
+    }
+
+    #[test]
     fn default_selects_the_hosts_default_device_for_the_direction() {
         assert_eq!(
-            find_device(&host(), HOST, "default", DeviceDirection::Input).unwrap(),
+            find_device(&host(), HOST, "default", DeviceDirection::Input, card_number).unwrap(),
             NAMED_LIKE_AN_ID
         );
-        assert_eq!(find_device(&host(), HOST, "default", DeviceDirection::Output).unwrap(), PULSE);
+        assert_eq!(
+            find_device(&host(), HOST, "default", DeviceDirection::Output, card_number).unwrap(),
+            PULSE
+        );
     }
 
     #[test]
