@@ -364,6 +364,13 @@
     "round_trip": "protocol rose::property_tests::an_address_written_after_a_switch_reads_back",
     "never_panics": "protocol rose::property_tests::any_fields_after_a_switch_are_read_or_refused"
   },
+  "packetd/protocol/src/rose/qualified.rs::Carried": {
+    "covered_by": "packetd/protocol/src/rose/qualified.rs::Qualified"
+  },
+  "packetd/protocol/src/rose/qualified.rs::Qualified": {
+    "round_trip": "protocol rose::property_tests::a_frame_carried_in_qualified_data_reads_back",
+    "never_panics": "protocol rose::property_tests::any_qualified_data_carries_a_frame_or_is_kept_as_it_came"
+  },
   "urf/src/codec/rose/facility.rs::Facilities": {
     "round_trip": "urf codec::rose::property_tests::facilities_parse_back",
     "never_panics": "urf codec::rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
