@@ -70,7 +70,7 @@ The workspace's crates, from the bottom:
   connection, and stationd starts it when the connection arrives.
 * `ftp`, `sftp`: the servers that give a client the message store as
   read-only files.  `ftp` is a program that stationd starts for each
-  connection, and stationd serves `sftp` itself, over its SSH.
+  connection, and `ssh` starts `sftp` for a client that asks for it.
 * `finger`: the program that serves one finger connection, started in the
   same way.
 * `term`: the program that answers one call over the air for a program
@@ -94,8 +94,9 @@ The workspace's crates, from the bottom:
   messages with it.  stationd starts one for each call.  `forward` is the
   library of the FBB, DIDADIT and ABTP protocols that it shares with the
   programs that answer a partner.
-* `telnet`: the telnet protocol, over which stationd takes telnet
-  callers.
+* `telnet`, `ssh`: the programs that serve one telnet or SSH connection.
+  Each logs the caller in and runs the program of the service that the
+  caller reached.  stationd starts one for each connection.
 * `timberwolf`: the software modem, with its DSP, framing, audio
   and GPU crates beneath it (`timberwolf/modem`, `timberwolf/l2`,
   `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.
@@ -107,8 +108,8 @@ The workspace's crates, from the bottom:
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
   modem, `axinetd`, packetd and the services, calls the forwarding
-  partners, starts a program for each connection to an Internet mail
-  server, and hosts the beacons and the ttylink operator port.
+  partners, starts a program for each connection from the Internet, and
+  hosts the beacons and the slots of the ttylink operator port.
 * `webd`: the web server: the status and administration pages, webmail
   and the web terminal.  stationd starts it and passes it each HTTP
   connection.
@@ -244,7 +245,7 @@ the station's FTP and SFTP servers can be used to download
 message, file, and bulletin data over the Internet.
 
 A caller at the station's TTY Link address talks keyboard to
-keyboard with the operator, who takes calls on stationd's SSH
+keyboard with the operator, who takes calls on the station's SSH
 operator port, one SSH channel per call.
 
 The user interface for the node and BBS are both highly

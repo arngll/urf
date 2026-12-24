@@ -18,7 +18,7 @@ use urf::config::listener::Serves;
 use urf::transport::Protocol;
 use urf::types::circuit::{Size, Terminal};
 use urf::types::station;
-use userd_client::auth::Flags;
+use userd_client::auth::{Flags, Refused};
 
 const CIRCUIT_QUEUE: usize = 32;
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
@@ -168,7 +168,8 @@ impl russh::server::Handler for Caller {
         }
         match self.answering.auth().log_in("SSH", &operator, password).await {
             Ok(_) => Ok(self.accepted(operator)),
-            Err(_) => Ok(rejected()),
+            Err(Refused::WrongPassword | Refused::Disabled) => Ok(rejected()),
+            Err(Refused::Unavailable) => Err(russh::Error::Disconnect),
         }
     }
 

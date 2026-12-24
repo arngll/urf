@@ -152,7 +152,7 @@ so.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
-| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing.  `messagesd.storage` can put the messages somewhere else. |
+| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing, and the station then has a new host key each time it starts.  `messagesd.storage` can put the messages somewhere else. |
 | `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
@@ -382,8 +382,8 @@ refused, with a note that it belongs under `services`.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station ID. |
-| `services.telnet` | block | Telnet bindings, which stationd serves; the listener keys below. |
-| `services.ssh` | block | SSH bindings, which stationd serves. |
+| `services.telnet` | block | Telnet bindings; the listener keys below.  stationd starts the program `telnet`, which must be beside its own, for each connection. |
+| `services.ssh` | block | SSH bindings.  stationd starts the program `ssh`, which must be beside its own, for each connection, and `ssh` starts `sftp` for a client that asks for files. |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys.  stationd starts the program `finger`, which must be beside its own, for each connection. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
@@ -422,7 +422,7 @@ Every listening service takes `address`.  Only telnet and SSH take
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key stationd presents; generated when the file does not exist. |
+| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key that clients are shown, here and at the ttylink operator port; generated when the file does not exist. |
 | `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller always authenticates in the handshake, so this affects only a listener reached without one. |
 
 ### `services.http`
@@ -469,7 +469,7 @@ may repeat.
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
 | `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all.  LinBPQ's PERMITTEDAPPLS does the same. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
-| `address tcp "host" port` | Answer telnet here, through stationd; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
+| `address tcp "host" port` | Answer telnet here, through the program `telnet`; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`
 

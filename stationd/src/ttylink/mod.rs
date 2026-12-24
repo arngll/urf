@@ -33,8 +33,6 @@ pub(crate) struct Port {
     slots: Slots,
     texts: Arc<Texts>,
     clock: Clock,
-    address: std::net::SocketAddr,
-    operator: station::Callsign,
 }
 
 async fn say(writer: &TtyWriter, text: &str) {
@@ -93,21 +91,7 @@ impl Port {
             busy: config.operator.busy(&bbs),
             away: config.operator.away(&bbs),
         };
-        Self {
-            slots: Slots::spawn(config.operator.slots),
-            texts: Arc::new(texts),
-            clock,
-            address: config.operator.address,
-            operator: config.operator.callsign,
-        }
-    }
-
-    pub(crate) fn address(&self) -> std::net::SocketAddr {
-        self.address
-    }
-
-    pub(crate) fn operator(&self) -> station::Callsign {
-        self.operator
+        Self { slots: Slots::spawn(config.operator.slots), texts: Arc::new(texts), clock }
     }
 
     pub(crate) async fn open(&self, circuit: Circuit) -> Option<Operator> {

@@ -2,7 +2,6 @@
 
 //! The accept loop every TCP server runs.
 
-use std::fmt::Display;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -42,21 +41,17 @@ pub type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 pub struct Binding {
     pub addr: SocketAddr,
     pub cancel: CancellationToken,
-    pub closing: CancellationToken,
     pub tls: Option<tls::TlsState>,
 }
 
 pub struct Bound {
     listener: TcpListener,
     pub local: SocketAddr,
-    name: String,
     cancel: CancellationToken,
-    closing: CancellationToken,
-    tls: Option<tls::TlsState>,
 }
 
 pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
-    let Binding { addr, cancel, closing, tls } = binding;
+    let Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     let scheme = match tls {
@@ -64,8 +59,7 @@ pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
         None => scheme.to_owned(),
     };
     log::info!("{scheme} server listening on {local}");
-    let name = format!("{scheme} on {local}");
-    Ok(Bound { listener, local, name, cancel, closing, tls })
+    Ok(Bound { listener, local, cancel })
 }
 
 pub struct Serving {
@@ -74,75 +68,9 @@ pub struct Serving {
 }
 
 impl Bound {
-    pub fn into_listener(self) -> (TcpListener, CancellationToken, Option<tls::TlsState>) {
-        (self.listener, self.cancel, self.tls)
+    pub fn into_listener(self) -> (TcpListener, CancellationToken) {
+        (self.listener, self.cancel)
     }
-
-    pub fn connections<F, Fut, E>(self, handler: F) -> Serving
-    where
-        F: Fn(Connection, SocketAddr) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<(), E>> + Send + 'static,
-        E: Display,
-    {
-        let local = self.local;
-        Serving { local, task: connections(self, handler) }
-    }
-}
-
-/// Run an accept loop, spawning a task per connection with semaphore-based
-/// concurrency limiting.
-///
-/// The caller binds the `TcpListener` (so custom bind logic like IPv6
-/// fallback is still possible) and passes a `handler` closure that receives
-/// the accepted stream, secured first when `tls` is given, and the remote
-/// address.  A slot is held for the lifetime of the handler future.
-///
-/// `name` is used for log messages (e.g. "SMTP", "telnet on 127.0.0.1:8010").
-///
-/// The returned [`JoinHandle`] completes when the `cancel` token is
-/// triggered, allowing the caller to await graceful shutdown.
-fn connections<F, Fut, E>(bound: Bound, handler: F) -> JoinHandle<()>
-where
-    F: Fn(Connection, SocketAddr) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<(), E>> + Send + 'static,
-    E: Display,
-{
-    let Bound { listener, name, cancel, closing, tls, .. } = bound;
-    let handler = Arc::new(handler);
-    let name: Arc<str> = Arc::from(name);
-
-    tokio::spawn(async move {
-        accept(listener, &name, &cancel, |stream, addr| {
-            let tls = tls.clone();
-            let handler = Arc::clone(&handler);
-            let name = Arc::clone(&name);
-            let closing = closing.clone();
-            let serving = async move {
-                let connection = match tls {
-                    Some(tls) => {
-                        let acceptor = tls.acceptor();
-                        match tls::accept_within(acceptor, stream, tls::HANDSHAKE_TIMEOUT).await {
-                            Ok(secured) => Either::Right(secured),
-                            Err(e) => {
-                                log::debug!("{name}: {addr}: {e}");
-                                return;
-                            }
-                        }
-                    }
-                    None => Either::Left(stream),
-                };
-                log::info!("{name}: connection from {addr}");
-                if let Err(e) = handler(connection, addr).await {
-                    log::debug!("{name} {addr}: {e}");
-                }
-                log::info!("{name}: {addr} disconnected");
-            };
-            async move {
-                closing.run_until_cancelled(serving).await;
-            }
-        })
-        .await;
-    })
 }
 
 pub async fn accept<F, Fut>(
@@ -290,60 +218,6 @@ mod tests {
         assert_eq!(lines.next().await.unwrap().unwrap(), "QUIT");
         drop(far);
         assert!(lines.next().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn a_bound_binding_reports_the_port_it_holds_and_answers_there() {
-        let cancel = CancellationToken::new();
-        let binding = Binding {
-            addr: "127.0.0.1:0".parse().unwrap(),
-            cancel: cancel.clone(),
-            closing: CancellationToken::new(),
-            tls: None,
-        };
-        let bound = bind(binding, "Echo").await.unwrap();
-        let local = bound.local;
-        assert_ne!(local.port(), 0);
-        let served = bound.connections(|mut connection, _remote| async move {
-            connection.write_all(b"hello\r\n").await
-        });
-        let mut caller = TcpStream::connect(local).await.unwrap();
-        let mut heard = Vec::new();
-        caller.read_to_end(&mut heard).await.unwrap();
-        assert_eq!(heard, b"hello\r\n");
-        cancel.cancel();
-        served.task.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_connection_outlives_its_listener_until_the_connections_are_closed() {
-        let (cancel, closing) = (CancellationToken::new(), CancellationToken::new());
-        let binding = Binding {
-            addr: "127.0.0.1:0".parse().unwrap(),
-            cancel: cancel.clone(),
-            closing: closing.clone(),
-            tls: None,
-        };
-        let bound = bind(binding, "Echo").await.unwrap();
-        let served = bound.connections(|mut connection, _remote| async move {
-            let mut heard = [0u8; 4];
-            while connection.read_exact(&mut heard).await.is_ok() {
-                connection.write_all(&heard).await?;
-            }
-            Ok::<(), std::io::Error>(())
-        });
-        let mut caller = TcpStream::connect(served.local).await.unwrap();
-        let mut heard = [0u8; 4];
-        caller.write_all(b"one\n").await.unwrap();
-        caller.read_exact(&mut heard).await.unwrap();
-        cancel.cancel();
-        served.task.await.unwrap();
-        caller.write_all(b"two\n").await.unwrap();
-        caller.read_exact(&mut heard).await.unwrap();
-        assert_eq!(&heard, b"two\n");
-        closing.cancel();
-        let ended = tokio::time::timeout(Duration::from_secs(20), caller.read(&mut heard));
-        assert_eq!(ended.await.expect("the connection is closed").unwrap(), 0);
     }
 
     #[tokio::test]

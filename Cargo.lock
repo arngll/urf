@@ -6260,7 +6260,6 @@ name = "stationd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-channel",
  "async-trait",
  "bytes",
  "chatd",
@@ -6273,7 +6272,6 @@ dependencies = [
  "messages-api",
  "messagesd",
  "messagesd-client",
- "nectar",
  "packet-api",
  "rand 0.10.5",
  "rcgen",
@@ -6282,6 +6280,7 @@ dependencies = [
  "russh-sftp",
  "rustix 1.1.6",
  "rustls-pki-types",
+ "ssh-key",
  "station-api",
  "tempfile",
  "testkit",
@@ -6294,8 +6293,6 @@ dependencies = [
  "urf",
  "urf-forward",
  "urf-isp",
- "urf-sftp",
- "urf-telnet",
  "urf-term",
  "userd",
  "userd-client",

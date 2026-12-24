@@ -205,8 +205,8 @@ configures: every `address` entry claims a callsign or an alias for its
 service.  `Destinations::service_for` returns the service the caller
 reached: the BBS, chat or a spawn service.  If no service claimed the
 callsign, it returns the node, so a caller always reaches something.
-stationd's `Router` (`stationd/src/router.rs`) then selects the program
-that serves the session.
+`internet_utils::session::Runs` then says which program serves the
+session.
 
 Matching follows LinBPQ.  A service's own callsign matches exactly, SSID
 included.  Failing that, a service's NET/ROM alias matches the callsign

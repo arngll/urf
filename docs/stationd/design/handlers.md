@@ -10,9 +10,10 @@ tools.
 This document says what stationd gives a handler and what each side
 does.  It is written so that a handler can be written from it alone, in
 any language.  A handler in Rust can use `internet_utils::handler`,
-which does the common part.  The handlers are `smtp`, `pop3`, `nntp`,
-`imap`, `ftp`, `relay` and `finger`.  `finger` is the shortest and the
-first to read, and "The handlers" below says what each one needs.
+which does the common part.  The handlers are `telnet`, `ssh`, `smtp`,
+`pop3`, `nntp`, `imap`, `ftp`, `relay` and `finger`.  `finger` is the
+shortest and the first to read, and "The handlers" below says what each
+one needs.
 
 ## The problem
 
@@ -83,9 +84,11 @@ stationd's.
 ### The stanza
 
 stationd is the program that reads the configuration, and a handler's
-settings are the block of its own protocol.  A service reads its block on
-standard input, but a handler's standard input is the connection, so the
-block is in `URF_STANZA`:
+settings are the block of its own protocol.  (`telnet` and `ssh` are
+given a block made for the port, which "Telnet and SSH" below
+describes.)  A service reads its block on standard input, but a
+handler's standard input is the connection, so the block is in
+`URF_STANZA`:
 
 ```
 finger {
@@ -111,6 +114,8 @@ the station socket.
 
 | Program | Its stanza holds | It reads from `URF_CONFIG` | It calls |
 |---|---|---|---|
+| `telnet` | the service that the port is for, whether SRP is offered, and whether a caller who proves nothing may transmit | what each service runs | `userd`, and TTY-Link |
+| `ssh` | the path of the host key, and the service that the port is for or the operator who may log in | what each service runs | `userd`, and TTY-Link |
 | `smtp` | the addresses | whether the station has an Internet mail gateway (`isp`) | `userd`, `messagesd` |
 | `pop3` | the addresses | nothing | `userd`, `messagesd` |
 | `nntp` | the addresses | nothing | `userd`, `messagesd` |
@@ -131,6 +136,83 @@ that client leaves, `relay` waits until packetd has taken the last of the
 data and the disconnect before it exits, because its attachment ends with
 it.  A station without packetd still has the relay, and a gateway login is
 told that no packetd is attached.
+
+### Telnet and SSH
+
+`telnet` and `ssh` log a caller in and then run the program that the
+caller came for, so each is the parent of a session as `webd` is for a web
+terminal.  The program they start is `ubbnode` or the command of a `spawn`
+block, and it is attached and told about its caller as
+[session-manager](session-manager.md) 4.1.1 and 4.6 say.
+
+One protocol serves several ports.  Telnet is spoken at the addresses of
+the `telnet` block, at the TCP address of a `spawn` service and at that of
+TTY-Link, and SSH at the addresses of the `ssh` block and at TTY-Link's
+operator port.  The block of the protocol does not say which of these a
+connection reached, and the socket address cannot say it either, because
+the configuration may ask for port 0.  stationd knows, because it has a
+listener for each, and it writes the answer into the stanza:
+
+```
+telnet {
+    service "WX"
+    srp #false
+    unproved_may_transmit #true
+}
+```
+
+`service` is the name of a `spawn` block, `ttylink`, or `telnet` for the
+station's own port, which leads to the node.  `srp` is the setting of the
+BBS.  `unproved_may_transmit` is what the `transmit` setting comes to at
+this listener's address ([users](../../userd/design/users.md)).
+
+```
+ssh {
+    host_key "/var/lib/urf/ssh_host_key"
+    service "ssh"
+}
+```
+
+At the operator port the stanza has `operator`, with the operator's
+callsign, in place of `service`.  Nobody else can log in there, and what a
+caller opens is a slot and not a session.  The types of both stanzas, with
+the code that writes them and the code that reads them back, are in
+`urf::config::listener`.
+
+What a service runs is decided by `internet_utils::session::Runs`, which
+stationd's router and `webd` ask as well.  What `telnet` and `ssh` do
+alike once they have a caller is in `internet_utils::answering`.  It
+turns a barred caller away, starts the program or connects the caller to
+TTY-Link, and ends the program when the handler is told to stop.
+
+`ssh` serves every channel of its connection, and each shell is a session
+of its own.  For a channel that asks for the SFTP subsystem it starts
+`sftp`, which serves the message store as read-only files on descriptors 0
+and 1.  `sftp` learns the user from `URF_REMOTE_USER` and finds
+`messagesd` through its station socket, as the program of a session does.
+It is not listed in `userd`, because it is no session at which a user can
+be told something, and it exits when the channel closes.
+
+TTY-Link is in stationd, because its slots join callers who arrive in
+different processes ([session-manager](session-manager.md) 4.8).
+`telnet` and `ssh` find its socket through `Lookup`, say who the party is,
+and then carry bytes.
+
+If the configuration cannot be read, or stationd names no `userd`, there
+is nothing the caller could be offered, so the handler logs the reason and
+closes the connection.
+
+### The SSH host key
+
+Every `ssh` process has to present the same key, so the key is a file and
+stationd sees to it before it listens.  It is the file that
+`services.ssh.host_key` names, and otherwise `ssh_host_key` in the
+directory of the station's storage.  If it does not exist, stationd
+generates an Ed25519 key there that only the station's user can read.  A
+station that stores nothing has its key in the directory of the services'
+sockets instead, and stationd replaces it each time it starts.  A key that
+exists and cannot be opened keeps the station from starting.  A station
+with neither an `ssh` nor a `ttylink` block gets no key.
 
 ### When a service is away
 
@@ -159,6 +241,12 @@ library can answer a failed login only as a wrong password, so `ftp`
 writes the `421` to the connection itself and ends the library's session.
 It cannot do that when the client has started TLS, because the library
 holds the keys, and closes the connection without a reply.
+
+`telnet` and `ssh` have nothing to ask before they greet a caller, since
+logging in asks `userd` itself.  If `userd` does not answer when a caller
+is about to be connected, the caller counts as barred, is told that they
+are not allowed here, and is disconnected.  A station that cannot ask who
+is barred admits nobody.
 
 ### FTP's passive ports
 
@@ -213,9 +301,12 @@ starts and not when the first client connects.
 
 stationd looks for a handler's program beside its own, under the name of
 the protocol.  `stationd::handlers::listeners` makes the list of
-listeners from the configuration: for each, its address, program, stanza
-and certificate.  It is a pure function, and so is the step from a
-listener and the two addresses of a connection to the environment.
+listeners from the configuration: for each, its name, address, program,
+stanza and certificate.  The name is the one under which stationd
+publishes the port ([config](../config.md)): the protocol's, a `spawn`
+block's, `ttylink` or `ttylink.operator`.  Making the list is a pure
+function, and so is the step from a listener and the two addresses of a
+connection to the environment.
 
 If the program cannot be started, stationd logs the reason and the
 connection closes.  The listener stays, so a program that is installed
@@ -234,12 +325,16 @@ not a reason for one.
 When stationd stops, it first stops accepting.  The handlers that are
 running go on while the station waits for its sessions to end
 ([supervision](supervision.md)).  After that wait stationd sends SIGTERM
-to each handler that is still there, waits up to five seconds for it to
-exit, and kills it if it has not.  It does this for all of them at once,
-and before it stops the services, so a handler can still reach the
-services while it finishes.  A handler is in a process group of its own,
-so an interrupt typed at stationd's terminal reaches stationd alone and
-the order holds.
+to each handler that is still there, waits up to twelve seconds for it
+to exit, and kills it if it has not.  A `telnet` or `ssh` that is told
+to stop first ends the program that it started.  It sends the program
+SIGTERM, kills it if it is still there after five seconds, and gives its
+last output up to five seconds more to reach the caller.  The rest of
+the twelve is for closing the connection.  stationd does this for all of
+them at once, and before it stops the services, so a handler can still
+reach the services while it finishes.  A handler is in a process group
+of its own, so an interrupt typed at stationd's terminal reaches
+stationd alone and the order holds.
 
 A handler whose stationd has died goes on until its conversation is over.
 It is bound to its connection and not to stationd, and unlike a service
@@ -261,6 +356,11 @@ The conversation receives the connection as `Opened`: either `Secured`,
 with the handshake done, or `Plain`, with the certificate to upgrade with
 if TLS is on request.  A protocol without a command to start TLS turns
 either into one stream with `Opened::into_connection`.
+
+`Handler::serve` drops the conversation when SIGTERM arrives.  `telnet`
+and `ssh` have a program to end first, so they use
+`Handler::serve_until_stopped`, which cancels a token and waits for the
+conversation to finish by itself.
 
 The names of the variables are written in this one module.  stationd
 makes the environment from the same `Given` that the handler reads back.

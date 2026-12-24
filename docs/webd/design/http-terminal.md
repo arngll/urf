@@ -23,7 +23,7 @@ WebSockets for `/terminal/ws`.
 ## How a session runs
 
 `webd` starts the session with `internet_utils::session`, the module
-with which stationd starts one for telnet and SSH.  It opens the session
+with which `telnet` and `ssh` start theirs.  It opens the session
 in `userd` with the browser's address, so that `USERS` lists it.  It
 starts `ubbnode node` from the directory that `webd`'s own program is in,
 with the environment that

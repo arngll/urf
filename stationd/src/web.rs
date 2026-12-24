@@ -13,7 +13,7 @@ pub async fn serve(binding: Binding, webd: Passer) -> std::io::Result<Serving> {
     let scheme = if binding.tls.is_some() { Scheme::Https } else { Scheme::Http };
     let bound = serve::bind(binding, "HTTP").await?;
     let local = bound.local;
-    let (listener, cancel, _) = bound.into_listener();
+    let (listener, cancel) = bound.into_listener();
     let task = tokio::spawn(async move {
         let name = format!("{scheme} on {local}");
         serve::accept(listener, &name, &cancel, |stream, browser| {

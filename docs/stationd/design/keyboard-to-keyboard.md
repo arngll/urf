@@ -1,12 +1,13 @@
 # Keyboard to keyboard
 
-ttylink is stationd's operator port, described in
-[session-manager.md](session-manager.md) 4.8.  The operator logs in to
-stationd over SSH, each SSH channel is a slot, and stationd relays a
-call to a free slot itself.  It is configured by the `ttylink` block of
-the station configuration, which 4.8 also describes.  This document
-explains where the design comes from and the choices behind it.  If the
-two differ, 4.8 governs.
+ttylink is the station's operator port, described in
+[session-manager.md](session-manager.md) 4.8.  The operator logs in over
+SSH, each SSH channel is a slot, and stationd relays a call to a free
+slot.  The programs `ssh` and `telnet` serve the operator's connection
+and a caller's from the Internet, and join them to stationd's slots.  It
+is configured by the `ttylink` block of the station configuration, which
+4.8 also describes.  This document explains where the design comes from
+and the choices behind it.  If the two differ, 4.8 governs.
 
 ## Problem
 
@@ -171,9 +172,9 @@ transport it came over.  A talk service listening there answers over
 AX.25, NET/ROM or ROSE without knowing which, which is `ttylhandle`'s
 "be they TCP, NET/ROM or AX.25" with the `#ifdef`s removed.
 
-Talk is therefore stationd's operator port, and ubbnode has no `Next`
-variant or mode for it.  This keeps the operator's terminal in the
-daemon, outside the node, where NOS has always had it.  A station that
+Talk is therefore an operator port whose slots are in stationd, and
+ubbnode has no `Next` variant or mode for it.  This keeps the operator's
+terminal outside the node, where NOS has always had it.  A station that
 wants talk writes a `ttylink` block, and one that does not leaves it
 out.
 

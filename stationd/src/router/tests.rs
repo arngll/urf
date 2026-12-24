@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
+use std::sync::Arc;
 
 use super::*;
-use urf::config::services::Name;
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, netrom_caller, netrom_established,
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
-use urf::types::circuit::{Close, Received};
 use urf::types::station::testing::id;
 use urf::types::time::Clock;
 use userd_client::sessions::Sessions;
@@ -61,18 +60,9 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         term: TERM.into(),
         services: config.services.clone().unwrap_or_default(),
         max_data_wait: Duration::ZERO,
-        my_id: config.station.id,
     };
-    let messagesd = messagesd::test_util::served_at(config.bbs_id()).client;
-    let router = Router::new(
-        destinations,
-        users.auth.clone(),
-        mheard.clone(),
-        messagesd,
-        manager,
-        settings,
-        chatd,
-    );
+    let router =
+        Router::new(destinations, users.auth.clone(), mheard.clone(), manager, settings, chatd);
     Station { directory, config, router, sessions, mheard, users }
 }
 
@@ -127,12 +117,12 @@ ttylink {
 
 fn served_by(serving: &Serving) -> String {
     match serving {
-        Serving::Program { program: ubbnode, mode } if ubbnode.path == Path::new(UBBNODE) => {
+        Serving::Program(ubbnode) if ubbnode.path == Path::new(UBBNODE) => {
             assert_eq!(ubbnode.attach, Attach::Tty);
             let args: Vec<_> = ubbnode.args.iter().map(|arg| arg.to_str().unwrap()).collect();
-            format!("ubbnode {} as {}, {mode:?}", args.join(" "), ubbnode.service)
+            format!("ubbnode {} as {}", args.join(" "), ubbnode.service)
         }
-        Serving::Program { program, .. } => {
+        Serving::Program(program) => {
             let path =
                 if program.path == Path::new(TERM) { Path::new("term") } else { &program.path };
             let args: Vec<_> = program.args.iter().map(|arg| arg.to_str().unwrap()).collect();
@@ -141,14 +131,12 @@ fn served_by(serving: &Serving) -> String {
         }
         Serving::Stationd(answerer) => match answerer {
             Answerer::Barred => "barred".to_owned(),
-            Answerer::Sftp => "sftp".to_owned(),
-            Answerer::Operator(_) => "ttylink operator".to_owned(),
             Answerer::TtyLink(_) => "ttylink".to_owned(),
         },
     }
 }
 
-fn arrival(caller: &str, origin: Origin, wanted: Wanted, called: Address) -> Arrival {
+fn arrival(caller: &str, called: Address) -> Arrival {
     let caller = Caller {
         id: id(caller),
         protocol: Protocol::Ax25,
@@ -157,7 +145,7 @@ fn arrival(caller: &str, origin: Origin, wanted: Wanted, called: Address) -> Arr
         remote: None,
         port: None,
     };
-    Arrival { caller, origin, wanted, called, service: None }
+    Arrival { caller, called, service: None }
 }
 
 fn bar(station: &Station, callsign: &str) {
@@ -170,14 +158,14 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
     let station = station(EVERY_SERVICE, Path::new("/nonexistent/station.kdl"));
     bar(&station, "G4KLX");
     for (caller, called, expected) in [
-        ("KZ2X-7", "N7LEM", "ubbnode node as node, Cooked"),
-        ("KZ2X-7", "N7LEM-3", "ubbnode node as node, Cooked"),
-        ("KZ2X-7", "N7LEM-9", "ubbnode node as node, Cooked"),
-        ("KZ2X-7", "N7LEM-1", "ubbnode bbs as bbs, Cooked"),
-        ("KZ2X-7", "N7LEM-5", "ubbnode abtp as abtp, Raw"),
-        ("KZ2X-7", "N7LEM-4", "ubbnode chat as chat, Cooked"),
-        ("KZ2X-7", "N7LEM-6", "ubbnode convers as convers, Cooked"),
-        ("KZ2X-7", "N7LEM-7", "ubbnode gateway DX as gateway, Cooked"),
+        ("KZ2X-7", "N7LEM", "ubbnode node as node"),
+        ("KZ2X-7", "N7LEM-3", "ubbnode node as node"),
+        ("KZ2X-7", "N7LEM-9", "ubbnode node as node"),
+        ("KZ2X-7", "N7LEM-1", "ubbnode bbs as bbs"),
+        ("KZ2X-7", "N7LEM-5", "ubbnode abtp as abtp"),
+        ("KZ2X-7", "N7LEM-4", "ubbnode chat as chat"),
+        ("KZ2X-7", "N7LEM-6", "ubbnode convers as convers"),
+        ("KZ2X-7", "N7LEM-7", "ubbnode gateway DX as gateway"),
         ("KZ2X-7", "N7LEM-8", "term pty -- /usr/local/bin/wx --raw as WX, Pty { signals: true }"),
         (
             "KZ2X-7",
@@ -188,46 +176,21 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
         ("KZ2X-7", "N7LEM-13", "/usr/local/bin/dxc --radio as DXC, Tty"),
         ("KZ2X-7", "N7LEM-10", "ttylink"),
         ("VK2DOT", "N7LEM-4", "chat link"),
-        ("VK2DOT", "N7LEM-6", "ubbnode convers as convers, Cooked"),
-        ("VK2DOT", "N7LEM", "ubbnode node as node, Cooked"),
+        ("VK2DOT", "N7LEM-6", "ubbnode convers as convers"),
+        ("VK2DOT", "N7LEM", "ubbnode node as node"),
         ("VK2DOT-1", "N7LEM-6", "convers link"),
-        ("VK2DOT-1", "N7LEM-4", "ubbnode chat as chat, Cooked"),
+        ("VK2DOT-1", "N7LEM-4", "ubbnode chat as chat"),
         ("G4KLX-2", "N7LEM", "barred"),
         ("G4KLX", "N7LEM-8", "barred"),
     ] {
         let called = Address::Station(id(called));
-        let arrival = arrival(caller, Origin::Radio, Wanted::Session, called);
+        let arrival = arrival(caller, called);
         let served = match station.router.linked(&arrival).await {
             Some(Conference::Chat) => "chat link".to_owned(),
             Some(Conference::Convers) => "convers link".to_owned(),
             None => served_by(&station.router.serving(&arrival)),
         };
         assert_eq!(served, expected, "{caller} called {}", arrival.called);
-    }
-}
-
-#[tokio::test]
-async fn a_caller_from_the_internet_is_never_taken_for_a_link() {
-    let station = station(EVERY_SERVICE, Path::new("/nonexistent/station.kdl"));
-    bar(&station, "G4KLX");
-    let operator = station.router.destinations.ttylink().unwrap().clone();
-    for (caller, wanted, service, expected) in [
-        ("VK2DOT", Wanted::Session, "chat", "ubbnode chat as chat, Cooked"),
-        ("KZ2X", Wanted::Session, "telnet", "ubbnode node as node, Cooked"),
-        ("KZ2X", Wanted::Session, "WX", "/usr/local/bin/wx --raw as WX, Pty { signals: true }"),
-        ("KZ2X", Wanted::Session, "FBB", "/usr/local/bin/xfbbd -s as FBB, Socket"),
-        ("KZ2X", Wanted::Sftp, "ssh", "sftp"),
-        ("N7LEM", Wanted::Operator(operator), "ttylink", "ttylink operator"),
-        ("G4KLX", Wanted::Session, "telnet", "barred"),
-        ("G4KLX", Wanted::Sftp, "ssh", "barred"),
-    ] {
-        let called = Address::Socket("127.0.0.1:8010".parse().unwrap());
-        let arrival = Arrival {
-            service: Some(Name::given(service)),
-            ..arrival(caller, Origin::Ssh, wanted, called)
-        };
-        let serving = station.router.serving(&arrival);
-        assert_eq!(served_by(&serving), expected, "{caller} at {service}");
     }
 }
 
@@ -389,39 +352,6 @@ async fn a_call_for_a_program_that_knows_nothing_of_packetd_is_handed_to_term_un
 async fn a_call_for_a_program_that_controls_its_own_terminal_is_handed_to_the_program() {
     let station = OnTheAir::new(&running(&format!("\"{UBBNODE}\" \"73\""), "tty"), |_| {}).await;
     is_handed_over(&station, "73 W1AW-5 AX.25 true true 1\n").await;
-}
-
-#[tokio::test]
-async fn a_telnet_caller_of_the_same_program_is_relayed_to_it_by_stationd() {
-    let script = "\"/bin/sh\" \"-c\" \"echo hello $URF_REMOTE_USER; read line; echo $line\"";
-    let station = station(&running(script, "socket"), Path::new("/nonexistent/station.kdl"));
-    let (mut ours, circuit) = urf::circuit::pair(4);
-    let offer = Offer {
-        login: Login::Telnet { authenticated: true, local_echo: false },
-        service: Name::given("HI"),
-        local: "127.0.0.1:8010".parse().unwrap(),
-        remote: None,
-        user: id("KZ2X"),
-        circuit,
-        answered: None,
-    };
-    station.router.offered(offer).await;
-    hears(&mut ours, "hello KZ2X\n").await;
-    ours.send(Bytes::from_static(b"73\n")).await.unwrap();
-    hears(&mut ours, "73\n").await;
-    let closed = tokio::time::timeout(WITHIN, ours.recv()).await.unwrap();
-    assert_eq!(closed, Ok(Received::Closed(Close::normal())));
-}
-
-async fn hears(circuit: &mut Circuit, expected: &str) {
-    let mut heard = Vec::new();
-    while heard.len() < expected.len() {
-        match tokio::time::timeout(WITHIN, circuit.recv()).await.unwrap() {
-            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-            other => panic!("{other:?} before {expected:?}"),
-        }
-    }
-    assert_eq!(heard, expected.as_bytes());
 }
 
 #[tokio::test]

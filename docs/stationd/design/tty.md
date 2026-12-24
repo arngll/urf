@@ -3,14 +3,14 @@
 **Where it runs.**  `urf-term` runs in the process that has the
 session's circuit.  For a call over the air that ubbnode serves, that is
 ubbnode ([rf-calls](../../ubbnode/design/rf-calls.md)).  For any other
-`tty` session it is stationd, and
-the program that stationd spawns for the session controls it through
-station.v1 `Tty` on descriptor 3
-([session-manager.md](session-manager.md) 4.1.1).  In that program,
+`tty` session it is `telnet`, `ssh` or `webd`, and the program that one of
+these spawns for the session controls it through station.v1 `Tty` on
+descriptor 3 ([session-manager.md](session-manager.md) 4.1.1).  For a
+party on TTY-Link it is stationd.  In the spawned program,
 `urf_term::remote::spawn` gives the session the same `Tty` interface, a
 `TtyReader` and a `TtyWriter`, over its standard input and output.  It
-sends each mode or echo change to stationd through a `Control`, with the
-offset of the output written before the change.
+sends each mode or echo change to its parent through a `Control`, with
+the offset of the output written before the change.
 
 ## Problem
 
@@ -165,9 +165,9 @@ pub enum EchoPolicy {
 }
 ```
 
-stationd gives telnet and SSH sessions character echo, except a telnet
-caller that says it echoes its own typing, and `webd` gives it to web
-sessions.  No transport starts with line echo.  A program can ask for it through `Tty`.
+Telnet, SSH and web sessions start with character echo, except that of a
+telnet caller that says it echoes its own typing.  No transport starts
+with line echo.  A program can ask for it through `Tty`.
 
 `None` (no echo) is used for the radio protocols and for password
 input.  A station calling over AX.25, NET/ROM or ROSE echoes its own
@@ -276,8 +276,8 @@ impl TtyWriter {
 }
 ```
 
-`apply` and `settings` are what stationd uses to answer the program's
-`Tty` requests.  The count of input bytes tells the program which of the
+`apply` and `settings` are what the spawning program uses to answer `Tty`
+requests.  The count of input bytes tells the program which of the
 bytes it has been given were read before the change took effect.
 
 The main decision in this API is the `TtyReader` / `TtyWriter` split.
@@ -311,8 +311,8 @@ asynchronous operation.  Every session reaches the program that runs its
 TTY as a circuit, whatever its transport, so there is one
 implementation, `Network` in `urf/src/circuit/tty/network.rs`.  The
 transports differ only in how long it holds output (§ Output Buffering
-below).  `urf::circuit::tty::attach` puts a TTY on a circuit, and
-stationd and `ubbnode` both call it.
+below).  `urf::circuit::tty::attach` puts a TTY on a circuit, and every
+program that runs one calls it.
 
 ## Processing Flow
 
@@ -484,10 +484,11 @@ processing remains active regardless of TTY mode.
 The transport handles telnet option negotiation (WILL/DO ECHO, SGA) and
 translates it into `set_echo` calls on the `TtyWriter`.  If a caller
 refuses or requests ECHO after its circuit is up, the transport reports
-it on the circuit (`Terminal::LocalEcho`).  stationd reads the circuit,
-sets the echo policy to none while the caller echoes its own typing, and
-sets it back to character echo when the caller stops.  A mode switch
-does not change the policy, because raw reads never echo.
+it on the circuit (`Terminal::LocalEcho`).  The program that runs the
+TTY reads the circuit, sets the echo policy to none while the caller
+echoes its own typing, and sets it back to character echo when the
+caller stops.  A mode switch does not change the policy, because raw
+reads never echo.
 
 ## Password Input
 

@@ -8,11 +8,10 @@ rust-version.workspace = true
 [dependencies]
 bytes = { workspace = true }
 futures-util.workspace = true
-hex.workspace = true
 log = { workspace = true }
-nectar.workspace = true
 rand = { workspace = true }
-russh = { workspace = true }
+hex.workspace = true
+ssh-key.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
 tokio-util = { workspace = true }
@@ -24,18 +23,16 @@ jiff = { workspace = true }
 async-trait = { workspace = true }
 urf.workspace = true
 urf-isp.workspace = true
-urf-sftp.workspace = true
-urf-telnet.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 messagesd-client.workspace = true
 
 anyhow = { workspace = true }
-async-channel.workspace = true
 
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
 rfmsgsfwd.workspace = true
+russh = { workspace = true }
 russh-sftp.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 rcgen.workspace = true

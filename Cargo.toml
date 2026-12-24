@@ -158,6 +158,7 @@ sha2 = "0.10"
 sha2-11 = { package = "sha2", version = "0.11" }
 smtp-proto = "0.2"
 srp = "0.6"
+ssh-key = { version = "0.7", features = ["ed25519"] }
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
@@ -186,8 +187,6 @@ urf = { path = "urf" }
 urf-forward = { path = "forward" }
 urf-isp = { path = "isp" }
 urf-protocol = { path = "urf/protocol" }
-urf-sftp = { path = "sftp" }
-urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
 user-api = { path = "api/user" }
 userd = { path = "userd" }

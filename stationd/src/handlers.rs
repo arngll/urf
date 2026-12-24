@@ -5,6 +5,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
@@ -15,17 +16,22 @@ use internet_utils::handler::{Given, Protocol, Tls};
 use internet_utils::serve;
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
-use urf::config::Config;
-use urf::config::services::{self, Bindings, ServicesConfig, TcpBinding, TlsConfig};
+use urf::config::listener::{self, Serves};
+use urf::config::services::{self, Bindings, Name, ServicesConfig, TcpBinding, TlsConfig};
+use urf::config::{Config, Transmit};
 use urf::port_file::Listeners;
 use urf::telemetry::TelemetryConfig;
 use urf::types::station;
 
+use crate::host_key;
 use crate::listening::Error;
-use crate::supervisor::{self, STOP};
+use crate::supervisor;
+
+const ENDS_WITHIN: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listener {
+    pub name: String,
     pub protocol: Protocol,
     pub program: PathBuf,
     pub addr: SocketAddr,
@@ -38,25 +44,83 @@ pub fn listeners(
     programs: &Path,
     certificate: Option<&TlsConfig>,
 ) -> Result<Vec<Listener>, Error> {
-    let Some(services) = &config.services else { return Ok(Vec::new()) };
-    served(services)
-        .into_iter()
-        .flat_map(|Served { protocol, bindings, stanza }| {
-            bindings.iter().map(move |binding| {
-                Listener::new(protocol, binding, stanza.clone(), programs, certificate)
-            })
+    let host_key = host_key::at(config)?;
+    let mut served = telnet(config);
+    served.extend(ssh(config, &host_key));
+    served.extend(config.services.iter().flat_map(internet));
+    served.into_iter().map(|served| Listener::new(served, programs, certificate)).collect()
+}
+
+struct Served {
+    name: String,
+    protocol: Protocol,
+    binding: TcpBinding,
+    stanza: String,
+}
+
+fn telnet(config: &Config) -> Vec<Served> {
+    let srp = config.mail().is_some_and(|mail| mail.srp);
+    let own = config.services.iter().filter_map(|services| services.telnet.as_ref());
+    let own = own.flat_map(|telnet| telnet.tcp.iter()).map(|b| (Name::given("telnet"), b));
+    own.chain(answered(config))
+        .map(|(service, binding)| Served {
+            name: service.to_string(),
+            protocol: Protocol::Telnet,
+            binding: binding.clone(),
+            stanza: listener::Telnet {
+                service,
+                srp,
+                unproved_may_transmit: transmit_at(config, &binding.addr).allows(&binding.addr),
+            }
+            .stanza(),
         })
         .collect()
 }
 
-struct Served<'a> {
-    protocol: Protocol,
-    bindings: &'a Bindings,
-    stanza: String,
+fn transmit_at(config: &Config, listener: &SocketAddr) -> Transmit {
+    config.services.as_ref().map_or_else(Transmit::default, |s| s.transmit_at(listener))
 }
 
-fn served(services: &ServicesConfig) -> Vec<Served<'_>> {
-    let on = |protocol, bindings, stanza| Served { protocol, bindings, stanza };
+fn answered(config: &Config) -> impl Iterator<Item = (Name, &TcpBinding)> {
+    let spawned = config.services.iter().flat_map(|services| services.spawn.iter());
+    let spawned = spawned
+        .flat_map(|spawn| spawn.address.iter().map(move |address| (spawn.name.clone(), address)));
+    let ttylink = config.ttylink.iter().flat_map(|ttylink| ttylink.addresses.iter());
+    let ttylink = ttylink.map(|address| (Name::given("ttylink"), address));
+    spawned.chain(ttylink).filter_map(|(name, address)| match address {
+        services::Address::Tcp(binding) => Some((name, binding)),
+        services::Address::Ax25 { .. } | services::Address::Netrom { .. } => None,
+    })
+}
+
+fn ssh(config: &Config, host_key: &Path) -> Vec<Served> {
+    let on = |name: &str, addr, serves| Served {
+        name: name.to_owned(),
+        protocol: Protocol::Ssh,
+        binding: TcpBinding { addr, tls: None },
+        stanza: listener::Ssh { host_key: host_key.to_owned(), serves }.stanza(),
+    };
+    let own = config.services.iter().filter_map(|services| services.ssh.as_ref());
+    let own = own
+        .flat_map(|ssh| ssh.tcp.iter())
+        .map(|binding| on("ssh", binding.addr, Serves::Service(Name::given("ssh"))));
+    let operator = config.ttylink.iter().map(|ttylink| {
+        let operator = &ttylink.operator;
+        on("ttylink.operator", operator.address, Serves::Operator(operator.callsign))
+    });
+    own.chain(operator).collect()
+}
+
+fn internet(services: &ServicesConfig) -> Vec<Served> {
+    let on = |protocol: Protocol, bindings: &Bindings, stanza: String| -> Vec<Served> {
+        let served = |binding: &TcpBinding| Served {
+            name: protocol.to_string(),
+            protocol,
+            binding: binding.clone(),
+            stanza: stanza.clone(),
+        };
+        bindings.iter().map(served).collect()
+    };
     let mail = services.bbs.as_ref().map(|bbs| &bbs.listeners);
     let smtp = mail.and_then(|mail| mail.smtp.as_ref());
     let pop3 = mail.and_then(|mail| mail.pop3.as_ref());
@@ -74,14 +138,13 @@ fn served(services: &ServicesConfig) -> Vec<Served<'_>> {
     ]
     .into_iter()
     .flatten()
+    .flatten()
     .collect()
 }
 
 impl Listener {
     fn new(
-        protocol: Protocol,
-        binding: &TcpBinding,
-        stanza: String,
+        Served { name, protocol, binding, stanza }: Served,
         programs: &Path,
         certificate: Option<&TlsConfig>,
     ) -> Result<Self, Error> {
@@ -93,6 +156,7 @@ impl Listener {
             }
         };
         Ok(Self {
+            name,
             protocol,
             program: programs.join(protocol.to_string()),
             addr: binding.addr,
@@ -164,10 +228,10 @@ impl Handlers {
     ) -> Result<(), Error> {
         for listener in listeners {
             listener.presentable()?;
-            let protocol = listener.protocol;
+            let (name, protocol) = (listener.name.clone(), listener.protocol);
             let addr = listener.addr;
             match self.accept(listener).await {
-                Ok(local) => published.add(protocol.to_string(), local),
+                Ok(local) => published.add(name, local),
                 Err(e) => log::error!("{protocol} server on {addr} failed to start: {e}"),
             }
         }
@@ -175,15 +239,11 @@ impl Handlers {
     }
 
     async fn accept(&mut self, listener: Listener) -> std::io::Result<SocketAddr> {
-        let binding = serve::Binding {
-            addr: listener.addr,
-            cancel: self.arriving.clone(),
-            closing: self.stopping.clone(),
-            tls: None,
-        };
+        let binding =
+            serve::Binding { addr: listener.addr, cancel: self.arriving.clone(), tls: None };
         let bound = serve::bind(binding, &listener.protocol.to_string()).await?;
         let local = bound.local;
-        let (socket, arriving, _) = bound.into_listener();
+        let (socket, arriving) = bound.into_listener();
         let stopping = self.stopping.clone();
         let launcher = self.launcher.clone();
         let listener = Arc::new(listener);
@@ -269,7 +329,7 @@ async fn run(
     log::info!("{protocol} ({}) for {remote}: pid {pid}", program.display());
     let ended = tokio::select! {
         ended = process.child.wait() => ended,
-        () = stopping.cancelled() => terminate(&mut process.child, STOP).await,
+        () = stopping.cancelled() => terminate(&mut process.child, ENDS_WITHIN).await,
     };
     match ended {
         Ok(status) if status.success() || stopping.is_cancelled() => {

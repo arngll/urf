@@ -257,9 +257,10 @@ BBS checks `proven`, for example, and the node updates `listen`.
 
 ### Initial mode selection
 
-stationd runs one ubbnode process per session, and its router chooses
-the initial mode from the service the caller reached.  It passes the
-mode as the program's argument (`ubbnode/src/program.rs`), which becomes
+The station runs one ubbnode process per session, and the initial mode
+follows from the service the caller reached
+(`internet_utils::session::Runs`).  The program that starts ubbnode passes
+the mode as the program's argument (`ubbnode/src/program.rs`), which becomes
 the session's first `Next`:
 
 ```rust
@@ -312,7 +313,7 @@ the ones it needs, so unrelated state is not coupled.
 
 - **Interactive** (telnet, SSH, radio): Node → BBS → (SID received) →
   FbbRelay
-- **Relay port** (raw TCP): served by stationd itself
+- **Relay port** (raw TCP): served by the program `relay`
   (`relay/src/lib.rs`), with no ubbnode process and no mode
   ([below](#relay-port-from-bpq32-telnetv6c-analysis))
 - **Outgoing forwarding**: carried by `rfmsgsfwd`, which stationd starts
@@ -525,19 +526,20 @@ so the receive loop agrees on how bodies are compressed (usrv-eb0).
 
 ## Update: one session per process (2026-10-16)
 
-ubbnode is the program stationd spawns for each session
+ubbnode is the program spawned for each session
 ([session-manager.md](../../stationd/design/session-manager.md),
 urf-5l8.10).  A process runs one `Session`, over its terminal
 ([rf-calls](rf-calls.md)), for the caller the `URF_` environment names;
-there is no listener, router or `ModeMaker` shared between sessions.  The initial
-mode is the program's argument, `ubbnode
+there is no listener, router or `ModeMaker` shared between sessions.
+The initial mode is the program's argument, `ubbnode
 node|bbs|chat|convers|abtp|gateway NAME` (`ubbnode/src/program.rs`),
-which stationd's router chooses from the service the caller reached.
-The session's `Tty` is its own discipline's for a call it was handed,
-and otherwise `urf_term::remote`'s, so cooked and raw, and echo, go to
-stationd's discipline through station.v1 `Tty`.  `Next::Call` places its
-call with ubbnode's own packetd client; the Chat and
-CONVERS modes subscribe to what `chatd` publishes and make their
-requests of it through `chatd-client`; the spawn mode and `Next::Spawn` are deleted,
-since stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
-`ConversAddress`, `Call`, `FbbRelay`, `Abtp` and `Didadit`.
+which follows from the service the caller reached. The session's `Tty`
+is its own discipline's for a call it was handed, and otherwise
+`urf_term::remote`'s, so cooked and raw, and echo, go through station.v1
+`Tty` to the discipline of the program that spawned ubbnode.
+`Next::Call` places its call with ubbnode's own packetd client; the Chat
+and CONVERS modes subscribe to what `chatd` publishes and make their
+requests of it through `chatd-client`; the spawn mode and `Next::Spawn`
+are deleted, since ubbnode spawns nothing.  `Next` is `Node`, `Bbs`,
+`Chat`, `Convers`, `ConversAddress`, `Call`, `FbbRelay`, `Abtp` and
+`Didadit`.

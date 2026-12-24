@@ -155,6 +155,6 @@ On a socket there is no terminal, and the variable is not set.
 | ending a process that outlasts its caller | `urf::child` |
 | answering a call that was handed over | `urf::packetd::handed` |
 
-stationd uses `urf::circuit` and `urf::child` for the sessions it relays
-from the Internet, so a program is attached in the same way however its
-caller arrived.
+`telnet`, `ssh` and `webd` use `urf::circuit` and `urf::child` for the
+sessions they relay from the Internet, so a program is attached in the
+same way however its caller arrived.

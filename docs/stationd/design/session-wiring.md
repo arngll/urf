@@ -19,8 +19,8 @@ SSH connection are each a transport, and each presents the same
 transport it uses.  The links and circuits themselves, with their
 windows, timers and digipeating, are in packetd behind `packet.v1`
 ([packet-api.md](../../packetd/design/packet-api.md)), and telnet and
-SSH are in stationd ([session-manager.md](session-manager.md)).  Nothing
-described here sees a frame.
+SSH are in the programs `telnet` and `ssh` ([handlers.md](handlers.md)).
+Nothing described here sees a frame.
 
 ### circuit::Circuit
 
@@ -83,9 +83,10 @@ the packet client and the in-process circuits.
   queue, apart from the `QUEUE` chunks at most that a `Sender` holds
   ahead of it, so backpressure comes from packetd's RNR or choke and not
   from a buffer of ours.
-- **The terminals.**  stationd serves telnet and SSH itself, and offers
-  each logged-in caller to its router as a circuit.  `webd` serves the web
-  terminal and has a circuit between the WebSocket and the program.
+- **The terminals.**  `telnet`, `ssh` and `webd` each have a circuit
+  between the caller's connection and the program they start for the
+  session, or between the connection and TTY-Link's socket.  The circuit
+  also carries the size of the caller's window.
 - **Tests** use `circuit::pair` directly, or a `Reader` that scripts
   what a session hears.
 
@@ -95,15 +96,14 @@ the packet client and the in-process circuits.
 (`stationd/src/router.rs`) each call that rings at one of the station's
 endpoints, with its `Info`: who called, what they called, and over which
 protocol and port.  The router resolves the called address against the
-station's `Destinations` and decides who serves the call.  If ubbnode
-does, the router hands it the ringing call, and ubbnode answers
-([session-manager.md](session-manager.md) 4.1.2).  Otherwise it answers
-the call and serves the circuit in stationd or has the session manager
-spawn the service's program over it, with the attachment and environment
-given in 4.1.1 and 4.6 there.  A barred caller is answered, sent a line
-saying why, and disconnected.  If the router cannot name a caller, it
-rejects the call.  ubbnode places its calls with a packetd client of its
-own (session-manager.md 4.5).
+station's `Destinations` and decides who serves the call.  If ubbnode or
+another program does, the router hands over the ringing call, and that
+program answers ([session-manager.md](session-manager.md) 4.1.2).
+Otherwise it answers the call and serves the circuit in stationd, which
+is what happens to a call for TTY-Link.  A barred caller is answered,
+sent a line saying why, and disconnected.  If the router cannot name a
+caller, it rejects the call.  ubbnode places its calls with a packetd
+client of its own (session-manager.md 4.5).
 
 ### CTEXT
 

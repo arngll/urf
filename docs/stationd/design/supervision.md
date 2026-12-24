@@ -247,11 +247,12 @@ Last, stationd ends what is left, from the callers inward:
 
 1. It sends SIGTERM to the programs it started for callers, to the
    handlers ([handlers](handlers.md)) and to every `rfmsgsfwd`
-   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), kills those that
-   are still there after five seconds, and closes the Internet
-   connections it relays or serves itself.  It stops `webd` at the same
-   time, ahead of the other services, because the web terminals are
-   callers too and the programs they run belong to `webd`.
+   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), and kills those
+   that are still there after five seconds.  A handler has twelve,
+   because `telnet` and `ssh` have to end the caller's program before
+   they close the connection.  It stops `webd` at the same time, ahead
+   of the other services, because the web terminals are callers too and
+   the programs they run belong to `webd`.
 2. It has `messagesd` finish the requests it is serving and take no
    more, so that the message store is at rest before its process is
    told to stop.
@@ -320,11 +321,12 @@ stationd carries none of the traffic between them.
 
 The services that can be asked for are an enumeration, in the interface
 and in Rust (`urf::station::lookup::Service`): `userd`, `messagesd`,
-`chatd`, `webd` and packetd's socket for its clients.  A misspelled name is
-therefore a compile error and not a failure at run time.  When the
-station does not run the service that is asked for, stationd refuses the
-request and the refusal says so.  A program can tell that apart from a
-service that is running and does not answer.
+`chatd`, `webd`, packetd's socket for its clients, and the socket on
+which stationd serves TTY-Link ([session-manager](session-manager.md)
+4.8).  A misspelled name is therefore a compile error and not a failure
+at run time.  When the station does not run the service that is asked
+for, stationd refuses the request and the refusal says so.  A program
+can tell that apart from a service that is running and does not answer.
 
 A program asks through `urf::station::Socket::lookup`.  stationd's side
 is `internet_utils::station_socket::Directory`, which is filled in once,

@@ -17,11 +17,11 @@ the answers: who is sysop, and who may transmit.  The sessions that
 ## Why one program
 
 Several programs log users in or read their profiles: `ubbnode` for the
-node and the BBS, stationd for telnet and SSH, `webd` for the web pages,
-and the programs that serve the mail protocols, FTP, the relay port and
-finger.  Each of them could open the databases with the SQLite library,
-which allows several processes to write one file.  Then each of those
-programs would run with access to every user's password
+node and the BBS, `telnet` and `ssh` for their callers, `webd` for the
+web pages, and the programs that serve the mail protocols, FTP, the
+relay port and finger.  Each of them could open the databases with the
+SQLite library, which allows several processes to write one file.  Then
+each of those programs would run with access to every user's password
 hash and SRP verifier, and most of them read what strangers send.  Each
 would also need to know where the files are and what their tables look
 like.
@@ -203,9 +203,10 @@ caller arrived.
 
 A telnet caller gives a callsign.  If that callsign is sysop or has
 credentials, the caller must give a password or an SRP-6a proof.  An SSH
-caller authenticates by password or by a registered public key.  stationd
-starts `ubbnode` for the session with the logged-in callsign as
-`URF_REMOTE_USER`, and says in `URF_AUTHENTICATED` whether it was checked
+caller authenticates by password or by a registered public key.  The
+program that logged the caller in, `telnet` or `ssh`, starts `ubbnode`
+for the session with the logged-in callsign as `URF_REMOTE_USER`, and
+says in `URF_AUTHENTICATED` whether it was checked
 ([session-manager](../../stationd/design/session-manager.md), section
 4.6).  `ubbnode` makes the session sysop when the caller proved the
 callsign and it holds the role.  A caller whose callsign `userd` does
@@ -246,9 +247,11 @@ node.  And a listener may be configured to allow it:
 `local` or `proved`.  The default is `local`, which allows it on the
 loopback listener that an operator runs for their own machine.
 
-stationd's router makes the decision once, when it routes the session,
-and keeps it with the caller as `Caller::may_transmit`.  It tells the
-session's program in the environment, as `URF_MAY_TRANSMIT`.  `ubbnode`
+The decision is made once, by the program that starts the session's
+program, and is kept with the caller as `Caller::may_transmit`.  stationd
+tells `telnet` what the listener allows a caller who has proved nothing
+([handlers](../../stationd/design/handlers.md)).  The session's program is
+told in the environment, as `URF_MAY_TRANSMIT`.  `ubbnode`
 places the calls its user asks for, so it enforces the decision, in
 `ubbnode/src/calls.rs`.  `ubbnode` is also told whether the caller
 proved the callsign, and keeps what the session has proved since as

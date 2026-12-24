@@ -18,7 +18,7 @@ const WITHIN: Duration = Duration::from_secs(5);
 
 fn binding(tls: Option<TlsState>) -> Binding {
     let addr = "127.0.0.1:0".parse().unwrap();
-    Binding { addr, cancel: CancellationToken::new(), closing: CancellationToken::new(), tls }
+    Binding { addr, cancel: CancellationToken::new(), tls }
 }
 
 async fn listening(tls: Option<TlsState>, webd: Passer) -> SocketAddr {

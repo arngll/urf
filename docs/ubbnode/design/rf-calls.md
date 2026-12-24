@@ -1,11 +1,11 @@
 # Calls over the air
 
 `ubbnode` runs one session for one caller.  Some callers arrive over
-AX.25, NET/ROM or ROSE, through packetd, and others by telnet or SSH,
-through stationd, or by the web terminal, through `webd`.  This document
-says how `ubbnode` has a terminal for each, how it uses packetd, and how
-it places the calls that its user asks for.  What stationd does before
-`ubbnode` starts is in
+AX.25, NET/ROM or ROSE, through packetd, and others by telnet, SSH or
+the web terminal, through the programs `telnet`, `ssh` and `webd`.  This
+document says how `ubbnode` has a terminal for each, how it uses
+packetd, and how it places the calls that its user asks for.  What
+stationd does before `ubbnode` starts is in
 [session-manager](../../stationd/design/session-manager.md), section
 4.1.2.
 

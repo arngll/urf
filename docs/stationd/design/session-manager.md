@@ -12,9 +12,9 @@ each wants one of several services.  The work of answering them is
 divided as follows:
 
 - stationd manages sessions and has every Internet protocol listener:
-  telnet, SSH and SFTP, HTTP, SMTP, POP3, IMAP, NNTP, FTP, finger and
-  the rest.  It serves telnet, SSH and SFTP itself.  It passes each HTTP
-  connection to `webd`, which serves the pages and runs the web terminal
+  telnet, SSH, HTTP, SMTP, POP3, IMAP, NNTP, FTP, finger and the rest.
+  It serves none of them itself.  It passes each HTTP connection to
+  `webd`, which serves the pages and runs the web terminal
   ([webd](../../webd/design/webd.md)).  For every other protocol it starts
   a program for each connection ([handlers](handlers.md)).  Its
   configuration is the station's.
@@ -24,9 +24,10 @@ divided as follows:
   same way, and configures packetd's policy (`Control.Configure`,
   `Route*`) from the station configuration, as a host's boot configures
   its interfaces and routes.
-- Each established session runs its own process, invoked by stationd as
-  ax25d would, or by `webd` for a web terminal.  ubbnode is such a program and nothing more, and it
-  listens for nothing.
+- Each established session runs its own process.  stationd invokes it for
+  a call over the air, as ax25d would, `telnet` or `ssh` for a caller who
+  logged in there, and `webd` for a web terminal.  ubbnode is such a
+  program and nothing more, and it listens for nothing.
 - packetd does not depend on stationd.  A pure digipeater is packetd and
   packetctl.
 
@@ -36,8 +37,13 @@ The spawn model is ax25d's.  stationd routes an incoming session by its
 destination to a registered service and invokes that service's program
 with plain fork/exec.  Children inherit their descriptors, so
 stationd passes none to them over a socket ([scope.md](scope.md)).
-Telnet and SSH are treated like any other session-level protocol, so
-their callers are routed the same way.
+
+A caller from the Internet reaches a service by the port they connect to.
+stationd starts `telnet` or `ssh` for the connection and says which
+service the port is for ([handlers](handlers.md)), and that program logs
+the caller in and starts the service's program.  Which program a service
+runs is decided in one place for every caller, however they arrive
+(`internet_utils::session::Runs`).
 
 ## 3. SQLite and several processes
 
@@ -140,61 +146,71 @@ configuration names, and keeps them and its services running
    SMTP, POP3, IMAP, NNTP, FTP, finger and the relay.
 3. **Routes each session** by destination.  For packet radio this is the
    called address and, for AX.25, the port
-   (`urf::session::Destinations`); for TCP it is the listening socket.
-   Before routing it refuses a barred caller, records a layer 3 caller
-   in MHEARD, and decides what the caller has proved.
+   (`urf::session::Destinations`); for TCP it is the listening socket,
+   whose service stationd names to the program that serves the
+   connection.  A barred caller is refused before anything is started for
+   them, by stationd's router or by `telnet` or `ssh`.  The router also
+   records a layer 3 caller in MHEARD.
 4. **Spawns the service's program** with fork/exec, one process per
    session.  A call over the air that a program serves is handed over
    while it still rings (4.1.2), and stationd copies none of its bytes.
-   A session from the Internet is attached as the service's configuration
-   says (4.1.1), and stationd copies bytes between the session (telnet
-   or SSH channel) and the child.  When the caller's connection
-   holds output back, the child sees a full socket.  The session ends
-   when either side ends.  When the child exits, stationd disconnects
-   the circuit.  When the circuit ends, it closes the child's descriptor
-   and, after a grace period, signals the child.  stationd reaps every
-   child.
-   stationd opens the session in `userd`
+   A session from the Internet is spawned by `telnet`, `ssh` or `webd`,
+   with the same code (`internet_utils::session`).  It is attached as the
+   service's configuration says (4.1.1), and the program that spawned it
+   copies bytes between the caller and the child.  When the caller's
+   connection holds output back, the child sees a full socket.  The
+   session ends when either side ends.  When the child exits, its parent
+   disconnects the circuit.  When the circuit ends, the parent closes the
+   child's descriptor and, after a grace period, signals the child.  Each
+   parent reaps its children.
+
+   The parent opens the session in `userd`
    ([sessions](../../userd/design/sessions.md)) before it spawns the
-   program, and holds it open until the session ends.  When stationd
-   runs the session's line discipline, it writes the lines that others
-   tell the session to the user's terminal.  If `userd` restarts,
-   stationd opens the session there again under the same number.  If
-   `userd` does not answer within five seconds the session runs all the
-   same and is not listed.  If `userd` refuses the session because the
-   station is shutting down ([supervision](supervision.md)), stationd,
-   or `webd` for a web terminal, says so to the caller and disconnects, and starts no program.  A call
-   over the air is then not taken from packetd, which refuses it.
+   program, and holds it open until the session ends.  If it runs the
+   session's line discipline, it writes the lines that others tell the
+   session to the user's terminal.  If `userd` restarts, the parent opens
+   the session there again under the same number.  If `userd` does not
+   answer within five seconds the session runs all the same and is not
+   listed.  If `userd` refuses the session because the station is shutting
+   down ([supervision](supervision.md)), the parent says so to the caller
+   and disconnects, and starts no program.  A call over the air is then
+   not taken from packetd, which refuses it.
 5. **Passes the caller in the environment** (4.6).
 6. **Hosts the shared state and the station services** (4.3).
-7. **Serves the station socket** (4.4) to the processes it spawned.
+7. **Serves the station socket** (4.4) to the processes it spawned, as
+   `telnet`, `ssh` and `webd` do for the programs they spawn.
 
 ### 4.1.1 Attachment and the line discipline
 
-stationd runs `urf-term` on the interactive sessions that it relays:
-telnet and SSH.  `webd` does the same for a web terminal, with the same
-code (`internet_utils::session`), and what this section and the next ones
-say of stationd and the program it started is true of `webd` and its
-program.  The program invoked controls that discipline through an
-explicit interface to stationd, the analogue of termios.  In such a
-session ubbnode reads lines in cooked mode and bytes in raw mode from
-stationd's discipline, and changes modes through `Tty`.  In a call that
-was handed to it, ubbnode runs `urf-term` itself (4.1.2).
+An interactive session from the Internet is relayed by `telnet`, `ssh` or
+`webd`, and this section calls whichever it is the relaying program.  It
+runs `urf-term` on the session, with the same code in all three
+(`internet_utils::session`).  The program it started for the session
+controls that discipline through an explicit interface, the analogue of
+termios.  In such a session ubbnode reads lines in cooked mode and bytes
+in raw mode from the relaying program's discipline, and changes modes
+through `Tty`.  In a call that was handed to it, ubbnode runs `urf-term`
+itself (4.1.2).
 
 **Attachment kinds**, one per service:
 
 | Kind | The child's stdin, stdout and stderr | Line discipline |
 |---|---|---|
-| `tty` | a Unix domain socket pair | stationd's `urf-term`, controlled by the child through `Tty` (below) |
+| `tty` | a Unix domain socket pair | the relaying program's `urf-term`, controlled by the child through `Tty` (below) |
 | `socket` | a Unix domain socket pair | none: bytes as they arrive |
-| `pty` | the slave side of a fresh PTY, with or without signal handling (`ISIG`) | the kernel's, set by the child with `tcsetattr(3)`; none from stationd |
+| `pty` | the slave side of a fresh PTY, with or without signal handling (`ISIG`) | the kernel's, set by the child with `tcsetattr(3)`; none from the relaying program |
 
-stationd provides no discipline for a program on `socket` or `pty`,
-which does its own editing and echo or leaves them to the kernel's PTY.
+A program on `socket` or `pty` does its own editing and echo or leaves
+them to the kernel's PTY.  The PTY has the size of the caller's window,
+which an SSH client gives when it asks for a terminal and a telnet client
+when it is asked (RFC 1073).  Each time the caller changes the window, the
+PTY is given the new size and the kernel sends the program SIGWINCH.  A
+telnet client answers after the program has started, so the program may
+first see a size of zero, which means that it is not known.
 
 The table describes a session from the Internet.  A call over the air is
 handed over (4.1.2), and there the attachment says to whom.  `socket` and
-`pty` are the same to the program, with `term` in stationd's place
+`pty` are the same to the program, with `term` as the relaying program
 ([term](../../term/design/term.md)).  The one difference is that `term`'s
 PTY does not echo, because the caller's own terminal does.  `tty` means
 that the program controls a line discipline itself, so it is handed the
@@ -222,11 +238,11 @@ spawn "TIP" {
 ```
 
 The node, BBS and chat services are not `spawn` blocks.  They have
-blocks of their own, and stationd runs ubbnode for them (below, "Which
+blocks of their own, and ubbnode is run for them (below, "Which
 program"), attached `tty` unless the call is handed over.
 
-**What the discipline does where.**  stationd sets each session's
-initial terminal from its origin:
+**What the discipline does where.**  Each session's initial terminal is
+set from its origin:
 
 | Origin | Echo | Line ending |
 |---|---|---|
@@ -235,7 +251,8 @@ initial terminal from its origin:
 | AX.25, NET/ROM, ROSE, at the ttylink port (4.8) | none (the caller's terminal echoes) | `Cr` |
 
 A telnet caller whose client says at the start that it echoes its own
-typing gets no echo instead of `Character`.
+typing gets no echo instead of `Character`.  The same is true at the
+ttylink port, where `telnet` tells stationd so.
 
 The mode starts `Cooked`, except for the ABTP service, which starts
 `Raw`.  The character set starts `Ascii`, and the program may change it
@@ -264,12 +281,12 @@ The line ending is fixed by the origin, and `Get` reports it.
 **Ordering.**  A mode change must take effect at an exact point in the
 data, but the request travels on a different socket and is not ordered
 with the data.  Every `Set` therefore names the output offset: the
-number of bytes the child has written to its stdout so far.  stationd
-applies the change after it has read exactly that many bytes from the
-child, as `tcsetattr(TCSADRAIN)` does.  It answers with the input
-offset: the number of bytes it had delivered to the child's stdin when
-the change took effect.  Bytes before that offset were processed under
-the old settings, and bytes after it under the new.
+number of bytes the child has written to its stdout so far.  The
+relaying program applies the change after it has read exactly that many
+bytes from the child, as `tcsetattr(TCSADRAIN)` does.  It answers with
+the input offset: the number of bytes it had delivered to the child's
+stdin when the change took effect.  Bytes before that offset were
+processed under the old settings, and bytes after it under the new.
 
 If cooked mode holds a partial line when raw is set, that line is
 delivered as raw bytes at that point, as clearing `ICANON` makes pending
@@ -284,15 +301,17 @@ they arrived.  Line endings in what the child writes are converted to
 the origin's in cooked mode and left alone in raw.
 
 **Which program.**  The node, BBS, chat, CONVERS and ABTP services have
-their own blocks in the station configuration.  For them stationd runs
-the ubbnode found beside its own program, as `ubbnode node`, `ubbnode
-bbs`, `ubbnode chat`, `ubbnode convers` or `ubbnode abtp`.  A gateway is `ubbnode gateway NAME`.  A `spawn` block names any
-other program.  stationd reads the whole station configuration.
+their own blocks in the station configuration.  They run the ubbnode that
+is beside the program starting it, as `ubbnode node`, `ubbnode bbs`,
+`ubbnode chat`, `ubbnode convers` or `ubbnode abtp`.  A gateway is
+`ubbnode gateway NAME`.  A `spawn` block names any other program.
+`internet_utils::session::Runs` makes this choice for stationd's router,
+`telnet`, `ssh` and `webd`.
 
 **Lifetime.**  `Tty` exists from the spawn to the end of the session.
 On a `socket` or `pty` session every `Tty` call is
-`FAILED_PRECONDITION`.  When the session ends, stationd closes the
-station socket with it.
+`FAILED_PRECONDITION`.  When the session ends, the relaying program closes
+the station socket with it.
 
 ### 4.1.2 Calls over the air
 
@@ -329,9 +348,9 @@ call acts on it:
 | anyone else, at a `spawn` service attached `tty` | the service's program | handed over |
 
 A caller whose callsign nobody has given, such as a ROSE caller known
-only by number, cannot be served, and the call is rejected.  Sessions
-that arrive over the Internet are decided by the same function, but have
-no ring to hand over and are never taken for a link.
+only by number, cannot be served, and the call is rejected.  The router
+sees only calls over the air.  A caller from the Internet, whom `telnet`
+or `ssh` serves, is never taken for a link.
 
 How stationd knows a link partner, and how the call reaches `chatd`, is
 in [conferences](../../chatd/design/conferences.md), "The links".  If
@@ -394,10 +413,10 @@ stationd does not take the old sessions over.
 
 ### 4.2 ubbnode, the per-session program
 
-ubbnode is started by stationd with its station socket on descriptor 3
-and the caller in the environment (4.6).  Its session is a call handed
-to it on standard input (4.1.2), or is relayed on standard input and
-output (4.1.1).  It:
+ubbnode is started by stationd, `telnet`, `ssh` or `webd` with its
+station socket on descriptor 3 and the caller in the environment (4.6).
+Its session is a call handed to it on standard input (4.1.2), or is
+relayed on standard input and output (4.1.1).  It:
 
 - opens the heard list directly, which SQLite allows many processes to
   do at once (section 3);
@@ -405,7 +424,7 @@ output (4.1.1).  It:
   messages, the forwarding history, and whatever a forwarding session
   needs;
 - runs one `Session` over its terminal, whose line discipline is its
-  own for a call it was handed and stationd's otherwise;
+  own for a call it was handed and the relaying program's otherwise;
 - places outgoing calls with its own packetd client (4.5);
 - finds `chatd` through `Lookup` (4.4) when the station has a
   conference, and takes part in chat and CONVERS through it;
@@ -438,8 +457,8 @@ terminal.  All other shared state and station services are in stationd.
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal) | `webd` ([webd](../../webd/design/webd.md)) | — |
 | SMTP, POP3, IMAP, NNTP, FTP, relay, finger | `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay` and `finger`, one process per connection ([handlers](handlers.md)) | — |
-| SFTP | stationd | — |
-| the ttylink operator port | stationd (4.8) | — |
+| telnet, SSH and its operator port, SFTP | `telnet` and `ssh`, one process per connection, and `sftp`, one per SFTP channel ([handlers](handlers.md)) | — |
+| the ttylink slots | stationd (4.8) | — |
 | messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
 | identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
 | the heard list | an SQLite file | opened directly by every process |
@@ -454,29 +473,31 @@ commands and formatting what is heard is in those modes.
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
 heard list, which both open, as `webd` does (`urf::store::mheard`), and
-the types of a message and its parts (`urf::types`).  The FBB, B1/B2, ABTP
-and DIDADIT protocols are in a library of their own, `urf-forward`.  What
-only stationd uses is in stationd: the partners' timers
-(`stationd::forward`), the starting of `rfmsgsfwd` (`stationd::forwards`),
-and the serving of telnet, SSH and SFTP.  The rules about messages are in
-`messagesd`: filters, routing, R: lines, expiry, the White Pages
-messages and the forwarding queue
-([messages](../../messagesd/design/messages.md)).  The BBS's operations,
-which the web mail uses as `ubbnode` does, are in `messagesd-client`, and
-so are the sessions that answer a partner in FBB, DIDADIT and ABTP; the
-last logs its caller in through `userd-client`.  The node, the BBS, the command language and the session
+the types of a message and its parts (`urf::types`).  The FBB, B1/B2,
+ABTP and DIDADIT protocols are in a library of their own,
+`urf-forward`.  What only stationd uses is in stationd: the partners'
+timers (`stationd::forward`), the starting of `rfmsgsfwd`
+(`stationd::forwards`), and the slots of TTY-Link
+(`stationd/src/ttylink/`).  The rules about messages are in `messagesd`:
+filters, routing, R: lines, expiry, the White Pages messages and the
+forwarding queue ([messages](../../messagesd/design/messages.md)).  The
+BBS's operations, which the web mail uses as `ubbnode` does, are in
+`messagesd-client`, and so are the sessions that answer a partner in
+FBB, DIDADIT and ABTP; the last logs its caller in through
+`userd-client`.  The node, the BBS, the command language and the session
 modes are in ubbnode.
 
 ### 4.4 The station socket
 
 Each spawned process gets a station socket of its own.  This is one end
-of a Unix domain socket pair that stationd creates for the session, and
-the child inherits it across exec as descriptor 3, as it inherits its
-standard input and output.  stationd serves gRPC on the other end,
-`api/station` (package `station.v1`).  Because the socket belongs to
-one session, it needs no name, path or credential check, and a child can
-act only for its own session's caller.  stationd closes it when the
-session ends.  The services:
+of a Unix domain socket pair that the program starting the session
+creates for it, and the child inherits it across exec as descriptor 3,
+as it inherits its standard input and output.  The parent serves gRPC on
+the other end, `api/station` (package `station.v1`).  Because the socket
+belongs to one session, it needs no name, path or credential check, and
+a child can act only for its own session's caller.  The parent closes it
+when the session ends.  `telnet`, `ssh` and `webd` learn the addresses
+that their `Lookup` gives from their own station sockets.  The services:
 
 - **`Tty`**: the line discipline's control (4.1.1).
 - **`Lookup`**: the address of a service that the station runs
@@ -501,9 +522,9 @@ It relays the circuit to its terminal
 ubbnode refuses the call when that source is any of the station's own
 callsigns: the station callsign, the node's AX.25 callsign, `netrom.id`,
 or any address a service answers at.  It refuses a caller who has not
-proved they may transmit in the same way.  stationd tells it whether the
-caller has, in `URF_MAY_TRANSMIT` (4.6), because that depends on how the
-caller logged in.
+proved they may transmit in the same way.  The program that started
+ubbnode tells it whether the caller has, in `URF_MAY_TRANSMIT` (4.6),
+because that depends on how the caller logged in.
 
 packetd cannot make these checks, because packet.v1 lets any client use
 any callsign (packet-api.md, BN2).  They are not a security boundary,
@@ -518,33 +539,36 @@ because ubbnode runs as stationd's user and can reach packetd's socket
   Protecting data is the administrator's job, with ordinary file
   permissions.
 - **Internet callers log in where their connection is served**: at
-  stationd for telnet (callsign and password, or SRP-6a) and SSH
-  (password or key), and at `webd` for the web terminal (HTTP login).
-  Both ask `userd` ([users](../../userd/design/users.md)).
+  `telnet` (callsign and password, or SRP-6a), at `ssh` (password or
+  key), and at `webd` for the web terminal (HTTP login).  All three ask
+  `userd` ([users](../../userd/design/users.md)).
 - **RF callers are identified by packetd**, as the operator it names
   behind the circuit or, if it names none, by the caller's address.
 - **Sysop at the node prompt**: the PASSWORD challenge runs in
   ubbnode, which asks `userd`, and lasts for that process.  The child
   also asks `userd` for an authenticated caller's roles.
-- The mail servers check passwords in stationd, which asks `userd`.
+- The mail servers check passwords by asking `userd`.
 
-The child learns who the caller is from the environment that stationd,
-or `webd` for a web terminal, sets at spawn.  The whole set:
+The child learns who the caller is from the environment that the program
+starting it sets at spawn.  This is stationd for a call over the air, and
+otherwise `telnet`, `ssh` or `webd`.  `sftp` is given the same variables
+by `ssh`.  The whole set:
 
 | Variable | Value | Set |
 |---|---|---|
 | `URF_REMOTE_USER` | the caller's callsign, uppercase ASCII, with `-SSID` when the SSID is not 0: `KZ2X`, `KZ2X-7`.  A telnet, SSH or web login names an operator, with no SSID. | always |
-| `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
-| `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd or `webd`.  Unset or any other value means not authenticated. | only when true |
+| `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh`, `sftp` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
+| `URF_AUTHENTICATED` | `true` when the caller authenticated to the program that started this one.  Unset or any other value means not authenticated. | only when true |
 | `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
 | `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true; `term` removes it for the program it runs |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 The environment does not carry the node, which is in the configuration,
-or the caller's roles, which `userd` knows.  It does not carry
-the remote address or port either.  stationd uses them to open the
-session in `userd`.  A program on a PTY in a call over the air also has `URF_TERMINAL`, in which `term` says how the caller's end of the
+or the caller's roles, which `userd` knows.  It does not carry the
+remote address or port either.  They are used to open the session in
+`userd`.  A program on a PTY in a call over the air also has
+`URF_TERMINAL`, in which `term` says how the caller's end of the
 terminal behaves and how long the circuit's packets are
 ([term](../../term/design/term.md)).
 
@@ -552,17 +576,18 @@ terminal behaves and how long the circuit's packets are
 
 | Piece | Where |
 |---|---|
-| the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
-| routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
+| the telnet and SSH protocols and login | `telnet` (`telnet/`) and `ssh` (`ssh/`), which stationd starts for each connection |
+| what a caller who logged in there is connected to | `internet_utils::answering`; which program a service runs is `internet_utils::session::Runs`, which the router and `webd` ask too |
+| routing of calls over the air | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `internet_utils::session` |
-| `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in `webd`, for a web terminal; in ubbnode, for a call handed to it |
+| `urf-term` | in `telnet`, `ssh` and `webd`, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it; in stationd, for each party on TTY-Link |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
 | attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which `internet_utils::session` and `term` share |
 | the Internet mail gateway (`isp/`) | stationd, in-process |
 | SMTP, POP3, IMAP, NNTP, FTP, the relay port and finger (`smtp/`, `pop3/`, `imap/`, `nntp/`, `ftp/`, `relay/`, `finger/`) | programs that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web server (`webd/`) | a service; stationd's side, which passes it each connection, is `stationd/src/web.rs` |
 | the web terminal (`webd/src/terminal.rs`, `ws_io.rs`) | `webd`; each WebSocket is a session that spawns ubbnode ([http-terminal](../../webd/design/http-terminal.md)) |
-| SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
+| SFTP (`sftp/`) | a program that `ssh` starts for each SFTP channel, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
 | identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; the White Pages messages are in `messagesd/src/wp/` |
 | who is connected | `userd`; the side of the program that runs a session is `internet-utils/src/session/listing.rs` |
@@ -574,14 +599,14 @@ terminal behaves and how long the circuit's packets are
 ### 4.8 The ttylink operator port
 
 stationd listens on a ttylink operator port that speaks SSH and has some
-number of slots.  The operator connects and authenticates to stationd
-directly, and each slot is an SSH channel.  The operator's client
-multiplexes between the active slots.
+number of slots.  The operator logs in to the `ssh` that stationd starts
+for the connection, and each slot is an SSH channel.  The operator's
+client multiplexes between the active slots.
 
 **Slots.**  The operator's client opens a session channel for each
 slot it wants, up to the port's `slots`.  A channel with no call on
-it is a free slot.  stationd answers the channel's shell request only
-once the slot is open, so a call placed after the reply finds the
+it is a free slot.  `ssh` answers the channel's shell request only once
+stationd has opened the slot, so a call placed after the reply finds the
 operator available.  The operator is:
 
 - **available**: connected, with a free slot;
@@ -628,9 +653,28 @@ ttylink {
 or SSH key that `userd` has for them.  `slots` is required and at
 least 1.
 
-**In stationd.**  stationd's operator-port component
-(`stationd/src/ttylink/`) does the talk handling itself rather than
-spawning a program per call and bridging it to a slot.  The talk is a
-relay between two sessions stationd already holds, the call and the SSH
-channel, plus a banner and two refusal texts.  Whatever a spawned
-program did, stationd would still have to relay both sides of it.
+**In stationd.**  A talk joins two parties who arrive in different
+processes: the operator in an `ssh`, and the caller in a `telnet` or as a
+call that stationd answers.  Whether a slot is free has to be known in one
+place, so stationd keeps the slots and relays the lines
+(`stationd/src/ttylink/`).  It needs no program for a call, because a talk
+is a relay with a banner and two refusal texts.
+
+**The socket.**  stationd serves the slots to `telnet` and `ssh` on
+`ttylink.sock`, in the directory of the services' sockets, and `Lookup`
+gives its address.  The interface is the service `TtyLink` of
+`api/station`.  Its one request is a stream in each direction that lasts
+as long as the party stays.  The first message says who the party is:
+the operator, with their callsign, or a caller, with their ID, how they
+came, and whether they echo their own typing.  stationd replies once it
+has the party, which for the operator is when the slot is open or has
+been refused, and from then on both streams carry only bytes.  The line
+discipline toward each party is in stationd, so what `telnet` and `ssh`
+carry is what the terminal sends and what it shows.  Either side ends the
+talk by ending its stream.  The two programs use
+`internet_utils::ttylink`, and stationd's side is
+`stationd/src/ttylink/socket.rs`.
+
+Whoever can open the socket is believed about who the party is.  The
+directory admits only the station's user, as for the other services
+([supervision](supervision.md)).

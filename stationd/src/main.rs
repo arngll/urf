@@ -3,7 +3,6 @@
 //! Design: [session-daemon](/docs/Archive/session-daemon.md)
 
 mod forward;
-mod internet;
 mod mail;
 mod router;
 mod services;
@@ -202,7 +201,6 @@ fn stops(
 #[derive(Clone, Default)]
 struct Until {
     arriving: CancellationToken,
-    closing: CancellationToken,
     cancel: CancellationToken,
 }
 
@@ -216,12 +214,8 @@ struct Callers {
 impl Callers {
     async fn end(self) {
         self.until.cancel.cancel();
-        let sessions = async {
-            self.manager.end_callers().await;
-            self.until.closing.cancel();
-        };
         let running = futures_util::future::join_all(self.running);
-        tokio::join!(sessions, running, self.handlers.stop());
+        tokio::join!(self.manager.end_callers(), running, self.handlers.stop());
     }
 }
 
@@ -290,6 +284,7 @@ async fn main() -> anyhow::Result<()> {
         &sc.storage.socket_dir(),
     )
     .context("TLS configuration error")?;
+    stationd::host_key::prepare(sc)?;
     let chatd = chatd(&services);
     let webd = services.passer(Service::Webd);
     let Services { directory, programs: services, .. } = services;
@@ -327,7 +322,6 @@ async fn main() -> anyhow::Result<()> {
         None => {
             log::info!("Shutdown signal received");
             until.arriving.cancel();
-            until.closing.cancel();
             until.cancel.cancel();
             shutdown::before_it_was_up(stops(sc, packetd.as_ref()), supervisor).await;
             log::info!("Shutdown complete.");
@@ -364,7 +358,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         until,
     } = starting;
     let my_id = sc.station.id;
-    let Until { arriving, closing, cancel } = &until;
+    let Until { arriving, cancel } = &until;
     if let Some(packetd) = packetd.as_ref().filter(|_| sc.programs.packetd.is_some()) {
         until_packetd_answers(packetd).await;
     }
@@ -406,32 +400,26 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         arriving: arriving.clone(),
     };
     let router = Arc::new(router::Router::new(
-        destinations.clone(),
+        destinations,
         users.auth.clone(),
         mheard.clone(),
-        messagesd,
         manager.clone(),
         router::Settings {
             ubbnode: beside("ubbnode")?,
             term: beside("term")?,
             services: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
-            my_id,
         },
         chatd,
     ));
 
-    let (offers, offered) = async_channel::bounded(internet::BACKLOG);
-    tokio::spawn(router::serve_offers(router.clone(), offered));
     let tls = certificate
         .as_ref()
         .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
         .transpose()
         .context("TLS configuration error")?;
-    let listening = Listening { users, tls, cancel: arriving.clone(), closing: closing.clone() };
+    let listening = Listening { tls, cancel: arriving.clone() };
     let mut listeners = Listeners::default();
-    let listens = internet::listens(sc, destinations.ttylink());
-    internet::start(&listens, &listening, &offers, &mut listeners).await?;
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }

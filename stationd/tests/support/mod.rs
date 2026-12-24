@@ -24,7 +24,9 @@ fn userd() {
 fn handlers() {
     static BUILT: OnceLock<()> = OnceLock::new();
     BUILT.get_or_init(|| {
-        for program in ["finger", "ftp", "imap", "nntp", "pop3", "relay", "smtp"] {
+        for program in
+            ["finger", "ftp", "imap", "nntp", "pop3", "relay", "sftp", "smtp", "ssh", "telnet"]
+        {
             cargo_build(&["--package", &format!("urf-{program}"), "--bin", program]);
         }
     });

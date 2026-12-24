@@ -3,14 +3,12 @@
 use std::ffi::OsString;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 
-use crate::internet::{Channel, Login, Offer};
 use chatd_client::conference::{Conference, Conferences};
-use internet_utils::session::{Caller, Manager, Program, Runs, internet_terminal};
+use internet_utils::session::{Caller, Manager, Program, Runs};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
@@ -18,48 +16,20 @@ use urf::config::services::Attach;
 use urf::session::{Destinations, Ringing, Service};
 use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
-use urf_term::Mode;
 use userd_client::auth::AuthService;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
-    Radio,
-    Telnet { local_echo: bool },
-    Ssh,
-}
-
-impl Origin {
-    fn terminal(self, max_data_wait: Duration) -> Terminal {
-        match self {
-            Self::Radio => Terminal::radio(max_data_wait),
-            Self::Telnet { local_echo } => internet_terminal(local_echo),
-            Self::Ssh => internet_terminal(false),
-        }
-    }
-}
-
-enum Wanted {
-    Session,
-    Sftp,
-    Operator(crate::ttylink::Port),
-}
-
 enum Serving {
-    Program { program: Program, mode: Mode },
+    Program(Program),
     Stationd(Answerer),
 }
 
 enum Answerer {
     Barred,
-    Sftp,
-    Operator(crate::ttylink::Port),
     TtyLink(crate::ttylink::Port),
 }
 
 struct Arrival {
     caller: Caller,
-    origin: Origin,
-    wanted: Wanted,
     called: Address,
     service: Option<urf::config::services::Name>,
 }
@@ -75,7 +45,6 @@ pub(crate) struct Settings {
     pub(crate) term: PathBuf,
     pub(crate) services: urf::config::services::ServicesConfig,
     pub(crate) max_data_wait: Duration,
-    pub(crate) my_id: station::Id,
 }
 
 pub(crate) struct Router {
@@ -83,7 +52,6 @@ pub(crate) struct Router {
     chatd: Option<Chatd>,
     auth: AuthService,
     mheard: urf::store::mheard::Handle,
-    messagesd: messagesd_client::Client,
     manager: Manager,
     settings: Settings,
 }
@@ -106,12 +74,11 @@ impl Router {
         destinations: Destinations<crate::ttylink::Port>,
         auth: AuthService,
         mheard: urf::store::mheard::Handle,
-        messagesd: messagesd_client::Client,
         manager: Manager,
         settings: Settings,
         chatd: Option<Chatd>,
     ) -> Self {
-        Self { destinations, chatd, auth, mheard, messagesd, manager, settings }
+        Self { destinations, chatd, auth, mheard, manager, settings }
     }
 
     fn is_barred(&self, caller: &station::Id) -> bool {
@@ -177,23 +144,9 @@ impl Router {
         if self.is_barred(&arrival.caller.id) {
             return Serving::Stationd(Answerer::Barred);
         }
-        match &arrival.wanted {
-            Wanted::Session => self.serving_session(arrival),
-            Wanted::Sftp => Serving::Stationd(Answerer::Sftp),
-            Wanted::Operator(port) => Serving::Stationd(Answerer::Operator(port.clone())),
-        }
-    }
-
-    fn serving_session(&self, arrival: &Arrival) -> Serving {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
         match Runs::of(&service, &self.settings.ubbnode) {
-            Runs::Program { program, mode } => Serving::Program {
-                program: match arrival.origin {
-                    Origin::Radio => self.over_the_air(program),
-                    Origin::Telnet { .. } | Origin::Ssh => program,
-                },
-                mode,
-            },
+            Runs::Program { program, .. } => Serving::Program(self.over_the_air(program)),
             Runs::TtyLink(port) => Serving::Stationd(Answerer::TtyLink(port)),
         }
     }
@@ -231,53 +184,22 @@ impl Router {
             arrival.caller.id,
             arrival.called
         );
-        if matches!(arrival.wanted, Wanted::Session) {
-            let line_ending = self.terminal(arrival.origin).config.line_ending;
-            let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
-            line.extend_from_slice(line_ending.as_bytes());
-            let _ = circuit.send(Bytes::from(line)).await;
-        }
+        let line_ending = self.terminal().config.line_ending;
+        let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
+        line.extend_from_slice(line_ending.as_bytes());
+        let _ = circuit.send(Bytes::from(line)).await;
         circuit.disconnect();
     }
 
-    fn terminal(&self, origin: Origin) -> Terminal {
-        origin.terminal(self.settings.max_data_wait)
+    fn terminal(&self) -> Terminal {
+        Terminal::radio(self.settings.max_data_wait)
     }
 
     async fn answer(&self, answerer: Answerer, arrival: Arrival, circuit: Circuit) {
         match answerer {
             Answerer::Barred => self.turn_away(&arrival, &circuit).await,
-            Answerer::Sftp => self.sftp(&arrival, circuit),
-            Answerer::Operator(port) => Self::operate(&port, &arrival, circuit).await,
-            Answerer::TtyLink(port) => {
-                Self::talk(port, &arrival, self.terminal(arrival.origin), circuit);
-            }
+            Answerer::TtyLink(port) => Self::talk(port, &arrival, self.terminal(), circuit),
         }
-    }
-
-    fn run(&self, program: Program, caller: Caller, terminal: Terminal, circuit: Circuit) {
-        let manager = self.manager.clone();
-        tokio::spawn(async move { manager.run(program, caller, terminal, circuit).await });
-    }
-
-    fn sftp(&self, arrival: &Arrival, circuit: Circuit) {
-        log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
-        let sftp = urf_sftp::SftpSession::new(
-            self.messagesd.messages.clone(),
-            self.settings.my_id,
-            *arrival.caller.id.operator(),
-        );
-        let (carried, channel) = tokio::io::duplex(64 * 1024);
-        urf::circuit::pump(circuit, carried);
-        tokio::spawn(urf_sftp::serve(sftp, channel));
-    }
-
-    async fn operate(port: &crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) {
-        log::info!("TTY-Link operator {} on {}", arrival.caller.id, arrival.called);
-        let Some(operator) = port.open(circuit).await else {
-            return;
-        };
-        tokio::spawn(operator.operate());
     }
 
     fn talk(port: crate::ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {
@@ -285,46 +207,6 @@ impl Router {
             crate::ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
         log::info!("{} called {}: TTY-Link", call.caller, arrival.called);
         tokio::spawn(async move { port.answer(call, terminal, circuit).await });
-    }
-
-    pub(crate) async fn offered(&self, offer: Offer) {
-        let (protocol, origin, wanted, authenticated) = match offer.login {
-            Login::Telnet { authenticated, local_echo } => {
-                (Protocol::Telnet, Origin::Telnet { local_echo }, Wanted::Session, authenticated)
-            }
-            Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, Wanted::Session, true),
-            Login::Ssh(Channel::Operator(port)) => {
-                (Protocol::Ssh, Origin::Ssh, Wanted::Operator(port), true)
-            }
-            Login::Ssh(Channel::Sftp) => (Protocol::Sftp, Origin::Ssh, Wanted::Sftp, true),
-        };
-        let may_transmit =
-            authenticated || self.settings.services.transmit_at(&offer.local).allows(&offer.local);
-        let arrival = Arrival {
-            caller: Caller {
-                id: offer.user,
-                protocol,
-                authenticated,
-                may_transmit,
-                remote: offer.remote.map(Address::Socket),
-                port: None,
-            },
-            origin,
-            wanted,
-            called: Address::Socket(offer.local),
-            service: Some(offer.service),
-        };
-        match self.serving(&arrival) {
-            Serving::Program { program, mode } => {
-                let mut terminal = self.terminal(arrival.origin);
-                terminal.config.mode = mode;
-                self.run(program, arrival.caller, terminal, offer.circuit);
-            }
-            Serving::Stationd(answerer) => self.answer(answerer, arrival, offer.circuit).await,
-        }
-        if let Some(answered) = offer.answered {
-            let _ = answered.send(());
-        }
     }
 }
 
@@ -349,8 +231,6 @@ impl urf::session::Router for Router {
                 remote: Some(info.remote.clone()),
                 port: info.port.clone(),
             },
-            origin: Origin::Radio,
-            wanted: Wanted::Session,
             called: info.local,
             service: info.service,
         };
@@ -358,7 +238,7 @@ impl urf::session::Router for Router {
             return self.link(conference, &arrival, call).await;
         }
         match self.serving(&arrival) {
-            Serving::Program { program, .. } => {
+            Serving::Program(program) => {
                 self.manager.hand(program, arrival.caller, call).await;
             }
             Serving::Stationd(answerer) => {
@@ -367,12 +247,6 @@ impl urf::session::Router for Router {
                 }
             }
         }
-    }
-}
-
-pub(crate) async fn serve_offers(router: Arc<Router>, offers: async_channel::Receiver<Offer>) {
-    while let Ok(offer) = offers.recv().await {
-        router.offered(offer).await;
     }
 }
 
