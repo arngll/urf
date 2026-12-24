@@ -1,5 +1,397 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
+
+use kdl::{KdlDocument, KdlNode, KdlValue};
+use urf::kdl::schema::{Args, Kind, Positional, Section, Type, key, kind, values, with};
+use urf::kdl::{
+    Error, Invalid, argument, arguments, audited, block, integer_of, invalid, kdl_usize,
+    listen_address, nodes_named, ranged, shown, string_of,
+};
+use urf::listen::Listen;
+
+use super::Framing;
+use super::peer::{Address, Families, Host};
+use super::routes::Station;
+
+pub(crate) const DEFAULT_MTU: usize = 500;
+
+static LISTEN_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
+
+const ROUTE: Args = Args { positional: Positional::AtLeast(4), properties: &[] };
+
+static CHANNEL: Section = Section { keys: &[with("route", Type::Values, ROUTE)] };
+
+static FILE: Section = Section {
+    keys: &[
+        key("listen", Type::Addresses(&LISTEN_ADDRESS)),
+        key("mtu", Type::Value),
+        with("socket", Type::Values, values(5)),
+        with("channel", Type::Blocks(&CHANNEL), values(1)),
+    ],
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Config {
+    pub(crate) listen: Listen,
+    pub(crate) mtu: usize,
+    pub(crate) udp: Vec<Socket>,
+    pub(crate) tcp: Vec<Socket>,
+    pub(crate) channels: Vec<Channel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Socket {
+    pub(crate) name: String,
+    pub(crate) bind: Bind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bind {
+    Every { port: u16 },
+    One(SocketAddr),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Channel {
+    pub(crate) name: String,
+    pub(crate) routes: Vec<Route>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) station: Station,
+    pub(crate) reach: Reach,
+}
+
+/// Where a peer is reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Datagrams to and from this address.
+    Udp {
+        socket: usize,
+        peer: Address,
+    },
+    /// This end connects to the address.
+    TcpConnect(Address),
+    TcpListen {
+        socket: usize,
+        framing: Framing,
+        caller: Caller,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Caller {
+    At(Host),
+    Anyone,
+}
+
+impl Bind {
+    pub(crate) fn families(self) -> Families {
+        match self {
+            Self::Every { .. } => Families::Both,
+            Self::One(SocketAddr::V4(_)) => Families::V4,
+            Self::One(SocketAddr::V6(_)) => Families::V6,
+        }
+    }
+}
+
+impl fmt::Display for Bind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Every { port } => write!(f, "*:{port}"),
+            Self::One(address) => address.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for Caller {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::At(host) => host.fmt(f),
+            Self::Anyone => f.write_str("*"),
+        }
+    }
+}
+
+impl Reach {
+    fn has_the_address_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Udp { .. }, Self::Udp { .. }) => self == other,
+            (
+                Self::TcpListen { socket, caller, .. },
+                Self::TcpListen { socket: other_socket, caller: other_caller, .. },
+            ) => socket == other_socket && caller == other_caller,
+            _ => false,
+        }
+    }
+}
+
+impl Config {
+    pub(crate) fn parse(input: &str) -> Result<Self, Error> {
+        let doc = audited(input, &FILE)?;
+        let (udp, tcp) = parse_sockets(&doc)?;
+        let mut config = Self {
+            listen: parse_listen(&doc)?,
+            mtu: kdl_usize(&doc, "mtu")?.unwrap_or(DEFAULT_MTU),
+            udp,
+            tcp,
+            channels: Vec::new(),
+        };
+        for node in nodes_named(&doc, "channel") {
+            let channel = config.parse_channel(node)?;
+            config.channels.push(channel);
+        }
+        if config.channels.is_empty() {
+            return Err(Error::Missing("channel".into()));
+        }
+        config.check_sockets_are_used()?;
+        Ok(config)
+    }
+
+    pub(crate) fn summary(&self) -> Vec<String> {
+        let mut out = vec![format!("listen: {}", self.listen), format!("mtu: {}", self.mtu)];
+        out.extend(self.udp.iter().map(|s| format!("socket {}: udp {}", s.name, s.bind)));
+        out.extend(self.tcp.iter().map(|s| format!("socket {}: tcp {}", s.name, s.bind)));
+        for channel in &self.channels {
+            out.extend(channel.routes.iter().map(|route| {
+                let reach = self.described(&route.reach);
+                format!("channel {} route {}: {reach}", channel.name, route.station)
+            }));
+        }
+        out
+    }
+
+    pub(crate) fn add_route(&mut self, channel: &str, reach: Reach) {
+        let route = Route { station: Station::Any, reach };
+        match self.channels.iter_mut().find(|known| known.name == channel) {
+            Some(known) => known.routes.push(route),
+            None => self.channels.push(Channel { name: channel.to_owned(), routes: vec![route] }),
+        }
+    }
+
+    pub(crate) fn add_listener(&mut self, channel: &str, address: SocketAddr, framing: Framing) {
+        let socket = self.tcp.len();
+        self.tcp.push(Socket { name: format!("channel.{channel}"), bind: Bind::One(address) });
+        self.add_route(channel, Reach::TcpListen { socket, framing, caller: Caller::Anyone });
+    }
+
+    fn described(&self, reach: &Reach) -> String {
+        match reach {
+            Reach::Udp { socket, peer } => format!("udp to {peer} from {}", self.udp[*socket].name),
+            Reach::TcpConnect(peer) => format!("tcp connect to {peer}"),
+            Reach::TcpListen { socket, framing, caller } => {
+                format!("{} listen on {} for {caller}", framing.name(), self.tcp[*socket].name)
+            }
+        }
+    }
+
+    fn parse_channel(&self, node: &KdlNode) -> Result<Channel, Error> {
+        let name = argument(node, "channel")?;
+        if self.channels.iter().any(|channel| channel.name == name) {
+            return Err(invalid("channel", name, "duplicate channel name").into());
+        }
+        let label = format!("channel \"{name}\"");
+        let children = block(node, &label)?;
+        let mut channel = Channel { name, routes: Vec::new() };
+        for node in nodes_named(children, "route") {
+            let route = self.parse_route(node, &channel).map_err(|e| e.under(&label))?;
+            channel.routes.push(route);
+        }
+        if channel.routes.is_empty() {
+            return Err(Error::Missing(format!("{label} route")));
+        }
+        Ok(channel)
+    }
+
+    fn parse_route(&self, node: &KdlNode, channel: &Channel) -> Result<Route, Invalid> {
+        let name = argument(node, "route")?;
+        let station =
+            name.parse::<Station>().map_err(|e| invalid("route", &name, e.to_string()))?;
+        if channel.routes.iter().any(|route| route.station == station) {
+            return Err(invalid("route", name, "duplicate route name"));
+        }
+        let label = format!("route \"{name}\"");
+        let words: Vec<&KdlValue> = arguments(node).skip(1).collect();
+        let reach = self.parse_reach(&label, &words)?;
+        self.check_address_is_free(&reach, channel).map_err(|e| e.under(&label))?;
+        Ok(Route { station, reach })
+    }
+
+    fn parse_reach(&self, label: &str, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+        let keywords = [0, 1].map(|at| words.get(at).and_then(|word| word.as_string()));
+        let reach = match keywords {
+            [Some("udp"), _] => self.parse_udp(&words[1..]),
+            [Some("tcp"), Some("connect")] => parse_connect(&words[2..]),
+            [Some("tcp"), Some("listen")] => self.parse_listener(Framing::Trailer, &words[2..]),
+            [Some("kiss"), Some("listen")] => self.parse_listener(Framing::Kiss, &words[2..]),
+            _ => {
+                let given = words.first().map(|word| shown(word)).unwrap_or_default();
+                let reason = "expected udp, tcp connect, tcp listen or kiss listen";
+                return Err(invalid(label, given, reason));
+            }
+        };
+        reach.map_err(|e| e.under(label))
+    }
+
+    fn parse_udp(&self, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+        let &[socket, host, port] = words else {
+            return Err(invalid("udp", "", "expected a socket, a host and a port number"));
+        };
+        let socket = socket_named(&self.udp, "UDP", "udp", socket)?;
+        let host = parse_host("udp", host)?;
+        self.udp[socket].check_reaches("udp", &host)?;
+        Ok(Reach::Udp { socket, peer: Address::new(host, parse_port("udp", port)?) })
+    }
+
+    fn parse_listener(&self, framing: Framing, words: &[&KdlValue]) -> Result<Reach, Invalid> {
+        let key = format!("{} listen", framing.name());
+        let &[socket, host] = words else {
+            return Err(invalid(&key, "", "expected a socket and a host"));
+        };
+        let socket = socket_named(&self.tcp, "TCP", &key, socket)?;
+        let host = parse_host(&key, host)?;
+        self.tcp[socket].check_reaches(&key, &host)?;
+        Ok(Reach::TcpListen { socket, framing, caller: Caller::At(host) })
+    }
+
+    fn check_address_is_free(&self, reach: &Reach, channel: &Channel) -> Result<(), Invalid> {
+        let (socket, host) = match reach {
+            Reach::Udp { socket, peer } => (&self.udp[*socket].name, peer.to_string()),
+            Reach::TcpListen { socket, caller, .. } => {
+                (&self.tcp[*socket].name, caller.to_string())
+            }
+            Reach::TcpConnect(_) => return Ok(()),
+        };
+        for other in &self.channels {
+            if other.routes.iter().any(|route| route.reach.has_the_address_of(reach)) {
+                let reason = format!("already on channel \"{}\" from this socket", other.name);
+                return Err(invalid(&format!("socket \"{socket}\""), host, reason));
+            }
+        }
+        let mut here = channel.routes.iter().map(|route| &route.reach);
+        if here.any(|other| other.has_the_address_of(reach) && other != reach) {
+            let reason = "another route of the channel has it with the other of tcp and kiss";
+            return Err(invalid(&format!("socket \"{socket}\""), host, reason));
+        }
+        Ok(())
+    }
+
+    fn check_sockets_are_used(&self) -> Result<(), Invalid> {
+        let reaches = || self.channels.iter().flat_map(|c| &c.routes).map(|route| &route.reach);
+        let udp_used = |at: usize| {
+            reaches().any(|reach| matches!(reach, Reach::Udp { socket, .. } if *socket == at))
+        };
+        let tcp_used = |at: usize| {
+            reaches().any(|reach| matches!(reach, Reach::TcpListen { socket, .. } if *socket == at))
+        };
+        let unused_udp = self.udp.iter().enumerate().find(|(at, _)| !udp_used(*at));
+        let unused_tcp = self.tcp.iter().enumerate().find(|(at, _)| !tcp_used(*at));
+        match unused_udp.or(unused_tcp) {
+            Some((_, socket)) => Err(invalid("socket", &socket.name, "no route uses it")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Socket {
+    fn check_reaches(&self, key: &str, host: &Host) -> Result<(), Invalid> {
+        match host {
+            Host::Ip(ip) if !self.bind.families().have(*ip) => {
+                let family = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
+                let reason = format!("socket \"{}\" has no {family} address", self.name);
+                Err(invalid(key, ip, reason))
+            }
+            Host::Ip(_) | Host::Name(_) => Ok(()),
+        }
+    }
+}
+
+fn parse_listen(doc: &KdlDocument) -> Result<Listen, Error> {
+    let mut listens = nodes_named(doc, "listen");
+    let node = listens.next().ok_or_else(|| Error::Missing("listen".into()))?;
+    if let Some(second) = listens.next() {
+        let given = second.get(0).map(shown).unwrap_or_default();
+        return Err(invalid("listen", given, "the modem interface is served in one place").into());
+    }
+    Ok(listen_address(node, "listen")?)
+}
+
+fn parse_sockets(doc: &KdlDocument) -> Result<(Vec<Socket>, Vec<Socket>), Invalid> {
+    let mut udp: Vec<Socket> = Vec::new();
+    let mut tcp: Vec<Socket> = Vec::new();
+    for node in nodes_named(doc, "socket") {
+        let name = argument(node, "socket")?;
+        if udp.iter().chain(&tcp).any(|socket| socket.name == name) {
+            return Err(invalid("socket", name, "duplicate socket name"));
+        }
+        let label = format!("socket \"{name}\"");
+        let words: Vec<&KdlValue> = arguments(node).skip(1).collect();
+        let &[verb, transport, host, port] = words.as_slice() else {
+            return Err(invalid(&label, "", "expected bind, udp or tcp, a host and a port number"));
+        };
+        if verb.as_string() != Some("bind") {
+            return Err(invalid(&label, shown(verb), "expected bind"));
+        }
+        let (sockets, key) = match transport.as_string() {
+            Some("udp") => (&mut udp, format!("{label} bind udp")),
+            Some("tcp") => (&mut tcp, format!("{label} bind tcp")),
+            _ => {
+                let key = format!("{label} bind");
+                return Err(invalid(&key, shown(transport), "expected udp or tcp"));
+            }
+        };
+        let bind = parse_bind(&key, host, port)?;
+        if let Some(other) = sockets.iter().find(|socket| socket.bind == bind) {
+            return Err(invalid(&key, bind, format!("already socket \"{}\"", other.name)));
+        }
+        sockets.push(Socket { name, bind });
+    }
+    Ok((udp, tcp))
+}
+
+fn parse_bind(key: &str, host: &KdlValue, port: &KdlValue) -> Result<Bind, Invalid> {
+    let host = string_of(key, host)?;
+    let port = ranged(key, integer_of(key, port)?, 0, u16::MAX.into())?;
+    if host == "*" {
+        return Ok(Bind::Every { port });
+    }
+    let ip: IpAddr = host.parse().map_err(|_| invalid(key, host, "expected an IP address or *"))?;
+    Ok(Bind::One(SocketAddr::new(ip, port)))
+}
+
+fn parse_connect(words: &[&KdlValue]) -> Result<Reach, Invalid> {
+    let &[host, port] = words else {
+        return Err(invalid("tcp connect", "", "expected a host and a port number"));
+    };
+    let host = parse_host("tcp connect", host)?;
+    Ok(Reach::TcpConnect(Address::new(host, parse_port("tcp connect", port)?)))
+}
+
+fn parse_host(key: &str, value: &KdlValue) -> Result<Host, Invalid> {
+    let host = string_of(key, value)?;
+    host.parse::<Host>().map_err(|e| invalid(key, &host, e.to_string()))
+}
+
+fn parse_port(key: &str, value: &KdlValue) -> Result<u16, Invalid> {
+    ranged(key, integer_of(key, value)?, 1, u16::MAX.into())
+}
+
+fn socket_named(
+    sockets: &[Socket],
+    kind: &str,
+    key: &str,
+    value: &KdlValue,
+) -> Result<usize, Invalid> {
+    let name = string_of(key, value)?;
+    sockets
+        .iter()
+        .position(|socket| socket.name == name)
+        .ok_or_else(|| invalid(key, name, format!("no {kind} socket has this name")))
+}
+
 #[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;

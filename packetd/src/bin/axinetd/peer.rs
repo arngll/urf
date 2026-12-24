@@ -21,7 +21,30 @@ pub(crate) enum Address {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Host {
+    Ip(IpAddr),
+    Name(HostName),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HostName(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Families {
+    V4,
+    V6,
+    Both,
+}
+
+impl Families {
+    pub(crate) fn have(self, ip: IpAddr) -> bool {
+        match self {
+            Self::V4 => ip.is_ipv4(),
+            Self::V6 => ip.is_ipv6(),
+            Self::Both => true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Malformed {
@@ -49,6 +72,17 @@ impl FromStr for Address {
     }
 }
 
+impl FromStr for Host {
+    type Err = Malformed;
+
+    fn from_str(text: &str) -> Result<Self, Malformed> {
+        match text.parse() {
+            Ok(ip) => Ok(Self::Ip(ip)),
+            Err(_) => Ok(Self::Name(text.parse()?)),
+        }
+    }
+}
+
 impl FromStr for HostName {
     type Err = Malformed;
 
@@ -66,7 +100,7 @@ impl FromStr for HostName {
         if name.len() > LONGEST_NAME || !name.split('.').all(is_label) || is_number {
             return Err(Malformed::Host);
         }
-        Ok(Self(text.to_owned()))
+        Ok(Self(text.to_ascii_lowercase()))
     }
 }
 
@@ -74,8 +108,23 @@ impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ip(ip) => ip.fmt(f),
-            Self::Name { host, port } => write!(f, "{}:{port}", host.0),
+            Self::Name { host, port } => write!(f, "{host}:{port}"),
         }
+    }
+}
+
+impl fmt::Display for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ip(ip) => ip.fmt(f),
+            Self::Name(name) => name.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for HostName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -95,6 +144,13 @@ impl NameLookup for SystemResolver {
 }
 
 impl Address {
+    pub(crate) fn new(host: Host, port: u16) -> Self {
+        match host {
+            Host::Ip(ip) => Self::Ip(SocketAddr::new(ip, port)),
+            Host::Name(host) => Self::Name { host, port },
+        }
+    }
+
     pub(crate) async fn resolve(&self, names: &dyn NameLookup) -> io::Result<Vec<SocketAddr>> {
         match self {
             Self::Ip(ip) => Ok(vec![*ip]),
@@ -109,7 +165,7 @@ impl Address {
 pub(crate) fn follow(
     channel: &str,
     peer: &Address,
-    local: SocketAddr,
+    families: Families,
     names: &Arc<dyn NameLookup>,
 ) -> watch::Receiver<Option<SocketAddr>> {
     if let Address::Ip(ip) = peer {
@@ -119,7 +175,7 @@ pub(crate) fn follow(
     tokio::spawn(keep_looking_up(
         channel.to_owned(),
         peer.clone(),
-        local,
+        families,
         Arc::clone(names),
         known,
     ));
@@ -129,7 +185,7 @@ pub(crate) fn follow(
 async fn keep_looking_up(
     channel: String,
     peer: Address,
-    local: SocketAddr,
+    families: Families,
     names: Arc<dyn NameLookup>,
     known: watch::Sender<Option<SocketAddr>>,
 ) {
@@ -140,7 +196,7 @@ async fn keep_looking_up(
             _ = lookups.tick() => {}
             () = known.closed() => return,
         }
-        match first_reachable_from(local, &peer, &*names).await {
+        match first_reachable_from(families, &peer, &*names).await {
             Ok(found) => {
                 let changed = known.send_if_modified(|known| known.replace(found) != Some(found));
                 if changed || failing {
@@ -159,14 +215,17 @@ async fn keep_looking_up(
 }
 
 async fn first_reachable_from(
-    local: SocketAddr,
+    families: Families,
     peer: &Address,
     names: &dyn NameLookup,
 ) -> io::Result<SocketAddr> {
     let found = peer.resolve(names).await?;
-    found.into_iter().find(|addr| addr.is_ipv4() == local.is_ipv4()).ok_or_else(|| {
-        let family = if local.is_ipv4() { "IPv4" } else { "IPv6" };
-        io::Error::other(format!("the name has no {family} address"))
+    found.into_iter().find(|addr| families.have(addr.ip())).ok_or_else(|| {
+        io::Error::other(match families {
+            Families::V4 => "the name has no IPv4 address",
+            Families::V6 => "the name has no IPv6 address",
+            Families::Both => "the name has no address",
+        })
     })
 }
 

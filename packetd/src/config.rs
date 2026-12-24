@@ -592,27 +592,13 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<Sessions>, Error> {
         return Ok(None);
     };
     let children = block(node, "sessions")?;
-    let read = || -> Result<urf::listen::Listen, Error> {
+    let read = || {
         let address = address_node(children, "the session interface is served in one place")?;
-        match address.get(0).and_then(kdl::KdlValue::as_string).unwrap_or_default() {
-            "tcp" => {
-                let (host, port) = urf::kdl::tcp_address(address, "address tcp")?;
-                let ip: std::net::IpAddr = host
-                    .parse()
-                    .map_err(|_| invalid("address tcp", &host, "expected an IP address"))?;
-                Ok(urf::listen::Listen::Tcp(std::net::SocketAddr::new(ip, port)))
-            }
-            "unix" => {
-                let path = string_of(
-                    "address unix",
-                    address.get(1).ok_or_else(|| invalid("address unix", "", "expected a path"))?,
-                )?;
-                Ok(urf::listen::Listen::Unix(path.into()))
-            }
-            other => Err(invalid("address", other, "expected tcp or unix").into()),
-        }
+        Ok(Sessions {
+            address: urf::kdl::listen_address(address, "address")?,
+            descriptors: parse_descriptors(children)?,
+        })
     };
-    let read = || Ok(Sessions { address: read()?, descriptors: parse_descriptors(children)? });
     read().map(Some).map_err(|e: Error| e.under("sessions"))
 }
 

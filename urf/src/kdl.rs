@@ -322,6 +322,25 @@ pub fn socket_path(node: &KdlNode, key: &str) -> Result<crate::dial::SocketPath,
     crate::dial::SocketPath::new(path).map_err(|_| refused())
 }
 
+#[cfg(feature = "listen")]
+pub fn listen_address(node: &KdlNode, key: &str) -> Result<crate::listen::Listen, Invalid> {
+    match node.get(0).and_then(KdlValue::as_string).unwrap_or_default() {
+        "tcp" => {
+            let key = format!("{key} tcp");
+            let (host, port) = tcp_address(node, &key)?;
+            let ip: std::net::IpAddr =
+                host.parse().map_err(|_| invalid(&key, &host, "expected an IP address"))?;
+            Ok(crate::listen::Listen::Tcp(std::net::SocketAddr::new(ip, port)))
+        }
+        "unix" => {
+            let key = format!("{key} unix");
+            let path = node.get(1).ok_or_else(|| invalid(&key, "", "expected a path"))?;
+            Ok(crate::listen::Listen::Unix(string_of(&key, path)?.into()))
+        }
+        other => Err(invalid(key, other, "expected tcp or unix")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::HashMap;
+use std::fmt;
 use std::str::FromStr;
 
 use urf::codec::ax25::Addressed;
@@ -23,6 +24,18 @@ impl FromStr for Station {
             return Ok(Self::Named(Id::parse(text)?.into()));
         }
         Ok(Self::Named(Pattern { callsign: Callsign::new(text)?, ssid: None }))
+    }
+}
+
+impl fmt::Display for Station {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => f.write_str("*"),
+            Self::Named(Pattern { callsign, ssid: None }) => callsign.fmt(f),
+            Self::Named(Pattern { callsign, ssid: Some(ssid) }) => {
+                write!(f, "{callsign}-{}", u8::from(*ssid))
+            }
+        }
     }
 }
 

@@ -132,7 +132,7 @@ group of declarations.  From the bottom:
    the plumbing, the session interface's terms and the packet.v1 client.
    The client is below the station configuration because the
    configuration reads the client's identity blocks.  Within the level,
-   `kdl` reads a `dial::Address`, and `packet` places a call to a
+   `kdl` reads a `dial::Address` and a `listen::Listen`, and `packet` places a call to a
    `transport::Endpoint`.
 3. `config`: the station configuration's types and its KDL parser.  It
    uses two types from the level below: the address on which a station
