@@ -19,11 +19,3 @@ pub fn smtp(data: &[u8]) {
         }
     }
 }
-
-pub fn pop3(data: &[u8]) {
-    let mut session = crate::pop3::Session::new(node());
-    let _ = session.on_connect();
-    for line in lines(data) {
-        let _ = session.process_line(&String::from_utf8_lossy(line));
-    }
-}

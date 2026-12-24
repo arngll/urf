@@ -9,6 +9,9 @@
 //!
 //! USER, PASS, STAT, LIST, RETR, TOP, DELE, QUIT, NOOP, RSET, UIDL.
 
+#[cfg(feature = "fuzz")]
+pub mod fuzz;
+
 use urf::types::message;
 
 /// POP3 session states.

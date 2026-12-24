@@ -4200,6 +4200,7 @@ dependencies = [
  "urf",
  "urf-imap",
  "urf-nntp",
+ "urf-pop3",
  "urf-telnet",
  "urf-term",
  "webpki-roots",
@@ -4215,6 +4216,7 @@ dependencies = [
  "stationd",
  "urf-imap",
  "urf-nntp",
+ "urf-pop3",
  "urf-telnet",
 ]
 
@@ -5009,6 +5011,16 @@ dependencies = [
  "tokio",
  "urf",
  "wildmatch",
+]
+
+[[package]]
+name = "urf-pop3"
+version = "0.1.0"
+dependencies = [
+ "internet-utils",
+ "log",
+ "tokio",
+ "urf",
 ]
 
 [[package]]

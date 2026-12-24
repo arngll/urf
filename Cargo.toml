@@ -25,6 +25,7 @@ members = [
   "librax25/wire",
   "lsockemud",
   "nntp",
+  "pop3",
   "stationd",
   "telnet",
   "timberwolf",
@@ -157,6 +158,7 @@ unicode-width = "0.2"
 urf = { path = "urf" }
 urf-imap = { path = "imap" }
 urf-nntp = { path = "nntp" }
+urf-pop3 = { path = "pop3" }
 urf-protocol = { path = "urf/protocol" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }

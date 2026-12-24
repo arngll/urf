@@ -90,7 +90,7 @@ impl Servers {
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
             self.serve("pop3", &cfg.tcp, listeners, |binding| {
-                crate::pop3::start_pop3_server(
+                urf_pop3::start_pop3_server(
                     binding,
                     self.auth.clone(),
                     self.my_id,

@@ -1,0 +1,25 @@
+[package]
+name = "urf-pop3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The POP3 server, which gives a client the personal mail held for its user"
+
+[features]
+fuzz = []
+
+[lints]
+workspace = true
+
+[dependencies]
+internet-utils.workspace = true
+log.workspace = true
+tokio.workspace = true
+urf.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+strum.workspace = true
+urf = { workspace = true, features = ["test-util"] }

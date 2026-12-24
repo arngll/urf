@@ -53,6 +53,7 @@ rustix = { workspace = true }
 urf.workspace = true
 urf-imap.workspace = true
 urf-nntp.workspace = true
+urf-pop3.workspace = true
 urf-telnet.workspace = true
 urf-term.workspace = true
 webpki-roots.workspace = true
