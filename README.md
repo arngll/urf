@@ -71,6 +71,9 @@ The workspace's crates, from the bottom:
   read-only files.  stationd runs both, `sftp` over its SSH.
 * `finger`: the program that serves one finger connection.  stationd
   starts it when the connection arrives.
+* `term`: the program that answers one call over the air for a program
+  that reads and writes a terminal or a socket.  stationd starts it for
+  a `spawn` service.
 * `isp`: the gateway that exchanges the station's mail with an Internet
   provider by SMTP and POP3, which stationd runs too.
 * `relay`: the FBB relay port, where a client forwards mail to the

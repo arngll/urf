@@ -157,6 +157,7 @@ is and may depend on.
 | `chatd` (+ `client`) | The service that has the chat and CONVERS conferences, their links, and the hub that publishes them |
 | `userd` (+ `client`) | The service that keeps the station's users, their profiles and the White Pages, and knows who is connected |
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
+| `term` | The program that answers one call over the air for a program that knows nothing of packetd, which stationd starts; the package is `urf-rf-term` |
 | `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |
 | `ubbnode` | The node and BBS application, one process per session |
 | `aprsd` | APRS |

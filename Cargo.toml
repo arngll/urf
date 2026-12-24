@@ -41,6 +41,7 @@ members = [
   "smtp",
   "stationd",
   "telnet",
+  "term",
   "timberwolf",
   "timberwolf/modem",
   "timberwolf/l2",

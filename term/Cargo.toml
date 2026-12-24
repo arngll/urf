@@ -1,0 +1,27 @@
+[package]
+name = "urf-rf-term"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The program that answers a call over the air for a program that reads and writes a terminal or a socket"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "term"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+urf-term.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+tempfile.workspace = true
+urf = { workspace = true, features = ["test-util"] }

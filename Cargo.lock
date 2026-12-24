@@ -7493,6 +7493,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "urf-rf-term"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urf",
+ "urf-term",
+]
+
+[[package]]
 name = "urf-sftp"
 version = "0.1.0"
 dependencies = [
