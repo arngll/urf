@@ -221,7 +221,7 @@ mod tests {
 
     fn services(http: Vec<TcpBinding>, telnet: Vec<TcpBinding>) -> ServicesConfig {
         ServicesConfig {
-            http: Bindings::new(http).map(|tcp| HttpConfig { tcp, rhp_enabled: false }),
+            http: Bindings::new(http).map(|tcp| HttpConfig { tcp }),
             telnet: Bindings::new(telnet)
                 .map(|tcp| TelnetConfig { tcp, transmit: urf::config::Transmit::default() }),
             ..Default::default()

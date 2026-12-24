@@ -426,9 +426,7 @@ fn ssh(ssh: &config::SshConfig) -> KdlNode {
 }
 
 fn http(http: &config::HttpConfig) -> KdlNode {
-    let mut c = bindings(&http.tcp);
-    c.push(value("rhp_enabled", http.rhp_enabled));
-    block("http", c)
+    block("http", bindings(&http.tcp))
 }
 
 fn relay(relay: &config::RelayConfig) -> KdlNode {

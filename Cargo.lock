@@ -6134,7 +6134,6 @@ dependencies = [
  "maud",
  "mime_guess",
  "nectar",
- "num_enum",
  "percent-encoding",
  "prometheus-client",
  "proptest",

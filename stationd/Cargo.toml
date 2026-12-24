@@ -17,7 +17,6 @@ tower = { workspace = true, features = ["util"] }
 percent-encoding.workspace = true
 prometheus-client.workspace = true
 axum-extra = { workspace = true, features = ["cookie", "typed-header"] }
-num_enum.workspace = true
 form_urlencoded.workspace = true
 bitflags.workspace = true
 http.workspace = true

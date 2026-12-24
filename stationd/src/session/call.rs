@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -17,9 +17,9 @@ use urf::packetd::{NotConnected, Protocol as Packetd, ProtocolError};
 use urf::session::Established;
 use urf::station::sessions::Placed;
 use urf::transport::Protocol;
-use urf::transport::{Address, Endpoint, Port};
+use urf::transport::{Address, Endpoint};
 use urf::types::circuit::{Close, Reason, Received};
-use urf::types::{port, rose, station};
+use urf::types::{rose, station};
 
 const QUEUE: usize = 8;
 
@@ -76,10 +76,6 @@ pub(crate) struct Placing {
 impl Placing {
     pub(crate) fn src(&self) -> station::Id {
         self.src
-    }
-
-    pub(crate) fn ports(&self) -> BTreeMap<port::Num, Port> {
-        self.packetd.ports()
     }
 
     pub(crate) async fn connect(&self, endpoint: Endpoint) -> Result<Established, ProtocolError> {

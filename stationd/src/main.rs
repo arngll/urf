@@ -11,7 +11,6 @@ mod hub;
 mod internet;
 mod isp;
 mod mail;
-mod rhp;
 mod router;
 mod services;
 mod session;
@@ -175,7 +174,7 @@ async fn main() -> anyhow::Result<()> {
     let manager = session::Manager::new(
         config_path,
         table.clone(),
-        calls.clone(),
+        calls,
         conferencing,
         Some(forward.clone()),
         auth.clone(),
@@ -240,7 +239,6 @@ async fn main() -> anyhow::Result<()> {
             forward: servers.forward.clone(),
             offers: offers.clone(),
             auth: auth.clone(),
-            calls: calls.clone(),
             listening,
         };
         http::start(state, &cfg.tcp, &servers, &mut listeners).await?;

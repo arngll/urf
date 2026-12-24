@@ -636,10 +636,7 @@ fn internet_services() -> impl Strategy<Value = InternetServices> {
             (bindings(), option::of(path()), transmit())
                 .prop_map(|(tcp, host_key, transmit)| cfg::SshConfig { tcp, host_key, transmit }),
         ),
-        option::of(
-            (bindings(), any::<bool>())
-                .prop_map(|(tcp, rhp_enabled)| cfg::HttpConfig { tcp, rhp_enabled }),
-        ),
+        option::of(bindings().prop_map(|tcp| cfg::HttpConfig { tcp })),
         option::of(bindings().prop_map(|tcp| cfg::FingerConfig { tcp })),
         option::of((bindings(), any::<bool>(), any::<bool>()).prop_map(
             |(tcp, fallback_to_relay, authenticate)| cfg::RelayConfig {

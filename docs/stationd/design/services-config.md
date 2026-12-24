@@ -43,7 +43,6 @@ services {
         address tcp "*" 8443 {
             tls { cert "/etc/ubbnode/cert.pem"; key "/etc/ubbnode/key.pem" }
         }
-        rhp_enabled #true
     }
 
     finger {

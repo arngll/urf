@@ -783,14 +783,6 @@
   "urf/src/mail/didadit/block.rs::encode_start": {
     "covered_by": "urf/src/mail/didadit/block.rs::decode_start"
   },
-  "stationd/src/rhp/types.rs::ErrCode": {
-    "round_trip": "stationd::bin/stationd rhp::types::tests::properties::response_round_trip",
-    "never_panics": "stationd::bin/stationd rhp::types::tests::properties::response_arbitrary_input"
-  },
-  "stationd/src/rhp/types.rs::StatusFlags": {
-    "round_trip": "stationd::bin/stationd rhp::types::tests::properties::response_round_trip",
-    "never_panics": "stationd::bin/stationd rhp::types::tests::properties::response_arbitrary_input"
-  },
   "ubbnode/src/program.rs::Mode": {
     "not_a_codec": "parse reads the command line stationd started the program with, not bytes from a station or a client"
   },

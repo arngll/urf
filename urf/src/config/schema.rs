@@ -86,9 +86,7 @@ static SSH: Section = Section {
     ],
 };
 
-static HTTP: Section = Section {
-    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("rhp_enabled", Type::Value)],
-};
+static HTTP: Section = Section { keys: &BINDING_KEYS };
 
 static FTP: Section = Section {
     keys: &[

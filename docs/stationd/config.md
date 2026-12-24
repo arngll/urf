@@ -334,7 +334,6 @@ Every listening service takes `address`.  Only telnet and SSH take
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.http.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.http.rhp_enabled` | bool | `#true` | Serve RHP, the Remote Host Protocol that WhatsPac speaks, at `/rhp` over a WebSocket.  A client authenticates as for the web pages, and can then place calls. |
 
 ### `services.chat`
 

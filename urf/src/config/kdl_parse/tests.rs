@@ -1028,11 +1028,6 @@ fn a_spawn_service_may_answer_on_a_tcp_port() {
 }
 
 #[test]
-fn http_rhp_enabled_without_a_binding_is_accepted() {
-    accept("services { http { rhp_enabled #false } }");
-}
-
-#[test]
 fn a_tls_pair_missing_its_certificate_is_refused() {
     assert_eq!(
         value_error(

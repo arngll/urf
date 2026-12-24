@@ -294,7 +294,7 @@ services are in stationd too.
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
 | outgoing calls for a session | stationd | station socket, `Call` |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway, UPnP | stationd | — |
-| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, RHP, web terminal), SMTP, POP3, IMAP, NNTP, FTP, finger, relay, SFTP | stationd | — |
+| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, finger, relay, SFTP | stationd | — |
 | the ttylink operator port | stationd (4.8) | — |
 | the stores | SQLite files | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
@@ -545,7 +545,7 @@ table.
 | the telnet and SSH protocols and login | `stationd/src/telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | `urf::tty` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
-| the Internet servers, `http/`, `rhp/`, `isp/`, `upnp.rs` | stationd |
+| the Internet servers, `http/`, `isp/`, `upnp.rs` | stationd |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp.rs`) | stationd's SSH, in-process over the message store |
 | chat and CONVERS | link side in stationd's components; user side in ubbnode's modes; wire formats in `urf` |

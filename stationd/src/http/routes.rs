@@ -6,8 +6,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{ConnectInfo, Extension, Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -65,7 +64,6 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .route("/api/info", get(handle_api_info))
         .route("/api/users", get(handle_api_users))
         .route("/api/mheard", get(handle_api_mheard))
-        .merge(rhp(&state.station.config))
         .route("/logs", get(logviewer::handle_logs_index))
         .route("/logs/{name}", get(logviewer::handle_log_view))
         .nest_service("/terminal", term_router)
@@ -78,14 +76,6 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .layer(TraceLayer::new_for_http())
         .layer(CompressionLayer::new())
         .with_state(state)
-}
-
-fn rhp(config: &urf::config::Config) -> Router<HttpState> {
-    let http = config.services.as_ref().and_then(|services| services.http.as_ref());
-    if http.is_some_and(|http| !http.rhp_enabled) {
-        return Router::new();
-    }
-    Router::new().route("/rhp", get(handle_rhp_ws))
 }
 
 async fn handle_index(State(state): State<HttpState>) -> Html {
@@ -312,25 +302,6 @@ async fn handle_signon() -> impl IntoResponse {
     axum::response::Redirect::to("/webmail/login")
 }
 
-async fn handle_rhp_ws(
-    auth: UserAuth,
-    ws: WebSocketUpgrade,
-    ConnectInfo(super::Peer(peer)): ConnectInfo<super::Peer>,
-    State(state): State<HttpState>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| {
-        let caller = crate::session::Caller {
-            id: urf::types::station::Id::from(auth.operator),
-            protocol: urf::transport::Protocol::Http,
-            authenticated: true,
-            may_transmit: true,
-            remote: Some(urf::transport::Address::Socket(peer)),
-            port: None,
-        };
-        crate::rhp::endpoint::handle_rhp_connection(socket, state.calls.clone(), caller)
-    })
-}
-
 async fn handle_aprs_station(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
@@ -548,7 +519,6 @@ mod tests {
             forward: None,
             offers: async_channel::bounded(1).0,
             auth: ts.auth.clone(),
-            calls: crate::session::call::Calls::new(None, std::collections::BTreeSet::new()),
             listening: super::super::Listening {
                 local: std::net::SocketAddr::from(([127, 0, 0, 1], 8080)),
                 secure: false,
@@ -648,22 +618,6 @@ mod tests {
         let (status, body) = get("/this-does-not-exist").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert!(body.contains("404"), "fallback should render a 404 page");
-    }
-
-    async fn rhp_answers(rhp_enabled: bool) -> StatusCode {
-        use urf::config::services::{Bindings, ServicesConfig, TcpBinding};
-        let http = Bindings::new(vec![TcpBinding::any(8080)])
-            .map(|tcp| urf::config::HttpConfig { tcp, rhp_enabled });
-        let mut config = urf::test_util::test_config();
-        config.services = Some(ServicesConfig { http, ..ServicesConfig::default() });
-        let (ts, _cancel) = urf::test_util::spawn_station_with_config(config);
-        get_from(&app_for(&ts), "/rhp").await.0
-    }
-
-    #[tokio::test]
-    async fn rhp_is_served_unless_the_configuration_turns_it_off() {
-        assert_eq!(rhp_answers(true).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(rhp_answers(false).await, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

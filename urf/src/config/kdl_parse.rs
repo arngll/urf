@@ -1130,8 +1130,7 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
     if let Some(d) = kdl_children(doc, "http")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
-        let rhp_enabled = kdl_bool(d, "rhp_enabled")?.unwrap_or(true);
-        svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
+        svc.http = Some(config::HttpConfig { tcp });
     }
     if let Some(d) = kdl_children(doc, "bbs") {
         svc.bbs = Some(parse_mail_config(d)?);

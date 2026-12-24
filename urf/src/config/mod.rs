@@ -877,8 +877,6 @@ pub struct SshConfig {
 pub struct HttpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
-    /// Enable WebSocket Remote Host Protocol.
-    pub rhp_enabled: bool,
 }
 
 /// SMTP server configuration.
