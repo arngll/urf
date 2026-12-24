@@ -96,3 +96,7 @@ fn local_address(socket: &socket2::Socket) -> io::Result<SocketAddr> {
     let address = socket.local_addr()?.as_socket();
     address.ok_or_else(|| io::Error::other("the socket has no Internet address"))
 }
+
+#[cfg(test)]
+#[path = "sockets/tests.rs"]
+mod tests;

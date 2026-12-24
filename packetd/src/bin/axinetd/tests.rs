@@ -586,6 +586,24 @@ channel "link" {{
     assert_eq!(received(&ipv6).await, with_trailer(&nodes));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_name_gives_a_socket_of_every_address_the_first_address_of_a_family_it_could_bind() {
+    let config = file(
+        r#"
+socket "udp" bind udp "*" 0
+channel "link" { route "n3hym" udp "udp" "n3hym.example.net" 10093; }
+"#,
+    );
+    let ipv4_alone = Bind::One((loopback(1), 0).into());
+    let sockets = Sockets::bind(&[Socket { name: "udp".into(), bind: ipv4_alone }], &[]).unwrap();
+    let names = Answers::starting(Ok(vec![Ipv6Addr::LOCALHOST.into(), loopback(1)]));
+    let axinetd = Axinetd::start_on(sockets, &config, names);
+
+    let mut address = peer_address(&axinetd, "link");
+    let found = *address.wait_for(Option::is_some).await.unwrap();
+    assert_eq!(found, Some(SocketAddr::new(loopback(1), 10093)));
+}
+
 async fn calling(from: IpAddr, to: SocketAddr) -> TcpStream {
     let socket = TcpSocket::new_v4().unwrap();
     socket.bind((from, 0).into()).unwrap();
