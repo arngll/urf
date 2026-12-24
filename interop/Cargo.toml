@@ -18,5 +18,9 @@ testkit.workspace = true
 tokio.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 
+[dev-dependencies]
+jiff.workspace = true
+urf-protocol.workspace = true
+
 [lints]
 workspace = true

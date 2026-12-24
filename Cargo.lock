@@ -2753,12 +2753,14 @@ name = "interop"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "jiff",
  "rax25-testkit",
  "rax25-wire",
  "rustix 1.1.6",
  "testkit",
  "tokio",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]
@@ -3276,7 +3278,6 @@ dependencies = [
  "strum",
  "tempfile",
  "testkit",
- "testkit-cargo",
  "tokio",
  "tonic",
  "tracing",
