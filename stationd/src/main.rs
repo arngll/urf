@@ -30,6 +30,7 @@ use urf::config::programs::CommandLine;
 use urf::config::services::{Bindings, TlsConfig};
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
+use urf::dial::Address;
 use urf::port_file::Listeners;
 use urf::session::Destinations;
 use urf::station::lookup::Service;
@@ -67,8 +68,10 @@ fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
 fn services(
     sc: &urf::config::Config,
     config_path: &Path,
+    ttylink: Option<Address>,
     station: Station,
 ) -> anyhow::Result<Services> {
+    let ttylink = ttylink.map(|address| (Service::TtyLink, address));
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
     let userd = ServiceProgram {
         service: Service::Userd,
@@ -111,8 +114,13 @@ fn services(
         })
         .transpose()?;
     let programs = [userd, messagesd].into_iter().chain(chatd).chain(webd).collect();
-    Services::bind(&sockets, programs, packetd, &sc.telemetry, station)
+    let elsewhere = packetd.into_iter().chain(ttylink);
+    Services::bind(&sockets, programs, elsewhere, &sc.telemetry, station)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
+}
+
+fn ttylink_socket(sc: &urf::config::Config) -> std::io::Result<PathBuf> {
+    std::path::absolute(sc.storage.socket_dir().join("ttylink.sock"))
 }
 
 fn named(programs: Vec<(&'static str, &CommandLine)>) -> anyhow::Result<Vec<Program>> {
@@ -267,7 +275,15 @@ async fn main() -> anyhow::Result<()> {
     let sockets = packetd_sockets(sc, &destinations)?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
     let clients_of_packetd = named(sc.programs.clients_of_packetd())?;
-    let services = services(sc, &config_path, Station { started: jiff::Timestamp::now() })?;
+    let ttylink = destinations.ttylink().map(|port| anyhow::Ok((port, ttylink_socket(sc)?)));
+    let ttylink = ttylink.transpose()?;
+    let station = Station { started: jiff::Timestamp::now() };
+    let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
+    let services = services(sc, &config_path, ttylink_at, station)?;
+    if let Some((port, path)) = &ttylink {
+        ttylink::socket::serve(path, (*port).clone())
+            .with_context(|| format!("cannot serve TTY-Link on {}", path.display()))?;
+    }
     let certificate = internet_utils::tls::certificate(
         sc.tls.as_ref(),
         &my_id.to_string(),

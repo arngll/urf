@@ -88,6 +88,7 @@ enum Service {
   SERVICE_CHATD = 3;
   SERVICE_PACKETD = 4;
   SERVICE_WEBD = 5;
+  SERVICE_TTYLINK = 6;
 }
 
 message FindRequest {
@@ -106,4 +107,37 @@ message StartedRequest {}
 
 message StartedReply {
   google.protobuf.Timestamp at = 1;
+}
+
+service TtyLink {
+  rpc Attach(stream AttachRequest) returns (stream AttachReply);
+}
+
+message AttachRequest {
+  oneof said {
+    Party party = 1;
+    bytes data = 2;
+    bool local_echo = 3;
+  }
+}
+
+message Party {
+  oneof party {
+    Operator operator = 1;
+    Caller caller = 2;
+  }
+}
+
+message Operator {
+  string callsign = 1;
+}
+
+message Caller {
+  string id = 1;
+  string protocol = 2;
+  bool local_echo = 3;
+}
+
+message AttachReply {
+  bytes data = 1;
 }

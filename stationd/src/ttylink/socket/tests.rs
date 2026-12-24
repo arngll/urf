@@ -67,9 +67,7 @@ async fn two_parties_on_the_socket_hear_each_others_lines_and_their_own_echo() {
     let mut operator = station.operator().await;
     let mut call = station.caller("W1AW", false).await;
     call.hears(b"Welcome to TTY-Link at KZ2X\r\n").await;
-    operator
-        .hears(b"\x07*** TTY-Link call from W1AW by Telnet at 2026-10-16 18:05Z\r\n")
-        .await;
+    operator.hears(b"\x07*** TTY-Link call from W1AW by Telnet at 2026-10-16 18:05Z\r\n").await;
     call.types("hello\r").await;
     call.hears(b"hello\r\n").await;
     operator.hears(b"hello\r\n").await;
@@ -80,9 +78,7 @@ async fn two_parties_on_the_socket_hear_each_others_lines_and_their_own_echo() {
     operator.hears(b"*** W1AW disconnected\r\n").await;
     let mut next = station.caller("N0CALL", false).await;
     next.hears(b"Welcome to TTY-Link at KZ2X\r\n").await;
-    operator
-        .hears(b"\x07*** TTY-Link call from N0CALL by Telnet at 2026-10-16 18:05Z\r\n")
-        .await;
+    operator.hears(b"\x07*** TTY-Link call from N0CALL by Telnet at 2026-10-16 18:05Z\r\n").await;
     operator.circuit.disconnect();
     next.hears(b"*** The operator has left.\r\n").await;
     next.is_hung_up().await;
@@ -94,9 +90,7 @@ async fn a_caller_whose_own_end_echoes_is_echoed_only_after_it_says_it_no_longer
     let mut operator = station.operator().await;
     let mut call = station.caller("W1AW", true).await;
     call.hears(b"Welcome to TTY-Link at KZ2X\r\n").await;
-    operator
-        .hears(b"\x07*** TTY-Link call from W1AW by Telnet at 2026-10-16 18:05Z\r\n")
-        .await;
+    operator.hears(b"\x07*** TTY-Link call from W1AW by Telnet at 2026-10-16 18:05Z\r\n").await;
     call.types("one\r").await;
     operator.hears(b"one\r\n").await;
     call.circuit.sender().set_terminal(circuit::Terminal::LocalEcho(false)).await.unwrap();
@@ -117,7 +111,8 @@ async fn an_operator_past_the_slots_is_told_so_and_hung_up_on() {
 #[tokio::test]
 async fn whoever_does_not_first_say_who_they_are_is_refused() {
     let station = Station::with_slots(1);
-    let mut client = v1::tty_link_client::TtyLinkClient::new(urf::dial::dial_lazy(&station.address));
+    let mut client =
+        v1::tty_link_client::TtyLinkClient::new(urf::dial::dial_lazy(&station.address));
     for said in [None, Some(v1::attach_request::Said::Data(b"hello\r".to_vec()))] {
         let first = futures_util::stream::iter([v1::AttachRequest { said }]);
         let refused = client.attach(first).await.err().unwrap();

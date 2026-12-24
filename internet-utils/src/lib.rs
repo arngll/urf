@@ -9,5 +9,6 @@ pub mod services;
 pub mod session;
 pub mod station_socket;
 pub mod tls;
+pub mod ttylink;
 pub mod web;
 pub mod wire;

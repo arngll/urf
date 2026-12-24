@@ -19,7 +19,7 @@ fn who(callsign: &str) -> station::Callsign {
 
 #[test]
 fn a_party_that_is_malformed_is_refused_with_what_is_wrong() {
-    let refused = |party| Party::try_from(party).unwrap_err().to_string();
+    let refused = |party: v1::Party| Party::try_from(party).unwrap_err().to_string();
     let operator = |callsign: &str| {
         let operator = v1::Operator { callsign: callsign.to_owned() };
         v1::Party { party: Some(v1::party::Party::Operator(operator)) }

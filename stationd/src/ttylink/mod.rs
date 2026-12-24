@@ -12,6 +12,7 @@ use urf::types::time::Clock;
 use urf_term::{Tty, TtyWriter};
 
 mod slots;
+pub(crate) mod socket;
 
 use slots::{Answered, Slot, Slots, Unanswered};
 
