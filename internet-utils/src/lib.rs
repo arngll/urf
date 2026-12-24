@@ -8,4 +8,5 @@ pub mod serve;
 pub mod session;
 pub mod station_socket;
 pub mod tls;
+pub mod web;
 pub mod wire;

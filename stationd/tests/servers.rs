@@ -136,7 +136,7 @@ fn stationd_answers_each_internet_protocol_it_is_configured_for() {
     assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
     assert!(
         page.contains(
-            "<h1>N7LEM</h1><p>stationd 0.1.0</p><table><tr><td>Sessions</td><td>0</td></tr>\
+            "<h1>N7LEM</h1><p>webd 0.1.0</p><table><tr><td>Sessions</td><td>0</td></tr>\
              <tr><td>packetd</td><td>not attached</td></tr></table>"
         ),
         "{page}"
@@ -272,6 +272,7 @@ tls {
 services {
     telnet { address tcp "127.0.0.1" 0 { tls {} } }
     finger { address tcp "127.0.0.1" 0 { tls {} } }
+    http { address tcp "127.0.0.1" 0 { tls {} } }
     bbs {
         smtp { address tcp "127.0.0.1" 0 { tls {} } }
     }
@@ -282,13 +283,20 @@ services {
     let telnet = child.bound("telnet", WITHIN).port();
     let smtp = child.bound("smtp", WITHIN).port();
     let finger = child.bound("finger", WITHIN).port();
+    let http = child.bound("http", WITHIN).port();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (telnet, smtp, finger) = runtime.block_on(async {
-        (certificate(telnet).await, certificate(smtp).await, certificate(finger).await)
+    let (telnet, smtp, finger, http) = runtime.block_on(async {
+        (
+            certificate(telnet).await,
+            certificate(smtp).await,
+            certificate(finger).await,
+            certificate(http).await,
+        )
     });
     assert!(!telnet.is_empty());
     assert_eq!(telnet, smtp);
     assert_eq!(telnet, finger);
+    assert_eq!(telnet, http);
 }
 
 struct Ftp<S> {

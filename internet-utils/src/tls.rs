@@ -260,6 +260,20 @@ mod tests {
         assert_eq!(key.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 
+    #[test]
+    fn a_program_finds_the_stations_certificate_where_the_station_put_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(files(None, dir.path()), None);
+        let named =
+            config::Tls::Pem { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() };
+        assert_eq!(
+            files(Some(&named), dir.path()),
+            Some(TlsConfig { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() })
+        );
+        let generated = certificate(Some(&config::Tls::SelfSigned), "N7LEM", dir.path()).unwrap();
+        assert_eq!(files(Some(&config::Tls::SelfSigned), dir.path()), generated);
+    }
+
     #[tokio::test]
     async fn tls_handshake_over_duplex() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
