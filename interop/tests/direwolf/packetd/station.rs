@@ -11,10 +11,10 @@ use urf::types::ax25::Frame;
 use urf::wire::calls::Ax25;
 use urf::wire::monitor::Observed;
 
-use crate::agw::Agw;
-use crate::frames::xids;
-use crate::lossy::{self, Lost};
-use crate::support::{
+use crate::packetd::agw::Agw;
+use crate::packetd::frames::xids;
+use crate::packetd::lossy::{self, Lost};
+use interop::packetd::{
     Axinetd, ChildGuard, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen,
     bins, connected, free_ports, listening, log_dir, spawn, tail, watch, write_file,
 };

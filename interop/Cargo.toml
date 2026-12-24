@@ -17,10 +17,11 @@ rustix = { workspace = true, features = ["process"] }
 testkit.workspace = true
 tokio.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-protocol.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-urf-protocol.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

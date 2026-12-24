@@ -3,7 +3,7 @@
 use urf::types::ax25::Frame;
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
-use crate::support::station;
+use interop::packetd::station;
 
 pub fn unnumbered(frames: &[Frame]) -> Vec<String> {
     frames

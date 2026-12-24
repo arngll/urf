@@ -2757,6 +2757,7 @@ dependencies = [
  "rax25-testkit",
  "rax25-wire",
  "rustix 1.1.6",
+ "tempfile",
  "testkit",
  "tokio",
  "urf",

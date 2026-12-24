@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::frames::information;
-use crate::station::{DIREWOLF, PACKETD, Setup};
+use crate::packetd::frames::information;
+use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
 
 fn message(sender: &str) -> String {
     let line = format!("{sender:<39}\r");
@@ -9,7 +9,6 @@ fn message(sender: &str) -> String {
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn after_an_xid_exchange_direwolf_and_packetd_each_send_600_octets_in_segments() {
     let mut pair = Setup::default().start();
     let mut call = pair.direwolf_calls();
@@ -32,7 +31,6 @@ fn after_an_xid_exchange_direwolf_and_packetd_each_send_600_octets_in_segments()
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn with_no_xid_exchange_direwolf_still_sends_segments_and_packetd_drops_them() {
     let mut pair = Setup::default().direwolf_is("v20+").start();
     let mut call = pair.packetd_calls();
@@ -54,7 +52,6 @@ fn with_no_xid_exchange_direwolf_still_sends_segments_and_packetd_drops_them() {
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn with_no_xid_exchange_the_segment_unnegotiated_option_sends_600_octets_each_way_in_segments() {
     let mut pair =
         Setup::default().direwolf_is("v20+").neighbor_option("segment-unnegotiated").start();

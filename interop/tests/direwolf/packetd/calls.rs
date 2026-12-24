@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::frames::{information, moduli, unnumbered, xids};
-use crate::station::{DIREWOLF, PACKETD, Setup};
+use crate::packetd::frames::{information, moduli, unnumbered, xids};
+use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
 
 const PACKETD_COMMAND: [&str; 6] = [
     "classes 2100",
@@ -37,7 +37,6 @@ const DIREWOLF_XID: [&str; 6] = [
 ];
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link() {
     let mut pair = Setup::default().start();
     let mut call = pair.packetd_calls();
@@ -74,7 +73,6 @@ fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn packetd_told_direwolf_answers_an_xid_on_a_link_calls_with_sabme_and_asks_one_there() {
     let mut pair = Setup::default().direwolf_is("v22-").start();
     let call = pair.packetd_calls();
@@ -103,7 +101,6 @@ fn packetd_told_direwolf_answers_an_xid_on_a_link_calls_with_sabme_and_asks_one_
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn packetd_told_direwolf_takes_sabme_and_answers_no_xid_calls_it_at_modulo_128() {
     let mut pair = Setup::default().direwolf_is("v20+").start();
     let call = pair.packetd_calls();
@@ -122,7 +119,6 @@ fn packetd_told_direwolf_takes_sabme_and_answers_no_xid_calls_it_at_modulo_128()
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn direwolf_calls_packetd_with_sabme_then_xid_and_direwolf_hangs_up() {
     let mut pair = Setup::default().start();
     let mut call = pair.direwolf_calls();

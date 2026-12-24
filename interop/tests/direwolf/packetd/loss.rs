@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-use crate::frames::{information, rejects};
-use crate::lossy::Lost;
-use crate::station::{DIREWOLF, PACKETD, Setup};
+use crate::packetd::frames::{information, rejects};
+use crate::packetd::lossy::Lost;
+use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
 
 const LINES: [&str; 4] = ["line 0\r", "line 1\r", "line 2\r", "line 3\r"];
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn after_an_xid_exchange_direwolf_asks_with_srej_for_the_frame_packetd_lost() {
     let mut pair = Setup::default().losing(Lost::FromPacketd { ns: &[1] }).start();
     let call = pair.direwolf_calls();
@@ -32,7 +31,6 @@ fn after_an_xid_exchange_direwolf_asks_with_srej_for_the_frame_packetd_lost() {
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn after_an_xid_exchange_packetd_asks_with_srej_for_the_frame_direwolf_lost() {
     let mut pair = Setup::default().losing(Lost::FromDirewolf { ns: &[1] }).start();
     let mut call = pair.direwolf_calls();
@@ -59,7 +57,6 @@ fn after_an_xid_exchange_packetd_asks_with_srej_for_the_frame_direwolf_lost() {
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn after_an_xid_exchange_direwolf_asks_with_one_srej_for_both_frames_packetd_lost() {
     let mut pair = Setup::default().losing(Lost::FromPacketd { ns: &[1, 2] }).start();
     let call = pair.direwolf_calls();
@@ -85,7 +82,6 @@ fn after_an_xid_exchange_direwolf_asks_with_one_srej_for_both_frames_packetd_los
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn after_an_xid_exchange_packetd_asks_with_one_srej_for_both_frames_direwolf_lost() {
     let mut pair = Setup::default().losing(Lost::FromDirewolf { ns: &[1, 2] }).start();
     let mut call = pair.direwolf_calls();
@@ -112,7 +108,6 @@ fn after_an_xid_exchange_packetd_asks_with_one_srej_for_both_frames_direwolf_los
 }
 
 #[test]
-#[ignore = "stands a real Direwolf up: tools/interop.sh"]
 fn with_no_xid_exchange_direwolf_asks_with_srej_for_the_frame_packetd_lost() {
     let mut pair =
         Setup::default().direwolf_is("v20+").losing(Lost::FromPacketd { ns: &[1] }).start();
