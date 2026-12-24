@@ -10,12 +10,15 @@ use kdl::KdlDocument;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio_util::sync::CancellationToken;
+use tonic::Status;
 use tonic::transport::server::Router;
 
 use crate::listen::Bound;
 use crate::shutdown::Signals;
 use crate::station::{self, descriptors};
+use crate::store::StoreError;
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
+use crate::wire::Malformed;
 
 pub mod passing;
 
@@ -144,6 +147,29 @@ fn inherited_listener() -> Result<Bound, Error> {
 pub fn stanza(name: &str, text: &str) -> Result<KdlDocument, crate::kdl::Error> {
     let document = crate::kdl::parsed(text)?;
     Ok(crate::kdl::kdl_children(&document, name).cloned().unwrap_or_default())
+}
+
+pub fn well_formed<T>(read: Result<T, Malformed>) -> Result<T, Status> {
+    read.map_err(|malformed| Status::invalid_argument(malformed.to_string()))
+}
+
+pub async fn asked<S, T>(
+    store: &S,
+    refusal: impl FnOnce(&StoreError) -> Status,
+    ask: impl FnOnce(&S) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, Status>
+where
+    S: Clone + Send + 'static,
+    T: Send + 'static,
+{
+    let store = store.clone();
+    match tokio::task::spawn_blocking(move || ask(&store)).await {
+        Ok(answered) => answered.map_err(|e| {
+            log::debug!("refused: {e}");
+            refusal(&e)
+        }),
+        Err(e) => Err(Status::internal(e.to_string())),
+    }
 }
 
 async fn closed(stationd: &AsyncFd<OwnedFd>) {

@@ -25,6 +25,7 @@
 //! - [`station`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
+//! - [`calls`]: a service's client's calls, made from a thread of its own.
 //! - `test_util`: fixtures for tests in any crate (feature
 //!   `test-util`), and above it `fuzz`, the fuzz targets' entry points
 //!   (feature `fuzz`).
@@ -68,6 +69,9 @@ pub mod auth;
 pub mod identity;
 #[cfg(feature = "full")]
 pub mod store;
+
+#[cfg(feature = "full")]
+pub mod calls;
 
 #[cfg(feature = "circuit")]
 pub mod circuit;

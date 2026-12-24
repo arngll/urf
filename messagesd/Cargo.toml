@@ -10,7 +10,7 @@ description = "The service that keeps the station's messages and its forwarding 
 workspace = true
 
 [features]
-test-util = ["dep:rustix", "dep:tokio-util", "urf/test-util"]
+test-util = ["dep:tokio-util", "urf/test-util"]
 
 [dependencies]
 anyhow.workspace = true
@@ -20,7 +20,6 @@ log.workspace = true
 messages-api.workspace = true
 messagesd-client.workspace = true
 rusqlite.workspace = true
-rustix = { workspace = true, features = ["event"], optional = true }
 serde_json.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
@@ -31,7 +30,7 @@ urf.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 prost-types.workspace = true
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 tokio-util.workspace = true
 urf = { workspace = true, features = ["test-util"] }

@@ -8,7 +8,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use chatd_client::conference::{Attributes, Conference, Conferences, Event, Kind, Seated, Topic};
-use messagesd::test_util::Listening;
 use station_api::v1;
 
 use urf::packet::double::example::{
@@ -16,6 +15,7 @@ use urf::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
+use urf::test_util::serving::Listening;
 use urf::transport::Protocol;
 use urf::wire::calls::HandedCall;
 use userd_client::sessions::{Number, Opening, Sessions, Terminal};
@@ -128,7 +128,10 @@ fn command(dir: &Path, number: Option<Number>, services: &str) -> Command {
 fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) {
     let sockets = tempfile::tempdir().unwrap();
     let messagesd = sockets.path().join("messagesd.sock");
-    let listening = Listening::on(UnixListener::bind(&messagesd).unwrap(), Path::new(":memory:"));
+    let listening = messagesd::test_util::listening(
+        UnixListener::bind(&messagesd).unwrap(),
+        Path::new(":memory:"),
+    );
     directory.messagesd = Some(messagesd);
     let station = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Discipline))

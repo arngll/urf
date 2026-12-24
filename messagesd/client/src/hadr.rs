@@ -7,11 +7,11 @@ use messages_api::v1;
 use messages_api::v1::history_client::HistoryClient;
 use tonic::Status;
 use tonic::transport::Channel;
+use urf::calls::Calls;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome};
 use urf::types::station;
 
-use crate::calls::Calls;
 use crate::wire;
 
 /// Default staleness threshold for discarding old HADR entries.
@@ -33,7 +33,7 @@ impl Handle {
         F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
     {
         let client = HistoryClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls.run(call(client)).map(tonic::Response::into_inner)
+        self.calls.run(call(client)).map_err(wire::failed).map(tonic::Response::into_inner)
     }
 
     pub fn record_fwd(

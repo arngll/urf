@@ -7,8 +7,8 @@ use messagesd_client::{LARGEST, wire};
 use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
+use urf::service::well_formed;
 use urf::store::StoreError;
-use urf::wire::Malformed;
 
 use crate::store::Stores;
 
@@ -31,10 +31,6 @@ pub fn router(stores: Stores) -> Router {
         .add_service(HistoryServer::new(history::History { store: hadr }))
 }
 
-fn well_formed<T>(read: Result<T, Malformed>) -> Result<T, Status> {
-    read.map_err(|malformed| Status::invalid_argument(malformed.to_string()))
-}
-
 async fn asked<S, T>(
     store: &S,
     ask: impl FnOnce(&S) -> Result<T, StoreError> + Send + 'static,
@@ -43,12 +39,5 @@ where
     S: Clone + Send + 'static,
     T: Send + 'static,
 {
-    let store = store.clone();
-    match tokio::task::spawn_blocking(move || ask(&store)).await {
-        Ok(answered) => answered.map_err(|e| {
-            log::debug!("refused: {e}");
-            wire::refusal(&e)
-        }),
-        Err(e) => Err(Status::internal(e.to_string())),
-    }
+    urf::service::asked(store, wire::refusal, ask).await
 }

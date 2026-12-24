@@ -96,7 +96,7 @@ full = [
     "dep:crc32fast",
 ]
 # Fixtures for other crates' tests.
-test-util = ["dep:proptest"]
+test-util = ["dep:proptest", "rustix?/event"]
 fuzz = ["full"]
 
 [dependencies]
@@ -165,7 +165,7 @@ crc32fast = { workspace = true, optional = true }
 loom = "0.7.2"
 
 [dev-dependencies]
-rustix = { workspace = true }
+rustix = { workspace = true, features = ["event"] }
 serde_json.workspace = true
 proptest.workspace = true
 prost.workspace = true

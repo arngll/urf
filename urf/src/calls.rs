@@ -7,10 +7,29 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tonic::Status;
 use tonic::transport::Channel;
-use urf::store::{StoreError, actor};
+
+use crate::store::actor;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{}", said(.0))]
+    Refused(Box<Status>),
+    #[error("no reply within {0:?}")]
+    NoReply(Duration),
+    #[error("the thread that makes the calls is gone")]
+    Gone,
+}
+
+pub fn said(status: &Status) -> String {
+    let causes = std::iter::successors(std::error::Error::source(status), |cause| cause.source());
+    match causes.last() {
+        Some(cause) => format!("{}: {cause}", status.message()),
+        None => status.message().to_owned(),
+    }
+}
 
 #[derive(Clone)]
-pub(crate) struct Calls {
+pub struct Calls {
     running: Arc<Running>,
     channel: Channel,
     within: Duration,
@@ -22,10 +41,11 @@ struct Running {
 }
 
 impl Calls {
-    pub(crate) fn start(
+    pub fn start(
+        name: &str,
         within: Duration,
         connect: impl FnOnce() -> std::io::Result<Channel>,
-    ) -> Result<Self, StoreError> {
+    ) -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let channel = {
             let _entered = runtime.enter();
@@ -33,29 +53,29 @@ impl Calls {
         };
         let (until, dropped) = oneshot::channel();
         let running = Arc::new(Running { runtime: runtime.handle().clone(), _until: until });
-        std::thread::Builder::new().name("messagesd-calls".to_owned()).spawn(move || {
+        std::thread::Builder::new().name(name.to_owned()).spawn(move || {
             let _ = runtime.block_on(dropped);
         })?;
         Ok(Self { running, channel, within })
     }
 
-    pub(crate) fn channel(&self) -> Channel {
+    pub fn channel(&self) -> Channel {
         self.channel.clone()
     }
 
-    pub(crate) fn run<T: Send + 'static>(
+    pub fn run<T: Send + 'static>(
         &self,
         call: impl Future<Output = Result<T, Status>> + Send + 'static,
-    ) -> Result<T, StoreError> {
+    ) -> Result<T, Error> {
         let within = self.within;
         let (answer, answers) = sync_channel(1);
         self.running.runtime.spawn(async move {
             let _ = answer.send(tokio::time::timeout(within, call).await);
         });
-        match actor::reply(&answers)? {
+        match actor::reply(&answers).map_err(|_| Error::Gone)? {
             Ok(Ok(answered)) => Ok(answered),
-            Ok(Err(status)) => Err(crate::wire::error(&status)),
-            Err(_) => Err(StoreError::Messagesd(format!("no reply within {within:?}"))),
+            Ok(Err(status)) => Err(Error::Refused(Box::new(status))),
+            Err(_) => Err(Error::NoReply(within)),
         }
     }
 }

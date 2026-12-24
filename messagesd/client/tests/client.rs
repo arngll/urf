@@ -3,7 +3,7 @@
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
-use messagesd::test_util::{Listening, served};
+use messagesd::test_util::{listening, served};
 use messagesd_client::Client;
 use urf::dial::Address;
 use urf::store::StoreError;
@@ -50,10 +50,10 @@ fn the_calls_after_a_restart_reach_the_new_messagesd() {
     let listener = UnixListener::bind(&path).unwrap();
     let client = Client::at(&Address::Unix(path)).unwrap();
 
-    let first = Listening::on(listener.try_clone().unwrap(), dir.path());
+    let first = listening(listener.try_clone().unwrap(), dir.path());
     let id = client.messages.create_message(note(), "noon").unwrap();
     drop(first);
-    let _second = Listening::on(listener, dir.path());
+    let _second = listening(listener, dir.path());
 
     let body = client.messages.read_body(id).or_else(|_| client.messages.read_body(id));
     assert_eq!(body.unwrap(), "noon");
@@ -79,7 +79,7 @@ fn a_call_from_a_runtime_worker_does_not_stop_the_other_tasks() {
     let at = dir.path().to_owned();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
     let call = runtime.spawn(async move {
-        let serving = tokio::spawn(async move { Listening::on(listener, &at) });
+        let serving = tokio::spawn(async move { listening(listener, &at) });
         (client.messages.message_count(), serving.await.is_ok())
     });
     let (count, served) = runtime.block_on(call).unwrap();

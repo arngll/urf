@@ -6,19 +6,18 @@ pub mod hadr;
 pub mod message;
 pub mod wire;
 
-mod calls;
-
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use urf::calls::Calls;
 use urf::dial::Address;
 use urf::store::StoreError;
-
-use calls::Calls;
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
 
 const WITHIN: Duration = Duration::from_secs(30);
+
+const THREAD: &str = "messagesd-calls";
 
 #[derive(Clone)]
 pub struct Client {
@@ -32,11 +31,11 @@ impl Client {
     }
 
     pub fn at_within(address: &Address, within: Duration) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::start(within, || Ok(urf::dial::dial_lazy(address)))?))
+        Ok(Self::calling(Calls::start(THREAD, within, || Ok(urf::dial::dial_lazy(address)))?))
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
-        let calls = Calls::start(WITHIN, || {
+        let calls = Calls::start(THREAD, WITHIN, || {
             stream.set_nonblocking(true)?;
             Ok(urf::dial::over(tokio::net::UnixStream::from_std(stream)?))
         })?;

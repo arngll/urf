@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
+use urf::calls;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::{self, Selection};
@@ -601,14 +602,14 @@ fn refused(status: &Status) -> Option<StoreError> {
 }
 
 pub fn error(status: &Status) -> StoreError {
-    refused(status).unwrap_or_else(|| StoreError::Messagesd(failure(status)))
+    refused(status).unwrap_or_else(|| StoreError::Messagesd(calls::said(status)))
 }
 
-fn failure(status: &Status) -> String {
-    let causes = std::iter::successors(std::error::Error::source(status), |cause| cause.source());
-    match causes.last() {
-        Some(cause) => format!("{}: {cause}", status.message()),
-        None => status.message().to_owned(),
+pub(crate) fn failed(error: calls::Error) -> StoreError {
+    match &error {
+        calls::Error::Refused(status) => self::error(status),
+        calls::Error::NoReply(_) => StoreError::Messagesd(error.to_string()),
+        calls::Error::Gone => StoreError::Gone,
     }
 }
 

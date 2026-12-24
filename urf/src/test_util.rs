@@ -11,6 +11,8 @@
 
 use crate::types::station;
 
+pub mod serving;
+
 /// Default test callsign.
 const TEST_CALL: &str = "N7LEM";
 
