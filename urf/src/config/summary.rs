@@ -400,6 +400,20 @@ programs {
     }
 
     #[test]
+    fn the_summary_says_how_long_a_shutdown_waits_when_it_is_not_a_minute() {
+        let got = |line: &str| lines(&format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n"));
+        assert_eq!(got("shutdown_grace \"60s\""), ["station: N7LEM", "tnc: not attached"]);
+        assert_eq!(
+            got("shutdown_grace \"5m\""),
+            ["station: N7LEM", "tnc: not attached", "shutdown: waits up to 5m for the sessions"]
+        );
+        assert_eq!(
+            got("shutdown_grace 0"),
+            ["station: N7LEM", "tnc: not attached", "shutdown: does not wait for the sessions"]
+        );
+    }
+
+    #[test]
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"

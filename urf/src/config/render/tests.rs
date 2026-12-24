@@ -155,10 +155,20 @@ fn station_stanza() -> BoxedStrategy<cfg::StationConfig> {
         text(),
         option::of(position()),
         params(),
-        duration(),
+        (duration(), duration()),
     )
-        .prop_map(|(id, ctext, info, locator, position, password_hash, max_data_wait)| {
-            cfg::StationConfig { id, ctext, info, locator, position, password_hash, max_data_wait }
+        .prop_map(|(id, ctext, info, locator, position, password_hash, waits)| {
+            let (max_data_wait, shutdown_grace) = waits;
+            cfg::StationConfig {
+                id,
+                ctext,
+                info,
+                locator,
+                position,
+                password_hash,
+                max_data_wait,
+                shutdown_grace,
+            }
         })
         .boxed()
 }
@@ -1021,6 +1031,19 @@ fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
     let stanza = crate::service::stanza("rfmsgsfwd", &mail.rfmsgsfwd_stanza(&w1aw)).unwrap();
     let read = cfg::MailConfig::parse(&stanza).unwrap();
     assert_eq!(read, cfg::MailConfig { forward_remotes: vec![w1aw], ..Default::default() });
+}
+
+#[test]
+fn a_station_block_says_how_long_a_shutdown_waits() {
+    let mut config =
+        parse_kdl_station_config("station {\n    id \"N7LEM\"\n}\n").unwrap().into_config();
+    config.station.shutdown_grace = Duration::from_secs(300);
+    assert_eq!(
+        super::document(vec![super::station_stanza(&config)]),
+        "station {\n    id \"N7LEM\"\n    info \"\"\n    locator \"\"\n    storage \"./data\"\n    \
+         password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n    \
+         max_data_wait \"PT0.020000000S\"\n    shutdown_grace 300\n}\n"
+    );
 }
 
 #[test]

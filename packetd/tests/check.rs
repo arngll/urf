@@ -14,7 +14,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "node: max-links 1024\n\
+            "node: max-links 1024, disconnects within 30s\n\
              control: unix /run/packetd-control/control.sock\n\
              sessions: unix /run/packetd/sessions.sock\n\
              descriptors: unix /run/packetd/descriptors.sock\n\

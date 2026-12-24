@@ -529,7 +529,7 @@ fn a_station_with_no_clients_names_no_sessions_socket() {
     assert_eq!(
         config.summary(),
         [
-            "node: max-links 1024",
+            "node: max-links 1024, disconnects within 30s",
             "control: unix /run/packetd-control/control.sock",
             "sessions: not served",
             "modem tw: http://127.0.0.1:50051",
@@ -1345,6 +1345,7 @@ port "vhf" {
 fn max_links_defaults_to_1024() {
     let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
     assert_eq!(cfg.node.max_links, 1024);
+    assert_eq!(cfg.node.disconnect_within, Duration::from_secs(30));
 }
 
 #[test]
@@ -1377,6 +1378,21 @@ port "vhf" {
 
 fn with_node(keys: &str) -> String {
     FULL_CONFIG.replace("node {\n}", &format!("node {{\n    {keys}\n}}"))
+}
+
+#[test]
+fn a_stopping_node_gives_its_links_as_long_to_disconnect_as_it_says_and_30_seconds_unless_it_does()
+{
+    let within = |keys: &str| Config::parse(&with_node(keys)).unwrap().node.disconnect_within;
+    assert_eq!(within("max-links 256"), Duration::from_secs(30));
+    assert_eq!(within("disconnect-within \"2m\""), Duration::from_secs(120));
+    assert_eq!(within("disconnect-within 0"), Duration::ZERO);
+    assert_eq!(
+        Config::parse(&with_node("disconnect-within \"soon\"")).unwrap_err().to_string(),
+        "node disconnect-within = \"soon\": not a duration such as \"24h\" or \"90m\""
+    );
+    let summary = Config::parse(&with_node("disconnect-within \"2m\"")).unwrap().summary();
+    assert_eq!(summary[0], "node: max-links 1024, disconnects within 2m");
 }
 
 fn retries_restarts(config: &str) -> Vec<RetriesRestart> {

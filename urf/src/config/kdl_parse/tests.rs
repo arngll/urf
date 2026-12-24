@@ -310,6 +310,7 @@ station {
             position: None,
             password_hash: argon2::Params::DEFAULT,
             max_data_wait: std::time::Duration::from_millis(20),
+            shutdown_grace: std::time::Duration::from_secs(60),
         }
     );
     assert_eq!(cfg.storage.sqlite_data_dir, std::path::Path::new("/var/lib/ubbnode"));
@@ -325,6 +326,27 @@ fn radio_output_waits_as_long_as_max_data_wait_says_and_20ms_unless_it_says() {
     assert_eq!(parsed("").unwrap(), std::time::Duration::from_millis(20));
     assert_eq!(parsed("max_data_wait \"50ms\"").unwrap(), std::time::Duration::from_millis(50));
     assert_eq!(parsed("max_data_wait 0").unwrap(), std::time::Duration::ZERO);
+}
+
+#[test]
+fn a_station_shutting_down_waits_as_long_as_shutdown_grace_says_and_a_minute_unless_it_says() {
+    let parsed = |line: &str| {
+        let doc: KdlDocument =
+            format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n").parse().unwrap();
+        parse_station_config(&doc)
+            .map(|cfg| cfg.station.shutdown_grace)
+            .map_err(|refused| refused.to_string())
+    };
+    assert_eq!(parsed(""), Ok(std::time::Duration::from_secs(60)));
+    assert_eq!(parsed("shutdown_grace \"5m\""), Ok(std::time::Duration::from_secs(300)));
+    assert_eq!(parsed("shutdown_grace 90"), Ok(std::time::Duration::from_secs(90)));
+    assert_eq!(parsed("shutdown_grace 0"), Ok(std::time::Duration::ZERO));
+    assert_eq!(
+        parsed("shutdown_grace \"soon\""),
+        Err("invalid value for shutdown_grace: 'soon' \
+             (not a duration such as \"24h\" or \"90m\")"
+            .to_owned())
+    );
 }
 
 #[test]
