@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use kdl::{KdlNode, KdlValue};
 
+use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
     addresses, bindings, block, chat, comma_joined, convers, document, entry, finger, integer,
@@ -40,7 +41,20 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
             .as_deref()
             .map(|dir| block("messagesd", vec![value("storage", path(dir))])),
     );
+    if cfg.programs != Programs::default() {
+        nodes.push(programs(&cfg.programs));
+    }
     document(nodes)
+}
+
+fn programs(programs: &Programs) -> KdlNode {
+    let lines = programs.in_order().into_iter();
+    block("programs", lines.map(|(name, command)| command_line(name, command)).collect())
+}
+
+fn command_line(name: &str, CommandLine { program, args }: &CommandLine) -> KdlNode {
+    let args = args.iter().map(|arg| entry(arg.to_str().expect("an argument is text")));
+    node(name, std::iter::once(entry(path(program.as_path()))).chain(args))
 }
 
 fn netrom(netrom: &identity::Netrom) -> KdlNode {

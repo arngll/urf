@@ -322,6 +322,50 @@ with the station's address.  Only `messagesd` opens the two databases,
 | --- | --- | --- | --- |
 | `messagesd.storage` | path | `station.storage` | The directory `messagesd` keeps its databases in; `":memory:"` keeps nothing. |
 
+## `programs` (stationd)
+
+The other programs of the station that stationd starts, keeps running
+and stops ([supervision](design/supervision.md)).  Each line gives a
+program and then its arguments:
+
+```kdl
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+programs {
+    modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
+    packetd "packetd" "/etc/urf/packetd.kdl"
+    aprsd "aprsd" "/etc/urf/aprsd.kdl"
+}
+```
+
+If the path of a program is relative, stationd looks for it beside its
+own program.  The arguments are passed as they are written.  They name
+the program's own configuration file, which stationd does not read.  A
+relative path among them is relative to the directory stationd was
+started in.
+
+stationd does not start a program that has no line here.  If the station
+needs one, something else has to run it, and `tnc` still says where
+packetd is.  stationd starts the programs in the order of the table,
+whatever their order in the file, with its own services after packetd
+and before aprsd.  A station that starts packetd, or any of the programs
+below it in the table, must have a `tnc` section, because stationd has
+to configure packetd before the others can use it.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `programs.modem` | program and arguments, repeats | none | A software modem, such as timberwolf. |
+| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Each has a UDP address and a modem socket of its own, so a station may need several. |
+| `programs.packetd` | program and arguments | none | packetd.  The sockets that `tnc` names must be those that packetd's own configuration names. |
+| `programs.aprsd` | program and arguments | none | The APRS daemon.  `services.aprs.address` says where the node finds it. |
+| `programs.ipgated` | program and arguments | none | The gateway that carries IP over the packet protocols. |
+| `programs.lsockemud` | program and arguments | none | The daemon that serves Linux's packet sockets through packetd. |
+| `programs.kissemud` | program and arguments | none | The TNC emulator. |
+
 ## `services` (both)
 
 Each child is a service, and the service runs because its block is

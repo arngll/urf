@@ -78,7 +78,8 @@ propagate with `?`.
 **`--check`.**  `stationd --check station.kdl` and `ubbnode --check
 station.kdl` read the file and run the schema audit and the value
 parsing.  If both pass, they print one line per thing that would run
-(the identity, packetd, each listener with its bindings, each service
+(the identity, packetd, each program that stationd would start with its
+arguments, each listener with its bindings, each service
 with the addresses it answers at, each forwarding partner with its
 protocol and route, APRS, ISP) and exit 0.  Otherwise they print
 the errors and exit 1.  Nothing is bound, spawned or attached.  The flag

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: ISC
+
+use std::ffi::OsString;
+use std::fmt;
+
+use crate::config::services::Program;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandLine {
+    pub program: Program,
+    pub args: Vec<OsString>,
+}
+
+impl fmt::Display for CommandLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.program)?;
+        self.args.iter().try_for_each(|arg| write!(f, " {}", arg.display()))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Programs {
+    pub modem: Vec<CommandLine>,
+    pub axinetd: Vec<CommandLine>,
+    pub packetd: Option<CommandLine>,
+    pub aprsd: Option<CommandLine>,
+    pub ipgated: Option<CommandLine>,
+    pub lsockemud: Option<CommandLine>,
+    pub kissemud: Option<CommandLine>,
+}
+
+impl Programs {
+    pub fn packetd_and_its_modems(&self) -> Vec<(&'static str, &CommandLine)> {
+        let modems = self.modem.iter().map(|modem| ("modem", modem));
+        let axinetd = self.axinetd.iter().map(|axinetd| ("axinetd", axinetd));
+        let packetd = self.packetd.iter().map(|packetd| ("packetd", packetd));
+        modems.chain(axinetd).chain(packetd).collect()
+    }
+
+    pub fn clients_of_packetd(&self) -> Vec<(&'static str, &CommandLine)> {
+        [
+            ("aprsd", &self.aprsd),
+            ("ipgated", &self.ipgated),
+            ("lsockemud", &self.lsockemud),
+            ("kissemud", &self.kissemud),
+        ]
+        .into_iter()
+        .filter_map(|(name, command)| Some((name, command.as_ref()?)))
+        .collect()
+    }
+
+    pub(crate) fn in_order(&self) -> Vec<(&'static str, &CommandLine)> {
+        [self.packetd_and_its_modems(), self.clients_of_packetd()].concat()
+    }
+}

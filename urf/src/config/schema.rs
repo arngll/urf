@@ -126,6 +126,18 @@ static USERD: Section = Section { keys: &[key("storage", Type::Value)] };
 
 static MESSAGESD: Section = Section { keys: &[key("storage", Type::Value)] };
 
+static PROGRAMS: Section = Section {
+    keys: &[
+        with("modem", Type::Values, some_values()),
+        with("axinetd", Type::Values, some_values()),
+        with("packetd", Type::Value, some_values()),
+        with("aprsd", Type::Value, some_values()),
+        with("ipgated", Type::Value, some_values()),
+        with("lsockemud", Type::Value, some_values()),
+        with("kissemud", Type::Value, some_values()),
+    ],
+};
+
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 static OPERATOR: Section = Section {
@@ -398,6 +410,7 @@ pub(crate) static STATION: Section = Section {
         key("ttylink", Type::Block(&TTYLINK)),
         key("userd", Type::Block(&USERD)),
         key("messagesd", Type::Block(&MESSAGESD)),
+        key("programs", Type::Block(&PROGRAMS)),
     ],
 };
 

@@ -544,9 +544,9 @@ fn parse_spawn_service(
     name: config::services::Name,
     doc: &KdlDocument,
 ) -> Result<config::services::SpawnServiceConfig, ConfigError> {
-    let (program, args) = parse_command_node(name.as_str(), doc)?;
-    let program = config::services::Program::parse(program)
-        .map_err(|e| invalid(&format!("command in spawn \"{name}\""), "", e.to_string()))?;
+    let key = format!("command in spawn \"{name}\"");
+    let command = kdl_node(doc, "command").ok_or_else(|| ConfigError::Missing(key.clone()))?;
+    let config::programs::CommandLine { program, args } = parse_command_line(command, &key)?;
     Ok(config::services::SpawnServiceConfig {
         attach: parse_attach(&name, doc)?,
         name,
@@ -621,24 +621,46 @@ fn parse_gateway_service(
 
 /// Parse `command "program" "arg1" "arg2"` — first positional arg is the
 /// program, the rest are arguments.
-fn parse_command_node(
-    name: &str,
-    doc: &KdlDocument,
-) -> Result<(std::path::PathBuf, Vec<std::ffi::OsString>), ConfigError> {
-    let Some(node) = kdl_node(doc, "command") else {
-        return Err(ConfigError::Missing(format!("command in spawn \"{name}\"")));
+fn parse_command_line(
+    node: &KdlNode,
+    key: &str,
+) -> Result<config::programs::CommandLine, ConfigError> {
+    let mut words =
+        node.entries().iter().filter(|e| e.name().is_none()).map(|e| string_of(key, e.value()));
+    let program = words.next().transpose()?.unwrap_or_default();
+    let program =
+        config::services::Program::parse(program).map_err(|e| invalid(key, "", e.to_string()))?;
+    let args = words.map(|word| word.map(Into::into)).collect::<Result<_, _>>()?;
+    Ok(config::programs::CommandLine { program, args })
+}
+
+fn parse_programs(doc: &KdlDocument) -> Result<config::programs::Programs, ConfigError> {
+    let every = |name: &str| {
+        nodes_named(doc, name)
+            .map(|node| parse_command_line(node, &format!("programs.{name}")))
+            .collect::<Result<Vec<_>, _>>()
     };
-    let mut args = node
-        .entries()
-        .iter()
-        .filter(|e| e.name().is_none())
-        .map(|e| string_of("command", e.value()))
-        .collect::<Result<Vec<String>, _>>()?
-        .into_iter();
-    let Some(program) = args.next() else {
-        return Err(ConfigError::Missing(format!("a program after command in spawn \"{name}\"")));
+    let one = |name: &str| {
+        kdl_node(doc, name)
+            .map(|node| parse_command_line(node, &format!("programs.{name}")))
+            .transpose()
     };
-    Ok((program.into(), args.map(std::ffi::OsString::from).collect()))
+    Ok(config::programs::Programs {
+        modem: every("modem")?,
+        axinetd: every("axinetd")?,
+        packetd: one("packetd")?,
+        aprsd: one("aprsd")?,
+        ipgated: one("ipgated")?,
+        lsockemud: one("lsockemud")?,
+        kissemud: one("kissemud")?,
+    })
+}
+
+fn needing_packetd(programs: &config::programs::Programs) -> Option<&'static str> {
+    if programs.packetd.is_some() {
+        return Some("packetd");
+    }
+    programs.clients_of_packetd().first().map(|(name, _)| *name)
 }
 
 fn session_interface(
@@ -1230,6 +1252,10 @@ pub(crate) fn parse_station_config(
         storage: config::StorageConfig::default(),
         userd: config::UserdConfig { storage: storage_of(doc, "userd")? },
         messagesd: config::MessagesdConfig { storage: storage_of(doc, "messagesd")? },
+        programs: kdl_children(doc, "programs")
+            .map(parse_programs)
+            .transpose()?
+            .unwrap_or_default(),
     };
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
@@ -1247,6 +1273,8 @@ pub(crate) fn parse_station_config(
             address: session_interface(d, "tnc")?,
             descriptors: socket("descriptors", "tnc.descriptors")?,
         });
+    } else if let Some(program) = needing_packetd(&cfg.programs) {
+        return Err(ConfigError::Missing(format!("tnc, which programs.{program} needs")));
     }
     Ok(cfg)
 }

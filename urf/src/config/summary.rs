@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use crate::config::programs::CommandLine;
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::Netrom;
@@ -32,6 +33,7 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     out.extend(sc.netrom.as_ref().map(netrom_line));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
+    out.extend(sc.programs.in_order().into_iter().map(started));
     match &sc.tls {
         Some(crate::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
@@ -54,6 +56,10 @@ fn tnc_line(tnc: &TncConfig) -> String {
         line.push_str(&format!(", calls handed over at {descriptors}"));
     }
     line
+}
+
+fn started((name, command): (&str, &CommandLine)) -> String {
+    format!("starts {name}: {command}")
 }
 
 fn netrom_line(netrom: &Netrom) -> String {

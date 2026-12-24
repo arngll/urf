@@ -12,6 +12,7 @@
 
 mod kdl_parse;
 pub use kdl_parse::password_hash;
+pub mod programs;
 pub mod reference;
 #[cfg(test)]
 mod render;
@@ -991,6 +992,7 @@ pub struct Config {
     pub ttylink: Option<ttylink::TtyLink>,
     pub userd: UserdConfig,
     pub messagesd: MessagesdConfig,
+    pub programs: programs::Programs,
 }
 
 impl Config {
@@ -1011,6 +1013,7 @@ impl Config {
             ttylink: None,
             userd: UserdConfig::default(),
             messagesd: MessagesdConfig::default(),
+            programs: programs::Programs::default(),
         }
     }
 
