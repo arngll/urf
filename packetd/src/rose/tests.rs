@@ -932,6 +932,180 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_t3_runs_out() {
     is_switched_onto(&mut rose, &l, &r, "W7LEM", 6, 1);
 }
 
+fn l_clears_an_accepted_call(rose: &mut super::Rose, l: &Neighbor, r: &Neighbor) {
+    accepted_from_l_to_r(rose, l, r);
+    l.sends(rose, &on(lci(7), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+}
+
+#[test]
+fn a_switched_call_whose_clear_is_never_confirmed_ends_when_t3_runs_out() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    assert_eq!(rose.deadline(), Some(cleared + T3));
+
+    step_at(&mut rose, cleared + T3 - MOMENT);
+    assert_eq!(l.heard(), vec![]);
+    is_switched_onto(&mut rose, &l, &r, "KE7XO", 6, 2);
+
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+    assert_eq!(r.heard(), vec![], "the clear is not repeated");
+    assert_eq!(rose.deadline(), None);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 7, 1);
+}
+
+#[test]
+fn a_switched_call_the_called_side_clears_ends_when_t3_runs_out_at_the_caller() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(l.heard(), vec![on(lci(7), clear_request(Cause::DteOriginated))]);
+
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(l.heard(), vec![], "the clear is not repeated");
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_switched_call_is_cleared_by_the_t3_the_node_is_configured_with() {
+    let (mut rose, l, r) = switching();
+    rose.params.t3 = Duration::from_secs(30);
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    step_at(&mut rose, cleared + Duration::from_secs(30));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_confirmation_crossing_a_switched_call_stops_t3() {
+    let (mut rose, l, r) = switching();
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+    assert_eq!(rose.deadline(), None);
+}
+
+#[test]
+fn a_neighbors_restart_stops_t3_on_its_channel_of_a_switched_call() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    let restarted = cleared + Duration::from_secs(60);
+    step_at(&mut rose, restarted);
+    r.sends(&mut rose, &restart_request());
+    assert_eq!(r.heard(), vec![restart_confirmation()]);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+    assert_eq!(rose.deadline(), Some(restarted + T3), "only the clear to L is timed");
+}
+
+#[test]
+fn t3_keeps_the_time_of_the_clear_when_the_link_of_the_side_that_cleared_goes() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    step_at(&mut rose, cleared + Duration::from_secs(60));
+    rose.link_lost(l.via);
+    let l = Neighbor::linked(&mut rose, "N0L");
+
+    step_at(&mut rose, cleared + T3 - MOMENT);
+    is_switched_onto(&mut rose, &l, &r, "KE7XO", 6, 2);
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(r.heard(), vec![]);
+    is_switched_onto(&mut rose, &l, &r, "W7LEM", 7, 1);
+}
+
+#[test]
+fn a_switched_call_whose_clears_cross_frees_each_channel_when_its_own_t3_runs_out() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    let crossed = cleared + Duration::from_secs(60);
+    step_at(&mut rose, crossed);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
+    assert_eq!(l.heard(), vec![on(lci(7), clear_request(Cause::NumberBusy))]);
+
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+    assert_eq!(rose.transits.len(), 0);
+    assert_eq!(rose.held.len(), 1);
+    assert_eq!(rose.deadline(), Some(crossed + T3));
+
+    step_at(&mut rose, crossed + T3);
+    assert_eq!(l.heard(), vec![]);
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_looped_call_never_confirmed_goes_to_the_next_alternative_when_t3_runs_out() {
+    let (mut rose, l, r, m) = switching_three();
+    let refused = rose.now;
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    r.sends(&mut rose, &switched(&call, lci(1)));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::NotObtainable, 120, &here())]);
+
+    step_at(&mut rose, refused + T3 - MOMENT);
+    assert_eq!(m.heard(), vec![]);
+    step_at(&mut rose, refused + T3);
+    assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
+    assert_eq!(l.heard(), vec![]);
+    assert_eq!(r.heard(), vec![], "the refusal is not repeated");
+}
+
+#[test]
+fn a_looped_call_never_confirmed_with_no_alternative_is_cleared_when_t3_runs_out() {
+    let (mut rose, l, r) = switching();
+    let refused = rose.now;
+    let call = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &call);
+    assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
+    r.sends(&mut rose, &switched(&call, lci(1)));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::NotObtainable, 120, &here())]);
+
+    step_at(&mut rose, refused + T3);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::NotObtainable, 120, &here())]);
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.deadline(), Some(refused + T3 + T3), "the caller's channel is held");
+}
+
+#[test]
+fn a_confirmation_after_t3_ran_out_finds_the_channel_free() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(r.heard(), vec![on(lci(1), invalid_for_state_p1())]);
+    assert_eq!(l.heard(), vec![]);
+}
+
+#[test]
+fn a_confirmation_after_t3_ran_out_leaves_the_next_call_sent_on_the_channel_alone() {
+    let (mut rose, l, r) = switching();
+    let cleared = rose.now;
+    l_clears_an_accepted_call(&mut rose, &l, &r);
+    step_at(&mut rose, cleared + T3);
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
+    let next = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &next);
+    assert_eq!(r.heard(), vec![switched(&next, lci(1))]);
+
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert_eq!(l.heard(), vec![]);
+    assert_eq!(r.heard(), vec![]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
+}
+
 /// A switched call that comes back on its own paired channel is a
 /// loop: it is refused not obtainable and the pairing kept, as Linux
 /// checks `rose_same_call` first, and not switched again.
