@@ -188,6 +188,35 @@ Dire Wolf define busy as HDLC or modem synchronization.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
 
+## Stopping
+
+When timberwolf is asked to stop, a transmission in progress plays to its
+end, and the frames already in the queue are sent, with the same channel
+access as at any other time.  Neither the sound card nor a client may keep
+timberwolf running, however, and each could do so if the TX thread only
+waited for its queue to close.  A client that stays connected keeps the
+queue open.  A card that stops delivering samples while a carrier is heard
+leaves carrier detect on, and the thread would defer to that carrier
+forever.  A card that stops playing costs every queued burst the whole
+transmission limit.
+
+The TX thread therefore starts no transmission later than `SENDING_LIMIT`
+(5 s, in `timberwolf/src/stop.rs`) after the request to stop.  A frame
+that is still waiting for a clear channel at that time is refused, and
+those behind it in the queue are dropped.  The last transmission can
+begin just before the limit and is itself bounded by
+`ANTI_HOGGING_LIMIT`, so the thread ends within about ten seconds.  If its
+queue is empty it ends within a tenth of a second.
+
+`main` waits for the TX threads first and stops the readers only after
+that, so that carrier detect is still measured while the last frames are
+sent.  It waits for at most `TRANSMITTERS_LIMIT` (15 s) and then
+`RECEIVERS_LIMIT` (5 s).  A thread that has not ended by then is stuck in a
+call to a device.  timberwolf logs its name and exits without it, so it
+always exits within 20 s.  `TRANSMITTERS_LIMIT` is longer than the last
+transmission can take, so that timberwolf does not exit with the radio
+keyed unless a call to a device never returns.
+
 ## Out of scope
 
 * Collision probability as a function of p and SlotTime.
@@ -200,6 +229,7 @@ the choice.
 * KISS parameter commands, because timberwolf has no KISS interface.
 * The per-sample squelch of `DcdTracker`, which the model represents as
   a hold measured in slots.
+* The request to stop, after which not every queued frame is sent.
 * PTT backend errors, audio underruns, scheduling jitter, and the gRPC
   reply.
 

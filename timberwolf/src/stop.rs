@@ -1,5 +1,56 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+pub(crate) const SENDING_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const TRANSMITTERS_LIMIT: Duration = Duration::from_secs(15);
+pub(crate) const RECEIVERS_LIMIT: Duration = Duration::from_secs(5);
+
+const JOIN_POLL: Duration = Duration::from_millis(10);
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stop {
+    send_until: Arc<OnceLock<Instant>>,
+}
+
+impl Stop {
+    pub(crate) fn ask(&self, now: Instant) {
+        self.send_until.get_or_init(|| now + SENDING_LIMIT);
+    }
+
+    pub(crate) fn is_asked(&self) -> bool {
+        self.send_until.get().is_some()
+    }
+
+    pub(crate) fn has_expired(&self, now: Instant) -> bool {
+        self.send_until.get().is_some_and(|&send_until| now >= send_until)
+    }
+}
+
+pub(crate) fn join_within(threads: Vec<JoinHandle<()>>, limit: Duration) -> Vec<String> {
+    let deadline = Instant::now() + limit;
+    let mut still_running = Vec::new();
+    for handle in threads {
+        let name = handle.thread().name().unwrap_or("unnamed").to_owned();
+        while !handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(JOIN_POLL);
+        }
+        if !handle.is_finished() {
+            tracing::error!(thread = %name, "processing thread did not stop within {limit:?}");
+            still_running.push(name);
+            continue;
+        }
+        if let Err(e) = handle.join() {
+            tracing::error!(thread = %name, "processing thread panicked: {:?}", e);
+        } else {
+            tracing::debug!(thread = %name, "processing thread exited");
+        }
+    }
+    still_running
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

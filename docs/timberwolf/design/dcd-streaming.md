@@ -84,7 +84,11 @@ are `Arc<[f32]>`, the audio is not copied for each subscriber.
 **Demod threads** receive audio chunks from the reader and only run the
 pipeline, decode L2 and emit frames.  They have no `SignalMeter`, and do
 not take the telemetry mutex for signal levels.  At shutdown the reader
-stops and drops its senders.  A demod thread does not watch the shutdown
+runs until the TX threads have ended, because a frame that is still to be
+sent needs carrier detect (see "Stopping" in
+[channel-access](channel-access.md)).  Then the reader stops and drops
+its senders.  `AudioInput::read` never waits for the sound card, so a card
+that delivers nothing does not delay this.  A demod thread does not watch the shutdown
 flag itself, but runs until the reader is gone, so it finishes the
 chunks it was sent and none is lost.  The loom model
 `every_chunk_read_reaches_every_demodulator_once_in_order` checks this.

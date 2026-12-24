@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use twaudio::backend::{AudioOutput, Channels, StreamConfig};
@@ -20,6 +21,7 @@ use twmodem::channel::{Signal, Tx};
 use crate::channel_access::{Access, Duplex, Slot, contend};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
+use crate::stop::Stop;
 use crate::sync::AtomicBool;
 use crate::tx::{TxRequest, TxResult};
 use twmodem::framing;
@@ -152,6 +154,13 @@ pub struct Transmitter {
     pub audio: Box<dyn AudioOutput>,
     pub ptt: Box<dyn Ptt>,
     pub ptt_active: Arc<AtomicBool>,
+    pub stop: Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Key,
+    Stopped,
 }
 
 impl Transmitter {
@@ -164,6 +173,7 @@ impl Transmitter {
         audio: Box<dyn AudioOutput>,
         ptt: Box<dyn Ptt>,
         ptt_active: Arc<AtomicBool>,
+        stop: Stop,
     ) -> Self {
         let mut rng = fastrand::Rng::new();
         Self {
@@ -175,18 +185,27 @@ impl Transmitter {
             audio,
             ptt,
             ptt_active,
+            stop,
         }
     }
 
-    fn wait_for_clear_channel(&mut self) {
+    fn is_out_of_time(&self) -> bool {
+        self.stop.has_expired(self.clock.now())
+    }
+
+    fn wait_for_clear_channel(&mut self) -> Turn {
         if self.access.duplex == Duplex::Full {
-            return;
+            return Turn::Key;
         }
         while contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), self.access.persistence)
             == Slot::Defer
         {
             self.clock.sleep(self.access.slot_time);
+            if self.is_out_of_time() {
+                return Turn::Stopped;
+            }
         }
+        Turn::Key
     }
 
     /// Key the radio, play `samples`, and unkey once they have played.
@@ -360,10 +379,22 @@ impl Burst {
     }
 }
 
+const REQUEST_POLL: Duration = Duration::from_millis(100);
+
+fn next_request(rx: &std::sync::mpsc::Receiver<TxRequest>, stop: &Stop) -> Option<TxRequest> {
+    loop {
+        match rx.recv_timeout(REQUEST_POLL) {
+            Ok(request) => return Some(request),
+            Err(RecvTimeoutError::Timeout) if !stop.is_asked() => {}
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}
+
 /// Run the TX thread for one channel.
 ///
 /// Processes TX requests from the mpsc receiver until all of its senders
-/// have been dropped, which happens at shutdown.
+/// have been dropped, or until `transmitter.stop` is asked at shutdown.
 pub fn run_tx(
     channel: &Transmitting,
     mut transmitter: Transmitter,
@@ -371,11 +402,17 @@ pub fn run_tx(
 ) {
     let mut encoders = build_encoders(&channel.modulations, channel.stream);
     let mut next = None;
-    while let Some(request) = next.take().or_else(|| rx.recv().ok()) {
+    while !transmitter.is_out_of_time()
+        && let Some(request) = next.take().or_else(|| next_request(rx, &transmitter.stop))
+    {
         let Some(mut burst) = Burst::begin(request, channel) else {
             continue;
         };
-        transmitter.wait_for_clear_channel();
+        if transmitter.wait_for_clear_channel() == Turn::Stopped {
+            let error = "timberwolf stopped before the channel was clear";
+            burst.answer(&TxResult::Error(error.into()));
+            break;
+        }
         next = burst.gather(rx);
         let samples = encoders
             .get_mut(&burst.modulation)

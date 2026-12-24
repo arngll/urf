@@ -234,10 +234,12 @@ async fn main() -> Result<()> {
     let mut channels: ChannelMap = HashMap::new();
 
     // Join handles for the receive threads, for a clean shutdown.
-    let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    let mut rx_threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    let mut tx_threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
     // Tells the reader threads to stop.
     let shutdown_flag = Arc::new(AtomicBool::new(false));
+    let tx_stop = stop::Stop::default();
 
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
@@ -272,6 +274,7 @@ async fn main() -> Result<()> {
                 audio_out,
                 ptt_impl,
                 ptt_active.clone(),
+                tx_stop.clone(),
             );
 
             let tx_handle = std::thread::Builder::new()
@@ -291,7 +294,7 @@ async fn main() -> Result<()> {
                     );
                 })
                 .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
-            thread_handles.push(tx_handle);
+            tx_threads.push(tx_handle);
 
             (tx_send, ptt_active)
         };
@@ -360,7 +363,7 @@ async fn main() -> Result<()> {
                     );
                 })
                 .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;
-            thread_handles.push(handle);
+            rx_threads.push(handle);
         }
 
         for (modulation, audio_rx) in ch.modulations.iter().zip(audio_rxs) {
@@ -391,7 +394,7 @@ async fn main() -> Result<()> {
                     );
                 })
                 .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;
-            thread_handles.push(handle);
+            rx_threads.push(handle);
         }
     }
 
@@ -468,30 +471,24 @@ async fn main() -> Result<()> {
 
     tracing::info!("timberwolf shutting down");
 
-    // Abort the gRPC listener tasks so that they release the
-    // Arc<ChannelMap>.
+    // Abort the gRPC listener tasks.
     for task in &futures {
         task.abort();
     }
 
+    tx_stop.ask(std::time::Instant::now());
+    let mut still_running = stop::join_within(tx_threads, stop::TRANSMITTERS_LIMIT);
+
     // Tell the reader threads to stop.  The demodulator threads exit when
     // their readers do.
     shutdown_flag.store(true, Ordering::Relaxed);
+    still_running.extend(stop::join_within(rx_threads, stop::RECEIVERS_LIMIT));
 
-    // Dropping the channel map drops the TX senders, and each TX thread
-    // exits when its sender is gone.
-    drop(channels);
-
-    for handle in thread_handles {
-        let name = handle.thread().name().unwrap_or("unnamed").to_string();
-        if let Err(e) = handle.join() {
-            tracing::error!(thread = %name, "processing thread panicked: {:?}", e);
-        } else {
-            tracing::debug!(thread = %name, "processing thread exited");
-        }
+    if still_running.is_empty() {
+        tracing::info!("shutdown complete");
+    } else {
+        tracing::error!("exiting while threads still run: {}", still_running.join(", "));
     }
-
-    tracing::info!("shutdown complete");
     Ok(())
 }
 
