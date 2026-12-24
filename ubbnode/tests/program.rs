@@ -93,6 +93,7 @@ impl v1::lookup_server::Lookup for Directory {
 struct Serving {
     _station: std::thread::JoinHandle<()>,
     _messagesd: Listening,
+    _userd: Option<Listening>,
     _sockets: tempfile::TempDir,
 }
 
@@ -133,6 +134,12 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
         Path::new(":memory:"),
     );
     directory.messagesd = Some(messagesd);
+    let userd = directory.userd.is_none().then(|| {
+        let path = sockets.path().join("userd.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        directory.userd = Some(path);
+        userd::test_util::listening(listener, Path::new(":memory:"))
+    });
     let station = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Discipline))
         .add_service(v1::lookup_server::LookupServer::new(directory));
@@ -143,7 +150,7 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(urf::test_util::serve_station(station, ours));
     });
-    (child, Serving { _station: serving, _messagesd: listening, _sockets: sockets })
+    (child, Serving { _station: serving, _messagesd: listening, _userd: userd, _sockets: sockets })
 }
 
 fn ended(child: &mut Child) -> ExitStatus {
@@ -219,7 +226,7 @@ fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
 async fn userd_at(path: &Path) -> Sessions {
     let listener = tokio::net::UnixListener::bind(path).unwrap();
     let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-    tokio::spawn(userd::router().serve_with_incoming(incoming));
+    tokio::spawn(userd::test_util::router().serve_with_incoming(incoming));
     Sessions::at(&urf::dial::Address::Unix(path.to_owned()))
 }
 
@@ -333,6 +340,54 @@ fn chat_is_refused_while_chatd_does_not_answer() {
     ubbnode.is_told("BYE\n");
     assert!(ubbnode.ended().success());
     assert_eq!(said, "N7LEM > Chat is not available.\nN7LEM > ");
+}
+
+fn srp_answer(challenge: &str, password: &str) -> String {
+    use rand::SeedableRng;
+    let mut words = challenge.split_whitespace();
+    let mut next = || hex::decode(words.next().unwrap()).unwrap();
+    let (salt, b_pub) = (next(), next());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(2);
+    let client =
+        urf::types::crypto::srp::ClientSession::new(&mut rng, b"KZ2X", password.as_bytes());
+    let a_pub = hex::encode(client.public_ephemeral());
+    let (m1, _) = client.process_challenge(&salt, &b_pub).unwrap();
+    format!("{a_pub} {}\n", hex::encode(m1))
+}
+
+#[test]
+fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd.sock");
+    let _userd =
+        userd::test_util::listening(UnixListener::bind(&path).unwrap(), Path::new(":memory:"));
+    let users = userd_client::Client::at(&urf::dial::Address::Unix(path.clone())).unwrap();
+    let kz2x = urf::test_util::who("KZ2X");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(users.auth.set_password(&kz2x, "s3cret")).unwrap();
+    users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).unwrap();
+
+    let directory = Directory { userd: Some(path), ..Directory::default() };
+    let services = "services {\n    bbs {}\n}\n";
+    let mut ubbnode = Ubbnode::offering(services, dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("PASSWORD\n");
+    let said = ubbnode.says(b"\n");
+    let (_, challenge) = said.split_once("SRP ").expect("a challenge");
+    ubbnode.is_told(&srp_answer(challenge, "s3cret"));
+    ubbnode.says(b"SRP OK ");
+    ubbnode.says(b"\nOk\n");
+    ubbnode.is_told("BBS\n");
+    ubbnode.says(b"BBS> ");
+    ubbnode.is_told("NAME Hiram\n");
+    ubbnode.says(b"Name updated.\n");
+    ubbnode.is_told("PASSWORD hunter2\n");
+    ubbnode.says(b"Password updated.\n");
+
+    assert_eq!(users.profiles.get(&kz2x).unwrap().unwrap().name, "Hiram");
+    let logged_in = |password| runtime.block_on(users.auth.log_in("TEST", &kz2x, password));
+    assert_eq!(logged_in("hunter2"), Ok(userd_client::auth::Login { sysop: true }));
+    assert_eq!(logged_in("s3cret"), Err(userd_client::auth::Refused::WrongPassword));
 }
 
 #[test]

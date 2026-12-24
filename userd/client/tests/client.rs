@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: ISC
+
+use std::os::unix::net::UnixListener;
+use std::time::{Duration, Instant};
+
+use jiff::SignedDuration;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+use urf::dial::Address;
+use urf::store::StoreError;
+use urf::test_util::{NOW, who};
+use urf::types::crypto::srp;
+use urf::types::{message, user, wp};
+use userd::test_util::{listening, served};
+use userd_client::Client;
+use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
+
+const BOUND: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn a_password_logs_its_user_in_and_nobody_else() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "nope").await, Err(Refused::WrongPassword));
+    assert_eq!(auth.log_in("TEST", &who("W1AW"), "hunter2").await, Err(Refused::WrongPassword));
+
+    auth.grant(&who("K1ABC"), Role::Sysop).unwrap();
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: true }));
+    auth.revoke(&who("K1ABC"), Role::Sysop).unwrap();
+    assert!(!auth.is_sysop(&who("K1ABC")));
+
+    auth.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
+    assert!(auth.is_disabled(&who("K1ABC")));
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Disabled));
+    auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).unwrap();
+    assert_eq!(auth.flags(&who("K1ABC")).unwrap(), Flags::KEY_ONLY);
+
+    assert!(auth.has_password(&who("K1ABC")));
+    auth.set_password(&who("K1ABC"), "").await.unwrap();
+    assert!(!auth.has_password(&who("K1ABC")));
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await, Err(Refused::WrongPassword));
+}
+
+#[test]
+fn the_ssh_keys_set_are_the_keys_read() {
+    let auth = served().client.auth;
+    assert_eq!(auth.ssh_keys(&who("K1ABC")).unwrap(), "");
+    auth.set_ssh_keys(&who("K1ABC"), "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two").unwrap();
+    assert_eq!(auth.ssh_keys(&who("K1ABC")).unwrap(), "ssh-ed25519 AAAA one\nssh-ed25519 BBBB two");
+}
+
+fn answer(challenge: &Challenge, password: &str) -> (Vec<u8>, Vec<u8>, srp::Proved) {
+    let mut rng = StdRng::seed_from_u64(2);
+    let client = srp::ClientSession::new(&mut rng, b"K1ABC", password.as_bytes());
+    let a_pub = client.public_ephemeral().to_vec();
+    let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
+    (a_pub, m1, proved)
+}
+
+#[tokio::test]
+async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_the_key() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    auth.grant(&who("K1ABC"), Role::Sysop).unwrap();
+
+    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let (a_pub, m1, proved) = answer(&challenge, "hunter2");
+    let proven = auth.finish_srp(challenge.token, &a_pub, &m1).unwrap();
+    proved.verify_server(&proven.server_proof).unwrap();
+    assert!(proven.sysop);
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
+
+    let challenge = auth.challenge(&who("K1ABC")).unwrap().unwrap();
+    let (a_pub, m1, proved) = answer(&challenge, "hunter2");
+    let keyed = auth.finish_srp_keyed(challenge.token, &a_pub, &m1).unwrap().unwrap();
+    proved.verify_server(&keyed.server_proof).unwrap();
+    assert_eq!(keyed.session_key, proved.session_key());
+
+    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let (a_pub, m1, _) = answer(&challenge, "hunter3");
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
+    assert_eq!(auth.srp_challenge(&who("W1AW")), None);
+}
+
+fn profile(call: &str) -> user::Profile {
+    user::Profile {
+        name: "Hiram".into(),
+        homebbs: message::At::new("W1AW.CT.USA.NOAM"),
+        qth: "Newington".into(),
+        zip: "06111".into(),
+        expert: true,
+        page_len: 24,
+        last_listed: message::Id(9),
+        last_connected: Some(NOW),
+        connects_in: 3,
+        ..user::Profile::new(&who(call), NOW)
+    }
+}
+
+#[test]
+fn a_profile_changed_is_the_profile_read_back() {
+    let profiles = served().client.profiles;
+    assert_eq!(profiles.get(&who("W1AW")).unwrap(), None);
+    let created = profiles.get_or_create(&who("W1AW"), NOW).unwrap();
+    assert_eq!(created, user::Profile::new(&who("W1AW"), NOW));
+
+    profiles.put(profile("W1AW")).unwrap();
+    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(profile("W1AW")));
+    assert_eq!(
+        profiles.lookup_homebbs(&who("W1AW")).unwrap(),
+        message::At::new("W1AW.CT.USA.NOAM")
+    );
+
+    let later = NOW + SignedDuration::from_secs(60);
+    profiles.record_login(&who("W1AW"), later).unwrap();
+    let seen = user::Profile { last_connected: Some(later), connects_in: 4, ..profile("W1AW") };
+    assert_eq!(profiles.all_profiles().unwrap(), [seen]);
+    assert_eq!(profiles.profile_count().unwrap(), 1);
+}
+
+#[test]
+fn a_white_pages_entry_updated_is_found_and_is_known_of() {
+    let Client { profiles, wp, .. } = served().client;
+    assert_eq!(wp.lookup(&who("VK2DOT")).unwrap(), None);
+    let info = wp::UpdateInfo {
+        name: Some("Dot".into()),
+        homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
+        qth: Some("Sydney".into()),
+        zip: None,
+    };
+    assert!(wp.update(&who("VK2DOT"), wp::Type::User, &info, NOW).unwrap());
+    let earlier = NOW - SignedDuration::from_secs(60);
+    assert!(!wp.update(&who("VK2DOT"), wp::Type::User, &info, earlier).unwrap());
+
+    let record = wp::Record {
+        name: "Dot".into(),
+        wp_type: wp::Type::User,
+        changed: true,
+        seen_count: 2,
+        last_modified: Some(NOW),
+        last_seen: Some(NOW),
+        first_homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
+        second_homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
+        first_qth: "Sydney".into(),
+        second_qth: "Sydney".into(),
+        ..wp::Record::new(who("VK2DOT"))
+    };
+    assert_eq!(wp.lookup(&who("VK2DOT")).unwrap().as_ref(), Some(&record));
+    assert_eq!(wp.all_records().unwrap(), std::slice::from_ref(&record));
+    assert_eq!(wp.record_count().unwrap(), 1);
+    assert_eq!(wp.lookup_homebbs(&who("VK2DOT")).unwrap(), message::At::new("VK2RZA.NSW.AUS.OC"));
+    let known = |query| profiles.known_by(&query).unwrap();
+    assert_eq!(known(user::Query::Area("AUS.OC".into())), [user::Known::from(record)]);
+    assert_eq!(known(user::Query::Zip("06111".into())), []);
+
+    wp.clear_changed().unwrap();
+    assert!(!wp.lookup(&who("VK2DOT")).unwrap().unwrap().changed);
+}
+
+#[test]
+fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
+    let wp = served().client.wp;
+    let at = |home: &str| wp::UpdateInfo { homebbs: message::At::new(home), ..Default::default() };
+    wp.update(&who("W1AW"), wp::Type::User, &at("N7LEM"), NOW).unwrap();
+    wp.update(&who("W1AW"), wp::Type::Inferred, &at("VK2DOT"), NOW).unwrap();
+    wp.housekeeping(NOW + SignedDuration::from_hours(29 * 24)).unwrap();
+    assert_eq!(wp.lookup_homebbs(&who("W1AW")).unwrap(), message::At::new("N7LEM"));
+    wp.housekeeping(NOW + SignedDuration::from_hours(30 * 24)).unwrap();
+    assert_eq!(wp.lookup_homebbs(&who("W1AW")).unwrap(), message::At::new("VK2DOT"));
+}
+
+async fn nobody_gets_in(client: &Client) {
+    let asked = Instant::now();
+    let auth = &client.auth;
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::WrongPassword));
+    assert_eq!(auth.srp_challenge(&who("K1ABC")), None);
+    assert!(!auth.is_sysop(&who("K1ABC")));
+    assert!(auth.has_password(&who("K1ABC")), "a password is asked for");
+    assert!(auth.is_disabled(&who("K1ABC")), "the caller is not let past");
+    let refused = [
+        auth.flags(&who("K1ABC")).map(drop),
+        auth.ssh_keys(&who("K1ABC")).map(drop),
+        auth.set_password(&who("K1ABC"), "hunter2").await,
+        client.profiles.get(&who("K1ABC")).map(drop),
+        client.wp.lookup(&who("K1ABC")).map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(&refused, Err(StoreError::Userd(_))), "{refused:?}");
+    }
+    assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
+}
+
+#[tokio::test]
+async fn nobody_is_logged_in_when_nothing_is_at_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    nobody_gets_in(&Client::at(&Address::Unix(dir.path().join("userd"))).unwrap()).await;
+}
+
+#[tokio::test]
+async fn nobody_is_logged_in_by_a_userd_that_does_not_answer_in_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let _silent = UnixListener::bind(&path).unwrap();
+    let client = Client::at_within(&Address::Unix(path), Duration::from_millis(100)).unwrap();
+    assert_eq!(
+        client.profiles.profile_count().unwrap_err().to_string(),
+        "userd: no reply within 100ms"
+    );
+    nobody_gets_in(&client).await;
+}
+
+#[tokio::test]
+async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let listener = UnixListener::bind(&path).unwrap();
+    let auth = Client::at(&Address::Unix(path)).unwrap().auth;
+
+    let first = listening(listener.try_clone().unwrap(), dir.path());
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let (a_pub, m1, _) = answer(&challenge, "hunter2");
+    drop(first);
+    let _second = listening(listener, dir.path());
+
+    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1), None);
+    let _ = auth.has_password(&who("K1ABC"));
+    let challenge = auth.srp_challenge(&who("K1ABC")).unwrap();
+    let (a_pub, m1, _) = answer(&challenge, "hunter2");
+    assert!(auth.finish_srp(challenge.token, &a_pub, &m1).is_some());
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
+}

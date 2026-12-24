@@ -1355,22 +1355,6 @@ mod tests {
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl", "--check"]), Ok((Command::Check, "site.kdl".to_owned())));
-        assert_eq!(
-            parse(&["--add-sysop", "n7lem"]),
-            Ok((
-                Command::AddSysop(station::Callsign::of("N7LEM").unwrap()),
-                "station.kdl".to_owned()
-            ))
-        );
-        assert_eq!(
-            parse(&["--add-sysop"]),
-            Err("missing argument for option '--add-sysop'".into())
-        );
-        assert_eq!(
-            parse(&["--add-sysop", "1234567890"]),
-            Err("1234567890 is no callsign: callsign base too long (max 6 characters): 1234567890"
-                .into())
-        );
         assert_eq!(parse(&["--verbose"]), Err("invalid option '--verbose'".into()));
         assert_eq!(parse(&["a.kdl", "b.kdl"]), Err("unexpected argument \"b.kdl\"".into()));
     }

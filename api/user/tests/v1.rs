@@ -72,6 +72,81 @@ fn every_other_request_names_the_session_by_number() {
 }
 
 #[test]
-fn the_service_is_named_in_its_package() {
+fn a_password_login_answers_with_the_callsign_and_its_roles_or_with_a_refusal() {
+    assert_eq!(
+        v1::LogInRequest { callsign: "KZ2X".into(), password: "pw".into() }.encode_to_vec(),
+        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 2, b'p', b'w']
+    );
+    round_trip(&v1::LogInReply {
+        answer: Some(v1::log_in_reply::Answer::LoggedIn(v1::LoggedIn {
+            callsign: "KZ2X".into(),
+            roles: vec![v1::Role::Sysop.into()],
+        })),
+    });
+    let disabled = v1::LogInReply {
+        answer: Some(v1::log_in_reply::Answer::Refused(v1::LogInRefusal::Disabled.into())),
+    };
+    assert_eq!(disabled.encode_to_vec(), [0x10, 2]);
+}
+
+#[test]
+fn a_challenge_is_answered_by_its_token_and_a_proof_has_a_key_only_when_there_is_one() {
+    round_trip(&v1::ChallengeReply {
+        challenge: Some(v1::Challenge { salt: vec![1], public_ephemeral: vec![2], token: 7 }),
+    });
+    round_trip(&v1::ProveRequest {
+        token: 7,
+        public_ephemeral: vec![3],
+        proof: vec![4],
+        session_key: true,
+    });
+    let proven = v1::ProveReply {
+        proven: Some(v1::Proven { server_proof: vec![5], roles: Vec::new(), session_key: None }),
+    };
+    assert_eq!(proven.encode_to_vec(), [0x0a, 3, 0x0a, 1, 5]);
+    assert_eq!(v1::ProveReply { proven: None }.encode_to_vec(), Vec::<u8>::new());
+}
+
+#[test]
+fn a_profile_and_a_white_pages_record_keep_every_field() {
+    round_trip(&v1::PutProfileRequest {
+        profile: Some(v1::Profile {
+            callsign: "KZ2X".into(),
+            name: "Hiram".into(),
+            homebbs: "N7LEM.WA.USA.NOAM".into(),
+            qth: "Seattle".into(),
+            zip: "98101".into(),
+            expert: true,
+            page_length: 24,
+            last_listed: 9,
+            last_connected: Some(SINCE),
+            created: Some(SINCE),
+            connects: 3,
+        }),
+    });
+    round_trip(&v1::LookUpReply {
+        record: Some(v1::Record {
+            callsign: "KZ2X".into(),
+            name: "Hiram".into(),
+            authority: v1::Authority::User.into(),
+            changed: true,
+            seen: 4,
+            last_modified: Some(SINCE),
+            last_seen: Some(SINCE),
+            stated: Some(v1::Whereabouts {
+                homebbs: "N7LEM".into(),
+                qth: "Seattle".into(),
+                zip: "98101".into(),
+            }),
+            heard: Some(v1::Whereabouts::default()),
+        }),
+    });
+}
+
+#[test]
+fn the_services_are_named_in_their_package() {
     assert_eq!(v1::sessions_server::SERVICE_NAME, "user.v1.Sessions");
+    assert_eq!(v1::accounts_server::SERVICE_NAME, "user.v1.Accounts");
+    assert_eq!(v1::profiles_server::SERVICE_NAME, "user.v1.Profiles");
+    assert_eq!(v1::white_pages_server::SERVICE_NAME, "user.v1.WhitePages");
 }

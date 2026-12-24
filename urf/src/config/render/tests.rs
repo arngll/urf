@@ -862,12 +862,12 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         ),
         option::of(services()),
         telemetry,
-        (path(), option::of(path()), option::of(Just(userd())), option::of(path())),
+        (path(), option::of(path()), option::of(path()), option::of(path())),
         option::of(isp()),
         option::of(ttylink()),
     )
         .prop_map(|(station, identity, tls, tnc, services, telemetry, kept, isp, ttylink)| {
-            let (storage, sockets, userd, messages) = kept;
+            let (storage, sockets, users, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let (netrom, rose, arngll, ports) = identity;
             crate::config::Config {
@@ -887,18 +887,11 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                 },
                 isp,
                 ttylink,
-                userd,
+                userd: cfg::UserdConfig { storage: users },
                 messagesd: cfg::MessagesdConfig { storage: messages },
             }
         })
         .boxed()
-}
-
-fn userd() -> kdl::KdlNode {
-    let mut userd = kdl::KdlNode::new("userd");
-    userd.set_children(kdl::KdlDocument::new());
-    userd.clear_format_recursive();
-    userd
 }
 
 fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {

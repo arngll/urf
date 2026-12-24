@@ -1012,14 +1012,29 @@ fn the_services_sockets_are_beside_the_configuration_unless_it_names_a_directory
 }
 
 #[test]
-fn userd_is_given_its_block_and_nothing_else_of_the_configuration() {
+fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
     let given = |kdl: &str| {
-        let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
-        let stanza: KdlDocument = config.userd_stanza().parse().unwrap();
-        stanza.nodes().iter().map(|node| node.name().value().to_owned()).collect::<Vec<_>>()
+        crate::config::parse_kdl_station_config(kdl).unwrap().into_config().userd_stanza()
     };
-    assert_eq!(given(r#"station { id "N7LEM" }"#), Vec::<String>::new());
-    assert_eq!(given("station { id \"N7LEM\" }\nuserd {}\n"), ["userd"]);
+    let usual =
+        "    password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n";
+    assert_eq!(
+        given(r#"station { id "N7LEM" }"#),
+        format!("userd {{\n    storage \"./data\"\n{usual}}}\n")
+    );
+    assert_eq!(
+        given("station { id \"N7LEM\"; storage \"/var/lib/urf\" }\nuserd {}\n"),
+        format!("userd {{\n    storage \"/var/lib/urf\"\n{usual}}}\n")
+    );
+    assert_eq!(
+        given(
+            "station { id \"N7LEM\"; storage \"/var/lib/urf\"; \
+             password_hash { memory_kib 65536; passes 3; lanes 4 } }\n\
+             userd { storage \"/srv/users\" }\n"
+        ),
+        "userd {\n    storage \"/srv/users\"\n    password_hash {\n        memory_kib 65536\n        \
+         passes 3\n        lanes 4\n    }\n}\n"
+    );
 }
 
 // ── Strict parsing regressions ───────────────────────────────
