@@ -69,6 +69,36 @@ fn said(down: Down) -> (Where, Member, String) {
 }
 
 #[tokio::test]
+async fn a_configured_link_and_a_node_heard_of_are_answered_and_nobody_else() {
+    let config = Config {
+        node_id: id("N7LEM"),
+        alias: None,
+        links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let chat = spawn(config, None, listening::publisher(), Clock::fixed(NOW), cancel);
+    assert!(chat.answers(&id("VK2DOT")).await);
+    assert!(!chat.answers(&id("KB1XYZ")).await);
+    assert!(!chat.answers(&id("W1AW")).await);
+
+    let (near, far) = urf::circuit::pair(64);
+    assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
+    let mut peer = Peer { circuit: far, held: Vec::new() };
+    peer.until(&LinkMessage::Handshake(format!("[BPQChatServer-{VERSION}]"))).await;
+    peer.says(LinkMessage::Handshake("*RTL".into())).await;
+    peer.until(&LinkMessage::Handshake("OK".into())).await;
+    let linked = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
+    peer.says(LinkMessage::Frame(linked)).await;
+    let heard_of = async {
+        while !chat.answers(&id("KB1XYZ")).await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), heard_of).await.expect("the node is heard of");
+    assert!(!chat.answers(&id("W1AW")).await);
+}
+
+#[tokio::test]
 async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_heard_by_all() {
     let publisher = listening::publisher();
     let config = Config {

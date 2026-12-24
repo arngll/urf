@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::time::Duration;
@@ -90,6 +91,119 @@ async fn listed(sessions: &Sessions, wanted: impl Fn(&[Session]) -> bool) -> Vec
 
 fn started(listed: &[Session]) -> bool {
     listed.first().is_some_and(|session| session.pid.is_some())
+}
+
+struct Rung {
+    info: urf::session::Info,
+    connection: Option<OwnedFd>,
+}
+
+#[async_trait::async_trait]
+impl Ringing for Rung {
+    fn info(&self) -> &urf::session::Info {
+        &self.info
+    }
+
+    async fn answer(self: Box<Self>) -> Result<Circuit, urf::packetd::NotConnected> {
+        panic!("a call for ubbnode is not answered here")
+    }
+
+    async fn hand(self: Box<Self>) -> Result<OwnedFd, urf::packet::Error> {
+        let refused = || tonic::Status::unavailable("no room").into();
+        self.connection.ok_or_else(refused)
+    }
+}
+
+fn handing(
+    sessions: &Sessions,
+    program: Program,
+    connection: Option<OwnedFd>,
+) -> tokio::task::JoinHandle<()> {
+    let call = Rung {
+        info: urf::session::Info {
+            remote: Address::Station(w1aw().id),
+            local: Address::Station(station::Id::parse("KZ2X-7").unwrap()),
+            user: None,
+            authenticated: false,
+            local_echo: false,
+            protocol: Protocol::Ax25,
+            port: None,
+            circuit: urf::transport::CircuitId(1),
+            service: None,
+        },
+        connection,
+    };
+    let caller = Caller { protocol: Protocol::Ax25, may_transmit: true, ..w1aw() };
+    let manager = manager(sessions.clone());
+    tokio::spawn(async move { manager.hand(program, caller, Box::new(call)).await })
+}
+
+fn connection() -> (std::os::unix::net::UnixStream, Option<OwnedFd>) {
+    let (packetd, handed) = std::os::unix::net::UnixStream::pair().unwrap();
+    packetd.set_read_timeout(Some(WITHIN)).unwrap();
+    (packetd, Some(handed.into()))
+}
+
+async fn reads(mut packetd: std::os::unix::net::UnixStream, length: usize) -> String {
+    let reading = tokio::task::spawn_blocking(move || {
+        let mut read = vec![0; length];
+        packetd.read_exact(&mut read).unwrap();
+        String::from_utf8(read).unwrap()
+    });
+    reading.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_call_handed_over_is_descriptor_0_of_its_program_whose_session_hears_for_itself() {
+    let sessions = userd::test_util::sessions();
+    let (mut packetd, handed) = connection();
+    let script = "echo \"$URF_SESSION $URF_PROTOCOL $URF_HANDED $URF_MAY_TRANSMIT\" >&0; read line";
+    let running = handing(&sessions, shell(script), handed);
+    let expected = "1 AX.25 true true\n";
+    assert_eq!(reads(packetd.try_clone().unwrap(), expected.len()).await, expected);
+
+    let listed = listed(&sessions, started).await;
+    sessions.tell(listed[0].number, "\n*** KZ2X: hello\n").await.unwrap();
+    let mut told = sessions.seat(listed[0].number).hear().await.unwrap();
+    assert_eq!(told.next().await.unwrap(), Some("\n*** KZ2X: hello\n".to_owned()));
+
+    packetd.write_all(b"bye\n").unwrap();
+    tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
+    assert_eq!(sessions.list().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn only_the_program_holds_a_connection_handed_to_it() {
+    let sessions = userd::test_util::sessions();
+    let (mut packetd, handed) = connection();
+    let running = handing(&sessions, shell("exec </dev/null; sleep 3"), handed);
+    let read = tokio::task::spawn_blocking(move || packetd.read(&mut [0]).unwrap());
+    assert_eq!(read.await.unwrap(), 0);
+    assert!(!running.is_finished());
+    running.abort();
+}
+
+#[tokio::test]
+async fn a_call_whose_program_cannot_be_run_is_let_go_and_not_left_in_userd() {
+    let sessions = userd::test_util::sessions();
+    let (mut packetd, handed) = connection();
+    let missing = Program { path: "/nonexistent/program".into(), ..shell("") };
+    let running = handing(&sessions, missing, handed);
+    tokio::time::timeout(WITHIN, running).await.expect("it gives up").unwrap();
+    assert_eq!(packetd.read(&mut [0]).unwrap(), 0);
+    assert_eq!(sessions.list().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_call_that_is_not_handed_over_starts_no_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let sessions = userd::test_util::sessions();
+    let program = shell(&format!("touch '{}'", started.display()));
+    let running = handing(&sessions, program, None);
+    tokio::time::timeout(WITHIN, running).await.expect("it gives up").unwrap();
+    assert!(!started.exists());
+    assert_eq!(sessions.list().await.unwrap(), []);
 }
 
 const UNTIL_A_LINE: &str = "echo \"session $URF_SESSION\"; read line";

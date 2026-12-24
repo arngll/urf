@@ -478,6 +478,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_configured_link_partner_is_answered_and_nobody_else() {
+        let config = ConversConfig { links: vec![id("VK2DOT-1")], ..ConversConfig::default() };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let publisher = listening::publisher();
+        let convers = spawn(&config, &id("KZ2X"), None, publisher, Clock::fixed(NOW), cancel);
+        assert_eq!(
+            ["VK2DOT-1", "VK2DOT", "W1AW"].map(|caller| convers.answers(&id(caller))),
+            [true, false, false]
+        );
+    }
+
+    #[tokio::test]
     async fn a_line_said_here_crosses_the_convers_link_and_a_line_from_the_peer_is_heard_by_all() {
         let publisher = listening::publisher();
         let config = ConversConfig {

@@ -72,6 +72,7 @@ http-body-util = "0.1"
 tokio-tungstenite = "0.30"
 futures-util.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }
+packet-api = { workspace = true }
 testkit = { workspace = true }
 testkit-cargo.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
