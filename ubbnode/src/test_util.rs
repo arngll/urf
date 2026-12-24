@@ -21,7 +21,6 @@ pub(crate) struct TestStation {
     pub started_at: Timestamp,
     /// The interface to packetd, which is a test double.
     pub packet: Arc<urf::packetd::Protocol>,
-    pub calls: Option<urf::station::call::Calls>,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 }
 
@@ -53,7 +52,6 @@ pub(crate) fn spawn_station_with_config(
         monitor_log: MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY),
         started_at: Timestamp::now(),
         packet: Arc::new(urf::test_util::Double::offering().protocol()),
-        calls: None,
         monitor_tx,
     };
 
@@ -100,7 +98,7 @@ impl TestStation {
             sessions: None,
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
-            calls: self.calls.clone(),
+            calls: crate::calls::Calls::new(self.my_id, Ok(self.my_id), self.packet.clone(), None),
         }
     }
 

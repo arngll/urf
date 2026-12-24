@@ -102,3 +102,13 @@ async fn a_circuit_that_ends_hangs_up_and_its_reader_is_disconnected() {
     attachment.hung_up.cancelled().await;
     assert_eq!(attachment.reader.read(80).await, Err(Error::Disconnected));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_stops_hearing_lets_go_of_a_circuit_with_input_it_has_not_read() {
+    let (attachment, far) = attached(Duration::ZERO);
+    let typing = async { while far.send(Bytes::from_static(b"more\r")).await.is_ok() {} };
+    tokio::pin!(typing);
+    assert!(tokio::time::timeout(HOLD, &mut typing).await.is_err());
+    attachment.hearing.abort();
+    assert!(tokio::time::timeout(HOLD, &mut typing).await.is_ok());
+}

@@ -9,10 +9,15 @@ use std::time::{Duration, Instant};
 
 use messagesd::test_util::Listening;
 use station_api::v1;
-use tonic::transport::server::Router;
 
+use urf::packet::double::example::{
+    ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
+    netrom_established, rose_caller, rose_established,
+};
+use urf::packet::double::{self, Double, Recorder};
 use urf::transport::Protocol;
-use userd_client::sessions::{Number, Opening, Sessions};
+use urf::wire::calls::HandedCall;
+use userd_client::sessions::{Number, Opening, Sessions, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -56,15 +61,11 @@ impl v1::tty_server::Tty for Discipline {
     }
 }
 
+#[derive(Default)]
 struct Directory {
-    userd: PathBuf,
-    messagesd: PathBuf,
-}
-
-impl Directory {
-    fn of(dir: &Path) -> Self {
-        Self { userd: dir.join("userd.sock"), messagesd: dir.join("messagesd.sock") }
-    }
+    userd: Option<PathBuf>,
+    messagesd: Option<PathBuf>,
+    packetd: Option<urf::dial::Address>,
 }
 
 #[tonic::async_trait]
@@ -73,65 +74,94 @@ impl v1::lookup_server::Lookup for Directory {
         &self,
         request: tonic::Request<v1::FindRequest>,
     ) -> Result<tonic::Response<v1::FindReply>, tonic::Status> {
-        let path = match request.into_inner().service() {
-            v1::Service::Userd => &self.userd,
-            v1::Service::Messagesd => &self.messagesd,
-            other => return Err(tonic::Status::not_found(other.as_str_name())),
+        let service = request.into_inner().service();
+        let found = match service {
+            v1::Service::Userd => self.userd.clone().map(urf::dial::Address::Unix),
+            v1::Service::Messagesd => self.messagesd.clone().map(urf::dial::Address::Unix),
+            v1::Service::Packetd => self.packetd.clone(),
+            _ => None,
         };
-        let address = urf::dial::Address::Unix(path.clone()).to_string();
+        let address =
+            found.ok_or_else(|| tonic::Status::not_found(service.as_str_name()))?.to_string();
         Ok(tonic::Response::new(v1::FindReply { address }))
     }
 }
 
-fn station(dir: &Path) -> tonic::transport::server::Router {
-    tonic::transport::Server::builder()
-        .add_service(v1::tty_server::TtyServer::new(Discipline))
-        .add_service(v1::lookup_server::LookupServer::new(Directory::of(dir)))
+struct Serving {
+    _station: std::thread::JoinHandle<()>,
+    _messagesd: Listening,
+    _sockets: tempfile::TempDir,
 }
 
 struct Ubbnode {
     session: UnixStream,
     heard: Vec<u8>,
     child: Child,
-    _serving: std::thread::JoinHandle<()>,
-    _messagesd: Listening,
+    _serving: Serving,
+}
+
+fn command(dir: &Path, number: Option<Number>) -> Command {
+    let config = dir.join("station.kdl");
+    let storage = dir.join("data");
+    let kdl = format!(
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    max_data_wait \"1ms\"\n}}\n",
+        storage.display()
+    );
+    std::fs::write(&config, kdl).unwrap();
+    let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_ubbnode")));
+    command
+        .arg("node")
+        .env("URF_REMOTE_USER", "KZ2X-7")
+        .env("URF_PROTOCOL", "AX.25")
+        .env("URF_CONFIG", &config)
+        .env("URF_MAY_TRANSMIT", "true")
+        .env_remove("URF_SESSION")
+        .env_remove("URF_HANDED")
+        .env_remove("URF_AUTHENTICATED")
+        .envs(number.map(|number| ("URF_SESSION", number.to_string())));
+    command
+}
+
+fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) {
+    let sockets = tempfile::tempdir().unwrap();
+    let messagesd = sockets.path().join("messagesd.sock");
+    let listening = Listening::on(UnixListener::bind(&messagesd).unwrap(), Path::new(":memory:"));
+    directory.messagesd = Some(messagesd);
+    let station = tonic::transport::Server::builder()
+        .add_service(v1::tty_server::TtyServer::new(Discipline))
+        .add_service(v1::lookup_server::LookupServer::new(directory));
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    urf::station::pass(theirs.into(), command).unwrap();
+    let child = command.spawn().unwrap();
+    let serving = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(urf::test_util::serve_station(station, ours));
+    });
+    (child, Serving { _station: serving, _messagesd: listening, _sockets: sockets })
+}
+
+fn ended(child: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "ubbnode did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 impl Ubbnode {
-    fn started(dir: &Path, station: Router, number: Option<Number>) -> Self {
-        let config = dir.join("station.kdl");
-        std::fs::write(
-            &config,
-            format!(
-                "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n",
-                dir.join("data").display()
-            ),
-        )
-        .unwrap();
-        let messagesd = UnixListener::bind(Directory::of(dir).messagesd).unwrap();
-        let _messagesd = Listening::on(messagesd, Path::new(":memory:"));
+    fn started(dir: &Path, directory: Directory, number: Option<Number>) -> Self {
         let (session, theirs) = UnixStream::pair().unwrap();
-        let (ours, station_theirs) = UnixStream::pair().unwrap();
         let theirs = OwnedFd::from(theirs);
-        let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_ubbnode")));
+        let mut command = command(dir, number);
         command
-            .arg("node")
-            .env("URF_REMOTE_USER", "KZ2X-7")
-            .env("URF_PROTOCOL", "AX.25")
-            .env("URF_CONFIG", &config)
-            .env_remove("URF_SESSION")
-            .env_remove("URF_AUTHENTICATED")
-            .envs(number.map(|number| ("URF_SESSION", number.to_string())))
             .stdin(Stdio::from(theirs.try_clone().unwrap()))
             .stdout(Stdio::from(theirs.try_clone().unwrap()))
             .stderr(Stdio::from(theirs));
-        urf::station::pass(station_theirs.into(), &mut command).unwrap();
-        let child = command.spawn().unwrap();
-        let _serving = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Runtime::new().unwrap();
-            runtime.block_on(urf::test_util::serve_station(station, ours));
-        });
-        Self { session, heard: Vec::new(), child, _serving, _messagesd }
+        let (child, _serving) = spawned(&mut command, directory);
+        Self { session, heard: Vec::new(), child, _serving }
     }
 
     fn says(&mut self, needle: &[u8]) -> String {
@@ -144,14 +174,7 @@ impl Ubbnode {
     }
 
     fn ended(mut self) -> ExitStatus {
-        let deadline = Instant::now() + WITHIN;
-        loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                return status;
-            }
-            assert!(Instant::now() < deadline, "ubbnode did not end after BYE");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        ended(&mut self.child)
     }
 }
 
@@ -173,7 +196,7 @@ fn until(session: &mut UnixStream, heard: &mut Vec<u8>, needle: &[u8]) {
 #[test]
 fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
     let dir = tempfile::tempdir().unwrap();
-    let mut ubbnode = Ubbnode::started(dir.path(), station(dir.path()), None);
+    let mut ubbnode = Ubbnode::started(dir.path(), Directory::default(), None);
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("BOGUSCMD\n");
     let said = ubbnode.says(b"BOGUSCMD\nN7LEM > ");
@@ -190,13 +213,8 @@ async fn userd_at(path: &Path) -> Sessions {
     Sessions::at(&urf::dial::Address::Unix(path.to_owned()))
 }
 
-#[test]
-fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = Directory::of(dir.path()).userd;
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let sessions = runtime.block_on(userd_at(&path));
-    let opening = Opening {
+fn opening(terminal: Terminal) -> Opening {
+    Opening {
         number: None,
         caller: urf::types::station::Id::parse("KZ2X-7").unwrap(),
         protocol: Protocol::Ax25,
@@ -205,10 +223,19 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
         since: jiff::Timestamp::now(),
         remote: None,
         port: None,
-        terminal: userd_client::sessions::Terminal::Holder,
-    };
-    let opened = runtime.block_on(sessions.open(&opening)).unwrap();
-    let mut ubbnode = Ubbnode::started(dir.path(), station(dir.path()), Some(opened.seat.number()));
+        terminal,
+    }
+}
+
+#[test]
+fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd.sock");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sessions = runtime.block_on(userd_at(&path));
+    let opened = runtime.block_on(sessions.open(&opening(Terminal::Holder))).unwrap();
+    let directory = Directory { userd: Some(path), ..Directory::default() };
+    let mut ubbnode = Ubbnode::started(dir.path(), directory, Some(opened.seat.number()));
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("USERS\n");
     let said = ubbnode.says(b"\nN7LEM > ");
@@ -220,4 +247,152 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
     assert_eq!(shown[0], "N7LEM > Sessions: 1");
     assert!(shown[1].starts_with("  KZ2X-7 (AX.25) "), "{said:?}");
     assert_eq!(listed[0].doing.as_deref(), Some("node"));
+}
+
+#[test]
+fn a_session_stationd_relays_places_its_calls_on_the_packetd_stationd_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (double, packetd) = Double::recording();
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    let address = runtime.block_on(double::serve_at(double));
+    let directory = Directory { packetd: Some(address), ..Directory::default() };
+    let mut ubbnode = Ubbnode::started(dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("C N0CALL\n");
+    let said = ubbnode.says(b"Connected\n");
+    assert_eq!(said, "N7LEM > Connecting to N0CALL...\nConnected\n");
+    assert_eq!(called_as(&packetd), ["KZ2X-8"]);
+    drop(ubbnode.session);
+    assert!(ended(&mut ubbnode.child).success());
+}
+
+fn called_as(packetd: &Recorder) -> Vec<String> {
+    let dials = packetd.netrom_connects().into_iter().map(|connect| connect.dial.unwrap());
+    dials.map(|dial| urf::wire::netrom::Dial::try_from(dial).unwrap().user.to_string()).collect()
+}
+
+struct HandedUbbnode {
+    packetd: Recorder,
+    child: Child,
+    _runtime: tokio::runtime::Runtime,
+    _serving: Serving,
+    _dir: tempfile::TempDir,
+}
+
+impl HandedUbbnode {
+    fn started(call: Option<HandedCall>, directory: Directory, number: Option<Number>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (double, packetd) = Double::recording();
+        packetd.circuits_as(Some(ax25_established()));
+        packetd.netrom_circuits_as(Some(netrom_established()));
+        packetd.rose_circuits_as(Some(rose_established()));
+        let connection = {
+            let _runtime = runtime.enter();
+            double::connection(double, call)
+        };
+        let mut command = command(dir.path(), number);
+        command
+            .env("URF_HANDED", "true")
+            .stdin(Stdio::from(connection))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let (child, _serving) = spawned(&mut command, directory);
+        Self { packetd, child, _runtime: runtime, _serving, _dir: dir }
+    }
+
+    fn sends(&self, circuit: usize, expected: &str) {
+        let deadline = Instant::now() + WITHIN;
+        loop {
+            let sent = self.packetd.written(circuit).concat();
+            let sent = String::from_utf8_lossy(&sent);
+            if sent.len() >= expected.len() {
+                assert_eq!(sent, expected);
+                return;
+            }
+            assert!(Instant::now() < deadline, "only {sent:?} of {expected:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn hears(&self, typed: &'static str) {
+        self.packetd.send_on(0, bytes::Bytes::from_static(typed.as_bytes()));
+    }
+
+    fn ended(mut self) -> (ExitStatus, String, String) {
+        let status = ended(&mut self.child);
+        let (mut out, mut err) = (String::new(), String::new());
+        self.child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        self.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        (status, out, err)
+    }
+}
+
+#[test]
+fn a_call_handed_to_ubbnode_is_answered_and_its_session_is_on_the_circuit() {
+    for call in
+        [handed_ax25(ax25_caller()), handed_netrom(netrom_caller()), handed_rose(rose_caller())]
+    {
+        let ubbnode = HandedUbbnode::started(Some(call), Directory::default(), None);
+        ubbnode.sends(0, "N7LEM > ");
+        assert_eq!(ubbnode.packetd.answers().len(), 1);
+        ubbnode.hears("BOGUSCMD\r");
+        ubbnode.sends(0, "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > ");
+        ubbnode.hears("BYE\r");
+        ubbnode.sends(0, "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > 73 de unode\r");
+        let packetd = ubbnode.packetd.clone();
+        let (status, out, err) = ubbnode.ended();
+        assert!(status.success(), "{status:?}");
+        assert_eq!((out.as_str(), err.as_str()), ("", ""));
+        assert_eq!(packetd.disconnects(0), 1);
+    }
+}
+
+#[test]
+fn a_handed_session_ends_when_its_caller_disconnects() {
+    let ubbnode =
+        HandedUbbnode::started(Some(handed_ax25(ax25_caller())), Directory::default(), None);
+    ubbnode.sends(0, "N7LEM > ");
+    ubbnode.packetd.close(0);
+    let (status, ..) = ubbnode.ended();
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn a_descriptor_that_carries_no_call_is_an_error_ubbnode_reports() {
+    let (status, out, err) = HandedUbbnode::started(None, Directory::default(), None).ended();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        ("", "Error: packetd's answer does not parse: handed: is absent\n")
+    );
+}
+
+#[test]
+fn a_handed_session_calls_on_the_client_its_own_call_came_on() {
+    let ubbnode =
+        HandedUbbnode::started(Some(handed_ax25(ax25_caller())), Directory::default(), None);
+    ubbnode.sends(0, "N7LEM > ");
+    ubbnode.hears("C N0CALL\r");
+    ubbnode.sends(0, "N7LEM > Connecting to N0CALL...\rConnected\r");
+    assert_eq!(called_as(&ubbnode.packetd), ["KZ2X-8"]);
+    ubbnode.hears("hello\r");
+    ubbnode.sends(1, "hello\r");
+}
+
+#[test]
+fn what_a_handed_session_is_told_in_userd_is_sent_on_its_circuit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd.sock");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sessions = runtime.block_on(userd_at(&path));
+    let opened = runtime.block_on(sessions.open(&opening(Terminal::Program))).unwrap();
+    let number = opened.seat.number();
+    let directory = Directory { userd: Some(path), ..Directory::default() };
+    let call = Some(handed_ax25(ax25_caller()));
+    let ubbnode = HandedUbbnode::started(call, directory, Some(number));
+    ubbnode.sends(0, "N7LEM > ");
+    runtime.block_on(sessions.tell(number, "\n*** W1AW: hello\n")).unwrap();
+    ubbnode.sends(0, "N7LEM > \r*** W1AW: hello\r");
 }

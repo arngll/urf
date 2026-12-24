@@ -170,6 +170,7 @@ mod tests {
 
     use super::*;
 
+    use crate::calls::{Calls, Placed};
     use crate::session::mock_io::MockIo;
     use crate::test_util::test_state;
     use urf::circuit::Sender;
@@ -177,6 +178,7 @@ mod tests {
     use urf::test_util::Script;
     use urf::test_util::Scripted;
     use urf::types::circuit::ResetReason;
+    use urf::types::station::testing::id;
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
@@ -185,7 +187,7 @@ mod tests {
         tokio::spawn(collect_data(put, data));
         let hung_up = CancellationToken::new();
         let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
-        (GatewayMode::new(far), hung_up, script, collected)
+        (GatewayMode::new(Placed::from(far)), hung_up, script, collected)
     }
 
     async fn collect_data(
@@ -267,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn a_pair_of_adapters_carries_the_relay_end_to_end() {
         let (near, mut far) = pair(16);
-        let mut mode = GatewayMode::new(near);
+        let mut mode = GatewayMode::new(Placed::from(near));
         let mut io = MockIo::new();
         let user = io.feed();
         tokio::spawn(async move {
@@ -406,5 +408,24 @@ mod tests {
         let (mut mode, _far, _script, _collected) = scripted();
         let mut io = MockIo::new();
         mode.suspend(io.tty());
+    }
+
+    #[tokio::test]
+    async fn a_call_leaves_its_session_once_the_user_leaves_it() {
+        let sessions = userd::test_util::sessions();
+        let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
+        let (answered, mut calls) = mpsc::channel(1);
+        let packet = urf::test_util::Double::answering(answered).protocol();
+        let (from, src) = (id("KZ2X-7"), Ok(id("KZ2X-8")));
+        let calling = Calls::new(from, src, std::sync::Arc::new(packet), Some(opened.seat.clone()));
+        let to = urf::transport::Endpoint::Netrom { dst: id("VK2DOT"), user: from };
+        let mut mode = GatewayMode::new(calling.place(to).await.unwrap());
+        let _far = calls.recv().await.unwrap();
+        assert!(sessions.list().await.unwrap()[0].placed.is_some());
+
+        let mut io = MockIo::new();
+        io.feed().send(Bytes::from("/B\r")).await.unwrap();
+        assert_eq!(mode.run(io.tty(), &mut test_state()).await, Some(Leave::Back));
+        assert_eq!(sessions.list().await.unwrap()[0].placed, None);
     }
 }

@@ -437,7 +437,7 @@ async fn maint_requires_sysop_auth() {
     );
 }
 
-/// A session survives a gateway connect when there is no station socket.
+/// A session survives a gateway connect when there is no packetd.
 ///
 /// The connect is refused before the user's `/B` is read, so the node reads
 /// `/B` as a command, and `BYE` then ends the session.
@@ -452,7 +452,7 @@ async fn session_survives_gateway_abort() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No station socket\n",
+            "Connect failed: no packetd configured\n",
             "N7LEM > ",
             "*** Unknown command: /B\n",
             "N7LEM > ",
@@ -475,7 +475,7 @@ async fn session_survives_gateway_abort_then_commands() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No station socket\n",
+            "Connect failed: no packetd configured\n",
             "N7LEM > ",
             "No ports \u{2014} packetd not attached\n",
             "N7LEM > ",
