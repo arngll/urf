@@ -110,7 +110,7 @@ fn inherited_listener() -> Result<Bound, Error> {
     Ok(Bound::Unix(listener, path))
 }
 
-fn stanza(name: &str, text: &str) -> Result<KdlDocument, crate::kdl::Error> {
+pub fn stanza(name: &str, text: &str) -> Result<KdlDocument, crate::kdl::Error> {
     let document = crate::kdl::parsed(text)?;
     Ok(crate::kdl::kdl_children(&document, name).cloned().unwrap_or_default())
 }

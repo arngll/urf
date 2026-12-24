@@ -261,7 +261,7 @@ The station's certificate.  A binding presents it if the binding has a
 | --- | --- | --- | --- |
 | `tls.cert_path` | path | none | The certificate. |
 | `tls.key_path` | path | none | Its private key. |
-| `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
+| `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead, each time stationd starts.  It is kept with its key in the directory that `station.sockets` names. |
 
 ## `ttylink` (stationd)
 

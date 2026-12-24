@@ -124,6 +124,17 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
     )
 }
 
+pub fn init_to_stderr(
+    binary: &str,
+    config: &TelemetryConfig,
+) -> Result<TelemetryGuard, TelemetryError> {
+    init_writing(
+        binary,
+        config,
+        tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::io::stderr),
+    )
+}
+
 pub fn init_appending(
     binary: &str,
     config: &TelemetryConfig,

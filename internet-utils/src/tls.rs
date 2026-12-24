@@ -6,7 +6,9 @@
 //! generation via `rcgen`. The [`TlsState`] wrapper around a
 //! [`tokio_rustls::TlsAcceptor`] is cloneable and shared across all servers.
 
-use std::path::Path;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +21,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use urf::config;
+use urf::config::services::TlsConfig;
 
 /// Errors arising from TLS configuration.
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +57,9 @@ pub enum TlsError {
     /// The generated key pair did not serialize as a private key.
     #[error("the generated key is not a private key: {0}")]
     KeyDer(&'static str),
+
+    #[error("cannot write {}: {source}", .path.display())]
+    Write { path: PathBuf, source: std::io::Error },
 }
 
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -119,16 +125,46 @@ pub fn load_from_pem(cert_path: &Path, key_path: &Path) -> Result<TlsState, TlsE
     build_tls_state(certs, key)
 }
 
+struct SelfSigned {
+    cert: rcgen::Certificate,
+    key: rcgen::KeyPair,
+}
+
+impl SelfSigned {
+    fn generate(hostname: &str) -> Result<Self, TlsError> {
+        let mut params = rcgen::CertificateParams::new(vec![hostname.to_string()])?;
+        params.distinguished_name.push(rcgen::DnType::CommonName, hostname);
+
+        let key = rcgen::KeyPair::generate()?;
+        let cert = params.self_signed(&key)?;
+        Ok(Self { cert, key })
+    }
+
+    fn write(&self, directory: &Path) -> Result<TlsConfig, TlsError> {
+        let files =
+            TlsConfig { cert: directory.join("tls-cert.pem"), key: directory.join("tls-key.pem") };
+        write_private(&files.cert, &self.cert.pem())?;
+        write_private(&files.key, &self.key.serialize_pem())?;
+        Ok(files)
+    }
+}
+
+fn write_private(path: &Path, text: &str) -> Result<(), TlsError> {
+    let replaced = match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path),
+    };
+    replaced
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|source| TlsError::Write { path: path.to_owned(), source })
+}
+
 /// Generate a self-signed certificate for the given hostname.
 pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
-    let mut params = rcgen::CertificateParams::new(vec![hostname.to_string()])?;
-    params.distinguished_name.push(rcgen::DnType::CommonName, hostname);
-
-    let key_pair = rcgen::KeyPair::generate()?;
-    let cert = params.self_signed(&key_pair)?;
+    let SelfSigned { cert, key } = SelfSigned::generate(hostname)?;
 
     let cert_der = CertificateDer::from(cert.der().to_vec());
-    let key_der = PrivateKeyDer::try_from(key_pair.serialize_der()).map_err(TlsError::KeyDer)?;
+    let key_der = PrivateKeyDer::try_from(key.serialize_der()).map_err(TlsError::KeyDer)?;
 
     build_tls_state(vec![cert_der], key_der)
 }
@@ -155,12 +191,16 @@ fn build_tls_state(
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
 
-/// The TLS state the configuration asks for, or `None` if it does not
-/// configure TLS.
-pub fn resolve(tls: Option<&config::Tls>, hostname: &str) -> Result<Option<TlsState>, TlsError> {
+pub fn certificate(
+    tls: Option<&config::Tls>,
+    hostname: &str,
+    directory: &Path,
+) -> Result<Option<TlsConfig>, TlsError> {
     match tls {
-        Some(config::Tls::Pem { cert, key }) => Ok(Some(load_from_pem(cert, key)?)),
-        Some(config::Tls::SelfSigned) => Ok(Some(generate_self_signed(hostname)?)),
+        Some(config::Tls::Pem { cert, key }) => {
+            Ok(Some(TlsConfig { cert: cert.clone(), key: key.clone() }))
+        }
+        Some(config::Tls::SelfSigned) => SelfSigned::generate(hostname)?.write(directory).map(Some),
         None => Ok(None),
     }
 }

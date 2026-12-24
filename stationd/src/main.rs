@@ -215,6 +215,17 @@ async fn main() -> anyhow::Result<()> {
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());
     let (offers, offered) = async_channel::bounded(internet::BACKLOG);
     tokio::spawn(router::serve_offers(router.clone(), offered));
+    let certificate = internet_utils::tls::certificate(
+        sc.tls.as_ref(),
+        &my_id.to_string(),
+        &sc.storage.socket_dir(),
+    )
+    .context("TLS configuration error")?;
+    let tls = certificate
+        .as_ref()
+        .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
+        .transpose()
+        .context("TLS configuration error")?;
     let servers = stationd::servers::Servers {
         my_id,
         auth: auth.clone(),
@@ -222,8 +233,7 @@ async fn main() -> anyhow::Result<()> {
         sessions,
         packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         forward: Some(forward),
-        tls: internet_utils::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
-            .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?,
+        tls,
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };

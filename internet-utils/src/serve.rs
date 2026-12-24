@@ -17,6 +17,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::tls;
 
@@ -100,59 +101,80 @@ where
     Fut: Future<Output = Result<(), E>> + Send + 'static,
     E: Display,
 {
-    let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let handler = Arc::new(handler);
     let name: Arc<str> = Arc::from(name);
 
     tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                result = listener.accept() => {
-                    let (stream, addr) = match result {
-                        Ok(conn) => conn,
-                        Err(e) => {
-                            log::warn!("{name}: accept error: {e}");
-                            continue;
-                        }
-                    };
-
-                    let Ok(permit) = semaphore.clone().try_acquire_owned() else {
-                        log::warn!("{name}: max sessions reached, rejecting {addr}");
-                        continue;
-                    };
-
-                    let tls = tls.clone();
-                    let handler = Arc::clone(&handler);
-                    let name = Arc::clone(&name);
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        let connection = match tls {
-                            Some(tls) => {
-                                let acceptor = tls.acceptor();
-                                match tls::accept_within(acceptor, stream, tls::HANDSHAKE_TIMEOUT).await {
-                                    Ok(secured) => Either::Right(secured),
-                                    Err(e) => {
-                                        log::debug!("{name}: {addr}: {e}");
-                                        return;
-                                    }
-                                }
+        accept(listener, &name, &cancel, |stream, addr| {
+            let tls = tls.clone();
+            let handler = Arc::clone(&handler);
+            let name = Arc::clone(&name);
+            async move {
+                let connection = match tls {
+                    Some(tls) => {
+                        let acceptor = tls.acceptor();
+                        match tls::accept_within(acceptor, stream, tls::HANDSHAKE_TIMEOUT).await {
+                            Ok(secured) => Either::Right(secured),
+                            Err(e) => {
+                                log::debug!("{name}: {addr}: {e}");
+                                return;
                             }
-                            None => Either::Left(stream),
-                        };
-                        log::info!("{name}: connection from {addr}");
-                        if let Err(e) = handler(connection, addr).await {
-                            log::debug!("{name} {addr}: {e}");
                         }
-                        log::info!("{name}: {addr} disconnected");
-                    });
+                    }
+                    None => Either::Left(stream),
+                };
+                log::info!("{name}: connection from {addr}");
+                if let Err(e) = handler(connection, addr).await {
+                    log::debug!("{name} {addr}: {e}");
                 }
-                () = cancel.cancelled() => {
-                    log::info!("{name}: shutting down accept loop");
-                    break;
-                }
+                log::info!("{name}: {addr} disconnected");
+            }
+        })
+        .await;
+    })
+}
+
+pub async fn accept<F, Fut>(
+    listener: TcpListener,
+    name: &str,
+    cancel: &CancellationToken,
+    serve: F,
+) -> TaskTracker
+where
+    F: Fn(TcpStream, SocketAddr) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let running = TaskTracker::new();
+    loop {
+        tokio::select! {
+            result = listener.accept() => {
+                let (stream, addr) = match result {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        log::warn!("{name}: accept error: {e}");
+                        continue;
+                    }
+                };
+
+                let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+                    log::warn!("{name}: max sessions reached, rejecting {addr}");
+                    continue;
+                };
+
+                let serving = serve(stream, addr);
+                running.spawn(async move {
+                    let _permit = permit;
+                    serving.await;
+                });
+            }
+            () = cancel.cancelled() => {
+                log::info!("{name}: shutting down accept loop");
+                break;
             }
         }
-    })
+    }
+    running
 }
 
 #[derive(Debug, thiserror::Error)]
