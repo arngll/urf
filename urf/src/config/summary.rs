@@ -384,5 +384,24 @@ tnc {
                  configured at unix:/run/packetd-control/control.sock",
             ]
         );
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: unix:/run/packetd/sessions.sock, \
+                 configured at unix:/run/packetd-control/control.sock, \
+                 calls handed over at unix:/run/packetd/descriptors.sock",
+            ]
+        );
     }
 }

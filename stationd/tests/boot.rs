@@ -113,10 +113,12 @@ station {{
 tnc {{
     control unix "{}"
     address unix "{}"
+    descriptors unix "{}"
 }}
 "#,
             dir.path().join("control.sock").display(),
-            packetd.display()
+            packetd.display(),
+            dir.path().join("descriptors.sock").display()
         ),
     );
 
@@ -183,7 +185,8 @@ fn the_reference_config_passes_check() {
             "station: N7LEM",
             "netrom: N7LEM-3 alias LEM",
             "tnc: unix:/run/packetd/sessions.sock, configured at \
-             unix:/run/packetd-control/control.sock",
+             unix:/run/packetd-control/control.sock, \
+             calls handed over at unix:/run/packetd/descriptors.sock",
             "tls: self-signed certificate",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
@@ -209,7 +212,8 @@ fn the_reference_config_passes_check() {
 const KZ2X: &str = "station: KZ2X\n\
                     netrom: KZ2X-3 alias KZNODE\n\
                     tnc: unix:/run/packetd/sessions.sock, configured at \
-                    unix:/run/packetd-control/control.sock\n\
+                    unix:/run/packetd-control/control.sock, \
+             calls handed over at unix:/run/packetd/descriptors.sock\n\
                     tls: self-signed certificate\n\
                     telnet: [::]:23, [::]:992 (tls)\n\
                     ssh: [::]:22\n\
@@ -433,12 +437,43 @@ fn stationd_refuses_a_tnc_without_packetds_control_socket() {
     }
 }
 
+fn check_of(services: &str, tnc: &str) -> (Option<i32>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        &format!(
+            "station {{\n    id \"N7LEM\"\n}}\n{services}tnc {{\n    \
+             control unix \"/run/packetd-control/control.sock\"\n    \
+             address unix \"/run/packetd/sessions.sock\"\n{tnc}}}\n"
+        ),
+    );
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(10));
+    (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+#[test]
+fn stationd_refuses_a_tnc_without_packetds_descriptor_socket_when_ubbnode_answers_calls() {
+    let missing = (Some(1), "Error: missing required parameter: tnc.descriptors\n".to_owned());
+    assert_eq!(check_of("", ""), missing);
+    assert_eq!(
+        check_of("", "    descriptors unix \"/run/packetd/descriptors.sock\"\n"),
+        (Some(0), String::new())
+    );
+}
+
+#[test]
+fn a_station_whose_only_address_runs_a_program_needs_no_descriptor_socket() {
+    let program = "services {\n    spawn \"WX\" {\n        command \"/usr/local/bin/wx\"\n        \
+                   address ax25 \"N7LEM\"\n    }\n}\n";
+    assert_eq!(check_of(program, ""), (Some(0), String::new()));
+}
+
 #[test]
 fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    address url \"not an endpoint\"\n}\n",
+        "station {\n    id \"N7LEM\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    descriptors unix \"/run/packetd/descriptors.sock\"\n    address url \"not an endpoint\"\n}\n",
     );
     let output = spawn_stationd(&config).wait_exit(Duration::from_secs(10));
     assert!(!output.status.success(), "stationd must refuse an unusable packetd address");

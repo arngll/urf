@@ -78,6 +78,7 @@ fn the_tnc_section_says_where_packetd_is() {
         cfg.tnc,
         Some(config::TncConfig {
             control: None,
+            descriptors: None,
             address: "http://127.0.0.1:9100".parse::<crate::dial::Address>().unwrap()
         })
     );
@@ -102,6 +103,27 @@ tnc {
     assert_eq!(
         parse(over_tcp).unwrap_err().to_string(),
         "configuration does not match the schema:\n  line 1: unknown address kind \"url\" in tnc; a control address is unix"
+    );
+}
+
+#[test]
+fn the_tnc_section_says_where_packetd_passes_descriptors() {
+    let cfg = accept(
+        r#"
+station { id "N7LEM" }
+tnc {
+    address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+"#,
+    );
+    let descriptors = cfg.tnc.unwrap().descriptors;
+    assert_eq!(descriptors, Some("/run/packetd/descriptors.sock".parse().unwrap()));
+    assert_eq!(
+        parse(r#"tnc { descriptors url "http://127.0.0.1:1"; address unix "/run/s.sock" }"#)
+            .unwrap_err()
+            .to_string(),
+        "configuration does not match the schema:\n  line 1: unknown address kind \"url\" in tnc; a descriptors address is unix"
     );
 }
 

@@ -91,6 +91,10 @@ fn addresses() -> impl Strategy<Value = Vec<Address>> {
     vec(address(), 0..2)
 }
 
+fn socket_path() -> impl Strategy<Value = crate::dial::SocketPath> {
+    "(?s).{1,12}".prop_map(|path| crate::dial::SocketPath::new(path).unwrap())
+}
+
 fn daemon_address() -> impl Strategy<Value = crate::dial::Address> {
     let host = prop_oneof![
         any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
@@ -851,10 +855,11 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         station_stanza(),
         identity(),
         option::of(tls),
-        option::of((option::of("(?s).{1,12}"), daemon_address()).prop_map(|(control, address)| {
-            let control = control.map(|path| crate::dial::SocketPath::new(path).unwrap());
-            cfg::TncConfig { control, address }
-        })),
+        option::of(
+            (option::of(socket_path()), option::of(socket_path()), daemon_address()).prop_map(
+                |(control, descriptors, address)| cfg::TncConfig { control, descriptors, address },
+            ),
+        ),
         option::of(services()),
         telemetry,
         (path(), option::of(path()), option::of(Just(userd())), option::of(path())),
