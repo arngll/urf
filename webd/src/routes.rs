@@ -623,6 +623,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_public_mail_page_lists_bulletins_and_no_personal_message() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let created = jiff::Timestamp::constant(1_700_000_000, 0);
+        let new =
+            |kind, from, to, subject| urf::test_util::new_message(kind, from, to, subject, created);
+        let messages = &ts.messagesd.messages;
+        let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");
+        messages.create_message(bulletin, "Bring a generator.").unwrap();
+        let personal = new(message::Type::Personal, "W1AW", "VK2DOT", "Between us");
+        messages.create_message(personal, "Tell nobody.").unwrap();
+
+        let (status, body, _) = get_from(&app_for(&ts), "/mail").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<td>Field Day</td>"), "{body}");
+        for private in ["Between us", "W1AW", "VK2DOT"] {
+            assert!(!body.contains(private), "{private} in {body}");
+        }
+    }
+
+    #[tokio::test]
     async fn get_index_ok() {
         let (status, body) = get("/").await;
         assert_eq!(status, StatusCode::OK);
