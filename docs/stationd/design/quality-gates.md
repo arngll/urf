@@ -96,6 +96,8 @@ properties, have taken 20 minutes on a loaded machine.
 last lines of its standard error when the status is not zero. It blocks
 when that status is not zero, or when no test passed or failed. It lists
 under `not_run` each test binary with tests it ignored, and how many.
+The default nextest profile leaves out the package `interop`, whose
+tests start other programs, and `not_run` does not list it.
 
 `tools/test-test.sh` runs `tools/test.sh` on a fixture crate with one
 passing and two failing tests, one thread at a time, and requires passed
@@ -106,14 +108,16 @@ config nextest rejects (96, with the reason as the last line of its
 standard error), and for a nextest killed after one test passed (137,
 passed 1). A hung test, run with the configuration's period cut to one
 second and its limit to two, must be terminated and listed as the one
-failure (100).
+failure (100). The fixture has a package `interop` whose test fails, and
+a run of the whole workspace must leave it out.
 
 `tools/interop.sh` records nextest's status the same way and blocks on
-it. `tools/interop-test.sh` runs it on a fixture workspace of ignored
-tests, one of which kills nextest when asked. It requires the three
+it. `tools/interop-test.sh` runs it on a fixture workspace that has a
+package `interop` and some ignored unit tests, one of which kills
+nextest when asked. It requires the 39
 tests that passed before the kill to be counted and nextest status 137.
 It also runs it with a config nextest rejects (96, with its reason).
-The fixture's lsockemud has a test for each program test that runs a
+The fixture's `interop` has a test for each program test that runs a
 second time with programs built with librax25. A test that fails only in
 that pass must block the run and be listed under `built_with_librax25`,
 with none failed under `tests`.

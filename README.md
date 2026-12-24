@@ -105,6 +105,8 @@ The workspace's crates, from the bottom:
   `axinetd`, `call` (places a call through packetd) and `ether` (a
   modem with no radio, for tests).  `testkit` is what the
   live tests share.
+* `interop`: the tests that start other programs, with a test binary for
+  each peer.  `tools/interop.sh` runs them.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
   modem, `axinetd`, packetd and the services, calls the forwarding

@@ -131,5 +131,5 @@ stopping says nothing about the partner.
 for packetd and a served `messagesd`.  `stationd/src/forwards/tests.rs`
 runs stationd's side with shell scripts in the program's place.  The mail
 simulation ([quality-gates](../../stationd/design/quality-gates.md))
-runs the program's library in one process, and the live tests in
-`stationd/tests` run everything together.
+runs the program's library in one process, and the live tests of
+stationd in `interop/tests` run everything together.

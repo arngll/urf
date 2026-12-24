@@ -30,14 +30,14 @@ The tools emit JSON and exit 0 when clean, 2 when blocked.
 tools/check.sh          # compile
 tools/test.sh           # build and test the workspace
 tools/verify-build.sh   # format, clippy, doc, test: run before every commit
-tools/interop.sh        # build packetd and run the live tests against it
+tools/interop.sh        # build packetd and run the tests of interop
 ```
 
 `tools/verify-build.sh` names the test binaries that have ignored tests
-it did not run.  In stationd those are the live tests, which
-`tools/interop.sh` runs, and the simulation's seeds, which
+it did not run.  In stationd those are the simulation's seeds, which
 `tools/sim.sh` runs.  Over the whole workspace they also include
-timberwolf's GPU tests, which `tools/gpu.sh` runs.
+timberwolf's GPU tests, which `tools/gpu.sh` runs.  The live tests are
+in the package `interop`, which only `tools/interop.sh` runs.
 
 ## Configuration
 

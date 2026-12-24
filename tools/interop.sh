@@ -1,28 +1,31 @@
 #!/bin/sh
 # interop.sh — the live tests: build the workspace's binaries, build or
 # find LinBPQ, JNOS2, Direwolf, libax25, ax25-apps, ax25-tools and FPAC,
-# then run every `#[ignore]`d test that stands them up -- packetd
-# against LinBPQ, JNOS2, Direwolf and Linux in a virtual machine,
+# then run every test of the package interop, which stands them up --
+# packetd against LinBPQ, JNOS2, Direwolf and Linux in a virtual machine,
 # lsockemud against programs built with libax25, and the workspace's
 # daemons (stationd, ubbnode, kissemud, aprsd, ipgated) against a live
-# packetd.
+# packetd -- and the workspace's `#[ignore]`d unit tests.
 #
-#   tools/interop.sh [-p CRATE]...
+#   tools/interop.sh [PEER]...
+#
+# PEER is one of interop's test binaries: linbpq, jnos2, direwolf,
+# linux, libax25, fpac or ours.  With any named, only their tests run.
 #
 # Emits the same JSON shape as test.sh, nextest's status included, with
 # where it found packetd and each of the others.  Exit 0 = clean,
 # 2 = blocked: an error, a failed test, no test run, nextest exiting
 # nonzero, or a dependency missing; 1 = this script failed.
 #
-# These tests are `#[ignore]`d, so `cargo nextest run` reports them as
-# ignored rather than counting them as passed.  Nothing ran them, and a
+# The default nextest profile leaves the package interop out, so `cargo
+# nextest run` does not run these tests.  Nothing ran them, and a
 # broken one sat in the suite unnoticed, so this is what runs
-# them.
+# them, with the nextest profile named interop.
 #
-# The selection is `--run-ignored only`: every ignored test in the
-# workspace, not a list of binaries to keep in sync.  A list is the
-# thing that rots.  What is left out is named in $skip below, and each
-# skipped test is listed under `tests.skipped`:
+# The unit tests are selected with `--run-ignored only`: every ignored
+# test in the workspace, not a list of binaries to keep in sync.  A list
+# is the thing that rots.  What is left out is named in $skip below, and
+# each skipped test is listed under `tests.skipped`:
 #   - packetd's and stationd's simulation modules: their ignored tests
 #     are their seeds and the properties they do not yet hold, and
 #     tools/sim.sh runs them;
@@ -66,30 +69,35 @@ unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME PROGRAMS_BUILT_WITH
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
 skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
-needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq) | binary_id(ipgated::linbpq)'
-needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2) | binary_id(ipgated::jnos2)'
-needs_direwolf='binary_id(packetd::direwolf)'
-needs_libax25='binary_id(lsockemud::built_with_librax25) | binary_id(lsockemud::libax25) | binary_id(lsockemud::answer) | binary_id(lsockemud::datagram)'
-needs_ax25apps='binary_id(lsockemud::call) | binary_id(lsockemud::listen) | binary_id(lsockemud::netrom) | binary_id(lsockemud::rose) | binary_id(lsockemud::axctl) | binary_id(lsockemud::ax25mond) | binary_id(lsockemud::ax25rtd)'
-needs_ax25tools='binary_id(lsockemud::ax25d) | binary_id(lsockemud::beacon) | binary_id(lsockemud::user_access) | binary_id(lsockemud::user_call) | binary_id(lsockemud::axparms) | binary_id(lsockemud::axctl) | binary_id(lsockemud::nrparms) | binary_id(lsockemud::rsparms) | binary_id(lsockemud::mheardd) | binary_id(lsockemud::ax25mond) | binary_id(lsockemud::axspawn) | binary_id(lsockemud::netromd) | binary_id(lsockemud::attach) | binary_id(lsockemud::kissparms) | binary_id(lsockemud::rxecho) | binary_id(lsockemud::axwrapper) | binary_id(lsockemud::axgetput) | binary_id(lsockemud::ttylinkd)'
-needs_fakeroot='binary_id(lsockemud::ax25d) | binary_id(lsockemud::user_access) | binary_id(lsockemud::axspawn) | binary_id(lsockemud::axwrapper) | binary_id(lsockemud::axgetput) | binary_id(lsockemud::ttylinkd)'
-needs_fpac='binary_id(lsockemud::fpac)'
-needs_ax25apps_librax25='binary_id(lsockemud::built_with_librax25)'
-needs_linux_vm='binary_id(packetd::linux)'
+needs_linbpq='binary_id(interop::linbpq)'
+needs_jnos2='binary_id(interop::jnos2)'
+needs_direwolf='binary_id(interop::direwolf)'
+needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_librax25|libax25|answer|datagram)::/))'
+needs_ax25apps='(binary_id(interop::libax25) & test(/^lsockemud::(call|listen|netrom|rose|axctl|ax25mond|ax25rtd)::/))'
+needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|beacon|user_access|user_call|axparms|axctl|nrparms|rsparms|mheardd|ax25mond|axspawn|netromd|attach|kissparms|rxecho|axwrapper|axgetput|ttylinkd)::/))'
+needs_fakeroot='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|user_access|axspawn|axwrapper|axgetput|ttylinkd)::/))'
+needs_fpac='binary_id(interop::fpac)'
+needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_librax25::/))'
+needs_linux_vm='binary_id(interop::linux)'
 
 usage() {
-  jq -nc '{blocked: true, error: "usage: tools/interop.sh [-p CRATE]..."}'
+  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, libax25, fpac or ours"}'
   exit 2
 }
-packages=
-while [ $# -gt 0 ]; do
-  case $1 in
-    -p) [ $# -ge 2 ] || usage; packages="$packages -p $2"; shift 2 ;;
+selected=
+for peer in "$@"; do
+  case $peer in
+    linbpq | jnos2 | direwolf | linux | libax25 | fpac | ours)
+      selected="${selected:+$selected | }binary_id(interop::$peer)" ;;
     *) usage ;;
   esac
 done
-# Package names hold no spaces, so $packages splits as it should.
-selection=${packages:---workspace}
+if [ -n "$selected" ]; then
+  selection='-p interop'
+else
+  selection=--workspace
+  selected='package(interop)'
+fi
 
 cache=${TMPDIR:-/tmp}
 
@@ -445,8 +453,8 @@ trap '[ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop 
 [ -z "$fpac_librax25_missing" ] || unset FPAC_LIBRAX25_PREFIX
 [ -z "$linux_vm_missing" ] || unset LINUX_VM
 
-# The tests to run: everything ignored but what is skipped and what
-# waits on a missing dependency.
+# The tests to run: everything selected but what waits on a missing
+# dependency.
 waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
@@ -458,7 +466,7 @@ waiting=
 [ -z "$fpac_missing" ] || waiting="${waiting:+$waiting | }$needs_fpac"
 [ -z "$ax25apps_librax25_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps_librax25"
 [ -z "$linux_vm_missing" ] || waiting="${waiting:+$waiting | }$needs_linux_vm"
-run="not ($skip)${waiting:+ & not ($waiting)}"
+run="($selected)${waiting:+ & not ($waiting)}"
 
 programs="($needs_ax25apps | $needs_ax25tools | $needs_fpac)"
 [ -z "$fakeroot_missing" ] || programs="$programs & not ($needs_fakeroot)"
@@ -476,25 +484,40 @@ mkdir -p "$PACKETD_TEST_LOGS" || exit 1
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"; [ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop >/dev/null' EXIT HUP INT TERM
 
-# list FILTER REASON [NEEDS]: the ignored tests FILTER selects, as
+# list REASON NEEDS NEXTEST_ARG...: the tests nextest selects, as
 # {reason, test, needs} records.
 list() {
-  # shellcheck disable=SC2086
-  cargo nextest list $selection --run-ignored only -E "$1" -T oneline 2>/dev/null |
-    jq -Rc --arg reason "$2" --arg needs "${3-}" \
+  reason=$1
+  needs=$2
+  shift 2
+  cargo nextest list "$@" -T oneline 2>/dev/null |
+    jq -Rc --arg reason "$reason" --arg needs "$needs" \
       '{reason: $reason, test: .} + if $needs == "" then {} else {needs: $needs} end'
 }
 
-live_tests() {
+list_live() {
   # shellcheck disable=SC2086
-  cargo nextest run $selection --run-ignored only -E "$1" --test-threads 1 \
-    --cargo-message-format json --message-format libtest-json-plus 2>"$log"
-  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+  list "$1" "$2" $selection --profile interop -E "($selected) & ($3)"
+}
+
+run_serially() {
+  cargo nextest run "$@" --test-threads 1 \
+    --cargo-message-format json --message-format libtest-json-plus 2>>"$log"
+}
+
+nextest_record() {
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$1" \
     "$(tail -n 30 "$log" | jq -Rs .)"
 }
 
-selects_lsockemud() {
-  list 'all()' selected | grep -q '"test":"lsockemud::'
+live_tests() {
+  : >"$log"
+  # shellcheck disable=SC2086
+  run_serially $selection --profile interop -E "$1"
+}
+
+unit_tests() {
+  run_serially --workspace --run-ignored only --no-tests pass -E "not ($skip)"
 }
 
 {
@@ -504,25 +527,33 @@ selects_lsockemud() {
     "$(tail -n 30 "$log" | jq -Rs .)"
   if [ "$status" -eq 0 ]; then
     live_tests "$run"
-    if [ -z "$programs_missing" ] && selects_lsockemud; then
+    status=$?
+    if [ "$selection" = --workspace ]; then
+      unit_tests
+      units=$?
+      [ "$status" -ne 0 ] || status=$units
+    fi
+    nextest_record "$status"
+    if [ -z "$programs_missing" ] && [ -n "$(list_live selected '' "$programs")" ]; then
       (
         export PROGRAMS_BUILT_WITH=librax25
-        live_tests "$programs"
+        live_tests "($selected) & $programs"
+        nextest_record "$?"
       ) | jq -c '{reason: "built_with_librax25", message: .}'
     fi
   fi
-  list "$skip" skipped
-  [ -z "$linbpq_missing" ] || list "$needs_linbpq" missing_dependency linbpq
-  [ -z "$jnos2_missing" ] || list "$needs_jnos2" missing_dependency jnos2
-  [ -z "$direwolf_missing" ] || list "$needs_direwolf" missing_dependency direwolf
-  [ -z "$libax25_missing" ] || list "$needs_libax25" missing_dependency libax25
-  [ -z "$ax25apps_missing" ] || list "$needs_ax25apps" missing_dependency ax25apps
-  [ -z "$ax25tools_missing" ] || list "$needs_ax25tools" missing_dependency ax25tools
-  [ -z "$fakeroot_missing" ] || list "$needs_fakeroot" missing_dependency fakeroot
-  [ -z "$fpac_missing" ] || list "$needs_fpac" missing_dependency fpac
+  [ "$selection" != --workspace ] || list skipped '' --workspace --run-ignored only -E "$skip"
+  [ -z "$linbpq_missing" ] || list_live missing_dependency linbpq "$needs_linbpq"
+  [ -z "$jnos2_missing" ] || list_live missing_dependency jnos2 "$needs_jnos2"
+  [ -z "$direwolf_missing" ] || list_live missing_dependency direwolf "$needs_direwolf"
+  [ -z "$libax25_missing" ] || list_live missing_dependency libax25 "$needs_libax25"
+  [ -z "$ax25apps_missing" ] || list_live missing_dependency ax25apps "$needs_ax25apps"
+  [ -z "$ax25tools_missing" ] || list_live missing_dependency ax25tools "$needs_ax25tools"
+  [ -z "$fakeroot_missing" ] || list_live missing_dependency fakeroot "$needs_fakeroot"
+  [ -z "$fpac_missing" ] || list_live missing_dependency fpac "$needs_fpac"
   [ -z "$ax25apps_librax25_missing" ] ||
-    list "$needs_ax25apps_librax25" missing_dependency ax25apps_librax25
-  [ -z "$linux_vm_missing" ] || list "$needs_linux_vm" missing_dependency linux_vm
+    list_live missing_dependency ax25apps_librax25 "$needs_ax25apps_librax25"
+  [ -z "$linux_vm_missing" ] || list_live missing_dependency linux_vm "$needs_linux_vm"
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
   --arg direwolf "$direwolf_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \

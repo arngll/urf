@@ -488,12 +488,13 @@ table says, and the tests ask only librax25 about these calls.
 ## Testing
 
 The method is to ask both libraries the same questions.  For each group
-a C program under `librax25/tests/c` calls the functions over a table of
-inputs and prints a line for each call.  The answers are in a file
-beside it, taken from `libax25` and checked against the manual pages,
-never from librax25.  A fast test in `librax25/tests/programs` links the
-program with librax25 and compares its output with that file.  A live
-test in `lsockemud/tests/libax25.rs` links the same program with
+a C program under `interop/src/librax25/c` calls the functions over a
+table of inputs and prints a line for each call.  The answers are in a
+file beside it, taken from `libax25` and checked against the manual
+pages, never from librax25.  A test in
+`interop/tests/ours/librax25/programs` links the program with librax25
+and compares its output with that file.  A live test in
+`interop/tests/libax25/lsockemud/libax25.rs` links the same program with
 `libax25` and compares its output with the same file.  The two libraries
 agree when both tests pass.
 
@@ -510,21 +511,21 @@ writes three lines is linked with `libax25io`, whose lines arrive as
 plain text, and with librax25, whose lines a second stream of librax25's
 must decompress.
 
-The programs under `librax25/tests/c` include librax25's headers when
-they are linked with librax25 alone, and `libax25`'s when a live test
-links them with `libax25`.  The tests in
-`librax25/tests/programs/headers.rs` are about the headers themselves.
-The directory must have the headers listed above and no others.  Each
-header must compile when it is the only one included.  A program that takes the address of every function
-through the headers must link with librax25.  And each file must be
-exactly what cbindgen writes from the source, so a declaration cannot
-change and leave an old header behind.  That last test runs `cbindgen`,
-which must be installed.
+The programs under `interop/src/librax25/c` include librax25's headers
+when they are linked with librax25 alone, and `libax25`'s when a live
+test links them with `libax25`.  The tests in
+`interop/tests/ours/librax25/programs/headers.rs` are about the headers
+themselves.  The directory must have the headers listed above and no
+others.  Each header must compile when it is the only one included.  A
+program that takes the address of every function through the headers
+must link with librax25.  And each file must be exactly what cbindgen
+writes from the source, so a declaration cannot change and leave an old
+header behind.  That last test runs `cbindgen`, which must be installed.
 
-The tests in `librax25/tests/programs/install.rs` run `install.sh` into
-an empty directory and compare everything it leaves there.  They also
-build a program from what it installed, with the flags given above, and
-run it.
+The tests in `interop/tests/ours/librax25/programs/install.rs` run
+`install.sh` into an empty directory and compare everything it leaves
+there.  They also build a program from what it installed, with the flags
+given above, and run it.
 
 The lock files of serial lines are tested in a directory of the test's
 own, not in `/var/lock`.

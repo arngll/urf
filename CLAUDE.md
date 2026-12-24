@@ -128,7 +128,7 @@ The workspace uses Jujutsu (`jj`), colocated with git.
 ### Slow checks run once a day
 
 Mutation testing, TLA+, coverage, fuzzing, Kani, loom, deep property
-tests and the live interop tests never block a commit, a merge or the
+tests and the tests of `interop` never block a commit, a merge or the
 next step.  `tools/daily.sh` runs them together once a day, when the
 machine is otherwise idle; act on its report.  Never wait on one.
 
@@ -171,6 +171,7 @@ is and may depend on.
 | `lsockemud` | Linux's AX.25, NET/ROM and ROSE sockets without the kernel, served through packetd |
 | `librax25` (+ `wire`) | The C library that gives unmodified programs those sockets by asking lsockemud |
 | `testkit` | What the live tests of every program share |
+| `interop` | Every test that starts another program: a test binary for each peer (`linbpq`, `jnos2`, `direwolf`, `linux`, `libax25`, `fpac`, and `ours` for our own programs) and a module in it for each program of ours |
 
 Designs live in `docs/<project>/design/`, TLA+ models in
 `docs/<project>/formal/`.  Reference C sources: LinBPQ at
@@ -293,7 +294,7 @@ to pass.
 | Specifications | TLA+ (`tlc`) | `tla.sh`; `tla.sh --run [config]` | Every configuration in `docs/*/formal/` has a current result with the outcome its manifest expects. |
 | Simulation | seeded channel | `sim.sh` | Every seed passes; a failure names its seed. |
 | Mutation | cargo-mutants | `mutants.sh` (the change); `--run`, `--rebaseline` | The caught ratio never drops; a missed mutant is a bead or an allow-file entry with a reason. |
-| Interop | LinBPQ, JNOS2, packetd | `interop.sh [-p crate]` | Every live test passes.  Nothing else runs them. |
+| Interop | LinBPQ, JNOS2, Direwolf, Linux, libax25, FPAC, our own programs | `interop.sh [peer]` | Every test of `interop` passes.  Nothing else runs them. |
 | Decode count | WA8LMF TNC test CD, KK4HEJ tracks | `decode.sh` | No track decodes fewer frames. |
 | Channel | seeded AWGN, offset, drift | `channel.sh` | Over noise seeds 1 to 20, no case's decode total falls more than 3 sigma below its baseline; no wrong frame passes FCS unless `tools/channel-allowed.json` names it. |
 | IL2P differential | KK4HEJ il2p-test | `il2p.sh` | Every seeded packet encodes byte-identically and each coder decodes the other's output. |

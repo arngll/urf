@@ -1082,11 +1082,11 @@ reason beside it.
 
 One configuration of each kind keeps the default, so that the count of
 the figures is still run.  The live tests of an AX.25 call between two
-packetd (`packetd/tests/ax25.rs`) start their stations without the
-option.  In the simulation, the first AX.25 seeds over the faulty
-channel are also run with the default count, and seed 163 as a ROSE call
-is kept as the worked example of what the option is for: with the
-default count both links fail although every piece was delivered.
+packetd (`interop/tests/ours/packetd/ax25.rs`) start their stations
+without the option.  In the simulation, the first AX.25 seeds over the
+faulty channel are also run with the default count, and seed 163 as a
+ROSE call is kept as the worked example of what the option is for: with
+the default count both links fail although every piece was delivered.
 
 A link whose DISC is out still answers the peer, as C4.3 has it: the
 peer's DISC with UA (`AwaitingRelease::on_disc`, ukza-831.97), and
@@ -4464,49 +4464,48 @@ exercise specific SDL transition sequences by calling typed transition
 methods directly — no runtime dispatch needed in tests.  Property
 tests for frame round-tripping (parse → encode → parse = identity).
 
-**Daemon crate**: the switch, link thread and session server are
-tested with crossbeam channels in place of the modem adapter; the
-session server's tests are gRPC clients of it over loopback.  Two
-binaries stand in for hardware: `ether`, a modem with no radio in it
-(every frame transmitted on a channel reaches everyone listening on
-it, at once and without loss unless asked: `--loss channel=p` with
-`--seed` loses that share of a channel's frames by a pure function
-of the seed and the frame's number, so a run repeats exactly;
-`--link a:b` makes two channels hear each other, for partitions and
-hidden terminals; `--delay ms` holds every frame that long, with
-carrier detect up on the channel while a frame is on the air;
-`--jitter channel=ms` adds a share of that drawn for each frame, so
-frames overtake one another, and `--duplicate channel=p` delivers
-that share of frames twice, the copy with its own jitter, both
-decided by the seed as the losses are (`tests/reorder.rs` holds
-every mode to hearing its data once and in order over such a
-channel, ukza-06x); and `--udp channel=listen,a,b` relays AXIP
-datagrams between two UDP peers on a channel, impairing them as that
-channel does, which is the only way a station that speaks AXIP rather
-than this modem -- LinBPQ -- can be put on a channel that loses), and
-`call`, a client of the session
+**Daemon crate**: the switch, link thread and session server are tested
+with crossbeam channels in place of the modem adapter; the session
+server's tests are gRPC clients of it over loopback.  Two binaries stand
+in for hardware: `ether`, a modem with no radio in it (every frame
+transmitted on a channel reaches everyone listening on it, at once and
+without loss unless asked: `--loss channel=p` with `--seed` loses that
+share of a channel's frames by a pure function of the seed and the
+frame's number, so a run repeats exactly; `--link a:b` makes two
+channels hear each other, for partitions and hidden terminals;
+`--delay ms` holds every frame that long, with carrier detect up on the
+channel while a frame is on the air; `--jitter channel=ms` adds a share
+of that drawn for each frame, so frames overtake one another, and
+`--duplicate channel=p` delivers that share of frames twice, the copy
+with its own jitter, both decided by the seed as the losses are
+(`interop/tests/ours/packetd/reorder.rs` holds every mode to hearing its
+data once and in order over such a channel, ukza-06x); and
+`--udp channel=listen,a,b` relays AXIP datagrams between two UDP peers
+on a channel, impairing them as that channel does, which is the only way
+a station that speaks AXIP rather than this modem -- LinBPQ -- can be
+put on a channel that loses), and `call`, a client of the session
 interface that dials a node, sends a datagram, or prints those heard.
-packetd's own `tests/` run two or three packetd against both, one per
-protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
-`rose.rs`), with nothing in the environment: the binaries are
-Cargo's, and the logs are kept under `PACKETD_TEST_LOGS` when asked.
-What the tests share -- the child that dies with the test and
-keeps what it said, the ports nothing else holds, the log
-directory, a telnet client, and the ether, packetd and `call`
-fixtures a station test stands up -- is the `testkit` crate in
-this workspace, which stationd's live tests use by path as well, so
-the two stations' tests ask their processes questions the same
-way (ukza-1nl.64).
-`negotiate.rs` reads what two stations settle on off the wire
-through `Monitor`, which reports every frame in and out with its
-bytes: SABME, the UA, the XID each way and what it proposes, and the
-mod-128 I-frames that follow, against the same line read as mod 8,
-which does not find it.  A station told its caller is v2.0 answers the XID saying
-it can do modulo 8 and nothing more, so the call is made with SABM and
-no SABME goes out to be refused; LinBPQ sends FRMR to the XID in
-`linbpq.rs` and the SABM follows that.
+The tests in `interop/tests/ours/packetd` run two or three packetd
+against both, one per protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`,
+`arngll.rs`, `rose.rs`): the binaries are in the directory that
+`PACKETD_BIN` names, and the logs are kept under `PACKETD_TEST_LOGS`
+when asked.  What the tests share -- the child that dies with the test
+and keeps what it said, the ports nothing else holds, the log directory,
+a telnet client, and the ether, packetd and `call` fixtures a station
+test stands up -- is the `testkit` crate in this workspace, which
+stationd's live tests use by path as well, so the two stations' tests
+ask their processes questions the same way (ukza-1nl.64).
+`negotiate.rs` reads what two stations settle on off the wire through
+`Monitor`, which reports every frame in and out with its bytes: SABME,
+the UA, the XID each way and what it proposes, and the mod-128 I-frames
+that follow, against the same line read as mod 8, which does not find
+it.  A station told its caller is v2.0 answers the XID saying it can do
+modulo 8 and nothing more, so the call is made with SABM and no SABME
+goes out to be refused; LinBPQ sends FRMR to the XID in
+`interop/tests/linbpq/packetd.rs` and the SABM follows that.
 
-What `linbpq.rs` and `digipeat.rs` put to a real LinBPQ, fifteen tests:
+What `packetd.rs` and `packetd/digipeat.rs` in `interop/tests/linbpq`
+put to a real LinBPQ, fifteen tests:
 a call each way and the node's answer; a second call, which asks at
 most twice however LinBPQ answers; version negotiation; a NET/ROM
 circuit each way; all five digipeat geometries, LinBPQ repeating for
@@ -4550,60 +4549,62 @@ as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
 makes it and `--tcp-listen` takes it, each frame on the stream is a
 KISS frame of its bytes and trailer, the connection is made again when
 lost, and a frame transmitted while there is none is refused
-(`tests/axtcp.rs`, ukza-mho.3).  `--kiss-listen` serves a channel to
+(`interop/tests/ours/packetd/axtcp.rs`,
+ukza-mho.3).  `--kiss-listen` serves a channel to
 a KISS host as a KISS TNC's TCP port does, JNOS2's `winrpr` interface
 being one: each frame is a KISS data frame for TNC port 0, with no
 trailer, and a KISS command or a frame for another port is dropped
 (ukza-831.97).
 
-That shared wire form is what lets `tests/linbpq.rs` put packetd
-against LinBPQ itself, the switch these protocols came from: packetd's
-`axinetd` talks to LinBPQ's BPQAXIP port over loopback, so what is
-under test is the protocol rather than the medium.  LinBPQ is not
-built here, so these tests are `#[ignore]`d and `tools/interop.sh`
-is what runs them: it builds LinBPQ, points `LINBPQ_BIN` at it, and
-runs every ignored test in the workspace.  `verify-build.sh` reports
-the rest under `not_run`, so a clean report names what it does not
-cover.  It did not always: the tests skipped themselves and reported
-that they had passed, and one sat broken in the suite for some time
-because nothing ran it (usrv-861).  stationd's live tests, which treat
-`PACKETD_BIN` the same way, have a `tools/interop.sh` of their own.
-The test generates LinBPQ's `bpq32.cfg` and drives its
-node over its telnet port, which is how an operator would.  It has found, so far: that a caller which waits
-for a banner waits for ever (ukza-7fy.14); that a peer's FRMR to our
-SABME was ignored, at four T1 expiries a call, which is fixed above;
-and that holding N(R) back for what the session has not read reads
-as lost frames to a peer, after which LinBPQ stops accepting our
-data altogether (ukza-7fy.16, and ukza-96k.5 with it).  What crosses
-today is an AX.25 call to LinBPQ's node with its answer to a
-command, LinBPQ learning our node from our NODES broadcasts, and a
-NET/ROM circuit placed to it with its greeting coming back down.
-`tests/digipeat.rs` puts three stations in a row and calls from one
-end to the other through the middle, in every arrangement of the
-two implementations: packetd through packetd, LinBPQ through packetd both
-ways round, packetd through packetd to LinBPQ, and LinBPQ through packetd to
-packetd; packetd through LinBPQ is in `linbpq.rs` with the rest of its
-configuration.  The two repeat differently, which is the point:
-LinBPQ resolves each destination callsign to its own AXIP peer and
-so reaches both stations from one port, while packetd has a port per
-neighbor and each repeats to the other.
+That shared wire form is what lets `interop/tests/linbpq/packetd.rs` put
+packetd against LinBPQ itself, the switch these protocols came from:
+packetd's `axinetd` talks to LinBPQ's BPQAXIP port over loopback, so
+what is under test is the protocol rather than the medium.  LinBPQ is
+not built here, so these tests are in the package `interop`, which the
+default nextest profile leaves out, and `tools/interop.sh` is what runs
+them: it builds LinBPQ, points `LINBPQ_BIN` at it, and runs every test
+of that package.  `verify-build.sh` runs none of them.  A test that
+finds no `LINBPQ_BIN` fails rather than skipping itself and reporting
+that it passed, which is how one sat broken in the suite for some time
+(usrv-861).  stationd's live tests, which treat `PACKETD_BIN` the same
+way, are in `interop` too.  The test generates LinBPQ's `bpq32.cfg` and
+drives its node over its telnet port, which is how an operator would.
+It has found, so far: that a caller which waits for a banner waits for
+ever (ukza-7fy.14); that a peer's FRMR to our SABME was ignored, at four
+T1 expiries a call, which is fixed above; and that holding N(R) back for
+what the session has not read reads as lost frames to a peer, after
+which LinBPQ stops accepting our data altogether (ukza-7fy.16, and
+ukza-96k.5 with it).  What crosses today is an AX.25 call to LinBPQ's
+node with its answer to a command, LinBPQ learning our node from our
+NODES broadcasts, and a NET/ROM circuit placed to it with its greeting
+coming back down.  `interop/tests/linbpq/packetd/digipeat.rs` puts three
+stations in a row and calls from one end to the other through the
+middle, in every arrangement of the two implementations: packetd through
+packetd (in `interop/tests/ours/packetd/digipeat.rs`), LinBPQ through
+packetd both ways round, packetd through packetd to LinBPQ, and LinBPQ
+through packetd to packetd; packetd through LinBPQ is in
+`interop/tests/linbpq/packetd.rs` with the rest of its configuration.
+The two repeat differently, which is the point: LinBPQ resolves each
+destination callsign to its own AXIP peer and so reaches both stations
+from one port, while packetd has a port per neighbor and each repeats to
+the other.
 
-`tests/jnos2.rs` puts packetd against JNOS2 2.0q with VE4KLM's AX.25 2.2
-work of 2026, gated on `JNOS2_BIN` as LinBPQ's tests are on
-`LINBPQ_BIN`, and `tools/interop.sh` builds it when that is unset.
-The source is `/home/cross/reference/jnos2` (`jnos2-dev` holds only a
-subset of the same files, the XID code identical): copy its `2.0q`
-tree, unpack `jnos_ax25_v2.2_patch.3.tar` over it, make the files
-writable, copy the loose `lapb.c` (XID, 5 August 2026), `ax25dump.c`
-and `trace.c` over those, append `-DAX25_V22_Sep2017
--Wno-error=implicit-function-declaration -DLOCKDIR=\"/tmp\"` to the
-makefile's `PATCHES`, run `./configure`, change `#undef HEADLESS` to
-`#define HEADLESS` in the `config.h` it writes, and `make`.  It needs
-gcc, make and the ncurses and OpenSSL headers, all installed here.
-Each change has a reason: gcc 14 and later refuse the implicit
-declaration of `sendxid`; a serial port's UUCP lock goes in
-`/var/lock`, which only root may write; and a headless JNOS2 needs
-no terminal, where the default wants one for curses.
+`interop/tests/jnos2/packetd.rs` puts packetd against JNOS2 2.0q with
+VE4KLM's AX.25 2.2 work of 2026, gated on `JNOS2_BIN` as LinBPQ's tests
+are on `LINBPQ_BIN`, and `tools/interop.sh` builds it when that is
+unset.  The source is `/home/cross/reference/jnos2` (`jnos2-dev` holds
+only a subset of the same files, the XID code identical): copy its
+`2.0q` tree, unpack `jnos_ax25_v2.2_patch.3.tar` over it, make the files
+writable, copy the loose `lapb.c` (XID, 5 August 2026), `ax25dump.c` and
+`trace.c` over those, append
+`-DAX25_V22_Sep2017 -Wno-error=implicit-function-declaration -DLOCKDIR=\"/tmp\"`
+to the makefile's `PATCHES`, run `./configure`, change `#undef HEADLESS`
+to `#define HEADLESS` in the `config.h` it writes, and `make`.  It needs
+gcc, make and the ncurses and OpenSSL headers, all installed here.  Each
+change has a reason: gcc 14 and later refuse the implicit declaration of
+`sendxid`; a serial port's UUCP lock goes in `/var/lock`, which only
+root may write; and a headless JNOS2 needs no terminal, where the
+default wants one for curses.
 
 JNOS2's network interfaces, `winrpr`'s KISS over TCP among them,
 reach only its own TCP/IP stack, which needs a tun device to reach
@@ -4618,50 +4619,49 @@ octets (`main.c`, `nos_logfile`), so it runs from a short link in
 `varaperm` rather than `ax25perm`, since its mailbox falls from the
 AX.25 case into the VARA one.
 
-`tests/linux` puts packetd against the Linux kernel's AX.25, NET/ROM
-and ROSE: the out-of-tree modules at the commit that
+`interop/tests/linux/packetd` puts packetd against the Linux kernel's
+AX.25, NET/ROM and ROSE: the out-of-tree modules at the commit that
 `docs/design/linux-ax25-errata.md` names, in a QEMU guest whose
 directory `LINUX_VM` names, with a README there saying what the image
 holds.  `tools/linux-vm.sh` reports, starts and stops the guest.
-`tools/interop.sh` starts it when it is down, names it to the tests,
-and stops it at the end if it started it; a guest that is not there,
-does not come up or is in use by another run is a missing dependency, as
-LinBPQ is.  The guest's
-ax25ipd sends every frame to `axinetd` on the host at UDP port 10294
-and takes frames at 10193, so packetd reaches the kernel over AXUDP as
-it reaches LinBPQ.  There is one guest with one set of ports, so these
-tests are in nextest's `linux` group and run one at a time.  Each
-begins by reloading the guest's modules through the guest's own
-`up.sh`, which leaves no link, route, node or program from the test
+`tools/interop.sh` starts it when it is down, names it to the tests, and
+stops it at the end if it started it; a guest that is not there, does
+not come up or is in use by another run is a missing dependency, as
+LinBPQ is.  The guest's ax25ipd sends every frame to `axinetd` on the
+host at UDP port 10294 and takes frames at 10193, so packetd reaches the
+kernel over AXUDP as it reaches LinBPQ.  There is one guest with one set
+of ports, so these tests are in nextest's `linux` group and run one at a
+time.  Each begins by reloading the guest's modules through the guest's
+own `up.sh`, which leaves no link, route, node or program from the test
 before.  The first two frames the guest sends after `up.sh` never reach
 the host, for a reason not found, so the reset ends with four beacons.
-The guest's half of each test is `tests/linux/guest/sock.c`, a program
-of ours built in the guest against the kernel's socket interface,
-which prints each `read` on a line of its own so that record boundaries
-show.  The calls cross each way in each protocol, and the errata's
-steps under "To reproduce" are run entry by entry; the entries that
-need packets packetd does not send use a ROSE peer of the test's own,
-an AX.25 station on the channel that sends what it is told.  The
-errata document records what each test saw.  Another set of tests puts
-the guest and packetd in the same situation, such as a neighbor
-restarted, a call in progress or a call switched between two neighbors,
-and compares `/proc/net/rose`, `rose_neigh` and `rose_routes` in the
-guest with what packetd reports.
+The guest's half of each test is
+`interop/tests/linux/packetd/guest/sock.c`, a program of ours built in
+the guest against the kernel's socket interface, which prints each
+`read` on a line of its own so that record boundaries show.  The calls
+cross each way in each protocol, and the errata's steps under "To
+reproduce" are run entry by entry; the entries that need packets packetd
+does not send use a ROSE peer of the test's own, an AX.25 station on the
+channel that sends what it is told.  The errata document records what
+each test saw.  Another set of tests puts the guest and packetd in the
+same situation, such as a neighbor restarted, a call in progress or a
+call switched between two neighbors, and compares `/proc/net/rose`,
+`rose_neigh` and `rose_routes` in the guest with what packetd reports.
 
-`tests/direwolf` puts packetd against Direwolf's link layer,
-`ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it in
-`DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its channels
-to a KISS TNC over TCP, and that TNC is `axinetd`'s `--kiss-listen`
-channel, so there is no audio between the two.  Direwolf allows
-connected mode only on the channels of its own modems, so the script
-corrects its copy to allow it on a network channel too;
+`interop/tests/direwolf/packetd` puts packetd against Direwolf's link
+layer, `ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it
+in `DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its
+channels to a KISS TNC over TCP, and that TNC is `axinetd`'s
+`--kiss-listen` channel, so there is no audio between the two.  Direwolf
+allows connected mode only on the channels of its own modems, so the
+script corrects its copy to allow it on a network channel too;
 [tools.md](/docs/design/tools.md) says what the correction changes.
-`ax25_link.c` is not changed.  The test drives Direwolf from a client
-of its own on Direwolf's AGW port, which places and answers the calls
-and reads and writes the data.  Two of Direwolf's limits shape the
-harness: it takes an AGW port no higher than 49151, and it cuts a
-configuration file's path short at about a hundred characters, so the
-file goes in a short directory in `/tmp`.
+`ax25_link.c` is not changed.  The test drives Direwolf from a client of
+its own on Direwolf's AGW port, which places and answers the calls and
+reads and writes the data.  Two of Direwolf's limits shape the harness:
+it takes an AGW port no higher than 49151, and it cuts a configuration
+file's path short at about a hundred characters, so the file goes in a
+short directory in `/tmp`.
 
 What the Direwolf tests found.  Direwolf makes link state only for a
 SABM or a SABME, and it ignores an XID command from a station it has no

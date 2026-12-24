@@ -43,6 +43,8 @@ write new comment text, and style changes that make no difference.
 `tools/coverage.sh` runs the tests under `cargo llvm-cov` and prints
 total and per-file line, function and region coverage, with the least
 covered files first.  It passes its arguments to nextest as `test.sh`
-does, so `--run-ignored all` includes the live tests that start packetd.
+does.  The live tests are in the package `interop`, which the default
+nextest profile leaves out, so a run includes them only with
+`--profile interop`.
 The report never blocks a build.  A sweep asks, for each of the least
 covered files, whether the code is untested or unused.

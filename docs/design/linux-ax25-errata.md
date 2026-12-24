@@ -36,13 +36,14 @@ doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
 standards.  For each R entry and A1, the steps under "To reproduce" were
-then run on a kernel by the tests in `packetd/tests/linux/errata.rs`,
-which run the out-of-tree modules, at the commit named under Sources, in
-a virtual machine.  Where an entry needs the kernel's AX.25 port on the
-air, that port is linked over AXUDP either to packetd or to the test
-itself, which then plays the neighbor.  Each of those entries names its
-test and says what the test saw.  Whatever else an entry says of the
-kernel comes from the source alone.
+then run on a kernel by the tests in
+`interop/tests/linux/packetd/errata.rs`, which run the out-of-tree
+modules, at the commit named under Sources, in a virtual machine.  Where
+an entry needs the kernel's AX.25 port on the air, that port is linked
+over AXUDP either to packetd or to the test itself, which then plays the
+neighbor.  Each of those entries names its test and says what the test
+saw.  Whatever else an entry says of the kernel comes from the source
+alone.
 
 The libax25 and ax25-tools entries were found by reading the source at
 the commits named under Sources, which were the newest in each
@@ -427,7 +428,7 @@ three I frames with PID 0x08, the first two with information fields of
 `r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_takes_with_the_options`
 saw these three frames, the third of 189 octets.  They were sent on a
 link that packetd had established with SABME after Linux refused its XID
-with DM, which the tests in `packetd/tests/linux/rose.rs` assert.
+with DM, which the tests in `interop/tests/linux/packetd/rose.rs` assert.
 
 ## R3. One DATA packet per write, of any length, with no M bit
 
@@ -1253,7 +1254,8 @@ has no digipeater marked.
 
 **urf.**  lsockemud treats the address it is given as the kernel did,
 both with `AX25_IAMDIGI` and without it.  A test asserts the frame the
-unmodified `rsdwnlnk` sends (`lsockemud/tests/user_access.rs`).
+unmodified `rsdwnlnk` sends
+(`interop/tests/libax25/lsockemud/user_access.rs`).
 
 ## T3. A `connect` timed out with `alarm` reports the wrong error
 
@@ -1296,8 +1298,8 @@ now in progress" to the caller, who receives it without its first
 character (T7).  `rsdwnlnk` was run this way against lsockemud, by the
 test
 `rsdwnlnk_at_its_alarm_reports_einprogress_as_qualified_data_less_its_first_letter`
-in `lsockemud/tests/user_access.rs`.  On a kernel only the test program
-was run.
+in `interop/tests/libax25/lsockemud/user_access.rs`.  On a kernel only
+the test program was run.
 
 **urf.**  librax25 returns what the kernel returned.  While it waits for
 lsockemud's answer to a blocking `connect`, it keeps every signal
@@ -1351,8 +1353,8 @@ the argument as the kernel does.
 **urf.**  lsockemud reads a `long`, so `axparms` gets the result from it
 that the same build would get from a kernel.  The test is
 `axparms_passes_an_int_for_the_association_policy_where_a_long_is_read_and_is_answered_einval`
-in `lsockemud/tests/axparms.rs`.  The fix, a `long` in `associate`,
-belongs in ax25-tools.
+in `interop/tests/libax25/lsockemud/axparms.rs`.  The fix, a `long` in
+`associate`, belongs in ax25-tools.
 
 ## T5. `axparms --forward` is never compiled in
 
@@ -1385,9 +1387,10 @@ two port names.  It prints the message and 0.
 
 **urf.**  Nothing reaches lsockemud.  The test
 `axparms_built_without_forwarding_says_so_and_asks_nothing_of_lsockemud`
-in `lsockemud/tests/axparms.rs` asserts what the program prints and its
-status.  lsockemud does not offer the two requests in any case, because
-forwarding between ports belongs to packetd's configuration.
+in `interop/tests/libax25/lsockemud/axparms.rs` asserts what the program
+prints and its status.  lsockemud does not offer the two requests in any
+case, because forwarding between ports belongs to packetd's
+configuration.
 
 ## T6. `ttylinkd` reads before its table of reasons when no talk daemon answers
 
@@ -1415,8 +1418,8 @@ then the line above.
 
 **urf.**  There is nothing to do, because the fault does not involve the
 sockets that lsockemud provides.  The three tests in
-`lsockemud/tests/ttylinkd.rs`, one for each protocol, assert the text up
-to "reason: " and that a line follows it.
+`interop/tests/libax25/lsockemud/ttylinkd.rs`, one for each protocol,
+assert the text up to "reason: " and that a line follows it.
 
 ## T7. `rsdwnlnk` writes its own messages without the octet for the Q bit
 
@@ -1453,8 +1456,8 @@ first octet as the kernel does.
 the option is set, so the caller receives from it what the same build
 sends through a kernel.  The test is
 `rsdwnlnk_at_its_alarm_reports_einprogress_as_qualified_data_less_its_first_letter`
-in `lsockemud/tests/user_access.rs`.  The fix, a zero octet before each
-message, belongs in ax25-tools.
+in `interop/tests/libax25/lsockemud/user_access.rs`.  The fix, a zero
+octet before each message, belongs in ax25-tools.
 
 ## Behaviors that are not defects
 

@@ -75,8 +75,9 @@ These were checked against LinBPQ, Direwolf and the Linux kernel's
 
 **packetd:** `netrom::transport` and `router` work this way.  Property
 tests in `transport.rs` cover L4 resequencing and choke, and the tests
-over a channel that reorders and duplicates frames (`tests/reorder.rs`)
-show that a circuit's data survives such a link.
+over a channel that reorders and duplicates frames
+(`interop/tests/ours/packetd/reorder.rs`) show that a circuit's data
+survives such a link.
 
 ## WIDEn-N digipeating
 

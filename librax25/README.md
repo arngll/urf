@@ -130,13 +130,16 @@ tools/lint.sh -p librax25 -p rax25-wire
 
 The build leaves `librax25.so` and `librax25.a` in `target/release`.
 
-The tests under `tests/programs` compile the C programs in `tests/c`
-with the system's `cc`, and one test runs `cbindgen` to check that the
-headers match the source.  A test links its program with the library,
-preloads the library, or links the program statically.  It then runs the
-program and checks every result and `errno` value that the program sees.
-The program talks either to a scripted stand-in for lsockemud, or to
-lsockemud itself connected to a test double of packetd.
+The tests that run C programs are in the package `interop`, and
+`tools/interop.sh ours` runs them.  Those under
+`interop/tests/ours/librax25/programs` compile the C programs in
+`interop/src/librax25/c` with the system's `cc`, and one test runs
+`cbindgen` to check that the headers match the source.  A test links its
+program with the library, preloads the library, or links the program
+statically.  It then runs the program and checks every result and
+`errno` value that the program sees.  The program talks either to a
+scripted stand-in for lsockemud, or to lsockemud itself connected to a
+test double of packetd.
 
 ## License
 

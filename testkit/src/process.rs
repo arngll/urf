@@ -37,9 +37,9 @@ pub struct ChildGuard {
 
 /// The path in the environment variable `var`.
 ///
-/// The tests that need one of these paths are `#[ignore]`d, so if we get
-/// here somebody asked for them to run, and a missing variable is a
-/// failure to report.  If the test skipped itself instead, it would be
+/// The tests that need one of these paths run only when asked for, so if
+/// we get here somebody asked for them to run, and a missing variable is
+/// a failure to report.  If the test skipped itself instead, it would be
 /// reported as passed, and nobody would notice that it had not run.
 pub fn env_path(var: &str) -> PathBuf {
     PathBuf::from(

@@ -10,8 +10,9 @@
 # run, nextest exiting nonzero, or a doctest failing.  nextest's status
 # is under `nextest`, with the last lines of its stderr when nonzero.
 # `tests.not_run` lists the binaries with #[ignore]d tests that this run
-# left out (tools/interop.sh runs them), so a clean report says what it
-# does not cover.  tools/test-report.jq makes the report, and
+# left out, so a clean report says what it does not cover.  It does not
+# list the package interop, which the default nextest profile leaves out
+# (tools/interop.sh runs it).  tools/test-report.jq makes the report, and
 # tools/test-test.sh specifies it.
 cd "$(dirname "$0")/.." || exit 1
 top=$(jj root 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null) && cd "$top"

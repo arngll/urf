@@ -22,8 +22,9 @@ slow-timeout = { period = "60s", terminate-after = 60 }
 # and the window narrow.  The hazard belongs to
 # `free_ports`, so the filter is every packetd test in interop: one
 # added later is covered without anyone remembering to add it.
-# nextest rejects a filter naming no package; tools/test-test.sh, which
-# runs this file on a fixture, renames every package to the fixture.
+# nextest rejects a filter naming no package; tools/test-test.sh and
+# tools/interop-test.sh, which run this file on a fixture, give it a
+# package interop.
 
 [test-groups]
 stations = { max-threads = 4 }

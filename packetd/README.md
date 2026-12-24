@@ -50,10 +50,10 @@ tools/interop.sh        # build LinBPQ, JNOS2 and Direwolf, run the live tests
 ```
 
 `tools/verify-build.sh` names the test binaries that have ignored tests
-it did not run.  In packetd those are the live tests, which
-`tools/interop.sh` runs, and the simulation's seeds, which
+it did not run.  In packetd those are the simulation's seeds, which
 `tools/sim.sh` runs.  Over the whole workspace they also include
-timberwolf's GPU tests, which `tools/gpu.sh` runs.
+timberwolf's GPU tests, which `tools/gpu.sh` runs.  The live tests are
+in the package `interop`, which only `tools/interop.sh` runs.
 
 ## Configuration
 

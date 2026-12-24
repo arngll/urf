@@ -91,7 +91,7 @@ a baseline behind, the check stays blocked until it is recorded again.
 | `metrics.sh` | No function's complexity and no crate's count of exact clones rises above its baseline, and a new function is within the limits on complexity and length. |
 | `tla.sh` | Every model's configurations have a current result from TLC, and it is the one that `manifest.json` expects.  `--run` runs TLC.  With `--traces`, the traces that the paired AX.25 tests take of the code match `ax25_connected.tla`. |
 | `tla-traces.sh` | Runs `tla.sh --traces`, so that the daily run has it as a check of its own. |
-| `interop.sh` | The live tests pass: against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons. |
+| `interop.sh` | The tests of the package `interop` pass: against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons.  So do the ignored unit tests that make network devices or start packetd. |
 | `linux-vm.sh` | Reports whether the QEMU guest that the live tests against the Linux kernel run on is up, starts it, and stops it. |
 | `fuzz.sh` | Every fuzz target runs the number of executions that `fuzz.json` gives it, within its time limit and without a finding. |
 | `kani.sh` | The Kani proofs listed in `kani.json` hold. |
@@ -156,6 +156,14 @@ so two that are begun together take turns.
 `linux-vm-test.sh` is the script's specification.  It runs the script on
 a fixture directory with stubs for QEMU and ssh, and starts no guest.
 
+`interop.sh` runs the package `interop` with the nextest profile of the
+same name.  The default profile leaves that package out, so no other
+check runs its tests.  The package has a test binary for each peer, and
+`interop.sh linbpq jnos2` runs those two alone.  With no peer named, the
+script also runs the workspace's `#[ignore]`d unit tests, apart from
+the simulation's seeds, the tests that need a GPU and the known failure,
+which it lists under `tests.skipped`.
+
 `interop.sh` builds ax25-apps, ax25-tools and FPAC twice, once with
 `libax25` and once with the workspace's librax25 in its place.  It tells
 the tests where the second builds are in `AX25APPS_LIBRAX25_PREFIX`,
@@ -172,7 +180,8 @@ two apart.  `tests` counts the first pass alone, and
 `failures`, with nextest's status under `nextest`.  A failure in either
 pass blocks.  The second pass does not run when `libax25` or one of the
 second builds is missing, which blocks and is reported under `missing`,
-or when `-p` leaves lsockemud out.  The report then has no
+or when peers are named and neither `libax25` nor `fpac` is one of
+them.  The report then has no
 `built_with_librax25`.
 
 `interop.sh` has every test keep the logs of the processes it starts.
@@ -194,9 +203,9 @@ turns off gpsd, hamlib, gpiod and DNS-SD, because the tests use none of
 them, and because with DNS-SD Direwolf would announce itself on the
 local network.  `DIREWOLF_BIN`, if set, names a built `direwolf` to use
 instead.  When there is no source, or the build fails, or `DIREWOLF_BIN`
-names nothing that can be run, the script does not run
-`packetd::direwolf`.  It lists it under `tests.missing_dependency`, with
-the reason under `missing`, as it does for LinBPQ's tests.
+names nothing that can be run, the script does not run the tests of
+`interop::direwolf`.  It lists them under `tests.missing_dependency`,
+with the reason under `missing`, as it does for LinBPQ's tests.
 
 The tests run against a corrected Direwolf.  Its `NCHANNEL` command maps
 a channel to a KISS TNC reached over TCP, which lets packetd reach

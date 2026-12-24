@@ -15,18 +15,19 @@ is described here is in the
 layer, and the Linux kernel's AX.25, NET/ROM and ROSE.
 
 The kernel's protocols are the out-of-tree modules, which run in a QEMU
-guest linked to packetd over AXUDP (`packetd/tests/linux`).  Calls cross
-in both directions in each of the three protocols.  When packetd calls a
-callsign that has a listening socket, the kernel does not answer
-packetd's XID.  When packetd calls the callsign of the kernel's NET/ROM
-node, the kernel answers the XID with DM.  In both cases packetd then
-sends SABME, the kernel answers it with UA, and the link runs at modulo
-128.  The same tests reproduce the kernel's departures from the
-standards that [the errata](../design/linux-ax25-errata.md) list.
+guest linked to packetd over AXUDP (`interop/tests/linux/packetd`).
+Calls cross in both directions in each of the three protocols.  When
+packetd calls a callsign that has a listening socket, the kernel does
+not answer packetd's XID.  When packetd calls the callsign of the
+kernel's NET/ROM node, the kernel answers the XID with DM.  In both
+cases packetd then sends SABME, the kernel answers it with UA, and the
+link runs at modulo 128.  The same tests reproduce the kernel's
+departures from the standards that [the
+errata](../design/linux-ax25-errata.md) list.
 
-The Direwolf tests (`packetd/tests/direwolf`) run against a corrected
-copy of Direwolf 1.8.2.  They reach Direwolf over a network KISS
-channel, and Direwolf as released runs connected mode only on the
+The Direwolf tests (`interop/tests/direwolf/packetd`) run against a
+corrected copy of Direwolf 1.8.2.  They reach Direwolf over a network
+KISS channel, and Direwolf as released runs connected mode only on the
 channels of its own modems.  Its link layer is not changed;
 [tools.md](../design/tools.md) says what is.  A test against an
 unmodified Direwolf, over audio, has still to be written.
