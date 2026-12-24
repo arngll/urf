@@ -26,6 +26,11 @@ fn finger() {
     BUILT.get_or_init(|| cargo_build(&["--package", "urf-finger", "--bin", "finger"]));
 }
 
+fn term() {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| cargo_build(&["--package", "urf-rf-term", "--bin", "term"]));
+}
+
 fn messagesd() {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| cargo_build(&["--package", "messagesd", "--bin", "messagesd"]));
@@ -69,6 +74,7 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
     ubbnode();
     userd();
     finger();
+    term();
     messagesd();
     chatd();
     let mut args = flags.to_vec();

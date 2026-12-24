@@ -451,21 +451,31 @@ fn check_of(services: &str, tnc: &str) -> (Option<i32>, String) {
     (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
-#[test]
-fn stationd_refuses_a_tnc_without_packetds_descriptor_socket_when_ubbnode_answers_calls() {
-    let missing = (Some(1), "Error: missing required parameter: tnc.descriptors\n".to_owned());
-    assert_eq!(check_of("", ""), missing);
-    assert_eq!(
-        check_of("", "    descriptors unix \"/run/packetd/descriptors.sock\"\n"),
-        (Some(0), String::new())
-    );
+fn running_wx(attach: &str) -> String {
+    format!(
+        "services {{\n    spawn \"WX\" {{\n        command \"/usr/local/bin/wx\"\n        \
+         address ax25 \"N7LEM\"\n        attach \"{attach}\"\n    }}\n}}\n"
+    )
 }
 
 #[test]
-fn a_station_whose_only_address_runs_a_program_needs_no_descriptor_socket() {
-    let program = "services {\n    spawn \"WX\" {\n        command \"/usr/local/bin/wx\"\n        \
-                   address ax25 \"N7LEM\"\n    }\n}\n";
-    assert_eq!(check_of(program, ""), (Some(0), String::new()));
+fn stationd_refuses_a_tnc_without_packetds_descriptor_socket_when_a_program_answers_calls() {
+    let missing = (Some(1), "Error: missing required parameter: tnc.descriptors\n".to_owned());
+    for services in ["".to_owned(), running_wx("pty"), running_wx("socket"), running_wx("tty")] {
+        assert_eq!(check_of(&services, ""), missing, "{services}");
+        assert_eq!(
+            check_of(&services, "    descriptors unix \"/run/packetd/descriptors.sock\"\n"),
+            (Some(0), String::new()),
+            "{services}"
+        );
+    }
+}
+
+#[test]
+fn a_station_whose_only_address_is_the_ttylink_port_needs_no_descriptor_socket() {
+    let ttylink = "ttylink {\n    address ax25 \"N7LEM\"\n    operator {\n        \
+                   address tcp \"127.0.0.1\" 9030\n        callsign \"N7LEM\"\n        slots 1\n    }\n}\n";
+    assert_eq!(check_of(ttylink, ""), (Some(0), String::new()));
 }
 
 #[test]

@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: ISC
+
+exec "${0%/*}/ubbnode" "term $*"

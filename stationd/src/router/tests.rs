@@ -10,12 +10,14 @@ use urf::packet::double::example::{
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
+use urf::types::circuit::{Close, Received};
 use urf::types::station::testing::id;
 use urf::types::time::Clock;
 use userd_client::sessions::Sessions;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const UBBNODE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ubbnode");
+const TERM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/term");
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 
 struct Station {
@@ -57,6 +59,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     );
     let settings = Settings {
         ubbnode: UBBNODE.into(),
+        term: TERM.into(),
         services: config.services.clone().unwrap_or_default(),
         max_data_wait: Duration::ZERO,
         my_id: config.station.id,
@@ -100,6 +103,20 @@ services {
         address ax25 "N7LEM-8"
         attach "pty"
     }
+    spawn "TIP" {
+        command "/usr/local/bin/tip"
+        address ax25 "N7LEM-11"
+        attach "pty" signals=#false
+    }
+    spawn "FBB" {
+        command "/usr/local/bin/xfbbd" "-s"
+        address ax25 "N7LEM-12"
+        attach "socket"
+    }
+    spawn "DXC" {
+        command "/usr/local/bin/dxc" "--radio"
+        address ax25 "N7LEM-13"
+    }
 }
 ttylink {
     address ax25 "N7LEM-10"
@@ -108,10 +125,6 @@ ttylink {
 "#;
 
 fn served_by(serving: &Serving) -> String {
-    let program = |program: &Program| {
-        let args = program.args.iter().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
-        format!("{} {}, {}", program.path.display(), args.join(" "), program.service)
-    };
     match serving {
         Serving::Ubbnode { program: ubbnode, mode } => {
             assert_eq!(ubbnode.path, Path::new(UBBNODE));
@@ -119,14 +132,18 @@ fn served_by(serving: &Serving) -> String {
             let args: Vec<_> = ubbnode.args.iter().map(|arg| arg.to_str().unwrap()).collect();
             format!("ubbnode {} as {}, {mode:?}", args.join(" "), ubbnode.service)
         }
+        Serving::Spawned(program) => {
+            let path =
+                if program.path == Path::new(TERM) { Path::new("term") } else { &program.path };
+            let args: Vec<_> = program.args.iter().map(|arg| arg.to_str().unwrap()).collect();
+            let Program { service, attach, .. } = program;
+            format!("{} {} as {service}, {attach:?}", path.display(), args.join(" "))
+        }
         Serving::Stationd(answerer) => match answerer {
             Answerer::Barred => "barred".to_owned(),
             Answerer::Sftp => "sftp".to_owned(),
             Answerer::Operator(_) => "ttylink operator".to_owned(),
             Answerer::TtyLink(_) => "ttylink".to_owned(),
-            Answerer::Program(spawned) => {
-                format!("{}, {:?}", program(spawned), spawned.attach)
-            }
         },
     }
 }
@@ -161,7 +178,14 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
         ("KZ2X-7", "N7LEM-4", "ubbnode chat as chat, Cooked"),
         ("KZ2X-7", "N7LEM-6", "ubbnode convers as convers, Cooked"),
         ("KZ2X-7", "N7LEM-7", "ubbnode gateway DX as gateway, Cooked"),
-        ("KZ2X-7", "N7LEM-8", "/usr/local/bin/wx --raw, WX, Pty { signals: true }"),
+        ("KZ2X-7", "N7LEM-8", "term pty -- /usr/local/bin/wx --raw as WX, Pty { signals: true }"),
+        (
+            "KZ2X-7",
+            "N7LEM-11",
+            "term pty --no-signals -- /usr/local/bin/tip as TIP, Pty { signals: false }",
+        ),
+        ("KZ2X-7", "N7LEM-12", "term socket -- /usr/local/bin/xfbbd -s as FBB, Socket"),
+        ("KZ2X-7", "N7LEM-13", "/usr/local/bin/dxc --radio as DXC, Tty"),
         ("KZ2X-7", "N7LEM-10", "ttylink"),
         ("VK2DOT", "N7LEM-4", "chat link"),
         ("VK2DOT", "N7LEM-6", "ubbnode convers as convers, Cooked"),
@@ -190,6 +214,8 @@ async fn a_caller_from_the_internet_is_never_taken_for_a_link() {
     for (caller, wanted, service, expected) in [
         ("VK2DOT", Wanted::Session, "chat", "ubbnode chat as chat, Cooked"),
         ("KZ2X", Wanted::Session, "telnet", "ubbnode node as node, Cooked"),
+        ("KZ2X", Wanted::Session, "WX", "/usr/local/bin/wx --raw as WX, Pty { signals: true }"),
+        ("KZ2X", Wanted::Session, "FBB", "/usr/local/bin/xfbbd -s as FBB, Socket"),
         ("KZ2X", Wanted::Sftp, "ssh", "sftp"),
         ("N7LEM", Wanted::Operator(operator), "ttylink", "ttylink operator"),
         ("G4KLX", Wanted::Session, "telnet", "barred"),
@@ -335,22 +361,67 @@ async fn a_call_that_packetd_does_not_hand_over_is_rejected_and_starts_nothing()
     assert!(!station.has_started());
 }
 
-#[tokio::test]
-async fn a_call_for_another_program_is_answered_and_relayed() {
-    let kdl = r#"
-station { id "KZ2X" }
-services {
-    spawn "HI" {
-        command "/bin/sh" "-c" "echo hello; read line"
-        address ax25 "KZ2X-7"
-        attach "socket"
-    }
+fn running(command: &str, attach: &str) -> String {
+    format!(
+        "station {{ id \"KZ2X\"; }}\nservices {{\n    spawn \"HI\" {{\n        \
+         command {command}\n        address ax25 \"KZ2X-7\"\n        \
+         address tcp \"127.0.0.1\" 8010\n        attach \"{attach}\"\n    }}\n}}\n"
+    )
 }
-"#;
-    let station = OnTheAir::new(kdl, |_| {}).await;
+
+async fn is_handed_over(station: &OnTheAir, started: &str) {
     station.packetd.rings(0, ax25_caller());
-    station.is_sent("hello\n").await;
-    assert_eq!((station.packetd.hands(), station.packetd.answers().len()), (vec![], 1));
+    assert_eq!(station.started().await, started);
+    assert_eq!((station.packetd.hands().len(), station.packetd.answers()), (1, vec![]));
+    let listed = station.sessions.list().await.unwrap();
+    let services: Vec<_> = listed.iter().map(|session| session.service.as_str()).collect();
+    assert_eq!(services, ["HI"]);
+}
+
+#[tokio::test]
+async fn a_call_for_a_program_that_knows_nothing_of_packetd_is_handed_to_term_unanswered() {
+    let station = OnTheAir::new(&running("\"/usr/local/bin/hi\" \"73\"", "socket"), |_| {}).await;
+    let started = "term socket -- /usr/local/bin/hi 73 W1AW-5 AX.25 true true 1\n";
+    is_handed_over(&station, started).await;
+}
+
+#[tokio::test]
+async fn a_call_for_a_program_that_controls_its_own_terminal_is_handed_to_the_program() {
+    let station = OnTheAir::new(&running(&format!("\"{UBBNODE}\" \"73\""), "tty"), |_| {}).await;
+    is_handed_over(&station, "73 W1AW-5 AX.25 true true 1\n").await;
+}
+
+#[tokio::test]
+async fn a_telnet_caller_of_the_same_program_is_relayed_to_it_by_stationd() {
+    let script = "\"/bin/sh\" \"-c\" \"echo hello $URF_REMOTE_USER; read line; echo $line\"";
+    let station = station(&running(script, "socket"), Path::new("/nonexistent/station.kdl"));
+    let (mut ours, circuit) = urf::circuit::pair(4);
+    let offer = Offer {
+        login: Login::Telnet { authenticated: true, local_echo: false },
+        service: Name::given("HI"),
+        local: "127.0.0.1:8010".parse().unwrap(),
+        remote: None,
+        user: id("KZ2X"),
+        circuit,
+        answered: None,
+    };
+    station.router.offered(offer).await;
+    hears(&mut ours, "hello KZ2X\n").await;
+    ours.send(Bytes::from_static(b"73\n")).await.unwrap();
+    hears(&mut ours, "73\n").await;
+    let closed = tokio::time::timeout(WITHIN, ours.recv()).await.unwrap();
+    assert_eq!(closed, Ok(Received::Closed(Close::normal())));
+}
+
+async fn hears(circuit: &mut Circuit, expected: &str) {
+    let mut heard = Vec::new();
+    while heard.len() < expected.len() {
+        match tokio::time::timeout(WITHIN, circuit.recv()).await.unwrap() {
+            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+            other => panic!("{other:?} before {expected:?}"),
+        }
+    }
+    assert_eq!(heard, expected.as_bytes());
 }
 
 #[tokio::test]

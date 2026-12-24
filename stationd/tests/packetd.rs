@@ -271,10 +271,10 @@ async fn hears_until(circuit: &mut Circuit<Ax25>, end: &str) -> Result<String, S
     Ok(heard)
 }
 
-async fn at_the_node_prompt(client: &Handle) -> Result<Circuit<Ax25>, String> {
+async fn greeted(client: &Handle, called: &str, greeting: &str) -> Result<Circuit<Ax25>, String> {
     let id = |call| station::Id::parse(call).unwrap();
     let dial = ax25::Dial {
-        destination: id("N7LEM"),
+        destination: id(called),
         ssid: None,
         via: ax25::Path::DIRECT,
         port: None,
@@ -288,9 +288,36 @@ async fn at_the_node_prompt(client: &Handle) -> Result<Circuit<Ax25>, String> {
         .await
         .map_err(|_| "the call was not answered in time".to_owned())?
         .map_err(|why| why.to_string())?;
-    let greeting = hears_until(&mut circuit, "N7LEM > ").await?;
-    assert_eq!(greeting, "N7LEM > ");
+    assert_eq!(hears_until(&mut circuit, greeting).await?, greeting);
     Ok(circuit)
+}
+
+async fn greeted_in_time(
+    stations: &Stations,
+    client: &Handle,
+    called: &str,
+    greeting: &str,
+) -> Circuit<Ax25> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match greeted(client, called, greeting).await {
+            Ok(circuit) => return circuit,
+            Err(why) => assert!(
+                Instant::now() < deadline,
+                "{why}\nstationd said:\n{}\n{}",
+                stations.stationd_log(),
+                stations.packetd_logs()
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn kill_stationd(stations: &mut Stations) {
+    for mut stationd in stations.stationds.drain(..) {
+        assert_eq!(stationd.try_wait(), None, "{}", stationd.output_so_far());
+        drop(stationd);
+    }
 }
 
 #[test]
@@ -302,24 +329,8 @@ fn a_caller_at_the_node_prompt_is_still_answered_after_stationd_is_killed() {
     runtime.block_on(async {
         let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
         let client = Handle::register(channel).await.unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut circuit = loop {
-            match at_the_node_prompt(&client).await {
-                Ok(circuit) => break circuit,
-                Err(why) => assert!(
-                    Instant::now() < deadline,
-                    "{why}\nstationd said:\n{}\n{}",
-                    stations.stationd_log(),
-                    stations.packetd_logs()
-                ),
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        };
-
-        for mut stationd in stations.stationds.drain(..) {
-            assert_eq!(stationd.try_wait(), None, "{}", stationd.output_so_far());
-            drop(stationd);
-        }
+        let mut circuit = greeted_in_time(&stations, &client, "N7LEM", "N7LEM > ").await;
+        kill_stationd(&mut stations);
 
         circuit.send("VERSION\r".into()).await.unwrap();
         assert_eq!(
@@ -330,6 +341,48 @@ fn a_caller_at_the_node_prompt_is_still_answered_after_stationd_is_killed() {
         );
         circuit.send("BYE\r".into()).await.unwrap();
         assert_eq!(hears_until(&mut circuit, "\r").await, Ok("73 de unode\r".to_owned()));
+        let ended = tokio::time::timeout(Duration::from_secs(10), circuit.recv()).await;
+        assert!(matches!(ended, Ok(Received::Closed(_))), "{ended:?}");
+    });
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_caller_of_a_program_on_a_terminal_is_still_answered_after_stationd_is_killed() {
+    let mut stations = Stations::new(Bins::from_env());
+    let modem = stations.ether(&["2m"]);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    stations.packetd("VK2DOT", "2m", &modem, |s| s);
+    let echoes = r#"
+spawn "WX" {
+    command "/bin/sh" "-c" "printf 'where? '; while read place; do printf 'rain at %s\\nwhere? ' \"$place\"; done"
+    address ax25 "N7LEM-4"
+    attach "pty"
+}
+"#;
+    stations.stationd_as("N7LEM", &a, "", echoes);
+    let sessions = stations.sessions(1);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let client = Handle::register(channel).await.unwrap();
+        let mut circuit = greeted_in_time(&stations, &client, "N7LEM-4", "where? ").await;
+        circuit.send("Lerwick\r".into()).await.unwrap();
+        assert_eq!(
+            hears_until(&mut circuit, "where? ").await,
+            Ok("rain at Lerwick\r\nwhere? ".to_owned())
+        );
+
+        kill_stationd(&mut stations);
+
+        circuit.send("Unst\r".into()).await.unwrap();
+        assert_eq!(
+            hears_until(&mut circuit, "where? ").await,
+            Ok("rain at Unst\r\nwhere? ".to_owned()),
+            "{}",
+            stations.packetd_logs()
+        );
+        circuit.send("\x04".into()).await.unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(10), circuit.recv()).await;
         assert!(matches!(ended, Ok(Received::Closed(_))), "{ended:?}");
     });
