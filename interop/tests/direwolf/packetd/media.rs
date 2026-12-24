@@ -92,7 +92,7 @@ fn over_a_network_tnc(bins: &Bins, dir: &Path, lost: Option<Lost>) -> Joined {
 }
 
 fn over_audio(bins: &Bins, dir: &Path, mode: Mode) -> Joined {
-    let modems = Modems::start(bins, dir, &Channel { name: PORT, mode });
+    let modems = Modems::start(bins, dir, &Channel { name: PORT, mode, direwolf_options: &[] });
     let agw = Agw::registered(modems.agw_at(), AUDIO_CHANNEL, DIREWOLF, modems::PATIENCE);
     let modem = modems.timberwolf_at().clone();
     Joined { modem, agw, patience: modems::PATIENCE, programs: Programs::Audio(modems) }

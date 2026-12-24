@@ -12,6 +12,7 @@ use urf_protocol::netrom::Opcode;
 
 use interop::packetd::station;
 
+#[derive(Clone, Copy)]
 pub struct Sent<'a> {
     pub from: &'a str,
     pub to: &'a str,

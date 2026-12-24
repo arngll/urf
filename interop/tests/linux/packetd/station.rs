@@ -7,21 +7,25 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 use urf::types::ax25::Frame;
+use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::monitor::{self, Observed};
 
 use testkit::packetd::Bins;
 
 use interop::guest::Guest;
+use interop::modems::{self, Channel, Modems};
 use interop::packetd::{
-    Address, Axinetd, ChildGuard, LogDir, Packetd, Station, bins, log_dir, log_says, station, tail,
-    watch,
+    Address, Axinetd, ChildGuard, LogDir, Packetd, Station, ax25_ui, bins, client_at, log_dir,
+    log_says, station, tail, watch,
 };
 
 pub const CALL: &str = "K1URF";
 pub const PORT: &str = "linux";
+pub const DIREWOLF_PORT: &str = "VM1LNX-8";
 
 const AXUDP_HOST: u16 = 10294;
 const AXUDP_GUEST: u16 = 10193;
+const AFSK1200_HDLC: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
 const QUIET: Duration = Duration::from_secs(2);
 const LONGEST_DRAIN: Duration = Duration::from_secs(60);
 
@@ -42,6 +46,11 @@ fn ax25_frame(observed: Observed) -> Option<Frame> {
     }
 }
 
+enum Joined {
+    OverAxudp(ChildGuard),
+    OverAudio(Modems),
+}
+
 pub struct GuestAndPacketd {
     pub guest: Guest,
     pub sessions: String,
@@ -49,7 +58,8 @@ pub struct GuestAndPacketd {
     frames: Receiver<Observed>,
     dir: LogDir,
     _packetd: Packetd,
-    _axinetd: ChildGuard,
+    joined: Joined,
+    patience: Duration,
 }
 
 impl GuestAndPacketd {
@@ -58,25 +68,56 @@ impl GuestAndPacketd {
         let bins = bins();
         let (axinetd, modem) = axudp(&bins, &dir);
         let station = configured(Station::new(CALL, &modem).port(PORT, PORT));
-        let packetd = Packetd::serving(&bins, &dir, "k1urf", &station);
+        let patience = Duration::from_secs(60);
+        Self::serving(guest, dir, &bins, &station, Joined::OverAxudp(axinetd), patience)
+    }
+
+    pub fn over_audio() -> Self {
+        let dir = log_dir();
+        let bins = bins();
+        let channel = Channel { name: PORT, mode: AFSK1200_HDLC, direwolf_options: &["-p"] };
+        let modems = Modems::start(&bins, &dir, &channel);
+        let guest = modems.guest().clone();
+        guest.script("attach.sh", &[&modems.kiss_terminal(), DIREWOLF_PORT]);
+        let station = Station::new(CALL, modems.timberwolf_at()).port(PORT, PORT);
+        Self::serving(guest, dir, &bins, &station, Joined::OverAudio(modems), modems::PATIENCE)
+    }
+
+    fn serving(
+        guest: Guest,
+        dir: LogDir,
+        bins: &Bins,
+        station: &Station,
+        joined: Joined,
+        patience: Duration,
+    ) -> Self {
+        let packetd = Packetd::serving(bins, &dir, "k1urf", station);
         let sessions = packetd.sessions.url();
         let runtime = Runtime::new().unwrap();
         let frames = runtime.block_on(watch(&sessions));
         packetd.start_ports();
-        Self { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
+        Self { guest, sessions, runtime, frames, dir, _packetd: packetd, joined, patience }
     }
 
     pub fn within<T>(&self, what: &str, future: impl Future<Output = T>) -> T {
+        let patience = self.patience;
         self.runtime
-            .block_on(async { tokio::time::timeout(Duration::from_secs(60), future).await })
-            .unwrap_or_else(|_| panic!("{what} did not finish within a minute\n{}", self.log()))
+            .block_on(async { tokio::time::timeout(patience, future).await })
+            .unwrap_or_else(|_| panic!("{what} did not finish within {patience:?}\n{}", self.log()))
+    }
+
+    pub fn packetd_sends_ui(&self, dst: &str, info: &'static [u8]) {
+        let client = self.within("the registration", client_at(&self.sessions));
+        let sent = self.within("packetd's UI frame", client.send(ax25_ui(dst, CALL, PORT, info)));
+        sent.expect("packetd takes the UI frame");
     }
 
     pub fn frames_until(&mut self, enough: impl Fn(&[Frame]) -> bool) -> Vec<Frame> {
+        let patience = self.patience;
         let mut seen = Vec::new();
         let frames = &mut self.frames;
         let drained = self.runtime.block_on(async {
-            tokio::time::timeout(LONGEST_DRAIN, async {
+            tokio::time::timeout(patience, async {
                 while !enough(&seen) {
                     let observed = frames.recv().await.expect("packetd's monitor");
                     seen.extend(ax25_frame(observed));
@@ -112,6 +153,10 @@ impl GuestAndPacketd {
     }
 
     pub fn log(&self) -> String {
-        format!("packetd:\n{}", tail(&self.dir.join("k1urf.log")))
+        let packetd = format!("packetd:\n{}", tail(&self.dir.join("k1urf.log")));
+        match &self.joined {
+            Joined::OverAxudp(axinetd) => format!("{packetd}\naxinetd:\n{}", axinetd.tail()),
+            Joined::OverAudio(modems) => format!("{packetd}\n{}", modems.log()),
+        }
     }
 }

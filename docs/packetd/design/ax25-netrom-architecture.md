@@ -4650,6 +4650,17 @@ same situation, such as a neighbor restarted, a call in progress or a
 call switched between two neighbors, and compares `/proc/net/rose`,
 `rose_neigh` and `rose_routes` in the guest with what packetd reports.
 
+The tests in `interop/tests/linux/packetd/audio.rs` reach the kernel
+over audio.  timberwolf and Direwolf run in the guest, as they do for
+the tests over audio described below, and Direwolf's own link layer
+takes no part.  Direwolf is started with `-p`, so that it offers its
+KISS TNC on a pseudo-terminal, and `kissattach` puts a second port of
+the kernel's, `dw0` with the address VM1LNX-8, on that terminal.  This
+is how a station that uses Direwolf as a sound card TNC for Linux is
+built.  A call crosses each way and so does a UI frame, at 1200 bit/s
+with plain HDLC.  The tests wait as long as the others over audio, and
+for the same reason do not assert every frame.
+
 `interop/tests/direwolf/packetd` puts packetd against Direwolf's link
 layer, `ax25_link.c`.  `tools/interop.sh` builds Direwolf and names it
 in `DIREWOLF_BIN`.  Direwolf's `NCHANNEL` command maps one of its

@@ -23,7 +23,10 @@ kernel's NET/ROM node, the kernel answers the XID with DM.  In both
 cases packetd then sends SABME, the kernel answers it with UA, and the
 link runs at modulo 128.  The same tests reproduce the kernel's
 departures from the standards that [the
-errata](../design/linux-ax25-errata.md) list.
+errata](../design/linux-ax25-errata.md) list.  In AX.25 alone, a call
+and a UI frame also cross in each direction over audio, with timberwolf
+as packetd's modem and the kernel attached to Direwolf's KISS terminal
+(`packetd/audio.rs`).
 
 Most of the Direwolf tests (`interop/tests/direwolf/packetd`) run
 against a corrected copy of Direwolf 1.8.2.  They reach Direwolf over a

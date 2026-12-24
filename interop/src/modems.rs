@@ -18,9 +18,11 @@ const AGW_PORT: u16 = 8000;
 pub struct Channel<'a> {
     pub name: &'a str,
     pub mode: Mode,
+    pub direwolf_options: &'a [&'a str],
 }
 
 pub struct Modems {
+    guest: Guest,
     _forwards: [ChildGuard; 2],
     timberwolf: Program,
     direwolf: Program,
@@ -40,12 +42,25 @@ impl Modems {
             guest.forward_socket(TIMBERWOLF_SOCKET, &socket, &dir.join("timberwolf-ssh.log"));
         let (to_agw, agw) = guest.forward_port(AGW_PORT, &dir.join("agw-ssh.log"));
         Self {
+            guest,
             _forwards: [to_timberwolf, to_agw],
             timberwolf,
             direwolf,
             modem: Address::Unix(socket),
             agw,
         }
+    }
+
+    pub fn guest(&self) -> &Guest {
+        &self.guest
+    }
+
+    pub fn kiss_terminal(&self) -> String {
+        const AVAILABLE: &str = "Virtual KISS TNC is available on ";
+        self.direwolf.wait_for(AVAILABLE);
+        let printed = self.direwolf.output();
+        let path = printed.lines().find_map(|line| line.split_once(AVAILABLE)?.1.split(' ').next());
+        path.unwrap_or_else(|| panic!("Direwolf named no pseudo-terminal: {printed:?}")).to_owned()
     }
 
     pub fn timberwolf_at(&self) -> &Address {
@@ -116,8 +131,8 @@ fn direwolf(guest: &Guest, channel: &Channel<'_>) -> Program {
         "ADEVICE plughw:Loopback,1,0\nARATE 48000\nACHANNELS 1\nCHANNEL 0\nMODEM {baud}\n{transmits}AGWPORT {AGW_PORT}\nKISSPORT 0\n"
     );
     let config = guest.write_file("direwolf.conf", &config);
-    guest.start(
-        "direwolf",
-        &["stdbuf", "-oL", "direwolf", "-c", config.as_str(), "-t", "0", "-d", "c"],
-    )
+    let mut command =
+        vec!["stdbuf", "-oL", "direwolf", "-c", config.as_str(), "-t", "0", "-d", "c"];
+    command.extend(channel.direwolf_options);
+    guest.start("direwolf", &command)
 }
