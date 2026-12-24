@@ -2769,7 +2769,7 @@ radio.  Uses PID 0x01 (`X25Plp`) on AX.25 I-frames and UI frames.
 Reference: Linux kernel `net/rose/`, ITU-T X.25 spec, and ROSE's
 informal specification, T. Moulton W2VY, "The ROSE X.25 Packet
 Switch", ARRL/CRRL Computer Networking Conference 1989
-(`docs/specs/rose-cnc1989-w2vy.pdf`).  B. Pidoux F6BVP, "ROSE packet
+(`docs/packetd/specs/rose-cnc1989-w2vy.pdf`).  B. Pidoux F6BVP, "ROSE packet
 layer: a descriptive specification" (`/home/cross/reference/rose-spec`,
 <https://github.com/f6bvp/rose-spec>) describes what the RATS switch
 and the kernel do on the air, checked against a day's capture, and
@@ -3150,7 +3150,7 @@ out of order for one marked or with no link to be had and network
 congestion for no free channel, with the diagnostics in the table
 below.  The
 neighbors after it are the call's alternatives, as W2VY's switch
-keeps them (`docs/specs/rose-cnc1989-w2vy.pdf`, Routing): a CLEAR
+keeps them (`docs/packetd/specs/rose-cnc1989-w2vy.pdf`, Routing): a CLEAR
 REQUEST from the neighbor the call was sent to, before CALL ACCEPTED,
 for a network-level cause -- "No Path", which is not obtainable, the
 cause a loop and a missing route are cleared with, or out of order
@@ -3189,7 +3189,7 @@ node places (Linux passes over a failed neighbor only for a call it
 places, `rose_get_neigh`), until the `out-of-order` period has passed
 or its link comes up.  A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
-numbers them (`docs/specs/rose-cnc1989-w2vy.pdf`), so that two calls
+numbers them (`docs/packetd/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.
 The clear for a call this node cannot carry says why by its cause and
 diagnostic.  Each pair is the one the descriptive specification, W2VY's
@@ -4120,7 +4120,7 @@ client: it is the calling party of the call, beside this node's X.121
 address (`connect_rose`, `--from`).
 
 **User access.**  A user with a plain TNC reaches the network as W2VY's
-switch lets one (`docs/specs/rose-cnc1989-w2vy.pdf`, Addressing and
+switch lets one (`docs/packetd/specs/rose-cnc1989-w2vy.pdf`, Addressing and
 applications): `C VE7APU V N2DSY-3,3020,617385` names the switch as a
 digipeater and the called address after it, a four-digit DNIC field,
 when there is one, merged with the address field that follows.  When
