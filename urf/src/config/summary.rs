@@ -586,6 +586,35 @@ lsockemud {
     }
 
     #[test]
+    fn the_summary_says_when_lsockemud_refuses_routing_updates() {
+        let got = |line: &str| {
+            lines(&format!(
+                "station {{ id \"KZ2X\" }}\n\
+                 tnc {{ address unix \"/run/packetd/sessions.sock\" }}\n\
+                 lsockemud {{\n    user 1000 \"KZ2X\"\n    {line}\n}}\n"
+            ))
+        };
+        let allowed = [
+            "station: KZ2X",
+            "tnc: unix:/run/packetd/sessions.sock",
+            "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
+            "lsockemud user 1000 KZ2X",
+        ];
+        assert_eq!(got(""), allowed);
+        assert_eq!(got("allow_routing_updates #true"), allowed);
+        assert_eq!(
+            got("allow_routing_updates #false"),
+            [
+                "station: KZ2X",
+                "tnc: unix:/run/packetd/sessions.sock",
+                "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
+                "lsockemud refuses routing updates",
+                "lsockemud user 1000 KZ2X",
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_says_how_long_a_shutdown_waits_when_it_is_not_a_minute() {
         let got = |line: &str| lines(&format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n"));
         assert_eq!(got("shutdown_grace \"60s\""), ["station: N7LEM", "tnc: not attached"]);

@@ -15,6 +15,7 @@ use crate::types::station::testing::id;
 use crate::types::{interface, port, rose, station};
 
 const DESIGN: &str = r#"socket "/run/lsockemud/lsockemud.sock"
+allow_routing_updates #true
 interface "ax0" {
     ax25 {
         port "vhf"
@@ -68,6 +69,7 @@ fn rose(name: &str, address: &str) -> String {
 fn the_designs_configuration_parses() {
     let expected = Config {
         socket: "/run/lsockemud/lsockemud.sock".into(),
+        allow_routing_updates: true,
         interfaces: vec![
             Interface {
                 name: name("ax0"),
@@ -119,6 +121,31 @@ fn stationd_gives_lsockemud_the_stanza_as_it_was_read_and_packetds_control_socke
         format!(
             "lsockemud {{\n    control \"unix\" \"/run/packetd-control/control.sock\"\n{indented}}}\n"
         )
+    );
+}
+
+#[test]
+fn lsockemud_is_told_that_routing_updates_are_forbidden_and_still_given_the_control_socket() {
+    let control = "/run/packetd-control/control.sock".parse().unwrap();
+    assert_eq!(
+        parse("allow_routing_updates #false\n").unwrap().stanza(&control),
+        "lsockemud {\n    control \"unix\" \"/run/packetd-control/control.sock\"\n    \
+         socket \"/run/lsockemud/lsockemud.sock\"\n    allow_routing_updates #false\n}\n"
+    );
+}
+
+#[test]
+fn routing_updates_are_allowed_unless_the_configuration_forbids_them() {
+    assert!(parse("").unwrap().allow_routing_updates);
+    assert!(parse("allow_routing_updates #true\n").unwrap().allow_routing_updates);
+    assert!(!parse("allow_routing_updates #false\n").unwrap().allow_routing_updates);
+}
+
+#[test]
+fn whether_routing_updates_are_allowed_is_a_boolean() {
+    assert_eq!(
+        error("allow_routing_updates \"no\"\n"),
+        "allow_routing_updates = \"no\": expected #true or #false"
     );
 }
 
@@ -365,7 +392,7 @@ fn a_neighbor_reads_as_it_is_configured() {
 fn configuration_like() -> impl Strategy<Value = String> {
     vec(
         prop_oneof![
-            "(address|control|unix|socket|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
+            "(address|control|unix|socket|allow_routing_updates|#true|#false|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
             "\"[ -~]{0,12}\"",
             "\"[A-Z0-9]{1,6}(-[0-9]{1,2})?\"",
             "[0-9]{1,11}",
@@ -418,9 +445,10 @@ pub(in crate::config) fn configurations() -> impl Strategy<Value = Config> {
     let users = btree_map(0..u32::MAX, any::<station::Id>(), 0..4).prop_map(|users| {
         users.into_iter().map(|(uid, id)| User { uid: Uid::from_raw(uid), id }).collect::<Vec<_>>()
     });
-    ("(?s).{1,12}", interfaces(), users, neighbors()).prop_map(
-        |(socket, interfaces, users, neighbors)| Config {
+    ("(?s).{1,12}", any::<bool>(), interfaces(), users, neighbors()).prop_map(
+        |(socket, allow_routing_updates, interfaces, users, neighbors)| Config {
             socket: socket.into(),
+            allow_routing_updates,
             interfaces,
             users,
             neighbors,

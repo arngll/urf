@@ -497,6 +497,7 @@ mod tests {
         };
         let lsockemud = |address| config::lsockemud::Config {
             socket: "/run/lsockemud/lsockemud.sock".into(),
+            allow_routing_updates: true,
             interfaces: vec![interface(address)],
             users: Vec::new(),
             neighbors: Default::default(),
