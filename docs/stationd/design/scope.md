@@ -19,6 +19,7 @@ explicitly not a goal.
 | Protocol | packetd | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  Its state is restricted to the protocol state machines. |
 | Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols.  It implements telnet and SSH and accepts incoming RF sessions from packetd.  It owns the session and its semantics (endpoints, registry, auth), routes each caller by destination, and spawns a program for the session.  It also hosts what is long-running: the chat and CONVERS conferences and their links, forwarding, beacons, and the station's HTTP/HTTPS (web app and terminal) and other Internet servers. |
 | Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It answers a call over the air itself, or holds the session on standard input and output, and reaches the station's services through the station socket. |
+| Application | `term` | Answers a call over the air for a program that has no packetd client, and runs that program on a PTY or a socket.  stationd starts one for each such call. |
 
 [session-manager.md](session-manager.md) describes the session and
 application layers.
@@ -89,7 +90,8 @@ LinBPQ and decided per command, with a bias toward convention.
 
 * **TTY discipline** is configured per service.  A service's program is
   attached to a Unix domain socket with stationd's built-in TTY
-  discipline, to a raw Unix domain socket, or to a fresh PTY.  Details
+  discipline, to a raw Unix domain socket, or to a fresh PTY.  Over the
+  air `term` provides the socket or PTY.  Details
   are in [session-manager.md](session-manager.md) 4.1.1.
 * **Naming.**  The session daemon is `stationd`, and the programs that
   plug into it have their own names (the node/BBS/mail application is

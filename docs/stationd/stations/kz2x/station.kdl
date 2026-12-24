@@ -49,14 +49,14 @@ services {
     // axtip is not in the way any more.  It existed to pull the
     // caller's callsign and protocol off the socket and hand axpad a
     // pseudo-tty, and axpad itself buffered output into packets worth
-    // sending.  stationd's TTY does the pty and the buffering for every
-    // session, and hands the program its caller in the environment --
-    // CALLSIGN, NODE, PROTOCOL, REMOTE, PORT, AUTHENTICATED, ROLES,
-    // PACLEN -- so axpad is spawned directly.
+    // sending.  term does the pty for a call over the air, and stationd
+    // gives the program its caller in the environment -- URF_REMOTE_USER,
+    // URF_PROTOCOL -- so axpad is spawned directly.
     spawn "TIP" {
         command "/opt/local/sbin/axpad"
         address ax25 "KZ2X-1"
         address netrom "KZPAD" quality=235
+        attach "pty"
     }
 
     // The CONVERS conference, which NOS and JNOS speak.  KZ2X-7

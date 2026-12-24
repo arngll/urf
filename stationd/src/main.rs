@@ -96,7 +96,7 @@ fn packetd_sockets<T: Clone>(
     let Some(tnc) = &sc.tnc else { return Ok(None) };
     let control = tnc.control.clone().ok_or_else(|| ConfigError::Missing("tnc.control".into()))?;
     let descriptors = tnc.descriptors.clone();
-    if descriptors.is_none() && router::ubbnode_answers_calls(sc, destinations) {
+    if descriptors.is_none() && router::hands_calls_over(sc, destinations) {
         return Err(ConfigError::Missing("tnc.descriptors".into()));
     }
     Ok(Some(urf::packetd::Sockets { control, clients: tnc.address.clone(), descriptors }))
@@ -194,6 +194,7 @@ async fn main() -> anyhow::Result<()> {
         manager,
         router::Settings {
             ubbnode: beside("ubbnode")?,
+            term: beside("term")?,
             services: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
             my_id,

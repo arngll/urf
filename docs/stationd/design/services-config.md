@@ -88,12 +88,14 @@ services {
         command "/usr/local/bin/tip" "--raw"
         address ax25 "N7LEM-3"
         address tcp "127.0.0.1" 8023
+        attach "pty"
     }
 
     spawn "WLNK" {
         command "/usr/local/bin/pat" "http"
         address ax25 "N7LEM-10"
         address netrom "WLNK" quality=200
+        attach "socket"
     }
 }
 ```

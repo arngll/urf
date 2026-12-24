@@ -85,6 +85,7 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
         address ax25 "N7LEM-4"
+        attach "pty"
     }
 }
 ```
@@ -181,7 +182,7 @@ packet radio, and stationd logs a warning each time it fails.
 | --- | --- | --- | --- |
 | `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
-| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd takes a call on this socket to give it to the `ubbnode` that will answer it, or to `chatd` when another node calls a conference to link to it.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
+| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach a program | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd takes each call that a program will answer from this socket, for `ubbnode` and for a `spawn` service alike, and gives a call to `chatd` when another node calls a conference to link to it.  A station needs none if every callsign it answers at belongs to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
 
 ## `netrom` (both)
 
@@ -601,7 +602,7 @@ services {
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
-| `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | `"tty"` | How stationd attaches the program to the session.  `tty` is a socket pair under stationd's line discipline, which the program controls through `Tty` on its station socket.  `socket` is a socket pair with no discipline.  `pty` is a fresh pseudo-terminal, and `signals=#false` clears `ISIG` (session-manager.md 4.1.1). |
+| `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | `"tty"` | How the program is attached to the session.  `socket` is a socket pair with no discipline.  `pty` is a fresh pseudo-terminal, and `signals=#false` clears `ISIG`; it echoes what an Internet caller types and not what a caller over the air types.  `tty` is for a program that controls a line discipline itself.  From the Internet it is a socket pair under stationd's discipline, which the program controls through `Tty` on its station socket.  Over the air the program is handed the call, a connection to packetd on standard input, so an ordinary program with an `ax25` or `netrom` address must say `pty` or `socket` (session-manager.md 4.1.1). |
 | `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
 
 ### `services.gateway`

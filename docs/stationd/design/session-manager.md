@@ -139,11 +139,11 @@ stationd is the station.  It reads the station configuration and:
    Before routing it refuses a barred caller, records a layer 3 caller
    in MHEARD, and decides what the caller has proved.
 4. **Spawns the service's program** with fork/exec, one process per
-   session.  A call over the air for a service that ubbnode runs is
-   handed to ubbnode while it still rings (4.1.2).  Any other session is
-   attached as the service's configuration says (4.1.1), and
-   stationd copies bytes between the session (circuit, telnet, SSH
-   channel, WebSocket) and the child.  When packet.v1's flow control
+   session.  A call over the air that a program serves is handed over
+   while it still rings (4.1.2), and stationd copies none of its bytes.
+   A session from the Internet is attached as the service's configuration
+   says (4.1.1), and stationd copies bytes between the session (telnet,
+   SSH channel, WebSocket) and the child.  When the caller's connection
    holds output back, the child sees a full socket.  The session ends
    when either side ends.  When the child exits, stationd disconnects
    the circuit.  When the circuit ends, it closes the child's descriptor
@@ -164,12 +164,11 @@ stationd is the station.  It reads the station configuration and:
 ### 4.1.1 Attachment and the line discipline
 
 stationd runs `urf-term` on the interactive sessions that it relays:
-telnet, SSH, the web terminal, and calls over the air to a `spawn`
-service attached `tty`.  The program it invokes controls that discipline
-through an explicit interface to stationd, the analogue of termios.  In
-such a session ubbnode reads lines in cooked mode and bytes in raw mode
-from stationd's discipline, and changes modes through `Tty`.  In a call
-that was handed to it, ubbnode runs `urf-term` itself (4.1.2).
+telnet, SSH and the web terminal.  The program it invokes controls that
+discipline through an explicit interface to stationd, the analogue of
+termios.  In such a session ubbnode reads lines in cooked mode and bytes
+in raw mode from stationd's discipline, and changes modes through `Tty`.
+In a call that was handed to it, ubbnode runs `urf-term` itself (4.1.2).
 
 **Attachment kinds**, one per service:
 
@@ -182,6 +181,17 @@ that was handed to it, ubbnode runs `urf-term` itself (4.1.2).
 stationd provides no discipline for a program on `socket` or `pty`,
 which does its own editing and echo or leaves them to the kernel's PTY.
 
+The table describes a session from the Internet.  A call over the air is
+handed over (4.1.2), and there the attachment says to whom.  `socket` and
+`pty` are the same to the program, with `term` in stationd's place
+([term](../../term/design/term.md)).  The one difference is that `term`'s
+PTY does not echo, because the caller's own terminal does.  `tty` means
+that the program controls a line discipline itself, so it is handed the
+call as ubbnode is.  Such a program must be written for it: standard
+input is a connection to packetd, and nothing it writes to standard
+output reaches the caller.  Since `tty` is the default, an ordinary
+program with an address on the air must say `pty` or `socket`.
+
 Each `spawn` service in the station configuration names its attachment
 beside its `command` and `address` lines
 (`urf::config::services::SpawnServiceConfig`):
@@ -191,7 +201,7 @@ spawn "WX" {
     command "/usr/local/bin/wx" "--raw"
     address ax25 "N7LEM-4" ports="vhf"
     address tcp "*" 8023
-    attach "tty"
+    attach "socket"
 }
 spawn "TIP" {
     command "/usr/local/bin/tip-gateway"
@@ -211,7 +221,7 @@ initial terminal from its origin:
 |---|---|---|
 | telnet, SSH | `Character` | `CrLf` |
 | web terminal | `Character` | `Lf` |
-| AX.25, NET/ROM, ROSE | none (the caller's terminal echoes) | `Cr` |
+| AX.25, NET/ROM, ROSE, at the ttylink port (4.8) | none (the caller's terminal echoes) | `Cr` |
 
 A telnet caller whose client says at the start that it echoes its own
 typing gets no echo instead of `Character`.
@@ -279,14 +289,16 @@ A call over AX.25, NET/ROM or ROSE rings at packetd before anyone
 answers it, and packetd lets the program that hears the ring give the
 call to another process (`Packet.Hand`,
 [packet-api](../../packetd/design/packet-api.md)).  stationd uses this
-for every call that ubbnode serves.  It decides who serves the call,
+for every call that a program serves.  It decides who serves the call,
 gives the call away unanswered, and carries none of its data.
 
 **The problem** is that a session relayed through stationd depends on
 stationd.  Every byte crosses it, and every caller is disconnected when
 it restarts.  A call that ubbnode holds itself does neither.  How
 ubbnode serves such a call is in
-[rf-calls](../../ubbnode/design/rf-calls.md).
+[rf-calls](../../ubbnode/design/rf-calls.md).  A program that knows
+nothing of packetd cannot hold a call, so `term` holds it for the
+program ([term](../../term/design/term.md)).
 
 **The decision.**  The router (`stationd/src/router.rs`) sees a call
 while it rings, as a `urf::session::Ringing`, which it can answer, hand
@@ -302,7 +314,8 @@ call acts on it:
 | a chat or CONVERS link partner, at that service's address | `chatd` | handed over, to `chatd` |
 | anyone else, at the node, BBS, chat, CONVERS, ABTP or a gateway | ubbnode | handed over |
 | anyone else, at the ttylink address | the operator's port (4.8) | answered |
-| anyone else, at a `spawn` service | its program, on a socket pair or PTY | answered |
+| anyone else, at a `spawn` service attached `pty` or `socket` | `term`, which runs the service's program | handed over |
+| anyone else, at a `spawn` service attached `tty` | the service's program | handed over |
 
 A caller whose callsign nobody has given, such as a ROSE caller known
 only by number, cannot be served, and the call is rejected.  Sessions
@@ -321,7 +334,7 @@ settings that belong to the client that answered it.
 **Handing over.**  packetd passes a descriptor on a socket of its own,
 `tnc.descriptors` in the station configuration.  stationd connects to it
 after each registration, because the socket serves one registration.  A
-station at which ubbnode can be called needs that socket, so its absence
+station at which a program can be called needs that socket, so its absence
 is a configuration error, which `stationd --check` reports as well.  The
 alternative was to relay such calls when the socket is missing, and then
 a mistake in the configuration would show only as sessions lost at the
@@ -330,14 +343,21 @@ next restart.
 If packetd refuses to hand the call over, stationd logs why, the call is
 rejected and no program is started.
 
-**Starting the program.**  Once stationd has the new connection it opens
-the session in `userd`, saying that the program has the terminal, and
-starts ubbnode with:
+**Starting the program.**  The program is ubbnode, `term`, or the
+service's own.  stationd finds ubbnode and `term` beside its own program,
+and gives `term` the service's attachment and command as arguments.  Once
+stationd has the new connection it opens the session in `userd` and starts
+the program with:
 
 - the connection as standard input;
 - stationd's own standard output and standard error;
 - the station socket on descriptor 3, as for any session (4.4);
 - the environment of 4.6, with `URF_HANDED=true`.
+
+ubbnode and a program attached `tty` control the terminal, so stationd
+tells `userd` that lines for the session go to the program.  `term` sends
+the caller the program's output and nothing else, so a session it serves
+can be told nothing, as is true of any session on a socket or PTY.
 
 stationd's copy of the connection closes as soon as the program has
 started.  If the program cannot be started, that closes the only copy,
@@ -349,10 +369,11 @@ session, and when it exits it leaves the process running.  (A service
 manager may still end it.  systemd by default stops every process of a
 unit, which `KillMode=process` changes.)  A session
 whose stationd has gone continues at the node and the BBS, which need
-only packetd and the stores.  It cannot reach the forwarding schedule,
-which is in stationd, or the conferences, because `chatd` stops with
-stationd, and it is no longer in `userd`'s list, because stationd held
-its entry.  A new
+only packetd and the stores, and in a program that `term` runs, which
+needs only packetd.  It cannot reach the forwarding schedule, which is
+in stationd, or the conferences, because `chatd` stops with stationd,
+and it is no longer in `userd`'s list, because stationd held its entry.
+A new
 stationd does not take the old sessions over.
 
 ### 4.2 ubbnode, the per-session program
@@ -499,14 +520,16 @@ at spawn.  The whole set:
 | `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
 | `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
 | `URF_MAY_TRANSMIT` | `true` when the caller has proved they may transmit, so a program may place a call for them (4.5) | only when true |
-| `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true |
+| `URF_HANDED` | `true` when standard input is a call handed over (4.1.2) | only when true; `term` removes it for the program it runs |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 The environment does not carry the node, which is in the configuration,
 or the caller's roles, which `userd` knows.  It does not carry
-the paclen, remote address or port either.  stationd uses the last two
-to open the session in `userd`.
+the remote address or port either.  stationd uses them to open the
+session in `userd`.  A program on a PTY in a call over the air also has `URF_TERMINAL`, in which `term` says how the caller's end of the
+terminal behaves and how long the circuit's packets are
+([term](../../term/design/term.md)).
 
 ### 4.7 Where each piece is
 
@@ -515,6 +538,8 @@ to open the session in `userd`.
 | the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it |
+| a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
+| attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which stationd and `term` share |
 | the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |

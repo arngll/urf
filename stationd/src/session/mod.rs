@@ -155,7 +155,11 @@ impl Manager {
                 return;
             }
         };
-        let listing = self.listed(&program, &caller, sessions::Terminal::Program).await;
+        let terminal = match program.attach {
+            Attach::Tty => sessions::Terminal::Program,
+            Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
+        };
+        let listing = self.listed(&program, &caller, terminal).await;
         let number = listing.as_ref().map(Listing::number);
         let started =
             std::os::unix::net::UnixStream::pair().and_then(|(station, station_child)| {
