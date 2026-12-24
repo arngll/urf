@@ -186,7 +186,7 @@ pub(crate) enum Report {
 pub(crate) enum Addresses {
     Advertise { address: station::Id, alias: Alias, quality: Quality },
     Withdraw { address: station::Id, alias: Alias },
-    Own(BTreeSet<station::Id>),
+    Further(BTreeSet<station::Id>),
 }
 
 pub(crate) enum RouteCommand {
@@ -261,8 +261,8 @@ impl Handle {
         let _ = self.commands.send(Command::PortsStarted);
     }
 
-    pub(crate) fn own_are(&self, own_addresses: BTreeSet<station::Id>) {
-        let _ = self.commands.send(Command::Addresses(Addresses::Own(own_addresses)));
+    pub(crate) fn addresses_are(&self, addresses: BTreeSet<station::Id>) {
+        let _ = self.commands.send(Command::Addresses(Addresses::Further(addresses)));
     }
 
     /// The table as it stands.
@@ -332,7 +332,7 @@ pub(crate) struct Setup {
     /// The name this node is known by, from its configuration.  An
     /// application that advertises one of its own replaces it.
     pub(crate) alias: Alias,
-    pub(crate) own_addresses: BTreeSet<station::Id>,
+    pub(crate) addresses: BTreeSet<station::Id>,
     pub(crate) config: NetromConfig,
     pub(crate) routes: Vec<StaticRoute>,
     /// Each port's NET/ROM policy.
@@ -514,7 +514,7 @@ impl Router {
                 ..Inp3Params::default()
             }),
         });
-        table.own_are(setup.own_addresses);
+        table.addresses_are(setup.addresses);
         let mut links = Links::new(Owner::Netrom, setup.node);
         let mut measured = BTreeSet::new();
         for route in &setup.routes {
@@ -1122,8 +1122,8 @@ impl Router {
                 self.table.withdraw(address, alias);
                 self.tell_what_is_gone();
             }
-            Addresses::Own(own_addresses) => {
-                self.table.own_are(own_addresses);
+            Addresses::Further(addresses) => {
+                self.table.addresses_are(addresses);
                 self.tell_what_is_gone();
             }
         }

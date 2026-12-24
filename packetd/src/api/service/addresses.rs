@@ -26,7 +26,7 @@ impl Service {
     pub(super) fn admits_netrom(&self, name: &netrom::Name) -> Result<(), Status> {
         let (_, identity) = self.0.stack.configuration();
         let node = identity.netrom.ok_or_else(|| not_configured("NET/ROM"))?;
-        let ours = node.addresses();
+        let ours = node.all_addresses();
         let Some(address) = name.station().filter(|_| !name.is_at(&ours)) else {
             return Ok(());
         };
@@ -48,7 +48,7 @@ impl Service {
 
     pub(super) fn close_endpoints_elsewhere(&self, live: &mut Live) {
         let (_, identity) = self.0.stack.configuration();
-        let netrom = identity.netrom.as_ref().map(NetromNode::addresses);
+        let netrom = identity.netrom.as_ref().map(NetromNode::all_addresses);
         for (number, address) in netrom_elsewhere(live, netrom.as_ref()) {
             let why = format!("the station no longer has the NET/ROM address {address}");
             self.close_elsewhere::<Netrom>(live, number, why);

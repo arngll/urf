@@ -612,7 +612,7 @@ impl Recorded {
                 let name =
                     crate::wire::netrom::Name::try_from(bind.name.clone().unwrap_or_default())?;
                 let node = identity.netrom.map(crate::wire::netrom::Node::try_from).transpose()?;
-                node.map(|node| name.is_at(&node.addresses()))
+                node.map(|node| name.is_at(&node.all_addresses()))
             }
             Some(v1::bind_request::Protocol::Rose(bind)) => {
                 let name =

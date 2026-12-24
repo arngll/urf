@@ -68,10 +68,10 @@ fn netrom_line(netrom: &Netrom) -> String {
     if let Some(alias) = netrom.alias {
         line.push_str(&format!(" alias {alias}"));
     }
-    if !netrom.own_addresses.is_empty() {
-        line.push_str(" own");
+    if !netrom.addresses.is_empty() {
+        line.push_str(" addresses");
     }
-    for address in &netrom.own_addresses {
+    for address in &netrom.addresses {
         line.push_str(&format!(" {address}"));
     }
     line

@@ -546,8 +546,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.own_new |= self.applications.insert((address, alias), quality) != Some(quality);
     }
 
-    pub fn own_are(&mut self, own_addresses: BTreeSet<station::Id>) {
-        self.addresses = Addresses::new(self.params.node, own_addresses);
+    pub fn addresses_are(&mut self, addresses: BTreeSet<station::Id>) {
+        self.addresses = Addresses::new(self.params.node, addresses);
         self.drop_routes_to_ourselves();
     }
 

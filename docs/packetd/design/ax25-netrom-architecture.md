@@ -2409,7 +2409,7 @@ as one with a count of 128 or more; the table keeps the state apart
 from the number, and each reader writes it in its own form.
 
 An address is the station's own if it is the node's, or if the identity
-lists it among the node's further addresses.  `own_are` replaces that
+lists it among the node's further addresses.  `addresses_are` replaces that
 list.  Nothing a neighbor says creates a destination at such an address,
 whether in a NODES entry, a RIP, a frame's origin or as the sender of the
 broadcast itself.  An address may be listed after a route to it was
@@ -3989,7 +3989,7 @@ what the port announces, as described under "NODES" above.
 **The station's own addresses.**  The identity's further addresses come
 with the router's `Setup`.  When all that `Configure` changes is to add
 to them (`NetromNode::only_gains_addresses_on`), the stack hands the new
-list to the running router (`Handle::own_are`) and no circuit ends.  An
+list to the running router (`Handle::addresses_are`) and no circuit ends.  An
 address taken away restarts NET/ROM, as any other change to the node
 does, and the endpoints that name it are closed
 (`Service::close_endpoints_elsewhere`).  The same is done for a ROSE

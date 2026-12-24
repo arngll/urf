@@ -31,7 +31,7 @@ pub struct NetromRoute {
 pub struct Netrom {
     pub id: Id,
     pub alias: Option<Alias>,
-    pub own_addresses: BTreeSet<Id>,
+    pub addresses: BTreeSet<Id>,
     pub routes: Vec<NetromRoute>,
 }
 
@@ -110,9 +110,9 @@ impl Identity {
         Self {
             station: station::Identity {
                 netrom: netrom.map(|n| netrom::Node {
-                    address: n.id,
+                    id: n.id,
                     alias: n.alias,
-                    own_addresses: n.own_addresses.clone(),
+                    addresses: n.addresses.clone(),
                 }),
                 rose: rose.map(|rose| rose.node.clone()),
                 arngll,

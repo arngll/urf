@@ -100,7 +100,7 @@ pub fn rose_established() -> rose::Established {
 }
 
 pub fn node_identity() -> Identity {
-    let node = netrom::Node { address: id("KZ2X-3"), alias: None, own_addresses: BTreeSet::new() };
+    let node = netrom::Node { id: id("KZ2X-3"), alias: None, addresses: BTreeSet::new() };
     Identity { netrom: Some(node), ..Identity::default() }
 }
 

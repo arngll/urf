@@ -24,9 +24,9 @@ pub(crate) fn stated(
     }
     Ok(Identity {
         netrom: stated.netrom.map(|node| NetromNode {
-            address: node.address,
+            id: node.id,
             alias: node.alias.unwrap_or(Alias::BLANK),
-            own_addresses: node.own_addresses,
+            addresses: node.addresses,
         }),
         rose: stated.rose.map(|node| RoseNode {
             ax25: node.ax25,
@@ -45,9 +45,9 @@ pub(crate) fn in_force(
 ) -> station::Identity {
     station::Identity {
         netrom: identity.netrom.map(|node| netrom::Node {
-            address: node.address,
+            id: node.id,
             alias: (!node.alias.is_blank()).then_some(node.alias),
-            own_addresses: node.own_addresses,
+            addresses: node.addresses,
         }),
         rose: identity.rose.map(|node| rose::Node {
             ax25: node.ax25,

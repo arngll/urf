@@ -256,14 +256,14 @@ impl TryFrom<v1::rose::Node> for Node {
 
     fn try_from(node: v1::rose::Node) -> Result<Self, Malformed> {
         let ax25 = required(node.ax25, "ax25")?;
-        let (address, coverage) = own_addresses(node.addresses)?;
+        let (address, coverage) = node_addresses(node.addresses)?;
         let far_ends: Vec<FarEnd> = super::each(node.far_ends, "far_ends")?;
         let far_ends = far_ends.into_iter().map(<(Prefix, BTreeSet<Workaround>)>::from).collect();
         Ok(Self { ax25, address, coverage, far_ends })
     }
 }
 
-fn own_addresses(given: Vec<v1::rose::Address>) -> Result<(Address, Vec<Address>), Malformed> {
+fn node_addresses(given: Vec<v1::rose::Address>) -> Result<(Address, Vec<Address>), Malformed> {
     let mut addresses = super::each(given, "addresses")?.into_iter();
     let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
     Ok((address, addresses.collect()))

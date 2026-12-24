@@ -56,7 +56,7 @@ fn command_line(name: &str, CommandLine { program, args }: &CommandLine) -> KdlN
 fn netrom(netrom: &identity::Netrom) -> KdlNode {
     let mut c = vec![value("id", netrom.id.to_string())];
     c.extend(netrom.alias.map(|alias| value("alias", alias.to_string())));
-    c.extend(netrom.own_addresses.iter().map(|id| value("own_address", id.to_string())));
+    c.extend(netrom.addresses.iter().map(|id| value("own_address", id.to_string())));
     c.extend(netrom.routes.iter().map(netrom_route));
     block("netrom", c)
 }

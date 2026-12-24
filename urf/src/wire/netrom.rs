@@ -91,14 +91,14 @@ impl From<Advertisement> for v1::netrom::Advertisement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
-    pub address: station::Id,
+    pub id: station::Id,
     pub alias: Option<Alias>,
-    pub own_addresses: BTreeSet<station::Id>,
+    pub addresses: BTreeSet<station::Id>,
 }
 
 impl Node {
-    pub fn addresses(&self) -> Addresses {
-        Addresses::new(self.address, self.own_addresses.clone())
+    pub fn all_addresses(&self) -> Addresses {
+        Addresses::new(self.id, self.addresses.clone())
     }
 }
 
@@ -107,9 +107,9 @@ impl TryFrom<v1::netrom::Node> for Node {
 
     fn try_from(node: v1::netrom::Node) -> Result<Self, Malformed> {
         Ok(Self {
-            address: required(node.address, "address")?,
+            id: required(node.id, "id")?,
             alias: optional(node.alias, "alias")?,
-            own_addresses: each(node.own_addresses, "own_addresses")?.into_iter().collect(),
+            addresses: each(node.addresses, "addresses")?.into_iter().collect(),
         })
     }
 }
@@ -117,9 +117,9 @@ impl TryFrom<v1::netrom::Node> for Node {
 impl From<Node> for v1::netrom::Node {
     fn from(node: Node) -> Self {
         Self {
-            address: Some(node.address.into()),
+            id: Some(node.id.into()),
             alias: node.alias.map(Into::into),
-            own_addresses: node.own_addresses.into_iter().map(Into::into).collect(),
+            addresses: node.addresses.into_iter().map(Into::into).collect(),
         }
     }
 }

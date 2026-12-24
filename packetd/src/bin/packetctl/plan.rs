@@ -49,12 +49,12 @@ fn rose(node: &rose::Node) -> impl Iterator<Item = String> {
 }
 
 fn netrom_node(node: &netrom::Node) -> String {
-    let mut out = format!("netrom node {}", node.address);
+    let mut out = format!("netrom node {}", node.id);
     if let Some(alias) = node.alias {
         let _ = write!(out, " alias {alias}");
     }
-    if !node.own_addresses.is_empty() {
-        let _ = write!(out, " own{}", listed(&node.own_addresses));
+    if !node.addresses.is_empty() {
+        let _ = write!(out, " addresses{}", listed(&node.addresses));
     }
     out
 }

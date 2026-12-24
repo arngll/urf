@@ -106,9 +106,8 @@ pub(crate) fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {
     let id = kdl_str(doc, "id")?.ok_or_else(|| Refused::Missing(ID.into()))?;
     let alias = netrom_alias(doc)?;
     let routes = nodes_named(doc, "route").map(netrom_route).collect::<Result<Vec<_>, _>>()?;
-    let own_addresses =
-        nodes_named(doc, "own_address").map(own_address).collect::<Result<_, _>>()?;
-    Ok(Netrom { id: station_id_of(ID, &id)?, alias, own_addresses, routes })
+    let addresses = nodes_named(doc, "own_address").map(own_address).collect::<Result<_, _>>()?;
+    Ok(Netrom { id: station_id_of(ID, &id)?, alias, addresses, routes })
 }
 
 fn netrom_alias(doc: &KdlDocument) -> Result<Option<Alias>, Refused> {

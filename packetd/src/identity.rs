@@ -19,20 +19,20 @@ use crate::port;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromNode {
-    pub(crate) address: station::Id,
+    pub(crate) id: station::Id,
     pub(crate) alias: Alias,
-    pub(crate) own_addresses: BTreeSet<station::Id>,
+    pub(crate) addresses: BTreeSet<station::Id>,
 }
 
 impl NetromNode {
-    pub(crate) fn addresses(&self) -> Addresses {
-        Addresses::new(self.address, self.own_addresses.clone())
+    pub(crate) fn all_addresses(&self) -> Addresses {
+        Addresses::new(self.id, self.addresses.clone())
     }
 
     pub(crate) fn only_gains_addresses_on(&self, other: &Self) -> bool {
-        self.address == other.address
+        self.id == other.id
             && self.alias == other.alias
-            && self.own_addresses.is_superset(&other.own_addresses)
+            && self.addresses.is_superset(&other.addresses)
     }
 }
 
@@ -86,7 +86,7 @@ impl Identity {
     }
 
     fn netrom_address(&self) -> Option<station::Id> {
-        self.netrom.as_ref().map(|n| n.address)
+        self.netrom.as_ref().map(|n| n.id)
     }
 
     fn rose_address(&self) -> Option<station::Id> {

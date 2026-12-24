@@ -154,7 +154,7 @@ impl Interface {
             Addressing::Ax25 { .. } => None,
             Addressing::Netrom { id, .. } => {
                 let node = station.netrom.as_ref();
-                let here = node.is_some_and(|node| node.addresses().contains(id));
+                let here = node.is_some_and(|node| node.all_addresses().contains(id));
                 (!here).then_some(Elsewhere::Netrom(&self.name, id))
             }
             Addressing::Rose { address, .. } => {

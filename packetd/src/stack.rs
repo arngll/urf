@@ -116,7 +116,7 @@ impl Stack {
         identity
             .netrom
             .as_ref()
-            .map(|n| n.address)
+            .map(|n| n.id)
             .or_else(|| identity.rose.as_ref().map(|r| r.ax25))
             .or_else(|| {
                 inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).address)
@@ -314,9 +314,9 @@ impl Inner {
         };
         let setup = router::Setup {
             switch,
-            node: node.address,
+            node: node.id,
             alias: node.alias,
-            own_addresses: node.own_addresses,
+            addresses: node.addresses,
             config: netrom.config.clone(),
             routes,
             ports: netrom.ports.clone(),
@@ -365,7 +365,7 @@ impl Inner {
             (old, new) if old == new => false,
             (Some(old), Some(new)) if new.only_gains_addresses_on(old) => {
                 if let Some(router) = self.router() {
-                    router.own_are(new.own_addresses.clone());
+                    router.addresses_are(new.addresses.clone());
                 }
                 false
             }

@@ -50,8 +50,8 @@ impl Listeners {
     }
 
     pub(super) fn give_their_addresses_to(&self, node: &mut netrom::Node) {
-        let further = self.netrom.keys().filter(|&&address| address != node.address);
-        node.own_addresses.extend(further);
+        let further = self.netrom.keys().filter(|&&address| address != node.id);
+        node.addresses.extend(further);
     }
 
     pub(super) fn ax25(&self, offered: &Offered) -> Vec<ax25::Name> {
