@@ -48,7 +48,7 @@ fn ax25_frame(observed: Observed) -> Option<Frame> {
 
 enum Joined {
     OverAxudp(ChildGuard),
-    OverAudio(Modems),
+    OverAudio(Box<Modems>),
 }
 
 pub struct GuestAndPacketd {
@@ -80,7 +80,14 @@ impl GuestAndPacketd {
         let guest = modems.guest().clone();
         guest.script("attach.sh", &[&modems.kiss_terminal(), DIREWOLF_PORT]);
         let station = Station::new(CALL, modems.timberwolf_at()).port(PORT, PORT);
-        Self::serving(guest, dir, &bins, &station, Joined::OverAudio(modems), modems::PATIENCE)
+        Self::serving(
+            guest,
+            dir,
+            &bins,
+            &station,
+            Joined::OverAudio(Box::new(modems)),
+            modems::PATIENCE,
+        )
     }
 
     fn serving(

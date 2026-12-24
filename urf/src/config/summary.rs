@@ -450,7 +450,8 @@ port "uhf" {
     address "KZ2X-1"
     neighbor "KZ2Z"
 }
-port "hf"
+port "hf" {
+}
 "#,
         );
         assert_eq!(
