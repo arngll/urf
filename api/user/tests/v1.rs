@@ -118,7 +118,6 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
             zip: "98101".into(),
             expert: true,
             page_length: 24,
-            last_listed: 9,
             last_connected: Some(SINCE),
             created: Some(SINCE),
             connects: 3,

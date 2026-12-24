@@ -139,7 +139,6 @@ mod tests {
                 zip: String::new(),
                 expert: false,
                 page_len: 20,
-                last_listed: message::Id(0),
                 last_connected: None,
                 created: ts(1000),
                 connects_in: 0,

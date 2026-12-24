@@ -759,6 +759,10 @@ mod tests {
         Selection::Ids(v.iter().map(|n| message::Id(*n)).collect())
     }
 
+    fn todo() -> sequence::Name {
+        "todo".parse().unwrap()
+    }
+
     #[test]
     fn the_definitions_are_held_to_the_command_set() {
         let defs = Definitions::parse(BBS).unwrap();
@@ -827,6 +831,19 @@ mod tests {
         assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: vec![ids(&[1, 2, 3, 7])] });
         assert_eq!(bound("k 1 2-3"), BbsCommands::Kill { which: vec![ids(&[1]), ids(&[2, 3])] });
         assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: vec![ids(&[4])] });
+        assert_eq!(
+            bound("mark Todo 4"),
+            BbsCommands::Mark { name: todo(), which: ids(&[4]), mark: SequenceMark::Add }
+        );
+        assert_eq!(
+            bound("mark todo 4 7-8 /d"),
+            BbsCommands::Mark {
+                name: todo(),
+                which: Selection::Or(Box::new(ids(&[4])), Box::new(ids(&[7, 8]))),
+                mark: SequenceMark::Delete
+            }
+        );
+        assert_eq!(bound("mark"), BbsCommands::Sequences);
         assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: vec![ids(&[5])] });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
@@ -856,6 +873,8 @@ mod tests {
         assert_eq!(bound("status n"), BbsCommands::Select(Selection::Status(message::Status::New)));
         assert_eq!(bound("traffic"), BbsCommands::Select(Selection::Kind(message::Type::Traffic)));
         assert_eq!(bound("mine"), BbsCommands::Select(Selection::Mine));
+        assert_eq!(bound("new"), BbsCommands::Select(Selection::New));
+        assert_eq!(bound("seq todo"), BbsCommands::Select(Selection::Sequence(todo())));
         assert_eq!(bound("older 30"), BbsCommands::Select(Selection::OlderThan(30)));
         assert_eq!(
             bound("since 20260901"),

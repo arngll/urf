@@ -79,24 +79,54 @@ fn a_mark_is_one_of_the_things_that_can_be_marked() {
 fn a_selection_nests() {
     use v1::selection::Selection;
     let of = |selection| Box::new(v1::Selection { selection: Some(selection) });
-    let mine_or_new = Selection::Or(Box::new(v1::Pair {
+    let mine_or_new_or_todo = Selection::Or(Box::new(v1::Pair {
         left: Some(of(Selection::Mine(v1::Mine {}))),
-        right: Some(of(Selection::New(v1::New {}))),
+        right: Some(of(Selection::Or(Box::new(v1::Pair {
+            left: Some(of(Selection::New(v1::New {}))),
+            right: Some(of(Selection::Sequence("todo".into()))),
+        })))),
     }));
     round_trip(&v1::ListRequest {
         which: Some(v1::list_request::Which::Selected(v1::Selected {
             selection: Some(*of(Selection::Last(Box::new(v1::Last {
                 count: 5,
-                of: Some(of(mine_or_new)),
+                of: Some(of(mine_or_new_or_todo)),
             })))),
             scope: Some(v1::Scope {
                 operator: "KZ2X".into(),
                 sysop: false,
-                last_listed: 3,
                 now: Some(CREATED),
                 killed: false,
             }),
         })),
+    });
+}
+
+#[test]
+fn the_requests_about_a_users_sequences_keep_every_field() {
+    round_trip(&v1::MarkSequenceRequest {
+        name: "todo".into(),
+        selected: Some(v1::Selected {
+            selection: Some(v1::Selection {
+                selection: Some(v1::selection::Selection::Ids(v1::Ids { ids: vec![3, 5] })),
+            }),
+            scope: Some(v1::Scope {
+                operator: "KZ2X".into(),
+                sysop: true,
+                now: Some(CREATED),
+                killed: true,
+            }),
+        }),
+        mark: v1::SequenceMark::Delete.into(),
+    });
+    round_trip(&v1::MarkSequenceReply { changed: 2 });
+    round_trip(&v1::ListSequencesRequest { operator: "KZ2X".into() });
+    round_trip(&v1::ListSequencesReply {
+        sequences: vec![v1::Sequence { area: "WX".into(), name: "todo".into(), members: 2 }],
+    });
+    round_trip(&v1::ListCategoriesRequest { operator: Some("KZ2X".into()) });
+    round_trip(&v1::ListCategoriesReply {
+        categories: vec![v1::Category { name: "WX".into(), count: 3, new: 2, low: 1, high: 7 }],
     });
 }
 

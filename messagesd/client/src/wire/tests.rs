@@ -103,6 +103,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
     prop_oneof![
         Just(Selection::All),
         Just(Selection::New),
+        "[a-m][a-z0-9]{0,8}".prop_map(|name| Selection::Sequence(name.parse().unwrap())),
         Just(Selection::Mine),
         prop::collection::vec(any::<u32>().prop_map(message::Id), 0..5).prop_map(Selection::Ids),
         "[A-Z0-9]{0,8}".prop_map(|call| Selection::From(call.as_str().into())),
@@ -216,6 +217,35 @@ fn the_headers_of_a_listing_are_named_by_their_ids() {
     assert_eq!(
         read_selection(selection(&Selection::Listed(listed.to_vec()))),
         Ok(Selection::Ids(vec![message::Id(3), message::Id(5)]))
+    );
+}
+
+#[test]
+fn a_category_reads_back_as_it_was() {
+    let sent =
+        Category { name: "WX".into(), count: 3, new: 2, low: message::Id(1), high: message::Id(7) };
+    assert_eq!(read_category(over_the_wire(&category(&sent))), Ok(sent));
+}
+
+#[test]
+fn a_sequence_reads_back_as_it_was_and_one_without_a_name_is_refused() {
+    let sent = Sequence { area: "WX".into(), name: "todo".parse().unwrap(), members: 2 };
+    assert_eq!(read_sequence(over_the_wire(&sequence(&sent))), Ok(sent.clone()));
+    let unnamed = v1::Sequence { name: String::new(), ..sequence(&sent) };
+    assert_eq!(
+        read_sequence(unnamed).unwrap_err().to_string(),
+        "sequences.name: a sequence's name is a letter followed by letters and digits, not \"\""
+    );
+}
+
+#[test]
+fn a_mark_reads_back_as_it_was_and_one_left_out_is_refused() {
+    for sent in [SequenceMark::Add, SequenceMark::Delete] {
+        assert_eq!(read_sequence_mark(sequence_mark(sent)), Ok(sent));
+    }
+    assert_eq!(
+        read_sequence_mark(v1::SequenceMark::Unspecified).unwrap_err().to_string(),
+        "mark: is absent"
     );
 }
 

@@ -33,7 +33,7 @@ fn ids(headers: &[message::Header]) -> Vec<u32> {
 }
 
 fn scope(sysop: bool, killed: bool) -> Scope {
-    Scope { operator: who("N7LEM"), sysop, last_listed: message::Id(3), now: NOW, killed }
+    Scope { operator: who("N7LEM"), sysop, now: NOW, killed }
 }
 
 fn boxed(which: Selection) -> Box<Selection> {
@@ -76,7 +76,7 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
         picked(Selection::And(boxed(Selection::Mine), boxed(Selection::OlderThan(30)))),
         [1]
     );
-    assert_eq!(picked(Selection::New), [4, 5]);
+    assert_eq!(picked(Selection::New), [1, 2, 4, 5]);
     assert_eq!(picked(Selection::Bulletins(Some("wx".into()))), [4]);
     assert_eq!(picked(Selection::Bulletins(None)), [4]);
     assert_eq!(picked(Selection::At(message::At::new("gb7xyz").unwrap())), [5]);
@@ -219,10 +219,22 @@ fn a_category_is_a_live_bulletin_addressee_with_its_count_and_its_lowest_and_hig
     store.kill_message(message::Id(5)).unwrap();
 
     assert_eq!(
-        store.categories().unwrap(),
+        store.categories(None).unwrap(),
         [
-            Category { name: "ALL".into(), count: 1, low: message::Id(2), high: message::Id(2) },
-            Category { name: "WX".into(), count: 2, low: message::Id(1), high: message::Id(3) },
+            Category {
+                name: "ALL".into(),
+                count: 1,
+                new: 1,
+                low: message::Id(2),
+                high: message::Id(2)
+            },
+            Category {
+                name: "WX".into(),
+                count: 2,
+                new: 2,
+                low: message::Id(1),
+                high: message::Id(3)
+            },
         ]
     );
 }

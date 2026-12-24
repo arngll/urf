@@ -21,12 +21,12 @@ fn home() -> impl Strategy<Value = Option<message::At>> {
 fn profiles() -> impl Strategy<Value = Profile> {
     (
         (call(), ".{0,12}", home(), ".{0,12}", ".{0,8}"),
-        (any::<bool>(), any::<u16>(), any::<u32>(), any::<u32>()),
+        (any::<bool>(), any::<u16>(), any::<u32>()),
         (prop::option::of(when()), when()),
     )
         .prop_map(|(named, counts, (last_connected, created))| {
             let (call, name, homebbs, qth, zip) = named;
-            let (expert, page_len, last_listed, connects_in) = counts;
+            let (expert, page_len, connects_in) = counts;
             Profile {
                 call,
                 name,
@@ -35,7 +35,6 @@ fn profiles() -> impl Strategy<Value = Profile> {
                 zip,
                 expert,
                 page_len,
-                last_listed: message::Id(last_listed),
                 last_connected,
                 created,
                 connects_in,

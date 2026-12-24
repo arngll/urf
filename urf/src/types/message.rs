@@ -796,6 +796,8 @@ fn ranges(ids: &[Id]) -> String {
 #[cfg(test)]
 mod properties;
 
+pub mod sequence;
+
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
@@ -1139,9 +1141,14 @@ mod selection_tests {
             Selection::Status(Status::New),
             Selection::And(all(), all()),
             Selection::Not(killed()),
+            Selection::New,
+            Selection::Sequence(sequence::Name::seen()),
         ]
         .map(|selection| selection.killed());
-        assert_eq!(kills, [true, true, true, true, true, true, false, false, false, false]);
+        assert_eq!(
+            kills,
+            [true, true, true, true, true, true, false, false, false, false, false, false]
+        );
     }
 
     #[test]
@@ -1233,6 +1240,8 @@ mod selection_tests {
         let call = station::Id::try_from("W1AW").unwrap();
         assert_eq!(Selection::All.to_string(), "[all]");
         assert_eq!(Selection::New.to_string(), "[new]");
+        let todo = "todo".parse().unwrap();
+        assert_eq!(Selection::Sequence(todo).to_string(), "[sequence todo]");
         assert_eq!(Selection::From(Sender::from(&call)).to_string(), "[from W1AW]");
         assert_eq!(Selection::To(Recipient::from(&call)).to_string(), "[to W1AW]");
         assert_eq!(Selection::At(At::new("ALLUS").unwrap()).to_string(), "[at ALLUS]");

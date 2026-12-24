@@ -544,9 +544,7 @@ mod tests {
             .uri("/mail-admin/user/W1AW")
             .header("authorization", "Basic TjdMRU06c2VjcmV0")
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from(
-                "name=Hiram&homebbs=&qth=&zip=&page_len=20&last_listed=0&ssh_keys=",
-            ))
+            .body(axum::body::Body::from("name=Hiram&homebbs=&qth=&zip=&page_len=20&ssh_keys="))
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
@@ -697,7 +695,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sysops_form_sent_by_another_site_changes_nothing() {
-        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&last_listed=0&sysop=on";
+        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&sysop=on";
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);

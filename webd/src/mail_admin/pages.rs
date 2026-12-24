@@ -647,7 +647,6 @@ mod tests {
             is_sysop: true,
             is_expert: false,
             last_connected: None,
-            last_listed: 100,
             flags: Flags::KEY_ONLY,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
@@ -659,6 +658,7 @@ mod tests {
         assert!(html.contains(
             r#"<textarea name="ssh_keys" rows="4" cols="72">ssh-ed25519 AAAAC3 n7lem</textarea>"#
         ));
+        assert!(!html.contains("last_listed"), "{html}");
         assert!(html.contains("Portland"));
         assert!(html.contains("97201"));
     }

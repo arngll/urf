@@ -34,8 +34,7 @@ pub fn bbs_over(served: super::Served, call: &str, sysop: bool, config: BbsConfi
             config,
             clock: Clock::fixed(NOW),
         },
-    )
-    .unwrap();
+    );
     TestBbs { bbs, messages, wp: users.wp, auth: users.auth }
 }
 

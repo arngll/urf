@@ -9,6 +9,7 @@ use messagesd_client::{LARGEST, message as store};
 use tonic::{Code, Request, Status};
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::types::message::sequence::Name;
 use urf::types::message::testing::new_message;
 use urf::types::message::{self, Selection};
 use urf::types::station;
@@ -160,18 +161,52 @@ fn a_selection_is_made_within_its_scope() {
     for to in ["VK2DOT", "KZ2X", "VK2DOT"] {
         messages.create_message(note(to, "Test"), "text").unwrap();
     }
-    let scope = store::Scope {
-        operator: who("VK2DOT"),
-        sysop: false,
-        last_listed: message::Id(1),
-        now: NOW,
-        killed: false,
-    };
+    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
     let newest_first = Selection::Reversed(Box::new(Selection::All));
     assert_eq!(ids(&messages.select(&newest_first, &scope).unwrap()), [3, 1]);
-    assert_eq!(ids(&messages.select(&Selection::New, &scope).unwrap()), [3]);
     let sysop = store::Scope { sysop: true, ..scope };
     assert_eq!(ids(&messages.select(&newest_first, &sysop).unwrap()), [3, 2, 1]);
+}
+
+#[test]
+fn messages_marked_through_the_client_are_selected_counted_and_listed() {
+    use store::{Sequence, SequenceMark};
+    let Served { client, .. } = served();
+    let messages = &client.messages;
+    for to in ["WX", "WX", "ALL"] {
+        messages
+            .create_message(new_message(message::Type::Bulletin, "W1AW", to, "Test", NOW), "text")
+            .unwrap();
+    }
+    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
+    let picked = |which: Selection| ids(&messages.select(&which, &scope).unwrap());
+    let second = Selection::Ids(vec![message::Id(2)]);
+    let mark = |name: &Name, which: &Selection, mark: SequenceMark| {
+        messages.mark_sequence(name, which, mark, &scope).unwrap()
+    };
+    let todo: Name = "todo".parse().unwrap();
+
+    assert_eq!(mark(&Name::seen(), &Selection::All, SequenceMark::Add), 3);
+    assert_eq!(mark(&Name::seen(), &second, SequenceMark::Delete), 1);
+    assert_eq!(mark(&todo, &second, SequenceMark::Add), 1);
+    assert_eq!(picked(Selection::Sequence(Name::seen())), [1, 3]);
+    assert_eq!(picked(Selection::Sequence(todo.clone())), [2]);
+    assert_eq!(picked(Selection::New), [2]);
+    assert_eq!(
+        messages.sequences(&who("VK2DOT")).unwrap(),
+        [
+            Sequence { area: "ALL".into(), name: Name::seen(), members: 1 },
+            Sequence { area: "WX".into(), name: Name::seen(), members: 1 },
+            Sequence { area: "WX".into(), name: todo, members: 1 },
+        ]
+    );
+    assert_eq!(messages.sequences(&who("KZ2X")).unwrap(), []);
+    let new = |operator: Option<&station::Callsign>| -> Vec<usize> {
+        messages.categories(operator).unwrap().iter().map(|c| c.new).collect()
+    };
+    assert_eq!(new(Some(&who("VK2DOT"))), [0, 1]);
+    assert_eq!(new(Some(&who("KZ2X"))), [1, 2]);
+    assert_eq!(new(None), [1, 2]);
 }
 
 #[test]
@@ -197,10 +232,11 @@ fn the_counts_and_the_categories_are_the_stores() {
         store::Traffic { personal: 2, bulletins: 2, traffic: 1, held: 0, killed: 1 }
     );
     assert_eq!(
-        messages.categories().unwrap(),
+        messages.categories(None).unwrap(),
         [store::Category {
             name: "WX".into(),
             count: 2,
+            new: 2,
             low: message::Id(3),
             high: message::Id(4)
         }]
@@ -413,7 +449,6 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let scope = wire::scope(&store::Scope {
         operator: who("VK2DOT"),
         sysop: false,
-        last_listed: message::Id(0),
         now: NOW,
         killed: false,
     });
@@ -454,6 +489,54 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     assert_eq!(refused(unknown), "bid: \"\" is not a BID");
     let unpurged = runtime.block_on(messages.purge(Request::new(v1::PurgeRequest::default())));
     assert_eq!(refused(unpurged), "now: is absent");
+}
+
+#[test]
+fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
+    let Raw { runtime, channel } = raw();
+    let mut messages = v1::messages_client::MessagesClient::new(channel);
+    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
+    let all = v1::Selected {
+        selection: Some(wire::selection(&Selection::All)),
+        scope: Some(wire::scope(&scope)),
+    };
+    let nobodys = v1::Selected { scope: None, ..all.clone() };
+    let unnamed = v1::Selected {
+        selection: Some(v1::Selection {
+            selection: Some(v1::selection::Selection::Sequence("1a".into())),
+        }),
+        ..all.clone()
+    };
+    let add = v1::SequenceMark::Add.into();
+    for (selected, name, mark, why) in [
+        (None, "todo", add, "selected: is absent"),
+        (Some(nobodys), "todo", add, "selected.scope: is absent"),
+        (
+            Some(unnamed),
+            "todo",
+            add,
+            "selected.selection.sequence: a sequence's name is a letter followed by letters and \
+             digits, not \"1a\"",
+        ),
+        (
+            Some(all.clone()),
+            "new",
+            add,
+            "name: new is every message not in seen, and cannot name a sequence",
+        ),
+        (Some(all.clone()), "todo", 0, "mark: is absent"),
+        (Some(all), "todo", 99, "mark: is absent"),
+    ] {
+        let request = v1::MarkSequenceRequest { selected, name: name.into(), mark };
+        let reply = runtime.block_on(messages.mark_sequence(Request::new(request)));
+        assert_eq!(refused(reply), why);
+    }
+    let nobody = v1::ListSequencesRequest { operator: String::new() };
+    let listed = runtime.block_on(messages.list_sequences(Request::new(nobody)));
+    assert_eq!(refused(listed), "operator: \"\" is not a callsign");
+    let nobody = v1::ListCategoriesRequest { operator: Some(String::new()) };
+    let listed = runtime.block_on(messages.list_categories(Request::new(nobody)));
+    assert_eq!(refused(listed), "operator: \"\" is not a callsign");
 }
 
 #[test]

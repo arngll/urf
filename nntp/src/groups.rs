@@ -99,7 +99,13 @@ mod tests {
     }
 
     fn category_of(name: &str, low: u32, high: u32) -> Category {
-        Category { name: name.into(), count: 1, low: message::Id(low), high: message::Id(high) }
+        Category {
+            name: name.into(),
+            count: 1,
+            new: 1,
+            low: message::Id(low),
+            high: message::Id(high),
+        }
     }
 
     #[test]

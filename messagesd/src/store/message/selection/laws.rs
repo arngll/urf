@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use jiff::Timestamp;
 use messagesd_client::bbs::{Bbs, Mail};
-use messagesd_client::message::Scope;
+use messagesd_client::message::{Scope, SequenceMark};
 use urf::types::time::Clock;
 use urf::types::{message, station};
 
 use crate::store::message::Handle;
 use crate::test_util::{Served, bbs as tests_support, served};
 use message::Selection;
+use message::sequence::Name;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 
@@ -64,10 +67,49 @@ fn ids() -> impl Strategy<Value = Vec<message::Id>> {
     prop::collection::vec((1u32..26).prop_map(message::Id), 0..6)
 }
 
+type Sequences = BTreeMap<Name, BTreeSet<message::Id>>;
+
+fn todo() -> Name {
+    "todo".parse().unwrap()
+}
+
+fn sequences() -> impl Strategy<Value = Sequences> {
+    let members = || prop::collection::btree_set((1u32..26).prop_map(message::Id), 0..24);
+    (members(), members())
+        .prop_map(|(seen, others)| BTreeMap::from([(Name::seen(), seen), (todo(), others)]))
+}
+
+fn mail() -> impl Strategy<Value = (Vec<message::Header>, Sequences)> {
+    (headers(), sequences())
+}
+
+fn mark(store: &Handle, call: &str, name: &Name, which: &Selection) {
+    let scope = Scope {
+        operator: station::Callsign::of(call).unwrap(),
+        sysop: true,
+        now: NOW,
+        killed: false,
+    };
+    store.mark_sequence(name, which, SequenceMark::Add, &scope).unwrap();
+}
+
+fn mark_all(store: &Handle, call: &str, sequences: &Sequences) {
+    for (name, members) in sequences {
+        mark(store, call, name, &Selection::Ids(members.iter().copied().collect()));
+        mark(store, "KZ2X", name, &Selection::All);
+    }
+}
+
+fn is_member(sequences: &Sequences, name: &Name, id: message::Id) -> bool {
+    sequences.get(name).is_some_and(|members| members.contains(&id))
+}
+
 fn leaf() -> impl Strategy<Value = Selection> {
     prop_oneof![
         Just(Selection::All),
         Just(Selection::New),
+        prop::sample::select(vec!["seen", "todo", "done"])
+            .prop_map(|name| Selection::Sequence(name.parse().unwrap())),
         Just(Selection::Mine),
         ids().prop_map(Selection::Ids),
         prop::sample::select(CALLS).prop_map(|c| Selection::From(c.into())),
@@ -137,16 +179,10 @@ fn any_selection() -> impl Strategy<Value = Selection> {
 }
 
 fn scope(killed: bool) -> Scope {
-    Scope {
-        operator: station::Callsign::of("N7LEM").unwrap(),
-        sysop: false,
-        last_listed: message::Id(9),
-        now: NOW,
-        killed,
-    }
+    Scope { operator: station::Callsign::of("N7LEM").unwrap(), sysop: false, now: NOW, killed }
 }
 
-fn stored(all: &[message::Header]) -> Handle {
+fn stored(all: &[message::Header], sequences: &Sequences) -> Handle {
     let messages =
         Handle::open(std::path::Path::new(":memory:"), &urf::types::station::testing::id("N7LEM"))
             .unwrap();
@@ -161,6 +197,10 @@ fn stored(all: &[message::Header]) -> Handle {
         };
         let id = messages.create_message(new, "").unwrap();
         assert_eq!(id, h.id);
+    }
+    mark_all(&messages, "N7LEM", sequences);
+    for h in all {
+        let id = h.id;
         if let Some(read_at) = h.read_at {
             messages.mark_read(id, read_at).unwrap();
         }
@@ -185,11 +225,12 @@ struct Case {
     scope: Scope,
     messages: Handle,
     all: Vec<message::Header>,
+    sequences: Sequences,
 }
 
 impl Case {
-    fn new(all: Vec<message::Header>, killed: bool) -> Self {
-        Self { scope: scope(killed), messages: stored(&all), all }
+    fn new((all, sequences): (Vec<message::Header>, Sequences), killed: bool) -> Self {
+        Self { scope: scope(killed), messages: stored(&all, &sequences), all, sequences }
     }
 
     fn picked(&self, which: &Selection) -> Vec<message::Id> {
@@ -208,7 +249,8 @@ impl Case {
         let now = self.scope.now;
         match which {
             Selection::All => true,
-            Selection::New => h.id > self.scope.last_listed,
+            Selection::New => !is_member(&self.sequences, &Name::seen(), h.id),
+            Selection::Sequence(name) => is_member(&self.sequences, name, h.id),
             Selection::Mine => h.dst.names(self.scope.operator.as_str()),
             Selection::Ids(ids) => ids.contains(&h.id),
             Selection::Listed(listed) => listed.iter().any(|l| l.id == h.id),
@@ -288,7 +330,7 @@ fn runner() -> TestRunner {
 #[test]
 fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
     runner()
-        .run(&(boolean(), headers(), any::<bool>()), |(which, all, killed)| {
+        .run(&(boolean(), mail(), any::<bool>()), |(which, all, killed)| {
             let case = Case::new(all, killed);
             prop_assert_eq!(case.picked(&which), case.naive(&which), "{}", which);
             Ok(())
@@ -299,61 +341,49 @@ fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
 #[test]
 fn and_is_intersection_in_the_order_of_its_first_selection() {
     runner()
-        .run(
-            &(any_selection(), any_selection(), headers(), any::<bool>()),
-            |(a, b, all, killed)| {
-                let case = Case::new(all, killed);
-                let of_b = case.picked(&b);
-                let expected: Vec<message::Id> =
-                    case.picked(&a).into_iter().filter(|id| of_b.contains(id)).collect();
-                prop_assert_eq!(case.picked(&and(&a, &b)), expected);
-                prop_assert_eq!(
-                    sorted(case.picked(&and(&a, &b))),
-                    sorted(case.picked(&and(&b, &a)))
-                );
-                prop_assert_eq!(case.picked(&and(&a, &Selection::All)), case.picked(&a));
-                prop_assert_eq!(case.picked(&and(&a, &not(&a))), Vec::<message::Id>::new());
-                Ok(())
-            },
-        )
+        .run(&(any_selection(), any_selection(), mail(), any::<bool>()), |(a, b, all, killed)| {
+            let case = Case::new(all, killed);
+            let of_b = case.picked(&b);
+            let expected: Vec<message::Id> =
+                case.picked(&a).into_iter().filter(|id| of_b.contains(id)).collect();
+            prop_assert_eq!(case.picked(&and(&a, &b)), expected);
+            prop_assert_eq!(sorted(case.picked(&and(&a, &b))), sorted(case.picked(&and(&b, &a))));
+            prop_assert_eq!(case.picked(&and(&a, &Selection::All)), case.picked(&a));
+            prop_assert_eq!(case.picked(&and(&a, &not(&a))), Vec::<message::Id>::new());
+            Ok(())
+        })
         .unwrap();
 }
 
 #[test]
 fn or_is_union_in_id_order_and_commutes() {
     runner()
-        .run(
-            &(any_selection(), any_selection(), headers(), any::<bool>()),
-            |(a, b, all, killed)| {
-                let case = Case::new(all, killed);
-                let (of_a, of_b) = (case.picked(&a), case.picked(&b));
-                let expected: Vec<message::Id> = case
-                    .all
-                    .iter()
-                    .map(|h| h.id)
-                    .filter(|id| of_a.contains(id) || of_b.contains(id))
-                    .collect();
-                prop_assert_eq!(case.picked(&or(&a, &b)), expected);
-                prop_assert_eq!(case.picked(&or(&a, &b)), case.picked(&or(&b, &a)));
-                prop_assert_eq!(case.picked(&or(&a, &not(&a))), case.universe());
-                prop_assert_eq!(
-                    case.picked(&not(&and(&a, &b))),
-                    case.picked(&or(&not(&a), &not(&b)))
-                );
-                prop_assert_eq!(
-                    case.picked(&not(&or(&a, &b))),
-                    sorted(case.picked(&and(&not(&a), &not(&b))))
-                );
-                Ok(())
-            },
-        )
+        .run(&(any_selection(), any_selection(), mail(), any::<bool>()), |(a, b, all, killed)| {
+            let case = Case::new(all, killed);
+            let (of_a, of_b) = (case.picked(&a), case.picked(&b));
+            let expected: Vec<message::Id> = case
+                .all
+                .iter()
+                .map(|h| h.id)
+                .filter(|id| of_a.contains(id) || of_b.contains(id))
+                .collect();
+            prop_assert_eq!(case.picked(&or(&a, &b)), expected);
+            prop_assert_eq!(case.picked(&or(&a, &b)), case.picked(&or(&b, &a)));
+            prop_assert_eq!(case.picked(&or(&a, &not(&a))), case.universe());
+            prop_assert_eq!(case.picked(&not(&and(&a, &b))), case.picked(&or(&not(&a), &not(&b))));
+            prop_assert_eq!(
+                case.picked(&not(&or(&a, &b))),
+                sorted(case.picked(&and(&not(&a), &not(&b))))
+            );
+            Ok(())
+        })
         .unwrap();
 }
 
 #[test]
 fn reversing_twice_and_negating_twice_change_nothing_but_order() {
     runner()
-        .run(&(any_selection(), 0usize..8, headers(), any::<bool>()), |(a, n, all, killed)| {
+        .run(&(any_selection(), 0usize..8, mail(), any::<bool>()), |(a, n, all, killed)| {
             let case = Case::new(all, killed);
             let of_a = case.picked(&a);
             let mut backwards = of_a.clone();
@@ -430,7 +460,7 @@ fn odd_selection() -> impl Strategy<Value = Selection> {
 struct Reader {
     operator: station::Callsign,
     sysop: bool,
-    last_listed: message::Id,
+    sequences: Sequences,
 }
 
 fn reference(reader: &Reader, which: &Selection, stored: &[message::Header]) -> Vec<message::Id> {
@@ -452,7 +482,8 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
     let now = NOW;
     match which {
         Selection::All => all.to_vec(),
-        Selection::New => keep(&|h| h.id > reader.last_listed),
+        Selection::New => keep(&|h| !is_member(&reader.sequences, &Name::seen(), h.id)),
+        Selection::Sequence(name) => keep(&|h| is_member(&reader.sequences, name, h.id)),
         Selection::Mine => keep(&|h| h.dst.names(reader.operator.as_str())),
         Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
         Selection::From(call) => keep(&|h| h.from.is(call)),
@@ -502,65 +533,59 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
 
 #[test]
 fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
-    let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), 0u32..26);
+    let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), sequences());
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
     let (commands, _unattended) = tokio::sync::mpsc::channel(1);
     let forward = messagesd_client::forward::Handle::new(commands);
     runner()
-        .run(&(odd_selection(), messages, reader), |(which, (written, listed), (call, sysop))| {
-            let Served { client, stores } = served();
-            let store = stores.messages;
-            let mut bbs = Bbs::new(
-                station::Callsign::of(call).unwrap(),
-                sysop,
-                Mail {
-                    messages: client.messages,
-                    profiles: userd::test_util::served().client.profiles,
-                    forward: forward.clone(),
-                    config: tests_support::bbs_config(),
-                    clock: Clock::fixed(NOW),
-                },
-            )
-            .unwrap();
-            let last = urf::types::message::testing::header(
-                listed,
-                message::Type::Personal,
-                "",
-                "",
-                "",
-                NOW,
-            );
-            bbs.listed(&[last]).unwrap();
-            let partner = station::Id::try_from("W1AW").unwrap();
-            for (new, [read, forwarded, delivered, held, killed]) in written {
-                let id = store.create_message(new, "").unwrap();
-                if read {
-                    store.mark_read(id, NOW).unwrap();
+        .run(
+            &(odd_selection(), messages, reader),
+            |(which, (written, sequences), (call, sysop))| {
+                let Served { client, stores } = served();
+                let store = stores.messages;
+                let bbs = Bbs::new(
+                    station::Callsign::of(call).unwrap(),
+                    sysop,
+                    Mail {
+                        messages: client.messages,
+                        profiles: userd::test_util::served().client.profiles,
+                        forward: forward.clone(),
+                        config: tests_support::bbs_config(),
+                        clock: Clock::fixed(NOW),
+                    },
+                );
+                let partner = station::Id::try_from("W1AW").unwrap();
+                let written: Vec<(message::Id, [bool; 5])> = written
+                    .into_iter()
+                    .map(|(new, status)| (store.create_message(new, "").unwrap(), status))
+                    .collect();
+                mark_all(&store, call, &sequences);
+                for (id, [read, forwarded, delivered, held, killed]) in written {
+                    if read {
+                        store.mark_read(id, NOW).unwrap();
+                    }
+                    if forwarded {
+                        store.enqueue_for_remotes(id, vec![partner], NOW).unwrap();
+                        store.confirm_sent(id, &partner, NOW).unwrap();
+                    }
+                    if delivered {
+                        store.mark_delivered(id).unwrap();
+                    }
+                    if held {
+                        store.hold_message(id).unwrap();
+                    }
+                    if killed {
+                        store.kill_message(id).unwrap();
+                    }
                 }
-                if forwarded {
-                    store.enqueue_for_remotes(id, vec![partner], NOW).unwrap();
-                    store.confirm_sent(id, &partner, NOW).unwrap();
-                }
-                if delivered {
-                    store.mark_delivered(id).unwrap();
-                }
-                if held {
-                    store.hold_message(id).unwrap();
-                }
-                if killed {
-                    store.kill_message(id).unwrap();
-                }
-            }
-            let reader = Reader {
-                operator: station::Callsign::of(call).unwrap(),
-                sysop,
-                last_listed: message::Id(listed),
-            };
-            let expected = reference(&reader, &which, &store.all_headers().unwrap());
-            let selected: Vec<message::Id> =
-                bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
-            prop_assert_eq!(selected, expected, "{}", which);
-            Ok(())
-        })
+                let reader =
+                    Reader { operator: station::Callsign::of(call).unwrap(), sysop, sequences };
+                let expected = reference(&reader, &which, &store.all_headers().unwrap());
+                let selected: Vec<message::Id> =
+                    bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
+                prop_assert_eq!(selected, expected, "{}", which);
+                Ok(())
+            },
+        )
         .unwrap();
 }

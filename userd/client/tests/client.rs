@@ -95,7 +95,6 @@ fn profile(call: &str) -> user::Profile {
         zip: "06111".into(),
         expert: true,
         page_len: 24,
-        last_listed: message::Id(9),
         last_connected: Some(NOW),
         connects_in: 3,
         ..user::Profile::new(&who(call), NOW)
