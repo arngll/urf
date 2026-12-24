@@ -4,7 +4,7 @@
 //!
 //! Defines the [`Profile`] type used to represent a BBS user account.
 //! These are pure data types: password hashing and verification live
-//! in `crate::identity`.
+//! in `userd`.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,13 @@ impl Profile {
             connects_in: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Query {
+    HomeBbs(message::At),
+    Area(String),
+    Zip(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

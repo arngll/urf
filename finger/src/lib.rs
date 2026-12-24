@@ -24,6 +24,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 
 use urf::types::station;
 use urf::types::user;
+use userd_client::profile;
 use userd_client::sessions::Sessions;
 
 /// Maximum query line length to accept (bytes).
@@ -109,7 +110,7 @@ fn format_users_response(node_id: &station::Id, users: &[OnlineUser]) -> String 
 pub struct State {
     pub node_id: station::Id,
     pub sessions: Sessions,
-    pub profiles: urf::store::profile::Handle,
+    pub profiles: profile::Handle,
 }
 
 async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<String> {
@@ -188,11 +189,10 @@ mod tests {
     use userd_client::sessions::Opening;
 
     async fn asked(sessions: Sessions, query: &str) -> String {
-        let (station, _cancel) = urf::test_util::spawn_station();
         let state = State {
             node_id: station::Id::parse("W1AW").unwrap(),
             sessions,
-            profiles: station.stores.profiles.clone(),
+            profiles: userd::test_util::served().client.profiles,
         };
         let (mut client, server) = tokio::io::duplex(1024);
         client.write_all(query.as_bytes()).await.unwrap();

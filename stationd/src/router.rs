@@ -18,6 +18,7 @@ use urf::session::{Destinations, Ringing, Service};
 use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+use userd_client::auth::AuthService;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
@@ -80,13 +81,14 @@ pub(crate) struct Settings {
     pub(crate) ubbnode: PathBuf,
     pub(crate) services: urf::config::services::ServicesConfig,
     pub(crate) max_data_wait: Duration,
+    pub(crate) my_id: station::Id,
 }
 
 pub(crate) struct Router {
     destinations: Destinations<crate::ttylink::Port>,
     chatd: Option<Chatd>,
-    auth: urf::auth::AuthService,
-    stores: urf::store::Stores,
+    auth: AuthService,
+    mheard: urf::store::mheard::Handle,
     messagesd: messagesd_client::Client,
     manager: Manager,
     settings: Settings,
@@ -129,14 +131,14 @@ pub(crate) fn ubbnode_answers_calls<T: Clone>(
 impl Router {
     pub(crate) fn new(
         destinations: Destinations<crate::ttylink::Port>,
-        auth: urf::auth::AuthService,
-        stores: urf::store::Stores,
+        auth: AuthService,
+        mheard: urf::store::mheard::Handle,
         messagesd: messagesd_client::Client,
         manager: Manager,
         settings: Settings,
         chatd: Option<Chatd>,
     ) -> Self {
-        Self { destinations, chatd, auth, stores, messagesd, manager, settings }
+        Self { destinations, chatd, auth, mheard, messagesd, manager, settings }
     }
 
     fn is_barred(&self, caller: &station::Id) -> bool {
@@ -245,7 +247,7 @@ impl Router {
             frequency: None,
             locator: None,
         };
-        if let Err(e) = self.stores.mheard.update(&heard) {
+        if let Err(e) = self.mheard.update(&heard) {
             log::warn!("heard-stations store: {e}");
         }
     }
@@ -292,7 +294,7 @@ impl Router {
         log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
         let sftp = urf_sftp::SftpSession::new(
             self.messagesd.messages.clone(),
-            *self.auth.node_id(),
+            self.settings.my_id,
             *arrival.caller.id.operator(),
         );
         tokio::spawn(urf_sftp::serve(sftp, circuit));

@@ -38,6 +38,9 @@ pub enum StoreError {
 
     #[error("messagesd: {0}")]
     Messagesd(String),
+
+    #[error("userd: {0}")]
+    Userd(String),
 }
 
 pub fn corrupt(what: String) -> rusqlite::Error {

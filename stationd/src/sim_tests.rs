@@ -398,10 +398,8 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let config = Arc::new(station_config(me, peer, forwarding));
-    let urf::store::Stores { profiles, wp, mheard } =
-        urf::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
     let messagesd = messagesd::test_util::served_at(&me).client;
-    let identity = identity(air, peer, forwarding, n).await;
+    let users = users(air, peer, forwarding, n).await;
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
         air: air.clone(),
@@ -417,7 +415,8 @@ async fn station(
             clock: clock.clone(),
             forwarding: crate::mail::Forwarding::from_station_config(&config, me),
             housekeeping: crate::mail::HousekeepingConfig::default(),
-            stores: urf::store::Stores { profiles, wp, mheard },
+            profiles: users.profiles,
+            wp: users.wp,
             messagesd: messagesd.clone(),
             autofwd: urf::config::AutofwdConfig::default(),
             maint_interval: None,
@@ -429,7 +428,7 @@ async fn station(
         cancel.child_token(),
     );
     let router: Arc<dyn Router> =
-        Arc::new(Answerer { me, abtp: abtp_id(&me), forward: forward.clone(), identity });
+        Arc::new(Answerer { me, abtp: abtp_id(&me), forward: forward.clone(), auth: users.auth });
     (Station { id: me, messages: messagesd.messages, forward, line, router }, cancel)
 }
 
@@ -454,20 +453,21 @@ fn station_config(
     config
 }
 
-async fn identity(
+async fn users(
     air: &Air,
     peer: station::Id,
     forwarding: Forwarding,
     n: u64,
-) -> urf::identity::Local {
-    let identity = urf::test_util::seeded_identity(air.seed.wrapping_add(n));
+) -> userd_client::Client {
+    let users = userd::test_util::seeded(air.seed.wrapping_add(n));
     if forwarding == Forwarding::Abtp {
-        identity
-            .set_password(&urf::test_util::password_hash(), peer.operator(), PASSWORD)
+        users
+            .auth
+            .set_password(peer.operator(), PASSWORD)
             .await
             .unwrap_or_else(|e| panic!("{peer}'s password: {e}"));
     }
-    identity
+    users
 }
 
 const IDLE: Duration = Duration::from_secs(900);
@@ -477,7 +477,7 @@ struct Answerer {
     me: station::Id,
     abtp: station::Id,
     forward: urf::mail::forward::Handle,
-    identity: urf::identity::Local,
+    auth: userd_client::auth::AuthService,
 }
 
 impl Answerer {
@@ -533,13 +533,13 @@ impl Router for Answerer {
         let at_abtp = call.info().local == Address::Station(self.abtp);
         let mut circuit = call.answer().await.unwrap().circuit;
         if at_abtp {
-            let answering = urf::mail::forward::abtp::Answering {
+            let answering = messagesd_client::abtp::Answering {
                 forward: &self.forward,
-                identity: &self.identity,
+                auth: &self.auth,
                 remote: caller,
                 idle: IDLE,
             };
-            urf::mail::forward::abtp::answer(&answering, &mut circuit).await;
+            messagesd_client::abtp::answer(&answering, &mut circuit).await;
             circuit.disconnect();
         } else {
             self.bbs(caller, circuit).await;

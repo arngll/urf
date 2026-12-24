@@ -1,42 +1,38 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
-
 use jiff::Timestamp;
 use messagesd_client::bbs::{Bbs, Mail};
 use messagesd_client::message;
-use urf::identity::Local;
 use urf::mail::BbsConfig;
-use urf::store::{profile, wp};
 use urf::types::message::Id;
 use urf::types::station;
 use urf::types::time::Clock;
+use userd_client::auth::AuthService;
+use userd_client::wp;
 
 pub struct TestBbs {
     pub bbs: Bbs,
     pub messages: message::Handle,
     pub wp: wp::Handle,
-    pub identity: Local,
+    pub auth: AuthService,
 }
 
 pub fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
     let messages = super::served().client.messages;
-    let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = profiles.white_pages();
-    let identity = Local::new(urf::identity::store::Handle::in_memory());
+    let users = userd::test_util::served().client;
     let bbs = Bbs::new(
         station::Callsign::of(call).unwrap(),
         sysop,
         Mail {
             messages: messages.clone(),
-            profiles,
+            profiles: users.profiles,
             forward: forward_for(&messages),
             config,
             clock: Clock::fixed(NOW),
         },
     )
     .unwrap();
-    TestBbs { bbs, messages, wp, identity }
+    TestBbs { bbs, messages, wp: users.wp, auth: users.auth }
 }
 
 /// The moment every test BBS believes it is.
@@ -50,7 +46,6 @@ pub fn bbs_config() -> BbsConfig {
         filters: urf::config::MailFilterConfig::default(),
         session_timeout: std::time::Duration::from_secs(300),
         sysop: urf::mail::sysop::Address::default(),
-        password_hash: urf::test_util::password_hash(),
         isp_gateway: false,
     }
 }

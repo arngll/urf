@@ -124,17 +124,6 @@ fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
     Some(urf::aprs::client::Client::connect(&aprs.address))
 }
 
-fn authentication(sc: &urf::config::Config) -> anyhow::Result<urf::auth::AuthService> {
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(
-        &sc.storage.sqlite_data_dir,
-        "identity.db",
-    )?)?;
-    Ok(urf::auth::AuthService::new(
-        urf::auth::Config::from(sc),
-        urf::identity::Local::new(identities),
-    ))
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
@@ -144,7 +133,6 @@ async fn main() -> anyhow::Result<()> {
             urf::shutdown::Signals::register().context("Failed to install signal handlers")?
         }
         Command::Check => return check(&invocation),
-        Command::AddSysop(_) => anyhow::bail!("--add-sysop is ubbnode's: ubbnode --add-sysop CALL"),
     };
     let sc = invocation.load()?;
     let sc: &urf::config::Config = &sc;
@@ -156,8 +144,7 @@ async fn main() -> anyhow::Result<()> {
     log::info!("stationd daemon starting");
     log::info!("Station: {my_id}");
 
-    let auth = authentication(sc)?;
-    let stores = urf::store::open_stores(sc)?;
+    let mheard = urf::store::mheard::Handle::open_for(sc)?;
     let destinations = Destinations::with_ttylink(sc, |config| {
         ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
     })?;
@@ -168,13 +155,15 @@ async fn main() -> anyhow::Result<()> {
     let supervisor = supervisor(sc)?;
     let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
     let sessions = userd_client::sessions::Sessions::at(userd);
+    let users = userd_client::Client::at(userd)?;
     let messagesd =
         supervisor.directory().get(Service::Messagesd).context("stationd runs no messagesd")?;
     let messagesd = messagesd_client::Client::at(messagesd)?;
     let station = services::Station {
         config: sc,
         packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
-        stores: &stores,
+        users: &users,
+        mheard: &mheard,
         messagesd: &messagesd,
         monitor: &monitor,
     };
@@ -199,14 +188,15 @@ async fn main() -> anyhow::Result<()> {
         .map(|chatd| chatd.conferences.clone());
     let router = Arc::new(router::Router::new(
         destinations.clone(),
-        auth.clone(),
-        stores.clone(),
+        users.auth.clone(),
+        mheard.clone(),
         messagesd.clone(),
         manager,
         router::Settings {
             ubbnode: beside("ubbnode")?,
             services: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
+            my_id,
         },
         chatd,
     ));
@@ -227,8 +217,7 @@ async fn main() -> anyhow::Result<()> {
         .context("TLS configuration error")?;
     let servers = stationd::servers::Servers {
         my_id,
-        auth: auth.clone(),
-        stores,
+        users,
         messagesd,
         sessions,
         packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
@@ -262,14 +251,14 @@ async fn main() -> anyhow::Result<()> {
             station: station.clone(),
             packetd: servers.packetd.clone(),
             sessions: servers.sessions.clone(),
-            stores: servers.stores.clone(),
+            users: servers.users.clone(),
+            mheard: mheard.clone(),
             messagesd: servers.messagesd.clone(),
             aprs: aprs.clone(),
             bbs: bbs.clone(),
             chat: chat.clone(),
             forward: servers.forward.clone(),
             offers: offers.clone(),
-            auth: auth.clone(),
             listening,
         };
         http::start(state, &cfg.tcp, &servers, &mut listeners).await?;

@@ -84,6 +84,26 @@ pub(super) fn addresses(list: &[Address]) -> Vec<KdlNode> {
         .collect()
 }
 
+impl config::Config {
+    pub fn userd_stanza(&self) -> String {
+        let storage = self.userd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
+        let settings =
+            vec![value("storage", path(storage)), password_hash(&self.station.password_hash)];
+        document(vec![block("userd", settings)])
+    }
+}
+
+pub(super) fn password_hash(params: &argon2::Params) -> KdlNode {
+    block(
+        "password_hash",
+        vec![
+            integer("memory_kib", params.m_cost()),
+            integer("passes", params.t_cost()),
+            integer("lanes", params.p_cost()),
+        ],
+    )
+}
+
 pub(super) fn document(nodes: Vec<KdlNode>) -> String {
     let mut doc = KdlDocument::new();
     doc.nodes_mut().extend(nodes);
@@ -145,6 +165,10 @@ fn quoted(text: &str) -> KdlEntryFormat {
 
 pub(super) fn value(name: &str, v: impl Into<KdlValue>) -> KdlNode {
     node(name, [entry(v)])
+}
+
+pub(super) fn integer(name: &str, n: impl Into<i128>) -> KdlNode {
+    value(name, KdlValue::Integer(n.into()))
 }
 
 pub(super) fn block(name: &str, children: Vec<KdlNode>) -> KdlNode {

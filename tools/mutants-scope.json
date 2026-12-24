@@ -21,5 +21,11 @@
     "urf/src/mail/**",
     "urf/src/store/**",
     "urf/src/types/**"
+  ],
+  "userd": [
+    "userd/src/**"
+  ],
+  "userd-client": [
+    "userd/client/src/**"
   ]
 }

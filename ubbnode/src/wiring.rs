@@ -4,8 +4,7 @@
 //! services.
 
 use crate::{bbs, node, session};
-use urf::auth;
-use urf::store::Stores;
+use urf::store::mheard;
 
 use session::mode::{
     AppModeFactory, AppModeFuture, AppModes, Handles, Kind, ServiceHandles, StationView,
@@ -22,22 +21,19 @@ use session::mode::{
 pub fn app_modes(
     station: &StationView,
     handles: &Handles,
-    stores: &Stores,
+    users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
+    mheard: &mheard::Handle,
     services: &ServiceHandles,
-    auth: &auth::AuthService,
 ) -> AppModes {
     let mut modes = AppModes::new();
     modes.register(
         Kind::Node,
-        node::mode::factory(station, handles, stores, messagesd, services, auth),
+        node::mode::factory(station, handles, users, messagesd, mheard, services),
     );
     match services.bbs() {
         Some((forward, config)) => {
-            modes.register(
-                Kind::Bbs,
-                bbs::mode::factory(stores, messagesd, forward, config, auth.clone()),
-            );
+            modes.register(Kind::Bbs, bbs::mode::factory(users, messagesd, forward, config));
         }
         None if services.bbs_config.is_some() => {
             log::error!(
@@ -48,8 +44,7 @@ pub fn app_modes(
         None => {}
     }
     if let Some(conferences) = services.chat(&station.config) {
-        modes
-            .register(Kind::Chat, chat_mode_factory(conferences, station, stores.profiles.clone()));
+        modes.register(Kind::Chat, chat_mode_factory(conferences, station, users.profiles.clone()));
     }
     if let Some(conferences) = services.convers(&station.config) {
         modes.register(
@@ -111,7 +106,7 @@ fn greeting(config: &urf::config::Config, id: &urf::types::station::Id) -> Strin
 fn chat_mode_factory(
     conferences: chatd_client::conference::Conferences,
     station: &StationView,
-    profiles: urf::store::profile::Handle,
+    profiles: userd_client::profile::Handle,
 ) -> AppModeFactory {
     use session::mode::chat::{ChatMode, Joining};
 
@@ -134,7 +129,7 @@ fn chat_mode_factory(
 }
 
 fn name_and_qth(
-    profiles: &urf::store::profile::Handle,
+    profiles: &userd_client::profile::Handle,
     id: &urf::types::station::Id,
 ) -> (String, String) {
     let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
@@ -172,17 +167,17 @@ mod tests {
             urf::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
-        ts.stores.profiles.put(profile).unwrap();
+        ts.users.profiles.put(profile).unwrap();
         let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
         let modes = app_modes(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let mut cache = Cache::new();
         let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));

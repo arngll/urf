@@ -6,12 +6,11 @@
 
 use urf::config::AtCall;
 use urf::config::ForwardRemoteConfig;
-use urf::store::profile;
-use urf::store::wp;
 use urf::types::ha::Address;
 use urf::types::ha::Continents;
 use urf::types::message;
 use urf::types::station;
+use userd_client::{profile, wp};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -383,17 +382,15 @@ mod tests {
 
     // --- WP routing fallback tests ---
 
-    fn make_wp_store(dir: &tempfile::TempDir) -> urf::store::wp::Handle {
-        urf::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap()
+    fn make_wp_store() -> userd_client::wp::Handle {
+        userd::test_util::served().client.wp
     }
 
     #[test]
     fn wp_lookup_fills_empty_at() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
 
         // Add WP record for N7LEM → home BBS is W1AW
         wp.update(
@@ -417,11 +414,9 @@ mod tests {
 
     #[test]
     fn wp_lookup_not_used_when_at_present() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -442,10 +437,7 @@ mod tests {
 
     #[test]
     fn wp_lookup_no_record_returns_empty() {
-        use tempfile::TempDir;
-
-        let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
 
         let mut p = make_partner("RELAY");
         p.at_calls = vec!["W1AW".parse().unwrap()];
@@ -459,11 +451,9 @@ mod tests {
 
     #[test]
     fn wp_lookup_with_ha_patterns() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -484,11 +474,9 @@ mod tests {
 
     #[test]
     fn wp_lookup_traffic_routes_like_personal() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -519,16 +507,13 @@ mod tests {
 
     // --- Profile HomeBBS routing tests ---
 
-    fn make_profile_store(dir: &tempfile::TempDir) -> urf::store::profile::Handle {
-        urf::store::profile::Handle::open(&dir.path().join("profiles.db")).unwrap()
+    fn make_profile_store() -> userd_client::profile::Handle {
+        userd::test_util::served().client.profiles
     }
 
     #[test]
     fn profile_homebbs_fills_empty_at() {
-        use tempfile::TempDir;
-
-        let dir = TempDir::new().unwrap();
-        let profiles = make_profile_store(&dir);
+        let profiles = make_profile_store();
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = message::At::new("W1AW");
@@ -549,20 +534,17 @@ mod tests {
 
     #[test]
     fn profile_homebbs_takes_priority_over_wp() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-
         // Profile says N7LEM's home BBS is "PROFILE_BBS"
-        let profiles = make_profile_store(&dir);
+        let profiles = make_profile_store();
         let mut p =
             profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
         p.homebbs = message::At::new("PROFILE_BBS");
         profiles.put(p).unwrap();
 
         // WP says N7LEM's home BBS is "WP_BBS"
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -587,17 +569,14 @@ mod tests {
 
     #[test]
     fn profile_homebbs_falls_back_to_wp() {
-        use tempfile::TempDir;
         use urf::types::wp;
 
-        let dir = TempDir::new().unwrap();
-
         // Profile exists but no homebbs set
-        let profiles = make_profile_store(&dir);
+        let profiles = make_profile_store();
         profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
 
         // WP has a homebbs
-        let wp = make_wp_store(&dir);
+        let wp = make_wp_store();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -621,10 +600,7 @@ mod tests {
 
     #[test]
     fn no_homebbs_leaves_routing_unchanged() {
-        use tempfile::TempDir;
-
-        let dir = TempDir::new().unwrap();
-        let profiles = make_profile_store(&dir);
+        let profiles = make_profile_store();
 
         let mut partner = make_partner("RELAY");
         partner.at_calls = vec!["W1AW".parse().unwrap()];

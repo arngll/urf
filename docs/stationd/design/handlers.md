@@ -95,9 +95,9 @@ The text is written from the configuration that stationd parsed.  It has
 been checked, and a setting with a default is there even if the file
 leaves it out.
 
-A few protocols need something from another part of the configuration.
-`finger` reads users' profiles from the station's database, and learns
-where that is from the file that `URF_CONFIG` names, as `ubbnode` does.
+A handler asks the station's services for whatever else it needs.
+`finger` asks `userd` who is connected and for a user's profile, and
+finds it through the station socket.
 
 ## TLS
 

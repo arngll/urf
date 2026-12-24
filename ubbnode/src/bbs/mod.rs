@@ -3,7 +3,7 @@
 //! The BBS, divided into a model, a view and a controller.
 //!
 //! - **Model**: the message and profile stores
-//!   (`messagesd_client::message::Handle` and `urf::store::profile::Handle`).
+//!   (`messagesd_client::message::Handle` and `userd_client::profile::Handle`).
 //! - **Controller**: [`Bbs`], which holds the state of one session and its
 //!   store handles.  Its methods take parsed arguments and return
 //!   structured data.
@@ -152,9 +152,9 @@ impl Caller {
 }
 
 impl TextUi {
-    pub(crate) fn new(bbs: Bbs, identity: urf::identity::Local, caller: Caller) -> Self {
+    pub(crate) fn new(bbs: Bbs, auth: userd_client::auth::AuthService, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
-        let context = BbsContext::new(bbs.clone(), identity);
+        let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         if bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_sysop() {

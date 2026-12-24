@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [authentication](/docs/stationd/design/authentication.md)
+//! Design: [users](/docs/userd/design/users.md)
 
-use crate::store::actor::Reader;
 use std::path::Path;
+use urf::store::actor::Reader;
 
 use rusqlite::{OptionalExtension, params};
 
 use super::{Argon2Hash, Credentials, Flags, Role};
-use crate::store::StoreError;
-use crate::store::actor::DbActor;
-use crate::types::crypto::srp;
-use crate::types::station;
+use urf::store::StoreError;
+use urf::store::actor::DbActor;
+use urf::types::crypto::srp;
+use urf::types::station;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS users (
@@ -94,7 +94,7 @@ impl Handle {
                 let name = row?;
                 roles.push(
                     name.parse::<Role>()
-                        .map_err(|_| crate::store::error::corrupt(format!("role {name:?}")))?,
+                        .map_err(|_| urf::store::error::corrupt(format!("role {name:?}")))?,
                 );
             }
             Ok::<_, rusqlite::Error>(roles)
@@ -172,7 +172,7 @@ fn write(conn: &rusqlite::Transaction<'_>, call: &str, record: &Record) -> rusql
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use urf::test_util::who;
 
     #[test]
     fn a_record_round_trips_and_is_keyed_by_callsign_case_insensitively() {

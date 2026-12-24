@@ -2,7 +2,7 @@
 
 The White Pages are what the network knows about a station: where its
 mail goes, who the operator is, and where they are.  This document is
-the specification.  The tests in `urf::store::wp::logic` and
+the specification.  The tests in `userd::store::wp::logic` and
 `stationd::mail::wp` check the code against it.
 
 ## What is kept
@@ -100,16 +100,18 @@ takes part.
 
 ## Where it runs
 
-`urf::store::wp::logic` is the specification in code, and
-`urf::store::wp` runs it against the database:
+`userd` keeps the White Pages, and every other program asks it
+([users](../../userd/design/users.md)).  `userd::store::wp::logic` is
+the specification in code, and `userd::store::wp` runs it against the
+database:
 
 - For an update, the store looks the record up, calls `apply_update`,
   and writes the record back.  It writes even when the update was
   refused, because a refused update still counts as a sighting.
 - Housekeeping goes through the records with `promote_if_stable` once a
   minute while mail is configured.
-- When the store is asked for a home BBS, it returns the primary copy
-  or, if there is none, the secondary.
+- A record's home BBS (`wp::Record::homebbs`) is the primary copy or, if
+  there is none, the secondary.
 - A broadcast is made by `create_broadcast` from all the records.
   stationd sends it when mail housekeeping runs, as BPQ does: each
   address in `services.bbs.wp_broadcast_to` gets a bulletin titled
@@ -118,7 +120,7 @@ takes part.
 
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.
-`urf::store::profile::Handle::white_pages` returns the White Pages
+`userd::store::profile::Handle::white_pages` returns the White Pages
 handle on it.  An `I` lookup by home BBS, area or ZIP (`Bbs::known_by`)
 can therefore be one query: a `UNION ALL` of the matching profiles with
 the matching White Pages records, leaving out a record when a matching

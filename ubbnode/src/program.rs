@@ -87,7 +87,7 @@ impl Caller {
         })
     }
 
-    fn proven(&self, auth: &urf::auth::AuthService) -> Proven {
+    fn proven(&self, auth: &userd_client::auth::AuthService) -> Proven {
         match self.authenticated {
             true if auth.is_sysop(self.id.operator()) => Proven::Sysop,
             true => Proven::Callsign,
@@ -134,16 +134,6 @@ fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Clien
     config.aprs().map(|aprs| urf::aprs::client::Client::connect(&aprs.address))
 }
 
-async fn sessions(socket: &urf::station::Socket) -> Option<Sessions> {
-    match socket.lookup().find(Service::Userd).await {
-        Ok(userd) => Some(Sessions::at(&userd)),
-        Err(e) => {
-            log::warn!("cannot find userd, so this session lists nobody: {e}");
-            None
-        }
-    }
-}
-
 async fn conferences(
     config: &urf::config::Config,
     socket: &urf::station::Socket,
@@ -177,15 +167,12 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         crate::calls::source(caller.id, caller.transmit, &crate::calls::own_callsigns(&config)?);
     let socket = urf::station::Socket::inherited().await?;
 
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(
-        &config.storage.sqlite_data_dir,
-        "identity.db",
-    )?)?;
-    let stores = urf::store::open_stores(&config)?;
+    let mheard = urf::store::mheard::Handle::open_for(&config)?;
+    let userd = socket.lookup().find(Service::Userd).await?;
+    let sessions = Sessions::at(&userd);
+    let users = userd_client::Client::at(&userd)?;
     let messagesd = socket.lookup().find(Service::Messagesd).await?;
     let messagesd = messagesd_client::Client::at(&messagesd)?;
-    let identity = urf::identity::Local::new(identities);
-    let auth = urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity);
     let forward = urf::station::forward::spawn(socket.channel(), config.clone());
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
@@ -201,15 +188,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
 
     let my_id = config.station.id;
-    let sessions = sessions(&socket).await;
-    let seat =
-        sessions.as_ref().zip(caller.session).map(|(sessions, number)| sessions.seat(number));
+    let seat = caller.session.map(|number| sessions.seat(number));
     if let Some(seat) = &seat {
         line.hears(seat.clone(), tty.writer(), ended.clone());
     }
     let calls = Calls::new(caller.id, source, packet.clone(), seat.clone());
-    let state = crate::session::State::new(caller.id, caller.proven(&auth), my_id)
-        .seated(sessions.clone(), seat);
+    let state = crate::session::State::new(caller.id, caller.proven(&users.auth), my_id)
+        .seated(Some(sessions.clone()), seat);
 
     let station = StationView {
         my_id,
@@ -218,8 +203,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let handles =
-        Handles { packet, sessions, monitor_tx, capture: urf::monitor::Capture::default(), calls };
+    let handles = Handles {
+        packet,
+        sessions: Some(sessions),
+        monitor_tx,
+        capture: urf::monitor::Capture::default(),
+        calls,
+    };
     let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
@@ -231,13 +221,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         MailHandles {
             clock: urf::types::time::Clock::system(),
             messages: messagesd.messages.clone(),
-            profiles: stores.profiles.clone(),
+            profiles: users.profiles.clone(),
             forward,
-            identity: auth.identity().clone(),
+            auth: users.auth.clone(),
         },
     );
     let app_modes = Arc::new(crate::wiring::app_modes(
-        &station, &handles, &stores, &messagesd, &services, &auth,
+        &station, &handles, &users, &messagesd, &mheard, &services,
     ));
     log::info!("{} by {protocol}: {mode:?}", caller.id);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);

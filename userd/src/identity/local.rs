@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! Design: [session-daemon](/docs/Archive/session-daemon.md),
-//! [authentication](/docs/stationd/design/authentication.md)
+//! [users](/docs/userd/design/users.md)
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,10 +13,10 @@ use tokio::time::Instant;
 
 use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
 use crate::sync::{Mutex, MutexGuard};
-use crate::types::crypto::srp;
-use crate::types::station;
+use urf::types::crypto::srp;
+use urf::types::station;
 
-pub(crate) const CHALLENGE_TTL: Duration = Duration::from_secs(60);
+pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Argon2Hash(pub(crate) String);
@@ -73,7 +73,13 @@ impl Credentials {
 pub struct Local {
     store: store::Handle,
     rng: Arc<Mutex<StdRng>>,
-    pending: Arc<Mutex<HashMap<Token, (srp::ServerSession, Instant)>>>,
+    pending: Arc<Mutex<HashMap<Token, Pending>>>,
+}
+
+struct Pending {
+    operator: station::Callsign,
+    session: srp::ServerSession,
+    issued: Instant,
 }
 
 impl Local {
@@ -93,9 +99,9 @@ impl Local {
         self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn pending(&self) -> MutexGuard<'_, HashMap<Token, (srp::ServerSession, Instant)>> {
+    fn pending(&self) -> MutexGuard<'_, HashMap<Token, Pending>> {
         let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.retain(|_, (_, issued)| issued.elapsed() < CHALLENGE_TTL);
+        pending.retain(|_, challenge| challenge.issued.elapsed() < CHALLENGE_TTL);
         pending
     }
 
@@ -157,13 +163,15 @@ impl Local {
             (srp::ServerSession::new(&mut *rng, &registration.verifier), Token(rng.random()))
         };
         let b_pub = session.public_ephemeral().to_vec();
-        self.pending().insert(token, (session, Instant::now()));
+        self.pending()
+            .insert(token, Pending { operator: *operator, session, issued: Instant::now() });
         Ok(Some(Challenge { salt: registration.salt, b_pub, token }))
     }
 
     pub fn srp_prove(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        let (session, _) = self.pending().remove(&token)?;
+        let Pending { operator, session, .. } = self.pending().remove(&token)?;
         session.verify(a_pub, m1).ok().map(|verified| Proven {
+            operator,
             server_proof: verified.server_proof,
             session_key: verified.session_key,
         })
@@ -199,7 +207,7 @@ impl Local {
     }
 }
 
-#[cfg(all(test, urf_loom))]
+#[cfg(all(test, userd_loom))]
 mod loom_models;
 
 #[cfg(test)]

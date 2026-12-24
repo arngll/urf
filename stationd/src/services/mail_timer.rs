@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
-use urf::store::wp;
 use urf::types::time::Clock;
+use userd_client::wp;
 
 /// Run the mail maintenance timer task.
 pub async fn run_mail_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
@@ -29,11 +29,10 @@ fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
 mod tests {
     use super::*;
     use jiff::{SignedDuration, Timestamp};
-    use std::path::Path;
-    use urf::store::wp::logic::PROMOTE_THRESHOLD;
     use urf::types::message;
     use urf::types::station;
     use urf::types::wp as types;
+    use userd::store::wp::logic::PROMOTE_THRESHOLD;
 
     fn info(homebbs: &str) -> types::UpdateInfo {
         types::UpdateInfo {
@@ -46,7 +45,7 @@ mod tests {
 
     #[test]
     fn maintenance_promotes_by_the_time_it_is_given() {
-        let store = wp::Handle::open(Path::new(":memory:")).unwrap();
+        let store = userd::test_util::served().client.wp;
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store

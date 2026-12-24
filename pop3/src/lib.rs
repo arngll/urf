@@ -284,8 +284,8 @@ use urf::types::station;
 use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
-use urf::auth;
 use urf::store::StoreError;
+use userd_client::auth;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
@@ -450,7 +450,6 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::password_hash;
     use urf::test_util::who;
 
     fn reply(text: &str) -> Vec<Response> {
@@ -648,11 +647,11 @@ mod tests {
     #[tokio::test]
     async fn the_transcript_of_a_login_a_deletion_and_a_quit_and_the_message_is_killed() {
         let (station, id) = a_station_with_one_message_for_k1abc();
-        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_pop3_connection(
             near,
-            &station.auth,
+            &station.users.auth,
             &station.my_id,
             &station.messagesd.messages,
         );
@@ -681,9 +680,14 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_pop3_connection(near, &station.auth, &station.my_id, &station.messagesd.messages)
-            .await
-            .unwrap();
+        handle_pop3_connection(
+            near,
+            &station.users.auth,
+            &station.my_id,
+            &station.messagesd.messages,
+        )
+        .await
+        .unwrap();
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "+OK N7LEM ubb POP3 server ready\r\n+OK Goodbye\r\n");
@@ -692,11 +696,11 @@ mod tests {
     #[tokio::test]
     async fn the_size_of_a_message_is_the_number_of_octets_sent_for_it() {
         let (station, _id) = a_station_with_one_message_for_k1abc();
-        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_pop3_connection(
             near,
-            &station.auth,
+            &station.users.auth,
             &station.my_id,
             &station.messagesd.messages,
         );
@@ -735,11 +739,11 @@ mod tests {
     #[tokio::test]
     async fn a_deletion_is_forgotten_when_the_client_hangs_up_without_a_quit() {
         let (station, id) = a_station_with_one_message_for_k1abc();
-        station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = handle_pop3_connection(
             near,
-            &station.auth,
+            &station.users.auth,
             &station.my_id,
             &station.messagesd.messages,
         );

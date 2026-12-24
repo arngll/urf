@@ -69,7 +69,7 @@ before changing what they govern.
 * `docs/ubbnode/design/bbs-mvc.md`, `mail-routing.md`, `mail-filters.md`,
   `forward-session.md`, `abtp-wiring.md` and `white-pages.md`: the
   BBS and its mail.
-* `docs/stationd/design/authentication.md`: identities, roles and the
+* `docs/userd/design/users.md`: identities, roles and the
   ways to log in.
 * `docs/stationd/design/services-config.md`, `config-schema.md` and
   `config-isomorphism.md`: the configuration model.

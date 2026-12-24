@@ -204,7 +204,7 @@ byte:
 
 1. `0x01`: the caller's callsign.
 2. `0x02`: the salt and `B`.  The answerer looks up the caller's SRP
-   verifier in its identity store, where the BBS `PASSWORD` command and
+   verifier through `userd`, where the BBS `PASSWORD` command and
    the sysop's mail admin write it.
 3. `0x03`: `A` and the caller's proof `M1`.
 4. `0x04`: the answerer's proof `M2`.  At any step the answer may

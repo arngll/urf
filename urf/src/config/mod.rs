@@ -11,6 +11,7 @@
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 
 mod kdl_parse;
+pub use kdl_parse::password_hash;
 pub mod reference;
 #[cfg(test)]
 mod render;
@@ -64,7 +65,6 @@ impl From<crate::kdl::Invalid> for ConfigError {
 pub enum Command {
     Run,
     Check,
-    AddSysop(station::Callsign),
 }
 
 pub struct Invocation {
@@ -76,12 +76,6 @@ pub struct Invocation {
 fn text(parser: &mut lexopt::Parser) -> Result<String, lexopt::Error> {
     use lexopt::ValueExt;
     parser.value()?.string()
-}
-
-fn operator(parser: &mut lexopt::Parser) -> Result<station::Callsign, lexopt::Error> {
-    let call = text(parser)?;
-    station::Callsign::of(&call)
-        .map_err(|e| lexopt::Error::Custom(format!("{call} is no callsign: {e}").into()))
 }
 
 impl Invocation {
@@ -97,7 +91,6 @@ impl Invocation {
         while let Some(arg) = parser.next()? {
             match arg {
                 Long("check") => command = Command::Check,
-                Long("add-sysop") => command = Command::AddSysop(operator(&mut parser)?),
                 Long("port-file") => port_file = Some(text(&mut parser)?.into()),
                 Value(path) if config_path.is_none() => config_path = Some(path.string()?),
                 other => return Err(other.unexpected()),
@@ -622,6 +615,11 @@ impl Default for StorageConfig {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserdConfig {
+    pub storage: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MessagesdConfig {
     pub storage: Option<PathBuf>,
 }
@@ -991,7 +989,7 @@ pub struct Config {
     /// ISP gateway configuration.
     pub isp: Option<IspConfig>,
     pub ttylink: Option<ttylink::TtyLink>,
-    pub userd: Option<KdlNode>,
+    pub userd: UserdConfig,
     pub messagesd: MessagesdConfig,
 }
 
@@ -1011,15 +1009,9 @@ impl Config {
             storage: StorageConfig::default(),
             isp: None,
             ttylink: None,
-            userd: None,
+            userd: UserdConfig::default(),
             messagesd: MessagesdConfig::default(),
         }
-    }
-
-    pub fn userd_stanza(&self) -> String {
-        let Some(mut userd) = self.userd.clone() else { return String::new() };
-        userd.autoformat();
-        userd.to_string()
     }
 
     pub fn messagesd_stanza(&self) -> String {

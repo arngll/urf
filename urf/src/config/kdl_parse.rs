@@ -17,6 +17,7 @@
 //! validates the file's contents at parse time, enforcing that the
 //! configuration is valid.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
@@ -34,7 +35,7 @@ use crate::types::station;
 
 use crate::config::ConfigError;
 use crate::kdl::{
-    duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node,
+    Invalid, duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node,
     kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged, shown,
     string_of,
 };
@@ -198,7 +199,7 @@ fn parse_tcp_bindings(
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut cfg = config::StationConfig {
         position: kdl_position(doc, "position")?,
-        password_hash: parse_password_hash(doc)?,
+        password_hash: password_hash(doc, "station.password_hash")?,
         ..config::StationConfig::new(parse_station_id(doc)?)
     };
     override_station_fields(doc, &mut cfg)?;
@@ -220,16 +221,16 @@ fn parse_station_id(doc: &KdlDocument) -> Result<station::Id, ConfigError> {
     kdl_station_id(doc, "id")?.ok_or_else(|| ConfigError::Missing("station.id".to_string()))
 }
 
-fn parse_password_hash(station: &KdlDocument) -> Result<argon2::Params, ConfigError> {
+pub fn password_hash(doc: &KdlDocument, key: &str) -> Result<argon2::Params, Invalid> {
     use argon2::Params;
-    let Some(doc) = kdl_children(station, "password_hash") else {
+    let Some(doc) = kdl_children(doc, "password_hash") else {
         return Ok(Params::DEFAULT);
     };
     let m = kdl_u32(doc, "memory_kib")?.unwrap_or(Params::DEFAULT_M_COST);
     let t = kdl_u32(doc, "passes")?.unwrap_or(Params::DEFAULT_T_COST);
     let p = kdl_u32(doc, "lanes")?.unwrap_or(Params::DEFAULT_P_COST);
     Params::new(m, t, p, None)
-        .map_err(|e| invalid("station.password_hash", format!("m={m},t={t},p={p}"), e.to_string()))
+        .map_err(|e| crate::kdl::invalid(key, format!("m={m},t={t},p={p}"), e.to_string()))
 }
 
 impl config::ChatConfig {
@@ -1197,10 +1198,9 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 // Top-level crate::config::Config parser
 // ---------------------------------------------------------------------------
 
-fn unformatted(node: &KdlNode) -> KdlNode {
-    let mut node = node.clone();
-    node.clear_format_recursive();
-    node
+fn storage_of(doc: &KdlDocument, service: &str) -> Result<Option<PathBuf>, Invalid> {
+    let Some(stanza) = kdl_children(doc, service) else { return Ok(None) };
+    Ok(kdl_str(stanza, "storage")?.map(Into::into))
 }
 
 /// Parse a [`KdlDocument`] into a [`crate::config::Config`].
@@ -1228,14 +1228,8 @@ pub(crate) fn parse_station_config(
         ttylink: kdl_children(doc, "ttylink").map(parse_ttylink).transpose()?,
         tnc: None,
         storage: config::StorageConfig::default(),
-        userd: kdl_node(doc, "userd").map(unformatted),
-        messagesd: config::MessagesdConfig {
-            storage: kdl_children(doc, "messagesd")
-                .map(|d| kdl_str(d, "storage"))
-                .transpose()?
-                .flatten()
-                .map(Into::into),
-        },
+        userd: config::UserdConfig { storage: storage_of(doc, "userd")? },
+        messagesd: config::MessagesdConfig { storage: storage_of(doc, "messagesd")? },
     };
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();

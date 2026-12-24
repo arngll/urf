@@ -20,8 +20,8 @@ node commands, for example, are each a mode that a session can be in.
 The BBS is divided into a model, a view and a controller (MVC):
 
 - **Model**: the message store, which `messagesd` keeps and
-  `messagesd_client::message::Handle` reaches, and the profiles
-  (`urf::store::profile::Handle`).
+  `messagesd_client::message::Handle` reaches, and the profiles, which
+  `userd` keeps and `userd_client::profile::Handle` reaches.
 - **Controller**: `messagesd_client::bbs::Bbs`, which carries out operations on
   the stores.  Its methods take arguments that are already parsed and
   validated, and return structured data.  It does not know whether the

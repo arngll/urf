@@ -23,8 +23,8 @@ struct Station {
     config: urf::config::Config,
     router: Router,
     sessions: Sessions,
-    stores: urf::store::Stores,
-    identities: urf::identity::store::Handle,
+    mheard: urf::store::mheard::Handle,
+    users: userd_client::Client,
 }
 
 fn served(config: &chatd::config::Config) -> Chatd {
@@ -37,12 +37,8 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     config.storage.sqlite_data_dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
     config.storage.data_dir = directory.path().to_owned();
-    let stores = urf::store::open_stores(&config).unwrap();
-    let identities = urf::identity::store::Handle::in_memory();
-    let auth = urf::auth::AuthService::new(
-        urf::auth::Config::from(&config),
-        urf::identity::Local::new(identities.clone()),
-    );
+    let mheard = urf::store::mheard::Handle::open_for(&config).unwrap();
+    let users = userd::test_util::served().client;
     let destinations = Destinations::with_ttylink(&config, |ttylink| {
         crate::ttylink::Port::new(ttylink, &config.station.id, config.bbs_id(), Clock::fixed(NOW))
     })
@@ -63,11 +59,19 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         ubbnode: UBBNODE.into(),
         services: config.services.clone().unwrap_or_default(),
         max_data_wait: Duration::ZERO,
+        my_id: config.station.id,
     };
     let messagesd = messagesd::test_util::served_at(config.bbs_id()).client;
-    let router =
-        Router::new(destinations, auth, stores.clone(), messagesd, manager, settings, chatd);
-    Station { directory, config, router, sessions, stores, identities }
+    let router = Router::new(
+        destinations,
+        users.auth.clone(),
+        mheard.clone(),
+        messagesd,
+        manager,
+        settings,
+        chatd,
+    );
+    Station { directory, config, router, sessions, mheard, users }
 }
 
 const EVERY_SERVICE: &str = r#"
@@ -141,10 +145,7 @@ fn arrival(caller: &str, origin: Origin, wanted: Wanted, called: Address) -> Arr
 
 fn bar(station: &Station, callsign: &str) {
     let operator = station::Callsign::new(callsign).unwrap();
-    let disable = |record: &mut urf::identity::store::Record| {
-        record.flags = urf::identity::Flags::DISABLED;
-    };
-    station.identities.update(&operator, disable).unwrap();
+    station.users.auth.set_flags(&operator, userd_client::auth::Flags::DISABLED).unwrap();
 }
 
 #[tokio::test]
@@ -208,7 +209,7 @@ struct OnTheAir {
     dir: tempfile::TempDir,
     packetd: Recorder,
     sessions: Sessions,
-    stores: urf::store::Stores,
+    mheard: urf::store::mheard::Handle,
     _directory: tempfile::TempDir,
     _protocol: urf::packetd::Protocol,
 }
@@ -230,7 +231,7 @@ impl OnTheAir {
         std::fs::write(dir.path().join("station.kdl"), kdl).unwrap();
         let mut station = station(kdl, &dir.path().join("station.kdl"));
         prepared(&mut station);
-        let Station { directory, config, router, sessions, stores, .. } = station;
+        let Station { directory, config, router, sessions, mheard, .. } = station;
         let (double, packetd) = Double::recording();
         packetd.neighbors_as(Vec::new());
         packetd.routes_as(urf::wire::station::Routes::default());
@@ -257,7 +258,7 @@ impl OnTheAir {
             packetd.steps().contains(&"start_ports").then_some(())
         })
         .await;
-        Self { dir, packetd, sessions, stores, _directory: directory, _protocol }
+        Self { dir, packetd, sessions, mheard, _directory: directory, _protocol }
     }
 
     async fn started(&self) -> String {
@@ -317,7 +318,7 @@ async fn a_netrom_caller_is_recorded_as_heard_and_handed_over_as_its_user() {
     let station = OnTheAir::new(NODE, |_| {}).await;
     station.packetd.netrom_rings(0, netrom_caller());
     assert_eq!(station.started().await, "node G4KLX NET/ROM true true 1\n");
-    let heard = station.stores.mheard.all_entries().unwrap();
+    let heard = station.mheard.all_entries().unwrap();
     assert_eq!(heard.iter().map(|heard| heard.id).collect::<Vec<_>>(), [id("G4KLX")]);
     assert_eq!((station.packetd.hands().len(), station.packetd.answers()), (1, vec![]));
 }

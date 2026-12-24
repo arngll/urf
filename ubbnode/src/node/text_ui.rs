@@ -76,11 +76,11 @@ impl crate::definitions::bind::Bound for UiCommands {
 /// HELP, ? and PASSWORD are handled here.  All other commands are
 /// dispatched through the stack.
 pub(crate) struct TextUi {
-    auth: urf::auth::AuthService,
+    auth: userd_client::auth::AuthService,
     sysop: super::sysop_commands::SysopHandles,
     stack: crate::command::stack::CommandStack,
     own: crate::definitions::Definitions,
-    collect: Option<urf::identity::Token>,
+    collect: Option<userd_client::auth::Token>,
     greeting: Option<String>,
     monitor: broadcast::Sender<Event>,
     packet: Arc<urf::packetd::Protocol>,
@@ -92,7 +92,7 @@ pub(crate) struct TextUi {
 impl TextUi {
     /// Create a text UI that dispatches to `stack`.
     pub(crate) fn new(
-        auth: urf::auth::AuthService,
+        auth: userd_client::auth::AuthService,
         sysop: super::sysop_commands::SysopHandles,
         stack: crate::command::stack::CommandStack,
         greeting: Option<String>,
@@ -128,7 +128,7 @@ impl TextUi {
         &mut self,
         line: &str,
         session: &mut State,
-        token: urf::identity::Token,
+        token: userd_client::auth::Token,
     ) -> Vec<Response> {
         self.verify_proof(line, session, token).await
     }
@@ -223,7 +223,7 @@ impl TextUi {
         &mut self,
         line: &str,
         session: &mut State,
-        token: urf::identity::Token,
+        token: userd_client::auth::Token,
     ) -> Vec<Response> {
         let offered = line
             .trim()
@@ -238,10 +238,9 @@ impl TextUi {
         };
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", hex::encode(&proven.server_proof)))];
-        let sysop = self.auth.is_sysop(session.id.operator());
         let admitted = session.proven.sysop();
-        session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
-        if sysop {
+        session.proven = if proven.sysop { Proven::Sysop } else { Proven::Callsign };
+        if proven.sysop {
             if !admitted {
                 self.admit_sysop();
             }
@@ -267,7 +266,7 @@ impl TextUi {
 
 #[async_trait]
 impl LineUi for TextUi {
-    type Collect = urf::identity::Token;
+    type Collect = userd_client::auth::Token;
 
     const PROGRAM: &'static str = "unode";
 

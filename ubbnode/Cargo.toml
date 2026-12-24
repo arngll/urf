@@ -11,10 +11,8 @@ bitflags = { workspace = true }
 chatd-client = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
-rand = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
-rpassword = "7.5.4"
 async-trait = { workspace = true }
 bytes = { workspace = true }
 hex.workspace = true
@@ -36,6 +34,7 @@ loom = "0.7.2"
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
 chatd-client = { workspace = true, features = ["test-util"] }
+rand = { workspace = true }
 aprs-api = { workspace = true }
 station-api = { workspace = true }
 urf-protocol = { workspace = true }

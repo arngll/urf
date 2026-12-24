@@ -84,7 +84,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
 #[derive(Clone)]
 pub enum Login {
     Open,
-    Checked(urf::auth::AuthService),
+    Checked(userd_client::auth::AuthService),
 }
 
 /// Start the relay server as a background tokio task.
@@ -194,11 +194,11 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         let secret = password.split('$').next().unwrap_or_default();
         match auth.log_in("Relay", call.operator(), secret).await {
             Ok(_) => {}
-            Err(urf::auth::Refused::Disabled) => {
+            Err(userd_client::auth::Refused::Disabled) => {
                 framed.get_mut().write_all(b"Account disabled\r\n").await?;
                 return Ok(());
             }
-            Err(urf::auth::Refused::WrongPassword) => {
+            Err(userd_client::auth::Refused::WrongPassword) => {
                 framed.get_mut().write_all(b"Invalid password\r\n").await?;
                 return Ok(());
             }
@@ -372,7 +372,6 @@ async fn send_line<S: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::password_hash;
     use urf::test_util::who;
 
     use tokio::net::{TcpListener, TcpStream};
@@ -412,11 +411,11 @@ mod tests {
     #[tokio::test]
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _stations) = urf::test_util::spawn_station();
-        ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        let auth = userd::test_util::served().client.auth;
+        auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
-        let login = Login::Checked(ts.auth.clone());
+        let login = Login::Checked(auth.clone());
         let server = start_relay_server(
             serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,

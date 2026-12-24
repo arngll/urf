@@ -1,5 +1,8 @@
 # userd: who is connected
 
+`userd` keeps the station's users, whom [users](users.md) describes, and
+the sessions of those who are connected, described here.
+
 A station serves many callers at once, and several programs need to know
 who they are.  The node's `USERS` command lists them, the finger server
 and the web pages show them, and a sysop's `SEND` writes a line to one
@@ -109,8 +112,8 @@ still exist.
 ## The client
 
 `userd-client` (`userd/client`) is the library that other programs use.
-`Sessions` opens, lists and tells sessions, and a `Seat` is one session
-of a known number.  It is a crate of its own so that a program such as
+`sessions::Sessions` opens, lists and tells sessions, and a `Seat` is
+one session of a known number.  It is a crate of its own so that a program such as
 `ubbnode` does not compile the server.  Its types are parsed when a
 reply arrives, so a caller of the library never sees a malformed one.
 `userd` uses the same types for its table, and the same conversions, so

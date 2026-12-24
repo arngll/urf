@@ -214,7 +214,7 @@ the protocol both stations forward by: FBB with LZHUF bodies (B0), B1,
 B2, or ABTP. DIDADIT is not among them, because our BBS never offers it,
 so two of our stations never use it. The ABTP caller's ephemeral is
 drawn from the forward task's generator and the answering station's
-challenge from the identity store's. Both generators are seeded from the
+challenge from `userd`'s. Both generators are seeded from the
 run, so a handshake's bytes are the same each time too.
 
 For the first thirty minutes the link fails as packetd would report it

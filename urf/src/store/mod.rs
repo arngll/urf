@@ -7,9 +7,7 @@
 pub mod actor;
 pub mod error;
 pub mod mheard;
-pub mod profile;
 pub mod schema;
-pub mod wp;
 
 #[cfg(test)]
 mod processes_tests;
@@ -31,68 +29,6 @@ use jiff::Timestamp;
 use winnow::ascii::dec_int;
 use winnow::error::ContextError;
 use winnow::prelude::*;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Query {
-    HomeBbs(crate::types::message::At),
-    Area(String),
-    Zip(String),
-}
-
-impl Query {
-    fn clause(&self, homebbs: &str, zip: &str) -> (String, &str) {
-        match self {
-            Self::HomeBbs(call) => (
-                format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE ?1 || '.%')"),
-                call.as_str(),
-            ),
-            Self::Area(area) => (
-                format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE '%.' || ?1)"),
-                area.as_str(),
-            ),
-            Self::Zip(code) => (format!("{zip} = ?1 COLLATE NOCASE"), code.as_str()),
-        }
-    }
-}
-
-/// The station's data stores, each a cloneable handle on a channel to a
-/// [`DbActor`](crate::store::actor::DbActor) thread.
-#[derive(Clone)]
-pub struct Stores {
-    pub profiles: profile::Handle,
-    pub wp: wp::Handle,
-    pub mheard: mheard::Handle,
-}
-
-/// Open all station-level data stores.
-pub fn open_stores(config: &crate::config::Config) -> Result<Stores, StoreError> {
-    let paths = Paths {
-        profiles: db_path(&config.storage.sqlite_data_dir, "profiles_node.db")?,
-        mheard: db_path(&config.storage.sqlite_data_dir, "mheard.db")?,
-    };
-    let keep = config
-        .services
-        .as_ref()
-        .and_then(|services| services.heard.as_ref())
-        .map_or(mheard::KEEP, |heard| heard.keep);
-    std::thread::scope(|scope| open_each(scope, &paths, keep))
-}
-
-struct Paths {
-    profiles: std::path::PathBuf,
-    mheard: std::path::PathBuf,
-}
-
-fn open_each<'scope, 'env>(
-    scope: &'scope std::thread::Scope<'scope, 'env>,
-    paths: &'env Paths,
-    keep: usize,
-) -> Result<Stores, StoreError> {
-    let profiles = scope.spawn(move || profile::Handle::open(&paths.profiles));
-    let mheard = scope.spawn(move || mheard::Handle::open(&paths.mheard, keep));
-    let profiles = opened(profiles)?;
-    Ok(Stores { wp: profiles.white_pages(), profiles, mheard: opened(mheard)? })
-}
 
 pub fn opened<T>(
     opening: std::thread::ScopedJoinHandle<'_, Result<T, StoreError>>,
@@ -150,36 +86,5 @@ mod tests {
     fn a_station_that_keeps_nothing_keeps_its_stores_in_memory() {
         let path = db_path(std::path::Path::new(":memory:"), "mail.db").unwrap();
         assert_eq!(path, std::path::PathBuf::from(":memory:"));
-    }
-}
-
-#[cfg(test)]
-mod opening_tests {
-    fn in_directory(dir: &std::path::Path) -> crate::config::Config {
-        let mut config = crate::test_util::test_config();
-        config.storage.sqlite_data_dir = dir.to_path_buf();
-        config
-    }
-
-    #[test]
-    fn every_store_opens_in_a_fresh_data_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("db");
-        let stores = super::open_stores(&in_directory(&data)).unwrap();
-        let mut made: Vec<String> = std::fs::read_dir(&data)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.ends_with(".db"))
-            .collect();
-        made.sort();
-        assert_eq!(made, ["mheard.db", "profiles_node.db"]);
-        assert_eq!(stores.profiles.all_profiles().unwrap(), []);
-    }
-
-    #[test]
-    fn a_store_that_cannot_be_opened_fails_the_opening() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("profiles_node.db")).unwrap();
-        assert!(super::open_stores(&in_directory(dir.path())).is_err());
     }
 }

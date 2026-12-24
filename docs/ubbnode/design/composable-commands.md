@@ -248,8 +248,7 @@ empty or is one of its own three commands.
 
 - **Session modes** ([session-modes](session-modes.md)): `LineMode`
   drives a `TextUi`, which holds the `CommandStack`.
-- **Authentication**
-  ([authentication](../../stationd/design/authentication.md)): the
+- **Authentication** ([users](../../userd/design/users.md)): the
   PASSWORD exchange and what makes a user the sysop.
 - **BBS mode** (`ubbnode/src/bbs/`): the BBS's own `TextUi` holds a
   `CommandStack` too, built from the BBS's definitions.

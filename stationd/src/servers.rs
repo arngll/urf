@@ -22,8 +22,7 @@ pub enum Error {
 
 pub struct Servers {
     pub my_id: station::Id,
-    pub auth: urf::auth::AuthService,
-    pub stores: urf::store::Stores,
+    pub users: userd_client::Client,
     pub messagesd: messagesd_client::Client,
     pub sessions: userd_client::sessions::Sessions,
     pub packetd: Arc<urf::packetd::Protocol>,
@@ -81,7 +80,7 @@ impl Servers {
             self.serve("smtp", &cfg.tcp, listeners, |binding| {
                 urf_smtp::start_smtp_server(
                     binding,
-                    self.auth.clone(),
+                    self.users.auth.clone(),
                     self.my_id,
                     self.forward.clone(),
                     self.gateway,
@@ -93,7 +92,7 @@ impl Servers {
             self.serve("pop3", &cfg.tcp, listeners, |binding| {
                 urf_pop3::start_pop3_server(
                     binding,
-                    self.auth.clone(),
+                    self.users.auth.clone(),
                     self.my_id,
                     self.messagesd.messages.clone(),
                 )
@@ -104,7 +103,7 @@ impl Servers {
             self.serve("nntp", &cfg.tcp, listeners, |binding| {
                 urf_nntp::server::start_nntp_server(
                     binding,
-                    self.auth.clone(),
+                    self.users.auth.clone(),
                     self.my_id,
                     self.messagesd.messages.clone(),
                     self.forward.clone(),
@@ -116,7 +115,7 @@ impl Servers {
             self.serve("imap", &cfg.tcp, listeners, |binding| {
                 urf_imap::server::start_imap_server(
                     binding,
-                    self.auth.clone(),
+                    self.users.auth.clone(),
                     self.my_id,
                     self.messagesd.messages.clone(),
                 )
@@ -128,7 +127,7 @@ impl Servers {
                 urf_ftp::start_ftp_server(
                     binding,
                     cfg.passive_ports,
-                    self.auth.clone(),
+                    self.users.auth.clone(),
                     self.my_id,
                     self.messagesd.messages.clone(),
                 )
@@ -141,7 +140,7 @@ impl Servers {
                     binding,
                     cfg.fallback_to_relay,
                     if cfg.authenticate {
-                        urf_relay::Login::Checked(self.auth.clone())
+                        urf_relay::Login::Checked(self.users.auth.clone())
                     } else {
                         urf_relay::Login::Open
                     },

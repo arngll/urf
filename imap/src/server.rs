@@ -32,8 +32,8 @@ use urf::types::message;
 use urf::types::station;
 
 use internet_utils::serve;
-use urf::auth;
 use urf::store::StoreError;
+use userd_client::auth;
 
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
@@ -1027,8 +1027,8 @@ mod tests {
     use super::*;
     use imap_next::imap_types::fetch::Macro as FetchMacro;
     use imap_next::{Interrupt, Io, State as _};
-    use urf::auth::Login;
     use urf::types::message;
+    use userd_client::auth::Login;
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
@@ -1046,7 +1046,7 @@ mod tests {
             clock: urf::types::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
         };

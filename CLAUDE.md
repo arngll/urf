@@ -155,7 +155,7 @@ is and may depend on.
 | `telnet`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `sftp` | The server for each protocol; the packages are `urf-telnet`, `urf-imap` and so on |
 | `isp`, `relay` | The gateway to an Internet mail provider and the FBB relay port; the packages are `urf-isp` and `urf-relay` |
 | `chatd` (+ `client`) | The service that has the chat and CONVERS conferences, their links, and the hub that publishes them |
-| `userd` (+ `client`) | The service that knows who is connected to the station |
+| `userd` (+ `client`) | The service that keeps the station's users, their profiles and the White Pages, and knows who is connected |
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
 | `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |
 | `ubbnode` | The node and BBS application, one process per session |

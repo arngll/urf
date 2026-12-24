@@ -10,7 +10,7 @@ description = "The service that keeps the station's messages and its forwarding 
 workspace = true
 
 [features]
-test-util = ["dep:tokio-util", "urf/test-util"]
+test-util = ["dep:tokio-util", "urf/test-util", "dep:userd", "dep:userd-client", "userd/test-util"]
 
 [dependencies]
 anyhow.workspace = true
@@ -26,6 +26,8 @@ tokio-stream.workspace = true
 tokio-util = { workspace = true, optional = true }
 tonic.workspace = true
 urf.workspace = true
+userd = { workspace = true, optional = true }
+userd-client = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
@@ -34,3 +36,5 @@ rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 tokio-util.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }
+userd-client.workspace = true

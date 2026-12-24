@@ -3443,6 +3443,8 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "userd",
+ "userd-client",
 ]
 
 [[package]]
@@ -3458,10 +3460,13 @@ dependencies = [
  "prost",
  "prost-types",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tonic",
  "tonic-types",
  "urf",
+ "userd",
+ "userd-client",
 ]
 
 [[package]]
@@ -7177,7 +7182,6 @@ dependencies = [
  "prost-types",
  "rand 0.10.5",
  "rcgen",
- "rpassword",
  "srp",
  "station-api",
  "strum",
@@ -7379,6 +7383,7 @@ dependencies = [
  "tokio-util",
  "unftp-core",
  "urf",
+ "userd-client",
 ]
 
 [[package]]
@@ -7397,6 +7402,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "urf",
+ "userd-client",
 ]
 
 [[package]]
@@ -7443,6 +7449,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd-client",
  "wildmatch",
 ]
 
@@ -7459,6 +7466,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd-client",
 ]
 
 [[package]]
@@ -7480,6 +7488,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "urf",
+ "userd",
+ "userd-client",
 ]
 
 [[package]]
@@ -7509,6 +7519,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd-client",
  "winnow 1.0.5",
 ]
 
@@ -7565,13 +7576,22 @@ name = "userd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "futures-util",
  "jiff",
+ "kdl",
+ "lexopt",
  "log",
+ "loom",
+ "proptest",
+ "rand 0.10.5",
+ "rpassword",
+ "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tonic",
  "urf",
  "user-api",
@@ -7582,13 +7602,21 @@ dependencies = [
 name = "userd-client"
 version = "0.1.0"
 dependencies = [
+ "bitflags 2.13.2",
  "jiff",
+ "log",
  "proptest",
+ "prost",
  "prost-types",
+ "rand 0.10.5",
+ "strum",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tonic",
  "urf",
  "user-api",
+ "userd",
 ]
 
 [[package]]

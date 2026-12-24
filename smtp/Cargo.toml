@@ -21,6 +21,7 @@ log.workspace = true
 smtp-proto.workspace = true
 tokio.workspace = true
 urf.workspace = true
+userd-client.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]

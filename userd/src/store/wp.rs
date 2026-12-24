@@ -7,22 +7,22 @@
 
 pub mod logic;
 
-use crate::store::actor::Reader;
-use crate::store::column_usize;
 use std::path::Path;
+use urf::store::actor::Reader;
+use urf::store::column_usize;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 
-use crate::types::message;
-use crate::types::station;
-use crate::types::wp;
 use rusqlite::{OptionalExtension, Transaction, params};
+use urf::types::message;
+use urf::types::station;
+use urf::types::wp;
 
-use crate::store::error::StoreError;
-use crate::store::error::corrupt;
+use urf::store::error::StoreError;
+use urf::store::error::corrupt;
 
-use crate::store::actor::DbActor;
 use crate::store::schema;
+use urf::store::actor::DbActor;
 
 /// Handle to the SQLite WP store.
 #[derive(Clone)]
@@ -84,7 +84,7 @@ impl Handle {
         let call = *call;
         self.db.read(move |conn| {
             Ok::<_, StoreError>(
-                do_lookup(conn, &call)?.and_then(|record| logic::resolve_homebbs(&record).cloned()),
+                do_lookup(conn, &call)?.and_then(|record| record.homebbs().cloned()),
             )
         })
     }
@@ -100,17 +100,6 @@ impl Handle {
     /// Return all stored records.
     pub fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
         self.db.read(do_all_records)
-    }
-
-    /// Generate a WP broadcast message from changed records.
-    pub fn create_wp_broadcast(
-        &self,
-        max_age: SignedDuration,
-        now: Timestamp,
-    ) -> Result<Option<String>, StoreError> {
-        self.db.read(move |conn| {
-            Ok::<_, StoreError>(logic::create_broadcast(do_all_records(conn)?.iter(), max_age, now))
-        })
     }
 }
 
@@ -214,7 +203,8 @@ fn do_housekeeping(conn: &Transaction<'_>, now: Timestamp) -> Result<(), StoreEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::wp;
+    use jiff::SignedDuration;
+    use urf::types::wp;
 
     fn call(text: &str) -> station::Callsign {
         station::Callsign::new(text).unwrap()
@@ -449,45 +439,6 @@ mod tests {
             ),
             ("VK2DOT", "NSW", "2000")
         );
-    }
-
-    #[test]
-    fn a_broadcast_says_every_changed_record_with_a_home_bbs() {
-        let store = open_store();
-        store
-            .update(
-                &call("N7LEM"),
-                wp::Type::User,
-                &user_info("Dan", "W1AW", "Seattle", "98101"),
-                at(19737 * 86400),
-            )
-            .unwrap();
-        store
-            .update(
-                &call("VK2DOT"),
-                wp::Type::Guessed,
-                &wp::UpdateInfo::default(),
-                at(19737 * 86400),
-            )
-            .unwrap();
-        assert_eq!(
-            store.create_wp_broadcast(SignedDuration::MAX, at(19737 * 86400)).unwrap().as_deref(),
-            Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
-        );
-    }
-
-    // ── clear_changed ────────────────────────────────────────
-
-    #[test]
-    fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
-        let store = open_store();
-        store
-            .update(&call("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), at(1000))
-            .unwrap();
-        let broadcast = || store.create_wp_broadcast(SignedDuration::MAX, at(1000)).unwrap();
-        assert_eq!(broadcast().as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
-        store.clear_changed().unwrap();
-        assert_eq!(broadcast(), None);
     }
 
     // ── lookup_homebbs ───────────────────────────────────────

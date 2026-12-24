@@ -667,7 +667,6 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
 fn route_new_message_with_wp_fallback() {
     use urf::types::wp;
 
-    let dir = TempDir::new().unwrap();
     let store = served_at(&id("KZ2X")).client.messages;
 
     let mut p0 = make_partner("W1AW", 60);
@@ -677,7 +676,7 @@ fn route_new_message_with_wp_fallback() {
     let forwarding = Forwarding::new(partners, id("TEST"));
 
     // Create WP store with mapping
-    let wp = urf::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
+    let wp = userd::test_util::served().client.wp;
     wp.update(
         &urf::types::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,

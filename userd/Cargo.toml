@@ -4,26 +4,40 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The service that knows who is connected to the station"
+description = "The service that keeps the station's users, their profiles and the White Pages, and knows who is connected"
 
 [lints]
 workspace = true
 
 [features]
-test-util = []
+test-util = ["urf/test-util", "dep:tokio-util"]
 
 [dependencies]
 anyhow.workspace = true
+argon2.workspace = true
 futures-util.workspace = true
+jiff.workspace = true
+kdl.workspace = true
+lexopt.workspace = true
 log.workspace = true
+rand.workspace = true
+rpassword = "7.5.4"
+rusqlite.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
+tokio-util = { workspace = true, optional = true }
 tonic.workspace = true
 urf.workspace = true
 user-api.workspace = true
 userd-client.workspace = true
 
+[target.'cfg(userd_loom)'.dependencies]
+loom = "0.7.2"
+
 [dev-dependencies]
-jiff.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-util.workspace = true
+urf = { workspace = true, features = ["test-util"] }

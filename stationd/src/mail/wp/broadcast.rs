@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: ISC
+
+//! What a White Pages broadcast contains.
+//!
+//! Design: [white-pages](/docs/ubbnode/design/white-pages.md)
+
+use jiff::{SignedDuration, Timestamp};
+
+use urf::config;
+use urf::store::StoreError;
+use urf::types::message;
+use urf::types::station;
+use urf::types::wp;
+use userd_client::wp::Handle;
+
+const BROADCAST_LIMIT: usize = 100_000;
+/// The maximum age of a change that a broadcast includes.
+pub const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
+
+pub fn composed(
+    wp: &Handle,
+    max_age: SignedDuration,
+    now: Timestamp,
+) -> Result<Option<String>, StoreError> {
+    Ok(create_broadcast(wp.all_records()?.iter(), max_age, now))
+}
+
+fn said_or_unknown(text: &str) -> &str {
+    if text.is_empty() { "?" } else { text }
+}
+
+fn broadcast_line(record: &wp::Record) -> String {
+    let date =
+        urf::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
+    format!(
+        "On {date} {}/{} @ {} zip {} {} {}\r\n",
+        record.callsign,
+        record.wp_type,
+        record.first_homebbs.as_deref().unwrap_or_default(),
+        said_or_unknown(&record.first_zip),
+        said_or_unknown(&record.name),
+        said_or_unknown(&record.first_qth),
+    )
+}
+
+pub fn create_broadcast<'a>(
+    records: impl Iterator<Item = &'a wp::Record>,
+    max_age: SignedDuration,
+    now: Timestamp,
+) -> Option<String> {
+    let oldest = now.checked_sub(max_age).unwrap_or(Timestamp::MIN);
+    let mut body = String::new();
+    let worth_saying = |record: &&wp::Record| {
+        record.changed
+            && record.last_modified.is_some_and(|modified| modified >= oldest)
+            && record.first_homebbs.is_some()
+    };
+    for record in records.filter(worth_saying) {
+        body.push_str(&broadcast_line(record));
+        if body.len() > BROADCAST_LIMIT {
+            break;
+        }
+    }
+    (!body.is_empty()).then_some(body)
+}
+
+/// Build the bulletin that carries a broadcast to one address.
+pub fn broadcast_message(
+    from: &station::Id,
+    to: &config::WpAddress,
+    body: &str,
+    now: Timestamp,
+) -> (message::New, String) {
+    let header = message::New {
+        msg_type: message::Type::Bulletin,
+        from: from.into(),
+        dst: message::Destination::Station { to: to.to.clone(), at: to.at.clone() },
+        subject: "WP Update".into(),
+        created: now,
+        ..Default::default()
+    };
+    (header, body.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use urf::test_util::who;
+
+    fn ts(secs: i64) -> Timestamp {
+        Timestamp::from_second(secs).unwrap()
+    }
+
+    fn make_record(call: &str) -> wp::Record {
+        wp::Record::new(wp::callsign(call).unwrap())
+    }
+
+    fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
+        wp::UpdateInfo {
+            name: Some(name.to_string()),
+            homebbs: message::At::new(homebbs),
+            qth: Some(qth.to_string()),
+            zip: Some(zip.to_string()),
+        }
+    }
+
+    #[test]
+    fn a_broadcast_says_every_changed_record_with_a_home_bbs() {
+        let wp = userd::test_util::served().client.wp;
+        wp.update(
+            &who("N7LEM"),
+            wp::Type::User,
+            &user_info("Dan", "W1AW", "Seattle", "98101"),
+            ts(19737 * 86400),
+        )
+        .unwrap();
+        wp.update(&who("VK2DOT"), wp::Type::Guessed, &wp::UpdateInfo::default(), ts(19737 * 86400))
+            .unwrap();
+        assert_eq!(
+            composed(&wp, SignedDuration::MAX, ts(19737 * 86400)).unwrap().as_deref(),
+            Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
+        );
+    }
+
+    #[test]
+    fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
+        let wp = userd::test_util::served().client.wp;
+        wp.update(&who("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), ts(1000))
+            .unwrap();
+        let broadcast = || composed(&wp, SignedDuration::MAX, ts(1000)).unwrap();
+        assert_eq!(broadcast().as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
+        wp.clear_changed().unwrap();
+        assert_eq!(broadcast(), None);
+    }
+
+    #[test]
+    fn a_promotion_is_a_change_dated_now_so_a_broadcast_includes_it() {
+        let wp = userd::test_util::served().client.wp;
+        let heard = ts(1_700_000_000);
+        for home in ["OLD", "W1AW"] {
+            let info = wp::UpdateInfo {
+                name: Some("Hiram".into()),
+                homebbs: message::At::new(home),
+                ..Default::default()
+            };
+            wp.update(&who("N7LEM"), wp::Type::Guessed, &info, heard).unwrap();
+        }
+        let now = ts(1_705_276_800);
+        wp.housekeeping(now).unwrap();
+        assert_eq!(
+            composed(&wp, BROADCAST_AGE, now).unwrap().as_deref(),
+            Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n")
+        );
+    }
+
+    #[test]
+    fn broadcast_generates_body() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = message::At::new("W1AW");
+        rec.name = "Hiram".into();
+        rec.first_qth = "Newington".into();
+        rec.first_zip = "06111".into();
+        rec.wp_type = wp::Type::User;
+        rec.changed = true;
+        rec.last_modified = Some(ts(1_705_276_800));
+
+        let body = create_broadcast(
+            std::iter::once(&rec),
+            SignedDuration::from_hours(5 * 24),
+            ts(1_705_276_800 + 100),
+        )
+        .unwrap();
+        assert_eq!(body, "On 240115 N7LEM/U @ W1AW zip 06111 Hiram Newington\r\n");
+    }
+
+    #[test]
+    fn broadcast_none_when_no_changes() {
+        let rec = make_record("N7LEM");
+        assert!(
+            create_broadcast(std::iter::once(&rec), SignedDuration::from_hours(5 * 24), ts(2000))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn broadcast_skips_old_records() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = message::At::new("W1AW");
+        rec.changed = true;
+        rec.last_modified = Some(ts(100));
+
+        assert!(
+            create_broadcast(
+                std::iter::once(&rec),
+                SignedDuration::from_hours(5 * 24),
+                ts(1_000_000)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_broadcast_line_dates_a_record_by_when_it_last_changed() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = message::At::new("W1AW");
+        rec.name = "Dan".into();
+        rec.first_qth = "Seattle".into();
+        rec.first_zip = "98101".into();
+        rec.wp_type = wp::Type::User;
+        rec.last_modified = Some(ts(19737 * 86400));
+        rec.changed = true;
+
+        assert_eq!(
+            create_broadcast(std::iter::once(&rec), SignedDuration::MAX, ts(19737 * 86400))
+                .unwrap(),
+            "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n"
+        );
+    }
+    #[test]
+    fn a_broadcast_is_a_bulletin_titled_wp_update() {
+        let to: urf::config::WpAddress = "WP@W1AW".parse().unwrap();
+        let from = station::Id::parse("N7LEM").unwrap();
+        let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
+
+        let (header, text) = broadcast_message(&from, &to, &body, ts(1000));
+
+        assert_eq!(
+            header,
+            message::New {
+                msg_type: message::Type::Bulletin,
+                from: "N7LEM".into(),
+                dst: urf::test_util::station("WP", "W1AW"),
+                subject: "WP Update".into(),
+                created: ts(1000),
+                ..Default::default()
+            }
+        );
+        assert_eq!(text, body);
+    }
+}

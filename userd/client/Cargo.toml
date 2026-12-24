@@ -4,19 +4,27 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The client of userd: who is connected to the station"
+description = "The client of userd: the station's users, their profiles, the White Pages, and who is connected"
 
 [lints]
 workspace = true
 
 [dependencies]
+bitflags.workspace = true
 jiff.workspace = true
+log.workspace = true
 prost-types.workspace = true
+strum.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tonic.workspace = true
-urf = { path = "../../urf", default-features = false, features = ["dial", "packet-api"] }
+urf.workspace = true
 user-api.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-urf = { path = "../../urf", default-features = false, features = ["test-util"] }
+prost.workspace = true
+rand.workspace = true
+tempfile.workspace = true
+urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }

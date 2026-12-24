@@ -13,11 +13,11 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{CIRCUIT_QUEUE, Login, Offer};
 use internet_utils::serve;
-use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair};
 use urf::types::circuit::{Close, Reason, Received, Terminal};
 use urf::types::station;
 use urf_telnet::codec::{self, TelnetStream};
+use userd_client::auth::{AuthService, Refused};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
@@ -169,10 +169,10 @@ where
         let password = telnet.read_password().await?;
         match auth.log_in("Telnet", &operator, password.trim()).await {
             Ok(_) => return Ok((user, true)),
-            Err(urf::auth::Refused::Disabled) => {
+            Err(Refused::Disabled) => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
             }
-            Err(urf::auth::Refused::WrongPassword) => {
+            Err(Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
         }

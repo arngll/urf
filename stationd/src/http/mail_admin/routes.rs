@@ -13,13 +13,13 @@ use axum::routing::get;
 use maud::{Html, html};
 use serde::Deserialize;
 
-use urf::identity;
 use urf::mail::forward::Partner;
 use urf::store::StoreError;
 
 use crate::http::HttpState;
 use urf::types::message;
 use urf::types::station;
+use userd_client::auth::{Flags, Role};
 
 use crate::http::auth::SysopAuth;
 
@@ -31,8 +31,6 @@ enum Error {
     Store(#[from] StoreError),
     #[error("{0}")]
     Forward(#[from] urf::mail::forward::Error),
-    #[error("{0}")]
-    Identity(#[from] identity::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{what} not found")]
@@ -56,7 +54,7 @@ impl IntoResponse for Error {
                 },
             )
                 .into_response(),
-            Self::Store(_) | Self::Forward(_) | Self::Identity(_) | Self::Io(_) => {
+            Self::Store(_) | Self::Forward(_) | Self::Io(_) => {
                 log::error!("mail admin: {self}");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
@@ -90,7 +88,7 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
 
 async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let msg_count = state.messagesd.messages.message_count()?;
-    let user_count = state.stores.profiles.profile_count()?;
+    let user_count = state.users.profiles.profile_count()?;
     let next_id = state.messagesd.messages.next_id()?;
     Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
@@ -250,7 +248,7 @@ async fn handle_msg_attachment(
 }
 
 async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let profiles = state.stores.profiles.all_profiles()?;
+    let profiles = state.users.profiles.all_profiles()?;
     let mut users: Vec<pages::UserListEntry> = profiles
         .into_iter()
         .map(|p| pages::UserListEntry {
@@ -269,10 +267,10 @@ async fn handle_user_detail(
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
 ) -> Page {
-    let sysop = state.auth.is_sysop(&operator);
-    let flags = state.auth.flags(&operator);
+    let sysop = state.users.auth.is_sysop(&operator);
+    let flags = state.users.auth.flags(&operator)?;
     let p = state
-        .stores
+        .users
         .profiles
         .get(&operator)?
         .ok_or_else(|| Error::not_found(format!("User {operator}"), "/mail-admin/users"))?;
@@ -288,7 +286,7 @@ async fn handle_user_detail(
         last_connected: p.last_connected,
         last_listed: p.last_listed.0,
         flags,
-        ssh_keys: state.auth.ssh_keys(&operator),
+        ssh_keys: state.users.auth.ssh_keys(&operator)?,
     };
     Ok(pages::page_user_detail(state.station.bbs_id(), &user))
 }
@@ -322,7 +320,7 @@ async fn handle_user_save(
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Page {
     let now = state.clock.now();
-    let mut p = state.stores.profiles.get_or_create(&operator, now)?;
+    let mut p = state.users.profiles.get_or_create(&operator, now)?;
     p.name = form.name;
     p.homebbs = message::At::new(&form.homebbs);
     p.qth = form.qth;
@@ -330,23 +328,20 @@ async fn handle_user_save(
     p.page_len = form.page_len;
     p.last_listed = message::Id(form.last_listed);
     p.expert = form.expert.is_some();
-    state.stores.profiles.put(p)?;
+    state.users.profiles.put(p)?;
     if form.sysop.is_some() {
-        state.auth.grant(&operator, identity::Role::Sysop)?;
+        state.users.auth.grant(&operator, Role::Sysop)?;
     } else {
-        state.auth.revoke(&operator, identity::Role::Sysop)?;
+        state.users.auth.revoke(&operator, Role::Sysop)?;
     }
     if !form.password.is_empty() {
-        state
-            .auth
-            .set_password(&state.station.config.station.password_hash, &operator, &form.password)
-            .await?;
+        state.users.auth.set_password(&operator, &form.password).await?;
     }
-    let mut flags = identity::Flags::empty();
-    flags.set(identity::Flags::DISABLED, form.disabled.is_some());
-    flags.set(identity::Flags::KEY_ONLY, form.key_only.is_some());
-    state.auth.set_flags(&operator, flags)?;
-    state.auth.set_ssh_keys(&operator, form.ssh_keys.trim())?;
+    let mut flags = Flags::empty();
+    flags.set(Flags::DISABLED, form.disabled.is_some());
+    flags.set(Flags::KEY_ONLY, form.key_only.is_some());
+    state.users.auth.set_flags(&operator, flags)?;
+    state.users.auth.set_ssh_keys(&operator, form.ssh_keys.trim())?;
     Ok(pages::page_saved("User profile", state.station.bbs_id()))
 }
 
@@ -393,7 +388,7 @@ async fn handle_fwd_detail(
 }
 
 async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let all_records = state.stores.wp.all_records()?;
+    let all_records = state.users.wp.all_records()?;
     let mut records: Vec<pages::WpListEntry> = all_records
         .into_iter()
         .map(|r| pages::WpListEntry {
@@ -414,7 +409,7 @@ async fn handle_wp_detail(
     State(state): State<HttpState>,
     Path(call): Path<station::Callsign>,
 ) -> Page {
-    let r = Some(state.stores.wp.lookup(&call))
+    let r = Some(state.users.wp.lookup(&call))
         .transpose()?
         .flatten()
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;

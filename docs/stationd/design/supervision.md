@@ -8,8 +8,9 @@ described in [handlers](handlers.md).  This document describes what
 stationd does to make those programs into one station: how it starts its
 services, keeps them running and stops them, what it gives each one, and
 how a program that it started finds the services it needs.  The services
-it runs are `userd` ([sessions](../../userd/design/sessions.md)),
-`messagesd` ([messages](../../messagesd/design/messages.md)) and `chatd`
+it runs are `userd` ([users](../../userd/design/users.md),
+[sessions](../../userd/design/sessions.md)), `messagesd`
+([messages](../../messagesd/design/messages.md)) and `chatd`
 ([conferences](../../chatd/design/conferences.md)), in that order.
 `chatd` is run only if the station's configuration has a chat or CONVERS
 conference.

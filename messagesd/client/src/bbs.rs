@@ -11,12 +11,12 @@
 use jiff::Timestamp;
 use urf::mail::BbsConfig;
 use urf::store::StoreError;
-use urf::store::profile;
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
 use urf::types::user;
 use urf::types::wp;
+use userd_client::profile;
 
 #[derive(Clone)]
 pub struct Mail {
@@ -50,7 +50,7 @@ pub struct Bbs {
     /// Profile store handle (cloned, channel-based).
     profiles: profile::Handle,
     /// White Pages store handle (for profile cross-updates).
-    wp: urf::store::wp::Handle,
+    wp: userd_client::wp::Handle,
     clock: Clock,
     /// The forward task, which routes a stored message to the forward
     /// partners it is addressed for.
@@ -177,10 +177,6 @@ impl Bbs {
     /// talk service.
     pub fn talks_at(&self) -> Option<&station::Id> {
         self.config.operator.as_ref()
-    }
-
-    pub fn password_hash(&self) -> &urf::identity::Params {
-        &self.config.password_hash
     }
 
     pub fn call(&self) -> &str {
@@ -335,7 +331,7 @@ impl Bbs {
         Ok(self.wp.lookup(operator)?.map(user::Known::from))
     }
 
-    pub fn known_by(&self, query: &urf::store::Query) -> Result<Vec<user::Known>, StoreError> {
+    pub fn known_by(&self, query: &user::Query) -> Result<Vec<user::Known>, StoreError> {
         self.profiles.known_by(query)
     }
 

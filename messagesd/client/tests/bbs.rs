@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
-
 use jiff::Timestamp;
 use messagesd::test_util::{bbs as tests_support, served};
 use messagesd_client::bbs::{
@@ -10,15 +8,14 @@ use messagesd_client::bbs::{
 };
 use messagesd_client::message as message_store;
 use urf::mail::BbsConfig;
-use urf::store::profile;
 use urf::types::time::Clock;
 use urf::types::{message, station, user};
+use userd_client::{profile, wp};
 
-fn test_stores() -> (message_store::Handle, profile::Handle, urf::store::wp::Handle) {
+fn test_stores() -> (message_store::Handle, profile::Handle, wp::Handle) {
     let messages = served().client.messages;
-    let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = profiles.white_pages();
-    (messages, profiles, wp)
+    let users = userd::test_util::served().client;
+    (messages, users.profiles, users.wp)
 }
 
 fn test_config() -> BbsConfig {
@@ -772,7 +769,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 
 #[tokio::test]
 async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
-    use urf::store::Query;
+    use urf::types::user::Query;
     let (messages, profiles, wp) = test_stores();
     let known = |call: &str, homebbs: &str, zip: &str| {
         wp.update(
@@ -845,7 +842,7 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
 
 #[tokio::test]
 async fn the_directory_answers_from_profiles_before_the_white_pages() {
-    use urf::store::Query;
+    use urf::types::user::Query;
     let (messages, profiles, _) = test_stores();
     let forward = tests_support::forward_for(&messages);
     let bbs = Bbs::new(

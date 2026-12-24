@@ -362,9 +362,9 @@ pub struct Maker {
 pub struct MailHandles {
     pub clock: urf::types::time::Clock,
     pub messages: messagesd_client::message::Handle,
-    pub profiles: urf::store::profile::Handle,
+    pub profiles: userd_client::profile::Handle,
     pub forward: urf::mail::forward::Handle,
-    pub identity: urf::identity::Local,
+    pub auth: userd_client::auth::AuthService,
 }
 
 const INTERRUPT: u8 = 0x03;
@@ -816,9 +816,9 @@ mod tests {
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messagesd.messages.clone(),
-                profiles: ts.stores.profiles.clone(),
+                profiles: ts.users.profiles.clone(),
                 forward: urf::mail::forward::Handle::new(tx),
-                identity: ts.identity.clone(),
+                auth: ts.users.auth.clone(),
             },
         );
         let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));

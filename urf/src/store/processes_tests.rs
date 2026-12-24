@@ -4,21 +4,20 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use crate::types::{message, port, station};
 use jiff::Timestamp;
 
-use crate::types::{mheard, wp};
+use crate::types::{mheard, port, station};
 
 const ROUNDS: usize = 1000;
 const STATIONS: usize = 50;
 const WRITERS: usize = 2;
 const WRITER: &str = "URF_STORE_WRITER";
-const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
+const TEST: &str = "store::processes_tests::two_processes_writing_one_heard_list_lose_nothing";
 
-fn in_directory(dir: &Path) -> crate::config::Config {
+fn mheard_in(dir: &Path) -> super::mheard::Handle {
     let mut config = crate::test_util::test_config();
     config.storage.sqlite_data_dir = dir.to_path_buf();
-    config
+    super::mheard::Handle::open_for(&config).unwrap()
 }
 
 fn station(n: usize) -> station::Callsign {
@@ -35,19 +34,10 @@ fn write_rounds(dir: &Path) {
     while !go.exists() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    let stores = super::open_stores(&in_directory(dir)).unwrap();
+    let list = mheard_in(dir);
     let vhf = port::Name::parse("vhf").unwrap();
     for round in 0..ROUNDS {
         let call = station(round % STATIONS);
-        stores.profiles.get_or_create(&call, at(round)).unwrap();
-        stores.profiles.record_login(&call, at(round)).unwrap();
-        let info = wp::UpdateInfo {
-            name: Some("Dan".to_string()),
-            homebbs: message::At::new("N7LEM"),
-            qth: Some("Westchester".to_string()),
-            zip: Some("10601".to_string()),
-        };
-        stores.wp.update(&call, wp::Type::User, &info, at(round)).unwrap();
         let heard = mheard::Heard {
             id: station::Id::from(call),
             port: Some(vhf.clone()),
@@ -57,12 +47,12 @@ fn write_rounds(dir: &Path) {
             frequency: None,
             locator: None,
         };
-        stores.mheard.update(&heard).unwrap();
+        list.update(&heard).unwrap();
     }
 }
 
 #[test]
-fn two_processes_writing_one_set_of_stores_lose_nothing() {
+fn two_processes_writing_one_heard_list_lose_nothing() {
     if let Ok(dir) = std::env::var(WRITER) {
         write_rounds(Path::new(&dir));
         return;
@@ -85,23 +75,10 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
-    let stores = super::open_stores(&in_directory(dir.path())).unwrap();
+    let list = mheard_in(dir.path());
     let each = u32::try_from(WRITERS * ROUNDS / STATIONS).unwrap();
 
-    let profiles = stores.profiles.all_profiles().unwrap();
-    assert_eq!(profiles.len(), STATIONS);
-    for profile in &profiles {
-        assert_eq!(profile.connects_in, each, "{}", profile.call);
-    }
-
-    let records = stores.wp.all_records().unwrap();
-    assert_eq!(records.len(), STATIONS);
-    for record in &records {
-        assert_eq!(u32::from(record.seen_count), each, "{}", record.callsign);
-        assert_eq!(record.name, "Dan");
-    }
-
-    let heard = stores.mheard.all_entries().unwrap();
+    let heard = list.all_entries().unwrap();
     assert_eq!(heard.len(), STATIONS);
     for entry in &heard {
         assert_eq!(entry.count, each, "{}", entry.id);

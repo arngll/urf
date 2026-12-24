@@ -1,12 +1,96 @@
 // SPDX-License-Identifier: ISC
 
-use tokio::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::Arc;
+
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 use tokio_stream::StreamExt;
+use tonic::transport::server::Router;
+use urf::test_util::serving::{self, Listening};
+use userd_client::Client;
 use userd_client::sessions::Sessions;
 
+use crate::identity::{Local, Params};
+use crate::store::Stores;
+
+pub fn password_hash() -> Params {
+    Params::new(8, 1, 1, None).expect("the least work factor")
+}
+
+fn opened(storage: &Path) -> Stores {
+    Stores::open(storage).expect("the stores")
+}
+
+fn in_memory() -> Stores {
+    opened(Path::new(":memory:"))
+}
+
+pub fn router() -> Router {
+    crate::router(in_memory(), password_hash())
+}
+
 pub fn sessions() -> Sessions {
-    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+    let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
     let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-    tokio::spawn(crate::router().serve_with_incoming(incoming));
+    tokio::spawn(router().serve_with_incoming(incoming));
     Sessions::over(urf::dial::over(theirs))
+}
+
+pub struct Served {
+    pub client: Client,
+    pub stores: Stores,
+}
+
+pub fn served() -> Served {
+    let stores = in_memory();
+    Served { client: client_of(stores.clone(), rand::make_rng()), stores }
+}
+
+pub fn seeded(seed: u64) -> Client {
+    client_of(in_memory(), StdRng::seed_from_u64(seed))
+}
+
+fn client_of(stores: Stores, rng: StdRng) -> Client {
+    Client::over(serve(stores, rng)).expect("a client over the socket")
+}
+
+pub fn socket() -> UnixStream {
+    serve(in_memory(), rand::make_rng())
+}
+
+fn serve(stores: Stores, rng: StdRng) -> UnixStream {
+    let identity = Local::with_rng(stores.identity.clone(), rng);
+    serving::over_a_pair("userd", move || {
+        crate::service::router_over(identity, stores, password_hash())
+    })
+}
+
+pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
+    let stores = opened(storage);
+    Listening::on("userd", listener, move || crate::router(stores, password_hash()))
+}
+
+pub struct TestStation {
+    pub my_id: urf::types::station::Id,
+    pub config: Arc<urf::config::Config>,
+    pub users: Client,
+    pub mheard: urf::store::mheard::Handle,
+}
+
+pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
+    spawn_station_with_config(urf::test_util::test_config())
+}
+
+pub fn spawn_station_with_config(
+    config: urf::config::Config,
+) -> (TestStation, tokio_util::sync::CancellationToken) {
+    let station = TestStation {
+        my_id: config.station.id,
+        mheard: urf::store::mheard::Handle::open_for(&config).expect("the heard list"),
+        users: served().client,
+        config: Arc::new(config),
+    };
+    (station, tokio_util::sync::CancellationToken::new())
 }

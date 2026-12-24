@@ -271,7 +271,6 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     let config = urf::test_util::test_config_with_bbs();
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
-    let stores = ts.store_handles();
     let services = mode::ServiceHandles {
         forward: Some(messagesd::test_util::bbs::forward_for(&ts.messagesd.messages)),
         bbs_config: Some(make_bbs_config()),
@@ -285,9 +284,9 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         mode::MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messagesd.messages.clone(),
-            profiles: stores.profiles.clone(),
+            profiles: ts.users.profiles.clone(),
             forward: services.forward.clone().expect("just built one"),
-            identity: ts.identity.clone(),
+            auth: ts.users.auth.clone(),
         },
     );
     Session::new(io.take_tty(), state, maker, app_modes, mode::Next::Node)

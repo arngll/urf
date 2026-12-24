@@ -10,8 +10,8 @@ use std::time::Instant;
 use rand::RngExt;
 use rand::rngs::StdRng;
 
-use urf::auth::Login;
 use urf::types::station;
+use userd_client::auth::Login;
 
 /// Session expiry timeout: 30 minutes.
 const SESSION_TIMEOUT_SECS: u64 = 30 * 60;

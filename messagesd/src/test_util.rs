@@ -46,13 +46,13 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
 }
 
 pub struct TestStation {
-    pub station: urf::test_util::TestStation,
+    pub station: userd::test_util::TestStation,
     pub messagesd: Client,
     pub store: Stores,
 }
 
 impl std::ops::Deref for TestStation {
-    type Target = urf::test_util::TestStation;
+    type Target = userd::test_util::TestStation;
 
     fn deref(&self) -> &Self::Target {
         &self.station
@@ -66,7 +66,7 @@ pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
 pub fn spawn_station_with_config(
     config: urf::config::Config,
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
-    let (station, shutdown) = urf::test_util::spawn_station_with_config(config);
+    let (station, shutdown) = userd::test_util::spawn_station_with_config(config);
     let Served { client, stores } = served_at(&station.my_id);
     (TestStation { station, messagesd: client, store: stores }, shutdown)
 }

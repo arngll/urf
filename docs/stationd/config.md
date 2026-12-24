@@ -157,7 +157,7 @@ so.
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (stationd). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees.  The `APRS` command and the APRS web pages measure distances from it.  The position that aprsd beacons is `aprs.position` in its own file. |
-| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor used when a password is set at the BBS, by `ubbnode --add-sysop` or in the web interface's user form.  An existing hash keeps the factor it was made with. |
+| `station.password_hash` | block | the three below | How hard a new password is to hash: the Argon2id work factor used when a password is set at the BBS, by `userd add-sysop` or in the web interface's user form (userd).  An existing hash keeps the factor it was made with. |
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
@@ -272,7 +272,7 @@ The station's certificate.  A binding presents it if the binding has a
 Where stationd answers a person calling to talk to the operator, and
 where the operator connects to take the calls (session-manager.md 4.8).
 The operator logs in over SSH as `operator.callsign`, with the password
-or key held in `identity.db`, and opens one session channel for each
+or key that `userd` keeps, and opens one session channel for each
 call they will take, up to `operator.slots`.  A call gets a free channel
 if there is one.  If every channel has a call, the caller is sent
 `operator.busy`, and if the operator is not connected, `operator.away`.
@@ -300,13 +300,15 @@ leads callers to the block's first `ax25` address, so a block with a
 
 ## `userd` (stationd)
 
-stationd starts `userd`, the service that knows who is connected, and
-gives it this block.  `userd` has no settings yet, so the block may be
-left out and is empty when it is there.
+stationd starts `userd`, the service that knows the station's users and
+who is connected, and gives it this block together with
+`station.password_hash`.  `userd` keeps two databases, `identity.db` for
+passwords, keys and roles, and `profiles_node.db` for the profiles and
+the White Pages.  The block may be left out.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `userd` | block | none | The settings of `userd`. |
+| `userd.storage` | path | `station.storage` | The directory `userd` keeps its databases in; `":memory:"` keeps nothing. |
 
 ## `messagesd` (stationd)
 

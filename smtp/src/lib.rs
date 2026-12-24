@@ -340,7 +340,7 @@ use urf::types::station;
 use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
-use urf::auth;
+use userd_client::auth;
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
@@ -528,7 +528,7 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
-            handle_smtp_connection(server, &ts.auth, &node_id, None, false).await.is_ok()
+            handle_smtp_connection(server, &ts.users.auth, &node_id, None, false).await.is_ok()
         });
         client.write_all(b"QUIT\r\n").await.unwrap();
         let mut said = String::new();
@@ -547,7 +547,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_smtp_connection(near, &ts.auth, &ts.my_id, None, false).await.unwrap();
+        handle_smtp_connection(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
@@ -558,8 +558,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("K1ABC");
-        let hash = urf::test_util::password_hash();
-        ts.identity.set_password(&hash, &operator, "hunter2").await.unwrap();
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
         let commands = [
@@ -572,7 +571,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let server = handle_smtp_connection(near, &ts.auth, &ts.my_id, Some(&forward), false);
+        let server = handle_smtp_connection(near, &ts.users.auth, &ts.my_id, Some(&forward), false);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -610,7 +609,7 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream),
             session: Session::new(ts.my_id, false),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
@@ -659,7 +658,7 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream),
             session: authenticated(),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::types::time::Clock::system(),
@@ -702,7 +701,7 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream),
             session: authenticated(),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::types::time::Clock::system(),
@@ -759,7 +758,7 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream),
             session: authenticated(),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::types::time::Clock::system(),

@@ -17,7 +17,8 @@ use urf::wire::monitor::Event;
 pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,
     pub(crate) packet: Arc<urf::packetd::Protocol>,
-    pub(crate) stores: &'a urf::store::Stores,
+    pub(crate) users: &'a userd_client::Client,
+    pub(crate) mheard: &'a urf::store::mheard::Handle,
     pub(crate) messagesd: &'a messagesd_client::Client,
     pub(crate) monitor: &'a broadcast::Sender<Event>,
 }
@@ -32,7 +33,8 @@ fn forward(station: &Station<'_>, cancel: &CancellationToken) -> urf::mail::forw
             forwarding: crate::mail::Forwarding::from_station_config(sc, my_id),
             housekeeping: crate::mail::HousekeepingConfig::from_station_config(sc)
                 .unwrap_or_default(),
-            stores: station.stores.clone(),
+            profiles: station.users.profiles.clone(),
+            wp: station.users.wp.clone(),
             messagesd: station.messagesd.clone(),
             autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             maint_interval,
@@ -49,7 +51,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
     let sc = station.config;
     let trimming =
         sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
-    heard::spawn(&trimming, station.stores.mheard.clone(), cancel.child_token());
+    heard::spawn(&trimming, station.mheard.clone(), cancel.child_token());
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
     {
@@ -74,16 +76,12 @@ pub(crate) fn start(
 ) -> (urf::mail::forward::Handle, Vec<tokio::task::JoinHandle<()>>) {
     let sc = station.config;
     let my_id = sc.station.id;
-    mheard::spawn_mheard_updater(
-        station.monitor,
-        station.stores.mheard.clone(),
-        cancel.child_token(),
-    );
+    mheard::spawn_mheard_updater(station.monitor, station.mheard.clone(), cancel.child_token());
     let forward = forward(station, cancel);
     beacons(station, &my_id, cancel);
     if sc.mail().is_some() {
         tokio::spawn(mail_timer::run_mail_timer(
-            station.stores.wp.clone(),
+            station.users.wp.clone(),
             urf::types::time::Clock::system(),
             cancel.child_token(),
         ));

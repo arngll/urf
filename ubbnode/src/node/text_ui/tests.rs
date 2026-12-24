@@ -14,7 +14,6 @@ use crate::definitions::bind::Signature;
 use crate::session::mode::Next;
 use crate::test_util::test_state;
 use async_trait::async_trait;
-use urf::test_util::password_hash;
 use urf::test_util::who;
 
 use urf::transport::Endpoint;
@@ -25,9 +24,9 @@ fn make_ui() -> TextUi {
     make_ui_with_auth().0
 }
 
-fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
+fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
     let (shared, _cancel) = crate::test_util::spawn_station();
-    let mheard = shared.stores.mheard.clone();
+    let mheard = shared.mheard.clone();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let packet = shared.packet.clone();
 
@@ -62,7 +61,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     );
     let wp = DefinitionsParser::<WpCommands>::new(
         Binding::compiled_in(super::super::service_commands::WP),
-        WpHandles { wp: shared.stores.wp.clone() },
+        WpHandles { wp: shared.users.wp.clone() },
     );
     let cms = DefinitionsParser::<CmsCommands>::new(
         Binding::compiled_in(super::super::service_commands::CMS),
@@ -73,7 +72,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let stack = CommandStack::new(parsers);
 
     let ui = TextUi::new(
-        shared.auth.clone(),
+        shared.users.auth.clone(),
         super::super::sysop_commands::SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
@@ -88,7 +87,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         monitor_tx,
         packet,
     );
-    (ui, shared.auth.clone())
+    (ui, shared.users.auth.clone())
 }
 
 const NODE_HELP: &str = concat!(
@@ -321,8 +320,8 @@ async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
 #[tokio::test]
 async fn a_proven_station_holding_the_role_becomes_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -336,7 +335,7 @@ async fn a_proven_station_holding_the_role_becomes_sysop() {
 #[tokio::test]
 async fn a_proven_station_without_the_role_is_no_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -350,8 +349,8 @@ async fn a_proven_station_without_the_role_is_no_sysop() {
 #[tokio::test]
 async fn a_wrong_password_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -365,7 +364,7 @@ async fn a_wrong_password_proves_nothing() {
 #[tokio::test]
 async fn a_line_that_is_no_proof_at_all_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     ui.process_line("PASSWORD", &mut state).await;
@@ -722,7 +721,7 @@ async fn a_step_that_fails_ends_every_body_around_it() {
 #[tokio::test]
 async fn proving_a_callsign_authenticates_the_session() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
     assert_eq!(
         state.proven,
@@ -745,7 +744,7 @@ async fn proving_a_callsign_authenticates_the_session() {
 #[tokio::test]
 async fn a_failed_proof_authenticates_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
-    auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);

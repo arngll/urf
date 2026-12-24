@@ -9,8 +9,7 @@ a service that stationd starts
 ([supervision](../../stationd/design/supervision.md)).
 
 The alternative is for every program to open the database files, which
-SQLite permits, and the profiles, the White Pages, the heard list and
-the identities are shared that way
+SQLite permits, and the heard list is shared that way
 ([session-manager](../../stationd/design/session-manager.md), section
 3).  For messages it has two costs.  The schema becomes an agreement
 among all the programs, so a change to it has to be made in every one at

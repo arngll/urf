@@ -11,7 +11,7 @@ use urf::types::station;
 use super::{SESSION_COOKIE, check_session};
 use crate::http::webmail::session::SessionStore;
 use crate::sync::Mutex;
-use urf::auth::Login;
+use userd_client::auth::Login;
 
 fn who(call: &str) -> station::Callsign {
     station::Callsign::of(call).expect("a callsign")

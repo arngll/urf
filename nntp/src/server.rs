@@ -12,7 +12,7 @@ use urf::types::station;
 use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
-use urf::auth;
+use userd_client::auth;
 
 use super::article;
 use super::groups;
@@ -414,7 +414,7 @@ mod tests {
             )),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: Some(&forward),
@@ -444,7 +444,7 @@ mod tests {
             clock: urf::types::time::Clock::system(),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
-            auth: &ts.auth,
+            auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: Some(&forward),
@@ -486,7 +486,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None)
+        handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None)
             .await
             .unwrap();
         let mut said = String::new();
@@ -498,8 +498,7 @@ mod tests {
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("K1ABC");
-        let hash = urf::test_util::password_hash();
-        ts.identity.set_password(&hash, &operator, "hunter2").await.unwrap();
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
         let commands = [
@@ -513,7 +512,8 @@ mod tests {
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
         let messages = &ts.messagesd.messages;
-        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, messages, Some(&forward));
+        let server =
+            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, messages, Some(&forward));
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -557,7 +557,7 @@ mod tests {
     async fn converse(ts: &messagesd::test_util::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
         let server =
-            handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None);
+            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             far.write_all(commands.as_bytes()).await.unwrap();
             let mut heard = String::new();
@@ -853,7 +853,7 @@ mod tests {
         ts.messagesd.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server =
-            handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None);
+            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";

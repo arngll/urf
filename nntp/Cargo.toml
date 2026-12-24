@@ -21,6 +21,7 @@ mail-parser.workspace = true
 messagesd-client.workspace = true
 tokio.workspace = true
 urf.workspace = true
+userd-client.workspace = true
 wildmatch.workspace = true
 
 [dev-dependencies]

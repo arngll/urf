@@ -98,7 +98,7 @@ async fn handle_users(State(state): State<HttpState>) -> Result<Html, StatusCode
 
 async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let heard = state.stores.mheard.all_entries().map_err(|e| {
+    let heard = state.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -139,7 +139,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
 }
 
 async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
-    let mut records = state.stores.wp.all_records().map_err(|e| {
+    let mut records = state.users.wp.all_records().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -149,7 +149,7 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
 
 async fn handle_profiles(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let mut all_profiles = state.stores.profiles.all_profiles().map_err(|e| {
+    let mut all_profiles = state.users.profiles.all_profiles().map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -457,7 +457,7 @@ async fn handle_api_users(
 async fn handle_api_mheard(
     State(state): State<HttpState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let entries = state.stores.mheard.all_entries().unwrap_or_default();
+    let entries = state.mheard.all_entries().unwrap_or_default();
     let all_entries: Vec<serde_json::Value> = entries
         .into_iter()
         .map(|entry| {
@@ -493,7 +493,6 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-    use urf::test_util::password_hash;
     /// Send a GET request to the router and return (status, body).
     ///
     /// The `CancellationToken` is held for the duration of the request so
@@ -521,14 +520,14 @@ mod tests {
             },
             packetd: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
             sessions: userd::test_util::sessions(),
-            stores: ts.stores.clone(),
+            users: ts.users.clone(),
+            mheard: ts.mheard.clone(),
             messagesd: ts.messagesd.clone(),
             aprs: None,
             bbs: None,
             chat: None,
             forward: None,
             offers: async_channel::bounded(1).0,
-            auth: ts.auth.clone(),
             listening: super::super::Listening {
                 local: std::net::SocketAddr::from(([127, 0, 0, 1], 8080)),
                 secure: false,
@@ -550,8 +549,8 @@ mod tests {
     async fn mail_admin_creates_a_profile_at_the_http_time() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("N7LEM");
-        ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
-        ts.auth.grant(&operator, urf::identity::Role::Sysop).unwrap();
+        ts.users.auth.set_password(&operator, "secret").await.unwrap();
+        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
         let req = Request::builder()
             .method("POST")
             .uri("/mail-admin/user/W1AW")
@@ -563,7 +562,7 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.stores.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
+            ts.users.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
     }
@@ -589,7 +588,7 @@ mod tests {
         let clock = urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
         let served = chatd::test_util::served(&config, None, &clock);
         let operator = urf::test_util::who("W1AW");
-        ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
+        ts.users.auth.set_password(&operator, "secret").await.unwrap();
         let state = HttpState { chat: Some(served.client), ..state_for(&ts) };
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
 

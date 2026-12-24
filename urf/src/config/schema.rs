@@ -122,7 +122,7 @@ static TNC: Section = Section {
     ],
 };
 
-static USERD: Section = Section { keys: &[] };
+static USERD: Section = Section { keys: &[key("storage", Type::Value)] };
 
 static MESSAGESD: Section = Section { keys: &[key("storage", Type::Value)] };
 

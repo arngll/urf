@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! Registration (one-time):
-//!   password → (salt, verifier)   stored in crate::identity
+//!   password → (salt, verifier)   stored by userd
 //!
 //! Authentication:
 //!   Client → Server:  username
@@ -50,7 +50,7 @@ fn random(rng: &mut impl CryptoRng, len: usize) -> Vec<u8> {
 // Registration
 // ---------------------------------------------------------------------------
 
-/// SRP registration data: salt + verifier stored in `crate::identity`.
+/// SRP registration data: salt + verifier stored by `userd`.
 ///
 /// Generated from a password during user registration or password change.
 /// The password itself is never stored.

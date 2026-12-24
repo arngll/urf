@@ -102,12 +102,6 @@ impl TestStation {
         }
     }
 
-    /// Build [`Stores`](urf::store::Stores) from this
-    /// test station.
-    pub(crate) fn store_handles(&self) -> urf::store::Stores {
-        self.stores.clone()
-    }
-
     /// Build a [`Maker`](crate::session::mode::Maker) from this
     /// test station.
     pub(crate) fn maker(&self) -> crate::session::mode::Maker {
@@ -127,10 +121,10 @@ impl TestStation {
         Arc::new(crate::wiring::app_modes(
             &self.station_view(),
             &self.handles(),
-            &self.store_handles(),
+            &self.users,
             &self.messagesd,
+            &self.mheard,
             services,
-            &self.auth,
         ))
     }
 }

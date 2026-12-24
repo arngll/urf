@@ -10,9 +10,9 @@ use russh::{Channel, ChannelId};
 
 use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use internet_utils::serve;
-use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair, pump};
 use urf::types::station;
+use userd_client::auth::{AuthService, Flags};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HostKeyError {
@@ -138,9 +138,16 @@ impl russh::server::Handler for Caller {
         let Some(operator) = self.admits(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        if self.listener.auth.flags(&operator).contains(urf::identity::Flags::KEY_ONLY) {
-            log::info!("SSH from {}: {user} is key only", self.remote);
-            return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+        match self.listener.auth.flags(&operator) {
+            Ok(flags) if flags.contains(Flags::KEY_ONLY) => {
+                log::info!("SSH from {}: {user} is key only", self.remote);
+                return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("SSH from {}: asking whether {user} is key only: {e}", self.remote);
+                return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
+            }
         }
         match self.listener.auth.log_in("SSH", &operator, password).await {
             Ok(_) => Ok(self.accepted(operator)),
@@ -156,7 +163,10 @@ impl russh::server::Handler for Caller {
         let Some(operator) = self.admits(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        let registered = self.listener.auth.ssh_keys(&operator);
+        let registered = self.listener.auth.ssh_keys(&operator).unwrap_or_else(|e| {
+            log::warn!("SSH from {}: asking for the keys of {user}: {e}", self.remote);
+            String::new()
+        });
         let known = registered
             .lines()
             .map(str::trim)

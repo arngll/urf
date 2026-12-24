@@ -17,7 +17,9 @@ log.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+userd-client.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }

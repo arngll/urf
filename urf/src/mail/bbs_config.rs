@@ -25,7 +25,6 @@ pub struct BbsConfig {
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
     pub operator: Option<crate::types::station::Id>,
-    pub password_hash: crate::identity::Params,
     pub isp_gateway: bool,
 }
 
@@ -38,7 +37,6 @@ impl Default for BbsConfig {
             session_timeout: Duration::from_secs(30 * 60),
             sysop: crate::mail::sysop::Address::default(),
             operator: None,
-            password_hash: crate::identity::Params::DEFAULT,
             isp_gateway: false,
         }
     }
@@ -56,7 +54,6 @@ impl BbsConfig {
             filters: mail.filters.clone(),
             sysop: crate::mail::sysop::Address::from_station_config(config),
             operator: mail.operator,
-            password_hash: config.station.password_hash.clone(),
             isp_gateway: config.isp.is_some(),
             ..Self::default()
         })

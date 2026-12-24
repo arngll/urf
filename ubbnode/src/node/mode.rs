@@ -18,7 +18,6 @@ use crate::session::mode::Mode;
 use crate::session::mode::Next;
 use crate::session::mode::ServiceHandles;
 use crate::session::mode::StationView;
-use urf::store::Stores;
 
 use super::node_commands::{NodeCommands, NodeHandles};
 use super::service_commands::{AprsCommands, CmsCommands, Enter, WpCommands, WpHandles};
@@ -37,23 +36,23 @@ use crate::command::stack::{CommandParser, CommandStack};
 pub(crate) fn factory(
     station: &StationView,
     handles: &Handles,
-    stores: &Stores,
+    users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
+    mheard: &urf::store::mheard::Handle,
     services: &ServiceHandles,
-    auth: &urf::auth::AuthService,
 ) -> AppModeFactory {
     let wired = Wired {
         station: station.clone(),
         handles: handles.clone(),
-        mheard: stores.mheard.clone(),
-        wp: stores.wp.clone(),
+        mheard: mheard.clone(),
+        wp: users.wp.clone(),
         hadr: messagesd.hadr.clone(),
         forward: services.forward.clone(),
         aprs: services.aprs.clone(),
         mail_configured: services.bbs().is_some(),
         chat_configured: services.chat(&station.config).is_some(),
         convers_configured: services.convers(&station.config).is_some(),
-        auth: auth.clone(),
+        auth: users.auth.clone(),
     };
     Box::new(move |state| -> AppModeFuture {
         let mut ui = wired.ui();
@@ -69,14 +68,14 @@ struct Wired {
     station: StationView,
     handles: Handles,
     mheard: urf::store::mheard::Handle,
-    wp: urf::store::wp::Handle,
+    wp: userd_client::wp::Handle,
     hadr: messagesd_client::hadr::Handle,
     forward: Option<urf::mail::forward::Handle>,
     aprs: Option<urf::aprs::client::Client>,
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,
-    auth: urf::auth::AuthService,
+    auth: userd_client::auth::AuthService,
 }
 
 impl Wired {
@@ -203,10 +202,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -252,10 +251,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let id = station::Id::parse("N7LEM").unwrap();
         let mut state = State::new(id, Proven::Sysop, id);
@@ -278,10 +277,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -312,10 +311,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -345,7 +344,6 @@ mod tests {
     #[tokio::test]
     async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
         let (ts, _cancel) = spawn_station();
-        let stores = ts.store_handles();
         let config = messagesd::test_util::bbs::bbs_config();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
         for (services, listing) in [
@@ -373,10 +371,10 @@ mod tests {
             let make = factory(
                 &ts.station_view(),
                 &ts.handles(),
-                &stores,
+                &ts.users,
                 &ts.messagesd,
+                &ts.mheard,
                 &services,
-                &ts.auth,
             );
             let mut state = test_state();
             let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -393,10 +391,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -424,10 +422,10 @@ mod tests {
         let make = factory(
             &ts.station_view(),
             &ts.handles(),
-            &ts.store_handles(),
+            &ts.users,
             &ts.messagesd,
+            &ts.mheard,
             &services,
-            &ts.auth,
         );
 
         let mut state = test_state();

@@ -33,7 +33,7 @@ pub enum Type {
 
 impl Type {
     /// Single-character representation for protocol use.
-    pub(crate) fn as_char(self) -> char {
+    pub fn as_char(self) -> char {
         match self {
             Self::Guessed => 'G',
             Self::Inferred => 'I',
@@ -124,6 +124,10 @@ impl Record {
             first_qth: String::new(),
             second_qth: String::new(),
         }
+    }
+
+    pub fn homebbs(&self) -> Option<&message::At> {
+        self.first_homebbs.as_ref().or(self.second_homebbs.as_ref())
     }
 }
 
@@ -243,6 +247,27 @@ mod tests {
         assert!(rec.second_homebbs.is_none());
         assert!(rec.first_qth.is_empty());
         assert!(rec.second_qth.is_empty());
+    }
+
+    #[test]
+    fn resolve_homebbs_prefers_first() {
+        let mut rec = Record::new(callsign("N7LEM").unwrap());
+        rec.first_homebbs = message::At::new("HOME1");
+        rec.second_homebbs = message::At::new("HOME2");
+        assert_eq!(rec.homebbs(), message::At::new("HOME1").as_ref());
+    }
+
+    #[test]
+    fn resolve_homebbs_falls_back_to_second() {
+        let mut rec = Record::new(callsign("N7LEM").unwrap());
+        rec.second_homebbs = message::At::new("BACKUP");
+        assert_eq!(rec.homebbs(), message::At::new("BACKUP").as_ref());
+    }
+
+    #[test]
+    fn resolve_homebbs_none_if_empty() {
+        let rec = Record::new(callsign("N7LEM").unwrap());
+        assert_eq!(rec.homebbs(), None);
     }
 
     // ── UpdateInfo ───────────────────────────────────────────

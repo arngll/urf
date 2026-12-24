@@ -9,7 +9,7 @@
 //! [`Inbound`](urf::mail::abtp::Inbound) sequencer drives the protocol, and
 //! this module connects it to the session's TTY and the forward task.
 
-use urf::mail::forward::abtp;
+use messagesd_client::abtp;
 
 use super::{Bridge, Leave, MailHandles, Mode};
 use crate::session::State;
@@ -28,7 +28,7 @@ impl AbtpMode {
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Leave> {
         let answering = abtp::Answering {
             forward: &self.mail.forward,
-            identity: &self.mail.identity,
+            auth: &self.mail.auth,
             remote: state.id,
             idle: state.idle_timeout,
         };

@@ -334,7 +334,7 @@ mod tests {
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: None,
-            mheard: crate::test_util::spawn_station().0.stores.mheard.clone(),
+            mheard: crate::test_util::spawn_station().0.mheard.clone(),
         }
     }
 
@@ -642,7 +642,7 @@ mod tests {
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: None,
-            mheard: crate::test_util::spawn_station().0.stores.mheard.clone(),
+            mheard: crate::test_util::spawn_station().0.mheard.clone(),
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);

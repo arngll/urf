@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
-
 use jiff::Timestamp;
 use messagesd_client::bbs::{Bbs, Mail};
 use messagesd_client::message::Scope;
-use urf::store::profile;
 use urf::types::time::Clock;
 use urf::types::{message, station};
 
@@ -510,7 +507,7 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
                 sysop,
                 Mail {
                     messages: client.messages,
-                    profiles: profile::Handle::open(Path::new(":memory:")).unwrap(),
+                    profiles: userd::test_util::served().client.profiles,
                     forward: forward.clone(),
                     config: tests_support::bbs_config(),
                     clock: Clock::fixed(NOW),

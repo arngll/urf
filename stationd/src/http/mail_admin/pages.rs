@@ -9,13 +9,13 @@
 use urf::types::wp;
 
 use std::time::Duration;
-use urf::identity;
 use urf::types::station;
 
 use maud::{Html, html};
 
 use crate::http::layout;
 use urf::types::message;
+use userd_client::auth::Flags;
 
 /// Module-specific CSS rules for mail admin pages.
 const EXTRA_CSS: &str = r#"
@@ -287,7 +287,7 @@ pub(crate) struct UserDetail {
     pub is_expert: bool,
     pub last_connected: Option<jiff::Timestamp>,
     pub last_listed: u32,
-    pub flags: identity::Flags,
+    pub flags: Flags,
     pub ssh_keys: String,
 }
 
@@ -310,8 +310,8 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html 
                 h3 { "Settings" }
                 div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
                 div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
-                div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.flags.contains(identity::Flags::DISABLED)]; }
-                div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.flags.contains(identity::Flags::KEY_ONLY)]; }
+                div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.flags.contains(Flags::DISABLED)]; }
+                div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.flags.contains(Flags::KEY_ONLY)]; }
             }
             div.section {
                 h3 { "SSH keys" }
@@ -649,7 +649,7 @@ mod tests {
             is_expert: false,
             last_connected: None,
             last_listed: 100,
-            flags: identity::Flags::KEY_ONLY,
+            flags: Flags::KEY_ONLY,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
         let html = page_user_detail(&test_call(), &user).into_string();

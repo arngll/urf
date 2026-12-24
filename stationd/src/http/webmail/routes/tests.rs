@@ -3,7 +3,6 @@
 use super::*;
 use std::fmt::Write as _;
 use tower::ServiceExt;
-use urf::test_util::password_hash;
 use urf::test_util::who;
 
 fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
@@ -55,13 +54,13 @@ fn webmail_station(
     let sessions = Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>())));
     let login = Login { sysop };
     let key = sessions.lock().unwrap().create(&who(caller), login);
-    let auth = ts.auth.clone();
+    let auth = ts.users.auth.clone();
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
-        profiles: ts.stores.profiles.clone(),
+        profiles: ts.users.profiles.clone(),
         auth,
         bbs: Some((
             messagesd::test_util::bbs::forward_for(&ts.messagesd.messages),
@@ -93,14 +92,14 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         (true, "; HttpOnly; SameSite=Strict; Secure; Path=/webmail"),
     ] {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        ts.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             node_id: urf::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messagesd.messages.clone(),
-            profiles: ts.stores.profiles.clone(),
-            auth: ts.auth.clone(),
+            profiles: ts.users.profiles.clone(),
+            auth: ts.users.auth.clone(),
             bbs: None,
             sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
             secure,
@@ -113,7 +112,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             .unwrap();
         let response = router.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        let profile = ts.stores.profiles.get(&who("K1ABC")).unwrap().unwrap();
+        let profile = ts.users.profiles.get(&who("K1ABC")).unwrap().unwrap();
         assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
         let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
         let (key, attributes) = cookie.split_once(';').unwrap();

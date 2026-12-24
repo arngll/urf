@@ -19,6 +19,38 @@ service Sessions {
   rpc CallEnded(CallEndedRequest) returns (CallEndedReply);
 }
 
+service Accounts {
+  rpc LogIn(LogInRequest) returns (LogInReply);
+  rpc Challenge(ChallengeRequest) returns (ChallengeReply);
+  rpc Prove(ProveRequest) returns (ProveReply);
+  rpc Describe(DescribeRequest) returns (DescribeReply);
+  rpc SetPassword(SetPasswordRequest) returns (SetPasswordReply);
+  rpc SetFlags(SetFlagsRequest) returns (SetFlagsReply);
+  rpc Grant(GrantRequest) returns (GrantReply);
+  rpc Revoke(RevokeRequest) returns (RevokeReply);
+  rpc SshKeys(SshKeysRequest) returns (SshKeysReply);
+  rpc SetSshKeys(SetSshKeysRequest) returns (SetSshKeysReply);
+}
+
+service Profiles {
+  rpc Get(GetProfileRequest) returns (GetProfileReply);
+  rpc GetOrCreate(GetOrCreateProfileRequest) returns (GetOrCreateProfileReply);
+  rpc Put(PutProfileRequest) returns (PutProfileReply);
+  rpc RecordLogin(RecordLoginRequest) returns (RecordLoginReply);
+  rpc List(ListProfilesRequest) returns (ListProfilesReply);
+  rpc Count(CountProfilesRequest) returns (CountProfilesReply);
+  rpc KnownBy(KnownByRequest) returns (KnownByReply);
+}
+
+service WhitePages {
+  rpc LookUp(LookUpRequest) returns (LookUpReply);
+  rpc Update(UpdateRequest) returns (UpdateReply);
+  rpc List(ListRecordsRequest) returns (ListRecordsReply);
+  rpc Count(CountRecordsRequest) returns (CountRecordsReply);
+  rpc Promote(PromoteRequest) returns (PromoteReply);
+  rpc ClearChanged(ClearChangedRequest) returns (ClearChangedReply);
+}
+
 enum Protocol {
   PROTOCOL_UNSPECIFIED = 0;
   PROTOCOL_AX25 = 1;
@@ -135,3 +167,273 @@ message CallEndedRequest {
 }
 
 message CallEndedReply {}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_SYSOP = 1;
+}
+
+enum Flag {
+  FLAG_UNSPECIFIED = 0;
+  FLAG_KEY_ONLY = 1;
+  FLAG_DISABLED = 2;
+}
+
+enum LogInRefusal {
+  LOG_IN_REFUSAL_UNSPECIFIED = 0;
+  LOG_IN_REFUSAL_WRONG_PASSWORD = 1;
+  LOG_IN_REFUSAL_DISABLED = 2;
+}
+
+message LogInRequest {
+  string callsign = 1;
+  string password = 2;
+}
+
+message LogInReply {
+  oneof answer {
+    LoggedIn logged_in = 1;
+    LogInRefusal refused = 2;
+  }
+}
+
+message LoggedIn {
+  string callsign = 1;
+  repeated Role roles = 2;
+}
+
+message ChallengeRequest {
+  string callsign = 1;
+}
+
+message ChallengeReply {
+  optional Challenge challenge = 1;
+}
+
+message Challenge {
+  bytes salt = 1;
+  bytes public_ephemeral = 2;
+  uint64 token = 3;
+}
+
+message ProveRequest {
+  uint64 token = 1;
+  bytes public_ephemeral = 2;
+  bytes proof = 3;
+  bool session_key = 4;
+}
+
+message ProveReply {
+  optional Proven proven = 1;
+}
+
+message Proven {
+  bytes server_proof = 1;
+  repeated Role roles = 2;
+  optional bytes session_key = 3;
+}
+
+message DescribeRequest {
+  string callsign = 1;
+}
+
+message DescribeReply {
+  bool has_password = 1;
+  repeated Role roles = 2;
+  repeated Flag flags = 3;
+}
+
+message SetPasswordRequest {
+  string callsign = 1;
+  string password = 2;
+}
+
+message SetPasswordReply {}
+
+message SetFlagsRequest {
+  string callsign = 1;
+  repeated Flag flags = 2;
+}
+
+message SetFlagsReply {}
+
+message GrantRequest {
+  string callsign = 1;
+  Role role = 2;
+}
+
+message GrantReply {}
+
+message RevokeRequest {
+  string callsign = 1;
+  Role role = 2;
+}
+
+message RevokeReply {}
+
+message SshKeysRequest {
+  string callsign = 1;
+}
+
+message SshKeysReply {
+  string keys = 1;
+}
+
+message SetSshKeysRequest {
+  string callsign = 1;
+  string keys = 2;
+}
+
+message SetSshKeysReply {}
+
+message Profile {
+  string callsign = 1;
+  string name = 2;
+  string homebbs = 3;
+  string qth = 4;
+  string zip = 5;
+  bool expert = 6;
+  uint32 page_length = 7;
+  uint32 last_listed = 8;
+  google.protobuf.Timestamp last_connected = 9;
+  google.protobuf.Timestamp created = 10;
+  uint32 connects = 11;
+}
+
+message GetProfileRequest {
+  string callsign = 1;
+}
+
+message GetProfileReply {
+  optional Profile profile = 1;
+}
+
+message GetOrCreateProfileRequest {
+  string callsign = 1;
+  google.protobuf.Timestamp now = 2;
+}
+
+message GetOrCreateProfileReply {
+  Profile profile = 1;
+}
+
+message PutProfileRequest {
+  Profile profile = 1;
+}
+
+message PutProfileReply {}
+
+message RecordLoginRequest {
+  string callsign = 1;
+  google.protobuf.Timestamp now = 2;
+}
+
+message RecordLoginReply {}
+
+message ListProfilesRequest {}
+
+message ListProfilesReply {
+  repeated Profile profiles = 1;
+}
+
+message CountProfilesRequest {}
+
+message CountProfilesReply {
+  uint64 count = 1;
+}
+
+message KnownByRequest {
+  oneof query {
+    string homebbs = 1;
+    string area = 2;
+    string zip = 3;
+  }
+}
+
+message KnownByReply {
+  repeated Known known = 1;
+}
+
+enum Source {
+  SOURCE_UNSPECIFIED = 0;
+  SOURCE_PROFILE = 1;
+  SOURCE_WHITE_PAGES = 2;
+}
+
+message Known {
+  string callsign = 1;
+  string name = 2;
+  string homebbs = 3;
+  string qth = 4;
+  string zip = 5;
+  Source source = 6;
+}
+
+enum Authority {
+  AUTHORITY_UNSPECIFIED = 0;
+  AUTHORITY_GUESSED = 1;
+  AUTHORITY_INFERRED = 2;
+  AUTHORITY_USER = 3;
+}
+
+message Whereabouts {
+  string homebbs = 1;
+  string qth = 2;
+  string zip = 3;
+}
+
+message Record {
+  string callsign = 1;
+  string name = 2;
+  Authority authority = 3;
+  bool changed = 4;
+  uint32 seen = 5;
+  google.protobuf.Timestamp last_modified = 6;
+  google.protobuf.Timestamp last_seen = 7;
+  Whereabouts stated = 8;
+  Whereabouts heard = 9;
+}
+
+message LookUpRequest {
+  string callsign = 1;
+}
+
+message LookUpReply {
+  optional Record record = 1;
+}
+
+message UpdateRequest {
+  string callsign = 1;
+  Authority authority = 2;
+  google.protobuf.Timestamp at = 3;
+  optional string name = 4;
+  optional string homebbs = 5;
+  optional string qth = 6;
+  optional string zip = 7;
+}
+
+message UpdateReply {
+  bool accepted = 1;
+}
+
+message ListRecordsRequest {}
+
+message ListRecordsReply {
+  repeated Record records = 1;
+}
+
+message CountRecordsRequest {}
+
+message CountRecordsReply {
+  uint64 count = 1;
+}
+
+message PromoteRequest {
+  google.protobuf.Timestamp now = 1;
+}
+
+message PromoteReply {}
+
+message ClearChangedRequest {}
+
+message ClearChangedReply {}

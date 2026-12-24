@@ -321,7 +321,7 @@ mod tests {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             packet,
-            mheard: crate::test_util::spawn_station().0.stores.mheard.clone(),
+            mheard: crate::test_util::spawn_station().0.mheard.clone(),
         };
         let parser =
             DefinitionsParser::<StationCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -437,7 +437,7 @@ mod tests {
 
     #[tokio::test]
     async fn mheard_takes_a_port_by_number_as_linbpq_does() {
-        let mheard = crate::test_util::spawn_station().0.stores.mheard.clone();
+        let mheard = crate::test_util::spawn_station().0.mheard.clone();
         for (call, port) in [("N7LEM", "vhf0"), ("W1AW", "udp0")] {
             mheard
                 .update(&urf::types::mheard::Heard {
@@ -470,7 +470,7 @@ mod tests {
 
     #[tokio::test]
     async fn heard_lists_use_the_supplied_clock_and_timezone() {
-        let mheard = crate::test_util::spawn_station().0.stores.mheard.clone();
+        let mheard = crate::test_util::spawn_station().0.mheard.clone();
         mheard
             .update(&urf::types::mheard::Heard {
                 id: id("N7LEM"),

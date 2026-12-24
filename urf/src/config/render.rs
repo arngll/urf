@@ -7,8 +7,8 @@ use kdl::{KdlNode, KdlValue};
 
 use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
-    addresses, bindings, block, chat, comma_joined, convers, document, entry, finger, node, path,
-    prop, tcp_address, value, with_children,
+    addresses, bindings, block, chat, comma_joined, convers, document, entry, finger, integer,
+    node, password_hash, path, prop, tcp_address, value, with_children,
 };
 use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
@@ -31,7 +31,9 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
     nodes.extend(cfg.ttylink.as_ref().map(ttylink));
-    nodes.extend(cfg.userd.clone());
+    nodes.extend(
+        cfg.userd.storage.as_deref().map(|dir| block("userd", vec![value("storage", path(dir))])),
+    );
     nodes.extend(
         cfg.messagesd
             .storage
@@ -144,10 +146,6 @@ fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
     block("ttylink", c)
 }
 
-fn integer(name: &str, n: impl Into<i128>) -> KdlNode {
-    value(name, KdlValue::Integer(n.into()))
-}
-
 fn items(name: &str, texts: impl IntoIterator<Item = String>) -> Option<KdlNode> {
     let dashes: Vec<KdlNode> = texts.into_iter().map(|text| value("-", text)).collect();
     (!dashes.is_empty()).then(|| block(name, dashes))
@@ -182,15 +180,7 @@ fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
     );
     children.push(value("storage", path(&cfg.storage.sqlite_data_dir)));
     children.extend(cfg.storage.sockets.as_deref().map(|dir| value("sockets", path(dir))));
-    let params = &station.password_hash;
-    children.push(block(
-        "password_hash",
-        vec![
-            integer("memory_kib", params.m_cost()),
-            integer("passes", params.t_cost()),
-            integer("lanes", params.p_cost()),
-        ],
-    ));
+    children.push(password_hash(&station.password_hash));
     children.push(duration("max_data_wait", station.max_data_wait));
     block("station", children)
 }

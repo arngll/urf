@@ -69,9 +69,10 @@ services {
 Auth and TLS are shared across services, and no single server owns
 them.
 
-- **Auth**: an `auth::Config` is made from the station's `Config` by a
-  `From` impl.  main.rs constructs it once and passes it to the servers
-  within an `AuthService`, so no server assembles its own.
+- **Auth**: `userd` logs users in
+  ([users](../../userd/design/users.md)).  main.rs makes one
+  `userd_client::Client` and passes its `AuthService` to the servers, so
+  no server makes its own.
 
 - **TLS**: the `tls` section (`config::Tls`: cert paths, or a
   self-signed certificate) is resolved once to a `TlsState` at startup,

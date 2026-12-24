@@ -5,26 +5,26 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
-use crate::store::actor::Reader;
-use crate::store::column_usize;
 use std::path::Path;
+use urf::store::actor::Reader;
+use urf::store::column_usize;
 
-use crate::types::user;
+use urf::types::user;
 
-use crate::types::message;
+use urf::types::message;
 
-use crate::types::netrom;
+use urf::types::netrom;
 
-use crate::types::station;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
+use urf::types::station;
 
-use crate::store::Query;
-use crate::store::error::StoreError;
-use crate::store::parse_db_timestamp;
+use urf::store::error::StoreError;
+use urf::store::parse_db_timestamp;
+use urf::types::user::Query;
 
-use crate::store::actor::DbActor;
 use crate::store::schema;
+use urf::store::actor::DbActor;
 
 /// Handle to the SQLite profile store.
 #[derive(Clone)]
@@ -72,10 +72,10 @@ impl Handle {
             let call = operator.as_str();
             do_get_or_create(conn, &operator, now)?;
             conn.prepare_cached(
-                "UPDATE profiles SET last_connected = ?1, connects_in = connects_in + 1 \
+                "UPDATE profiles SET last_connected = ?1, connects_in = MIN(connects_in + 1, ?3) \
                  WHERE call = ?2",
             )?
-            .execute(params![crate::store::db_timestamp(now), call])?;
+            .execute(params![urf::store::db_timestamp(now), call, u32::MAX])?;
             Ok::<(), StoreError>(())
         })
     }
@@ -189,15 +189,27 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
         i64::from(p.page_len),
         i64::from(p.last_listed.0),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
-        crate::store::db_timestamp(p.created),
+        urf::store::db_timestamp(p.created),
         i64::from(p.connects_in),
     ])?;
     Ok(())
 }
 
+fn clause<'a>(query: &'a Query, homebbs: &str, zip: &str) -> (String, &'a str) {
+    match query {
+        Query::HomeBbs(call) => {
+            (format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE ?1 || '.%')"), call.as_str())
+        }
+        Query::Area(area) => {
+            (format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE '%.' || ?1)"), area.as_str())
+        }
+        Query::Zip(code) => (format!("{zip} = ?1 COLLATE NOCASE"), code.as_str()),
+    }
+}
+
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, StoreError> {
-    let (profiled, value) = query.clause("homebbs", "zip");
-    let (heard, _) = query.clause("first_homebbs", "first_zip");
+    let (profiled, value) = clause(query, "homebbs", "zip");
+    let (heard, _) = clause(query, "first_homebbs", "first_zip");
     let sql = format!(
         "SELECT call, name, homebbs, qth, zip, 0 FROM profiles WHERE {profiled} \
          UNION ALL \
@@ -213,7 +225,7 @@ fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, Sto
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
     let call: String = row.get(0)?;
     let call = station::Callsign::new(&call)
-        .map_err(|e| crate::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
+        .map_err(|e| urf::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
     Ok(user::Known {
         call,
         name: row.get(1)?,
@@ -261,8 +273,8 @@ pub fn seed_station(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
     use jiff::Timestamp;
+    use urf::test_util::who;
 
     fn open_memory() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()
@@ -282,7 +294,7 @@ mod tests {
     #[test]
     fn seeding_the_station_fills_only_what_the_operator_left_empty() {
         let store = open_memory();
-        let alias = crate::types::netrom::Alias::parse("LEMHUB").unwrap();
+        let alias = urf::types::netrom::Alias::parse("LEMHUB").unwrap();
         seed_station(&store, &who("N7LEM"), Some(&alias), "CN85", now()).unwrap();
         let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(seeded.created, now());
@@ -465,13 +477,13 @@ mod tests {
             store.put(profile).unwrap();
         };
         let heard = |call: &str, name: &str, homebbs: &str| {
-            let info = crate::types::wp::UpdateInfo {
+            let info = urf::types::wp::UpdateInfo {
                 name: Some(name.to_owned()),
                 homebbs: message::At::new(homebbs),
                 qth: Some("Newington".to_owned()),
                 zip: Some("06111".to_owned()),
             };
-            wp.update(&who(call), crate::types::wp::Type::User, &info, now()).unwrap();
+            wp.update(&who(call), urf::types::wp::Type::User, &info, now()).unwrap();
         };
         profile("K1ABC", "Ann", "W1AW.CT.USA.NOAM");
         profile("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC");

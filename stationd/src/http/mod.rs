@@ -56,14 +56,14 @@ pub(crate) struct HttpState {
     pub(crate) station: Station,
     pub(crate) packetd: Arc<urf::packetd::Protocol>,
     pub(crate) sessions: userd_client::sessions::Sessions,
-    pub(crate) stores: urf::store::Stores,
+    pub(crate) users: userd_client::Client,
+    pub(crate) mheard: urf::store::mheard::Handle,
     pub(crate) messagesd: messagesd_client::Client,
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
     pub(crate) chat: Option<chatd_client::conference::Conferences>,
     pub(crate) forward: Option<urf::mail::forward::Handle>,
     pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
-    pub(crate) auth: urf::auth::AuthService,
     pub(crate) listening: Listening,
 }
 

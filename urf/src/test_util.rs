@@ -25,18 +25,6 @@ pub fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
 
-pub fn password_hash() -> crate::identity::Params {
-    crate::identity::Params::new(8, 1, 1, None).unwrap()
-}
-
-pub fn seeded_identity(seed: u64) -> crate::identity::Local {
-    use rand::SeedableRng;
-    crate::identity::Local::with_rng(
-        crate::identity::store::Handle::in_memory(),
-        rand::rngs::StdRng::seed_from_u64(seed),
-    )
-}
-
 /// Build a minimal [`crate::config::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL files.
@@ -198,31 +186,6 @@ pub fn ports_named(
             )
         })
         .collect()
-}
-
-pub struct TestStation {
-    pub my_id: crate::types::station::Id,
-    pub config: std::sync::Arc<crate::config::Config>,
-    pub stores: crate::store::Stores,
-    pub identity: crate::identity::Local,
-    pub auth: crate::auth::AuthService,
-}
-
-pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
-    spawn_station_with_config(crate::test_util::test_config())
-}
-
-pub fn spawn_station_with_config(
-    config: crate::config::Config,
-) -> (TestStation, tokio_util::sync::CancellationToken) {
-    let config = std::sync::Arc::new(config);
-    let stores = crate::store::open_stores(&config).expect("open test stores");
-    let identity = crate::identity::Local::new(crate::identity::store::Handle::in_memory());
-    let auth =
-        crate::auth::AuthService::new(crate::auth::Config::from(config.as_ref()), identity.clone());
-    let station =
-        TestStation { my_id: config.station.id, config: config.clone(), stores, identity, auth };
-    (station, tokio_util::sync::CancellationToken::new())
 }
 
 pub const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);

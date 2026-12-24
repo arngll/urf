@@ -244,7 +244,7 @@ fn userd_on(listener: &UnixListener) -> Runtime {
     runtime.spawn(async move {
         let listener = tokio::net::UnixListener::from_std(listener).unwrap();
         let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-        userd::router().serve_with_incoming(incoming).await
+        userd::test_util::router().serve_with_incoming(incoming).await
     });
     runtime
 }

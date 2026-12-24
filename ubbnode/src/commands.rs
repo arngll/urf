@@ -66,7 +66,7 @@ pub(crate) fn cmd_mheard_ext(
     entries.unwrap_or_default()
 }
 
-pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
+pub(crate) fn cmd_wp(wp: &userd_client::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
     let Some(call) = call else {
         let record_count = wp.record_count().unwrap_or_else(|e| {
             log::error!("WP record_count error: {e}");
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn the_white_pages_answer_while_they_are_not_broadcast() {
-        let wp = urf::store::wp::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let wp = userd::test_util::served().client.wp;
         assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
     }
 

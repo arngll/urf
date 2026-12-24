@@ -15,7 +15,6 @@ use crate::session::mode::AppModeFuture;
 use crate::session::mode::Kind;
 use crate::session::mode::Mode;
 use urf::mail::BbsConfig;
-use urf::store::Stores;
 
 use super::{Bbs, Caller, TextUi};
 use messagesd_client::bbs::Mail;
@@ -27,19 +26,19 @@ use messagesd_client::bbs::Mail;
 /// running.  Each session gets its own [`Bbs`] controller, opened for the
 /// operator who is connected.
 pub(crate) fn factory(
-    stores: &Stores,
+    users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
     forward: urf::mail::forward::Handle,
     config: BbsConfig,
-    auth: urf::auth::AuthService,
 ) -> AppModeFactory {
     let mail = Mail {
         messages: messagesd.messages.clone(),
-        profiles: stores.profiles.clone(),
+        profiles: users.profiles.clone(),
         forward,
         config,
         clock: urf::types::time::Clock::system(),
     };
+    let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id;
         let authenticated_sysop = state.proven.sysop();
@@ -63,8 +62,7 @@ pub(crate) fn factory(
                     return Err(format!("{} is not available.\n", Kind::Bbs));
                 }
             };
-            let identity = auth.identity().clone();
-            Ok(Box::new(LineMode::new(TextUi::new(bbs, identity, caller))) as Box<dyn Mode>)
+            Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, caller))) as Box<dyn Mode>)
         })
     })
 }
@@ -88,7 +86,7 @@ mod tests {
 
     fn make_text_ui() -> TextUi {
         let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
-        TextUi::new(t.bbs, t.identity, Caller::User)
+        TextUi::new(t.bbs, t.auth, Caller::User)
     }
 
     fn make_bbs_mode() -> LineMode<TextUi> {
@@ -98,9 +96,8 @@ mod tests {
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let stores = ts.store_handles();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&stores, &ts.messagesd, forward, make_bbs_config(), ts.auth.clone());
+        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
         let mut state = test_state();
 
         let mode = make(&state).await;
@@ -116,9 +113,8 @@ mod tests {
     #[tokio::test]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let stores = ts.store_handles();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&stores, &ts.messagesd, forward, make_bbs_config(), ts.auth.clone());
+        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state = State::new(id(caller), Proven::Nothing, id("N7LEM"));

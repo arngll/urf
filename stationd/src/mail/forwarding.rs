@@ -35,10 +35,9 @@ use urf::mail::forward::{HousekeepingResult, Partner, Rejection};
 use urf::mail::session::TxEntry;
 use urf::mail::sysop::Hold;
 use urf::store::StoreError;
-use urf::store::profile;
-use urf::store::wp;
 use urf::types::message;
 use urf::types::station;
+use userd_client::{profile, wp};
 
 struct Scheduled {
     config: Arc<ForwardRemoteConfig>,

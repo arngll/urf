@@ -39,12 +39,14 @@ their callers are routed the same way.
 
 ## 3. SQLite and several processes
 
-stationd and every ubbnode have the same SQLite databases open at the
-same time: the identities, the profiles with the White Pages, and the
-heard list.  The messages and the forwarding history are not among them,
-since only `messagesd` opens those
-([messages](../../messagesd/design/messages.md)).  SQLite is built for
-this:
+stationd and every ubbnode have the heard list open at the same time.
+The other databases each have one owner, `userd` for the identities, the
+profiles and the White Pages
+([users](../../userd/design/users.md)) and `messagesd` for the messages
+and the forwarding history
+([messages](../../messagesd/design/messages.md)).  Even so, `userd` may
+be running when the operator adds a sysop with `userd add-sysop`, which
+opens the identities itself.  SQLite is built for this:
 
 - The FAQ (<https://www.sqlite.org/faq.html>, question 5): "Multiple
   processes can have the same database open at the same time.
@@ -360,8 +362,8 @@ and the caller in the environment (4.6).  Its session is a call handed
 to it on standard input (4.1.2), or is relayed on standard input and
 output (4.1.1).  It:
 
-- opens `identity.db` and the profile, WP and MHEARD stores directly,
-  which SQLite allows many processes to do at once (section 3);
+- opens the heard list directly, which SQLite allows many processes to
+  do at once (section 3);
 - finds `messagesd` through `Lookup` (4.4) and asks it for the messages
   and the forwarding history;
 - runs one `Session` over its terminal, whose line discipline is its
@@ -370,11 +372,10 @@ output (4.1.1).  It:
 - finds `chatd` through `Lookup` (4.4) when the station has a
   conference, and takes part in chat and CONVERS through it;
 - reaches forwarding through the station socket;
-- finds `userd` and packetd through `Lookup` (4.4), and calls `userd` to
-  list the sessions
-  for USERS, INFO, STATS, DUMP and LINKED, to tell a session something
-  for SEND, and to say what its own session is doing as it enters each
-  mode;
+- finds `userd` and packetd through `Lookup` (4.4), and calls `userd`
+  for identities, profiles and the White Pages, to list the sessions for
+  USERS, INFO, STATS, DUMP and LINKED, to tell a session something for
+  SEND, and to say what its own session is doing as it enters each mode;
 - subscribes to packetd's `Monitor` for the MONITOR command, and reads
   NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packetd`;
 - asks aprsd directly for the APRS commands;
@@ -384,9 +385,10 @@ It listens for nothing and serves nothing.
 
 ### 4.3 Where shared state and station services live
 
-`userd` knows who is connected, `messagesd` keeps the messages, and
-`chatd` has the chat and CONVERS conferences with their links to other
-nodes.  All other shared state and station services are in stationd.
+`userd` knows the station's users and who is connected, `messagesd`
+keeps the messages, and `chatd` has the chat and CONVERS conferences
+with their links to other nodes.  All other shared state and station
+services are in stationd.
 
 | What | Where | Reached by a session through |
 |---|---|---|
@@ -400,7 +402,8 @@ nodes.  All other shared state and station services are in stationd.
 | finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
 | the ttylink operator port | stationd (4.8) | — |
 | messages, the forwarding queue and history | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
-| identities, profiles, White Pages, the heard list | SQLite files | opened directly by every process |
+| identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
+| the heard list | an SQLite file | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
 
 One address carries two kinds of caller.  Another node calling the chat
@@ -411,15 +414,16 @@ commands and formatting what is heard is in those modes.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
-stores that both open (`urf::store::{profile, wp, mheard}`), and the
-types of a message and its parts (`urf::types`); mail filters and
-delivery, the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions
-that answer them (`urf::mail`).  What only stationd uses is in stationd:
+heard list, which both open (`urf::store::mheard`), and the types of a
+message and its parts (`urf::types`); mail filters and delivery, the
+FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer
+FBB's and DIDADIT's (`urf::mail`).  What only stationd uses is in stationd:
 the forwarding schedule (`stationd::mail::forwarding`), mail
 routing, R: lines, RFC 822 mail, White Pages, connect scripts, the
 outbound forward sessions (`stationd::forward::{session, abtp}`) and
 every server.  The BBS's operations and rules, which the web mail uses as
-`ubbnode` does, are in `messagesd-client`.  The node, the BBS, the command language and the session
+`ubbnode` does, are in `messagesd-client`, and so is the answering side
+of an ABTP session, which logs its caller in through `userd-client`.  The node, the BBS, the command language and the session
 modes are in ubbnode.
 
 ### 4.4 The station socket
@@ -477,14 +481,14 @@ because ubbnode runs as stationd's user and can reach packetd's socket
   permissions.
 - **Internet callers log in at stationd**: telnet (callsign and
   password, or SRP-6a), SSH (password or key), the web terminal (HTTP
-  login), against `identity.db`.
+  login), all of which ask `userd`
+  ([users](../../userd/design/users.md)).
 - **RF callers are identified by packetd**, as the operator it names
   behind the circuit or, if it names none, by the caller's address.
 - **Sysop at the node prompt**: the PASSWORD challenge runs in
-  ubbnode against `identity.db`, and lasts for that process.
-  An authenticated caller's roles are read from `identity.db` by the
-  child.
-- The mail servers check passwords in stationd through `urf::auth`.
+  ubbnode, which asks `userd`, and lasts for that process.  The child
+  also asks `userd` for an authenticated caller's roles.
+- The mail servers check passwords in stationd, which asks `userd`.
 
 The child learns who the caller is from the environment stationd sets
 at spawn.  The whole set:
@@ -500,7 +504,7 @@ at spawn.  The whole set:
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 The environment does not carry the node, which is in the configuration,
-or the caller's roles, which are in `identity.db`.  It does not carry
+or the caller's roles, which `userd` knows.  It does not carry
 the paclen, remote address or port either.  stationd uses the last two
 to open the session in `userd`.
 
@@ -516,7 +520,8 @@ to open the session in `userd`.
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
-| who is connected | `userd` (`userd/`); stationd's side is `stationd/src/session/listing.rs` |
+| identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; stationd's White Pages messages are in `stationd/src/mail/wp/` |
+| who is connected | `userd`; stationd's side is `stationd/src/session/listing.rs` |
 | the message store | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
@@ -575,8 +580,8 @@ ttylink {
 }
 ```
 
-`callsign` names who may log in to the operator port, against
-`identity.db` by password or SSH key.  `slots` is required and at
+`callsign` names who may log in to the operator port, with the password
+or SSH key that `userd` has for them.  `slots` is required and at
 least 1.
 
 **In stationd.**  stationd's operator-port component

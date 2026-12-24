@@ -31,6 +31,7 @@ use messagesd_client::bbs::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, U
 use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;
+use userd_client::auth::AuthService;
 
 /// The BBS's operations, one variant for each that its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,7 +436,7 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Evaluated {
 }
 
 fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
-    use urf::store::Query;
+    use urf::types::user::Query;
     let by = |query: Query| bbs.known_by(&query).map_err(|e| store_error(&e));
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
@@ -710,12 +711,12 @@ impl Bound for BbsCommands {
 
 pub(crate) struct BbsContext {
     bbs: Arc<Mutex<Bbs>>,
-    identity: urf::identity::Local,
+    auth: AuthService,
 }
 
 impl BbsContext {
-    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, identity: urf::identity::Local) -> Self {
-        Self { bbs, identity }
+    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, auth: AuthService) -> Self {
+        Self { bbs, auth }
     }
 }
 
@@ -729,11 +730,11 @@ impl Commands for BbsCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         if let Self::SetPassword(password) = &self {
-            let (operator, params) = {
+            let operator = {
                 let bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                (*bbs.operator(), bbs.password_hash().clone())
+                *bbs.operator()
             };
-            context.identity.set_password(&params, &operator, password).await.map_err(|e| {
+            context.auth.set_password(&operator, password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }

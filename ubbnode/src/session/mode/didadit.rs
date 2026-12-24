@@ -189,9 +189,9 @@ mod tests {
                     123_000_000,
                 )),
                 messages: ts.messagesd.messages.clone(),
-                profiles: ts.stores.profiles.clone(),
+                profiles: ts.users.profiles.clone(),
                 forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
-                identity: ts.identity.clone(),
+                auth: ts.users.auth.clone(),
             },
             Transfer::Upload,
         );
@@ -230,9 +230,9 @@ mod tests {
         let mail = MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messagesd.messages.clone(),
-            profiles: ts.stores.profiles.clone(),
+            profiles: ts.users.profiles.clone(),
             forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
-            identity: ts.identity.clone(),
+            auth: ts.users.auth.clone(),
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
         let (reader, writer, feed_tx) = urf_term::spawn(

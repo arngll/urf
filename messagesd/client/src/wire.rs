@@ -570,7 +570,8 @@ pub fn refusal(error: &StoreError) -> Status {
         StoreError::Io(_)
         | StoreError::Database(_)
         | StoreError::Gone
-        | StoreError::Messagesd(_) => return Status::internal(error.to_string()),
+        | StoreError::Messagesd(_)
+        | StoreError::Userd(_) => return Status::internal(error.to_string()),
     };
     let details: HashMap<String, String> =
         details.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();

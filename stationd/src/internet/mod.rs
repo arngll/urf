@@ -204,7 +204,7 @@ pub(crate) async fn start(
                     service: service.clone(),
                     local: bound.local,
                     srp: *srp,
-                    auth: servers.auth.clone(),
+                    auth: servers.users.auth.clone(),
                     offers: offers.clone(),
                 };
                 telnet::run(bound, listener);
@@ -216,7 +216,7 @@ pub(crate) async fn start(
                     service: service.clone(),
                     local: bound.local,
                     operator: operator.clone(),
-                    auth: servers.auth.clone(),
+                    auth: servers.users.auth.clone(),
                     offers: offers.clone(),
                 };
                 ssh::run(bound, listener, key);

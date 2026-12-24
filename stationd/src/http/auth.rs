@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [authentication](/docs/stationd/design/authentication.md)
+//! Design: [users](/docs/userd/design/users.md)
 
 use axum::RequestPartsExt;
 use axum::extract::FromRequestParts;
@@ -11,8 +11,8 @@ use axum_extra::TypedHeader;
 use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
-use urf::auth::{AuthService, Login};
 use urf::types::station;
+use userd_client::auth::{AuthService, Login};
 
 pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
@@ -25,7 +25,7 @@ impl HasAuthContext for super::HttpState {
     }
 
     fn auth(&self) -> &AuthService {
-        &self.auth
+        &self.users.auth
     }
 }
 
@@ -116,9 +116,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::identity::Local;
-    use urf::identity::store;
-    use urf::test_util::password_hash;
     use urf::test_util::who;
 
     #[derive(Clone)]
@@ -138,11 +135,10 @@ mod tests {
     }
 
     async fn configured(password: &str) -> Configured {
-        let local = Local::new(store::Handle::in_memory());
-        let auth = AuthService::new(urf::auth::Config::for_tests(), local);
+        let auth = userd::test_util::served().client.auth;
         if !password.is_empty() {
-            auth.set_password(&password_hash(), &who("N7LEM"), password).await.unwrap();
-            auth.grant(&who("N7LEM"), urf::identity::Role::Sysop).unwrap();
+            auth.set_password(&who("N7LEM"), password).await.unwrap();
+            auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
         }
         Configured { auth, id: urf::test_util::test_call() }
     }
@@ -184,7 +180,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
-        state.auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        state.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         assert_eq!(
             sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
             StatusCode::UNAUTHORIZED

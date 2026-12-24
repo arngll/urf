@@ -14,7 +14,7 @@
 //! which are naturally orderable by SQLite's text comparison.
 
 use crate::store::actor::Reader;
-use crate::store::column_usize;
+use crate::store::{column_usize, db_path};
 
 use crate::store::param_usize;
 use std::path::Path;
@@ -55,6 +55,12 @@ impl Handle {
     pub fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::MHEARD_SCHEMA, "mheard-store")?;
         Ok(Self { db, keep })
+    }
+
+    pub fn open_for(config: &crate::config::Config) -> Result<Self, StoreError> {
+        let path = db_path(&config.storage.sqlite_data_dir, "mheard.db")?;
+        let heard = config.services.as_ref().and_then(|services| services.heard.as_ref());
+        Self::open(&path, heard.map_or(KEEP, |heard| heard.keep))
     }
 
     /// Record that a station was heard on a port.
@@ -468,6 +474,28 @@ mod tests {
         assert_eq!(store.trim().unwrap(), 5, "the five past what it keeps");
         assert_eq!(store.count().unwrap(), 10);
         assert_eq!(store.trim().unwrap(), 0, "and nothing the next time");
+    }
+
+    #[test]
+    fn a_stations_heard_list_is_a_file_in_its_storage_and_keeps_what_the_station_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = format!(
+            "station {{ id \"N7LEM\"; storage \"{}\" }}\nservices {{ heard {{ keep 3 }} }}\n",
+            dir.path().join("db").display()
+        );
+        let config = crate::config::parse_kdl_station_config(&config).unwrap().into_config();
+        let store = Handle::open_for(&config).unwrap();
+        assert!(dir.path().join("db/mheard.db").is_file());
+        assert_eq!(store.keep, 3);
+    }
+
+    #[test]
+    fn a_heard_list_that_cannot_be_opened_fails_the_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("mheard.db")).unwrap();
+        let mut config = crate::test_util::test_config();
+        config.storage.sqlite_data_dir = dir.path().to_path_buf();
+        assert!(Handle::open_for(&config).is_err());
     }
 
     #[test]

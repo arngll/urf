@@ -39,7 +39,7 @@ use urf::types::station;
 use super::pages;
 use super::session::SessionStore;
 use crate::sync::Mutex;
-use urf::auth::Login;
+use userd_client::auth::Login;
 
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
@@ -77,8 +77,8 @@ struct WebMailState {
     node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: messagesd_client::message::Handle,
-    profiles: urf::store::profile::Handle,
-    auth: urf::auth::AuthService,
+    profiles: userd_client::profile::Handle,
+    auth: userd_client::auth::AuthService,
     bbs: Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
@@ -119,8 +119,8 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         node_id: http_state.station.my_id,
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.messagesd.messages,
-        profiles: http_state.stores.profiles,
-        auth: http_state.auth,
+        profiles: http_state.users.profiles,
+        auth: http_state.users.auth,
         bbs,
         secure: http_state.listening.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
@@ -254,7 +254,7 @@ async fn handle_login_submit(
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.log_in("WebMail", &operator, &password).await {
-        Ok(urf::auth::Login { sysop }) => {
+        Ok(userd_client::auth::Login { sysop }) => {
             let login = Login { sysop };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
@@ -266,10 +266,10 @@ async fn handle_login_submit(
             let jar = jar.add(session_cookie(&state, session_key));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
-        Err(urf::auth::Refused::Disabled) => {
+        Err(userd_client::auth::Refused::Disabled) => {
             pages::page_login(node_id, Some("Account is disabled")).into_response()
         }
-        Err(urf::auth::Refused::WrongPassword) => {
+        Err(userd_client::auth::Refused::WrongPassword) => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
     }

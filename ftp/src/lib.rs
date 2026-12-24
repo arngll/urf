@@ -37,7 +37,7 @@ use messagesd_client::message;
 use urf::types::station;
 
 use internet_utils::tls::TlsState;
-use urf::auth;
+use userd_client::auth;
 
 // ── User ─────────────────────────────────────────────────────────
 

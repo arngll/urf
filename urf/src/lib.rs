@@ -13,9 +13,8 @@
 //!   packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
 //! - [`config`]: the station configuration and its KDL parser.
-//! - [`store`], [`identity`], [`auth`]: the SQLite
-//!   actor with the profile, WP and MHEARD stores; who a caller is, and
-//!   logging them in.
+//! - [`store`]: the SQLite actor and what every store shares, with the
+//!   MHEARD store.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
@@ -63,10 +62,6 @@ pub mod wire;
 #[cfg(feature = "full")]
 pub mod config;
 
-#[cfg(feature = "full")]
-pub mod auth;
-#[cfg(feature = "full")]
-pub mod identity;
 #[cfg(feature = "full")]
 pub mod store;
 

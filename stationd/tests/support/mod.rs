@@ -89,12 +89,12 @@ pub fn stationd_up(dir: &Path, config: &str, env: &[(&str, &str)]) -> ChildGuard
 
 pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     std::fs::create_dir_all(data_dir).expect("the data directory");
-    let store = urf::identity::store::Handle::open(&data_dir.join("identity.db"))
+    let store = userd::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    urf::identity::add_sysop(
+    userd::identity::add_sysop(
         &store,
         &mut rand::rng(),
-        &urf::test_util::password_hash(),
+        &userd::test_util::password_hash(),
         &urf::test_util::who(call),
         password,
     )

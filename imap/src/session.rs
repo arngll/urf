@@ -19,10 +19,10 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
-use urf::auth::Login;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
+use userd_client::auth::Login;
 
 /// A message in the selected mailbox snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,8 +350,8 @@ fn matches_exactly(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::auth::Login;
     use urf::test_util::who;
+    use userd_client::auth::Login;
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
         urf::test_util::header(

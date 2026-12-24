@@ -274,8 +274,8 @@ Mode::Gateway(name) => return gateway(config, name, caller),
 ### Relationship to existing BBS MVC
 
 The BBS is the *reference* for this pattern.  `Bbs` (the controller)
-does no IO, receives only the dependencies it uses (the message and
-profile stores, the forward handle, the BBS configuration and a clock),
+does no IO, receives only the dependencies it uses (the clients of the
+message and profile stores, the forward handle, the BBS configuration and a clock),
 and returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
 produces `Response` values.  `LineMode<TextUi>` implements `Mode` and
 handles IO via the session's `Tty`.

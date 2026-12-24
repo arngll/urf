@@ -67,7 +67,7 @@ async fn the_sessions_opened_over_a_connection_end_with_it() {
     let path = directory.path().join("userd.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-    tokio::spawn(crate::router().serve_with_incoming(incoming));
+    tokio::spawn(crate::test_util::router().serve_with_incoming(incoming));
     let address = urf::dial::Address::Unix(path);
     let watching = Sessions::at(&address);
 
@@ -194,7 +194,7 @@ async fn a_malformed_request_is_refused_and_the_next_one_is_answered() {
         tokio_stream::once(Ok::<_, std::io::Error>(ours)),
         tokio_stream::pending(),
     );
-    tokio::spawn(crate::router().serve_with_incoming(incoming));
+    tokio::spawn(crate::test_util::router().serve_with_incoming(incoming));
     let mut client = v1::sessions_client::SessionsClient::new(urf::dial::over(theirs));
     let refused = client.open(v1::OpenRequest::default()).await.unwrap_err();
     assert_eq!((refused.code(), refused.message()), (Code::InvalidArgument, "a malformed caller"));

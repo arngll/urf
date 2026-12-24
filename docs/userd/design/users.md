@@ -1,0 +1,253 @@
+# userd: the station's users
+
+The station knows its users in three ways.  An identity says how a user
+proves who they are and what they may do: a password, SSH keys, the
+sysop role.  A profile is what a user has told the BBS about themselves,
+such as their name, their home BBS and how they want listings shown.
+The White Pages say where the users of other stations receive their
+mail, as learned from messages and from other BBSs.  `userd` keeps all
+three.  Every other program asks it, through the client library
+`userd-client`.
+
+This document says what `userd` keeps, what a program can ask of it, and
+which secrets leave it.  It also says how the rest of the station uses
+the answers: who is sysop, and who may transmit.  The sessions that
+`userd` also knows about are described in [sessions](sessions.md).
+
+## Why one program
+
+Several programs log users in or read their profiles: `ubbnode` for the
+node and the BBS, stationd for telnet, SSH, the web pages and the mail
+servers, and `finger`.  Each of them could open the databases with the
+SQLite library, which allows several processes to write one file.  Then
+each of those programs would run with access to every user's password
+hash and SRP verifier, and most of them read what strangers send.  Each
+would also need to know where the files are and what their tables look
+like.
+
+With one owner, a program that serves strangers can ask whether a
+password is right, but it cannot read the hash.  The cost is a call to
+another process for each question.  The calls travel over a Unix-domain
+socket, and a login spends far longer in the password hash than in the
+call.
+
+## What userd keeps
+
+`userd` keeps two SQLite files in one directory.  The directory is
+`userd.storage` in the station's configuration, or `station.storage` if
+that is not set ([config](../../stationd/config.md)).
+
+`identity.db` holds the identities, in two tables:
+
+```sql
+users (call PRIMARY KEY, password_hash, srp_salt, srp_verifier, ssh_keys, flags)
+roles (call, role, PRIMARY KEY (call, role))
+```
+
+`users` holds a callsign's Argon2id hash, SRP-6a salt and verifier, SSH
+authorized keys and flags.  A user whose flag says `KEY_ONLY` cannot log
+in to the SSH server with a password.  A user who is `DISABLED` cannot
+log in at all, and the station turns their calls away.  A row with a
+hash has a password, and a row with a salt and verifier can answer SRP.
+`roles` says what a callsign may do.  The only role so far is `sysop`.
+
+`profiles_node.db` holds the profiles and the White Pages.  They are in
+one file because the sysop's searches by home BBS and postal code read
+both.  How a White Pages record is updated and promoted is described in
+[white-pages](../../ubbnode/design/white-pages.md).
+
+## Passwords
+
+Argon2id is slow on purpose.  Its work factor says how slow: the memory
+it fills, the passes it makes over that memory, and the lanes it splits
+the memory into.  `userd` hashes a new password at the factor in
+`station.password_hash`, which stationd includes in the settings it
+gives `userd`, or at Argon2's own default (19456 KiB, 2 passes, 1 lane)
+if that is not configured.  The factor is written into the hash, so
+checking a password costs as much as hashing it did.  Tests hash at the
+least factor Argon2 allows (8 KiB, 1 pass, 1 lane), because on a loaded
+machine seconds of hashing could push a test past its deadline.
+
+There is no station sysop password.  A sysop is a user who proves who
+they are and holds the role, so the station has no secret of its own and
+no password appears in the configuration.  The operator adds the first
+sysop with `userd add-sysop CALL [CONFIG]`, usually before the first
+start.  It reads the station's configuration to find the file, asks for
+the password, and writes the password hash, the SRP salt and verifier,
+and the role.  All of them are needed: a user with a password and no
+verifier can log in over telnet, SSH and the web, but cannot become
+sysop at the node, because `PASSWORD` there uses SRP.  The command opens
+the file itself, because no `userd` need be running yet.  If one is, it
+sees the new row, because SQLite lets both write the file.
+
+## What a program can ask
+
+`userd` offers its users on the same socket as its sessions, in three
+services of the package `user.v1`.
+
+### Accounts
+
+`LogIn` takes a callsign and a password.  The answer is the callsign and
+the roles it holds, or a refusal, which is that the password is wrong or
+that the user is disabled.  A user who does not exist and a user who has
+no password are both answered as a wrong password.  A disabled user is
+told so whether or not the password was right.
+
+`Challenge` and `Prove` are the two steps of an SRP-6a login, by which a
+user proves a password without sending it.  `Challenge` answers with the
+user's salt, the server's public ephemeral value and a token, or with
+nothing if the user has no verifier.  `Prove` sends the token back with
+the user's public ephemeral value and proof.  Its answer is the
+server's own proof and the user's roles, or nothing if the proof was
+wrong.  Between the two, `userd` keeps the exchange under its token.  A
+token is used once, and `userd` forgets it a minute after the challenge.
+
+`Describe` says whether a user has a password, which roles the user
+holds and which flags are set.  `SetPassword` sets a password, or clears
+it if the new one is empty.  `SetFlags`, `Grant` and `Revoke` change the
+flags and the roles.  `SshKeys` and `SetSshKeys` read and replace the
+user's authorized keys, one to a line, as OpenSSH writes them.
+
+### Profiles
+
+`Get` answers with a user's profile, if there is one.  `GetOrCreate`
+makes a new one if there is none, and `Put` replaces the whole profile.
+`RecordLogin` notes the time of a connection and counts it.  `List` and
+`Count` cover every profile.  `KnownBy` finds the stations whose home
+BBS has a given name, lies in a given area, or is in a given postal
+code, and looks in the profiles and the White Pages together.
+
+### WhitePages
+
+`LookUp` answers with the record of a callsign.  `Update` offers `userd`
+something learned about a callsign, with the authority it was learned
+on and the time, and the answer says whether it was accepted.  `List`
+and `Count` cover every record.  `Promote` makes what has been heard
+for a month the record's first answer.  `ClearChanged` marks every
+record as broadcast.
+
+`userd` does not read or write White Pages messages.  A White Pages
+message is mail, so the code that parses one and the code that composes
+a broadcast are with the rest of the mail code, and use these requests.
+
+### Requests that are refused
+
+A request with a malformed field, such as a callsign that is not one, is
+refused as an invalid argument with a text that names the field.  An
+error in a store is an internal error with the store's own text.
+
+`userd` does not decide who may ask.  A client is any program that can
+open `userd`'s socket, and the directory of that socket is open to the
+station's own user alone.  A program that lets a user change a password
+or a role has already established that the user may.
+
+## Which secrets leave
+
+Password hashes, SRP verifiers and the server's half of an SRP exchange
+never leave `userd`.  A password travels to `userd` when a user logs in
+with it or sets it, because the hash can only be checked or made there.
+The salt and the public ephemeral value in a challenge are not secret.
+SRP sends them to anyone who asks to log in.
+
+The one secret that leaves is an SRP session key.  ABTP signs each
+forwarding frame with a key that both stations derive from the SRP
+exchange, and `ubbnode` is the program that reads and writes those
+frames, so it needs the key.  `Prove` includes the key only when the
+request asks for it, and only ABTP asks.
+
+SSH public keys leave too, though they are not secret.  The SSH server
+compares the key a caller presents with each of the user's keys, using
+its SSH library's own parser.  The web page where a sysop edits a user
+shows them.
+
+## When userd does not answer
+
+stationd holds the socket on which `userd` listens, so a request made
+while `userd` restarts waits until the new one takes it.  The client
+waits 30 seconds for a reply.  After that, or if there is nothing at the
+socket, the request has failed.
+
+A login fails if `userd` cannot be asked: the user is told that the
+password is wrong, and the log gives the real reason.  The questions
+that decide whether to ask for a proof are answered so that nobody gets
+in unproved.  A user is taken to have a password, and to be disabled,
+and not to be sysop.  A caller who arrives while `userd` cannot answer
+is therefore turned away.  A program that asked for a profile, the
+flags, the keys or the White Pages gets an error, reported in the same
+way as an error in a store.
+
+Everything but the SRP exchanges is in the files, so a `userd` that
+restarts loses nothing else.  A user whose challenge was issued by the
+old `userd` finds that their proof is refused, and has to ask to log in
+again.  Keeping the exchanges in a file would have written the server's
+secret ephemeral value to disk to save a user one retry.
+
+## Who is sysop
+
+A session is the sysop's when its caller has proved a callsign that
+holds the `sysop` role.  How the callsign is proved depends on how the
+caller arrived.
+
+A telnet caller gives a callsign.  If that callsign is sysop or has
+credentials, the caller must give a password or an SRP-6a proof.  An SSH
+caller authenticates by password or by a registered public key.  stationd
+starts `ubbnode` for the session with the logged-in callsign as
+`URF_REMOTE_USER`, and says in `URF_AUTHENTICATED` whether it was checked
+([session-manager](../../stationd/design/session-manager.md), section
+4.6).  `ubbnode` makes the session sysop when the caller proved the
+callsign and it holds the role.  A caller whose callsign `userd` does
+not know is admitted under the name they typed, but has proved nothing
+and gains no rights.
+
+Webmail, FTP and the mail protocols (IMAP, POP3, SMTP and NNTP) log a
+user in by password, because the standard commands leave no place for
+SRP.  The web pages for the sysop use HTTP Basic authentication.  The
+user name is the callsign, and an empty one means the station's.  Only a
+user who holds the role is shown those pages.
+
+At the node, `PASSWORD` has the caller prove the callsign they connected
+as by SRP-6a, which sends nothing that a listener on the air can use.
+The node never asks for the password itself, because anyone listening
+would hear it.  Nor can it ask for characters of the password by
+position, because only a hash is stored.  If the callsign holds the
+role, the proof makes the session sysop and pushes the sysop definitions
+onto the command stack.
+
+The BBS makes one exception.  A callsign that holds the role is the
+sysop there even if it reached the BBS over radio without a password,
+which is how LinBPQ's BBS sysop flag works.
+
+## Who may transmit
+
+A session that reached the station over the Internet and proved nothing
+may not put frames on the air.  If it could, the station would be an
+open relay onto the operator's license, under whatever callsign the
+caller typed.  `CONNECT` therefore refuses it.
+
+There are three exceptions.  A caller who proved the callsign may
+transmit, because that is what the license asks.  A station that arrived
+over the air may transmit whether or not it proved anything, because it
+is transmitting already and gains nothing from the hop through this
+node.  And a listener may be configured to allow it:
+`services.telnet.transmit` and `services.ssh.transmit` are `anyone`,
+`local` or `proved`.  The default is `local`, which allows it on the
+loopback listener that an operator runs for their own machine.
+
+stationd's router makes the decision once, when it routes the session,
+and keeps it with the caller as `Caller::may_transmit`.  It tells the
+session's program in the environment, as `URF_MAY_TRANSMIT`.  `ubbnode`
+places the calls its user asks for, so it enforces the decision, in
+`ubbnode/src/calls.rs`.  `ubbnode` is also told whether the caller
+proved the callsign, and keeps what the session has proved since as
+`session::Proven`, which decides sysop rights and not transmission.
+
+## The client
+
+`userd_client::Client` holds three handles, one for each service:
+`AuthService`, `profile::Handle` and `wp::Handle`.  Their methods take
+and return the types the rest of the station uses, and a reply is parsed
+before a caller sees it.  Most of the methods are ordinary functions
+that wait for the reply.  The calls themselves are made by a thread of
+the client's own, so a program can use a handle inside or outside an
+asynchronous runtime.  `messagesd-client` works in the same way, and both
+use `urf::calls`.
