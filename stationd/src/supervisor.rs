@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
@@ -47,8 +49,29 @@ impl Restarts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
+    name: String,
+    path: PathBuf,
+    given: Given,
+}
+
+enum Given {
+    Arguments(Vec<OsString>),
+    Service(BoundService),
+}
+
+impl Program {
+    pub fn with_arguments(
+        name: impl Into<String>,
+        path: PathBuf,
+        arguments: Vec<OsString>,
+    ) -> Self {
+        Self { name: name.into(), path, given: Given::Arguments(arguments) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceProgram {
     pub service: Service,
     pub path: PathBuf,
     pub stanza: String,
@@ -96,13 +119,13 @@ impl Drop for Passing {
 }
 
 struct Listening {
-    program: Program,
+    program: ServiceProgram,
     listener: UnixListener,
     address: Address,
 }
 
 impl Listening {
-    fn bind(sockets: &Path, program: Program) -> std::io::Result<Self> {
+    fn bind(sockets: &Path, program: ServiceProgram) -> std::io::Result<Self> {
         let path = sockets.join(format!("{}.sock", program.service));
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -113,22 +136,16 @@ impl Listening {
     }
 }
 
-pub struct Supervisor {
-    directory: Directory,
-    services: Vec<Running>,
+pub struct Services {
+    pub directory: Directory,
+    pub programs: Vec<Program>,
+    passers: BTreeMap<Service, Passer>,
 }
 
-struct Running {
-    service: Service,
-    passer: Option<Passer>,
-    stopping: CancellationToken,
-    supervised: tokio::task::JoinHandle<()>,
-}
-
-impl Supervisor {
-    pub fn start(
+impl Services {
+    pub fn bind(
         sockets: &Path,
-        programs: Vec<Program>,
+        programs: Vec<ServiceProgram>,
         elsewhere: impl IntoIterator<Item = (Service, Address)>,
         telemetry: &TelemetryConfig,
     ) -> std::io::Result<Self> {
@@ -143,33 +160,70 @@ impl Supervisor {
             .map(|listening| (listening.program.service, listening.address.clone()))
             .chain(elsewhere)
             .collect();
+        let passers: BTreeMap<_, _> = listening
+            .iter()
+            .filter(|listening| listening.program.takes_descriptors)
+            .map(|listening| (listening.program.service, Passer::default()))
+            .collect();
         let environment = environment(telemetry, |name| std::env::var_os(name).is_some());
-        let services = listening
+        let programs = listening
             .into_iter()
             .map(|Listening { program, listener, .. }| {
-                Supervised {
-                    passer: program.takes_descriptors.then(Passer::default),
-                    program,
+                let ServiceProgram { service, path, stanza, .. } = program;
+                let given = Given::Service(BoundService {
+                    stanza,
+                    passer: passers.get(&service).cloned(),
                     listener,
                     directory: directory.clone(),
                     environment: environment.clone(),
-                }
-                .start()
+                });
+                Program { name: service.to_string(), path, given }
             })
             .collect();
-        Ok(Self { directory, services })
-    }
-
-    pub fn directory(&self) -> &Directory {
-        &self.directory
+        Ok(Self { directory, programs, passers })
     }
 
     pub fn passer(&self, service: Service) -> Option<Passer> {
-        self.services.iter().find(|running| running.service == service)?.passer.clone()
+        self.passers.get(&service).cloned()
+    }
+}
+
+#[derive(Default)]
+pub struct Supervisor {
+    running: Vec<Running>,
+}
+
+struct Running {
+    stopping: CancellationToken,
+    supervised: tokio::task::JoinHandle<()>,
+}
+
+impl Supervisor {
+    pub fn start(&mut self, programs: Vec<Program>) {
+        self.running.extend(programs.into_iter().map(Program::start));
+    }
+
+    pub fn start_when(
+        &mut self,
+        ready: impl Future<Output = ()> + Send + 'static,
+        programs: Vec<Program>,
+    ) {
+        let stopping = CancellationToken::new();
+        let stopped = stopping.clone();
+        let supervised = tokio::spawn(async move {
+            if stopped.run_until_cancelled(ready).await.is_none() {
+                return;
+            }
+            let mut started = Self::default();
+            started.start(programs);
+            stopped.cancelled().await;
+            started.stop().await;
+        });
+        self.running.push(Running { stopping, supervised });
     }
 
     pub async fn stop(self) {
-        for Running { stopping, supervised, .. } in self.services.into_iter().rev() {
+        for Running { stopping, supervised } in self.running.into_iter().rev() {
             stopping.cancel();
             let _ = supervised.await;
         }
@@ -189,28 +243,53 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
     .collect()
 }
 
-struct Supervised {
-    program: Program,
+struct BoundService {
+    stanza: String,
     passer: Option<Passer>,
     listener: UnixListener,
     directory: Directory,
     environment: Environment,
 }
 
-struct Process {
-    child: Child,
-    since: Instant,
+struct Connected {
     _station: DropGuard,
     _passing: Option<Passing>,
 }
 
-impl Supervised {
+impl BoundService {
+    fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Connected)> {
+        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
+        let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
+        let inherited = Inherited {
+            station: station.into(),
+            listener: self.listener.try_clone()?.into(),
+            passed,
+        };
+        command
+            .stdin(Stdio::piped())
+            .envs(self.environment.iter().map(|(name, value)| (name, value)));
+        urf::service::pass(inherited, command.as_std_mut())?;
+        let mut child = command.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let stanza = self.stanza.clone();
+            tokio::spawn(async move { stdin.write_all(stanza.as_bytes()).await });
+        }
+        Ok((child, Connected { _station: ended, _passing: passing }))
+    }
+}
+
+struct Process {
+    child: Child,
+    since: Instant,
+    _connected: Option<Connected>,
+}
+
+impl Program {
     fn start(self) -> Running {
         let stopping = CancellationToken::new();
-        let (service, passer) = (self.program.service, self.passer.clone());
         let first = self.launch();
         let supervised = tokio::spawn(self.supervise(first, stopping.clone()));
-        Running { service, passer, stopping, supervised }
+        Running { stopping, supervised }
     }
 
     async fn supervise(self, first: std::io::Result<Process>, stopping: CancellationToken) {
@@ -220,13 +299,13 @@ impl Supervised {
             let up = match launched {
                 Ok(process) => self.until_ended(process, &stopping).await,
                 Err(e) => {
-                    let Program { service, path, .. } = &self.program;
-                    log::error!("{service}: cannot run {}: {e}", path.display());
+                    let Self { name, path, .. } = &self;
+                    log::error!("{name}: cannot run {}: {e}", path.display());
                     Duration::ZERO
                 }
             };
             let Some(wait) = restarts.after(up, stopping.is_cancelled()) else { return };
-            log::info!("{}: starting again in {} s", self.program.service, wait.as_secs());
+            log::info!("{}: starting again in {} s", self.name, wait.as_secs());
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 () = stopping.cancelled() => return,
@@ -236,41 +315,33 @@ impl Supervised {
     }
 
     fn launch(&self) -> std::io::Result<Process> {
-        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
-        let mut command = Command::new(&self.program.path);
-        command
-            .stdin(Stdio::piped())
-            .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .env_remove("OTEL_SERVICE_NAME")
-            .process_group(0)
-            .kill_on_drop(true);
-        let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
-        let inherited = Inherited {
-            station: station.into(),
-            listener: self.listener.try_clone()?.into(),
-            passed,
+        let Self { name, path, given } = self;
+        let mut command = Command::new(path);
+        command.env_remove("OTEL_SERVICE_NAME").process_group(0).kill_on_drop(true);
+        let (child, connected) = match given {
+            Given::Arguments(arguments) => {
+                (command.args(arguments).stdin(Stdio::null()).spawn()?, None)
+            }
+            Given::Service(service) => {
+                let (child, connected) = service.spawn(&mut command)?;
+                (child, Some(connected))
+            }
         };
-        urf::service::pass(inherited, command.as_std_mut())?;
-        let mut child = command.spawn()?;
         let pid = child.id().unwrap_or_default();
-        log::info!("{} ({}): pid {pid}", self.program.service, self.program.path.display());
-        if let Some(mut stdin) = child.stdin.take() {
-            let stanza = self.program.stanza.clone();
-            tokio::spawn(async move { stdin.write_all(stanza.as_bytes()).await });
-        }
-        Ok(Process { child, since: Instant::now(), _station: ended, _passing: passing })
+        log::info!("{name} ({}): pid {pid}", path.display());
+        Ok(Process { child, since: Instant::now(), _connected: connected })
     }
 
     async fn until_ended(&self, mut process: Process, stopping: &CancellationToken) -> Duration {
-        let service = self.program.service;
+        let name = &self.name;
         let ended = tokio::select! {
             ended = process.child.wait() => ended,
             () = stopping.cancelled() => terminate(&mut process.child, STOP).await,
         };
         match ended {
-            Ok(status) if stopping.is_cancelled() => log::info!("{service} stopped: {status}"),
-            Ok(status) => log::warn!("{service} ended: {status}"),
-            Err(e) => log::warn!("{service}: cannot learn how it ended: {e}"),
+            Ok(status) if stopping.is_cancelled() => log::info!("{name} stopped: {status}"),
+            Ok(status) => log::warn!("{name} ended: {status}"),
+            Err(e) => log::warn!("{name}: cannot learn how it ended: {e}"),
         }
         process.since.elapsed()
     }

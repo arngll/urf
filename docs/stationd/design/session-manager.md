@@ -112,7 +112,10 @@ store has.  The schema and migrations at open run as batches.
 
 ### 4.1 stationd
 
-stationd is the station.  It reads the station configuration and:
+stationd is the station.  It reads the station configuration, starts the
+modem, `axinetd`, packetd and the station's other programs that the
+configuration names, and keeps them and its services running
+([supervision](supervision.md)).  It also:
 
 1. **Configures packetd** at boot, on packetd's control socket, with
    `Control.Configure` and `Route*`.  The identity comes from the
@@ -367,7 +370,10 @@ and packetd rejects the call.
 station socket, and waits for the process.  It never ends a handed
 session, and when it exits it leaves the process running.  (A service
 manager may still end it.  systemd by default stops every process of a
-unit, which `KillMode=process` changes.)  A session
+unit, which `KillMode=process` changes.  That setting is for a station
+whose packetd has a unit of its own.  When stationd starts packetd, the
+whole unit has to stop with stationd, because the next stationd starts
+another packetd.)  A session
 whose stationd has gone continues at the node and the BBS, which need
 only packetd and the stores, and in a program that `term` runs, which
 needs only packetd.  It cannot reach the forwarding schedule, which is

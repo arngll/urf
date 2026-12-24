@@ -351,7 +351,9 @@ configured apart from `ifconfig` and `route`.
 
 ### stationd
 
-stationd configures the station.  Its `tnc` stanza names both sockets,
+stationd configures the station, whether it started packetd itself
+([supervision](../../stationd/design/supervision.md)) or something else
+did.  Its `tnc` stanza names both sockets,
 and the one on which packetd passes file descriptors:
 
 ```kdl

@@ -10,7 +10,7 @@ modem or a frame.
 
 | Binary | What it is |
 |--------|------------|
-| `stationd` | The station daemon and session manager.  It listens on packetd and for telnet and SSH callers, logs them in against the identity database, routes each caller by destination and spawns a program for the session.  It also hosts the bus and the chat and CONVERS links, the forwarding schedule, beacons, the web pages, the internet mail servers and the ttylink operator port. |
+| `stationd` | The station daemon and session manager.  It starts the station's modem, `axinetd`, packetd and services, listens on packetd and for telnet and SSH callers, logs them in against the identity database, routes each caller by destination and spawns a program for the session.  It also hosts the bus and the chat and CONVERS links, the forwarding schedule, beacons, the web pages, the internet mail servers and the ttylink operator port. |
 | `ubbnode` | The node, run for one session.  It provides the command interface, the BBS and the answering side of its mail forwarding (FBB and ABTP), and the chat and CONVERS user interfaces.  It reaches stationd through the station socket (`station.v1`) on descriptor 3. |
 
 `urf` holds what the two share: the configuration, the stores, mail, and

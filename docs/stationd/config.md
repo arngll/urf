@@ -167,7 +167,8 @@ so.
 ## `tnc` (stationd)
 
 Where to reach packetd, which does for the station what a TNC used to
-do.  If the section is absent, the station runs without packetd.  A
+do.  stationd starts packetd itself only if [`programs`](#programs-stationd)
+names it.  If the `tnc` section is absent, the station runs without packetd.  A
 session's ubbnode asks stationd for packetd's address, so it uses the one
 that stationd was started with.
 

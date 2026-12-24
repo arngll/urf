@@ -192,6 +192,24 @@ impl Protocol {
             let _ = attached.router.send(Some(router));
         }
     }
+
+    pub fn serving_clients(&self) -> impl Future<Output = ()> + Send + use<> {
+        let registered = match &self.0 {
+            Inner::Attached(attached) => Some(attached.handle.clone()),
+            Inner::NotConfigured => None,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(_) => None,
+        };
+        async move {
+            let serving = match registered {
+                Some(mut handle) => handle.wait_for(Option::is_some).await.is_ok(),
+                None => false,
+            };
+            if !serving {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-util"))]

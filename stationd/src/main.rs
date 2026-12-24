@@ -14,7 +14,7 @@ mod sim_tests;
 mod sync;
 mod ttylink;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,13 +22,15 @@ use anyhow::Context as _;
 
 use chatd_client::conference::Conferences;
 use stationd::handlers::Handlers;
-use stationd::supervisor::{Program, Supervisor};
+use stationd::supervisor::{Program, ServiceProgram, Services, Supervisor};
+use urf::config::programs::CommandLine;
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
 use urf::session::Destinations;
 use urf::station::lookup::Service;
 
 const GRACE: Duration = Duration::from_secs(5);
+const PACKETD_ANSWERS: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
 
 fn packetd_state(sc: &urf::config::Config) -> String {
@@ -53,19 +55,19 @@ fn programs() -> anyhow::Result<PathBuf> {
     Ok(directory.to_owned())
 }
 
-fn beside(program: &str) -> anyhow::Result<PathBuf> {
+fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
     Ok(programs()?.join(program))
 }
 
-fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
+fn services(sc: &urf::config::Config) -> anyhow::Result<Services> {
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
-    let userd = Program {
+    let userd = ServiceProgram {
         service: Service::Userd,
         path: beside("userd")?,
         stanza: sc.userd_stanza(),
         takes_descriptors: false,
     };
-    let messagesd = Program {
+    let messagesd = ServiceProgram {
         service: Service::Messagesd,
         path: beside("messagesd")?,
         stanza: sc.messagesd_stanza(),
@@ -75,18 +77,28 @@ fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
     let chatd = sc
         .chatd_stanza()
         .map(|stanza| {
-            let path = beside("chatd")?;
-            anyhow::Ok(Program { service: Service::Chatd, path, stanza, takes_descriptors: true })
+            let (service, path) = (Service::Chatd, beside("chatd")?);
+            anyhow::Ok(ServiceProgram { service, path, stanza, takes_descriptors: true })
         })
         .transpose()?;
     let programs = [userd, messagesd].into_iter().chain(chatd).collect();
-    Supervisor::start(&sockets, programs, packetd, &sc.telemetry)
+    Services::bind(&sockets, programs, packetd, &sc.telemetry)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
-fn chatd(supervisor: &Supervisor) -> Option<router::Chatd> {
-    let conferences = Conferences::at(supervisor.directory().get(Service::Chatd)?);
-    Some(router::Chatd { conferences, passer: supervisor.passer(Service::Chatd)? })
+fn named(programs: Vec<(&'static str, &CommandLine)>) -> anyhow::Result<Vec<Program>> {
+    programs
+        .into_iter()
+        .map(|(name, CommandLine { program, args })| {
+            let path = beside(program.as_path())?;
+            Ok(Program::with_arguments(name, path, args.clone()))
+        })
+        .collect()
+}
+
+fn chatd(services: &Services) -> Option<router::Chatd> {
+    let conferences = Conferences::at(services.directory.get(Service::Chatd)?);
+    Some(router::Chatd { conferences, passer: services.passer(Service::Chatd)? })
 }
 
 fn packetd_sockets<T: Clone>(
@@ -104,18 +116,27 @@ fn packetd_sockets<T: Clone>(
 
 fn packetd(
     sc: &urf::config::Config,
+    sockets: urf::packetd::Sockets,
     destinations: &Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
-) -> anyhow::Result<Option<Arc<urf::packetd::Protocol>>> {
-    let Some(sockets) = packetd_sockets(sc, destinations)? else { return Ok(None) };
+) -> urf::packetd::Protocol {
     let listeners = urf::packetd::Listeners::new(
         &sc.station.id,
         sc.netrom.as_ref().map(|netrom| &netrom.id),
         destinations,
     );
     let identity = urf::packetd::identity(sc, &listeners);
-    let protocol = urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone());
-    Ok(Some(Arc::new(protocol)))
+    urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone())
+}
+
+async fn until_packetd_answers(packetd: &urf::packetd::Protocol) {
+    if tokio::time::timeout(PACKETD_ANSWERS, packetd.serving_clients()).await.is_err() {
+        log::warn!(
+            "packetd has not answered in {} s; the station starts without packet radio \
+             and keeps trying",
+            PACKETD_ANSWERS.as_secs()
+        );
+    }
 }
 
 fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
@@ -150,14 +171,27 @@ async fn main() -> anyhow::Result<()> {
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
-    let packetd = packetd(sc, &destinations, &monitor)?;
+    let sockets = packetd_sockets(sc, &destinations)?;
+    let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
+    let clients_of_packetd = named(sc.programs.clients_of_packetd())?;
+    let services = services(sc)?;
+    let chatd = chatd(&services);
+    let Services { directory, programs: services, .. } = services;
     let cancel = tokio_util::sync::CancellationToken::new();
-    let supervisor = supervisor(sc)?;
-    let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
+    let mut supervisor = Supervisor::default();
+    supervisor.start(packetd_and_its_modems);
+    let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
+    if let Some(packetd) = packetd.as_ref().filter(|_| sc.programs.packetd.is_some()) {
+        until_packetd_answers(packetd).await;
+    }
+    supervisor.start(services);
+    if let Some(packetd) = &packetd {
+        supervisor.start_when(packetd.serving_clients(), clients_of_packetd);
+    }
+    let userd = directory.get(Service::Userd).context("stationd runs no userd")?;
     let sessions = userd_client::sessions::Sessions::at(userd);
     let users = userd_client::Client::at(userd)?;
-    let messagesd =
-        supervisor.directory().get(Service::Messagesd).context("stationd runs no messagesd")?;
+    let messagesd = directory.get(Service::Messagesd).context("stationd runs no messagesd")?;
     let messagesd = messagesd_client::Client::at(messagesd)?;
     let station = services::Station {
         config: sc,
@@ -168,17 +202,16 @@ async fn main() -> anyhow::Result<()> {
         monitor: &monitor,
     };
     let (forward, running) = services::start(&station, &cancel);
-    let chatd = chatd(&supervisor);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
-        supervisor.directory().clone(),
+        directory.clone(),
         &sc.telemetry,
         cancel.child_token(),
     );
     let manager = session::Manager::new(
         config_path,
         sessions.clone(),
-        supervisor.directory().clone(),
+        directory.clone(),
         Some(forward.clone()),
         GRACE,
     );

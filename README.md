@@ -15,7 +15,8 @@ applications.
   over UDP and TCP
 * packetd: the packet protocol stack
 * stationd: the station daemon: session management and every
-  Internet listener
+  Internet listener.  It starts the programs above when its
+  configuration names them
 * applications: programs stationd runs, one process per session
 
 Timberwolf, packetd, and stationd communicate via gRPC, which
@@ -98,7 +99,7 @@ The workspace's crates, from the bottom:
   live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
-  services, and hosts the forwarding schedule, beacons, the web pages, the Internet mail servers and
+  modem, `axinetd`, packetd and the services, and hosts the forwarding schedule, beacons, the web pages, the Internet mail servers and
   the ttylink operator port.
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.

@@ -1,19 +1,45 @@
-# Services: how stationd starts them and how a program finds them
+# The programs stationd keeps running, and how a program finds a service
 
 [code-organization](../../design/code-organization.md) divides the work
 of a station among programs.  Some of them keep running for as long as
-the station does and are called services.  Others are started for one
-call or one connection; those that serve an Internet connection are
-described in [handlers](handlers.md).  This document describes what
-stationd does to make those programs into one station: how it starts its
-services, keeps them running and stops them, what it gives each one, and
-how a program that it started finds the services it needs.  The services
-it runs are `userd` ([users](../../userd/design/users.md),
+the station does.  Others are started for one call or one connection;
+those that serve an Internet connection are described in
+[handlers](handlers.md).  This document describes what
+stationd does to make those programs into one station: how it starts the
+ones that keep running, restarts them and stops them, what it gives each
+one, and how a program that it started finds the services it needs.
+
+The programs that keep running are of two kinds.  The services belong to
+stationd: they serve only programs of the station, take their
+configuration from stationd, and cannot run without it.  They are
+`userd` ([users](../../userd/design/users.md),
 [sessions](../../userd/design/sessions.md)), `messagesd`
 ([messages](../../messagesd/design/messages.md)) and `chatd`
-([conferences](../../chatd/design/conferences.md)), in that order.
-`chatd` is run only if the station's configuration has a chat or CONVERS
-conference.
+([conferences](../../chatd/design/conferences.md)).  `chatd` is run only
+if the station's configuration has a chat or CONVERS conference.
+
+The other kind can run without stationd, and each has a configuration of
+its own: the modem, `axinetd`, packetd, and the programs that are
+clients of packetd, which are `aprsd`, `ipgated`, `lsockemud` and
+`kissemud`.  stationd starts those that the `programs` section of its
+configuration names ([config](../config.md)), so starting stationd starts
+the whole station.  One that the section does not name is not started,
+not watched and not stopped.  A station whose packetd is run by something
+else leaves packetd out of the section and names its sockets under `tnc`
+as every station does.
+
+## What a program with its own configuration is given
+
+stationd starts such a program as an operator would, with the arguments
+that the configuration gives.  It inherits no socket from stationd and
+its standard input is empty.  Its standard output and standard error are
+stationd's, so the whole station logs in one place, but its logging is
+set by its own arguments and configuration and by the environment
+stationd was started in, not by stationd's `telemetry` section.  These
+programs were not made to read the station's file, because an operator
+also runs them alone, as a digipeater runs packetd without stationd.
+The cost is that the paths of packetd's sockets are written twice, in
+packetd's configuration and under `tnc` in the station's.
 
 ## What a service is given
 
@@ -101,7 +127,7 @@ pass a connection (`urf::handover`).  Nothing is sent back.
 that comes with no descriptor is logged and skipped, since there is
 nothing to serve, and the record after it is read as usual.
 
-stationd's end is `supervisor::Passer`, which `Supervisor::passer` gives
+stationd's end is `supervisor::Passer`, which `Services::passer` gives
 for a service that takes descriptors.  It stays good when the service is
 restarted, because the supervisor makes a new pair of sockets each time
 it starts the program and the `Passer` uses the newest.  While the
@@ -119,39 +145,74 @@ connection close.
 
 ## Starting and restarting
 
-`stationd::supervisor` starts the services in order and gives each a task
-that waits for it to end.  stationd looks for a service's program beside
-its own, as it does for `ubbnode`.
+One supervisor, `stationd::supervisor`, runs both kinds, because what
+it does with a program that has ended does not depend on what the
+program was given.  It starts the programs in order and gives each a
+task that waits for it to end.  stationd looks for a service's program
+beside its own, as it does for `ubbnode`, and so also for a program that
+the configuration names by a relative path.
 
-When a service ends, stationd logs its exit status and starts it again
+A program starts after those it depends on.  The modem is first, then
+`axinetd`, then packetd, which connects to both.  stationd then
+configures packetd over its control socket and tells it to serve
+clients.  The services come next, and after them the clients of packetd,
+in the order listed above.
+
+stationd waits for packetd before it starts the services, but only for
+five seconds.  A station whose packetd does not answer still has its
+Internet side to serve, so stationd logs that there is no packet radio
+yet, starts everything else, and keeps trying packetd.  The clients of
+packetd are different, since they can do nothing without it: they are
+started when packetd first serves clients, however long that takes, and
+not at all if the station is stopped before then.
+
+When a program ends, stationd logs its exit status and starts it again
 after a delay.  The first delay is one second, and each failure doubles
-it until it reaches a minute.  A service that has been up for a minute
+it until it reaches a minute.  A program that has been up for a minute
 has recovered, and the next delay is one second again.  A program that
 cannot be started at all is treated as one that ended at once.  stationd
-goes on without the service in the meantime, because most of what a
-station does needs only some of its services.
+goes on without the program in the meantime, because most of what a
+station does needs only some of its programs.
 
-How a service ended does not change what happens next.  A service has no
+How a program ended does not change what happens next.  It has no
 reason to exit while the station runs, so an exit with status 0 is as
 much a failure as a crash.  The decision depends on two things: how long
-the service was up, and whether the station is stopping.
+the program was up, and whether the station is stopping.
 `Restarts::after` is that decision, and it reads no clock and touches no
 process.
 
-A service that keeps failing is never given up on.  A limit on the
-number of attempts would leave a station without a service until someone
+A program that keeps failing is never given up on.  A limit on the
+number of attempts would leave a station without it until someone
 noticed, and one attempt a minute costs little.
 
-A service is in a process group of its own.  An interrupt typed at the
-terminal that stationd runs in is then sent to stationd alone, and the
-services still stop in the order below.
+Each program is in a process group of its own.  An interrupt typed at
+the terminal that stationd runs in is then sent to stationd alone, and
+the programs still stop in the order below.
+
+A packetd that has just started knows nothing of the station: it has no
+identity, no listeners and no started ports.  stationd's registration
+with packetd ends when packetd does, and that, not the exit of a
+process, is what makes stationd bring packetd up again.
+`urf::packetd::Protocol` then takes the same steps as the first time:
+it applies the identity, tells packetd to serve clients, registers, opens
+every listener and starts the ports.  This works in the same way for a
+packetd that stationd does not run.  The clients of packetd lose their
+connections too.  One that exits because of it is started again like any
+other program that ended.
 
 ## Stopping
 
-When stationd has stopped everything else it stops the services, in the
-reverse of the order they started in, so that a service outlives those
-that call it.  It sends SIGTERM to one, waits up to five seconds for it
+When stationd has stopped everything else it stops the programs it
+started, in the reverse of the order they started in, so that a program
+outlives those that depend on it: the clients of packetd, the services,
+packetd, `axinetd` and the modem.  It sends SIGTERM to one, waits up to five seconds for it
 to exit, kills it if it has not, and then goes on to the one before.
+
+A stationd that is killed cannot do this.  The services see their
+connection to stationd close and stop by themselves.  The other programs
+have no such connection and keep running, so whatever runs stationd has
+to stop them before it starts stationd again.  systemd does so for the
+processes of a unit.
 
 ## Finding a service
 
