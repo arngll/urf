@@ -1,0 +1,24 @@
+[package]
+name = "urf-ftp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The FTP server, which gives a client the message store as read-only files"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+internet-utils.workspace = true
+jiff.workspace = true
+libunftp = { workspace = true, features = ["aws_lc_rs"] }
+tokio.workspace = true
+tokio-util.workspace = true
+unftp-core.workspace = true
+urf.workspace = true
+
+[dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
+urf = { workspace = true, features = ["test-util"] }

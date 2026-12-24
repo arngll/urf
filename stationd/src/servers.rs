@@ -124,7 +124,7 @@ impl Servers {
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
             self.serve("ftp", &cfg.tcp, listeners, |binding| {
-                crate::ftp::start_ftp_server(
+                urf_ftp::start_ftp_server(
                     binding,
                     cfg.passive_ports,
                     self.auth.clone(),

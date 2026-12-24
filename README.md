@@ -65,6 +65,8 @@ The workspace's crates, from the bottom:
   and newsreaders the messages in the station's store, and `smtp`, the
   server that takes mail from them.  stationd runs them in its own
   process.
+* `ftp`: the server that gives an FTP client the message store as
+  read-only files, which stationd also runs.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio
