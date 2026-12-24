@@ -13,11 +13,11 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{CIRCUIT_QUEUE, Login, Offer};
 use internet_utils::serve;
-use stationd::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair};
 use urf::types::circuit::{Close, Reason, Received, Terminal};
 use urf::types::station;
+use urf_telnet::codec::{self, TelnetStream};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";

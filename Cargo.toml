@@ -24,6 +24,7 @@ members = [
   "librax25/wire",
   "lsockemud",
   "stationd",
+  "telnet",
   "timberwolf",
   "timberwolf/modem",
   "timberwolf/l2",
@@ -153,6 +154,7 @@ unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
 urf-protocol = { path = "urf/protocol" }
+urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
 weather-api = { path = "api/weather" }
 webpki-roots = "1"

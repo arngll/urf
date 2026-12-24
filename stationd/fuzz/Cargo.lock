@@ -120,7 +120,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "aprs"
+name = "aprs-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -260,18 +260,6 @@ dependencies = [
  "rustix 0.38.44",
  "tempfile",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "attohttpc"
-version = "0.30.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
-dependencies = [
- "base64 0.22.1",
- "http",
- "log",
- "url",
 ]
 
 [[package]]
@@ -1889,28 +1877,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "igd-next"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99"
-dependencies = [
- "attohttpc",
- "bytes",
- "futures",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "log",
- "rand 0.10.5",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "xml-rs",
- "xmltree",
-]
-
-[[package]]
 name = "imap-codec"
 version = "2.0.0-alpha.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1970,6 +1936,28 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding",
  "hybrid-array",
+]
+
+[[package]]
+name = "internet-utils"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "jiff",
+ "log",
+ "mail-builder",
+ "mail-parser",
+ "mime_guess",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "urf",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -2759,7 +2747,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "packet"
+name = "packet-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -4151,7 +4139,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
-name = "station"
+name = "station-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -4177,8 +4165,8 @@ dependencies = [
  "futures-util",
  "hex",
  "http",
- "igd-next",
  "imap-next",
+ "internet-utils",
  "jiff",
  "libunftp",
  "log",
@@ -4187,9 +4175,7 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "maud",
- "mime_guess",
  "nectar",
- "num_enum",
  "percent-encoding",
  "prometheus-client",
  "rand 0.10.5",
@@ -4201,7 +4187,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smtp-proto",
- "station",
+ "station-api",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -4213,6 +4199,8 @@ dependencies = [
  "tower-http 0.7.1",
  "unftp-core",
  "urf",
+ "urf-telnet",
+ "urf-term",
  "webpki-roots",
  "wildmatch",
  "winnow 1.0.5",
@@ -4225,6 +4213,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "stationd",
+ "urf-telnet",
 ]
 
 [[package]]
@@ -4927,7 +4916,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs",
+ "aprs-api",
  "argon2",
  "async-trait",
  "backon",
@@ -4956,27 +4945,24 @@ dependencies = [
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
- "packet",
+ "packet-api",
  "port-file",
  "prost",
  "prost-types",
  "rand 0.10.5",
- "rcgen",
  "retrocompressor",
  "rusqlite",
- "rustls",
- "rustls-pki-types",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sha2 0.11.3",
  "srp",
- "station",
+ "station-api",
  "strsim",
  "strum",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-stream",
  "tokio-util",
  "tonic",
@@ -4986,8 +4972,8 @@ dependencies = [
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-width 0.2.3",
  "urf-protocol",
+ "urf-term",
  "wildmatch",
  "winnow 1.0.5",
  "zmq",
@@ -4999,6 +4985,29 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-telnet"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "nectar",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urf-term",
+]
+
+[[package]]
+name = "urf-term"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "thiserror 2.0.21",
+ "tokio",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]
@@ -5485,21 +5494,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "xml-rs"
-version = "0.8.29"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
-
-[[package]]
-name = "xmltree"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d8a75eaf6557bb84a65ace8609883db44a29951042ada9b393151532e41fcb"
-dependencies = [
- "xml-rs",
 ]
 
 [[package]]

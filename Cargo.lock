@@ -6153,6 +6153,7 @@ dependencies = [
  "tower-http 0.7.1",
  "unftp-core",
  "urf",
+ "urf-telnet",
  "urf-term",
  "webpki-roots",
  "wildmatch",
@@ -7229,6 +7230,20 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-telnet"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "nectar",
+ "proptest",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urf-term",
 ]
 
 [[package]]

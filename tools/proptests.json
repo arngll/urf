@@ -790,9 +790,9 @@
     "decode_only": "parse reads mail fetched from the ISP's POP3 server, which nothing here writes back",
     "never_panics": "stationd::bin/stationd isp::pop3_client::tests::properties::any_text_is_a_received_email"
   },
-  "stationd/src/telnet/codec.rs::Decode": {
-    "round_trip": "stationd telnet::codec::tests::properties::data_with_its_iacs_doubled_decodes_to_itself",
-    "never_panics": "stationd telnet::codec::tests::properties::any_bytes_decode_the_same_however_they_are_split"
+  "telnet/src/codec.rs::Decode": {
+    "round_trip": "urf-telnet codec::tests::properties::data_with_its_iacs_doubled_decodes_to_itself",
+    "never_panics": "urf-telnet codec::tests::properties::any_bytes_decode_the_same_however_they_are_split"
   },
   "urf/src/circuit.rs::Delimited<E>": {
     "round_trip": "urf circuit::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",

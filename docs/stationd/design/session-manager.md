@@ -542,7 +542,7 @@ table.
 
 | Piece | Where |
 |---|---|
-| the telnet and SSH protocols and login | `stationd/src/telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
+| the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
 | the Internet servers, `http/`, `isp/` | stationd |

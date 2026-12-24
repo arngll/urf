@@ -1,0 +1,25 @@
+[package]
+name = "urf-telnet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The telnet protocol: its codec, and a stream that reads lines and passwords over it"
+
+[features]
+fuzz = []
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+nectar.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+urf-term.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -53,6 +53,7 @@ jiff = { workspace = true }
 async-trait = { workspace = true }
 rustix = { workspace = true }
 urf.workspace = true
+urf-telnet.workspace = true
 urf-term.workspace = true
 webpki-roots.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }

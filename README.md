@@ -61,6 +61,8 @@ The workspace's crates, from the bottom:
 * `internet-utils`: what the servers of the Internet's protocols share:
   the accept loop, TLS, RFC 822 messages, dot-stuffed text, and the
   message store as a tree of files.
+* `telnet`: the telnet protocol, over which stationd takes telnet
+  callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio
   and GPU crates beneath it (`timberwolf/modem`, `timberwolf/l2`,
   `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.
