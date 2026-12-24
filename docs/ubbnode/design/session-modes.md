@@ -342,7 +342,7 @@ stationd's relay port (`relay/src/lib.rs`) does the same:
 
 - Normally, once the caller has logged in, the relay exchanges SIDs with
   it and runs the answering side of the forward session
-  (`urf::mail::forward::session::answer`), which is also what FbbRelay
+  (`messagesd_client::forward::session::answer`), which is also what FbbRelay
   runs.
 - If the password contains `$` it is parsed as `password$port$call`, and
   the relay connects out to that call through packetd and copies bytes

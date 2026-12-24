@@ -31,7 +31,7 @@ enum Failed {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Forward(#[from] urf::mail::forward::Error),
+    Forward(#[from] messagesd_client::forward::Error),
     #[error("{0}")]
     Protocol(String),
 }

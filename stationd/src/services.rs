@@ -23,7 +23,7 @@ pub(crate) struct Station<'a> {
     pub(crate) monitor: &'a broadcast::Sender<Event>,
 }
 
-fn forward(station: &Station<'_>, cancel: &CancellationToken) -> urf::mail::forward::Handle {
+fn forward(station: &Station<'_>, cancel: &CancellationToken) -> messagesd_client::forward::Handle {
     let sc = station.config;
     let my_id = sc.station.id;
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
@@ -73,7 +73,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
 pub(crate) fn start(
     station: &Station<'_>,
     cancel: &CancellationToken,
-) -> (urf::mail::forward::Handle, Vec<tokio::task::JoinHandle<()>>) {
+) -> (messagesd_client::forward::Handle, Vec<tokio::task::JoinHandle<()>>) {
     let sc = station.config;
     let my_id = sc.station.id;
     mheard::spawn_mheard_updater(station.monitor, station.mheard.clone(), cancel.child_token());

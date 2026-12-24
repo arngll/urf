@@ -16,7 +16,7 @@ process, which uses stationd's forward task through station.v1
    long as stationd does and starts the individual sessions.
 3. The **state machine** (`urf::mail::session`) is the protocol logic,
    with no I/O.
-4. The **session runner** (`urf::mail::forward::session`, and
+4. The **session runner** (`messagesd_client::forward::session`, and
    `stationd::forward::session` for the outgoing call and its connect
    script) does the async I/O and drives the state machine.
 
@@ -25,9 +25,9 @@ process, which uses stationd's forward task through station.v1
 | Component        | Path                                      |
 |------------------|-------------------------------------------|
 | Task             | `stationd/src/forward/task.rs`            |
-| Session runner   | `urf/src/mail/forward/session.rs`         |
+| Session runner   | `messagesd/client/src/forward/session.rs` |
 | Outgoing call and connect script | `stationd/src/forward/session.rs` |
-| Command types and handle | `urf/src/mail/forward.rs`         |
+| Command types and handle | `messagesd/client/src/forward.rs` |
 | Forwarding       | `stationd/src/mail/forwarding.rs`         |
 | State machine    | `urf/src/mail/session.rs`                 |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs`, through `urf::station::forward` |
@@ -59,7 +59,7 @@ sender gets one non-delivery report from SYSTEM.  SYSTEM's own messages
 ### Command-Driven Triggers
 
 The forward task responds to the commands in
-`urf::mail::forward::Command`:
+`messagesd_client::forward::Command`:
 
 - `ReceiveMessage`: store an inbound forwarded message.
 - `Dispositions`: decide which of a partner's proposals to accept.
@@ -128,7 +128,7 @@ partner that stops talking does not hold the link for ever.
 
 ## ForwardHandle Interface
 
-`urf::mail::forward::Handle`, which the session code imports as
+`messagesd_client::forward::Handle`, which the session code imports as
 `ForwardHandle`, is a cloneable wrapper around the forward task's
 command channel.  `receive_message(delivery)`, `route_pending()`,
 `confirm_sent(msg_id, remote)`, `run_housekeeping()`, `reached(remote)`,
@@ -247,7 +247,7 @@ call or answer.  A caller that no block names is offered `FHB`.
 We answer in two places: on the relay port, and when a partner responds
 to the BBS welcome with its SID.  Both greet with the offer and agree on
 bodies in `LinePhase::answering`.  They then run the same state machine
-from the partner's turn (`urf::mail::forward::session::answer`), so they
+from the partner's turn (`messagesd_client::forward::session::answer`), so they
 take the partner's mail and then propose what is queued for it.  The BBS
 passes both SIDs on in `Next::FbbRelay`.
 
@@ -290,14 +290,14 @@ pub enum FwdAction {
 
 ## Session Event Loop
 
-The session runner (`urf::mail::forward::session::run_phases`) reads the
+The session runner (`messagesd_client::forward::session::run_phases`) reads the
 circuit and dispatches to the current phase:
 
 - `Received::Data` is appended to the buffer, and the phase runs until
   it needs more input.
 - `Received::Reset`, `Received::Lost`, `Received::Closed`, or hearing
   nothing for the idle time, gives `End::Disconnect`.  The reason is a
-  `urf::mail::forward::Gone`.  The connect script and the ABTP runners
+  `messagesd_client::forward::Gone`.  The connect script and the ABTP runners
   read the circuit in the same way (`Gone::heard`).
 - On `Transition::Decide(deciding)` the runner calls
   `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads

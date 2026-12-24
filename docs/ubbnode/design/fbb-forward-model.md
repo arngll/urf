@@ -177,14 +177,14 @@ The model leaves out:
 
 | Model | Code |
 |---|---|
-| `Call` | `stationd::forward::task` spawning `stationd::forward::session::run_forward_session`; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `urf::mail::forward::session::answer` |
+| `Call` | `stationd::forward::task` spawning `stationd::forward::session::run_forward_session`; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `messagesd_client::forward::session::answer` |
 | `ReadSid` | `urf::mail::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `urf::mail::session`'s `our_turn`, `propose`, `Queue::next_batch` |
-| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `urf::mail::forward::session::run_phases`, stationd's `Forwarding::dispositions`, `Deciding::decide` |
+| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `messagesd_client::forward::session::run_phases`, stationd's `Forwarding::dispositions`, `Deciding::decide` |
 | `ReadFs` | `AwaitingFs::process_line`, `partners_turn` |
 | `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `ForwardHandle::store`, which ends the session on a failed store, stationd's `Forwarding::receive_message` |
 | `ReadFf`, `ReadFq` | `ReceivingProposals::process_line` |
-| `Drain`, `HangUp`, `HangupTimeout` | `urf::mail::forward::session::hang_up` and `HANGUP_WAIT` |
+| `Drain`, `HangUp`, `HangupTimeout` | `messagesd_client::forward::session::hang_up` and `HANGUP_WAIT` |
 | `LinkLost`, `ReadDisc` | `run_phases` on `Received::Reset`, `Lost` and `Closed` |
 | settling as forwarded | `FwdAction::MarkForwarded`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |
 | settling as refused | `FwdAction::MarkRefused` from `AwaitingFs::process_line`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |

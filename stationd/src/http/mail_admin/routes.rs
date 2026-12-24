@@ -13,7 +13,7 @@ use axum::routing::get;
 use maud::{Html, html};
 use serde::Deserialize;
 
-use urf::mail::forward::Partner;
+use messagesd_client::forward::Partner;
 use urf::store::StoreError;
 
 use crate::http::HttpState;
@@ -30,7 +30,7 @@ enum Error {
     #[error("store: {0}")]
     Store(#[from] StoreError),
     #[error("{0}")]
-    Forward(#[from] urf::mail::forward::Error),
+    Forward(#[from] messagesd_client::forward::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{what} not found")]

@@ -497,7 +497,7 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
     let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), 0u32..26);
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
     let (commands, _unattended) = tokio::sync::mpsc::channel(1);
-    let forward = urf::mail::forward::Handle::new(commands);
+    let forward = messagesd_client::forward::Handle::new(commands);
     runner()
         .run(&(odd_selection(), messages, reader), |(which, (written, listed), (call, sysop))| {
             let Served { client, stores } = served();

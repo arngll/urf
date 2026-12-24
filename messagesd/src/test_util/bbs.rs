@@ -50,10 +50,10 @@ pub fn bbs_config() -> BbsConfig {
     }
 }
 
-pub fn forward_for(messages: &message::Handle) -> urf::mail::forward::Handle {
+pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
     let (commands, received) = tokio::sync::mpsc::channel(16);
     tokio::spawn(scheduling(messages.clone(), received));
-    urf::mail::forward::Handle::new(commands)
+    messagesd_client::forward::Handle::new(commands)
 }
 
 fn w1aw() -> station::Id {
@@ -67,8 +67,8 @@ fn partner() -> urf::config::ForwardRemoteConfig {
     }
 }
 
-fn queued_for(messages: &message::Handle, ids: &[Id]) -> urf::mail::forward::Queuing {
-    use urf::mail::forward::Queued;
+fn queued_for(messages: &message::Handle, ids: &[Id]) -> messagesd_client::forward::Queuing {
+    use messagesd_client::forward::Queued;
     let now = jiff::Timestamp::constant(1_700_000_000, 0);
     let queued = ids
         .iter()
@@ -80,7 +80,7 @@ fn queued_for(messages: &message::Handle, ids: &[Id]) -> urf::mail::forward::Que
             _ => Queued::NotFound(id),
         })
         .collect();
-    urf::mail::forward::Queuing::Queued(queued)
+    messagesd_client::forward::Queuing::Queued(queued)
 }
 
 fn routed(messages: &message::Handle) -> usize {
@@ -103,10 +103,10 @@ fn routed(messages: &message::Handle) -> usize {
 
 async fn scheduling(
     messages: message::Handle,
-    mut received_commands: tokio::sync::mpsc::Receiver<urf::mail::forward::Command>,
+    mut received_commands: tokio::sync::mpsc::Receiver<messagesd_client::forward::Command>,
 ) {
+    use messagesd_client::forward::Command;
     use urf::mail::fbb::proposal::Disposition;
-    use urf::mail::forward::Command;
     while let Some(command) = received_commands.recv().await {
         match command {
             Command::ReceiveMessage { delivery, reply } => {
@@ -135,7 +135,7 @@ async fn scheduling(
                 let _ = reply.send(Ok(Vec::new()));
             }
             Command::Partner { remote, reply } => {
-                let partner = (remote == w1aw()).then(|| urf::mail::forward::Partner {
+                let partner = (remote == w1aw()).then(|| messagesd_client::forward::Partner {
                     config: std::sync::Arc::new(partner()),
                     queued: messages.pending_for_remote(&remote).map_or(0, |p| p.len()),
                 });
@@ -151,9 +151,9 @@ async fn scheduling(
             }
             Command::ForwardNow { remote, reply } => {
                 let called = if remote == w1aw() {
-                    urf::mail::forward::Called::Started
+                    messagesd_client::forward::Called::Started
                 } else {
-                    urf::mail::forward::Called::NotAPartner
+                    messagesd_client::forward::Called::NotAPartner
                 };
                 let _ = reply.send(called);
             }
@@ -161,12 +161,12 @@ async fn scheduling(
                 let queuing = if remote == w1aw() {
                     queued_for(&messages, &msg_ids)
                 } else {
-                    urf::mail::forward::Queuing::NotAPartner
+                    messagesd_client::forward::Queuing::NotAPartner
                 };
                 let _ = reply.send(Ok(queuing));
             }
             Command::RunHousekeeping { reply } => {
-                let _ = reply.send(urf::mail::forward::HousekeepingResult::default());
+                let _ = reply.send(messagesd_client::forward::HousekeepingResult::default());
             }
             Command::SessionEnded { reply, .. } => {
                 let _ = reply.send(());

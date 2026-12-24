@@ -14,7 +14,7 @@
 //!
 //! After login the relay exchanges SIDs with the remote station and runs
 //! the answering side of the forward session
-//! ([`urf::mail::forward::session::answer`]).  The caller proposes first.
+//! ([`messagesd_client::forward::session::answer`]).  The caller proposes first.
 //! We answer with `FS`, receive the bodies of the messages we accepted,
 //! and then propose what is queued for the caller.
 
@@ -31,11 +31,11 @@ use urf::mail::session::End;
 use urf::types::port;
 use urf::types::station;
 
-use urf::mail::forward::session as forward;
+use messagesd_client::forward::session as forward;
 
 use internet_utils::serve;
+use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::mail::forward::session::Link;
 use urf::types::circuit::Close;
 use urf::types::circuit::Reason;
 use urf::types::circuit::Received;
@@ -93,7 +93,7 @@ pub async fn start_relay_server(
     fallback_to_relay: bool,
     login: Login,
     packet: std::sync::Arc<urf::packetd::Protocol>,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: Option<messagesd_client::forward::Handle>,
 ) -> Result<internet_utils::serve::Serving, io::Error> {
     let bound = serve::bind(binding, "Relay").await?;
 
@@ -168,7 +168,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     addr: SocketAddr,
     login: &Login,
     packet: &std::sync::Arc<urf::packetd::Protocol>,
-    forward: Option<&urf::mail::forward::Handle>,
+    forward: Option<&messagesd_client::forward::Handle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
@@ -311,7 +311,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     mut framed: Framed<S, LinesCodec>,
     addr: SocketAddr,
     remote_call: &station::Id,
-    forward: Option<&urf::mail::forward::Handle>,
+    forward: Option<&messagesd_client::forward::Handle>,
 ) -> io::Result<()> {
     let offer = match forward {
         Some(forward) => {
@@ -379,8 +379,8 @@ mod tests {
     use urf::mail::fbb::transfer;
     use urf::types::message;
 
-    fn answering_forward(offered: Option<&'static str>) -> urf::mail::forward::Handle {
-        urf::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
+    fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
+        messagesd_client::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
     }
 
     #[tokio::test]
@@ -538,7 +538,9 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf::mail::fbb::lzhuf;
         let (forward, recorder) =
-            urf::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| Ok(message::Id(2)));
+            messagesd_client::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| {
+                Ok(message::Id(2))
+            });
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let server = start_relay_server(

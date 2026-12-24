@@ -13,7 +13,6 @@ pub mod didadit;
 pub mod fbb;
 pub mod file;
 pub mod filters;
-pub mod forward;
 pub mod session;
 pub mod sysop;
 

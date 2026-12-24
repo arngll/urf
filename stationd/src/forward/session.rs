@@ -14,13 +14,13 @@ use tokio::time::{Duration, Instant, sleep};
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use messagesd_client::forward::Gone;
+use messagesd_client::forward::Handle as ForwardHandle;
+use messagesd_client::forward::session::call;
 use urf::circuit::Circuit;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
 use urf::mail::fbb::take_line;
-use urf::mail::forward::Gone;
-use urf::mail::forward::Handle as ForwardHandle;
-use urf::mail::forward::session::call;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;

@@ -9,17 +9,17 @@ use station_api::v1;
 use tokio::sync::mpsc;
 use tonic::transport::Channel;
 
-use super::Error;
-use crate::config::Config;
-use crate::mail::Delivery;
-use crate::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
-use crate::mail::fbb::sid::{Offer, SidFlags};
-use crate::mail::forward::{
+use crate::forward::{
     Called, Command, Handle, HousekeepingResult, Partner, Queued, Queuing, Rejection,
 };
-use crate::mail::session::TxEntry;
-use crate::types::fwd_history::Outcome;
-use crate::types::{message, station};
+use urf::config::Config;
+use urf::mail::Delivery;
+use urf::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
+use urf::mail::fbb::sid::{Offer, SidFlags};
+use urf::mail::session::TxEntry;
+use urf::station::Error;
+use urf::types::fwd_history::Outcome;
+use urf::types::{message, station};
 
 const COMMANDS: usize = 16;
 
@@ -125,7 +125,7 @@ pub fn read_delivery(delivery: v1::Delivery) -> Result<Delivery, Error> {
         attachments: delivery
             .attachments
             .into_iter()
-            .map(|a| crate::mail::Attachment::new(a.name, a.content_type, a.data))
+            .map(|a| urf::mail::Attachment::new(a.name, a.content_type, a.data))
             .collect(),
     })
 }

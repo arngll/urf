@@ -79,7 +79,7 @@ struct WebMailState {
     messages: messagesd_client::message::Handle,
     profiles: userd_client::profile::Handle,
     auth: userd_client::auth::AuthService,
-    bbs: Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)>,
+    bbs: Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
 }

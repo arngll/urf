@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use tokio::time::Duration;
 
+use messagesd_client::forward::Gone;
+use messagesd_client::forward::abtp::Frames;
+use messagesd_client::forward::abtp::framed;
+use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
 use urf::mail::abtp::Outbound;
 use urf::mail::abtp::handshake;
 use urf::mail::abtp::handshake::Caller;
 use urf::mail::abtp::outbound::Step;
-use urf::mail::forward::Gone;
-use urf::mail::forward::abtp::Frames;
-use urf::mail::forward::abtp::framed;
-use urf::mail::forward::session::Ledger;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
@@ -34,7 +34,7 @@ pub(crate) struct Call {
 
 pub(crate) async fn run_abtp_session(
     packet: Arc<urf::packetd::Protocol>,
-    fwd: urf::mail::forward::Handle,
+    fwd: messagesd_client::forward::Handle,
     call: Call,
 ) {
     let Call { remote, endpoint, caller, tx_queue } = call;
@@ -57,7 +57,7 @@ pub(crate) async fn run_abtp_session(
 }
 
 async fn session(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &messagesd_client::forward::Handle,
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
@@ -79,7 +79,7 @@ async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Resu
 }
 
 async fn exchange(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &messagesd_client::forward::Handle,
     remote: &station::Id,
     mut outbound: Outbound,
     frames: &mut Frames,
@@ -122,7 +122,7 @@ async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
 }
 
 async fn perform(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &messagesd_client::forward::Handle,
     remote: &station::Id,
     l4: &Circuit,
     steps: Vec<Step>,
@@ -158,7 +158,7 @@ enum Error {
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
-    Forward(#[from] urf::mail::forward::Error),
+    Forward(#[from] messagesd_client::forward::Error),
 }
 
 #[cfg(test)]
@@ -188,9 +188,13 @@ mod tests {
         }
     }
 
-    fn recording_forward()
-    -> (urf::mail::forward::Handle, tokio::task::JoinHandle<urf::test_util::Recorded>) {
-        urf::test_util::recording_forward(None, |_| panic!("an outgoing session stores nothing"))
+    fn recording_forward() -> (
+        messagesd_client::forward::Handle,
+        tokio::task::JoinHandle<messagesd_client::test_util::Recorded>,
+    ) {
+        messagesd_client::test_util::recording_forward(None, |_| {
+            panic!("an outgoing session stores nothing")
+        })
     }
 
     async fn answer(far: &Circuit, frame: Vec<u8>) {

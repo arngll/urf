@@ -29,7 +29,7 @@ impl Taking<'_> {
         delivery: Delivery,
         also: Option<urf::mail::sysop::Hold>,
         now: jiff::Timestamp,
-    ) -> Result<Accepted, urf::mail::forward::Rejection> {
+    ) -> Result<Accepted, crate::forward::Rejection> {
         use urf::config::FilterResult;
         use urf::mail::sysop::Hold;
         let Delivery { msg_type, from, dst, bid, subject, body, attachments } = delivery;
@@ -48,7 +48,7 @@ impl Taking<'_> {
         let hold = match filtered {
             FilterResult::Reject => {
                 log::info!("Message from {from} to {dst} rejected by filter");
-                return Err(urf::mail::forward::Rejection::Filtered);
+                return Err(crate::forward::Rejection::Filtered);
             }
             FilterResult::Hold => Some(Hold::Filter),
             FilterResult::Accept => also,

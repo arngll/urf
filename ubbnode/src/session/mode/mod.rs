@@ -47,8 +47,8 @@ use urf::types::station;
 use super::State;
 use async_trait::async_trait;
 use bytes::Bytes;
+use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::mail::forward::session::Link;
 use urf::types::circuit::Close;
 use urf::types::circuit::Received;
 use urf_term::Tty;
@@ -312,7 +312,7 @@ pub struct Handles {
 /// Optional service handles — present when the service is configured.
 #[derive(Clone, Default)]
 pub struct ServiceHandles {
-    pub forward: Option<urf::mail::forward::Handle>,
+    pub forward: Option<messagesd_client::forward::Handle>,
     pub conferences: Option<chatd_client::conference::Conferences>,
     pub aprs: Option<urf::aprs::client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
@@ -322,7 +322,7 @@ impl ServiceHandles {
     /// The forward task and the BBS configuration, or `None` unless both
     /// are present.  A BBS with no forward task would accept mail that it
     /// could not route.
-    pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
+    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)> {
         self.forward.clone().zip(self.bbs_config.clone())
     }
 
@@ -363,7 +363,7 @@ pub struct MailHandles {
     pub clock: urf::types::time::Clock,
     pub messages: messagesd_client::message::Handle,
     pub profiles: userd_client::profile::Handle,
-    pub forward: urf::mail::forward::Handle,
+    pub forward: messagesd_client::forward::Handle,
     pub auth: userd_client::auth::AuthService,
 }
 
@@ -802,7 +802,7 @@ mod tests {
             let mut asked = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    urf::mail::forward::Command::IsPartner { remote, reply } => {
+                    messagesd_client::forward::Command::IsPartner { remote, reply } => {
                         asked.push(remote.to_string());
                         let _ = reply.send(false);
                     }
@@ -817,7 +817,7 @@ mod tests {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messagesd.messages.clone(),
                 profiles: ts.users.profiles.clone(),
-                forward: urf::mail::forward::Handle::new(tx),
+                forward: messagesd_client::forward::Handle::new(tx),
                 auth: ts.users.auth.clone(),
             },
         );

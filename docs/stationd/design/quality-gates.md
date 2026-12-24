@@ -199,7 +199,7 @@ in its design document. `tools/verify-build.sh` runs
 stations, N7LEM and NJ7P, forwarding mail to each other in one process.
 Each is stationd's forwarding as `main.rs` wires it: in-memory stores,
 its forward task, and the answering side's FBB and ABTP protocols
-(`urf::mail::forward`) that answer the other's calls. Between them, in
+(`messagesd_client::forward`) that answer the other's calls. Between them, in
 place of packetd, is a connector whose circuits pass each piece sent
 through a faulty link.
 

@@ -6,16 +6,22 @@ rust-version.workspace = true
 license.workspace = true
 description = "The client of messagesd: the message store, the forwarding history, and the BBS over them"
 
+[features]
+test-util = []
+
 [lints]
 workspace = true
 
 [dependencies]
 bytes.workspace = true
+cobs.workspace = true
 jiff.workspace = true
 log.workspace = true
 messages-api.workspace = true
 prost-types.workspace = true
+station-api.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tonic.workspace = true
 thiserror.workspace = true
 tonic-types.workspace = true
@@ -27,5 +33,6 @@ messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 prost.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

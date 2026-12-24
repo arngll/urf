@@ -26,7 +26,7 @@ pub struct Servers {
     pub messagesd: messagesd_client::Client,
     pub sessions: userd_client::sessions::Sessions,
     pub packetd: Arc<urf::packetd::Protocol>,
-    pub forward: Option<urf::mail::forward::Handle>,
+    pub forward: Option<messagesd_client::forward::Handle>,
     pub tls: Option<TlsState>,
     pub gateway: bool,
     pub cancel: CancellationToken,

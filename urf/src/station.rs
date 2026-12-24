@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 pub(crate) mod descriptors;
-pub mod forward;
 pub mod lookup;
 pub mod tty;
 

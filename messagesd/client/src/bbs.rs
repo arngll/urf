@@ -22,7 +22,7 @@ use userd_client::profile;
 pub struct Mail {
     pub messages: crate::message::Handle,
     pub profiles: profile::Handle,
-    pub forward: urf::mail::forward::Handle,
+    pub forward: crate::forward::Handle,
     pub config: BbsConfig,
     pub clock: Clock,
 }
@@ -54,7 +54,7 @@ pub struct Bbs {
     clock: Clock,
     /// The forward task, which routes a stored message to the forward
     /// partners it is addressed for.
-    forward: urf::mail::forward::Handle,
+    forward: crate::forward::Handle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
     /// BBS configuration (sysop calls, filters, etc.).
@@ -347,7 +347,7 @@ impl Bbs {
     /// if it never does, the task finds the message on its own timer.
     pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, StoreError> {
         use crate::delivery::{Accepted, Taking};
-        use urf::mail::forward::Rejection;
+        use crate::forward::Rejection;
         let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
         let delivery = urf::mail::Delivery {
             msg_type,
@@ -373,7 +373,7 @@ impl Bbs {
     }
 
     /// A handle to the forward task, to tell it that a message was stored.
-    pub fn forward(&self) -> urf::mail::forward::Handle {
+    pub fn forward(&self) -> crate::forward::Handle {
         self.forward.clone()
     }
 

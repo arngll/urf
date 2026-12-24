@@ -4,9 +4,9 @@ pub(crate) mod abtp;
 pub(crate) mod session;
 pub(crate) mod task;
 
+use messagesd_client::forward::Handle;
+use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
-use urf::mail::forward::Handle;
-use urf::mail::forward::session::Ledger;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::station;

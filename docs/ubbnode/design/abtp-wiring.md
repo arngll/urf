@@ -30,7 +30,7 @@ starts `ubbnode abtp`, and that program begins in `Next::Abtp`.  Nothing
 else enters the mode.
 
 `Maker::abtp(state)` asks the forward task whether the caller is a
-partner (`Handle::is_partner` in `urf::mail::forward`), and a caller
+partner (`Handle::is_partner` in `messagesd_client::forward`), and a caller
 that no `forward_remote` block names is disconnected.  The TTY of a
 session that starts in `Next::Abtp` is raw from the first byte, so no
 line processing touches the caller's frames before the mode runs.
@@ -49,7 +49,7 @@ line processing touches the caller's frames before the mode runs.
 4. On a disconnect, a frame under another key, or a protocol error, set
    the TTY back to `Mode::Cooked` and end the session.
 
-Steps 2 and 3 are `urf::mail::forward::abtp::answer`, which the mode
+Steps 2 and 3 are `messagesd_client::forward::abtp::answer`, which the mode
 calls.
 
 ### Outbound: ABTP Forward Task

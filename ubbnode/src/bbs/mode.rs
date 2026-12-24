@@ -28,7 +28,7 @@ use messagesd_client::bbs::Mail;
 pub(crate) fn factory(
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
-    forward: urf::mail::forward::Handle,
+    forward: messagesd_client::forward::Handle,
     config: BbsConfig,
 ) -> AppModeFactory {
     let mail = Mail {

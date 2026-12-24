@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::mail::forward::{self, Rejection};
+use messagesd_client::forward::{self, Rejection};
 
 pub async fn stored(
     forward: &forward::Handle,

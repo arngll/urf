@@ -3,8 +3,8 @@
 use station_api::v1;
 use tonic::{Request, Response, Status};
 
-use urf::mail::forward::{Error as ForwardError, Handle};
-use urf::station::forward as wire;
+use messagesd_client::forward::bridge as wire;
+use messagesd_client::forward::{Error as ForwardError, Handle};
 use urf::types::{message, station};
 
 pub(super) struct Forward {

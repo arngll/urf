@@ -2,10 +2,10 @@
 
 use bytes::Bytes;
 use messagesd_client::delivery::{Accepted, Taking};
+use messagesd_client::forward::Rejection;
 use messagesd_client::message::Handle;
 use urf::config::MailFilterConfig;
 use urf::mail::Delivery;
-use urf::mail::forward::Rejection;
 use urf::mail::sysop;
 use urf::types::message;
 

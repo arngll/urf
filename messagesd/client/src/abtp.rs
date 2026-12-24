@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use crate::forward::Gone;
+use crate::forward::abtp::{Frames, framed};
+use crate::forward::session::Link;
 use tokio::time::Duration;
 use urf::mail::abtp::{Inbound, handshake, inbound};
-use urf::mail::forward::Gone;
-use urf::mail::forward::abtp::{Frames, framed};
-use urf::mail::forward::session::Link;
 use urf::store::StoreError;
 use urf::types::abtp::Key;
 use urf::types::station;
@@ -27,7 +27,7 @@ pub enum Refusal {
 }
 
 pub struct Answering<'a> {
-    pub forward: &'a urf::mail::forward::Handle,
+    pub forward: &'a crate::forward::Handle,
     pub auth: &'a AuthService,
     pub remote: station::Id,
     pub idle: Duration,

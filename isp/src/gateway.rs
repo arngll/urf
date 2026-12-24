@@ -16,6 +16,7 @@ use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
+use messagesd_client::forward::{self, Rejection};
 use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -27,7 +28,6 @@ use urf::config::IspConfig;
 use urf::config::Pop3Account;
 use urf::config::Security;
 use urf::config::SmtpAccount;
-use urf::mail::forward::{self, Rejection};
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -728,7 +728,8 @@ mod tests {
         answer: fn() -> Result<message::Id, Rejection>,
     ) -> (Result<(), String>, Vec<urf::mail::Delivery>) {
         let (port, served) = server(script).await;
-        let (forward, recorder) = urf::test_util::recording_forward(None, move |_| answer());
+        let (forward, recorder) =
+            messagesd_client::test_util::recording_forward(None, move |_| answer());
         let tls = internet_utils::tls::testing::trust_anything();
 
         let polled = poll_pop3(&pop3(port, security), &tls, &forward, false).await;
@@ -906,7 +907,7 @@ mod tests {
             remote_email: None,
         };
         let (forward, recorder) =
-            urf::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
         let cancel = CancellationToken::new();
 
         let gateway = start_isp_gateway(config, messages, forward, cancel.clone());

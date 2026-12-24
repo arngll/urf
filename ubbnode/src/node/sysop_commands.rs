@@ -46,7 +46,7 @@ pub(crate) struct SysopHandles {
     pub sessions: Option<userd_client::sessions::Sessions>,
     pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
-    pub forward: Option<urf::mail::forward::Handle>,
+    pub forward: Option<messagesd_client::forward::Handle>,
     pub capture: urf::monitor::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,
 }

@@ -7,9 +7,9 @@ use station_api::v1;
 use tokio::sync::mpsc;
 
 use super::Forward;
+use messagesd_client::forward::{Command, Handle, Rejection};
 use urf::mail::Delivery;
 use urf::mail::fbb::proposal::{Disposition, Proposal};
-use urf::mail::forward::{Command, Handle, Rejection};
 use urf::mail::session::TxEntry;
 use urf::types::fwd_history::Outcome;
 use urf::types::{message, station};
@@ -83,7 +83,7 @@ async fn a_session_reaches_the_schedule_through_its_station_socket() {
     ))
     .await;
     let config = Arc::new(urf::test_util::test_config());
-    let forward = urf::station::forward::spawn(socket.channel(), config);
+    let forward = messagesd_client::forward::bridge::spawn(socket.channel(), config);
 
     assert_eq!(forward.receive_message(delivery("1_VK2DOT")).await.unwrap(), message::Id(3));
     let refused = forward.receive_message(delivery("2_VK2DOT")).await.unwrap_err();

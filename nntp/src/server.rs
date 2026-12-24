@@ -25,7 +25,7 @@ pub async fn start_nntp_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: messagesd_client::message::Handle,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: Option<messagesd_client::forward::Handle>,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(
         serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
@@ -45,7 +45,7 @@ async fn handle_nntp_connection<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &messagesd_client::message::Handle,
-    forward: Option<&urf::mail::forward::Handle>,
+    forward: Option<&messagesd_client::forward::Handle>,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -81,7 +81,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
-    forward: Option<&'a urf::mail::forward::Handle>,
+    forward: Option<&'a messagesd_client::forward::Handle>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {

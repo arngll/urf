@@ -74,7 +74,7 @@ pub fn spawn_station_with_config(
 pub fn stored(
     messages: &message::Handle,
     delivery: urf::mail::Delivery,
-) -> Result<urf::types::message::Id, urf::mail::forward::Rejection> {
+) -> Result<urf::types::message::Id, messagesd_client::forward::Rejection> {
     let taking = Taking {
         store: messages,
         filters: &urf::config::MailFilterConfig::default(),
@@ -83,21 +83,21 @@ pub fn stored(
     taking.accept(delivery, None, NOW).map(Accepted::id)
 }
 
-pub fn forward_for(messages: &message::Handle) -> urf::mail::forward::Handle {
+pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let messages = messages.clone();
     tokio::spawn(async move {
         while let Some(command) = rx.recv().await {
             match command {
-                urf::mail::forward::Command::ReceiveMessage { delivery, reply } => {
+                messagesd_client::forward::Command::ReceiveMessage { delivery, reply } => {
                     let _ = reply.send(stored(&messages, delivery));
                 }
-                urf::mail::forward::Command::RoutePending { reply } => {
+                messagesd_client::forward::Command::RoutePending { reply } => {
                     let _ = reply.send(0);
                 }
                 _ => {}
             }
         }
     });
-    urf::mail::forward::Handle::new(tx)
+    messagesd_client::forward::Handle::new(tx)
 }

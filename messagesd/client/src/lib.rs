@@ -3,8 +3,11 @@
 pub mod abtp;
 pub mod bbs;
 pub mod delivery;
+pub mod forward;
 pub mod hadr;
 pub mod message;
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;
 pub mod wire;
 
 use std::os::unix::net::UnixStream;

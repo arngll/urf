@@ -9,15 +9,15 @@
 //! SIDs have been exchanged by the time it runs: the BBS sent ours with its
 //! welcome, followed by the prompt a LinBPQ caller waits for, and theirs is
 //! the line that caused the switch.  The proposals and messages that follow
-//! are handled by [`answer`](urf::mail::forward::session::answer), which
+//! are handled by [`answer`](messagesd_client::forward::session::answer), which
 //! runs over a [`Link`].  This module connects a session's [`Tty`] to it.
 //!
 //! stationd's `relay` serves the same protocol over TCP, and authenticates
 //! the caller first.  Here the session has already identified the caller.
 
 use crate::session::State;
+use messagesd_client::forward::session as forward;
 use urf::mail::fbb::sid::SidFlags;
-use urf::mail::forward::session as forward;
 use urf_term::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};
@@ -71,7 +71,7 @@ mod tests {
     use super::*;
     use crate::session::mock_io::MockIo;
     use bytes::Bytes;
-    use urf::mail::forward::session::Link;
+    use messagesd_client::forward::session::Link;
     use urf::types::circuit::Received;
 
     #[tokio::test]

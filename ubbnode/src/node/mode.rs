@@ -70,7 +70,7 @@ struct Wired {
     mheard: urf::store::mheard::Handle,
     wp: userd_client::wp::Handle,
     hadr: messagesd_client::hadr::Handle,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: Option<messagesd_client::forward::Handle>,
     aprs: Option<urf::aprs::client::Client>,
     mail_configured: bool,
     chat_configured: bool,

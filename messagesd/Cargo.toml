@@ -10,7 +10,7 @@ description = "The service that keeps the station's messages and its forwarding 
 workspace = true
 
 [features]
-test-util = ["dep:tokio-util", "urf/test-util", "dep:userd", "dep:userd-client", "userd/test-util"]
+test-util = ["dep:tokio-util", "messagesd-client/test-util", "urf/test-util", "dep:userd", "dep:userd-client", "userd/test-util"]
 
 [dependencies]
 anyhow.workspace = true

@@ -361,7 +361,7 @@ impl Line {
 struct Station {
     id: station::Id,
     messages: message_store::Handle,
-    forward: urf::mail::forward::Handle,
+    forward: messagesd_client::forward::Handle,
     line: Arc<Line>,
     router: Arc<dyn Router>,
 }
@@ -476,7 +476,7 @@ const SID_WAIT: Duration = Duration::from_secs(120);
 struct Answerer {
     me: station::Id,
     abtp: station::Id,
-    forward: urf::mail::forward::Handle,
+    forward: messagesd_client::forward::Handle,
     auth: userd_client::auth::AuthService,
 }
 
@@ -495,7 +495,7 @@ impl Answerer {
             circuit.disconnect();
             return;
         };
-        let answered = urf::mail::forward::session::answer(
+        let answered = messagesd_client::forward::session::answer(
             &self.forward,
             &caller,
             &mut circuit,

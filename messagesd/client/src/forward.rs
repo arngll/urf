@@ -7,6 +7,7 @@
 //! spawn outgoing forward sessions.
 
 pub mod abtp;
+pub mod bridge;
 pub mod session;
 
 use std::sync::Arc;
@@ -16,20 +17,20 @@ use bytes::Bytes;
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::circuit;
-use crate::config::ForwardRemoteConfig;
-use crate::mail::Delivery;
-use crate::mail::fbb::proposal::Disposition;
-use crate::mail::fbb::proposal::Proposal;
-use crate::mail::fbb::sid::Offer;
-use crate::mail::session::TxEntry;
-use crate::store::StoreError;
-use crate::types::circuit::Loss;
-use crate::types::circuit::Received;
-use crate::types::circuit::Reset;
-use crate::types::fwd_history::Outcome;
-use crate::types::message;
-use crate::types::station;
+use urf::circuit;
+use urf::config::ForwardRemoteConfig;
+use urf::mail::Delivery;
+use urf::mail::fbb::proposal::Disposition;
+use urf::mail::fbb::proposal::Proposal;
+use urf::mail::fbb::sid::Offer;
+use urf::mail::session::TxEntry;
+use urf::store::StoreError;
+use urf::types::circuit::Loss;
+use urf::types::circuit::Received;
+use urf::types::circuit::Reset;
+use urf::types::fwd_history::Outcome;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Rejection {
@@ -405,7 +406,7 @@ mod tests {
         Delivery {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: crate::test_util::station("VK2DOT", ""),
+            dst: urf::test_util::station("VK2DOT", ""),
             bid: message::Bid::new("BID456"),
             subject: "Hi".into(),
             body: bytes::Bytes::from_static(b"body"),
@@ -429,19 +430,19 @@ mod tests {
 
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
-        use crate::types::circuit::{Close, Loss, Received, Reset, ResetReason};
+        use urf::types::circuit::{Close, Loss, Received, Reset, ResetReason};
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
         let loss = Loss::Reassembly;
         let data = bytes::Bytes::from_static(b"FF\r");
         assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
         assert_eq!(
-            Gone::heard(Ok(Received::Terminal(crate::types::circuit::Terminal::Binary(false)))),
+            Gone::heard(Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false)))),
             Ok(None)
         );
         assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));
         assert_eq!(Gone::heard(Ok(Received::Lost(loss))), Err(Gone::Lost(loss)));
         assert_eq!(Gone::heard(Ok(Received::Closed(Close::normal()))), Err(Gone::HungUp));
-        assert_eq!(Gone::heard(Err(crate::circuit::Error::Disconnected)), Err(Gone::HungUp));
+        assert_eq!(Gone::heard(Err(urf::circuit::Error::Disconnected)), Err(Gone::HungUp));
     }
 
     #[test]
@@ -454,7 +455,7 @@ mod tests {
     async fn forward_error_display() {
         assert_eq!(Error::Gone.to_string(), "forward task gone");
         assert_eq!(
-            Error::Rejected(Rejection::DuplicateBid(crate::types::message::Bid::new("X").unwrap()))
+            Error::Rejected(Rejection::DuplicateBid(urf::types::message::Bid::new("X").unwrap()))
                 .to_string(),
             "forward: duplicate BID: X"
         );

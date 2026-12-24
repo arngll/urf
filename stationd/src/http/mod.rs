@@ -62,7 +62,7 @@ pub(crate) struct HttpState {
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
     pub(crate) chat: Option<chatd_client::conference::Conferences>,
-    pub(crate) forward: Option<urf::mail::forward::Handle>,
+    pub(crate) forward: Option<messagesd_client::forward::Handle>,
     pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
     pub(crate) listening: Listening,
 }
@@ -87,7 +87,7 @@ impl HttpState {
         Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }
 
-    pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
+    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)> {
         self.forward.clone().zip(self.bbs.clone())
     }
 }

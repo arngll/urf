@@ -51,7 +51,7 @@ pub(crate) struct Manager {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: Option<messagesd_client::forward::Handle>,
     grace: Duration,
 }
 
@@ -67,7 +67,7 @@ impl Manager {
         config: PathBuf,
         sessions: Sessions,
         directory: Directory,
-        forward: Option<urf::mail::forward::Handle>,
+        forward: Option<messagesd_client::forward::Handle>,
         grace: Duration,
     ) -> Self {
         Self { config, sessions, directory, forward, grace }

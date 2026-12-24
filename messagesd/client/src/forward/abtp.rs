@@ -4,11 +4,11 @@ use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
-use crate::circuit::Delimited;
-use crate::mail::abtp::framing;
-use crate::mail::forward::Gone;
-use crate::mail::forward::session::Link;
-use crate::types::circuit::Received;
+use crate::forward::Gone;
+use crate::forward::session::Link;
+use urf::circuit::Delimited;
+use urf::mail::abtp::framing;
+use urf::types::circuit::Received;
 
 pub fn framed(frame: &[u8]) -> Bytes {
     Bytes::from(framing::encode(frame))
@@ -39,7 +39,7 @@ impl Frames {
         }
     }
 
-    fn take(&mut self, received: Result<Received, crate::circuit::Error>) -> Result<(), Gone> {
+    fn take(&mut self, received: Result<Received, urf::circuit::Error>) -> Result<(), Gone> {
         if let Some(data) = Gone::heard(received)? {
             self.buf.extend_from_slice(&data);
         }

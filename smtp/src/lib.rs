@@ -347,7 +347,7 @@ pub async fn start_smtp_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    forward: Option<urf::mail::forward::Handle>,
+    forward: Option<messagesd_client::forward::Handle>,
     isp_gateway: bool,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "SMTP").await?.connections(move |stream, _addr| {
@@ -364,7 +364,7 @@ async fn handle_smtp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    forward: Option<&urf::mail::forward::Handle>,
+    forward: Option<&messagesd_client::forward::Handle>,
     isp_gateway: bool,
 ) -> Result<(), Error>
 where
@@ -413,7 +413,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    forward: Option<&'a urf::mail::forward::Handle>,
+    forward: Option<&'a messagesd_client::forward::Handle>,
     clock: urf::types::time::Clock,
 }
 
@@ -469,7 +469,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 }
 
 async fn all_stored(
-    forward: &urf::mail::forward::Handle,
+    forward: &messagesd_client::forward::Handle,
     deliveries: Vec<urf::mail::Delivery>,
 ) -> bool {
     let mut all = true;
@@ -690,13 +690,14 @@ mod tests {
         use tokio::io::AsyncReadExt;
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let refused = urf::test_util::station("VK2DOT", "");
-        let (forward, _recorder) = urf::test_util::recording_forward(None, move |delivery| {
-            if delivery.dst == refused {
-                Err(urf::mail::forward::Rejection::Store(urf::store::StoreError::Gone))
-            } else {
-                Ok(message::Id(1))
-            }
-        });
+        let (forward, _recorder) =
+            messagesd_client::test_util::recording_forward(None, move |delivery| {
+                if delivery.dst == refused {
+                    Err(messagesd_client::forward::Rejection::Store(urf::store::StoreError::Gone))
+                } else {
+                    Ok(message::Id(1))
+                }
+            });
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream),

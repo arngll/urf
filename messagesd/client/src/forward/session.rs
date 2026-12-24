@@ -3,36 +3,36 @@
 use bytes::Bytes;
 use tokio::time::Duration;
 
-use crate::mail::forward::Error as ForwardError;
+use crate::forward::Error as ForwardError;
 
-use crate::circuit;
-use crate::circuit::Circuit;
-use crate::config::ForwardRemoteConfig;
-use crate::mail::fbb::HANGUP_WAIT;
-use crate::mail::fbb::sid::SidFlags;
-use crate::mail::fbb::take_line;
-use crate::mail::forward::Gone;
-use crate::mail::forward::Handle as ForwardHandle;
-use crate::mail::session::AwaitingSid;
-use crate::mail::session::BinaryPhase;
-use crate::mail::session::End;
-use crate::mail::session::FwdAction;
-use crate::mail::session::LinePhase;
-use crate::mail::session::Transition;
-use crate::mail::session::TxEntry;
-use crate::types::circuit::Received;
-use crate::types::fwd_history::Outcome;
-use crate::types::message;
-use crate::types::station;
+use crate::forward::Gone;
+use crate::forward::Handle as ForwardHandle;
+use urf::circuit;
+use urf::circuit::Circuit;
+use urf::config::ForwardRemoteConfig;
+use urf::mail::fbb::HANGUP_WAIT;
+use urf::mail::fbb::sid::SidFlags;
+use urf::mail::fbb::take_line;
+use urf::mail::session::AwaitingSid;
+use urf::mail::session::BinaryPhase;
+use urf::mail::session::End;
+use urf::mail::session::FwdAction;
+use urf::mail::session::LinePhase;
+use urf::mail::session::Transition;
+use urf::mail::session::TxEntry;
+use urf::types::circuit::Received;
+use urf::types::fwd_history::Outcome;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Transport(#[from] crate::circuit::Error),
+    Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
-    Session(#[from] crate::mail::session::Error),
+    Session(#[from] urf::mail::session::Error),
 }
 
 pub struct Ledger {
@@ -277,14 +277,14 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::time::sleep;
 
-    use crate::circuit::pair;
-    use crate::mail::fbb::lzhuf;
-    use crate::mail::fbb::sid;
-    use crate::mail::fbb::transfer;
-    use crate::mail::forward::Rejection;
-    use crate::store::StoreError;
-    use crate::types::circuit::Close;
-    use crate::types::message;
+    use crate::forward::Rejection;
+    use urf::circuit::pair;
+    use urf::mail::fbb::lzhuf;
+    use urf::mail::fbb::sid;
+    use urf::mail::fbb::transfer;
+    use urf::store::StoreError;
+    use urf::types::circuit::Close;
+    use urf::types::message;
 
     fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
         crate::test_util::recording_forward(None, |_| Ok(message::Id(2)))
@@ -516,8 +516,8 @@ mod tests {
     }
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
-        let mut entry = crate::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
-        entry.proposal.header.at_bbs = crate::types::message::At::new(at_bbs);
+        let mut entry = urf::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
+        entry.proposal.header.at_bbs = urf::types::message::At::new(at_bbs);
         entry.proposal.size = size;
         entry
     }
@@ -582,7 +582,7 @@ mod tests {
     }
 
     async fn phased(
-        heard: Vec<Result<Received, crate::circuit::Error>>,
+        heard: Vec<Result<Received, urf::circuit::Error>>,
         hang_up: bool,
         idle: Option<Duration>,
     ) -> (End, Vec<u8>) {
@@ -593,7 +593,7 @@ mod tests {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut ours = Circuit::new(sender, Box::new(crate::test_util::Scripted(rx)));
+        let mut ours = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
@@ -613,15 +613,15 @@ mod tests {
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
         let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")));
-        let terminal = || Ok(Received::Terminal(crate::types::circuit::Terminal::Binary(false)));
+        let terminal = || Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false)));
         let ended = [
-            Ok(Received::Reset(crate::types::circuit::Reset {
-                reason: crate::types::circuit::ResetReason::Remote,
+            Ok(Received::Reset(urf::types::circuit::Reset {
+                reason: urf::types::circuit::ResetReason::Remote,
                 detail: "SABM".to_owned(),
             })),
-            Ok(Received::Lost(crate::types::circuit::Loss::Reassembly)),
+            Ok(Received::Lost(urf::types::circuit::Loss::Reassembly)),
             Ok(Received::Closed(Close::normal())),
-            Err(crate::circuit::Error::Disconnected),
+            Err(urf::circuit::Error::Disconnected),
         ];
         for end in ended {
             let (end, sent) = phased(vec![terminal(), sid(), end, sid()], false, None).await;
