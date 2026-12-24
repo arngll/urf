@@ -225,18 +225,6 @@ pub fn spawn_station_with_config(
 
 pub const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 
-pub fn stored(
-    messages: &crate::store::message::Handle,
-    delivery: crate::mail::Delivery,
-) -> Result<crate::types::message::Id, crate::mail::forward::Rejection> {
-    let taking = crate::mail::delivery::Taking {
-        store: messages,
-        filters: &crate::config::MailFilterConfig::default(),
-        sysop: &crate::mail::sysop::Address::Mailbox,
-    };
-    delivery.accept(&taking, None, NOW).map(crate::mail::delivery::Accepted::id)
-}
-
 pub fn abtp_key() -> crate::types::abtp::Key {
     crate::types::abtp::Key::from([0xAA; 32])
 }
@@ -331,25 +319,6 @@ pub fn recording_forward(
         recorded
     });
     (crate::mail::forward::Handle::new(tx), recorder)
-}
-
-pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::forward::Handle {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    let messages = messages.clone();
-    tokio::spawn(async move {
-        while let Some(command) = rx.recv().await {
-            match command {
-                crate::mail::forward::Command::ReceiveMessage { delivery, reply } => {
-                    let _ = reply.send(stored(&messages, delivery));
-                }
-                crate::mail::forward::Command::RoutePending { reply } => {
-                    let _ = reply.send(0);
-                }
-                _ => {}
-            }
-        }
-    });
-    crate::mail::forward::Handle::new(tx)
 }
 
 pub use tonic::Status;

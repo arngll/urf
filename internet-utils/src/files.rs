@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
+use messagesd_client::message;
 use urf::mail;
-use urf::store::message;
 use urf::types::message::{Header, Id};
 use urf::types::station;
 
@@ -196,8 +196,7 @@ pub mod testing {
     }
 
     pub fn filed() -> (message::Handle, Id, Id) {
-        let store =
-            message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+        let store = messagesd::test_util::served().client.messages;
         let theirs = stored(&store, Type::Personal, "K1ABC", "their secret");
         let bulletin = stored(&store, Type::Bulletin, "WX", "weather");
         (store, theirs, bulletin)

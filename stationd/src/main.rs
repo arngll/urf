@@ -61,8 +61,13 @@ fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
     let userd =
         Program { service: Service::Userd, path: beside("userd")?, stanza: sc.userd_stanza() };
+    let messagesd = Program {
+        service: Service::Messagesd,
+        path: beside("messagesd")?,
+        stanza: sc.messagesd_stanza(),
+    };
     let sockets = sc.storage.socket_dir();
-    Supervisor::start(&sockets, vec![userd], packetd, &sc.telemetry)
+    Supervisor::start(&sockets, vec![userd, messagesd], packetd, &sc.telemetry)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
@@ -136,7 +141,10 @@ fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
 }
 
 fn authentication(sc: &urf::config::Config) -> anyhow::Result<urf::auth::AuthService> {
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
+    let identities = urf::identity::store::Handle::open(&urf::store::db_path(
+        &sc.storage.sqlite_data_dir,
+        "identity.db",
+    )?)?;
     Ok(urf::auth::AuthService::new(
         urf::auth::Config::from(sc),
         urf::identity::Local::new(identities),
@@ -173,10 +181,17 @@ async fn main() -> anyhow::Result<()> {
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let packetd = packetd(sc, &destinations, &monitor)?;
     let cancel = tokio_util::sync::CancellationToken::new();
+    let supervisor = supervisor(sc)?;
+    let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
+    let sessions = userd_client::sessions::Sessions::at(userd);
+    let messagesd =
+        supervisor.directory().get(Service::Messagesd).context("stationd runs no messagesd")?;
+    let messagesd = messagesd_client::Client::at(messagesd)?;
     let station = services::Station {
         config: sc,
         packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         stores: &stores,
+        messagesd: &messagesd,
         monitor: &monitor,
     };
     let (forward, running) = services::start(&station, &cancel);
@@ -192,9 +207,6 @@ async fn main() -> anyhow::Result<()> {
         convers: components.convers.as_ref().map(|convers| convers.service().clone()),
         endpoint: publisher.endpoint().to_owned(),
     };
-    let supervisor = supervisor(sc)?;
-    let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
-    let sessions = userd_client::sessions::Sessions::at(userd);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
         supervisor.directory().clone(),
@@ -215,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
         destinations.clone(),
         auth.clone(),
         stores.clone(),
+        messagesd.clone(),
         manager,
         router::Settings {
             ubbnode: beside("ubbnode")?,
@@ -242,6 +255,7 @@ async fn main() -> anyhow::Result<()> {
         my_id,
         auth: auth.clone(),
         stores,
+        messagesd,
         sessions,
         packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         forward: Some(forward),
@@ -275,6 +289,7 @@ async fn main() -> anyhow::Result<()> {
             packetd: servers.packetd.clone(),
             sessions: servers.sessions.clone(),
             stores: servers.stores.clone(),
+            messagesd: servers.messagesd.clone(),
             aprs: aprs.clone(),
             bbs: bbs.clone(),
             chat: chat.clone(),

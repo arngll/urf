@@ -40,7 +40,11 @@ their callers are routed the same way.
 ## 3. SQLite and several processes
 
 stationd and every ubbnode have the same SQLite databases open at the
-same time.  SQLite is built for this:
+same time: the identities, the profiles with the White Pages, and the
+heard list.  The messages and the forwarding history are not among them,
+since only `messagesd` opens those
+([messages](../../messagesd/design/messages.md)).  SQLite is built for
+this:
 
 - The FAQ (<https://www.sqlite.org/faq.html>, question 5): "Multiple
   processes can have the same database open at the same time.
@@ -271,9 +275,10 @@ ubbnode is started by stationd with the session on standard input and
 output, its station socket on descriptor 3, and the caller in the
 environment (4.6).  It:
 
-- opens the stores it needs directly (`identity.db`, the message,
-  profile, WP, HADR and MHEARD stores), which SQLite allows many
-  processes to do at once (section 3);
+- opens `identity.db` and the profile, WP and MHEARD stores directly,
+  which SQLite allows many processes to do at once (section 3);
+- finds `messagesd` through `Lookup` (4.4) and asks it for the messages
+  and the forwarding history;
 - runs one `Session` over its standard input and output, reading
   lines in cooked mode and bytes in raw mode from stationd's
   discipline, and setting mode and echo through `Tty` (4.1.1);
@@ -298,7 +303,8 @@ Chat and CONVERS talk to remote systems, so stationd handles their
 links.  The users taking part interactively are each served by a
 separate process, ubbnode in its chat or CONVERS mode.  stationd's chat
 and CONVERS components reach those processes by publish/subscribe
-(4.4.1), not by a per-session call.  `userd` knows who is connected.
+(4.4.1), not by a per-session call.  `userd` knows who is connected,
+and `messagesd` keeps the messages.
 All other shared state and station services are in stationd too.
 
 | What | Where | Reached by a session through |
@@ -313,7 +319,8 @@ All other shared state and station services are in stationd too.
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
 | finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
 | the ttylink operator port | stationd (4.8) | — |
-| the stores | SQLite files | opened directly by every process |
+| messages, the forwarding queue and history | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
+| identities, profiles, White Pages, the heard list | SQLite files | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
 
 One address carries two kinds of caller.  A configured link partner
@@ -331,15 +338,16 @@ in which room or channel (4.4.1).
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
-stores and their record types
-(`urf::store::{message, profile, wp, hadr, mheard}`); mail filters and
+stores that both open (`urf::store::{profile, wp, mheard}`), and the
+types of a message and its parts (`urf::types`); mail filters and
 delivery, the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions
 that answer them (`urf::mail`); and the chat and CONVERS wire formats
 and the conference events.  What only stationd uses is in stationd: the
 components, the forwarding schedule (`stationd::mail::forwarding`), mail
 routing, R: lines, RFC 822 mail, White Pages, connect scripts, the
 outbound forward sessions (`stationd::forward::{session, abtp}`) and
-every server.  The node, the BBS, the command language and the session
+every server.  The BBS's operations and rules, which the web mail uses as
+`ubbnode` does, are in `messagesd-client`.  The node, the BBS, the command language and the session
 modes are in ubbnode.
 
 ### 4.4 The station socket
@@ -560,9 +568,10 @@ because it holds the circuit, places the calls and opens the session in
 | the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
-| SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
+| SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
 | chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |
 | who is connected | `userd` (`userd/`); stationd's side is `stationd/src/session/listing.rs` |
+| the message store | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and children's reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
 | `sim_tests` | in stationd, with the forwarding code; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |

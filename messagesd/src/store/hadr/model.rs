@@ -3,13 +3,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
+use urf::types::station;
 
 use super::{EWMA_ALPHA_NEW, Handle, MIN_SUCCESS_RATE, MIN_SUCCESSES};
-use crate::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 
 const DSTS: [&str; 4] = ["N7LEM", "VK2DOT", "WW", "AU"];
 const PARTNERS: [&str; 4] = ["W1AW", "N0ARY", "VK2DOT-1", "G8BPQ"];

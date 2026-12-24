@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: ISC
 
-use super::*;
-use crate::store::message::Scope;
+use std::path::Path;
+
+use jiff::Timestamp;
+use messagesd_client::bbs::{Bbs, Mail};
+use messagesd_client::message::Scope;
+use urf::store::profile;
+use urf::types::time::Clock;
+use urf::types::{message, station};
+
+use crate::store::message::Handle;
+use crate::test_util::{Served, bbs as tests_support, served};
 use message::Selection;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
+
+const NOW: Timestamp = tests_support::NOW;
 
 const CALLS: &[&str] = &["N7LEM", "W1AW", "VK2DOT", "WX", "ALL"];
 const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
 
 fn header() -> impl Strategy<Value = message::Header> {
     let station = (prop::sample::select(CALLS), prop::option::of(prop::sample::select(BBSS)))
-        .prop_map(|(to, at)| crate::test_util::station(to, at.unwrap_or("")));
+        .prop_map(|(to, at)| urf::test_util::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let moment = (-90i64..90).prop_map(|days| {
-        tests_support::NOW + jiff::SignedDuration::from_hours(24 * days)
-            - jiff::SignedDuration::from_mins(1)
+        NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
     });
     (
         prop::sample::select(vec![
@@ -26,8 +36,8 @@ fn header() -> impl Strategy<Value = message::Header> {
         prop::sample::select(CALLS),
         prop_oneof![4 => station, 1 => email],
         moment,
-        prop::option::of(Just(tests_support::NOW)),
-        prop::option::of(Just(tests_support::NOW)),
+        prop::option::of(Just(NOW)),
+        prop::option::of(Just(NOW)),
         any::<(bool, bool, bool)>(),
     )
         .prop_map(|(msg_type, from, dst, created, read_at, forwarded_at, flags)| {
@@ -38,7 +48,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 killed: flags.0,
                 held: flags.1,
                 delivered: flags.2,
-                ..crate::test_util::header(0, msg_type, from, "", "", created)
+                ..urf::test_util::header(0, msg_type, from, "", "", created)
             }
         })
 }
@@ -85,19 +95,11 @@ fn leaf() -> impl Strategy<Value = Selection> {
             .prop_map(|c| Selection::Bulletins(c.map(Into::into))),
         (0u32..100).prop_map(Selection::OlderThan),
         (-90i32..90).prop_map(|days| Selection::Since(
-            tests_support::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
-                + jiff::Span::new().days(days)
+            NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() + jiff::Span::new().days(days)
         )),
         ids().prop_map(|ids| Selection::Listed(
             ids.into_iter()
-                .map(|id| crate::test_util::header(
-                    id.0,
-                    message::Type::Personal,
-                    "",
-                    "",
-                    "",
-                    tests_support::NOW
-                ))
+                .map(|id| urf::test_util::header(id.0, message::Type::Personal, "", "", "", NOW))
                 .collect()
         )),
     ]
@@ -135,17 +137,14 @@ fn scope(killed: bool) -> Scope {
         operator: station::Callsign::of("N7LEM").unwrap(),
         sysop: false,
         last_listed: message::Id(9),
-        now: tests_support::NOW,
+        now: NOW,
         killed,
     }
 }
 
-fn stored(all: &[message::Header]) -> message_store::Handle {
-    let messages = message_store::Handle::open(
-        std::path::Path::new(":memory:"),
-        &crate::test_util::test_call(),
-    )
-    .unwrap();
+fn stored(all: &[message::Header]) -> Handle {
+    let messages =
+        Handle::open(std::path::Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let partner = station::Id::try_from("W1AW").unwrap();
     for h in all {
         let new = message::New {
@@ -179,7 +178,7 @@ fn stored(all: &[message::Header]) -> message_store::Handle {
 
 struct Case {
     scope: Scope,
-    messages: message_store::Handle,
+    messages: Handle,
     all: Vec<message::Header>,
 }
 
@@ -371,15 +370,14 @@ const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 fn odd_header() -> impl Strategy<Value = message::New> {
     let station =
         (prop::sample::select(ODD_CALLS), prop::option::of(prop::sample::select(ODD_BBSS)))
-            .prop_map(|(to, at)| crate::test_util::station(to, at.unwrap_or("")));
+            .prop_map(|(to, at)| urf::test_util::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let from = prop_oneof![
         prop::sample::select(ODD_CALLS).prop_map(message::Originator::from),
         Just(message::Originator::from("SMTP:john@example.com")),
     ];
     let moment = (-90i64..90).prop_map(|days| {
-        tests_support::NOW + jiff::SignedDuration::from_hours(24 * days)
-            - jiff::SignedDuration::from_mins(1)
+        NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
     });
     (
         prop::sample::select(vec![
@@ -446,7 +444,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
     let ids = |of: &Selection| -> Vec<message::Id> {
         evaluate(reader, of, all).into_iter().map(|h| h.id).collect()
     };
-    let now = tests_support::NOW;
+    let now = NOW;
     match which {
         Selection::All => all.to_vec(),
         Selection::New => keep(&|h| h.id > reader.last_listed),
@@ -497,32 +495,48 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
     }
 }
 
-#[tokio::test]
-async fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
+#[test]
+fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
     let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), 0u32..26);
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
+    let (commands, _unattended) = tokio::sync::mpsc::channel(1);
+    let forward = urf::mail::forward::Handle::new(commands);
     runner()
         .run(&(odd_selection(), messages, reader), |(which, (written, listed), (call, sysop))| {
-            let mut t = tests_support::bbs(call, sysop, tests_support::bbs_config());
-            t.bbs.last_listed = message::Id(listed);
+            let Served { client, stores } = served();
+            let store = stores.messages;
+            let mut bbs = Bbs::new(
+                station::Callsign::of(call).unwrap(),
+                sysop,
+                Mail {
+                    messages: client.messages,
+                    profiles: profile::Handle::open(Path::new(":memory:")).unwrap(),
+                    forward: forward.clone(),
+                    config: tests_support::bbs_config(),
+                    clock: Clock::fixed(NOW),
+                },
+            )
+            .unwrap();
+            let last = urf::test_util::header(listed, message::Type::Personal, "", "", "", NOW);
+            bbs.listed(&[last]).unwrap();
             let partner = station::Id::try_from("W1AW").unwrap();
             for (new, [read, forwarded, delivered, held, killed]) in written {
-                let id = t.messages.create_message(new, "").unwrap();
+                let id = store.create_message(new, "").unwrap();
                 if read {
-                    t.messages.mark_read(id, tests_support::NOW).unwrap();
+                    store.mark_read(id, NOW).unwrap();
                 }
                 if forwarded {
-                    t.messages.enqueue_for_remotes(id, vec![partner], tests_support::NOW).unwrap();
-                    t.messages.confirm_sent(id, &partner, tests_support::NOW).unwrap();
+                    store.enqueue_for_remotes(id, vec![partner], NOW).unwrap();
+                    store.confirm_sent(id, &partner, NOW).unwrap();
                 }
                 if delivered {
-                    t.messages.mark_delivered(id).unwrap();
+                    store.mark_delivered(id).unwrap();
                 }
                 if held {
-                    t.messages.hold_message(id).unwrap();
+                    store.hold_message(id).unwrap();
                 }
                 if killed {
-                    t.messages.kill_message(id).unwrap();
+                    store.kill_message(id).unwrap();
                 }
             }
             let reader = Reader {
@@ -530,9 +544,9 @@ async fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_
                 sysop,
                 last_listed: message::Id(listed),
             };
-            let expected = reference(&reader, &which, &t.messages.all_headers().unwrap());
+            let expected = reference(&reader, &which, &store.all_headers().unwrap());
             let selected: Vec<message::Id> =
-                t.bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
+                bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
             prop_assert_eq!(selected, expected, "{}", which);
             Ok(())
         })

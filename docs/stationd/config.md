@@ -150,7 +150,7 @@ so.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
-| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
+| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing.  `messagesd.storage` can put the messages somewhere else. |
 | `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
@@ -303,6 +303,17 @@ left out and is empty when it is there.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `userd` | block | none | The settings of `userd`. |
+
+## `messagesd` (stationd)
+
+stationd starts `messagesd`, the service that keeps the station's
+messages and its forwarding history, and gives it this block together
+with the station's address.  Only `messagesd` opens the two databases,
+`messages.db` and `hadr.db`.  The block may be left out.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `messagesd.storage` | path | `station.storage` | The directory `messagesd` keeps its databases in; `":memory:"` keeps nothing. |
 
 ## `services` (both)
 

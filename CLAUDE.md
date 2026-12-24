@@ -147,7 +147,7 @@ is and may depend on.
 | Crate | What it is |
 |---|---|
 | `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, config, circuits, identity, stores, the attachment to packetd; `urf-term` is the terminal line discipline |
-| `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `modem`, `weather`, `aprs` |
+| `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
 | `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, the Internet listeners and mail forwarding.  It links the eleven crates below |
@@ -157,6 +157,7 @@ is and may depend on.
 | `chatd` | The chat and CONVERS conferences, and the hub that publishes them |
 | `userd` (+ `client`) | The service that knows who is connected to the station |
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
+| `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |
 | `ubbnode` | The node and BBS application, one process per session |
 | `aprsd` | APRS |
 | `kissemud` | The TNC emulator |

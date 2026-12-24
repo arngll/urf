@@ -7,7 +7,7 @@ license.workspace = true
 description = "What the programs that speak the Internet's protocols share: serving, TLS, message headers and lines"
 
 [features]
-test-util = ["urf/test-util"]
+test-util = ["dep:messagesd", "urf/test-util"]
 
 [lints]
 workspace = true
@@ -20,6 +20,8 @@ kdl.workspace = true
 log.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
+messagesd = { workspace = true, features = ["test-util"], optional = true }
+messagesd-client.workspace = true
 mime_guess.workspace = true
 rcgen.workspace = true
 rustix = { workspace = true, features = ["stdio"] }
@@ -34,6 +36,7 @@ urf.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]
+messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 station-api.workspace = true
 tempfile.workspace = true

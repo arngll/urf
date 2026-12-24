@@ -78,7 +78,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
             sessions: None,
-            hadr: shared.stores.hadr.clone(),
+            hadr: shared.messagesd.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,
             capture: urf::monitor::Capture::default(),

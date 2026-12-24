@@ -24,6 +24,7 @@ pub struct Servers {
     pub my_id: station::Id,
     pub auth: urf::auth::AuthService,
     pub stores: urf::store::Stores,
+    pub messagesd: messagesd_client::Client,
     pub sessions: userd_client::sessions::Sessions,
     pub packetd: Arc<urf::packetd::Protocol>,
     pub forward: Option<urf::mail::forward::Handle>,
@@ -94,7 +95,7 @@ impl Servers {
                     binding,
                     self.auth.clone(),
                     self.my_id,
-                    self.stores.messages.clone(),
+                    self.messagesd.messages.clone(),
                 )
             })
             .await?;
@@ -105,7 +106,7 @@ impl Servers {
                     binding,
                     self.auth.clone(),
                     self.my_id,
-                    self.stores.messages.clone(),
+                    self.messagesd.messages.clone(),
                     self.forward.clone(),
                 )
             })
@@ -117,7 +118,7 @@ impl Servers {
                     binding,
                     self.auth.clone(),
                     self.my_id,
-                    self.stores.messages.clone(),
+                    self.messagesd.messages.clone(),
                 )
             })
             .await?;
@@ -129,7 +130,7 @@ impl Servers {
                     cfg.passive_ports,
                     self.auth.clone(),
                     self.my_id,
-                    self.stores.messages.clone(),
+                    self.messagesd.messages.clone(),
                 )
             })
             .await?;

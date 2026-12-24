@@ -15,7 +15,7 @@
 //! which carries any error.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
 
 use rusqlite::{CachedStatement, Connection, Params, Row, Transaction, TransactionBehavior};
@@ -112,16 +112,18 @@ impl DbActor {
                 let _ = reply_tx.send(f(conn));
             }))
             .map_err(|_| StoreError::Gone)?;
-        let reply = match tokio::runtime::Handle::try_current() {
-            Ok(runtime)
-                if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread =>
-            {
-                tokio::task::block_in_place(|| reply_rx.recv())
-            }
-            _ => reply_rx.recv(),
-        };
-        reply.map_err(|_| StoreError::Gone)?
+        reply(&reply_rx)?
     }
+}
+
+pub fn reply<T>(replies: &Receiver<T>) -> Result<T, StoreError> {
+    let reply = match tokio::runtime::Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| replies.recv())
+        }
+        _ => replies.recv(),
+    };
+    reply.map_err(|_| StoreError::Gone)
 }
 
 fn wait_for_lock(database: PathBuf) -> impl FnMut(i32) -> bool + Send + 'static {

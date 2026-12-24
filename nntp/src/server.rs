@@ -24,7 +24,7 @@ pub async fn start_nntp_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: urf::store::message::Handle,
+    messages: messagesd_client::message::Handle,
     forward: Option<urf::mail::forward::Handle>,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(
@@ -44,7 +44,7 @@ async fn handle_nntp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
     forward: Option<&urf::mail::forward::Handle>,
 ) -> Result<(), Error>
 where
@@ -80,7 +80,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a urf::store::message::Handle,
+    messages: &'a messagesd_client::message::Handle,
     forward: Option<&'a urf::mail::forward::Handle>,
 }
 
@@ -137,8 +137,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn fetch_group(&mut self, category: &message::Recipient) -> Result<(), Error> {
         let group = groups::category_to_group(category);
         log::debug!("NNTP: GROUP {group}");
-        let listed =
-            self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
+        let listed = self.messages.list_bulletins(
+            category,
+            message::Id(0),
+            messagesd_client::message::LIST_LIMIT,
+        );
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         let selected = self.selected(&group, &headers);
         Ok(self.line(&selected).await?)
@@ -244,8 +247,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         listing: &Listing,
     ) -> Result<(), Error> {
         let group = groups::category_to_group(category);
-        let listed =
-            self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
+        let listed = self.messages.list_bulletins(
+            category,
+            message::Id(0),
+            messagesd_client::message::LIST_LIMIT,
+        );
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         let status = self.listing_status(listing, &group, &headers);
         let lines: Vec<String> = headers
@@ -398,8 +404,8 @@ mod tests {
 
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
-        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
@@ -410,7 +416,7 @@ mod tests {
             session: Session::new(ts.my_id),
             auth: &ts.auth,
             node_id: &ts.my_id,
-            messages: &ts.stores.messages,
+            messages: &ts.messagesd.messages,
             forward: Some(&forward),
         };
         conn.post(Posting {
@@ -423,7 +429,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let headers = ts.stores.messages.all_headers().unwrap();
+        let headers = ts.messagesd.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "NNTPK4SX2A2N");
     }
@@ -431,8 +437,8 @@ mod tests {
     #[tokio::test]
     async fn an_article_posted_again_with_its_message_id_is_accepted_and_stored_once_in_each_group()
     {
-        let (ts, _cancel) = urf::test_util::spawn_station();
-        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::types::time::Clock::system(),
@@ -440,7 +446,7 @@ mod tests {
             session: Session::new(ts.my_id),
             auth: &ts.auth,
             node_id: &ts.my_id,
-            messages: &ts.stores.messages,
+            messages: &ts.messagesd.messages,
             forward: Some(&forward),
         };
         for second in [1_700_000_000, 1_700_000_060] {
@@ -463,7 +469,7 @@ mod tests {
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "240 Article posted successfully\r\n".repeat(2));
         let mut bids: Vec<String> = ts
-            .stores
+            .messagesd
             .messages
             .all_headers()
             .unwrap()
@@ -476,11 +482,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None).await.unwrap();
+        handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None)
+            .await
+            .unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
@@ -488,11 +496,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("K1ABC");
         let hash = urf::test_util::password_hash();
         ts.identity.set_password(&hash, &operator, "hunter2").await.unwrap();
-        let forward = urf::test_util::forward_for(&ts.stores.messages);
+        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
         let commands = [
             b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n".as_slice(),
@@ -504,7 +512,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let messages = &ts.stores.messages;
+        let messages = &ts.messagesd.messages;
         let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, messages, Some(&forward));
         let client = async move {
             client.write_all(&commands).await.unwrap();
@@ -532,7 +540,7 @@ mod tests {
     }
 
     async fn transcript_over(bulletins: &[(&str, &str)], commands: &str) -> String {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         for (category, subject) in bulletins {
             let new = urf::test_util::new_message(
                 message::Type::Bulletin,
@@ -541,14 +549,15 @@ mod tests {
                 subject,
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
-            ts.stores.messages.create_message(new, "Sunny").unwrap();
+            ts.messagesd.messages.create_message(new, "Sunny").unwrap();
         }
         converse(&ts, commands).await
     }
 
-    async fn converse(ts: &urf::test_util::TestStation, commands: &str) -> String {
+    async fn converse(ts: &messagesd::test_util::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None);
+        let server =
+            handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             far.write_all(commands.as_bytes()).await.unwrap();
             let mut heard = String::new();
@@ -802,7 +811,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_article_whose_body_is_beyond_ascii_declares_utf_8() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let bulletin = urf::test_util::new_message(
             message::Type::Bulletin,
             "N7LEM",
@@ -810,7 +819,7 @@ mod tests {
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.stores.messages.create_message(bulletin, "Grüße").unwrap();
+        ts.messagesd.messages.create_message(bulletin, "Grüße").unwrap();
         assert_eq!(
             converse(&ts, "ARTICLE <1@n7lem>\r\nQUIT\r\n").await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
@@ -833,7 +842,7 @@ mod tests {
 
     #[tokio::test]
     async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let personal = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
@@ -841,9 +850,10 @@ mod tests {
             "For your eyes",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.stores.messages.create_message(personal, "Secret").unwrap();
+        ts.messagesd.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.stores.messages, None);
+        let server =
+            handle_nntp_connection(near, &ts.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";

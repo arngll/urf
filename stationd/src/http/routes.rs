@@ -121,7 +121,7 @@ const MAIL_PAGE: usize = 50;
 
 async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let scope = urf::store::message::Scope {
+    let scope = messagesd_client::message::Scope {
         operator: call.callsign(),
         sysop: true,
         last_listed: message::Id(0),
@@ -129,7 +129,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
         killed: false,
     };
     let newest = message::Selection::Last(MAIL_PAGE, Box::new(message::Selection::All));
-    let headers = state.stores.messages.select(&newest, &scope).map_err(|e| {
+    let headers = state.messagesd.messages.select(&newest, &scope).map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -489,17 +489,17 @@ mod tests {
     /// The `CancellationToken` is held for the duration of the request so
     /// that the station's background tasks remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let (status, body, _) = get_from(&app_for(&ts), path).await;
         (status, body)
     }
 
-    fn app_for(ts: &urf::test_util::TestStation) -> Router {
+    fn app_for(ts: &messagesd::test_util::TestStation) -> Router {
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
         build_router(state_for(ts), metrics)
     }
 
-    fn state_for(ts: &urf::test_util::TestStation) -> HttpState {
+    fn state_for(ts: &messagesd::test_util::TestStation) -> HttpState {
         HttpState {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             station: super::super::Station {
@@ -512,6 +512,7 @@ mod tests {
             packetd: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
             sessions: userd::test_util::sessions(),
             stores: ts.stores.clone(),
+            messagesd: ts.messagesd.clone(),
             aprs: None,
             bbs: None,
             chat: None,
@@ -527,7 +528,7 @@ mod tests {
 
     #[tokio::test]
     async fn uptime_is_elapsed_time_at_the_http_clock() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_940, 0);
         assert_eq!(state.uptime(state.clock.now()), std::time::Duration::from_secs(60));
@@ -537,7 +538,7 @@ mod tests {
 
     #[tokio::test]
     async fn mail_admin_creates_a_profile_at_the_http_time() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("N7LEM");
         ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
         ts.auth.grant(&operator, urf::identity::Role::Sysop).unwrap();
@@ -627,7 +628,7 @@ mod tests {
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let mut config = urf::test_util::test_config();
         config.storage.data_dir = dir.path().to_path_buf();
-        let (ts, _cancel) = urf::test_util::spawn_station_with_config(config);
+        let (ts, _cancel) = messagesd::test_util::spawn_station_with_config(config);
         let app = app_for(&ts);
 
         assert_eq!(
@@ -643,7 +644,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_reports_uptime_at_the_http_clock_in_seconds() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_939, 750_000_000);
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));

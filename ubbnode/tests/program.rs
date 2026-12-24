@@ -2,11 +2,12 @@
 
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use messagesd::test_util::Listening;
 use station_api::v1;
 use tonic::transport::server::Router;
 
@@ -55,26 +56,37 @@ impl v1::tty_server::Tty for Discipline {
     }
 }
 
-struct Userd(PathBuf);
+struct Directory {
+    userd: PathBuf,
+    messagesd: PathBuf,
+}
+
+impl Directory {
+    fn of(dir: &Path) -> Self {
+        Self { userd: dir.join("userd.sock"), messagesd: dir.join("messagesd.sock") }
+    }
+}
 
 #[tonic::async_trait]
-impl v1::lookup_server::Lookup for Userd {
+impl v1::lookup_server::Lookup for Directory {
     async fn find(
         &self,
         request: tonic::Request<v1::FindRequest>,
     ) -> Result<tonic::Response<v1::FindReply>, tonic::Status> {
-        match request.into_inner().service() {
-            v1::Service::Userd => {
-                let address = urf::dial::Address::Unix(self.0.clone()).to_string();
-                Ok(tonic::Response::new(v1::FindReply { address }))
-            }
-            other => Err(tonic::Status::not_found(other.as_str_name())),
-        }
+        let path = match request.into_inner().service() {
+            v1::Service::Userd => &self.userd,
+            v1::Service::Messagesd => &self.messagesd,
+            other => return Err(tonic::Status::not_found(other.as_str_name())),
+        };
+        let address = urf::dial::Address::Unix(path.clone()).to_string();
+        Ok(tonic::Response::new(v1::FindReply { address }))
     }
 }
 
-fn station() -> tonic::transport::server::Router {
-    tonic::transport::Server::builder().add_service(v1::tty_server::TtyServer::new(Discipline))
+fn station(dir: &Path) -> tonic::transport::server::Router {
+    tonic::transport::Server::builder()
+        .add_service(v1::tty_server::TtyServer::new(Discipline))
+        .add_service(v1::lookup_server::LookupServer::new(Directory::of(dir)))
 }
 
 struct Ubbnode {
@@ -82,6 +94,7 @@ struct Ubbnode {
     heard: Vec<u8>,
     child: Child,
     _serving: std::thread::JoinHandle<()>,
+    _messagesd: Listening,
 }
 
 impl Ubbnode {
@@ -95,6 +108,8 @@ impl Ubbnode {
             ),
         )
         .unwrap();
+        let messagesd = UnixListener::bind(Directory::of(dir).messagesd).unwrap();
+        let _messagesd = Listening::on(messagesd, Path::new(":memory:"));
         let (session, theirs) = UnixStream::pair().unwrap();
         let (ours, station_theirs) = UnixStream::pair().unwrap();
         let theirs = OwnedFd::from(theirs);
@@ -116,7 +131,7 @@ impl Ubbnode {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(urf::test_util::serve_station(station, ours));
         });
-        Self { session, heard: Vec::new(), child, _serving }
+        Self { session, heard: Vec::new(), child, _serving, _messagesd }
     }
 
     fn says(&mut self, needle: &[u8]) -> String {
@@ -158,7 +173,7 @@ fn until(session: &mut UnixStream, heard: &mut Vec<u8>, needle: &[u8]) {
 #[test]
 fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
     let dir = tempfile::tempdir().unwrap();
-    let mut ubbnode = Ubbnode::started(dir.path(), station(), None);
+    let mut ubbnode = Ubbnode::started(dir.path(), station(dir.path()), None);
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("BOGUSCMD\n");
     let said = ubbnode.says(b"BOGUSCMD\nN7LEM > ");
@@ -178,7 +193,7 @@ async fn userd_at(path: &Path) -> Sessions {
 #[test]
 fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("userd.sock");
+    let path = Directory::of(dir.path()).userd;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let sessions = runtime.block_on(userd_at(&path));
     let opening = Opening {
@@ -193,8 +208,7 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
         terminal: true,
     };
     let opened = runtime.block_on(sessions.open(&opening)).unwrap();
-    let station = station().add_service(v1::lookup_server::LookupServer::new(Userd(path)));
-    let mut ubbnode = Ubbnode::started(dir.path(), station, Some(opened.seat.number()));
+    let mut ubbnode = Ubbnode::started(dir.path(), station(dir.path()), Some(opened.seat.number()));
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("USERS\n");
     let said = ubbnode.says(b"\nN7LEM > ");

@@ -23,14 +23,21 @@ pub fn app_modes(
     station: &StationView,
     handles: &Handles,
     stores: &Stores,
+    messagesd: &messagesd_client::Client,
     services: &ServiceHandles,
     auth: &auth::AuthService,
 ) -> AppModes {
     let mut modes = AppModes::new();
-    modes.register(Kind::Node, node::mode::factory(station, handles, stores, services, auth));
+    modes.register(
+        Kind::Node,
+        node::mode::factory(station, handles, stores, messagesd, services, auth),
+    );
     match services.bbs() {
         Some((forward, config)) => {
-            modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config, auth.clone()));
+            modes.register(
+                Kind::Bbs,
+                bbs::mode::factory(stores, messagesd, forward, config, auth.clone()),
+            );
         }
         None if services.bbs_config.is_some() => {
             log::error!(
@@ -169,8 +176,14 @@ mod tests {
         let (conferences, mut fake) = urf::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
-        let modes =
-            app_modes(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
+        let modes = app_modes(
+            &ts.station_view(),
+            &ts.handles(),
+            &ts.store_handles(),
+            &ts.messagesd,
+            &services,
+            &ts.auth,
+        );
         let mut cache = Cache::new();
         let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
         let mut io = MockIo::new();

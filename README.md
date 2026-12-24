@@ -48,16 +48,16 @@ daemon.  An adapter for KISS TNC emulation is also provided.
 
 The workspace's crates, from the bottom:
 
-* `api/modem`, `api/packet`, `api/station`, `api/aprs`,
-  `api/weather`: the gRPC interfaces to a modem (`modem.v1`), to
-  packetd (`packet.v1`), to stationd from the program it runs for a
-  session (`station.v1`), to the APRS daemon, and to a weather
-  service.
+* `api/modem`, `api/packet`, `api/station`, `api/messages`,
+  `api/aprs`, `api/weather`: the gRPC interfaces to a modem
+  (`modem.v1`), to packetd (`packet.v1`), to stationd from the program
+  it runs for a session (`station.v1`), to the message store
+  (`messages.v1`), to the APRS daemon, and to a weather service.
 * `urf`: what every urf program shares: the domain types, the
   station configuration, circuits, the attachment to packetd
   (`urf::packet`), the client of the station socket
   (`urf::station`), the monitor, identity and authentication, the
-  SQLite stores, mail routing and its protocols, telemetry and signal
+  other SQLite stores, mail routing and its protocols, telemetry and signal
   handling.  `urf/protocol` holds the packet-radio frame types the
   programs share, and `urf/term` the terminal line discipline.
 * `internet-utils`: what the servers of the Internet's protocols share:
@@ -78,6 +78,10 @@ The workspace's crates, from the bottom:
 * `chatd`: the chat and CONVERS conferences: who is in each, their links
   to other nodes, and the hub that publishes what is said.  stationd
   runs them in its own process.
+* `messagesd`: the service that keeps the station's messages and its
+  forwarding history, which stationd starts.  `messagesd/client` is the
+  library by which the other programs ask it, with the BBS's operations
+  on the messages.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio

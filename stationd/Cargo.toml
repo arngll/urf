@@ -51,6 +51,7 @@ urf-smtp.workspace = true
 urf-telnet.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
+messagesd-client.workspace = true
 
 anyhow = { workspace = true }
 async-channel.workspace = true
@@ -73,6 +74,7 @@ futures-util.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
 testkit-cargo.workspace = true
+messagesd = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }
 
 

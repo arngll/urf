@@ -18,7 +18,7 @@ use urf::mail::BbsConfig;
 use urf::store::Stores;
 
 use super::{Bbs, Caller, TextUi};
-use urf::mail::bbs::Mail;
+use messagesd_client::bbs::Mail;
 
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
@@ -28,12 +28,13 @@ use urf::mail::bbs::Mail;
 /// operator who is connected.
 pub(crate) fn factory(
     stores: &Stores,
+    messagesd: &messagesd_client::Client,
     forward: urf::mail::forward::Handle,
     config: BbsConfig,
     auth: urf::auth::AuthService,
 ) -> AppModeFactory {
     let mail = Mail {
-        messages: stores.messages.clone(),
+        messages: messagesd.messages.clone(),
         profiles: stores.profiles.clone(),
         forward,
         config,
@@ -86,7 +87,7 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
+        let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
         TextUi::new(t.bbs, t.identity, Caller::User)
     }
 
@@ -98,13 +99,8 @@ mod tests {
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let stores = ts.store_handles();
-        let forward = urf::mail::bbs::tests_support::forward_for(
-            &stores.messages,
-            &stores.profiles,
-            &stores.wp,
-            &stores.hadr,
-        );
-        let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
+        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let make = factory(&stores, &ts.messagesd, forward, make_bbs_config(), ts.auth.clone());
         let mut state = test_state();
 
         let mode = make(&state).await;
@@ -121,13 +117,8 @@ mod tests {
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let stores = ts.store_handles();
-        let forward = urf::mail::bbs::tests_support::forward_for(
-            &stores.messages,
-            &stores.profiles,
-            &stores.wp,
-            &stores.hadr,
-        );
-        let make = factory(&stores, forward, make_bbs_config(), ts.auth.clone());
+        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let make = factory(&stores, &ts.messagesd, forward, make_bbs_config(), ts.auth.clone());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state = State::new(id(caller), Proven::Nothing, id("N7LEM"));

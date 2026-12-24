@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: ISC
+// Copyright (C) 2026 Dan Cross (KZ2X)
+
+syntax = "proto3";
+
+package messages.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service Messages {
+  rpc Create(CreateRequest) returns (CreateReply);
+  rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
+  rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
+  rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
+  rpc List(ListRequest) returns (stream Header);
+  rpc Search(SearchRequest) returns (SearchReply);
+  rpc Mark(MarkRequest) returns (MarkReply);
+  rpc KillEach(KillEachRequest) returns (KillEachReply);
+  rpc CountUnread(CountUnreadRequest) returns (CountUnreadReply);
+  rpc ListUnreadRecipients(ListUnreadRecipientsRequest) returns (ListUnreadRecipientsReply);
+  rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesReply);
+  rpc CountTraffic(CountTrafficRequest) returns (CountTrafficReply);
+  rpc KnowsBid(KnowsBidRequest) returns (KnowsBidReply);
+  rpc GetNextId(GetNextIdRequest) returns (GetNextIdReply);
+  rpc SetNextId(SetNextIdRequest) returns (SetNextIdReply);
+  rpc Purge(PurgeRequest) returns (PurgeReply);
+}
+
+service Queue {
+  rpc List(QueueListRequest) returns (QueueListReply);
+  rpc Enqueue(EnqueueRequest) returns (EnqueueReply);
+  rpc ConfirmSent(ConfirmSentRequest) returns (ConfirmSentReply);
+  rpc UnrouteUnsent(UnrouteUnsentRequest) returns (UnrouteUnsentReply);
+}
+
+service History {
+  rpc Record(RecordRequest) returns (RecordReply);
+  rpc SetHops(SetHopsRequest) returns (SetHopsReply);
+  rpc SelectPartner(SelectPartnerRequest) returns (SelectPartnerReply);
+  rpc DiscardStale(DiscardStaleRequest) returns (DiscardStaleReply);
+  rpc List(HistoryListRequest) returns (HistoryListReply);
+}
+
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  ERROR_REASON_NO_SUCH_MESSAGE = 1;
+  ERROR_REASON_NO_SUCH_ATTACHMENT = 2;
+  ERROR_REASON_NEXT_ID_TAKEN = 3;
+  ERROR_REASON_DUPLICATE_BID = 4;
+  ERROR_REASON_TOO_LARGE = 5;
+}
+
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  MESSAGE_TYPE_PERSONAL = 1;
+  MESSAGE_TYPE_BULLETIN = 2;
+  MESSAGE_TYPE_TRAFFIC = 3;
+}
+
+enum MessageStatus {
+  MESSAGE_STATUS_UNSPECIFIED = 0;
+  MESSAGE_STATUS_NEW = 1;
+  MESSAGE_STATUS_READ = 2;
+  MESSAGE_STATUS_FORWARDED = 3;
+  MESSAGE_STATUS_KILLED = 4;
+  MESSAGE_STATUS_HELD = 5;
+  MESSAGE_STATUS_DELIVERED = 6;
+}
+
+message Destination {
+  oneof destination {
+    StationDestination station = 1;
+    string email = 2;
+  }
+}
+
+message StationDestination {
+  string to = 1;
+  string at = 2;
+}
+
+message AttachmentDescriptor {
+  string name = 1;
+  string content_type = 2;
+  uint64 size = 3;
+}
+
+message NewAttachment {
+  string name = 1;
+  string content_type = 2;
+  bytes data = 3;
+}
+
+message Header {
+  uint32 id = 1;
+  MessageType type = 2;
+  string from = 3;
+  Destination dst = 4;
+  string bid = 5;
+  string subject = 6;
+  uint64 body_length = 7;
+  google.protobuf.Timestamp created = 8;
+  google.protobuf.Timestamp read = 9;
+  google.protobuf.Timestamp forwarded = 10;
+  repeated AttachmentDescriptor attachments = 11;
+  bool killed = 12;
+  bool held = 13;
+  bool delivered = 14;
+}
+
+message CreateRequest {
+  MessageType type = 1;
+  string from = 2;
+  Destination dst = 3;
+  optional string bid = 4;
+  string subject = 5;
+  google.protobuf.Timestamp created = 6;
+  bool held = 7;
+  string body = 8;
+  repeated NewAttachment attachments = 9;
+}
+
+message CreateReply {
+  uint32 id = 1;
+}
+
+message GetHeaderRequest {
+  uint32 id = 1;
+}
+
+message GetHeaderReply {
+  optional Header header = 1;
+}
+
+message ReadBodyRequest {
+  uint32 id = 1;
+}
+
+message ReadBodyReply {
+  string body = 1;
+}
+
+message ReadAttachmentRequest {
+  uint32 id = 1;
+  uint32 index = 2;
+}
+
+message ReadAttachmentReply {
+  bytes data = 1;
+}
+
+message ListRequest {
+  oneof which {
+    PersonalTo personal_to = 1;
+    BulletinsTo bulletins_to = 2;
+    BulletinsAfter bulletins_after = 3;
+    BulletinsSince bulletins_since = 4;
+    Lifetimes expired = 5;
+    Selected selected = 6;
+    Everything everything = 7;
+  }
+}
+
+message PersonalTo {
+  string callsign = 1;
+  uint32 after = 2;
+  uint64 limit = 3;
+}
+
+message BulletinsTo {
+  string category = 1;
+  uint32 after = 2;
+  uint64 limit = 3;
+}
+
+message BulletinsAfter {
+  uint32 id = 1;
+}
+
+message BulletinsSince {
+  google.protobuf.Timestamp created = 1;
+}
+
+message Lifetimes {
+  google.protobuf.Timestamp personal = 1;
+  google.protobuf.Timestamp traffic = 2;
+  google.protobuf.Timestamp bulletin = 3;
+  repeated NamedLifetime bulletin_from = 4;
+  repeated NamedLifetime bulletin_to = 5;
+  repeated NamedLifetime bulletin_at = 6;
+  google.protobuf.Timestamp future = 7;
+}
+
+message NamedLifetime {
+  string name = 1;
+  google.protobuf.Timestamp created = 2;
+}
+
+message Everything {}
+
+message Selected {
+  Selection selection = 1;
+  Scope scope = 2;
+}
+
+message Scope {
+  string operator = 1;
+  bool sysop = 2;
+  uint32 last_listed = 3;
+  google.protobuf.Timestamp now = 4;
+  bool killed = 5;
+}
+
+message Selection {
+  oneof selection {
+    All all = 1;
+    New new = 2;
+    Mine mine = 3;
+    Ids ids = 4;
+    string from = 5;
+    string to = 6;
+    string at = 7;
+    MessageType type = 8;
+    MessageStatus status = 9;
+    Bulletins bulletins = 10;
+    uint32 older_than_days = 11;
+    Date since = 12;
+    Last last = 13;
+    Pair and = 14;
+    Pair or = 15;
+    Selection not = 16;
+    Selection reversed = 17;
+  }
+}
+
+message All {}
+
+message New {}
+
+message Mine {}
+
+message Ids {
+  repeated uint32 ids = 1;
+}
+
+message Bulletins {
+  optional string category = 1;
+}
+
+message Date {
+  int32 year = 1;
+  int32 month = 2;
+  int32 day = 3;
+}
+
+message Last {
+  uint64 count = 1;
+  Selection of = 2;
+}
+
+message Pair {
+  Selection left = 1;
+  Selection right = 2;
+}
+
+message SearchRequest {
+  string text = 1;
+  uint64 skip = 2;
+  uint64 take = 3;
+}
+
+message SearchReply {
+  uint64 total = 1;
+  repeated Header headers = 2;
+}
+
+message MarkRequest {
+  uint32 id = 1;
+  oneof mark {
+    bool killed = 2;
+    bool held = 3;
+    ReadMark read = 4;
+    Delivered delivered = 5;
+  }
+}
+
+message ReadMark {
+  google.protobuf.Timestamp at = 1;
+}
+
+message Delivered {}
+
+message MarkReply {}
+
+message KillEachRequest {
+  repeated uint32 ids = 1;
+}
+
+message KillEachReply {}
+
+message CountUnreadRequest {
+  string callsign = 1;
+}
+
+message CountUnreadReply {
+  uint64 count = 1;
+}
+
+message ListUnreadRecipientsRequest {}
+
+message ListUnreadRecipientsReply {
+  repeated string recipients = 1;
+}
+
+message ListCategoriesRequest {}
+
+message ListCategoriesReply {
+  repeated Category categories = 1;
+}
+
+message Category {
+  string name = 1;
+  uint64 count = 2;
+  uint32 low = 3;
+  uint32 high = 4;
+}
+
+message CountTrafficRequest {}
+
+message CountTrafficReply {
+  uint64 personal = 1;
+  uint64 bulletins = 2;
+  uint64 traffic = 3;
+  uint64 held = 4;
+  uint64 killed = 5;
+}
+
+message KnowsBidRequest {
+  string bid = 1;
+}
+
+message KnowsBidReply {
+  bool known = 1;
+}
+
+message GetNextIdRequest {}
+
+message GetNextIdReply {
+  uint32 id = 1;
+}
+
+message SetNextIdRequest {
+  uint32 id = 1;
+}
+
+message SetNextIdReply {}
+
+message PurgeRequest {
+  google.protobuf.Timestamp now = 1;
+  google.protobuf.Duration bid_age = 2;
+}
+
+message PurgeReply {
+  repeated uint32 purged = 1;
+  uint64 bids_expired = 2;
+}
+
+message QueueListRequest {
+  oneof which {
+    Queued queued = 1;
+    Unrouted unrouted = 2;
+    string pending_for = 3;
+    UnforwardedEmail unforwarded_email = 4;
+  }
+}
+
+message Queued {}
+
+message Unrouted {}
+
+message UnforwardedEmail {
+  optional string relay = 1;
+}
+
+message QueueListReply {
+  repeated uint32 ids = 1;
+}
+
+message EnqueueRequest {
+  uint32 id = 1;
+  repeated string partners = 2;
+  google.protobuf.Timestamp now = 3;
+  bool routed = 4;
+}
+
+message EnqueueReply {}
+
+message ConfirmSentRequest {
+  uint32 id = 1;
+  string partner = 2;
+  google.protobuf.Timestamp now = 3;
+}
+
+message ConfirmSentReply {}
+
+message UnrouteUnsentRequest {}
+
+message UnrouteUnsentReply {
+  repeated uint32 ids = 1;
+}
+
+message RecordRequest {
+  string dst = 1;
+  string partner = 2;
+  google.protobuf.Timestamp now = 3;
+  oneof outcome {
+    DeliveredOutcome delivered = 4;
+    FailedOutcome failed = 5;
+  }
+}
+
+message DeliveredOutcome {
+  google.protobuf.Duration round_trip = 1;
+  uint64 bytes = 2;
+}
+
+message FailedOutcome {
+  google.protobuf.Duration round_trip = 1;
+}
+
+message RecordReply {}
+
+message SetHopsRequest {
+  string dst = 1;
+  string partner = 2;
+  uint32 hops = 3;
+}
+
+message SetHopsReply {}
+
+message SelectPartnerRequest {
+  string dst = 1;
+  google.protobuf.Timestamp now = 2;
+  google.protobuf.Duration reselect = 3;
+}
+
+message SelectPartnerReply {
+  optional string partner = 1;
+}
+
+message DiscardStaleRequest {
+  google.protobuf.Timestamp now = 1;
+  google.protobuf.Duration age = 2;
+}
+
+message DiscardStaleReply {}
+
+message HistoryListRequest {}
+
+message HistoryListReply {
+  repeated DestinationHistory destinations = 1;
+}
+
+message DestinationHistory {
+  string dst = 1;
+  repeated PartnerStats partners = 2;
+  optional string selected = 3;
+}
+
+message PartnerStats {
+  string partner = 1;
+  google.protobuf.Duration round_trip = 2;
+  uint32 successes = 3;
+  uint32 failures = 4;
+  uint64 bytes = 5;
+  uint32 hops = 6;
+}

@@ -15,8 +15,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
+use messagesd_client::message as message_store;
 use urf::config::MailBeaconConfig;
-use urf::store::message as message_store;
 use urf::types::message;
 use urf::types::station;
 
@@ -257,11 +257,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
-        let store = message_store::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
         store.create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain").unwrap();
         store
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
@@ -303,11 +299,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_beacon_goes_out_on_a_port_packetd_names_after_it_starts() {
-        let store = message_store::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
         store
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
             .unwrap();

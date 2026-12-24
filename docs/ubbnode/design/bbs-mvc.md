@@ -19,9 +19,10 @@ node commands, for example, are each a mode that a session can be in.
 
 The BBS is divided into a model, a view and a controller (MVC):
 
-- **Model**: the stores (`urf::store::message::Handle`,
-  `urf::store::profile::Handle`, etc.).
-- **Controller**: `urf::mail::bbs::Bbs`, which carries out operations on
+- **Model**: the message store, which `messagesd` keeps and
+  `messagesd_client::message::Handle` reaches, and the profiles
+  (`urf::store::profile::Handle`).
+- **Controller**: `messagesd_client::bbs::Bbs`, which carries out operations on
   the stores.  Its methods take arguments that are already parsed and
   validated, and return structured data.  It does not know whether the
   UI is text or HTML, and it has no method that takes a line of input.
@@ -93,7 +94,7 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 
 ## Code Locations
 
-- Controller: `urf/src/mail/bbs.rs` for `Bbs`
+- Controller: `messagesd/client/src/bbs.rs` for `Bbs`
 - Views: `bbs::TextUi` (`ubbnode/src/bbs/mod.rs`), and webmail
   (`stationd/src/http/webmail/`)
 - `urf/src/mail/` and `stationd/src/mail/` hold only domain logic:

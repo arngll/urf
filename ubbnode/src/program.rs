@@ -152,9 +152,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let socket = urf::station::Socket::inherited().await?;
     let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty());
 
-    let identities =
-        urf::identity::store::Handle::open(&urf::store::db_path(&config, "identity.db")?)?;
+    let identities = urf::identity::store::Handle::open(&urf::store::db_path(
+        &config.storage.sqlite_data_dir,
+        "identity.db",
+    )?)?;
     let stores = urf::store::open_stores(&config)?;
+    let messagesd = socket.lookup().find(Service::Messagesd).await?;
+    let messagesd = messagesd_client::Client::at(&messagesd)?;
     let identity = urf::identity::Local::new(identities);
     let auth = urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity);
     let forward = urf::station::forward::spawn(socket.channel(), config.clone());
@@ -196,14 +200,15 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         handles.clone(),
         MailHandles {
             clock: urf::types::time::Clock::system(),
-            messages: stores.messages.clone(),
+            messages: messagesd.messages.clone(),
             profiles: stores.profiles.clone(),
             forward,
             identity: auth.identity().clone(),
         },
     );
-    let app_modes =
-        Arc::new(crate::wiring::app_modes(&station, &handles, &stores, &services, &auth));
+    let app_modes = Arc::new(crate::wiring::app_modes(
+        &station, &handles, &stores, &messagesd, &services, &auth,
+    ));
     log::info!("{} by {}: {mode:?}", caller.id, caller.protocol);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);
     session.run().await;

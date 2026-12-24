@@ -32,6 +32,12 @@ pub enum StoreError {
     /// A message with this BID is already known.
     #[error("duplicate BID: {0}")]
     DuplicateBid(message::Bid),
+
+    #[error("a message of {size} bytes is larger than the {limit} a message may be")]
+    TooLarge { size: usize, limit: usize },
+
+    #[error("messagesd: {0}")]
+    Messagesd(String),
 }
 
 pub fn corrupt(what: String) -> rusqlite::Error {

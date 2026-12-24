@@ -361,7 +361,7 @@ pub struct Maker {
 #[derive(Clone)]
 pub struct MailHandles {
     pub clock: urf::types::time::Clock,
-    pub messages: urf::store::message::Handle,
+    pub messages: messagesd_client::message::Handle,
     pub profiles: urf::store::profile::Handle,
     pub forward: urf::mail::forward::Handle,
     pub identity: urf::identity::Local,
@@ -822,7 +822,7 @@ mod tests {
             ts.handles(),
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-                messages: ts.stores.messages.clone(),
+                messages: ts.messagesd.messages.clone(),
                 profiles: ts.stores.profiles.clone(),
                 forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),

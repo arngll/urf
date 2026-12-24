@@ -2,12 +2,11 @@
 
 //! The mail system.
 //!
-//! Provides the BBS (session tracking, command dispatch) and mail
-//! commands.  The message store itself is in `crate::store`, and the
-//! interactive BBS interface is in ubbnode's `bbs` module.
+//! The message store itself is messagesd's, the BBS (session tracking,
+//! command dispatch) is in `messagesd-client`, and the interactive BBS
+//! interface is in ubbnode's `bbs` module.
 
 pub mod abtp;
-pub mod bbs;
 pub mod bbs_config;
 pub mod delivery;
 pub mod didadit;

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: ISC
+
+//! Embedded SQL schema definitions for the message and HADR stores.
+
+pub const MESSAGE_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS message_headers (
+    id              INTEGER PRIMARY KEY,
+    msg_type        TEXT    NOT NULL,
+    from_call       TEXT    NOT NULL,
+    to_call         TEXT    NOT NULL,
+    at_bbs          TEXT    NOT NULL DEFAULT '',
+    bid             TEXT    NOT NULL DEFAULT '',
+    subject         TEXT    NOT NULL DEFAULT '',
+    body_length     INTEGER NOT NULL DEFAULT 0,
+    created         TEXT    NOT NULL,
+    read_at         TEXT,
+    forwarded_at    TEXT,
+    killed          INTEGER NOT NULL DEFAULT 0,
+    held            INTEGER NOT NULL DEFAULT 0,
+    delivered       INTEGER NOT NULL DEFAULT 0,
+    routed_at       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS message_bodies (
+    msg_id  INTEGER PRIMARY KEY REFERENCES message_headers(id),
+    body    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    msg_id       INTEGER NOT NULL REFERENCES message_headers(id),
+    idx          INTEGER NOT NULL,
+    name         TEXT    NOT NULL,
+    content_type TEXT    NOT NULL,
+    size         INTEGER NOT NULL,
+    PRIMARY KEY (msg_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS attachment_data (
+    msg_id  INTEGER NOT NULL,
+    idx     INTEGER NOT NULL,
+    data    BLOB    NOT NULL,
+    PRIMARY KEY (msg_id, idx),
+    FOREIGN KEY (msg_id, idx) REFERENCES attachments(msg_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS msg_bids (
+    bid     TEXT    PRIMARY KEY,
+    created TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS send_queue (
+    remote_id              TEXT    NOT NULL,
+    msg_id                 INTEGER NOT NULL REFERENCES message_headers(id),
+    created                TEXT    NOT NULL,
+    PRIMARY KEY (remote_id, msg_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_headers_to     ON message_headers(to_call);
+CREATE INDEX IF NOT EXISTS idx_headers_from   ON message_headers(from_call);
+CREATE INDEX IF NOT EXISTS idx_headers_killed ON message_headers(killed);
+CREATE INDEX IF NOT EXISTS idx_headers_bid    ON message_headers(bid);
+CREATE INDEX IF NOT EXISTS idx_headers_type   ON message_headers(msg_type);
+CREATE INDEX IF NOT EXISTS idx_send_queue_msg ON send_queue(msg_id);
+CREATE INDEX IF NOT EXISTS idx_headers_to_nocase   ON message_headers(to_call COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_from_nocase ON message_headers(from_call COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_at_nocase   ON message_headers(at_bbs COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_created     ON message_headers(created);
+CREATE INDEX IF NOT EXISTS idx_headers_category    ON message_headers(msg_type, killed, to_call);
+";
+
+pub const HADR_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS partner_stats (
+    dst           TEXT    NOT NULL,
+    partner_call  TEXT    NOT NULL,
+    last_rtt_ms   INTEGER NOT NULL DEFAULT 0,
+    avg_rtt_ms    INTEGER NOT NULL DEFAULT 0,
+    last_attempt  INTEGER NOT NULL DEFAULT 0,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    fail_count    INTEGER NOT NULL DEFAULT 0,
+    total_bytes   INTEGER NOT NULL DEFAULT 0,
+    hops          INTEGER NOT NULL DEFAULT 0,
+    last_updated  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (dst, partner_call)
+);
+
+CREATE TABLE IF NOT EXISTS destination_meta (
+    dst              TEXT PRIMARY KEY,
+    selected_partner TEXT,
+    last_auto_select INTEGER NOT NULL DEFAULT 0
+);
+";

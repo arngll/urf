@@ -8,22 +8,21 @@
 //! command parsing are the responsibility of the UIs, ubbnode's `TextUi`
 //! and stationd's webmail.
 
-use crate::mail::BbsConfig;
-use crate::store::StoreError;
-use crate::store::message as message_store;
-use crate::store::profile;
-use crate::types::message;
-use crate::types::station;
-use crate::types::time::Clock;
-use crate::types::user;
-use crate::types::wp;
 use jiff::Timestamp;
+use urf::mail::BbsConfig;
+use urf::store::StoreError;
+use urf::store::profile;
+use urf::types::message;
+use urf::types::station;
+use urf::types::time::Clock;
+use urf::types::user;
+use urf::types::wp;
 
 #[derive(Clone)]
 pub struct Mail {
-    pub messages: message_store::Handle,
+    pub messages: crate::message::Handle,
     pub profiles: profile::Handle,
-    pub forward: crate::mail::forward::Handle,
+    pub forward: urf::mail::forward::Handle,
     pub config: BbsConfig,
     pub clock: Clock,
 }
@@ -47,15 +46,15 @@ pub struct Bbs {
     /// Last message ID read (for next/previous navigation).
     last_read: message::Id,
     /// Message store handle (cloned, channel-based).
-    messages: message_store::Handle,
+    messages: crate::message::Handle,
     /// Profile store handle (cloned, channel-based).
     profiles: profile::Handle,
     /// White Pages store handle (for profile cross-updates).
-    wp: crate::store::wp::Handle,
+    wp: urf::store::wp::Handle,
     clock: Clock,
     /// The forward task, which routes a stored message to the forward
     /// partners it is addressed for.
-    forward: crate::mail::forward::Handle,
+    forward: urf::mail::forward::Handle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
     /// BBS configuration (sysop calls, filters, etc.).
@@ -180,7 +179,7 @@ impl Bbs {
         self.config.operator.as_ref()
     }
 
-    pub fn password_hash(&self) -> &crate::identity::Params {
+    pub fn password_hash(&self) -> &urf::identity::Params {
         &self.config.password_hash
     }
 
@@ -197,7 +196,7 @@ impl Bbs {
     /// id order.  Each call queries the store, so the result includes
     /// changes made since the last command.
     pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
-        let scope = message_store::Scope {
+        let scope = crate::message::Scope {
             operator: self.operator,
             sysop: self.is_sysop,
             last_listed: self.last_listed,
@@ -336,11 +335,11 @@ impl Bbs {
         Ok(self.wp.lookup(operator)?.map(user::Known::from))
     }
 
-    pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<user::Known>, StoreError> {
+    pub fn known_by(&self, query: &urf::store::Query) -> Result<Vec<user::Known>, StoreError> {
         self.profiles.known_by(query)
     }
 
-    pub fn categories(&self) -> Result<Vec<message_store::Category>, StoreError> {
+    pub fn categories(&self) -> Result<Vec<crate::message::Category>, StoreError> {
         self.messages.categories()
     }
 
@@ -351,10 +350,10 @@ impl Bbs {
     /// the forward task to do that, through [`forward`](Self::forward);
     /// if it never does, the task finds the message on its own timer.
     pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, StoreError> {
-        use crate::mail::delivery::{Accepted, Taking};
-        use crate::mail::forward::Rejection;
+        use crate::delivery::{Accepted, Taking};
+        use urf::mail::forward::Rejection;
         let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
-        let delivery = crate::mail::Delivery {
+        let delivery = urf::mail::Delivery {
             msg_type,
             from: self.operator.as_str().into(),
             dst,
@@ -368,7 +367,7 @@ impl Bbs {
             filters: &self.config.filters,
             sysop: &self.config.sysop,
         };
-        match delivery.accept(&taking, None, self.clock.now()) {
+        match taking.accept(delivery, None, self.clock.now()) {
             Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(id)),
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
@@ -378,7 +377,7 @@ impl Bbs {
     }
 
     /// A handle to the forward task, to tell it that a message was stored.
-    pub fn forward(&self) -> crate::mail::forward::Handle {
+    pub fn forward(&self) -> urf::mail::forward::Handle {
         self.forward.clone()
     }
 
@@ -508,7 +507,7 @@ pub struct Outgoing {
     pub bid: Option<message::Bid>,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<crate::mail::Attachment>,
+    pub attachments: Vec<urf::mail::Attachment>,
 }
 
 impl Outgoing {
@@ -573,197 +572,3 @@ pub fn prefixed(subject: &str, tag: &str) -> String {
         format!("{tag} {subject}")
     }
 }
-
-#[cfg(any(test, feature = "test-util"))]
-pub mod tests_support {
-    use super::*;
-    use crate::test_util::password_hash;
-
-    pub struct TestBbs {
-        pub bbs: Bbs,
-        pub messages: message_store::Handle,
-        pub wp: crate::store::wp::Handle,
-        pub identity: crate::identity::Local,
-    }
-
-    pub fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
-        let memory = std::path::Path::new(":memory:");
-        let messages = message_store::Handle::open(memory, &crate::test_util::test_call()).unwrap();
-        let profiles = profile::Handle::open(memory).unwrap();
-        let wp = profiles.white_pages();
-        let hadr = hadr();
-        let identity: crate::identity::Local =
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory());
-        let forward = forward_for(&messages, &profiles, &wp, &hadr);
-        let bbs = Bbs::new(
-            station::Callsign::of(call).unwrap(),
-            sysop,
-            Mail {
-                messages: messages.clone(),
-                profiles: profiles.clone(),
-                forward,
-                config,
-                clock: Clock::fixed(NOW),
-            },
-        )
-        .unwrap();
-        TestBbs { bbs, messages, wp, identity }
-    }
-
-    /// The moment every test BBS believes it is.
-    pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
-    pub fn bbs_config() -> BbsConfig {
-        BbsConfig {
-            operator: None,
-            data_dir: std::path::PathBuf::new(),
-            otp_keyphrase: None,
-            filters: crate::config::MailFilterConfig::default(),
-            session_timeout: std::time::Duration::from_secs(300),
-            sysop: crate::mail::sysop::Address::default(),
-            password_hash: password_hash(),
-            isp_gateway: false,
-        }
-    }
-
-    pub fn hadr() -> crate::store::hadr::Handle {
-        crate::store::hadr::Handle::open(std::path::Path::new(":memory:")).unwrap()
-    }
-
-    pub fn forward_for(
-        messages: &message_store::Handle,
-        _profiles: &profile::Handle,
-        _wp: &crate::store::wp::Handle,
-        _hadr: &crate::store::hadr::Handle,
-    ) -> crate::mail::forward::Handle {
-        let (commands, received) = tokio::sync::mpsc::channel(16);
-        tokio::spawn(scheduling(messages.clone(), received));
-        crate::mail::forward::Handle::new(commands)
-    }
-
-    fn w1aw() -> crate::types::station::Id {
-        crate::types::station::Id::try_from("W1AW").unwrap()
-    }
-
-    fn partner() -> crate::config::ForwardRemoteConfig {
-        crate::config::ForwardRemoteConfig {
-            to_calls: vec!["W1AW".into()],
-            ..crate::config::ForwardRemoteConfig::new(w1aw())
-        }
-    }
-
-    fn queued_for(
-        messages: &message_store::Handle,
-        ids: &[crate::types::message::Id],
-    ) -> crate::mail::forward::Queuing {
-        use crate::mail::forward::Queued;
-        let now = jiff::Timestamp::constant(1_700_000_000, 0);
-        let queued = ids
-            .iter()
-            .map(|&id| match messages.get_header(id) {
-                Ok(Some(header)) if !header.killed => {
-                    let _ = messages.enqueue_for_remotes(id, vec![w1aw()], now);
-                    Queued::Queued(id)
-                }
-                _ => Queued::NotFound(id),
-            })
-            .collect();
-        crate::mail::forward::Queuing::Queued(queued)
-    }
-
-    fn routed(messages: &message_store::Handle) -> usize {
-        let unrouted = messages.unrouted().unwrap_or_default();
-        for id in &unrouted {
-            let to_w1aw = messages
-                .get_header(*id)
-                .ok()
-                .flatten()
-                .is_some_and(|header| header.dst.columns().to.eq_ignore_ascii_case("W1AW"));
-            let remotes = if to_w1aw { vec![w1aw()] } else { Vec::new() };
-            let _ = messages.enqueue_and_mark_routed(
-                *id,
-                remotes,
-                jiff::Timestamp::constant(1_700_000_000, 0),
-            );
-        }
-        unrouted.len()
-    }
-
-    async fn scheduling(
-        messages: message_store::Handle,
-        mut received_commands: tokio::sync::mpsc::Receiver<crate::mail::forward::Command>,
-    ) {
-        use crate::mail::fbb::proposal::Disposition;
-        use crate::mail::forward::Command;
-        while let Some(command) = received_commands.recv().await {
-            match command {
-                Command::ReceiveMessage { delivery, reply } => {
-                    let _ = reply.send(crate::test_util::stored(&messages, delivery));
-                }
-                Command::Dispositions { proposals, reply } => {
-                    let decided = proposals
-                        .iter()
-                        .map(|proposal| match messages.has_bid(proposal.bid()) {
-                            Ok(true) => Disposition::Reject,
-                            _ => Disposition::Accept,
-                        })
-                        .collect();
-                    let _ = reply.send(decided);
-                }
-                Command::RoutePending { reply } => {
-                    let _ = reply.send(routed(&messages));
-                }
-                Command::Reroute { reply } => {
-                    let _ = reply.send(Ok(routed(&messages)));
-                }
-                Command::IsPartner { remote, reply } => {
-                    let _ = reply.send(remote == w1aw());
-                }
-                Command::TxQueue { reply, .. } => {
-                    let _ = reply.send(Ok(Vec::new()));
-                }
-                Command::Partner { remote, reply } => {
-                    let partner = (remote == w1aw()).then(|| crate::mail::forward::Partner {
-                        config: std::sync::Arc::new(partner()),
-                        queued: messages.pending_for_remote(&remote).map_or(0, |p| p.len()),
-                    });
-                    let _ = reply.send(Ok(partner));
-                }
-                Command::Partners { reply } => {
-                    let _ = reply.send(Ok(Vec::new()));
-                }
-                Command::Offer { remote, reply } => {
-                    let offer = (remote == w1aw())
-                        .then(|| crate::mail::fbb::sid::Offer::to(Some(&partner())));
-                    let _ = reply.send(offer);
-                }
-                Command::ForwardNow { remote, reply } => {
-                    let called = if remote == w1aw() {
-                        crate::mail::forward::Called::Started
-                    } else {
-                        crate::mail::forward::Called::NotAPartner
-                    };
-                    let _ = reply.send(called);
-                }
-                Command::QueueFor { remote, msg_ids, reply } => {
-                    let queuing = if remote == w1aw() {
-                        queued_for(&messages, &msg_ids)
-                    } else {
-                        crate::mail::forward::Queuing::NotAPartner
-                    };
-                    let _ = reply.send(Ok(queuing));
-                }
-                Command::RunHousekeeping { reply } => {
-                    let _ = reply.send(crate::mail::forward::HousekeepingResult::default());
-                }
-                Command::SessionEnded { reply, .. } => {
-                    let _ = reply.send(());
-                }
-                Command::ConfirmSent { .. } | Command::Reached { .. } => {}
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;

@@ -44,7 +44,7 @@ parsed_once! {
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
     pub sessions: Option<userd_client::sessions::Sessions>,
-    pub hadr: urf::store::hadr::Handle,
+    pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
     pub forward: Option<urf::mail::forward::Handle>,
     pub capture: urf::monitor::Capture,
@@ -185,7 +185,7 @@ mod tests {
     ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
-        let hadr = urf::store::open_stores(&config).expect("open test stores").hadr;
+        let hadr = messagesd::test_util::served().client.hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             aprs: None,

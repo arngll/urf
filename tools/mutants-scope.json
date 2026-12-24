@@ -1,4 +1,10 @@
 {
+  "messagesd": [
+    "messagesd/src/**"
+  ],
+  "messagesd-client": [
+    "messagesd/client/src/**"
+  ],
   "packetd": [
     "packetd/src/**"
   ],

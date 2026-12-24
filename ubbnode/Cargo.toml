@@ -25,6 +25,7 @@ thiserror.workspace = true
 urf.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
+messagesd-client.workspace = true
 unicode-width.workspace = true
 winnow.workspace = true
 
@@ -44,6 +45,7 @@ testkit = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 proptest.workspace = true
+messagesd = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 

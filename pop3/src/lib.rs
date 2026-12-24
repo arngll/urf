@@ -292,7 +292,7 @@ pub async fn start_pop3_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: urf::store::message::Handle,
+    messages: messagesd_client::message::Handle,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "POP3").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
@@ -306,7 +306,7 @@ async fn handle_pop3_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -351,7 +351,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a urf::store::message::Handle,
+    messages: &'a messagesd_client::message::Handle,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -376,7 +376,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
-        let limit = urf::store::message::LIST_LIMIT;
+        let limit = messagesd_client::message::LIST_LIMIT;
         let headers = self.messages.list_for_user(operator, message::Id(0), limit)?;
         let entries = headers
             .iter()
@@ -632,8 +632,8 @@ mod tests {
         let mut session = connected();
         assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
     }
-    fn a_station_with_one_message_for_k1abc() -> (urf::test_util::TestStation, message::Id) {
-        let (station, _cancel) = urf::test_util::spawn_station();
+    fn a_station_with_one_message_for_k1abc() -> (messagesd::test_util::TestStation, message::Id) {
+        let (station, _cancel) = messagesd::test_util::spawn_station();
         let header = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
@@ -641,7 +641,7 @@ mod tests {
             "Test",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        let id = station.stores.messages.create_message(header, "hello").unwrap();
+        let id = station.messagesd.messages.create_message(header, "hello").unwrap();
         (station, id)
     }
 
@@ -650,8 +650,12 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server =
-            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
+        let server = handle_pop3_connection(
+            near,
+            &station.auth,
+            &station.my_id,
+            &station.messagesd.messages,
+        );
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -668,16 +672,16 @@ mod tests {
              +OK Message 1 deleted\r\n\
              +OK Goodbye\r\n"
         );
-        assert!(station.stores.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(station.messagesd.messages.get_header(id).unwrap().unwrap().killed);
     }
 
     #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
-        let (station, _cancel) = urf::test_util::spawn_station();
+        let (station, _cancel) = messagesd::test_util::spawn_station();
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages)
+        handle_pop3_connection(near, &station.auth, &station.my_id, &station.messagesd.messages)
             .await
             .unwrap();
         let mut heard = String::new();
@@ -690,8 +694,12 @@ mod tests {
         let (station, _id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server =
-            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
+        let server = handle_pop3_connection(
+            near,
+            &station.auth,
+            &station.my_id,
+            &station.messagesd.messages,
+        );
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nLIST 1\r\nRETR 1\r\nQUIT\r\n")
                 .await
@@ -729,8 +737,12 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server =
-            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
+        let server = handle_pop3_connection(
+            near,
+            &station.auth,
+            &station.my_id,
+            &station.messagesd.messages,
+        );
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -741,7 +753,7 @@ mod tests {
         };
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
-        assert!(!station.stores.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(!station.messagesd.messages.get_header(id).unwrap().unwrap().killed);
     }
     #[test]
     fn a_user_that_is_not_a_callsign_is_refused_before_the_password() {

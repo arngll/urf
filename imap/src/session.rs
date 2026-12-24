@@ -259,17 +259,21 @@ impl Session {
 
 /// Load messages for a mailbox from the store.
 pub(crate) fn load_mailbox(
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
     operator: &station::Callsign,
     mailbox: &Mailbox,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
     let headers = match mailbox {
-        Mailbox::Inbox => {
-            messages.list_for_user(operator, message::Id(0), urf::store::message::LIST_LIMIT)?
-        }
-        Mailbox::Bulletins(category) => {
-            messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT)?
-        }
+        Mailbox::Inbox => messages.list_for_user(
+            operator,
+            message::Id(0),
+            messagesd_client::message::LIST_LIMIT,
+        )?,
+        Mailbox::Bulletins(category) => messages.list_bulletins(
+            category,
+            message::Id(0),
+            messagesd_client::message::LIST_LIMIT,
+        )?,
     };
 
     Ok(headers
@@ -283,7 +287,7 @@ pub(crate) fn load_mailbox(
 
 /// List available mailboxes (INBOX + bulletin categories).
 pub(crate) fn list_mailboxes(
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
     let categories = messages.categories()?;
     Ok(std::iter::once(Mailbox::Inbox)
@@ -575,11 +579,7 @@ mod tests {
 
     #[test]
     fn load_inbox_returns_personal_messages() {
-        let store = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
 
         let hdr = test_message("W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
@@ -600,11 +600,7 @@ mod tests {
 
     #[test]
     fn load_mailbox_bulletin_category() {
-        let store = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
 
         let mut hdr = test_message("W1AW", "WX", "Weather report");
         hdr.msg_type = message::Type::Bulletin;
@@ -651,11 +647,7 @@ mod tests {
 
     #[test]
     fn list_mailboxes_includes_inbox_and_categories() {
-        let store = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
 
         let mut hdr = test_message("W1AW", "WX", "Weather");
         hdr.msg_type = message::Type::Bulletin;
@@ -674,11 +666,7 @@ mod tests {
 
     #[test]
     fn a_category_with_only_killed_bulletins_is_no_mailbox() {
-        let store = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
         for category in ["WX", "OLD"] {
             let mut hdr = test_message("W1AW", category, "Bulletin");
             hdr.msg_type = message::Type::Bulletin;
@@ -694,11 +682,7 @@ mod tests {
 
     #[test]
     fn list_mailboxes_empty_store() {
-        let store = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let store = messagesd::test_util::served().client.messages;
         let mailboxes = list_mailboxes(&store).unwrap();
         assert_eq!(mailboxes, vec![Mailbox::Inbox]);
     }

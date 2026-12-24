@@ -32,6 +32,12 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.isp.as_ref().map(isp));
     nodes.extend(cfg.ttylink.as_ref().map(ttylink));
     nodes.extend(cfg.userd.clone());
+    nodes.extend(
+        cfg.messagesd
+            .storage
+            .as_deref()
+            .map(|dir| block("messagesd", vec![value("storage", path(dir))])),
+    );
     document(nodes)
 }
 

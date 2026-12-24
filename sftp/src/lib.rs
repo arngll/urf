@@ -22,7 +22,7 @@ use russh_sftp::protocol::{
     Version,
 };
 
-use urf::store::message;
+use messagesd_client::message;
 use urf::types::station;
 
 use internet_utils::files;

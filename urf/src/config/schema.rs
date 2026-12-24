@@ -123,6 +123,8 @@ static TNC: Section = Section {
 
 static USERD: Section = Section { keys: &[] };
 
+static MESSAGESD: Section = Section { keys: &[key("storage", Type::Value)] };
+
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 static OPERATOR: Section = Section {
@@ -394,6 +396,7 @@ pub(crate) static STATION: Section = Section {
         key("isp", Type::Block(&ISP)),
         key("ttylink", Type::Block(&TTYLINK)),
         key("userd", Type::Block(&USERD)),
+        key("messagesd", Type::Block(&MESSAGESD)),
     ],
 };
 

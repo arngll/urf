@@ -23,18 +23,18 @@ use crate::mail::housekeeping;
 use crate::mail::housekeeping::HousekeepingConfig;
 use crate::mail::r_line;
 use crate::mail::routing;
+use messagesd_client::delivery::{Accepted, Taking};
+use messagesd_client::message as message_store;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailFilterConfig;
 use urf::mail::Delivery;
-use urf::mail::delivery::{Accepted, Taking};
 use urf::mail::fbb::proposal::Proposal;
 use urf::mail::filters;
 use urf::mail::forward::{HousekeepingResult, Partner, Rejection};
 use urf::mail::session::TxEntry;
 use urf::mail::sysop::Hold;
 use urf::store::StoreError;
-use urf::store::message as message_store;
 use urf::store::profile;
 use urf::store::wp;
 use urf::types::message;
@@ -184,7 +184,7 @@ impl Forwarding {
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not
         // consider either of them again.
-        store.enqueue_and_mark_routed(msg.id, remote_ids.clone(), now)?;
+        store.enqueue_and_mark_routed(msg.id, &remote_ids, now)?;
         Ok(remote_ids)
     }
 
@@ -290,7 +290,7 @@ impl Forwarding {
     ) -> Result<message::Id, Rejection> {
         let traveled = self.traveled(&delivery.body, now);
         let taking = Taking { store, filters: &self.filters, sysop: &self.sysop };
-        delivery.accept(&taking, traveled, now).map(Accepted::id)
+        taking.accept(delivery, traveled, now).map(Accepted::id)
     }
 
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {

@@ -89,9 +89,9 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
 }
 
 async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let msg_count = state.stores.messages.message_count()?;
+    let msg_count = state.messagesd.messages.message_count()?;
     let user_count = state.stores.profiles.profile_count()?;
-    let next_id = state.stores.messages.next_id()?;
+    let next_id = state.messagesd.messages.next_id()?;
     Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
 
@@ -108,7 +108,7 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page
     let partners = partners(&state).await?;
     let fwd_queues: Vec<(station::Id, usize)> =
         partners.iter().map(|(id, partner)| (*id, partner.queued)).collect();
-    let msg_count = state.stores.messages.message_count()?;
+    let msg_count = state.messagesd.messages.message_count()?;
     Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
 }
 
@@ -137,7 +137,7 @@ async fn handle_msg_list(
     let filter = params.filter;
     let page_size = 50usize;
     let skip = (page_num - 1).saturating_mul(page_size);
-    let found = state.stores.messages.search(&filter, skip, page_size)?;
+    let found = state.messagesd.messages.search(&filter, skip, page_size)?;
     let entries: Vec<&message::Header> = found.headers.iter().collect();
     Ok(pages::page_msg_list(
         state.station.bbs_id(),
@@ -151,7 +151,7 @@ async fn handle_msg_list(
 
 fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Error> {
     state
-        .stores
+        .messagesd
         .messages
         .get_header(msg_id)?
         .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
@@ -159,7 +159,7 @@ fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Err
 
 fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<(message::Header, String), Error> {
     let header = header(state, msg_id)?;
-    let body = state.stores.messages.read_body(msg_id)?;
+    let body = state.messagesd.messages.read_body(msg_id)?;
     Ok((header, body))
 }
 
@@ -192,9 +192,9 @@ async fn handle_msg_action(
     axum::Form(form): axum::Form<MsgActionForm>,
 ) -> Page {
     match form.action {
-        Action::Kill => state.stores.messages.kill_message(msg_id)?,
-        Action::Hold => state.stores.messages.hold_message(msg_id)?,
-        Action::Unhold => state.stores.messages.unhold_message(msg_id)?,
+        Action::Kill => state.messagesd.messages.kill_message(msg_id)?,
+        Action::Hold => state.messagesd.messages.hold_message(msg_id)?,
+        Action::Unhold => state.messagesd.messages.unhold_message(msg_id)?,
     }
     let (header, body) = msg_detail(&state, msg_id)?;
     Ok(pages::page_msg_detail(state.station.bbs_id(), &header, &body))
@@ -207,7 +207,7 @@ async fn handle_msg_download(
     Path(msg_id): Path<message::Id>,
 ) -> Result<Response, Error> {
     let header = header(&state, msg_id)?;
-    let body = state.stores.messages.read_body(msg_id)?;
+    let body = state.messagesd.messages.read_body(msg_id)?;
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
         header.from,
@@ -241,7 +241,7 @@ async fn handle_msg_attachment(
             "/mail-admin/msgs",
         ));
     };
-    let data = state.stores.messages.read_attachment(msg_id, idx)?;
+    let data = state.messagesd.messages.read_attachment(msg_id, idx)?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, crate::http::attachment_disposition(&attachment.name))
@@ -491,7 +491,7 @@ async fn handle_next_save(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<NextForm>,
 ) -> Page {
-    match state.stores.messages.set_next_id(message::Id(form.next)) {
+    match state.messagesd.messages.set_next_id(message::Id(form.next)) {
         Ok(()) => Ok(pages::page_saved("Next message number", state.station.bbs_id())),
         Err(StoreError::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
             state.station.bbs_id(),

@@ -9,9 +9,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
+use messagesd_client::message as message_store;
 use urf::config::LifetimeOverride;
 use urf::mail::sysop;
-use urf::store::message as message_store;
 use urf::types::message;
 
 /// Configuration for housekeeping lifetimes.
@@ -75,7 +75,7 @@ impl HousekeepingConfig {
 }
 
 /// Generate a traffic report showing per-type message counts.
-pub(crate) fn generate_traffic_report(traffic: &urf::store::message::Traffic) -> String {
+pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traffic) -> String {
     format!(
         "Traffic Report:\n  Personal: {}\n  Bulletins: {}\n  Traffic: {}\n  Held: {}\n  Killed: {}\n  Total: {}\n",
         traffic.personal,
@@ -188,11 +188,8 @@ mod tests {
         config: &HousekeepingConfig,
         now: Timestamp,
     ) -> Expiry {
-        let store = message_store::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let served = messagesd::test_util::served();
+        let store = served.client.messages;
         for header in headers {
             let new = message::New {
                 msg_type: header.msg_type,
@@ -206,7 +203,7 @@ mod tests {
             };
             let id = store.create_message(new, "").unwrap();
             assert_eq!(id, header.id, "headers are numbered from 1 in order");
-            store.set_times(id, header.read_at, header.forwarded_at).unwrap();
+            served.stores.messages.set_times(id, header.read_at, header.forwarded_at).unwrap();
             if header.killed {
                 store.kill_by_ids(&[id]).unwrap();
             }

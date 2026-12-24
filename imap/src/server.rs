@@ -43,7 +43,7 @@ pub async fn start_imap_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: urf::store::message::Handle,
+    messages: messagesd_client::message::Handle,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "IMAP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
@@ -75,7 +75,7 @@ async fn run_imap_session(
     mut stream: Stream,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error> {
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
@@ -134,7 +134,7 @@ struct Connection<'a> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a urf::store::message::Handle,
+    messages: &'a messagesd_client::message::Handle,
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;
@@ -1033,12 +1033,12 @@ mod tests {
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
-    fn connection(ts: &urf::test_util::TestStation) -> Connection<'_> {
+    fn connection(ts: &messagesd::test_util::TestStation) -> Connection<'_> {
         connection_as(ts, "W1AW", Login { sysop: false })
     }
 
     fn connection_as<'a>(
-        ts: &'a urf::test_util::TestStation,
+        ts: &'a messagesd::test_util::TestStation,
         call: &str,
         login: Login,
     ) -> Connection<'a> {
@@ -1048,7 +1048,7 @@ mod tests {
             session: Session::new(),
             auth: &ts.auth,
             node_id: &ts.my_id,
-            messages: &ts.stores.messages,
+            messages: &ts.messagesd.messages,
         };
         conn.session.authenticate(urf::test_util::who(call), login);
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite);
@@ -1075,12 +1075,12 @@ mod tests {
         selected_flags(conn)
     }
 
-    fn create_message(ts: &urf::test_util::TestStation) -> message::Id {
+    fn create_message(ts: &messagesd::test_util::TestStation) -> message::Id {
         create(ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text")
     }
 
     fn create(
-        ts: &urf::test_util::TestStation,
+        ts: &messagesd::test_util::TestStation,
         (from, to): (&str, &str),
         subject: &str,
         second: i64,
@@ -1088,16 +1088,16 @@ mod tests {
     ) -> message::Id {
         let created = jiff::Timestamp::from_second(second).unwrap();
         let new = urf::test_util::new_message(message::Type::Personal, from, to, subject, created);
-        ts.stores.messages.create_message(new, body).unwrap()
+        ts.messagesd.messages.create_message(new, body).unwrap()
     }
 
-    fn read_at(ts: &urf::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
-        ts.stores.messages.get_header(id).unwrap().unwrap().read_at
+    fn read_at(ts: &messagesd::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
+        ts.messagesd.messages.get_header(id).unwrap().unwrap().read_at
     }
 
     #[tokio::test]
     async fn imap_records_read_at_the_connection_time() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         conn.store(
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_add_seen_reports_seen() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
@@ -1124,9 +1124,9 @@ mod tests {
 
     #[tokio::test]
     async fn store_add_seen_keeps_the_first_read_time() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.stores.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
@@ -1136,9 +1136,9 @@ mod tests {
 
     #[tokio::test]
     async fn store_remove_seen_marks_unread() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.stores.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Remove, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![]);
@@ -1148,9 +1148,9 @@ mod tests {
 
     #[tokio::test]
     async fn store_replace_without_seen_marks_unread() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.stores.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Deleted)]);
@@ -1160,7 +1160,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_replace_with_seen_marks_read() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Replace, &[Flag::Seen]);
@@ -1192,7 +1192,7 @@ mod tests {
 
     #[tokio::test]
     async fn select_answers_that_the_mailbox_is_read_write() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1210,7 +1210,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_mailbox_opened_with_examine_cannot_be_changed() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1230,11 +1230,11 @@ mod tests {
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 NO Mailbox is read-only\r\n");
         assert_eq!(answer(&mut conn, "A5 CLOSE"), "A5 OK CLOSE completed\r\n");
-        let header = ts.stores.messages.get_header(id).unwrap().unwrap();
+        let header = ts.messagesd.messages.get_header(id).unwrap().unwrap();
         assert_eq!((header.read_at, header.killed), (None, false));
     }
 
-    fn create_bulletin(ts: &urf::test_util::TestStation) -> message::Id {
+    fn create_bulletin(ts: &messagesd::test_util::TestStation) -> message::Id {
         let new = urf::test_util::new_message(
             message::Type::Bulletin,
             "N7LEM",
@@ -1242,12 +1242,12 @@ mod tests {
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.stores.messages.create_message(new, "Sunny").unwrap()
+        ts.messagesd.messages.create_message(new, "Sunny").unwrap()
     }
 
     #[tokio::test]
     async fn list_and_lsub_give_the_mailboxes_that_the_pattern_matches() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_bulletin(&ts);
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1283,7 +1283,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_with_an_empty_pattern_gives_the_hierarchy_delimiter() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let mut conn = connection(&ts);
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" \"\""),
@@ -1293,7 +1293,7 @@ mod tests {
 
     #[tokio::test]
     async fn noop_and_check_tell_of_mail_that_came_and_messages_that_went() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let first = create_message(&ts);
         create_message(&ts);
         let mut conn = connection(&ts);
@@ -1301,7 +1301,7 @@ mod tests {
         answer(&mut conn, "A3 STORE 2 +FLAGS (\\Deleted)");
         create_message(&ts);
         assert_eq!(answer(&mut conn, "A4 NOOP"), "* 3 EXISTS\r\nA4 OK NOOP completed\r\n");
-        ts.stores.messages.kill_message(first).unwrap();
+        ts.messagesd.messages.kill_message(first).unwrap();
         assert_eq!(answer(&mut conn, "A5 CHECK"), "* 1 EXPUNGE\r\nA5 OK CHECK completed\r\n");
         assert_eq!(
             answer(&mut conn, "A6 FETCH 1:* (UID FLAGS)"),
@@ -1313,7 +1313,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_and_close_need_a_mailbox_and_noop_does_not() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let mut conn = connection(&ts);
         assert_eq!(answer(&mut conn, "A2 CLOSE"), "A2 OK CLOSE completed\r\n");
         assert_eq!(answer(&mut conn, "A3 CLOSE"), "A3 BAD No mailbox selected\r\n");
@@ -1323,7 +1323,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_select_that_fails_leaves_no_mailbox_selected() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(answer(&mut conn, "A2 SELECT Sent"), "A2 NO No such mailbox\r\n");
@@ -1332,7 +1332,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_client_asks_that_this_server_does_not_do_is_no() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
         for command in ["CREATE Sent", "DELETE Sent", "RENAME Sent Old"] {
@@ -1356,7 +1356,7 @@ mod tests {
 
     #[tokio::test]
     async fn append_reads_its_message_and_is_no() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let mut conn = connection(&ts);
         assert_eq!(answer(&mut conn, "A2 APPEND INBOX {4}"), "+ ...\r\n");
         assert_eq!(answer(&mut conn, "text"), "A2 NO Messages cannot be added to a mailbox\r\n");
@@ -1364,7 +1364,7 @@ mod tests {
 
     #[tokio::test]
     async fn uid_store_answers_with_the_uid() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
         create_message(&ts);
         let mut conn = connection(&ts);
@@ -1376,7 +1376,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_envelope_has_the_subject_as_the_header_writes_it() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create(&ts, ("N7LEM", "W1AW"), "Übung", 1_700_000_000, "text");
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1394,7 +1394,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_bulletin(&ts);
         let mut conn = connection(&ts);
         answer(&mut conn, "A2 SELECT Bulletins/WX");
@@ -1404,12 +1404,12 @@ mod tests {
              A3 NO Only its sender, its recipient or the sysop may delete a message\r\n"
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 OK EXPUNGE completed\r\n");
-        assert!(!ts.stores.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(!ts.messagesd.messages.get_header(id).unwrap().unwrap().killed);
     }
 
     #[tokio::test]
     async fn the_sysop_deletes_a_bulletin_another_sent() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_bulletin(&ts);
         let mut conn = connection_as(&ts, "W1AW", Login { sysop: true });
         answer(&mut conn, "A2 SELECT Bulletins/WX");
@@ -1418,7 +1418,7 @@ mod tests {
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n");
-        assert!(ts.stores.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(ts.messagesd.messages.get_header(id).unwrap().unwrap().killed);
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
@@ -1663,7 +1663,7 @@ mod tests {
     }
 
     async fn assert_fetched(items: &str, expected: &str) {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1705,7 +1705,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_header_and_the_size_count_the_charset_of_a_body_beyond_ascii() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "Grüße");
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1803,7 +1803,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_body_is_sent_and_counted_with_crlf_at_the_end_of_each_line() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create(&ts, ("N7LEM", "W1AW"), "Lines", 1_700_000_000, "one\ntwo\r\n");
         let mut conn = connection(&ts);
         assert_eq!(
@@ -1817,7 +1817,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetching_a_body_without_peek_sets_seen() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         answer(&mut conn, "A2 FETCH 1 (BODY.PEEK[] RFC822.HEADER RFC822.SIZE BODY BODYSTRUCTURE)");
@@ -1835,7 +1835,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetching_a_body_from_a_mailbox_opened_with_examine_leaves_it_unseen() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         answer(&mut conn, "A2 EXAMINE INBOX");
@@ -1848,7 +1848,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_bulletin_is_seen_only_in_the_session_that_read_it() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_bulletin(&ts);
         let mut conn = connection(&ts);
         let selected = "* 1 EXISTS\r\n\
@@ -1871,10 +1871,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_fetch_that_could_not_read_a_message_is_no() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         create_message(&ts);
-        ts.stores.messages.drop_body_for_tests(id).unwrap();
+        ts.store.messages.drop_body_for_tests(id).unwrap();
         let mut conn = connection(&ts);
         assert_eq!(
             answer(&mut conn, "A2 FETCH 1:2 RFC822.SIZE"),
@@ -1884,12 +1884,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_answers_with_the_messages_that_match_every_key() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
         create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text");
         let seen = create(&ts, ("VK2DOT", "W1AW"), "Übung", 1_700_172_800, "Guten Morgen\nund Tag");
         create(&ts, ("N7LEM", "W1AW"), "Lunch", 1_700_518_400, "At noon");
-        ts.stores.messages.mark_read(seen, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(seen, EARLIER).unwrap();
         let mut conn = connection(&ts);
         answer(&mut conn, "A2 STORE 3 +FLAGS (\\Deleted)");
         for (keys, found) in [
@@ -1938,7 +1938,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_in_a_charset_the_server_does_not_know_is_no() {
-        let (ts, _cancel) = urf::test_util::spawn_station();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(

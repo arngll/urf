@@ -367,7 +367,7 @@ fn refused<T: std::fmt::Debug>(reply: Result<T, Status>) -> String {
 }
 
 fn wire_note() -> v1::CreateRequest {
-    wire::create(&note("VK2DOT", "Lunch"), "noon", &[])
+    wire::create(note("VK2DOT", "Lunch"), "noon", &[])
 }
 
 #[test]

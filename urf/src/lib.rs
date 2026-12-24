@@ -14,14 +14,14 @@
 //!   signals.
 //! - [`config`]: the station configuration and its KDL parser.
 //! - [`store`], [`identity`], [`auth`]: the SQLite
-//!   actor with the message, profile, WP, HADR and MHEARD stores; who a
-//!   caller is, and logging them in.
+//!   actor with the profile, WP and MHEARD stores; who a caller is, and
+//!   logging them in.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
 //! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`]: the chat
 //!   and CONVERS wire formats; the client of aprsd; mail delivery and
-//!   filters, the BBS, and the FBB, B1/B2, ABTP and DIDADIT protocols;
+//!   filters, and the FBB, B1/B2, ABTP and DIDADIT protocols;
 //!   and the station's attachment to packetd.
 //! - [`station`]: the client of the station socket that stationd gives
 //!   each program it spawns.

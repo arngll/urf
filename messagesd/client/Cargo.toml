@@ -1,0 +1,28 @@
+[package]
+name = "messagesd-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The client of messagesd: the message store, the forwarding history, and the BBS over them"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+jiff.workspace = true
+log.workspace = true
+messages-api.workspace = true
+prost-types.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-types.workspace = true
+urf.workspace = true
+
+[dev-dependencies]
+messagesd = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
+prost.workspace = true
+tempfile.workspace = true
+urf = { workspace = true, features = ["test-util"] }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::{SignedDuration, Timestamp};
+use messagesd_client::message::Scope;
 use rusqlite::types::Value;
 
-use crate::types::message::{self, Selection};
-use crate::types::station;
+use urf::types::message::{self, Selection};
 
 macro_rules! address {
     ($column:expr) => {
@@ -53,15 +53,6 @@ const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE
 const READABLE: &str = concat!("(msg_type = 'B' OR ", from_station!(), " OR ", to_station!(), ")");
 
 const AMONG: &str = "id IN (SELECT value FROM json_each(?))";
-
-#[derive(Debug, Clone)]
-pub struct Scope {
-    pub operator: station::Callsign,
-    pub sysop: bool,
-    pub last_listed: message::Id,
-    pub now: Timestamp,
-    pub killed: bool,
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct Filter {
@@ -146,7 +137,7 @@ fn last(n: usize, of: &Clause, base: &Filter) -> Clause {
         "id IN (SELECT id FROM message_headers WHERE {} AND ({}) ORDER BY id {order} LIMIT ?)",
         base.sql, of.filter.sql
     );
-    let limit = Value::from(crate::store::param_usize(n));
+    let limit = Value::from(urf::store::param_usize(n));
     let params = [base.params.clone(), of.filter.params.clone(), vec![limit]].concat();
     Clause { filter: Filter { sql, params }, descending: of.descending }
 }
@@ -217,17 +208,16 @@ fn among(ids: impl Iterator<Item = message::Id>) -> Filter {
 
 fn older_than(days: u32, now: Timestamp) -> Filter {
     match now.checked_sub(SignedDuration::from_hours(24 * i64::from(days))) {
-        Ok(before) => Filter::new("created < ?", vec![text(&crate::store::db_timestamp(before))]),
+        Ok(before) => Filter::new("created < ?", vec![text(&urf::store::db_timestamp(before))]),
         Err(_) => Filter::never(),
     }
 }
 
 fn since(date: jiff::civil::Date) -> Filter {
     match date.to_zoned_datetime(jiff::tz::TimeZone::UTC) {
-        Ok(midnight) => Filter::new(
-            "created >= ?",
-            vec![text(&crate::store::db_timestamp(midnight.timestamp()))],
-        ),
+        Ok(midnight) => {
+            Filter::new("created >= ?", vec![text(&urf::store::db_timestamp(midnight.timestamp()))])
+        }
         Err(_) => Filter::never(),
     }
 }
@@ -235,3 +225,6 @@ fn since(date: jiff::civil::Date) -> Filter {
 fn text(word: &str) -> Value {
     Value::Text(word.to_owned())
 }
+
+#[cfg(test)]
+mod laws;

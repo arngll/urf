@@ -12,12 +12,12 @@ use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use messagesd_client::message as message_store;
 use urf::circuit::{self, Circuit, Sender};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::packetd::ProtocolError;
 use urf::session::{Answered, Established, Info, Router};
-use urf::store::message as message_store;
 use urf::transport::{Address, CircuitId, Endpoint, Protocol};
 use urf::types::circuit::{Close, Received, Sent};
 use urf::types::message;
@@ -379,8 +379,9 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let config = Arc::new(station_config(me, peer, forwarding));
-    let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+    let urf::store::Stores { profiles, wp, mheard } =
         urf::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
+    let messagesd = messagesd::test_util::served_at(&me).client;
     let identity = identity(air, peer, forwarding, n).await;
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
@@ -392,13 +393,13 @@ async fn station(
     });
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
-    let stores = urf::store::Stores { messages, profiles, wp, hadr, mheard };
     let forward = crate::forward::task::spawn_forward_task(
         crate::forward::task::Setup {
             clock: clock.clone(),
             forwarding: crate::mail::Forwarding::from_station_config(&config, me),
             housekeeping: crate::mail::HousekeepingConfig::default(),
-            stores: stores.clone(),
+            stores: urf::store::Stores { profiles, wp, mheard },
+            messagesd: messagesd.clone(),
             autofwd: urf::config::AutofwdConfig::default(),
             maint_interval: None,
             packet: packet.clone(),
@@ -410,7 +411,7 @@ async fn station(
     );
     let router: Arc<dyn Router> =
         Arc::new(Answerer { me, abtp: abtp_id(&me), forward: forward.clone(), identity });
-    (Station { id: me, messages: stores.messages, forward, line, router }, cancel)
+    (Station { id: me, messages: messagesd.messages, forward, line, router }, cancel)
 }
 
 fn station_config(

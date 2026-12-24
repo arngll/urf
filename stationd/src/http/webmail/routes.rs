@@ -21,17 +21,17 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use urf::mail::bbs::Attached;
+use messagesd_client::bbs::Attached;
 
-use urf::mail::bbs::Bbs;
+use messagesd_client::bbs::Bbs;
 
-use urf::mail::bbs::KillResult;
+use messagesd_client::bbs::KillResult;
 
-use urf::mail::bbs::Outgoing;
+use messagesd_client::bbs::Outgoing;
 
-use urf::mail::bbs::Read;
+use messagesd_client::bbs::Read;
 
-use urf::mail::bbs::SendResult;
+use messagesd_client::bbs::SendResult;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -76,7 +76,7 @@ struct WebMailState {
     clock: urf::types::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
-    messages: urf::store::message::Handle,
+    messages: messagesd_client::message::Handle,
     profiles: urf::store::profile::Handle,
     auth: urf::auth::AuthService,
     bbs: Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)>,
@@ -90,7 +90,7 @@ impl WebMailState {
         Ok(Some(Bbs::new(
             *operator,
             sysop,
-            urf::mail::bbs::Mail {
+            messagesd_client::bbs::Mail {
                 messages: self.messages.clone(),
                 profiles: self.profiles.clone(),
                 forward: forward.clone(),
@@ -118,7 +118,7 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
         data_dir: http_state.station.config.storage.data_dir.clone(),
-        messages: http_state.stores.messages,
+        messages: http_state.messagesd.messages,
         profiles: http_state.stores.profiles,
         auth: http_state.auth,
         bbs,
@@ -626,7 +626,7 @@ async fn handle_reply(
     let reply_to =
         if header.from.is(&caller) { header.dst.to_string() } else { header.from.to_string() };
 
-    let subject = urf::mail::bbs::prefixed(&header.subject, "Re:");
+    let subject = messagesd_client::bbs::prefixed(&header.subject, "Re:");
 
     Ok(pages::page_compose(
         call,
@@ -659,7 +659,7 @@ async fn handle_forward(
         header.from, content.body,
     );
 
-    let subject = urf::mail::bbs::prefixed(&header.subject, "FW:");
+    let subject = messagesd_client::bbs::prefixed(&header.subject, "FW:");
 
     Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
 }

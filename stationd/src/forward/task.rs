@@ -28,6 +28,8 @@ use urf::mail::forward::Queued;
 use crate::mail::Forwarding;
 use crate::mail::HousekeepingConfig;
 use crate::mail::r_line;
+use messagesd_client::hadr;
+use messagesd_client::message as message_store;
 use urf::config;
 use urf::config::AutofwdConfig;
 use urf::config::ForwardVia;
@@ -37,8 +39,6 @@ use urf::mail::forward::HousekeepingResult;
 use urf::mail::forward::Queuing;
 use urf::mail::forward::Rejection;
 use urf::store::StoreError;
-use urf::store::hadr;
-use urf::store::message as message_store;
 use urf::store::profile;
 use urf::store::wp;
 use urf::store::wp::logic;
@@ -52,6 +52,7 @@ pub struct Setup {
     pub forwarding: Forwarding,
     pub housekeeping: HousekeepingConfig,
     pub stores: urf::store::Stores,
+    pub messagesd: messagesd_client::Client,
     pub autofwd: AutofwdConfig,
     pub maint_interval: Option<Duration>,
     pub packet: Arc<urf::packetd::Protocol>,
@@ -72,6 +73,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
         forwarding,
         housekeeping: hk_config,
         stores,
+        messagesd,
         autofwd,
         maint_interval,
         packet,
@@ -79,7 +81,8 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
         wp_config,
         rng,
     } = setup;
-    let urf::store::Stores { messages, profiles, wp, hadr, mheard: _ } = stores;
+    let urf::store::Stores { profiles, wp, mheard: _ } = stores;
+    let messagesd_client::Client { messages, hadr } = messagesd;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
     let handle = urf::mail::forward::Handle::new(tx);
     let task = ForwardTask {
@@ -386,7 +389,7 @@ impl ForwardTask {
         for &id in msg_ids {
             queued.push(match self.messages.get_header(id)? {
                 Some(header) if !header.killed => {
-                    self.messages.enqueue_for_remotes(id, vec![remote], self.clock.now())?;
+                    self.messages.enqueue_for_remotes(id, &[remote], self.clock.now())?;
                     Queued::Queued(id)
                 }
                 _ => Queued::NotFound(id),
@@ -638,8 +641,9 @@ mod tests {
         use urf::types::netrom::routing::Tables;
         use urf::types::netrom::routing::Word;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+        let urf::store::Stores { profiles, wp, mheard } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let w1aw = station::Id::parse("W1AW").unwrap();
         let tables = Tables {
             destinations: vec![Destination {
@@ -661,7 +665,8 @@ mod tests {
                     station::Id::parse("N7LEM").unwrap(),
                 ),
                 housekeeping: HousekeepingConfig::default(),
-                stores: urf::store::Stores { messages, profiles, wp, hadr: hadr.clone(), mheard },
+                stores: urf::store::Stores { profiles, wp, mheard },
+                messagesd: messagesd_client::Client { messages, hadr: hadr.clone() },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
                 packet: Arc::new(urf::test_util::Double::routing(tables).protocol()),
@@ -696,10 +701,10 @@ mod tests {
     fn spawn_test_fwd(
         forwarding: crate::mail::Forwarding,
         hk_config: crate::mail::HousekeepingConfig,
-        messages: urf::store::message::Handle,
+        messages: messagesd_client::message::Handle,
         profiles: urf::store::profile::Handle,
         wp: urf::store::wp::Handle,
-        hadr: urf::store::hadr::Handle,
+        hadr: messagesd_client::hadr::Handle,
         cancel: CancellationToken,
     ) -> urf::mail::forward::Handle {
         let packet = std::sync::Arc::new(urf::test_util::Double::offering().protocol());
@@ -710,16 +715,15 @@ mod tests {
                 forwarding,
                 housekeeping: hk_config,
                 stores: urf::store::Stores {
-                    messages,
                     profiles,
                     wp,
-                    hadr,
                     mheard: urf::store::mheard::Handle::open(
                         std::path::Path::new(":memory:"),
                         urf::store::mheard::KEEP,
                     )
                     .expect("open test mheard"),
                 },
+                messagesd: messagesd_client::Client { messages, hadr },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
                 packet,
@@ -737,8 +741,9 @@ mod tests {
         use urf::mail::fbb::sid;
         use urf::types::station;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 forwarding: urf::config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
@@ -773,8 +778,9 @@ mod tests {
         use urf::config::ForwardRemoteConfig;
         use urf::types::station;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let w1aw_bbs = station::Id::parse("W1AW-1").unwrap();
         let header = urf::test_util::new_message(
             message::Type::Personal,
@@ -784,7 +790,7 @@ mod tests {
             Timestamp::UNIX_EPOCH,
         );
         let queued = messages.create_message(header, "body").unwrap();
-        messages.enqueue_for_remotes(queued, vec![w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
+        messages.enqueue_for_remotes(queued, &[w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig::new(w1aw_bbs)],
             station::Id::parse("N7LEM").unwrap(),
@@ -815,8 +821,9 @@ mod tests {
     fn answered_task_for(
         partner: urf::config::ForwardRemoteConfig,
     ) -> (urf::mail::forward::Handle, Calls, CancellationToken) {
-        let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+        let urf::store::Stores { profiles, wp, mheard } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding =
             crate::mail::Forwarding::new(vec![partner], station::Id::parse("N7LEM").unwrap());
         let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
@@ -826,7 +833,8 @@ mod tests {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
                 forwarding,
                 housekeeping: HousekeepingConfig::default(),
-                stores: urf::store::Stores { messages, profiles, wp, hadr, mheard },
+                stores: urf::store::Stores { profiles, wp, mheard },
+                messagesd: messagesd_client::Client { messages, hadr },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
                 packet: Arc::new(urf::test_util::Double::answering(calls_tx).protocol()),
@@ -883,8 +891,9 @@ mod tests {
     async fn the_sysop_queues_messages_for_a_partner_by_hand() {
         use urf::config::ForwardRemoteConfig;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let w1aw = station::Id::parse("W1AW").unwrap();
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(w1aw) }],
@@ -929,8 +938,9 @@ mod tests {
     async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
         use urf::config::ForwardRemoteConfig;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let w1aw = station::Id::parse("W1AW").unwrap();
         let old = station::Id::parse("N0OLD").unwrap();
         let forwarding = crate::mail::Forwarding::new(
@@ -954,7 +964,7 @@ mod tests {
             )
             .unwrap();
         messages
-            .enqueue_and_mark_routed(waiting, vec![old], Timestamp::constant(1_700_000_000, 0))
+            .enqueue_and_mark_routed(waiting, &[old], Timestamp::constant(1_700_000_000, 0))
             .unwrap();
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
@@ -1010,8 +1020,9 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
@@ -1042,8 +1053,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
@@ -1078,8 +1090,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadcast() {
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
@@ -1113,8 +1126,9 @@ mod tests {
         use urf::config::AtCall;
         use urf::config::ForwardRemoteConfig;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
@@ -1243,8 +1257,9 @@ mod tests {
         use urf::config::ForwardRemoteConfig;
         use urf::types::station;
 
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 fwd_interval: Some(Duration::from_secs(60)),
@@ -1273,7 +1288,7 @@ mod tests {
         };
         let msg_id = messages.create_message(hdr, "test").unwrap();
         let w1aw = station::Id::parse("W1AW").unwrap();
-        messages.enqueue_for_remotes(msg_id, vec![w1aw], Timestamp::UNIX_EPOCH).unwrap();
+        messages.enqueue_for_remotes(msg_id, &[w1aw], Timestamp::UNIX_EPOCH).unwrap();
         assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
 
         fwd_handle.confirm_sent(msg_id, w1aw).await.unwrap();
@@ -1287,8 +1302,9 @@ mod tests {
 
     #[tokio::test]
     async fn fwd_receive_duplicate_bid_rejected() {
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
@@ -1330,8 +1346,9 @@ mod tests {
 
     #[tokio::test]
     async fn forward_handle_run_housekeeping() {
-        let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
+        let urf::store::Stores { profiles, wp, mheard: _ } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let hk_config = crate::mail::HousekeepingConfig::default();
         let cancel = CancellationToken::new();
@@ -1351,8 +1368,9 @@ mod tests {
     async fn housekeeping_with_white_pages(
         wp_enabled: bool,
     ) -> (urf::mail::forward::Handle, message_store::Handle, CancellationToken) {
-        let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+        let urf::store::Stores { profiles, wp, mheard } =
             urf::store::open_stores(&test_config()).expect("open test stores");
+        let messagesd_client::Client { messages, hadr } = messagesd::test_util::served().client;
         wp.update(
             &station::Callsign::new("VK2DOT").unwrap(),
             urf::types::wp::Type::User,
@@ -1374,13 +1392,8 @@ mod tests {
                     station::Id::parse("N7LEM").unwrap(),
                 ),
                 housekeeping: HousekeepingConfig::default(),
-                stores: urf::store::Stores {
-                    messages: messages.clone(),
-                    profiles,
-                    wp: wp.clone(),
-                    hadr,
-                    mheard,
-                },
+                stores: urf::store::Stores { profiles, wp: wp.clone(), mheard },
+                messagesd: messagesd_client::Client { messages: messages.clone(), hadr },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
                 packet: Arc::new(urf::packetd::Protocol::none()),

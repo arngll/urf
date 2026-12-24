@@ -188,9 +188,9 @@ mod tests {
                     1_700_000_000,
                     123_000_000,
                 )),
-                messages: ts.stores.messages.clone(),
+                messages: ts.messagesd.messages.clone(),
                 profiles: ts.stores.profiles.clone(),
-                forward: urf::test_util::forward_for(&ts.stores.messages),
+                forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
                 identity: ts.identity.clone(),
             },
             Transfer::Upload,
@@ -214,7 +214,7 @@ mod tests {
     async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let stored = ts
-            .stores
+            .messagesd
             .messages
             .create_message(
                 urf::test_util::new_message(
@@ -229,9 +229,9 @@ mod tests {
             .unwrap();
         let mail = MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            messages: ts.stores.messages.clone(),
+            messages: ts.messagesd.messages.clone(),
             profiles: ts.stores.profiles.clone(),
-            forward: urf::test_util::forward_for(&ts.stores.messages),
+            forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
             identity: ts.identity.clone(),
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();

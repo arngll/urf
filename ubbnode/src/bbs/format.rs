@@ -135,7 +135,7 @@ mod tests {
                     jiff::Timestamp::UNIX_EPOCH,
                 )
             };
-            format_message(&Read::Message(Box::new(urf::mail::bbs::MessageContent {
+            format_message(&Read::Message(Box::new(messagesd_client::bbs::MessageContent {
                 header,
                 body: "Hello".into(),
             })))

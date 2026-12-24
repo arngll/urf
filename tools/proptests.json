@@ -629,7 +629,7 @@
   "timberwolf/src/tx_thread.rs::TxEncoder": {
     "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::encode its bits"
   },
-  "urf/src/mail/bbs.rs::Bbs": {
+  "messagesd/client/src/bbs.rs::Bbs": {
     "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
   "urf/src/chat/message.rs::Message": {

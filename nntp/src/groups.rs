@@ -5,7 +5,7 @@
 //! Maps BBS bulletin categories (e.g. "WX") to NNTP newsgroup names
 //! (e.g. "bbs.wx") and vice versa.
 
-use urf::store::message::Category;
+use messagesd_client::message::Category;
 use urf::types::message;
 
 /// Information about an active newsgroup.

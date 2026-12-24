@@ -32,7 +32,7 @@ use unftp_core::auth::{
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
 use internet_utils::files;
-use urf::store::message;
+use messagesd_client::message;
 
 use urf::types::station;
 

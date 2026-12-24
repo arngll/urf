@@ -11,7 +11,7 @@ fn add_sysop(
     sc: &urf::config::Config,
     operator: &urf::types::station::Callsign,
 ) -> anyhow::Result<()> {
-    let path = urf::store::db_path(sc, "identity.db")?;
+    let path = urf::store::db_path(&sc.storage.sqlite_data_dir, "identity.db")?;
     let password = ask_password(&format!("password for {operator}: "))?;
     let store = identity::store::Handle::open(&path)?;
     identity::add_sysop(&store, &mut rand::rng(), &sc.station.password_hash, operator, &password)?;

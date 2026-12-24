@@ -46,7 +46,7 @@ use super::smtp_client::{
 /// is triggered.
 pub fn start_isp_gateway(
     config: IspConfig,
-    messages: urf::store::message::Handle,
+    messages: messagesd_client::message::Handle,
     forward: forward::Handle,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
@@ -296,7 +296,7 @@ fn isp_remote_id() -> station::Id {
 /// This runs once per poll cycle to discover new messages that need SMTP
 /// delivery. Messages already in the queue are skipped (INSERT OR IGNORE).
 fn enqueue_isp_messages(
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
     now: jiff::Timestamp,
@@ -311,7 +311,7 @@ fn enqueue_isp_messages(
     };
 
     for msg_id in to_enqueue {
-        if let Err(e) = messages.enqueue_for_remotes(msg_id, vec![*isp_id], now) {
+        if let Err(e) = messages.enqueue_for_remotes(msg_id, std::slice::from_ref(isp_id), now) {
             log::error!("ISP enqueue_for_remotes({msg_id}): {e}");
         }
     }
@@ -322,7 +322,7 @@ fn enqueue_isp_messages(
 /// Reads from the send queue for the ISP remote, then builds `IspOutbound`
 /// structs with headers, bodies, and attachments for each pending message.
 fn collect_queued_outbound(
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
@@ -395,7 +395,7 @@ fn collect_queued_outbound(
 }
 
 fn attachments(
-    messages: &urf::store::message::Handle,
+    messages: &messagesd_client::message::Handle,
     header: &message::Header,
 ) -> Result<Vec<urf::mail::Attachment>, StoreError> {
     header
@@ -557,8 +557,9 @@ mod tests {
     fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages =
-            urf::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        let messages = messagesd::test_util::served_in(dir.path(), &urf::test_util::test_call())
+            .client
+            .messages;
         let mut header = urf::test_util::new_message(
             message::Type::Personal,
             "W1AW",
@@ -593,8 +594,9 @@ mod tests {
     fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages =
-            urf::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        let messages = messagesd::test_util::served_in(dir.path(), &urf::test_util::test_call())
+            .client
+            .messages;
         let map = urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
         let mut new = urf::test_util::new_message(
             message::Type::Personal,
@@ -879,11 +881,7 @@ mod tests {
 
     async fn confirmed_after(script: Vec<Step>) -> Vec<(message::Id, station::Id)> {
         let (port, served) = server(script).await;
-        let messages = urf::store::message::Handle::open(
-            std::path::Path::new(":memory:"),
-            &urf::test_util::test_call(),
-        )
-        .unwrap();
+        let messages = messagesd::test_util::served().client.messages;
         let mut header = urf::test_util::new_message(
             message::Type::Personal,
             "W1AW",

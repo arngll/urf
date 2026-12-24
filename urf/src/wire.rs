@@ -245,7 +245,7 @@ impl<S> IntoIterator for Settings<S> {
     }
 }
 
-fn octet(field: &str, n: u32) -> Result<u8, Malformed> {
+pub fn octet(field: &str, n: u32) -> Result<u8, Malformed> {
     u8::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is not 0 to 255")))
 }
 
@@ -275,12 +275,15 @@ pub fn span(length: Duration) -> prost_types::Duration {
         .unwrap_or(prost_types::Duration { seconds: i64::MAX, nanos: 0 })
 }
 
-fn length(field: &str, wire: Option<prost_types::Duration>) -> Result<Duration, Malformed> {
+pub fn length(field: &str, wire: Option<prost_types::Duration>) -> Result<Duration, Malformed> {
     let wire = wire.ok_or_else(|| Malformed::absent(field))?;
     duration(field, wire, Duration::ZERO..=Duration::MAX)
 }
 
-fn moment(field: &str, at: Option<prost_types::Timestamp>) -> Result<jiff::Timestamp, Malformed> {
+pub fn moment(
+    field: &str,
+    at: Option<prost_types::Timestamp>,
+) -> Result<jiff::Timestamp, Malformed> {
     time::timestamp(&at.ok_or_else(|| Malformed::absent(field))?)
         .map_err(|why| Malformed::new(field, why))
 }

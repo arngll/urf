@@ -9,26 +9,23 @@
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
-use crate::store::actor::Reader;
-use crate::store::column_u64;
-
-use crate::store::param_u64;
 use std::path::Path;
 use std::time::Duration;
+use urf::store::actor::Reader;
 
-use crate::types::fwd_history::DestinationHistory;
+use urf::types::fwd_history::DestinationHistory;
 
-use crate::types::fwd_history::Outcome;
+use urf::types::fwd_history::Outcome;
 
-use crate::types::fwd_history::PartnerStats;
-use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
+use urf::types::fwd_history::PartnerStats;
+use urf::types::station;
 
-use crate::store::error::StoreError;
+use urf::store::error::StoreError;
 
-use crate::store::actor::DbActor;
 use crate::store::schema;
+use urf::store::actor::DbActor;
 
 /// Minimum successes before a partner is eligible for selection.
 const MIN_SUCCESSES: u32 = 2;
@@ -36,9 +33,6 @@ const MIN_SUCCESSES: u32 = 2;
 const MIN_SUCCESS_RATE: f64 = 0.5;
 /// Weight of the new RTT sample in the EWMA calculation (1/10).
 const EWMA_ALPHA_NEW: f64 = 0.1;
-
-/// Default staleness threshold for discarding old HADR entries.
-pub const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 /// Handle to the SQLite HADR store.
 #[derive(Clone)]
@@ -193,7 +187,7 @@ fn do_record_fwd(
             ((old_avg as f64) * (1.0 - EWMA_ALPHA_NEW) + (rtt_ms as f64) * EWMA_ALPHA_NEW) as i64;
         let new_succ = if success { succ + 1 } else { succ };
         let new_fail = if success { fail } else { fail + 1 };
-        let new_total = total + bytes;
+        let new_total = total.saturating_add(bytes);
 
         conn.prepare_cached(
             "UPDATE partner_stats SET \
@@ -239,7 +233,7 @@ fn do_record_fwd(
 }
 
 fn do_discard_stale(conn: &Transaction<'_>, now: i64, stale_secs: i64) -> Result<(), StoreError> {
-    let cutoff = now - stale_secs;
+    let cutoff = now.saturating_sub(stale_secs);
     conn.prepare_cached("DELETE FROM partner_stats WHERE last_updated < ?1")?
         .execute(params![cutoff])?;
 
@@ -330,7 +324,15 @@ fn score(stats: &PartnerStats) -> Option<f64> {
 /// reported as a corrupt row.
 fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
     station::Id::parse(text)
-        .map_err(|e| crate::store::error::corrupt(format!("{column} {text:?}: {e}")))
+        .map_err(|e| urf::store::error::corrupt(format!("{column} {text:?}: {e}")))
+}
+
+fn column_u64(n: i64) -> rusqlite::Result<u64> {
+    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, n))
+}
+
+fn param_u64(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 struct Row {
@@ -390,7 +392,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::station;
+    use urf::types::station;
 
     const RESELECT: Duration = Duration::from_secs(3600);
 

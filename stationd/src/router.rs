@@ -99,6 +99,7 @@ pub(crate) struct Router {
     components: Components,
     auth: urf::auth::AuthService,
     stores: urf::store::Stores,
+    messagesd: messagesd_client::Client,
     manager: Manager,
     settings: Settings,
 }
@@ -118,11 +119,12 @@ impl Router {
         destinations: Destinations<crate::ttylink::Port>,
         auth: urf::auth::AuthService,
         stores: urf::store::Stores,
+        messagesd: messagesd_client::Client,
         manager: Manager,
         settings: Settings,
         components: Components,
     ) -> Self {
-        Self { destinations, components, auth, stores, manager, settings }
+        Self { destinations, components, auth, stores, messagesd, manager, settings }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
@@ -201,7 +203,7 @@ impl Router {
     fn sftp(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
         log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
         let sftp = urf_sftp::SftpSession::new(
-            self.stores.messages.clone(),
+            self.messagesd.messages.clone(),
             *self.auth.node_id(),
             *arrival.caller.id.operator(),
         );

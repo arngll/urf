@@ -7,6 +7,7 @@ members = [
   "urf/protocol",
   "urf/term",
   "api/aprs",
+  "api/messages",
   "api/modem",
   "api/packet",
   "api/station",
@@ -29,6 +30,8 @@ members = [
   "librax25/testkit",
   "librax25/wire",
   "lsockemud",
+  "messagesd",
+  "messagesd/client",
   "nntp",
   "pop3",
   "relay",
@@ -111,6 +114,9 @@ mail-builder = "2"
 mail-parser = "1"
 maud = { version = "0.28", features = ["axum"] }
 md-5 = "0.11"
+messages-api = { path = "api/messages" }
+messagesd = { path = "messagesd" }
+messagesd-client = { path = "messagesd/client" }
 mime_guess = "2"
 modem-api = { path = "api/modem" }
 nectar = "0.4"

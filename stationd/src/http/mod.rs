@@ -57,6 +57,7 @@ pub(crate) struct HttpState {
     pub(crate) packetd: Arc<urf::packetd::Protocol>,
     pub(crate) sessions: userd_client::sessions::Sessions,
     pub(crate) stores: urf::store::Stores,
+    pub(crate) messagesd: messagesd_client::Client,
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
     pub(crate) chat: Option<chatd::chat::Handle>,

@@ -1217,6 +1217,13 @@ pub(crate) fn parse_station_config(
         tnc: None,
         storage: config::StorageConfig::default(),
         userd: kdl_node(doc, "userd").map(unformatted),
+        messagesd: config::MessagesdConfig {
+            storage: kdl_children(doc, "messagesd")
+                .map(|d| kdl_str(d, "storage"))
+                .transpose()?
+                .flatten()
+                .map(Into::into),
+        },
     };
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();

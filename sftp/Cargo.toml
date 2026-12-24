@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 internet-utils.workspace = true
 jiff.workspace = true
+messagesd-client.workspace = true
 russh-sftp.workspace = true
 tokio.workspace = true
 urf.workspace = true

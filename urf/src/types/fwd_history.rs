@@ -17,7 +17,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub(crate) fn rtt(self) -> Duration {
+    pub fn rtt(self) -> Duration {
         match self {
             Self::Delivered { rtt, .. } | Self::Failed { rtt } => rtt,
         }

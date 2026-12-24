@@ -18,6 +18,7 @@ pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,
     pub(crate) packet: Arc<urf::packetd::Protocol>,
     pub(crate) stores: &'a urf::store::Stores,
+    pub(crate) messagesd: &'a messagesd_client::Client,
     pub(crate) monitor: &'a broadcast::Sender<Event>,
 }
 
@@ -32,6 +33,7 @@ fn forward(station: &Station<'_>, cancel: &CancellationToken) -> urf::mail::forw
             housekeeping: crate::mail::HousekeepingConfig::from_station_config(sc)
                 .unwrap_or_default(),
             stores: station.stores.clone(),
+            messagesd: station.messagesd.clone(),
             autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             maint_interval,
             packet: station.packet.clone(),
@@ -59,7 +61,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
             beacon,
             station.packet.clone(),
             *my_id,
-            station.stores.messages.clone(),
+            station.messagesd.messages.clone(),
             cancel.child_token(),
         );
         log::info!("mail beacons every {}", urf::types::duration::friendly(beacon.every));
@@ -90,7 +92,7 @@ pub(crate) fn start(
     if let Some(isp) = &sc.isp {
         running.push(urf_isp::gateway::start_isp_gateway(
             isp.clone(),
-            station.stores.messages.clone(),
+            station.messagesd.messages.clone(),
             forward.clone(),
             cancel.clone(),
         ));

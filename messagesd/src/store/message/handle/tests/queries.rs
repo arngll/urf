@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::store::message::{Category, Scope};
-use crate::test_util::who;
 use message::Selection;
+use messagesd_client::message::{Category, Scope};
+use urf::test_util::who;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -21,7 +21,7 @@ fn new(
 }
 
 fn dst(to: &str, at: &str) -> message::Destination {
-    crate::test_util::station(to, at)
+    urf::test_util::station(to, at)
 }
 
 fn email(address: &str) -> message::Destination {
@@ -245,7 +245,7 @@ fn the_traffic_counts_each_live_message_by_kind_and_the_held_and_killed_apart() 
 
     assert_eq!(
         store.traffic().unwrap(),
-        crate::store::message::Traffic {
+        messagesd_client::message::Traffic {
             personal: 1,
             bulletins: 1,
             traffic: 1,

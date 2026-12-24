@@ -15,11 +15,13 @@ workspace = true
 [dependencies]
 internet-utils.workspace = true
 log.workspace = true
+messagesd-client.workspace = true
 tokio.workspace = true
 urf.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true
 urf = { workspace = true, features = ["test-util"] }

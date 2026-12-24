@@ -18,6 +18,7 @@ jiff.workspace = true
 log.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
+messagesd-client.workspace = true
 rustls.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 smtp-proto.workspace = true
@@ -31,6 +32,7 @@ winnow.workspace = true
 
 [dev-dependencies]
 internet-utils = { workspace = true, features = ["test-util"] }
+messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true

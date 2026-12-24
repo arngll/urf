@@ -3,7 +3,7 @@
 //! The BBS, divided into a model, a view and a controller.
 //!
 //! - **Model**: the message and profile stores
-//!   (`urf::store::message::Handle` and `urf::store::profile::Handle`).
+//!   (`messagesd_client::message::Handle` and `urf::store::profile::Handle`).
 //! - **Controller**: [`Bbs`], which holds the state of one session and its
 //!   store handles.  Its methods take parsed arguments and return
 //!   structured data.
@@ -19,7 +19,7 @@ pub(crate) mod format;
 pub(crate) mod mode;
 pub(crate) mod sysop;
 
-pub(crate) use urf::mail::bbs::{
+pub(crate) use messagesd_client::bbs::{
     Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult,
 };
 
