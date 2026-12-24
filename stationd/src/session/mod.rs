@@ -185,30 +185,27 @@ impl Manager {
                 .map(|discipline| Arc::new(discipline) as Arc<dyn Tell>),
         };
         let seat = self.table.enter(entry).await;
-        match station.set_nonblocking(true).and_then(|()| UnixStream::from_std(station)) {
-            Ok(station) => {
-                let services = socket::Services {
-                    discipline: bridged.discipline,
-                    sessions: socket::Sessions {
-                        table: self.table.clone(),
-                        number: seat.as_ref().map(Seat::number),
-                        sysop: self.sysop(&caller),
-                    },
-                    call: call::Call {
-                        calls: self.calls.clone(),
-                        caller: caller.clone(),
-                        placed: seat.as_ref().map(|seat| (self.table.clone(), seat.number())),
-                    },
-                    conferences: socket::Conferences {
-                        conferencing: self.conferencing.clone(),
-                        caller: caller.id,
-                        seats: tokio::sync::Mutex::default(),
-                    },
-                    forward: self.forward.clone().map(|handle| forward::Forward { handle }),
-                };
-                socket::serve(station, services, ended.clone());
-            }
-            Err(e) => log::warn!("{}: no station socket for pid {pid}: {e}", program.service),
+        let services = socket::Services {
+            discipline: bridged.discipline,
+            sessions: socket::Sessions {
+                table: self.table.clone(),
+                number: seat.as_ref().map(Seat::number),
+                sysop: self.sysop(&caller),
+            },
+            call: call::Call {
+                calls: self.calls.clone(),
+                caller: caller.clone(),
+                placed: seat.as_ref().map(|seat| (self.table.clone(), seat.number())),
+            },
+            conferences: socket::Conferences {
+                conferencing: self.conferencing.clone(),
+                caller: caller.id,
+                seats: tokio::sync::Mutex::default(),
+            },
+            forward: self.forward.clone().map(|handle| forward::Forward { handle }),
+        };
+        if let Err(e) = socket::serve(station, services, ended.clone()) {
+            log::warn!("{}: no station socket for pid {pid}: {e}", program.service);
         }
         self.supervise(&mut child, bridged.hung_up, bridged.done).await;
         ended.cancel();
@@ -235,14 +232,7 @@ impl Manager {
         if tokio::time::timeout(self.grace, child.wait()).await.is_ok() {
             return;
         }
-        if let Some(pid) =
-            child.id().and_then(|pid| rustix::process::Pid::from_raw(i32::try_from(pid).ok()?))
-        {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        }
-        if tokio::time::timeout(self.grace, child.wait()).await.is_err() {
-            let _ = child.kill().await;
-        }
+        let _ = stationd::supervisor::terminate(child, self.grace).await;
     }
 }
 

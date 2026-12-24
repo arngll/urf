@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::unix::net::UnixStream;
+
 use station_api::v1;
-use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
@@ -325,7 +326,11 @@ pub(super) struct Services {
     pub(super) forward: Option<super::forward::Forward>,
 }
 
-pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationToken) {
+pub(super) fn serve(
+    socket: UnixStream,
+    services: Services,
+    ended: CancellationToken,
+) -> std::io::Result<()> {
     let Services { discipline, sessions, call, conferences, forward } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
@@ -333,16 +338,7 @@ pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationT
         .add_service(v1::call_server::CallServer::new(call))
         .add_service(v1::conferences_server::ConferencesServer::new(conferences))
         .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));
-    tokio::spawn(async move {
-        let incoming = tokio_stream::StreamExt::chain(
-            tokio_stream::once(Ok::<_, std::io::Error>(socket)),
-            tokio_stream::pending(),
-        );
-        if let Err(e) = server.serve_with_incoming_shutdown(incoming, ended.cancelled_owned()).await
-        {
-            log::debug!("a station socket ended: {e}");
-        }
-    });
+    stationd::station_socket::serve(server, socket, ended)
 }
 
 #[cfg(test)]

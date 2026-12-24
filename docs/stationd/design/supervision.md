@@ -4,8 +4,10 @@
 of a station among programs.  Some of them keep running for as long as
 the station does and are called services.  Others are started for one
 call or one connection.  This document describes what stationd does to
-make those programs into one station: what it gives a service that it
-starts, and how a program that it started finds the services it needs.
+make those programs into one station: how it starts its services, keeps
+them running and stops them, what it gives each one, and how a program
+that it started finds the services it needs.  `userd`
+([sessions](../../userd/design/sessions.md)) is the service it runs.
 
 ## What a service is given
 
@@ -43,6 +45,63 @@ second a service would outlive the stationd that started it, and the
 next stationd would start another beside it.  In both cases the requests
 in progress have one second to finish.  A request that lasts as long as
 a session, as `userd`'s do, is cut off when that second is over.
+
+## The services' sockets
+
+Each service answers on a Unix-domain socket.  stationd binds and listens
+on all of them before it starts any service, so a service that needs
+another always finds a socket to connect to, whichever of the two starts
+first.  A connection made before the other service accepts waits in the
+socket's queue.
+
+stationd keeps its own copy of each listening socket open for as long as
+it runs.  When a service dies its socket therefore stays, and a program
+that connects while the service is being restarted waits a little and is
+answered by the new process.  If each service bound its own socket, the
+same program would be refused, and every client would need to try again.
+
+The sockets are in one directory, named by `station.sockets` in the
+configuration.  Its default is `sockets` beside the configuration file.
+stationd makes the directory for its own user alone, which is what keeps
+other users of the host from calling a service.  A socket file that an
+earlier run left is replaced.  The databases' directory was not used,
+because `station.storage` may be `":memory:"`, which names no directory.
+
+## Starting and restarting
+
+`stationd::supervisor` starts the services in order and gives each a task
+that waits for it to end.  stationd looks for a service's program beside
+its own, as it does for `ubbnode`.
+
+When a service ends, stationd logs its exit status and starts it again
+after a delay.  The first delay is one second, and each failure doubles
+it until it reaches a minute.  A service that has been up for a minute
+has recovered, and the next delay is one second again.  A program that
+cannot be started at all is treated as one that ended at once.  stationd
+goes on without the service in the meantime, because most of what a
+station does needs only some of its services.
+
+How a service ended does not change what happens next.  A service has no
+reason to exit while the station runs, so an exit with status 0 is as
+much a failure as a crash.  The decision depends on two things: how long
+the service was up, and whether the station is stopping.
+`Restarts::after` is that decision, and it reads no clock and touches no
+process.
+
+A service that keeps failing is never given up on.  A limit on the
+number of attempts would leave a station without a service until someone
+noticed, and one attempt a minute costs little.
+
+A service is in a process group of its own.  An interrupt typed at the
+terminal that stationd runs in is then sent to stationd alone, and the
+services still stop in the order below.
+
+## Stopping
+
+When stationd has stopped everything else it stops the services, in the
+reverse of the order they started in, so that a service outlives those
+that call it.  It sends SIGTERM to one, waits up to five seconds for it
+to exit, kills it if it has not, and then goes on to the one before.
 
 ## Finding a service
 

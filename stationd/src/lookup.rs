@@ -20,6 +20,12 @@ impl FromIterator<(Service, Address)> for Directory {
     }
 }
 
+impl Directory {
+    pub fn get(&self, service: Service) -> Option<&Address> {
+        self.running.get(&service)
+    }
+}
+
 #[tonic::async_trait]
 impl v1::lookup_server::Lookup for Directory {
     async fn find(
@@ -29,8 +35,7 @@ impl v1::lookup_server::Lookup for Directory {
         let service = Service::try_from(request.into_inner().service())
             .map_err(|_| Status::invalid_argument("the request names no service"))?;
         let address = self
-            .running
-            .get(&service)
+            .get(service)
             .ok_or_else(|| Status::not_found(format!("this station does not run {service}")))?;
         Ok(Response::new(v1::FindReply { address: address.to_string() }))
     }

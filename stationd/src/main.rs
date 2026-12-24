@@ -21,8 +21,10 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
+use stationd::supervisor::{Program, Supervisor};
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
+use urf::station::lookup::Service;
 
 const GRACE: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
@@ -44,9 +46,18 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn ubbnode() -> anyhow::Result<PathBuf> {
+fn beside(program: &str) -> anyhow::Result<PathBuf> {
     let me = std::env::current_exe().context("cannot find stationd's own program")?;
-    Ok(me.with_file_name("ubbnode"))
+    Ok(me.with_file_name(program))
+}
+
+fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
+    let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
+    let userd =
+        Program { service: Service::Userd, path: beside("userd")?, stanza: sc.userd_stanza() };
+    let sockets = sc.storage.socket_dir();
+    Supervisor::start(&sockets, vec![userd], packetd, &sc.telemetry)
+        .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
 struct PacketdSockets<'a> {
@@ -176,6 +187,7 @@ async fn main() -> anyhow::Result<()> {
         convers: components.convers.as_ref().map(|convers| convers.service().clone()),
         endpoint: publisher.endpoint().to_owned(),
     };
+    let supervisor = supervisor(sc)?;
     let manager = session::Manager::new(
         config_path,
         table.clone(),
@@ -192,7 +204,7 @@ async fn main() -> anyhow::Result<()> {
         stores.clone(),
         manager,
         router::Settings {
-            ubbnode: ubbnode()?,
+            ubbnode: beside("ubbnode")?,
             transmit: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
         },
@@ -257,6 +269,7 @@ async fn main() -> anyhow::Result<()> {
     for task in running {
         let _ = task.await;
     }
+    supervisor.stop().await;
 
     log::info!("Shutdown complete.");
     Ok(())
