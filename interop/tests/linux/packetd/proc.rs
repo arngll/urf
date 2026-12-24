@@ -21,7 +21,7 @@ use crate::packetd::rose::{
     ADDRESS, GUEST_ADDRESS, GuestsNeighbor, LINUX_OPTIONS, NEIGHBOR, rose_call, routed,
 };
 use crate::packetd::station::{CALL, PORT, axudp};
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
 
 const SOON: Duration = Duration::from_secs(30);

@@ -11,7 +11,7 @@ use urf::wire::monitor::{self, Observed};
 
 use testkit::packetd::Bins;
 
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{
     Address, Axinetd, ChildGuard, LogDir, Packetd, Station, bins, log_dir, log_says, station, tail,
     watch,

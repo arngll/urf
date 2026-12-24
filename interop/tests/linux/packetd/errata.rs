@@ -19,7 +19,7 @@ use crate::packetd::rose::{
     ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed, routed_from, routed_with,
 };
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT, axudp};
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{
     Address, ChildGuard, Ether, Listening, LogDir, Packetd, Station, Taken, bins, listening,
     log_dir, rose_listen, station, x121,

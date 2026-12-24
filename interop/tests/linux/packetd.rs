@@ -3,7 +3,6 @@
 mod frames;
 mod peer;
 mod station;
-mod vm;
 
 mod ax25;
 mod errata;

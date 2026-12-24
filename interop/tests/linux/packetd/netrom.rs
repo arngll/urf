@@ -6,7 +6,7 @@ use urf::wire::calls::Netrom;
 
 use crate::packetd::frames::{between, netrom, unnumbered};
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{Netrom as NetromBlock, connected, netrom_dial, node_answering, until};
 
 const NODE: &str = "VM1LNX-2";

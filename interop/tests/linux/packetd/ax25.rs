@@ -6,7 +6,7 @@ use urf::wire::calls::Ax25;
 
 use crate::packetd::frames::{Sent, between, sent, texts, unnumbered};
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{ax25_dial, ax25_listen, connected, listening};
 
 #[test]

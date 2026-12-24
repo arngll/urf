@@ -11,7 +11,7 @@ use crate::packetd::frames::{
     Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered,
 };
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
-use crate::packetd::vm::Guest;
+use interop::guest::Guest;
 use interop::packetd::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
 
 pub const ADDRESS: &str = "2080175502";
