@@ -25,7 +25,7 @@ use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
-use imap_next::server::{Event, Options, Server};
+use imap_next::server::{Event, Options, ResponseHandle, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
 use tokio_util::either::Either;
@@ -87,8 +87,9 @@ pub async fn serve(
                     CommandBody::Logout => {
                         conn.server
                             .enqueue_status(Status::bye(None, "Server logging out").unwrap());
-                        enqueue_ok(&mut conn.server, tag, "LOGOUT completed");
-                        drain_and_close(&mut stream, &mut conn.server).await;
+                        let completed = Status::ok(Some(tag), None, "LOGOUT completed").unwrap();
+                        let last = conn.server.enqueue_status(completed.into_static());
+                        send_through(&mut stream, &mut conn.server, last).await;
                         return Ok(());
                     }
                     CommandBody::Login { username, password } => {
@@ -607,8 +608,12 @@ fn enqueue_bad(
     server.enqueue_status(Status::bad(Some(tag), None, text).unwrap().into_static());
 }
 
-async fn drain_and_close(stream: &mut Stream, server: &mut Server) {
-    while let Ok(Event::ResponseSent { .. }) = stream.next(&mut *server).await {}
+async fn send_through(stream: &mut Stream, server: &mut Server, last: ResponseHandle) {
+    while let Ok(event) = stream.next(&mut *server).await {
+        if matches!(event, Event::ResponseSent { handle, .. } if handle == last) {
+            return;
+        }
+    }
 }
 
 // ── Mailbox helpers ─────────────────────────────────────────────
