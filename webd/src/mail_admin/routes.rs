@@ -516,4 +516,21 @@ mod tests {
         let failed = Error::Store(StoreError::Io(std::io::Error::other("disk full")));
         assert_eq!(failed.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
+
+    #[test]
+    fn a_service_that_does_not_answer_is_a_503() {
+        let away = || StoreError::Messagesd("no reply".to_owned());
+        let gone = messagesd_client::forward::Error::Gone;
+        let failed = [
+            Error::Store(away()),
+            Error::Store(StoreError::Userd("no reply".to_owned())),
+            Error::Forward(away().into()),
+            Error::Forward(gone),
+        ];
+        for error in failed {
+            let what = error.to_string();
+            let status = error.into_response().status();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{what}");
+        }
+    }
 }
