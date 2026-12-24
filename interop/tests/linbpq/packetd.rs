@@ -37,10 +37,11 @@ mod digipeat;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station, Taken, ax25_dial,
-    bins, bpq_config, client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin,
-    listening, log_dir, log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up,
-    serve_netrom, station, tail, unnumbered, until, until_async, watch,
+    Address, Axinetd, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station,
+    TIMERS_FOR_TWO_XID_WAITS, Taken, ax25_dial, bins, bpq_config, client_at, connected, drain,
+    free_ports, greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_dial,
+    netrom_listen, plain, port_named, say_and_hang_up, serve_netrom, station, tail, unnumbered,
+    until, until_async, watch,
 };
 use testkit::linbpq;
 
@@ -281,7 +282,8 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
 #[test]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     let bin = linbpq_bin();
-    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
+    let setup = Setup { port: TIMERS_FOR_TWO_XID_WAITS, ..Setup::default() };
+    let pair = pair_over(&bin, "N7LEM", "G8BPQ-1", setup);
 
     // B is the node's bye: LinBPQ acts on the frame and disconnects,
     // so each call ends when its exchange does rather than on a timer.

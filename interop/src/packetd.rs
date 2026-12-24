@@ -28,6 +28,7 @@ pub use testkit::{
 };
 
 pub const LONG_TIMERS: &str = "t1 \"60s\"\nt2 \"30s\"";
+pub const TIMERS_FOR_TWO_XID_WAITS: &str = "t1 \"30s\"\nt2 \"20s\"";
 
 /// A client of the session interface at `sessions`.
 pub async fn client_at(sessions: &str) -> Handle {
