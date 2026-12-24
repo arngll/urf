@@ -70,9 +70,7 @@ fn udp(from: Ipv4Addr, to: Ipv4Addr, ports: (u16, u16), payload: &[u8]) -> Vec<u
 #[tokio::test]
 #[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
 async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
-    if !testkit::netns::inside(
-        "device::tests::a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets",
-    ) {
+    if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
@@ -112,7 +110,7 @@ async fn a_tun_device_is_made_its_mtu_and_carrier_set_and_it_carries_packets() {
 #[tokio::test]
 #[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
 async fn a_tap_device_carries_its_hardware_address() {
-    if !testkit::netns::inside("device::tests::a_tap_device_carries_its_hardware_address") {
+    if !testkit::netns::inside() {
         return;
     }
     let name = Name::parse("ipg0").unwrap();

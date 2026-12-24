@@ -4,20 +4,41 @@ use std::process::Command;
 
 const INSIDE: &str = "URF_IN_USER_NETNS";
 
-pub fn inside(test: &str) -> bool {
+pub fn inside() -> bool {
     if std::env::var_os(INSIDE).is_some() {
         return true;
     }
-    let me = std::env::current_exe().expect("the test binary");
-    let status = Command::new("unshare")
-        .args(["--user", "--map-root-user", "--net", "--"])
-        .arg(me)
-        .args([test, "--exact", "--include-ignored", "--nocapture"])
-        .env(INSIDE, "1")
-        .status()
-        .expect("unshare runs");
-    assert!(status.success(), "{test} in a user and network namespace: {status}");
+    let mut unshare = Command::new("unshare");
+    unshare.args(["--user", "--map-root-user", "--net", "--"]).env(INSIDE, "1");
+    if let Err(why) = run_again(&running_test(), unshare) {
+        panic!("in a user and network namespace: {why}");
+    }
     false
+}
+
+fn running_test() -> String {
+    let thread = std::thread::current();
+    thread.name().expect("a test runs on a thread that has its name").to_owned()
+}
+
+fn run_again(test: &str, mut under: Command) -> Result<(), String> {
+    let me = std::env::current_exe().expect("the test binary");
+    let only = [test, "--exact", "--include-ignored"];
+    let listed = Command::new(&me)
+        .args(only)
+        .args(["--list", "--format", "terse"])
+        .output()
+        .expect("the test binary runs");
+    if listed.stdout != format!("{test}: test\n").as_bytes() {
+        return Err(format!("the test binary lists no test named {test}"));
+    }
+    let status = under
+        .arg(me)
+        .args(only)
+        .arg("--nocapture")
+        .status()
+        .map_err(|e| format!("cannot run {}: {e}", under.get_program().display()))?;
+    if status.success() { Ok(()) } else { Err(format!("{test}: {status}")) }
 }
 
 #[cfg(test)]

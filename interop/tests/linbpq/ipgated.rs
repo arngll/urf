@@ -20,8 +20,8 @@ const WIRED: [&str; 4] = [
     "link set eth0 up",
 ];
 
-fn wired(test: &str) -> bool {
-    if !testkit::netns::inside(&format!("ipgated::{test}")) {
+fn wired() -> bool {
+    if !testkit::netns::inside() {
         return false;
     }
     for command in WIRED {
@@ -98,7 +98,7 @@ const LINBPQ_MAC: &str = "02:31:3a:66:ce:af";
 
 #[test]
 fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
-    if !wired("ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames") {
+    if !wired() {
         return;
     }
     let rig = rig("", false);
@@ -107,7 +107,7 @@ fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
 
 #[test]
 fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
-    if !wired("ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session") {
+    if !wired() {
         return;
     }
     let rig = rig(ON_A_LINK, false);
@@ -124,7 +124,7 @@ fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
 
 #[test]
 fn a_link_linbpq_opens_to_carry_ip_rings_no_node_here() {
-    if !wired("a_link_linbpq_opens_to_carry_ip_rings_no_node_here") {
+    if !wired() {
         return;
     }
     let rig = rig(ON_A_LINK, false);
@@ -138,7 +138,7 @@ const AT_PACKETD: &str = "ARP 44.0.0.1 N7LEM 0 V\n";
 
 #[test]
 fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
-    if !wired("ipgated_pings_linbpqs_ip_gateway_across_netrom") {
+    if !wired() {
         return;
     }
     let rig = rig(AT_PACKETD, true);
@@ -159,7 +159,7 @@ fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
 
 #[test]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
-    if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames") {
+    if !wired() {
         return;
     }
     let rig = rig("", false);
@@ -170,7 +170,7 @@ fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
 
 #[test]
 fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
-    if !wired("ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode") {
+    if !wired() {
         return;
     }
     let rig = rig(ON_A_LINK, false);
@@ -181,7 +181,7 @@ fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
 
 #[test]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom() {
-    if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom") {
+    if !wired() {
         return;
     }
     let rig = rig(AT_PACKETD, true);
