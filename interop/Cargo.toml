@@ -21,7 +21,10 @@ urf-protocol.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+modem-api.workspace = true
+protocol = { path = "../packetd/protocol" }
 tempfile.workspace = true
+tonic.workspace = true
 
 [lints]
 workspace = true

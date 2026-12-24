@@ -21,7 +21,7 @@ pub struct Guest {
 impl Guest {
     pub fn reset() -> Self {
         let guest = Self { ssh_config: env_path("LINUX_VM").join("ssh_config") };
-        let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/linux/guest/");
+        let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/linux/packetd/guest/");
         let copied = Command::new("rsync")
             .args(["-a", "--delete", "--exclude=/bin/", "-e"])
             .arg(format!("ssh -F {} -o {}", guest.ssh_config.display(), SSH_OPTIONS.join(" -o ")))

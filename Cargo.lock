@@ -2754,12 +2754,15 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "jiff",
+ "modem-api",
+ "protocol",
  "rax25-testkit",
  "rax25-wire",
  "rustix 1.1.6",
  "tempfile",
  "testkit",
  "tokio",
+ "tonic",
  "urf",
  "urf-protocol",
 ]

@@ -11,19 +11,19 @@ use urf::types::ax25::Frame;
 use urf::wire::calls::Rose;
 use urf_protocol::seq::{Mod8, Seq};
 
-use crate::frames::{
+use crate::packetd::frames::{
     Sent, between, described, every, information, reassembled, rose, rose_octets, sent,
 };
-use crate::peer::Peer;
-use crate::rose::{
+use crate::packetd::peer::Peer;
+use crate::packetd::rose::{
     ADDRESS, GUEST_ADDRESS, LINUX_OPTIONS, NEIGHBOR, rose_call, routed, routed_from, routed_with,
 };
-use crate::station::{CALL, GuestAndPacketd, PORT, axudp};
-use crate::support::{
+use crate::packetd::station::{CALL, GuestAndPacketd, PORT, axudp};
+use crate::packetd::vm::Guest;
+use interop::packetd::{
     Address, ChildGuard, Ether, Listening, LogDir, Packetd, Station, Taken, bins, listening,
     log_dir, rose_listen, station, x121,
 };
-use crate::vm::Guest;
 
 const ON_THE_LINK: [&str; 2] = [CALL, NEIGHBOR];
 const FROM_PACKETD: Sent = Sent { from: CALL, to: NEIGHBOR };
@@ -166,7 +166,6 @@ fn sent_again(frames: &[Frame], times: usize) -> bool {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_sends_it_for_ever() {
     let guest = Guest::reset();
     guest.run(
@@ -197,7 +196,6 @@ fn r1_without_long_info_fields_packetd_refuses_the_260_octet_i_frame_and_linux_s
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_placed() {
     let mut linux = routed(&LINUX_OPTIONS);
     let Ends { guest, packetd } = packetd_calls_and_guest_writes(&linux, "257");
@@ -233,7 +231,6 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_placed()
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_takes_with_the_options()
  {
     let mut linux = routed(&LINUX_OPTIONS);
@@ -275,7 +272,6 @@ fn r2_r3_700_octets_go_as_three_segments_of_one_703_octet_packet_that_packetd_ta
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered() {
     let mut linux = routed(&LINUX_OPTIONS);
     let Ends { guest, packetd } = guest_calls_and_writes(&linux, &["fill", "257", "drain"]);
@@ -309,7 +305,6 @@ fn r1_r3_with_the_options_packetd_takes_257_octets_written_on_a_call_it_answered
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_next_packet() {
     let mut linux = routed(&without("segment-unnegotiated"));
     let Ends { guest, packetd } =
@@ -360,7 +355,6 @@ fn r2_without_segment_unnegotiated_packetd_drops_the_segments_and_resets_on_the_
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet() {
     let mut linux = routed(&without("long-data-packets"));
     let Ends { guest, packetd } = guest_calls_and_writes(&linux, &["fill", "700", "drain"]);
@@ -405,7 +399,6 @@ fn r3_without_long_data_packets_packetd_resets_the_call_for_the_703_octet_packet
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_253_then_10() {
     let (mut linux, Ends { guest, packetd }) = packetd_sends(&without("message-per-packet"));
     let frames = linux.frames();
@@ -444,13 +437,11 @@ fn r3_r4_without_message_per_packet_packetd_splits_263_octets_and_linux_reads_25
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_that_linux_reads_whole() {
     linux_reads_263_octets_whole(packetd_sends(&LINUX_OPTIONS));
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_on_a_prefix_alone_linux_reads_263_octets_whole() {
     let link = ["long-info-fields", "segment-unnegotiated"];
     let linux = routed_with(
@@ -498,7 +489,6 @@ fn linux_reads_263_octets_whole((mut linux, ends): (GuestAndPacketd, Ends)) {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r3_r4_with_message_per_packet_packetd_sends_263_octets_as_one_packet_on_a_call_it_answered() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener =
@@ -545,7 +535,6 @@ fn transmitted(guest: &Guest) -> u64 {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r6_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channel() {
     let mut linux = GuestAndPacketd::start(Guest::reset(), |station| station);
     linux.guest.run("sudo ip addr add 44.128.0.1/24 dev rose0");
@@ -563,7 +552,6 @@ fn r6_three_pings_through_rose0_count_as_transmitted_and_none_reaches_the_channe
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r7_siocrsgfacilities_fails_on_a_rose_socket() {
     let guest = Guest::reset();
     let program = guest.spawn("facilities", "sock", &["rose", "socket", "facilities"]);
@@ -586,7 +574,6 @@ fn ui_to(linux: &GuestAndPacketd, call: &str) {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a1_only_a_datagram_socket_connected_to_the_sender_gets_the_ui_frame_and_without_pidincl_loses_an_octet()
  {
     let mut linux = GuestAndPacketd::start(Guest::reset(), |station| station);
@@ -834,7 +821,6 @@ impl PacketdAndPeer {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_data_to_the_client()
 {
     let mut linux = GuestAndPeer::restarted();
@@ -951,13 +937,11 @@ fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: GuestAnd
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r5_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none() {
     assert_the_interrupt_is_refused_and_only_the_data_is_sent(routed(&["nointerrupts"]));
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r5_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends_none() {
     let prefix = "prefix \"2080\" { options { nointerrupts; }; }";
     let linux = routed_with(Guest::reset(), &[], &[prefix]);
@@ -965,7 +949,6 @@ fn r5_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm() {
     let mut linux = routed(&without("nointerrupts"));
     assert_eq!(
@@ -992,7 +975,6 @@ fn r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confir
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_table_c3_has_it() {
     let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
@@ -1053,7 +1035,6 @@ fn r8_linux_answers_no_clear_on_a_channel_with_no_call_and_packetd_answers_as_ta
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_clears_it_in_packetd()
 {
     let mut linux = GuestAndPeer::restarted();
@@ -1118,7 +1099,6 @@ fn r9_a_call_request_on_a_channel_with_a_call_replaces_the_call_in_linux_and_cle
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_packetd_with_2() {
     let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
@@ -1182,7 +1162,6 @@ fn r10_for_a_p_r_that_acknowledges_nothing_linux_resets_with_diagnostic_0_and_pa
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33()
 {
     let mut linux = GuestAndPeer::restarted();
@@ -1260,7 +1239,6 @@ fn r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_w
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged() {
     let mut linux = GuestAndPeer::restarted();
     let listener = linux.guest.spawn(
@@ -1299,7 +1277,6 @@ fn r12_after_a_reset_linux_sends_again_the_data_packet_that_was_not_acknowledged
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_with_03_76() {
     let mut linux = GuestAndPeer::restarted();
     let GuestAndPeer { runtime, peer, .. } = &mut linux;
@@ -1325,7 +1302,6 @@ fn r13_linux_clears_a_call_without_address_facilities_with_05_120_and_packetd_wi
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r13_linux_clears_a_call_toward_a_neighbor_off_the_air_with_0d_0_and_packetd_with_09_0() {
     let mut linux = GuestAndPeer::restarted();
     linux.guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
@@ -1412,7 +1388,6 @@ fn assert_refused_for_its_facilities(linux: &GuestAndPacketd, output: &str, fram
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
     let mut linux = routed(&LINUX_OPTIONS);
     let _server = listen(&linux);
@@ -1441,7 +1416,6 @@ fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses() {
     let mut linux = routed(&LINUX_OPTIONS);
     let _server = listen(&linux);
@@ -1468,7 +1442,6 @@ fn r14_linux_counts_six_called_digipeaters_and_writes_five_and_packetd_refuses()
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call() {
     let mut linux = routed(&LINUX_OPTIONS);
     let server = listen(&linux);

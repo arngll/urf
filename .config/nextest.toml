@@ -31,10 +31,6 @@ axports = { max-threads = 1 }
 linux = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'binary_id(packetd::linux)'
-test-group = 'linux'
-
-[[profile.default.overrides]]
 filter = 'package(packetd) and kind(test)'
 test-group = 'stations'
 
@@ -44,6 +40,10 @@ test-group = 'axports'
 
 [profile.interop]
 default-filter = 'package(interop)'
+
+[[profile.interop.overrides]]
+filter = 'binary_id(interop::linux)'
+test-group = 'linux'
 
 [[profile.interop.overrides]]
 filter = 'package(interop) and test(/^packetd::/)'

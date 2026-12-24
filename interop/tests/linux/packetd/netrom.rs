@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use urf::wire::calls::Netrom;
 
-use crate::frames::{between, netrom, unnumbered};
-use crate::station::{CALL, GuestAndPacketd, PORT};
-use crate::support::{Netrom as NetromBlock, connected, netrom_dial, node_answering, until};
-use crate::vm::Guest;
+use crate::packetd::frames::{between, netrom, unnumbered};
+use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
+use crate::packetd::vm::Guest;
+use interop::packetd::{Netrom as NetromBlock, connected, netrom_dial, node_answering, until};
 
 const NODE: &str = "VM1LNX-2";
 
@@ -34,7 +34,6 @@ fn heard_in_nodes(linux: &GuestAndPacketd) {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_packetd_from_its_nodes()
 {
     let mut linux = routed();
@@ -91,7 +90,6 @@ fn packetd_routed_by_hand_calls_a_listener_on_the_guests_node_which_learned_pack
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guests_node_which_learned_packetd_from_its_nodes_calls_a_listener_on_packetd() {
     let mut linux = routed();
     let listener = linux.runtime.block_on(node_answering(&linux.sessions, CALL));

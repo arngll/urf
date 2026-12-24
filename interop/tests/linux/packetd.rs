@@ -3,8 +3,6 @@
 mod frames;
 mod peer;
 mod station;
-#[path = "../support/mod.rs"]
-mod support;
 mod vm;
 
 mod ax25;

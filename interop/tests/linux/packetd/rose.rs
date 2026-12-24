@@ -7,10 +7,12 @@ use urf::wire::Settings;
 use urf::wire::calls::Rose;
 use urf::wire::rose::{Dial, Digipeaters, Name, Path, Role};
 
-use crate::frames::{Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered};
-use crate::station::{CALL, GuestAndPacketd, PORT};
-use crate::support::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
-use crate::vm::Guest;
+use crate::packetd::frames::{
+    Sent, between, rose, rose_digipeaters, rose_octets, sent, unnumbered,
+};
+use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
+use crate::packetd::vm::Guest;
+use interop::packetd::{Taken, client_at, listening, placed, rose_listen, station, until, x121};
 
 pub const ADDRESS: &str = "2080175502";
 pub const GUEST_ADDRESS: &str = "2080175501";
@@ -155,7 +157,6 @@ async fn rose_call_via(sessions: &str, user: &str, called: &str, via: Digipeater
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
@@ -211,7 +212,6 @@ fn packetd_calls_a_listener_on_the_guests_rose_address_and_each_end_sends_a_line
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener =
@@ -277,7 +277,6 @@ fn the_guest_calls_a_listener_on_packetds_rose_address_and_each_end_sends_a_line
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_ports() {
     let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener = linux.guest.spawn(
@@ -331,7 +330,6 @@ fn packetd_calls_the_guest_on_a_link_from_its_rose_nodes_address_and_not_its_por
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() {
     let mut linux = routed_to(ROSE_NODE, Guest::reset(), &LINUX_OPTIONS, &[]);
     let listener =
@@ -408,7 +406,6 @@ fn the_guest_calls_packetd_on_a_link_it_places_to_packetds_rose_nodes_address() 
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_given_them() {
     let mut linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
@@ -443,7 +440,6 @@ fn the_guest_is_given_the_calling_sides_digipeaters_in_the_order_packetd_was_giv
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_rings_with_the_calling_sides_digipeaters_in_the_reverse_of_the_guests_order() {
     let mut linux = routed(&LINUX_OPTIONS);
     let (client, mut endpoint) = linux.runtime.block_on(async {

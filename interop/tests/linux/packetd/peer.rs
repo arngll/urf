@@ -13,8 +13,8 @@ use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 
-use crate::frames::rose_packet;
-use crate::support::Address;
+use crate::packetd::frames::rose_packet;
+use interop::packetd::Address;
 
 const TRIES: usize = 10;
 const ANSWER: Duration = Duration::from_secs(3);

@@ -4,13 +4,12 @@ use std::time::Duration;
 
 use urf::wire::calls::Ax25;
 
-use crate::frames::{Sent, between, sent, texts, unnumbered};
-use crate::station::{CALL, GuestAndPacketd, PORT};
-use crate::support::{ax25_dial, ax25_listen, connected, listening};
-use crate::vm::Guest;
+use crate::packetd::frames::{Sent, between, sent, texts, unnumbered};
+use crate::packetd::station::{CALL, GuestAndPacketd, PORT};
+use crate::packetd::vm::Guest;
+use interop::packetd::{ax25_dial, ax25_listen, connected, listening};
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs_up() {
     let guest = Guest::reset();
     let mut linux = GuestAndPacketd::start(guest, |station| station);
@@ -58,7 +57,6 @@ fn packetd_calls_a_listener_in_the_guest_each_end_sends_a_line_and_packetd_hangs
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_calls_a_listener_on_packetd_each_end_sends_a_line_and_the_guest_hangs_up() {
     let guest = Guest::reset();
     let mut linux = GuestAndPacketd::start(guest, |station| station);

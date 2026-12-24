@@ -12,17 +12,17 @@ use urf::wire::rose::{
     SwitchedSide,
 };
 
-use crate::errata::{
+use crate::packetd::errata::{
     BEYOND_OFF_THE_AIR, Call, GuestAndPeer, OFF_THE_AIR, PEER, PacketdAndPeer, User, call_request,
     packet, restart_request, vhf_route,
 };
-use crate::peer::Peer;
-use crate::rose::{
+use crate::packetd::peer::Peer;
+use crate::packetd::rose::{
     ADDRESS, GUEST_ADDRESS, GuestsNeighbor, LINUX_OPTIONS, NEIGHBOR, rose_call, routed,
 };
-use crate::station::{CALL, PORT, axudp};
-use crate::support::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
-use crate::vm::Guest;
+use crate::packetd::station::{CALL, PORT, axudp};
+use crate::packetd::vm::Guest;
+use interop::packetd::{Taken, bins, client_at, log_dir, rose_listen, station, until, x121};
 
 const SOON: Duration = Duration::from_secs(30);
 
@@ -50,7 +50,6 @@ fn seconds(column: &str) -> u64 {
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn the_guest_and_packetd_each_give_the_other_as_restarted_one_dce_and_one_dte_and_no_timer() {
     let linux = routed(&LINUX_OPTIONS);
     let guests = GuestsNeighbor::find(&linux.guest, "K1URF-0");
@@ -77,7 +76,6 @@ fn the_guest_and_packetd_each_give_the_other_as_restarted_one_dce_and_one_dte_an
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_neighbor_that_leaves_a_restart_unconfirmed_is_not_restarted_and_is_asked_again_within_180_seconds()
  {
     let guest = Guest::reset();
@@ -117,7 +115,6 @@ fn a_neighbor_that_leaves_a_restart_unconfirmed_is_not_restarted_and_is_asked_ag
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_neighbor_whose_link_failed_is_passed_over_for_no_more_than_120_seconds() {
     let guest = Guest::reset();
     guest.run(&format!("sudo rsparms -nodes add {BEYOND_OFF_THE_AIR} ax0 {OFF_THE_AIR}"));
@@ -172,7 +169,6 @@ async fn quiet(call: &Taken<Rose>, numbers: SequenceNumbers) -> (u32, CallStatus
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn both_ends_of_a_call_give_its_channel_its_state_and_sequence_numbers_that_mirror_each_other() {
     let linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
@@ -205,7 +201,6 @@ fn both_ends_of_a_call_give_its_channel_its_state_and_sequence_numbers_that_mirr
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_packetd_places_is_reported_on_the_channel_the_guest_holds_it_ringing_on() {
     let linux = routed(&LINUX_OPTIONS);
     let listener = linux.guest.spawn(
@@ -241,7 +236,6 @@ fn a_call_packetd_places_is_reported_on_the_channel_the_guest_holds_it_ringing_o
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_the_guest_places_rings_at_packetd_on_the_channel_its_rose_line_gives() {
     let linux = routed(&LINUX_OPTIONS);
     let mut endpoint = linux.runtime.block_on(async {
@@ -314,7 +308,6 @@ async fn switched_to(caller: &mut Peer, called: &mut Peer, request: &[u8]) -> u1
 }
 
 #[test]
-#[ignore = "needs the Linux VM: tools/interop.sh"]
 fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_and_neighbor_of_each_side()
  {
     let mut linux = GuestAndPeer::restarted();

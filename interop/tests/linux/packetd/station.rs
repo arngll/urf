@@ -11,11 +11,11 @@ use urf::wire::monitor::{self, Observed};
 
 use testkit::packetd::Bins;
 
-use crate::support::{
+use crate::packetd::vm::Guest;
+use interop::packetd::{
     Address, Axinetd, ChildGuard, LogDir, Packetd, Station, bins, log_dir, log_says, station, tail,
     watch,
 };
-use crate::vm::Guest;
 
 pub const CALL: &str = "K1URF";
 pub const PORT: &str = "linux";

@@ -10,7 +10,7 @@ use urf::types::station::Id;
 use urf_protocol::ax25::{ControlField, Pid};
 use urf_protocol::netrom::Opcode;
 
-use crate::support::station;
+use interop::packetd::station;
 
 pub struct Sent<'a> {
     pub from: &'a str,
