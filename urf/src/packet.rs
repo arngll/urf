@@ -58,9 +58,15 @@ pub enum Error {
     #[error("{}", .0.message())]
     Refused(Status),
     #[error("packetd's answer does not parse: {0}")]
-    Malformed(#[from] Malformed),
+    Malformed(Malformed),
     #[error(transparent)]
     Gone(#[from] Gone),
+}
+
+impl From<Malformed> for Error {
+    fn from(malformed: Malformed) -> Self {
+        Self::Malformed(malformed)
+    }
 }
 
 impl From<Status> for Error {

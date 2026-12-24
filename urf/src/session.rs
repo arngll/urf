@@ -316,7 +316,7 @@ pub struct Info {
 #[async_trait::async_trait]
 pub trait Ringing: Send {
     fn info(&self) -> &Info;
-    async fn answer(self: Box<Self>) -> Result<Circuit, NotConnected>;
+    async fn answer(self: Box<Self>) -> Result<Established, NotConnected>;
     async fn hand(self: Box<Self>) -> Result<OwnedFd, crate::packet::Error>;
 }
 

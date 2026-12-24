@@ -43,8 +43,9 @@ struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
 impl Router for Recorder {
     async fn route(&self, call: Box<dyn Ringing>) {
         let info = call.info().clone();
-        if let Ok(circuit) = call.answer().await {
-            let _ = self.0.send((info, circuit));
+        if let Ok(established) = call.answer().await {
+            let info = Info { circuit: established.id, ..info };
+            let _ = self.0.send((info, established.circuit));
         }
     }
 }

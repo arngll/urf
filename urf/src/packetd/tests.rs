@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, mpsc};
 use super::*;
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
-    netrom_established, rose_caller, rose_established,
+    netrom_established, node_identity, rose_caller, rose_established,
 };
 use crate::packet::double::{
     Double, Recorder, connection, serve_at, serve_control, serve_descriptors,
@@ -272,7 +272,7 @@ async fn the_router_is_asked_about_a_call_before_it_is_answered() {
     let call = station.ringing().await;
     w1aw_5(call.info());
     assert_eq!(station.packetd.answers(), []);
-    let mut circuit = soon(call.answer()).await.unwrap();
+    let mut circuit = soon(call.answer()).await.unwrap().circuit;
     station.packetd.send_on(0, Bytes::from_static(b"in"));
     assert_eq!(soon(circuit.recv()).await, Ok(Received::Data(Bytes::from_static(b"in"))));
     assert_eq!(station.packetd.answers().len(), 1);
@@ -310,7 +310,7 @@ async fn calls_are_handed_over_after_packetd_restarts() {
     let mut station = Answering::new().await;
     station.packetd.end_registration();
     stepped(&station.packetd, "start_ports", 2).await;
-    station.packetd.rings(1, ax25_caller());
+    station.packetd.rings(0, ax25_caller());
     let (_client, rung) = handed_over(station.ringing().await).await;
     assert_eq!(rung.caller(), &ax25_caller());
 }
@@ -332,6 +332,7 @@ async fn took(
     packetd: &Recorder,
     double: Double,
 ) -> handed::Call {
+    packetd.identity_as(node_identity());
     packetd.circuits_as(Some(ax25_established()));
     packetd.netrom_circuits_as(Some(netrom_established()));
     packetd.rose_circuits_as(Some(rose_established()));

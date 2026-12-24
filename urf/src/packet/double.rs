@@ -179,6 +179,9 @@ fn netrom_asked(request: v1::netrom::AttachRequest) -> Asked {
             request: Some(v1::netrom::control::Request::SetOption(option)),
         })) => Asked::Set(Setting::Netrom(option)),
         Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
+            request: Some(v1::netrom::control::Request::GetOption(_)),
+        })) => Asked::Get,
+        Some(v1::netrom::attach_request::Message::Control(v1::netrom::Control {
             request: Some(v1::netrom::control::Request::Disconnect(_)),
         })) => Asked::Disconnect(None),
         _ => Asked::Other,
@@ -192,6 +195,9 @@ fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
         Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
             request: Some(v1::rose::control::Request::SetOption(option)),
         })) => Asked::Set(Setting::Rose(option)),
+        Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
+            request: Some(v1::rose::control::Request::GetOption(_)),
+        })) => Asked::Get,
         Some(v1::rose::attach_request::Message::Control(v1::rose::Control {
             request: Some(v1::rose::control::Request::Disconnect(disconnect)),
         })) => Asked::Disconnect(disconnect.clear),
@@ -256,6 +262,30 @@ impl Carriage {
             (Self::Ax25(_), Setting::Netrom(_) | Setting::Rose(_))
             | (Self::Netrom(_), Setting::Ax25(_) | Setting::Rose(_))
             | (Self::Rose(_), Setting::Ax25(_) | Setting::Netrom(_)) => {}
+        }
+    }
+
+    fn option_not_live(&self) {
+        let reason = v1::option_refused::Reason::NotLive.into();
+        let refused = v1::OptionRefused { reason };
+        match self {
+            Self::Ax25(to) => {
+                let response = v1::ax25::control_response::Response::Refused(refused);
+                let response = v1::ax25::ControlResponse { response: Some(response) };
+                let _ =
+                    to.send(Ok(attach_event(v1::ax25::attach_event::Event::Response(response))));
+            }
+            Self::Netrom(to) => {
+                let response = v1::netrom::control_response::Response::Refused(refused);
+                let response = v1::netrom::ControlResponse { response: Some(response) };
+                let _ =
+                    to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Response(response))));
+            }
+            Self::Rose(to) => {
+                let response = v1::rose::control_response::Response::Refused(refused);
+                let response = v1::rose::ControlResponse { response: Some(response) };
+                let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
+            }
         }
     }
 
@@ -326,6 +356,7 @@ enum Asked {
     Qualified(Bytes),
     Interrupt(Bytes),
     Set(Setting),
+    Get,
     Disconnect(Option<v1::rose::Clear>),
     Other,
 }
@@ -1160,6 +1191,11 @@ impl Recorder {
                     to_client.set(option);
                 }
             }
+            Asked::Get => {
+                if let Some(to_client) = &line.to_client {
+                    to_client.option_not_live();
+                }
+            }
             Asked::Disconnect(clear) => {
                 line.disconnects += 1;
                 line.clears.push(clear);
@@ -1714,6 +1750,9 @@ impl v1::ax25::ax25_server::Ax25 for Double {
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::SetOption(option)),
                 })) => Asked::Set(Setting::Ax25(option)),
+                Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+                    request: Some(v1::ax25::control::Request::GetOption(_)),
+                })) => Asked::Get,
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::Disconnect(_)),
                 })) => Asked::Disconnect(None),

@@ -103,7 +103,9 @@ impl Ringing for Rung {
         &self.info
     }
 
-    async fn answer(self: Box<Self>) -> Result<Circuit, urf::packetd::NotConnected> {
+    async fn answer(
+        self: Box<Self>,
+    ) -> Result<urf::session::Established, urf::packetd::NotConnected> {
         panic!("a call for ubbnode is not answered here")
     }
 

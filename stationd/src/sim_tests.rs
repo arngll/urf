@@ -298,8 +298,9 @@ impl Ringing for Call {
         &self.info
     }
 
-    async fn answer(self: Box<Self>) -> Result<Circuit, urf::packetd::NotConnected> {
-        Ok(self.far_end)
+    async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
+        let Info { circuit: id, protocol, port, .. } = self.info;
+        Ok(Established { id, protocol, port, circuit: self.far_end })
     }
 
     async fn hand(self: Box<Self>) -> Result<std::os::fd::OwnedFd, urf::packet::Error> {
@@ -530,7 +531,7 @@ impl Router for Answerer {
     async fn route(&self, call: Box<dyn Ringing>) {
         let Some(caller) = call.info().user else { return };
         let at_abtp = call.info().local == Address::Station(self.abtp);
-        let mut circuit = call.answer().await.unwrap();
+        let mut circuit = call.answer().await.unwrap().circuit;
         if at_abtp {
             let answering = urf::mail::forward::abtp::Answering {
                 forward: &self.forward,

@@ -32,12 +32,13 @@ impl Call {
         monitor: broadcast::Sender<Event>,
     ) -> Result<Self, Unanswered> {
         let (client, mut handed) = Handle::handed(connection).await?;
-        let (info, answered) = match &mut handed {
+        let (calling, answered) = match &mut handed {
             Handed::Ax25(rung) => (listening::calling(rung), listening::answered(rung).await),
             Handed::Netrom(rung) => (listening::calling(rung), listening::answered(rung).await),
             Handed::Rose(rung) => (listening::calling(rung), listening::answered(rung).await),
         };
-        let (circuit, over) = answered?;
+        let listening::Answered { id, circuit, over } = answered?;
+        let info = Info { circuit: id, ..calling };
         let protocol = Protocol::over(client, monitor).await;
         Ok(Self { info, circuit, over, protocol })
     }

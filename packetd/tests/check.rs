@@ -17,6 +17,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
             "node: max-links 1024\n\
              control: unix /run/packetd-control/control.sock\n\
              sessions: unix /run/packetd/sessions.sock\n\
+             descriptors: unix /run/packetd/descriptors.sock\n\
              modem tcp: unix:/run/axinetd/tcp.sock\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
              modem udp0: unix:/run/axinetd/udp0.sock\n\

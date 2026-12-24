@@ -12,7 +12,7 @@ use station_api::v1;
 
 use urf::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
-    netrom_established, rose_caller, rose_established,
+    netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
 use urf::transport::Protocol;
@@ -254,6 +254,7 @@ fn a_session_stationd_relays_places_its_calls_on_the_packetd_stationd_names() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (double, packetd) = Double::recording();
+    packetd.identity_as(node_identity());
     packetd.netrom_circuits_as(Some(netrom_established()));
     let address = runtime.block_on(double::serve_at(double));
     let directory = Directory { packetd: Some(address), ..Directory::default() };
@@ -285,6 +286,7 @@ impl HandedUbbnode {
         let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (double, packetd) = Double::recording();
+        packetd.identity_as(node_identity());
         packetd.circuits_as(Some(ax25_established()));
         packetd.netrom_circuits_as(Some(netrom_established()));
         packetd.rose_circuits_as(Some(rose_established()));

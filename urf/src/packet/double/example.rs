@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use bytes::Bytes;
 
 use crate::types::port;
@@ -9,6 +11,7 @@ use crate::wire::ax25::NeighborLinked;
 use crate::wire::calls::{HandedCall, Protocol, Ring, Ringing};
 use crate::wire::link::{Link, Medium};
 use crate::wire::rose::Station;
+use crate::wire::station::Identity;
 use crate::wire::{Via, ax25, netrom, rose};
 
 const RINGING: Bytes = Bytes::from_static(b"ringing");
@@ -94,6 +97,11 @@ pub fn rose_established() -> rose::Established {
         largest_packet: 32_639,
         through: through_w1aw(),
     }
+}
+
+pub fn node_identity() -> Identity {
+    let node = netrom::Node { address: id("KZ2X-3"), alias: None, own_addresses: BTreeSet::new() };
+    Identity { netrom: Some(node), ..Identity::default() }
 }
 
 fn ring<P: Protocol>(caller: P::Caller) -> Ring<P> {

@@ -373,8 +373,8 @@ impl urf::session::Router for Router {
                 self.manager.hand(program, arrival.caller, call).await;
             }
             Serving::Stationd(answerer) => {
-                if let Ok(circuit) = call.answer().await {
-                    self.answer(answerer, arrival, circuit).await;
+                if let Ok(established) = call.answer().await {
+                    self.answer(answerer, arrival, established.circuit).await;
                 }
             }
         }

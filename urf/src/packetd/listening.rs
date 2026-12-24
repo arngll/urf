@@ -18,7 +18,7 @@ use crate::circuit::Circuit;
 use crate::config::services::Ports;
 use crate::packet::identity::Identity;
 use crate::packet::{Arrival, Error, Gone, Handle, Rung};
-use crate::session::{Destinations, Info, Ringing, Router};
+use crate::session::{Destinations, Established, Info, Ringing, Router};
 use crate::transport::{self, CircuitId};
 use crate::types::netrom::{Alias, routing::Quality};
 use crate::types::{port, station};
@@ -217,11 +217,19 @@ pub(super) fn calling<P: Carries>(rung: &Rung<P>) -> Info {
     P::calling(rung.caller(), CircuitId(rung.number()))
 }
 
-pub(super) async fn answered<P: Carries>(
-    rung: &mut Rung<P>,
-) -> Result<(Circuit, CancellationToken), NotConnected> {
+pub(super) struct Answered {
+    pub(super) id: CircuitId,
+    pub(super) circuit: Circuit,
+    pub(super) over: CancellationToken,
+}
+
+pub(super) async fn answered<P: Carries>(rung: &mut Rung<P>) -> Result<Answered, NotConnected> {
     match rung.answer(Settings::default()).await {
-        Ok(answered) => Ok(circuit::adapt(answered)),
+        Ok(answered) => {
+            let id = CircuitId(answered.number());
+            let (circuit, over) = circuit::adapt(answered);
+            Ok(Answered { id, circuit, over })
+        }
         Err(why) => {
             let why = super::calls::not_connected(why);
             log::info!("a call ended before it came up: {why}");
@@ -242,8 +250,9 @@ impl<P: Carries> Ringing for Call<P> {
         &self.info
     }
 
-    async fn answer(mut self: Box<Self>) -> Result<Circuit, NotConnected> {
-        answered(&mut self.rung).await.map(|(circuit, _)| circuit)
+    async fn answer(mut self: Box<Self>) -> Result<Established, NotConnected> {
+        let Answered { id, circuit, over: _ } = answered(&mut self.rung).await?;
+        Ok(Established { id, protocol: self.info.protocol, port: self.info.port, circuit })
     }
 
     async fn hand(mut self: Box<Self>) -> Result<OwnedFd, Error> {

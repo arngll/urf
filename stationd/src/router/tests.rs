@@ -305,7 +305,7 @@ async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits
 #[tokio::test]
 async fn a_netrom_caller_is_recorded_as_heard_and_handed_over_as_its_user() {
     let station = OnTheAir::new(NODE, |_| {}).await;
-    station.packetd.netrom_rings(1, netrom_caller());
+    station.packetd.netrom_rings(0, netrom_caller());
     assert_eq!(station.started().await, "node G4KLX NET/ROM true true 1\n");
     let heard = station.stores.mheard.all_entries().unwrap();
     assert_eq!(heard.iter().map(|heard| heard.id).collect::<Vec<_>>(), [id("G4KLX")]);
