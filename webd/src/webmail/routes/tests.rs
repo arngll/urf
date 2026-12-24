@@ -216,6 +216,41 @@ async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
 }
 
 #[tokio::test]
+async fn a_get_of_the_logout_path_is_refused_and_the_session_goes_on() {
+    let (webmail, cookie) = webmail_as("VK2DOT", false);
+    let (status, _) = request(&webmail, "GET", "/logout", &cookie).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
+    assert!(body.contains("For everyone"), "{body}");
+}
+
+#[tokio::test]
+async fn a_post_to_the_logout_path_ends_the_session() {
+    let (webmail, cookie) = webmail_as("VK2DOT", false);
+    let (status, _) = request(&webmail, "POST", "/logout", &cookie).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
+    assert!(body.contains("WebMail Login"), "{body}");
+}
+
+#[tokio::test]
+async fn every_page_of_a_session_logs_out_with_a_form_and_not_a_link() {
+    let (webmail, cookie) = webmail_as("VK2DOT", false);
+    for uri in ["/list", "/read/2", "/compose", "/reply/2", "/forward/2", "/read/1"] {
+        let (status, body) = request(&webmail, "GET", uri, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(
+            body.contains(
+                "<form method=\"POST\" action=\"/webmail/logout\" style=\"display:inline\">\
+                 <input type=\"submit\" value=\"Logout\"></form>"
+            ),
+            "{uri}: {body}"
+        );
+        assert!(!body.contains("href=\"/webmail/logout\""), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
 async fn reading_a_bulletin_does_not_mark_it_read() {
     let (ts, webmail, cookie) = webmail_station("VK2DOT", false);
     let (status, body) = request(&webmail, "GET", "/read/2", &cookie).await;
