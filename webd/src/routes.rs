@@ -607,20 +607,63 @@ mod tests {
         let messagesd = messagesd_client::Client::at(&nowhere).unwrap();
         let app = app_with(HttpState { messagesd, ..state_for(&ts) });
         assert_eq!(get_from(&app, "/mail").await.0, StatusCode::SERVICE_UNAVAILABLE);
-        for path in ["/", "/users", "/mheard", "/wp", "/profiles"] {
+        for path in ["/", "/users", "/mheard", "/wp"] {
             assert_eq!(get_from(&app, path).await.0, StatusCode::OK, "{path} without messagesd");
         }
 
         let users = userd_client::Client::at(&nowhere).unwrap();
         let sessions = userd_client::sessions::Sessions::at(&nowhere);
         let app = app_with(HttpState { users, sessions, ..state_for(&ts) });
-        for path in ["/", "/users", "/streams", "/stats", "/wp", "/profiles"] {
+        for path in ["/", "/users", "/streams", "/stats", "/wp"] {
             let status = get_from(&app, path).await.0;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path} without userd");
         }
         for path in ["/mail", "/mheard"] {
             assert_eq!(get_from(&app, path).await.0, StatusCode::OK, "{path} without userd");
         }
+    }
+
+    const SYSOP: &str = "Basic TjdMRU06c2VjcmV0";
+
+    async fn add_sysop(ts: &messagesd::test_util::TestStation) {
+        let operator = urf::test_util::who("N7LEM");
+        ts.users.auth.set_password(&operator, "secret").await.unwrap();
+        ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
+    }
+
+    async fn get_as_sysop(app: &Router, path: &str) -> (StatusCode, String) {
+        let request = Request::builder()
+            .uri(path)
+            .header("authorization", SYSOP)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_profiles_are_shown_to_the_sysop_and_anyone_else_is_asked_to_log_in() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        add_sysop(&ts).await;
+        let now = jiff::Timestamp::constant(1_700_000_000, 0);
+        ts.users.profiles.get_or_create(&urf::test_util::who("W1AW"), now).unwrap();
+        let app = app_for(&ts);
+
+        for path in ["/profiles", "/mail-admin/users"] {
+            let request = Request::builder().uri(path).body(axum::body::Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+            let challenge = response.headers().get(header::WWW_AUTHENTICATE).unwrap();
+            assert_eq!(challenge, "Basic realm=\"stationd config\"", "{path}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert!(!String::from_utf8_lossy(&body).contains("W1AW"), "{path}: {body:?}");
+        }
+
+        let (status, body) = get_as_sysop(&app, "/profiles").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("W1AW"), "{body}");
     }
 
     #[tokio::test]
