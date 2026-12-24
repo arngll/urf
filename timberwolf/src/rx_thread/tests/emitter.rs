@@ -12,7 +12,7 @@ fn decoded_with(
     payload: &'static [u8],
     corrections: Option<usize>,
 ) -> Event {
-    Event::Decoded { framing, payload: Bytes::from_static(payload), corrections }
+    Event::Decoded { framing, payload: Bytes::from_static(payload), corrections, samples: 0..1 }
 }
 
 const HEARD: Heard = Heard {
@@ -23,22 +23,25 @@ const HEARD: Heard = Heard {
 };
 
 #[test]
-fn telemetry_counts_a_frame_once_however_many_paths_decode_it() {
+fn a_frame_heard_twice_is_forwarded_and_counted_twice() {
     let telemetry = Arc::new(Mutex::new(ChannelTelemetry::new()));
-    let (frame_tx, _frame_rx) = broadcast::channel(16);
+    let (frame_tx, mut frame_rx) = broadcast::channel(16);
     let mut emitter = FrameEmitter::new("test".to_owned(), frame_tx, telemetry.clone());
-    let first_chunk = vec![decoded(b"first"), decoded(b"first"), decoded(b"second")];
-    emit_events(first_chunk, HEARD, "test", &mut emitter);
-    emit_events(vec![decoded(b"second")], HEARD, "test", &mut emitter);
+    emit_events(vec![decoded(b"first"), decoded(b"second")], HEARD, "test", &mut emitter);
+    emit_events(vec![decoded(b"first")], HEARD, "test", &mut emitter);
+
+    let forwarded: Vec<Bytes> =
+        std::iter::from_fn(|| frame_rx.try_recv().ok()).map(|frame| frame.payload).collect();
+    assert_eq!(forwarded, [&b"first"[..], b"second", b"first"]);
 
     let telemetry = telemetry.lock().unwrap();
     let key = crate::telemetry::FrameKey {
         framing: config::Framing::Fx25,
         modulation: config::Modulation::Afsk1200,
     };
-    assert_eq!(telemetry.frame_counts[&key].decoded, 2);
-    assert_eq!(telemetry.rs_corrections_total, 6);
-    assert_eq!(telemetry.inter_frame_window(), 1);
+    assert_eq!(telemetry.frame_counts[&key].decoded, 3);
+    assert_eq!(telemetry.rs_corrections_total, 9);
+    assert_eq!(telemetry.inter_frame_window(), 2);
 }
 
 #[test]

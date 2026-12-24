@@ -408,9 +408,9 @@ mod tests {
     }
 
     fn heard(symbols: &[SoftSymbol]) -> Vec<Result<Vec<u8>, Framing>> {
-        let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC]);
+        let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC], 1.5);
         let mut events = Vec::new();
-        path.process(symbols, 0, &mut events, &mut Vec::new());
+        path.process(symbols, 0, &SampleClock::new(3.0), &mut events, &mut Vec::new());
         events.into_iter().map(Event::outcome).collect()
     }
 
@@ -472,7 +472,7 @@ mod tests {
 
     fn heard_k7(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
         let mut hypotheses =
-            Hypotheses::new(&coding::Code::ViterbiK7, Mode::Qpsk, &[Framing::Hdlc], 1);
+            Hypotheses::new(&coding::Code::ViterbiK7, Mode::Qpsk, &[Framing::Hdlc], 3.0, 1);
         let mut events = Vec::new();
         hypotheses.hear(0, symbols, &mut events);
         hypotheses.settle(&mut events);
@@ -584,7 +584,8 @@ mod tests {
     }
 
     fn heard_by_each(code: coding::Code, quadrants: &[Vec<SoftSymbol>]) -> Vec<Vec<u8>> {
-        let mut hypotheses = Hypotheses::new(&code, Mode::Qpsk, &[Framing::Hdlc], quadrants.len());
+        let mut hypotheses =
+            Hypotheses::new(&code, Mode::Qpsk, &[Framing::Hdlc], 3.0, quadrants.len());
         let mut events = Vec::new();
         for at in 0..quadrants[0].len() {
             for (hypothesis, symbols) in quadrants.iter().enumerate() {

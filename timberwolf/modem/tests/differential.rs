@@ -5,8 +5,8 @@
 //! which is KK4HEJ's sample rate.
 
 use twl2::il2p::TrailingCrc;
-use twmodem::channel::receive::{Differential, Event};
-use twmodem::channel::{Modulation, Signal, Tx};
+use twmodem::channel::receive::{Event, Receiver};
+use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
 use twmodem::iq::Iq;
 use twmodem::psk::differential::Map;
@@ -68,20 +68,16 @@ fn keyings(modulation: Modulation, tx_delay: std::time::Duration, gap: usize) ->
 }
 
 fn receive(modulation: Modulation, received: &[Iq]) -> Vec<Vec<u8>> {
-    let Modulation::Differential { map, symbol_rate, rrc_alpha } = modulation else {
-        unreachable!("a differential modulation")
-    };
-    let mut rx = Differential::new(map, symbol_rate, SAMPLE_RATE, rrc_alpha, &[FRAMING]);
+    let mut rx = Receiver::new(modulation, SAMPLE_RATE, &[FRAMING]);
     let mut decoded: Vec<Vec<u8>> = received
         .chunks(1024)
-        .flat_map(|chunk| rx.process(chunk))
+        .flat_map(|chunk| rx.process(Samples::Iq(chunk)))
         .filter_map(|event| match event {
             Event::Decoded { payload, .. } => Some(payload.to_vec()),
             Event::Rejected(_) => None,
         })
         .collect();
     decoded.sort();
-    decoded.dedup();
     decoded
 }
 

@@ -1,45 +1,98 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
+use std::time::Duration;
 
+use proptest::prelude::*;
+use twl2::il2p::TrailingCrc;
 use twmodem::channel::receive::{self, Event, Receiver};
-use twmodem::channel::{Modulation, Signal, Tx};
+use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
+use twmodem::iq::Iq;
 use twmodem::pipeline::afsk_diversity_specs;
 use twmodem::psk::Mode;
 use twmodem::psk::coding::Code;
+use twmodem::psk::differential::Map;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
 const FRAME: &[u8] =
     b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0One receiver for every modulation.";
 
+const UA: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\xe1\x73";
+
+const SABM: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x3f";
+
+const RECEIVE_READY: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x41";
+
+const DATA: &[u8] =
+    b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x40\xf0sent again after T1";
+
+struct Air {
+    modulation: Modulation,
+    tx: Tx,
+    signal: Signal,
+}
+
+impl Air {
+    fn new(modulation: Modulation, sample_rate: f32) -> Self {
+        let signal = match modulation {
+            Modulation::Afsk1200 | Modulation::G3ruh9600 => Signal::Real(Vec::new()),
+            Modulation::Psk { .. } | Modulation::Differential { .. } => Signal::Iq(Vec::new()),
+        };
+        Self { modulation, tx: Tx::new(modulation, sample_rate), signal }
+    }
+
+    fn send(&mut self, framing: Framing, frame: &[u8], tx_delay: Option<Duration>) {
+        self.key(framing, &[framing::frame(frame, framing).unwrap()], tx_delay);
+    }
+
+    fn key(&mut self, framing: Framing, frames: &[Vec<bool>], tx_delay: Option<Duration>) {
+        let bits = framing::burst(
+            &framing::preamble(framing, self.modulation, tx_delay),
+            frames,
+            &framing::tail(framing, self.modulation, None),
+        );
+        match (&mut self.signal, self.tx.burst(&bits, framing)) {
+            (Signal::Real(signal), Signal::Real(burst)) => signal.extend(burst),
+            (Signal::Iq(signal), Signal::Iq(burst)) => signal.extend(burst),
+            _ => unreachable!("one modulation is always sent in the same domain"),
+        }
+    }
+
+    fn silence(&mut self, samples: usize) {
+        match &mut self.signal {
+            Signal::Real(signal) => signal.resize(signal.len() + samples, 0.0),
+            Signal::Iq(signal) => signal.resize(signal.len() + samples, Iq::default()),
+        }
+    }
+}
+
 /// Returns a burst of `FRAME` with `modulation`, followed by a second of
 /// silence so that every receiver has time to finish decoding it.
 fn burst(modulation: Modulation) -> Signal {
-    let framing = Framing::Hdlc;
-    let bits = framing::burst(
-        &framing::preamble(framing, modulation, None),
-        &[framing::frame(FRAME, framing).unwrap()],
-        &framing::tail(framing, modulation, None),
-    );
-    let mut signal = Tx::new(modulation, SAMPLE_RATE).burst(&bits, framing);
-    match &mut signal {
-        Signal::Real(samples) => samples.resize(samples.len() + SAMPLE_RATE as usize, 0.0),
-        Signal::Iq(samples) => {
-            samples.resize(samples.len() + SAMPLE_RATE as usize, Default::default())
-        }
+    sent(modulation, Framing::Hdlc, &[FRAME], 0)
+}
+
+fn sent(modulation: Modulation, framing: Framing, frames: &[&[u8]], gap: usize) -> Signal {
+    let mut air = Air::new(modulation, SAMPLE_RATE);
+    for frame in frames {
+        air.send(framing, frame, None);
+        air.silence(gap);
     }
-    signal
+    air.silence(SAMPLE_RATE as usize);
+    air.signal
 }
 
 /// Returns the payloads that `receiver` decodes from `signal`, which it is
-/// given 1024 samples at a time.  An AFSK receiver returns the frame once
-/// for each path that decodes it.
+/// given 1024 samples at a time.  A receiver returns the frame once,
+/// however many paths decode it.
 fn decoded(receiver: &mut Receiver, signal: &Signal) -> Vec<Vec<u8>> {
-    signal
-        .chunks(1024)
-        .flat_map(|samples| receiver.process(samples))
+    signal.chunks(1024).flat_map(|samples| payloads(receiver.process(samples))).collect()
+}
+
+fn payloads(events: Vec<Event>) -> Vec<Vec<u8>> {
+    events
+        .into_iter()
         .filter_map(|event| match event {
             Event::Decoded { payload, .. } => Some(payload.to_vec()),
             Event::Rejected(_) => None,
@@ -53,29 +106,148 @@ const MODULATIONS: [Modulation; 3] = [
     Modulation::Psk { mode: Mode::Qpsk, symbol_rate: 1600.0, rrc_alpha: 0.25, coding: Code::None },
 ];
 
-fn unique(decoded: &[Vec<u8>]) -> BTreeSet<Vec<u8>> {
-    decoded.iter().cloned().collect()
-}
-
 #[test]
 fn a_receiver_built_from_each_modulation_decodes_what_its_transmitter_sends() {
     for modulation in MODULATIONS {
         let mut receiver = Receiver::new(modulation, SAMPLE_RATE, &[Framing::Hdlc]);
-        let decoded = decoded(&mut receiver, &burst(modulation));
-        assert_eq!(unique(&decoded), BTreeSet::from([FRAME.to_vec()]));
-        if !matches!(modulation, Modulation::Afsk1200) {
-            assert_eq!(decoded, [FRAME.to_vec()]);
-        }
+        assert_eq!(decoded(&mut receiver, &burst(modulation)), [FRAME.to_vec()]);
     }
 }
 
 #[test]
-fn an_afsk_receiver_over_its_own_paths_decodes_what_the_transmitter_sends() {
+fn an_afsk_receiver_over_its_own_paths_reports_once_what_the_transmitter_sends_once() {
     let mut receiver =
         Receiver::afsk(&afsk_diversity_specs(SAMPLE_RATE), SAMPLE_RATE, &[Framing::Hdlc]);
-    let decoded = decoded(&mut receiver, &burst(Modulation::Afsk1200));
-    assert_eq!(unique(&decoded), BTreeSet::from([FRAME.to_vec()]));
-    assert!(decoded.len() > 1, "{} paths decoded", decoded.len());
+    assert_eq!(decoded(&mut receiver, &burst(Modulation::Afsk1200)), [FRAME.to_vec()]);
+}
+
+fn heard(modulation: Modulation, framings: &[Framing], signal: &Signal) -> Vec<Vec<u8>> {
+    decoded(&mut Receiver::new(modulation, SAMPLE_RATE, framings), signal)
+}
+
+#[test]
+fn a_frame_sent_again_after_a_second_of_silence_is_reported_again() {
+    let signal = sent(Modulation::Afsk1200, Framing::Hdlc, &[DATA, DATA], 48000);
+    assert_eq!(
+        heard(Modulation::Afsk1200, &[Framing::Hdlc], &signal),
+        [DATA.to_vec(), DATA.to_vec()]
+    );
+}
+
+#[test]
+fn a_frame_sent_again_directly_after_its_first_transmission_is_reported_again() {
+    let signal = sent(Modulation::Afsk1200, Framing::Hdlc, &[UA, UA], 0);
+    assert_eq!(heard(Modulation::Afsk1200, &[Framing::Hdlc], &signal), [UA.to_vec(), UA.to_vec()]);
+}
+
+#[test]
+fn a_frame_sent_twice_in_one_burst_with_one_flag_between_is_reported_twice() {
+    let first = framing::frame(UA, Framing::Hdlc).unwrap();
+    let second = first[8..].to_vec();
+    let mut air = Air::new(Modulation::Afsk1200, SAMPLE_RATE);
+    air.key(Framing::Hdlc, &[first, second], None);
+    air.silence(48000);
+    assert_eq!(
+        heard(Modulation::Afsk1200, &[Framing::Hdlc], &air.signal),
+        [UA.to_vec(), UA.to_vec()]
+    );
+}
+
+#[test]
+fn the_ua_that_answers_a_disc_is_reported_after_the_same_ua_that_answered_the_sabm() {
+    let signal = sent(Modulation::Afsk1200, Framing::Hdlc, &[UA, RECEIVE_READY, UA], 4800);
+    assert_eq!(
+        heard(Modulation::Afsk1200, &[Framing::Hdlc], &signal),
+        [UA.to_vec(), RECEIVE_READY.to_vec(), UA.to_vec()]
+    );
+}
+
+#[test]
+fn a_recording_given_to_the_receiver_whole_is_reported_as_it_is_in_slices() {
+    let signal = sent(Modulation::Afsk1200, Framing::Hdlc, &[UA, RECEIVE_READY, UA], 0);
+    let Signal::Real(samples) = &signal else { unreachable!() };
+    let mut receiver = Receiver::new(Modulation::Afsk1200, SAMPLE_RATE, &[Framing::Hdlc]);
+    assert_eq!(
+        payloads(receiver.process(Samples::Real(samples))),
+        [UA.to_vec(), RECEIVE_READY.to_vec(), UA.to_vec()]
+    );
+}
+
+const HDLC_AND_FX25: [Framing; 2] = [Framing::Hdlc, Framing::Fx25];
+
+#[test]
+fn an_fx25_transmission_that_the_hdlc_decoder_also_decodes_is_reported_once() {
+    let signal = sent(Modulation::Afsk1200, Framing::Fx25, &[UA], 0);
+    let Signal::Real(samples) = &signal else { unreachable!() };
+    let mut path =
+        receive::Afsk::new(&afsk_diversity_specs(SAMPLE_RATE)[..1], SAMPLE_RATE, &HDLC_AND_FX25);
+    let decoders: Vec<Framing> = path
+        .process(samples)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Decoded { framing, .. } => Some(framing),
+            Event::Rejected(_) => None,
+        })
+        .collect();
+    assert_eq!(decoders, HDLC_AND_FX25);
+    assert_eq!(heard(Modulation::Afsk1200, &HDLC_AND_FX25, &signal), [UA.to_vec()]);
+}
+
+#[test]
+fn an_fx25_transmission_sent_twice_is_reported_twice() {
+    let signal = sent(Modulation::Afsk1200, Framing::Fx25, &[UA, UA], 0);
+    assert_eq!(heard(Modulation::Afsk1200, &HDLC_AND_FX25, &signal), [UA.to_vec(), UA.to_vec()]);
+}
+
+fn assert_a_repeat_is_reported(modulation: Modulation, framing: Framing, sample_rate: f32) {
+    let mut air = Air::new(modulation, sample_rate);
+    for frame in [UA, RECEIVE_READY, RECEIVE_READY, UA] {
+        air.send(framing, frame, None);
+    }
+    air.silence(sample_rate as usize);
+    let mut receiver = Receiver::new(modulation, sample_rate, &[framing]);
+    assert_eq!(
+        decoded(&mut receiver, &air.signal),
+        [UA.to_vec(), RECEIVE_READY.to_vec(), RECEIVE_READY.to_vec(), UA.to_vec()]
+    );
+}
+
+const fn oqpsk(symbol_rate: f32, coding: Code) -> Modulation {
+    Modulation::Psk { mode: Mode::Oqpsk, symbol_rate, rrc_alpha: 0.25, coding }
+}
+
+#[test]
+fn a_repeat_on_g3ruh_9600_is_reported() {
+    assert_a_repeat_is_reported(Modulation::G3ruh9600, Framing::Hdlc, SAMPLE_RATE);
+}
+
+#[test]
+fn a_repeat_on_uncoded_oqpsk_is_reported() {
+    assert_a_repeat_is_reported(oqpsk(1600.0, Code::None), Framing::Hdlc, SAMPLE_RATE);
+}
+
+#[test]
+fn a_repeat_on_k7_oqpsk_is_reported() {
+    assert_a_repeat_is_reported(oqpsk(1600.0, Code::ViterbiK7), Framing::Hdlc, SAMPLE_RATE);
+}
+
+#[test]
+fn a_repeat_on_ldpc_oqpsk_is_reported() {
+    assert_a_repeat_is_reported(oqpsk(1600.0, Code::LdpcTc512), Framing::Hdlc, SAMPLE_RATE);
+}
+
+#[test]
+fn a_repeat_of_a_spread_ieee_802_15_4_frame_is_reported() {
+    assert_a_repeat_is_reported(oqpsk(16000.0, Code::None), Framing::Ieee802154, SAMPLE_RATE);
+}
+
+#[test]
+fn a_repeat_on_differential_bpsk_is_reported() {
+    assert_a_repeat_is_reported(
+        Modulation::Differential { map: Map::Bpsk, symbol_rate: 1200.0, rrc_alpha: 0.9 },
+        Framing::Il2p(TrailingCrc::Present),
+        7200.0,
+    );
 }
 
 #[test]
@@ -102,4 +274,30 @@ fn samples_of_the_other_domain_are_a_programming_error() {
     let mut receiver = Receiver::new(Modulation::Afsk1200, SAMPLE_RATE, &[Framing::Hdlc]);
     let _ =
         burst(MODULATIONS[2]).chunks(1024).flat_map(|samples| receiver.process(samples)).count();
+}
+
+const SHORT_FRAMES: [&[u8]; 3] = [UA, SABM, RECEIVE_READY];
+
+const LOWEST_AFSK_RATE: f32 = 7200.0;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_receiver_reports_exactly_the_frames_transmitted_in_order(
+        transmissions in prop::collection::vec((prop::sample::select(&SHORT_FRAMES[..]), 0..400usize), 2..=4)
+    ) {
+        let eight_flags = Some(Duration::from_millis(53));
+        let mut air = Air::new(Modulation::Afsk1200, LOWEST_AFSK_RATE);
+        for (frame, gap) in &transmissions {
+            air.send(Framing::Hdlc, frame, eight_flags);
+            air.silence(*gap);
+        }
+        let paths = afsk_diversity_specs(LOWEST_AFSK_RATE);
+        let mut receiver =
+            Receiver::afsk(&[paths[3].clone(), paths[6].clone()], LOWEST_AFSK_RATE, &[Framing::Hdlc]);
+        let transmitted: Vec<Vec<u8>> =
+            transmissions.iter().map(|(frame, _)| frame.to_vec()).collect();
+        prop_assert_eq!(decoded(&mut receiver, &air.signal), transmitted);
+    }
 }

@@ -102,19 +102,84 @@ mod tests {
          01110111 000111110 \
          01111110";
 
-    fn heard(push: impl Fn(&mut Frames, bool, &mut Vec<Event>)) -> Vec<Result<Vec<u8>, Framing>> {
-        let mut frames = Frames::new(&[Framing::Hdlc]);
+    fn heard(
+        framings: &[Framing],
+        bits: &[bool],
+        push: impl Fn(&mut Frames, bool, f64, &mut Vec<Event>),
+    ) -> Vec<Event> {
+        let mut frames = Frames::new(framings, 2.0);
         let mut events = Vec::new();
-        for bit in FLAG_ABORT_AND_FIGURE_3_4.chars().filter(|c| !c.is_whitespace()) {
-            push(&mut frames, bit == '1', &mut events);
+        for (&bit, ended) in bits.iter().zip((1..).map(|count| 2.0 * f64::from(count))) {
+            push(&mut frames, bit, ended, &mut events);
         }
+        events
+    }
+
+    fn flag_abort_and_figure_3_4() -> Vec<bool> {
+        FLAG_ABORT_AND_FIGURE_3_4.chars().filter(|c| !c.is_whitespace()).map(|c| c == '1').collect()
+    }
+
+    fn outcomes(events: Vec<Event>) -> Vec<Result<Vec<u8>, Framing>> {
         events.into_iter().map(Event::outcome).collect()
     }
 
     #[test]
     fn a_frame_whose_flag_directly_follows_an_abort_is_received() {
         let expected = [Err(Framing::Hdlc), Ok(FIGURE_3_4.to_vec())];
-        assert_eq!(heard(|frames, bit, events| frames.push(bit, bit, events)), expected);
-        assert_eq!(heard(|frames, bit, events| frames.push_soft(bit, 1.0, events)), expected);
+        let bits = flag_abort_and_figure_3_4();
+        let hard = heard(&[Framing::Hdlc], &bits, |frames, bit, ended, events| {
+            frames.push(bit, bit, ended, events);
+        });
+        assert_eq!(outcomes(hard), expected);
+        let soft = heard(&[Framing::Hdlc], &bits, |frames, bit, ended, events| {
+            frames.push_soft(bit, 1.0, ended, events);
+        });
+        assert_eq!(outcomes(soft), expected);
+    }
+
+    fn stretches(framings: &[Framing], bits: &[bool]) -> Vec<(Framing, Range<u64>)> {
+        heard(framings, bits, |frames, bit, ended, events| frames.push(bit, bit, ended, events))
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Decoded { framing, samples, .. } => Some((framing, samples)),
+                Event::Rejected(_) => None,
+            })
+            .collect()
+    }
+
+    fn after_ten_zeros(frame: &[u8], framing: Framing) -> Vec<bool> {
+        [vec![false; 10], crate::framing::frame(frame, framing).unwrap()].concat()
+    }
+
+    #[test]
+    fn an_hdlc_frame_s_stretch_is_the_bits_between_its_flags() {
+        assert_eq!(
+            stretches(&[Framing::Hdlc], &flag_abort_and_figure_3_4()),
+            [(Framing::Hdlc, 52..344)]
+        );
+    }
+
+    #[test]
+    fn an_fx25_frame_s_stretch_is_its_block_which_contains_the_hdlc_frame_s() {
+        assert_eq!(
+            stretches(&[Framing::Hdlc, Framing::Fx25], &after_ten_zeros(FIGURE_3_4, Framing::Fx25)),
+            [(Framing::Hdlc, 164..456), (Framing::Fx25, 148..916)]
+        );
+    }
+
+    const RECEIVE_READY: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x41";
+
+    const UI_FRAME: &[u8] =
+        b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x03\xf0hello";
+
+    #[test]
+    fn an_il2p_frame_s_stretch_is_everything_after_its_sync_word() {
+        let il2p = Framing::Il2p(TrailingCrc::Absent);
+        let il2pc = Framing::Il2p(TrailingCrc::Present);
+        let stretch = |frame, framing| stretches(&[framing], &after_ten_zeros(frame, framing));
+        assert_eq!(stretch(RECEIVE_READY, il2p), [(il2p, 68..308)]);
+        assert_eq!(stretch(RECEIVE_READY, il2pc), [(il2pc, 68..372)]);
+        assert_eq!(stretch(UI_FRAME, il2p), [(il2p, 68..644)]);
+        assert_eq!(stretch(UI_FRAME, il2pc), [(il2pc, 68..708)]);
     }
 }

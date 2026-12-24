@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use twl2::il2p::TrailingCrc;
-use twmodem::channel::receive::{Event, Psk};
-use twmodem::channel::{Modulation, Signal, Tx};
+use twmodem::channel::receive::{Event, Receiver};
+use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
 use twmodem::iq::Iq;
 use twmodem::psk::Mode;
@@ -47,17 +47,16 @@ fn decoded(
         }
     });
     let samples: Vec<_> = std::iter::repeat_n(Iq::default(), lead).chain(bursts).collect();
-    let mut rx = Psk::new(mode, symbol_rate, SAMPLE_RATE, 0.25, coding, &[framing]);
+    let mut rx = Receiver::new(modulation, SAMPLE_RATE, &[framing]);
     let mut decoded: Vec<Vec<u8>> = samples
         .chunks(1024)
-        .flat_map(|chunk| rx.process(chunk))
+        .flat_map(|chunk| rx.process(Samples::Iq(chunk)))
         .filter_map(|event| match event {
             Event::Decoded { payload, .. } => Some(payload.to_vec()),
             Event::Rejected(_) => None,
         })
         .collect();
     decoded.sort();
-    decoded.dedup();
     decoded
 }
 
