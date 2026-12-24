@@ -17,7 +17,8 @@ pub(crate) async fn refuse_other_sites(request: Request, next: Next) -> Response
 }
 
 fn admits(method: &Method, headers: &HeaderMap) -> bool {
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    let reads = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if reads && !opens_websocket(headers) {
         return true;
     }
     if let Some(site) = headers.get(FETCH_SITE) {
@@ -25,6 +26,12 @@ fn admits(method: &Method, headers: &HeaderMap) -> bool {
     }
     let Some(origin) = headers.get(header::ORIGIN) else { return true };
     headers.get(header::HOST).is_some_and(|host| is_origin_of(origin, host))
+}
+
+fn opens_websocket(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::UPGRADE)
+        .is_some_and(|upgrade| upgrade.as_bytes().eq_ignore_ascii_case(b"websocket"))
 }
 
 fn is_origin_of(origin: &HeaderValue, host: &HeaderValue) -> bool {
