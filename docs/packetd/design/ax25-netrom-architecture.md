@@ -4533,7 +4533,14 @@ LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
 low byte first, checked and stripped on receipt so packetd sees what
 was on the air; AX.25 and ARNGLL bytes go through alike, which is
 what ARNGLL over UDP means, neither specification defining an
-encapsulation.  A channel's peer may instead be one TCP connection,
+encapsulation.  A peer is given by IP address or by DNS name, as many
+AXUDP stations have only a dynamic DNS name to be known by.  A task for
+each such name looks it up at the start and every five minutes, and the
+channel sends to the address found last (`axinetd/peer.rs`).  A failed
+lookup leaves that address in place, because a name server that does not
+answer says nothing about the peer.  Until the first lookup succeeds the
+channel has no address, and a frame transmitted on it is refused.
+A channel's peer may instead be one TCP connection,
 as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
 makes it and `--tcp-listen` takes it, each frame on the stream is a
 KISS frame of its bytes and trailer, the connection is made again when

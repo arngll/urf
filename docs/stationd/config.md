@@ -343,7 +343,8 @@ tnc {
 }
 programs {
     modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "ka5d=192.0.2.1:10093"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "ka5d=192.0.2.1:10093" \
+        "--peer" "n3hym=n3hym.example.net:10093"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }
@@ -366,12 +367,22 @@ to configure packetd before the others can use it.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `programs.modem` | program and arguments, repeats | none | A software modem, such as timberwolf. |
-| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Each has a UDP address and a modem socket of its own, so a station may need several. |
+| `programs.axinetd` | program and arguments, repeats | none | axinetd, which carries AX.25 frames over UDP and TCP.  Each has a UDP address and a modem socket of its own, so a station may need several.  `--peer` and `--tcp-connect` name a peer as `channel=host:port`, where the host is an IP address or a DNS name. |
 | `programs.packetd` | program and arguments | none | packetd.  The sockets that `tnc` names must be those that packetd's own configuration names. |
 | `programs.aprsd` | program and arguments | none | The APRS daemon.  `services.aprs.address` says where the node finds it. |
 | `programs.ipgated` | program and arguments | none | The gateway that carries IP over the packet protocols. |
 | `programs.lsockemud` | program and arguments | none | The daemon that serves Linux's packet sockets through packetd. |
 | `programs.kissemud` | program and arguments | none | The TNC emulator. |
+
+axinetd looks up the DNS name of a UDP peer when it starts and every five
+minutes after that, so a peer with dynamic DNS is found again after its
+address changes.  It takes the first address of the name that is IPv4 or
+IPv6 as its own `--bind` address is.  A peer whose name has not resolved
+yet does not keep axinetd from starting or affect its other channels: the
+frames for that peer are dropped until a lookup succeeds.  If a later
+lookup fails, axinetd goes on using the address it has.  Either failure is
+logged once, and so is the recovery.  The name of a TCP peer is looked up
+each time axinetd connects to it.
 
 ## `services` (both)
 

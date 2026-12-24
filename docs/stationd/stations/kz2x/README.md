@@ -14,7 +14,8 @@ station is starting stationd.
 
 The files go in `/etc/urf`, where the `programs` section of `station.kdl`
 says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in that
-section stand for the peers' own and have to be replaced.  An `axinetd`
+section stand for the peers' own and have to be replaced, by an address
+or by a host name, which `axinetd` looks up.  An `axinetd`
 has one UDP address and one modem socket, so there are three of them, one
 for each of the modems that `packetd.kdl` reaches over the Internet.
 

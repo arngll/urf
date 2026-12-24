@@ -41,8 +41,10 @@
 
 use bytes::Bytes;
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -50,7 +52,7 @@ use std::time::Duration;
 use clap::Parser;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::FramedRead;
 use tonic::{Request, Response, Status};
@@ -68,6 +70,10 @@ use urf::port_file::Listeners;
 use urf::retry::Backoff;
 
 use modem::modem_server::{Modem, ModemServer};
+use peer::{NameLookup, SystemResolver};
+
+#[path = "axinetd/peer.rs"]
+mod peer;
 
 /// What CRC-16/X.25 leaves over a frame and its own trailer, once
 /// the algorithm's final complement is applied: the residue 0xF0B8,
@@ -178,22 +184,22 @@ struct Args {
     /// A channel and its UDP peer, as `name=host:port`.  Every frame
     /// transmitted on the channel goes to the peer, and every datagram
     /// from the peer is a frame received on the channel.
-    #[arg(long = "peer", value_parser = parse_peer)]
-    peers: Vec<(String, SocketAddr)>,
+    #[arg(long = "peer", value_parser = parse_channel::<peer::Address>)]
+    peers: Vec<(String, peer::Address)>,
 
     /// A channel whose peer listens for TCP, as `name=host:port`: this
     /// end connects, as LinBPQ's `TCP-Master` does.
-    #[arg(long = "tcp-connect", value_parser = parse_peer)]
-    tcp_connects: Vec<(String, SocketAddr)>,
+    #[arg(long = "tcp-connect", value_parser = parse_channel::<peer::Address>)]
+    tcp_connects: Vec<(String, peer::Address)>,
 
     /// A channel whose peer connects over TCP, as `name=address:port`
     /// to listen on, as LinBPQ's `TCP-Slave` does.
-    #[arg(long = "tcp-listen", value_parser = parse_peer)]
+    #[arg(long = "tcp-listen", value_parser = parse_channel::<SocketAddr>)]
     tcp_listens: Vec<(String, SocketAddr)>,
 
     /// A channel whose peer is a KISS host that connects over TCP, as
     /// `name=address:port` to listen on, as a KISS TNC's TCP port does.
-    #[arg(long = "kiss-listen", value_parser = parse_peer)]
+    #[arg(long = "kiss-listen", value_parser = parse_channel::<SocketAddr>)]
     kiss_listens: Vec<(String, SocketAddr)>,
 
     /// The largest frame a peer reads, with what its framing adds.
@@ -207,40 +213,43 @@ struct Args {
 impl Args {
     /// Every channel the arguments name, and how its peer is reached.
     fn channels(&self) -> Vec<(String, Reach)> {
-        let tcp = |named: &[(String, SocketAddr)], side: fn(SocketAddr) -> Side, framing| {
-            named
-                .iter()
-                .map(move |(name, addr)| (name.clone(), Reach::Tcp(side(*addr), framing)))
-                .collect::<Vec<_>>()
-        };
-        self.peers
-            .iter()
-            .map(|(name, addr)| (name.clone(), Reach::Udp(*addr)))
-            .chain(tcp(&self.tcp_connects, Side::Connect, Framing::Trailer))
-            .chain(tcp(&self.tcp_listens, Side::Listen, Framing::Trailer))
-            .chain(tcp(&self.kiss_listens, Side::Listen, Framing::Kiss))
+        fn reached<T: Clone>(
+            named: &[(String, T)],
+            reach: impl Fn(T) -> Reach,
+        ) -> impl Iterator<Item = (String, Reach)> {
+            named.iter().map(move |(name, at)| (name.clone(), reach(at.clone())))
+        }
+        let connect = |peer| Reach::Tcp(Side::Connect(peer), Framing::Trailer);
+        reached(&self.peers, Reach::Udp)
+            .chain(reached(&self.tcp_connects, connect))
+            .chain(reached(&self.tcp_listens, |at| Reach::Tcp(Side::Listen(at), Framing::Trailer)))
+            .chain(reached(&self.kiss_listens, |at| Reach::Tcp(Side::Listen(at), Framing::Kiss)))
             .collect()
     }
 }
 
-fn parse_peer(text: &str) -> Result<(String, SocketAddr), String> {
+fn parse_channel<T>(text: &str) -> Result<(String, T), String>
+where
+    T: FromStr,
+    T::Err: Display,
+{
     named(text, "name=host:port", "host:port")
 }
 
 /// Where a channel's peer is reached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Reach {
     /// Datagrams to and from this address.
-    Udp(SocketAddr),
+    Udp(peer::Address),
     /// A TCP connection, and how frames cross it.
     Tcp(Side, Framing),
 }
 
 /// Which end of a TCP connection makes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Side {
     /// This end connects to the address.
-    Connect(SocketAddr),
+    Connect(peer::Address),
     /// The peer connects to this address.
     Listen(SocketAddr),
 }
@@ -248,20 +257,21 @@ enum Side {
 impl Side {
     /// Ready to make or take the connection: a listener is bound.
     async fn connecting(
-        self,
+        &self,
         channel: &str,
         listeners: &mut Listeners,
+        names: &Arc<dyn NameLookup>,
     ) -> std::io::Result<Connecting> {
         Ok(match self {
-            Self::Connect(addr) => Connecting::To(addr),
-            Self::Listen(addr) => Connecting::From(accepting(addr, channel, listeners).await?),
+            Self::Connect(peer) => Connecting::To { peer: peer.clone(), names: Arc::clone(names) },
+            Self::Listen(addr) => Connecting::From(accepting(*addr, channel, listeners).await?),
         })
     }
 }
 
 /// How a channel sends to its peer.
 enum Peer {
-    Udp(SocketAddr),
+    Udp(watch::Receiver<Option<SocketAddr>>),
     /// The stream task writes what is put here while it holds a
     /// connection, which `connected` says.
     Tcp {
@@ -308,14 +318,17 @@ struct Axinetd {
 
 /// The TCP connection a channel's stream task makes or takes.
 enum Connecting {
-    To(SocketAddr),
+    To { peer: peer::Address, names: Arc<dyn NameLookup> },
     From(TcpListener),
 }
 
 impl Connecting {
     async fn next(&self) -> std::io::Result<TcpStream> {
         match self {
-            Self::To(addr) => TcpStream::connect(addr).await,
+            Self::To { peer, names } => {
+                let addrs = peer.resolve(&**names).await?;
+                TcpStream::connect(&addrs[..]).await
+            }
             Self::From(listener) => listener.accept().await.map(|(stream, _)| stream),
         }
     }
@@ -337,16 +350,18 @@ impl Axinetd {
         bind: SocketAddr,
         channels: &[(String, Reach)],
         mtu: usize,
+        names: Arc<dyn NameLookup>,
     ) -> std::io::Result<Arc<Self>> {
         let by_udp = channels.iter().any(|(_, reach)| matches!(reach, Reach::Udp(_)));
         let socket = if by_udp { Some(UdpSocket::bind(bind).await?) } else { None };
-        Self::start_on(socket, channels, mtu).await
+        Self::start_on(socket, channels, mtu, names).await
     }
 
     async fn start_on(
         socket: Option<UdpSocket>,
         channels: &[(String, Reach)],
         mtu: usize,
+        names: Arc<dyn NameLookup>,
     ) -> std::io::Result<Arc<Self>> {
         let mut listeners = Listeners::default();
         if let Some(socket) = &socket {
@@ -356,20 +371,25 @@ impl Axinetd {
         let mut built = BTreeMap::new();
         for (name, reach) in channels {
             let (received, _) = broadcast::channel(CHANNEL_DEPTH);
-            let peer = match *reach {
-                Reach::Udp(addr) => Peer::Udp(addr),
+            let peer = match reach {
+                Reach::Udp(peer) => {
+                    let socket = socket
+                        .as_ref()
+                        .ok_or_else(|| std::io::Error::other("no UDP socket is bound"))?;
+                    Peer::Udp(peer::follow(name, peer, socket.local_addr()?, &names))
+                }
                 Reach::Tcp(side, framing) => {
                     let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
                     let connected = Arc::new(AtomicBool::new(false));
                     tokio::spawn(stream(
                         name.clone(),
-                        side.connecting(name, &mut listeners).await?,
-                        framing,
+                        side.connecting(name, &mut listeners, &names).await?,
+                        *framing,
                         pending,
                         Arc::clone(&connected),
                         received.clone(),
                     ));
-                    Peer::Tcp { outbox, connected, framing }
+                    Peer::Tcp { outbox, connected, framing: *framing }
                 }
             };
             built.insert(name.clone(), Channel { peer, received });
@@ -404,7 +424,7 @@ impl Axinetd {
             let Some((name, channel)) = self
                 .channels
                 .iter()
-                .find(|(_, c)| matches!(c.peer, Peer::Udp(peer) if peer == from))
+                .find(|(_, c)| matches!(&c.peer, Peer::Udp(peer) if *peer.borrow() == Some(from)))
             else {
                 tracing::debug!(%from, "a datagram from nobody peered");
                 continue;
@@ -505,9 +525,12 @@ impl Modem for Axinetd {
             )));
         }
         match &channel.peer {
-            Peer::Udp(addr) => {
+            Peer::Udp(address) => {
                 let Some(socket) = &self.socket else {
                     return Ok(refused("no UDP socket is bound".into()));
+                };
+                let Some(addr) = *address.borrow() else {
+                    return Ok(refused("the peer's address is not known".into()));
                 };
                 match socket.send_to(&framed, addr).await {
                     Ok(_) => Ok(accepted()),
@@ -576,7 +599,7 @@ async fn main() -> anyhow::Result<()> {
     if channels.is_empty() {
         anyhow::bail!("a channel is needed: --peer, --tcp-connect, --tcp-listen or --kiss-listen");
     }
-    let axinetd = Axinetd::start(args.bind, &channels, args.mtu).await?;
+    let axinetd = Axinetd::start(args.bind, &channels, args.mtu, Arc::new(SystemResolver)).await?;
     tracing::info!(
         listen = %args.listen,
         bind = %args.bind,
