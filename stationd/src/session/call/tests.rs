@@ -19,6 +19,7 @@ use urf::wire::calls::Cause;
 use urf::wire::link::{Link, Medium};
 use urf::wire::station::Routes;
 use urf::wire::{Via, ax25};
+use userd_client::sessions::{Opening, Placed};
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -42,7 +43,7 @@ fn w1aw() -> v1::CallUp {
 
 async fn first(packetd: Packetd, caller: Caller) -> Result<v1::CallDown, tonic::Status> {
     let own = BTreeSet::from([id("N7LEM"), id("N7LEM-1")]);
-    let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller, placed: None };
+    let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller, seat: None };
     let socket = urf::test_util::station_socket(
         tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
     )
@@ -152,16 +153,17 @@ async fn a_caller_whose_source_is_the_stations_own_callsign_or_unproved_is_refus
     }
 }
 
-fn seated(caller: &str, pid: u32) -> stationd::table::Entry {
-    stationd::table::Entry {
+fn opening(caller: &str) -> Opening {
+    Opening {
+        number: None,
         caller: id(caller),
         protocol: Protocol::Netrom,
-        service: "NODE".to_owned(),
-        pid,
+        service: "node".to_owned(),
+        pid: None,
         since: jiff::Timestamp::constant(1_760_000_000, 0),
         remote: None,
         port: None,
-        tell: None,
+        terminal: true,
     }
 }
 
@@ -169,12 +171,12 @@ fn seated(caller: &str, pid: u32) -> stationd::table::Entry {
 async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() {
     let (calls, mut placed) = mpsc::channel(1);
     let packetd = urf::test_util::Double::answering(calls).protocol();
-    let table = stationd::table::Table::spawn();
-    let seat = table.enter(seated("KZ2X-7", 4242)).await.unwrap();
+    let sessions = userd::test_util::sessions();
+    let opened = sessions.open(&opening("KZ2X-7")).await.unwrap();
     let call = Call {
         calls: Calls::new(Some(Arc::new(packetd)), BTreeSet::new()),
         caller: caller("KZ2X-7", Protocol::Netrom, true),
-        placed: Some((table.clone(), seat.number())),
+        seat: Some(opened.seat.clone()),
     };
     let socket = urf::test_util::station_socket(
         tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
@@ -195,8 +197,8 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
         Ok(urf::types::circuit::Received::Data(bytes::Bytes::from_static(b"VK2DOT> ")))
     );
     assert_eq!(
-        table.list().await[0].placed,
-        Some(urf::station::sessions::Placed {
+        sessions.list().await.unwrap()[0].placed,
+        Some(Placed {
             protocol: Protocol::Netrom,
             called: urf::transport::Address::Station(id("VK2DOT")),
             port: None,
@@ -208,8 +210,12 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
         established.circuit.recv().await,
         Ok(urf::types::circuit::Received::Closed(_))
     ));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert_eq!(table.list().await[0].placed, None, "and leaves it when the call ends");
+    let left = async {
+        while sessions.list().await.unwrap()[0].placed.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), left).await.expect("it leaves the session");
 }
 
 fn w1aw_on_vhf() -> ax25::Established {
@@ -246,7 +252,7 @@ async fn a_call_the_far_end_ends_with_dm_when_all_we_sent_is_acknowledged_ends_a
     let call = Call {
         calls: Calls::new(Some(packetd), BTreeSet::new()),
         caller: caller("KZ2X-7", Protocol::Ax25, true),
-        placed: None,
+        seat: None,
     };
     let socket = urf::test_util::station_socket(
         tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),

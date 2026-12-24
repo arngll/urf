@@ -16,6 +16,11 @@ pub fn ubbnode() -> &'static Path {
         .get_or_init(|| cargo_build(&["--package", "ubbnode", "--bin", "ubbnode"]).join("ubbnode"))
 }
 
+fn userd() {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| cargo_build(&["--package", "userd", "--bin", "userd"]));
+}
+
 pub fn cargo_build(arguments: &[&str]) -> PathBuf {
     testkit_cargo::build(Path::new(env!("CARGO_TARGET_TMPDIR")), arguments)
 }
@@ -33,6 +38,7 @@ pub const DEBUG: &[(&str, &str)] = &[("RUST_LOG", "debug")];
 
 pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> ChildGuard {
     ubbnode();
+    userd();
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
     testkit::process::spawn_publishing(

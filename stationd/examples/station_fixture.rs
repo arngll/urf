@@ -2,8 +2,10 @@
 
 use std::io::{BufRead, Read, Write};
 
+use urf::station::lookup::Service;
 use urf::station::tty::Written;
 use urf_term::{Charset, EchoPolicy, Mode};
+use userd_client::sessions::Sessions;
 
 fn environment() {
     for name in ["URF_REMOTE_USER", "URF_PROTOCOL", "URF_AUTHENTICATED", "URF_CONFIG"] {
@@ -60,10 +62,10 @@ async fn refused() {
 
 async fn sessions() {
     let socket = urf::station::Socket::inherited().await.unwrap();
-    let mut listed = socket.sessions().list().await.unwrap();
-    listed.sort_by_key(|session| session.number);
-    for session in listed {
-        println!("{} {} {} pid {}", session.caller, session.protocol, session.service, session.pid);
+    let userd = socket.lookup().find(Service::Userd).await.unwrap();
+    for session in Sessions::at(&userd).list().await.unwrap() {
+        let pid = session.pid.unwrap_or_default();
+        println!("{} {} {} pid {pid}", session.caller, session.protocol, session.service);
     }
 }
 
