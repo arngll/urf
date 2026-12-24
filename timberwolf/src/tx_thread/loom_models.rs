@@ -211,6 +211,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
                     },
                     tx_delay: None,
                     tx_tail: None,
+                    il2p_fec_level_bit: config::FecLevelBit::Clear,
                 },
                 transmitter,
                 &queue,

@@ -272,25 +272,25 @@ mod tests {
 
     #[test]
     fn a_ui_packet_with_two_addresses_is_translated_whole() {
-        assert_eq!(encode(&UI_PACKET).1, [0u8; 0]);
+        assert_eq!(encode(&UI_PACKET, FecLevelBit::Clear).1, [0u8; 0]);
     }
 
     #[test]
     fn a_blank_destination_callsign_is_sent_untranslated() {
         let packet = edited(&[(0, 0x40), (1, 0x40)]);
-        assert_eq!(encode(&packet).1, packet);
+        assert_eq!(encode(&packet, FecLevelBit::Clear).1, packet);
     }
 
     #[test]
     fn a_source_that_is_not_the_last_address_is_sent_untranslated() {
         let packet = edited(&[(13, 0xfe)]);
-        assert_eq!(encode(&packet).1, packet);
+        assert_eq!(encode(&packet, FecLevelBit::Clear).1, packet);
     }
 
     #[test]
     fn a_destination_marked_as_the_last_address_is_sent_untranslated() {
         let packet = edited(&[(6, 0x61)]);
-        assert_eq!(encode(&packet).1, packet);
+        assert_eq!(encode(&packet, FecLevelBit::Clear).1, packet);
     }
 
     const CRCS: [TrailingCrc; 2] = [TrailingCrc::Present, TrailingCrc::Absent];
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn a_ui_packet_encodes_to_its_type_1_header_and_parses_back() {
         let packet = [&UI_PACKET[..], b"hi"].concat();
-        let (header, payload) = encode(&packet);
+        let (header, payload) = encode(&packet, FecLevelBit::Clear);
         assert_eq!(
             header,
             [0x63, 0xf1, 0x40, 0x40, 0x40, 0x00, 0x6b, 0x2b, 0x54, 0x28, 0xa5, 0x2a, 0x0f]
@@ -313,10 +313,41 @@ mod tests {
 
     #[test]
     fn a_packet_too_short_to_translate_encodes_to_a_type_0_header_and_parses_back() {
-        let (header, payload) = encode(&[0x01]);
+        let (header, payload) = encode(&[0x01], FecLevelBit::Clear);
         assert_eq!(
             header,
             [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]
+        );
+        assert_eq!(payload, [0x01]);
+        for crc in CRCS {
+            let info = parse(&header, crc).unwrap();
+            assert_eq!(info.payload_byte_count, 1);
+            assert_eq!(info.prefix(), Vec::<u8>::new());
+        }
+    }
+
+    #[test]
+    fn a_type_1_header_with_the_fec_level_bit_set_parses_to_the_same_packet() {
+        let packet = [&UI_PACKET[..], b"hi"].concat();
+        let (header, payload) = encode(&packet, FecLevelBit::Set);
+        assert_eq!(
+            header,
+            [0xe3, 0xf1, 0x40, 0x40, 0x40, 0x00, 0x6b, 0x2b, 0x54, 0x28, 0xa5, 0x2a, 0x0f]
+        );
+        assert_eq!(payload, b"hi");
+        for crc in CRCS {
+            let info = parse(&header, crc).unwrap();
+            assert_eq!(info.payload_byte_count, 2);
+            assert_eq!(info.prefix(), UI_PACKET);
+        }
+    }
+
+    #[test]
+    fn a_type_0_header_with_the_fec_level_bit_set_parses_with_and_without_a_trailing_crc() {
+        let (header, payload) = encode(&[0x01], FecLevelBit::Set);
+        assert_eq!(
+            header,
+            [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]
         );
         assert_eq!(payload, [0x01]);
         for crc in CRCS {
@@ -376,8 +407,11 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
-        fn a_header_parses_back_to_the_packet_it_was_encoded_from(packet in packet()) {
-            let (header, payload) = encode(&packet);
+        fn a_header_parses_back_to_the_packet_it_was_encoded_from(
+            packet in packet(),
+            fec_level_bit in prop_oneof![Just(FecLevelBit::Clear), Just(FecLevelBit::Set)],
+        ) {
+            let (header, payload) = encode(&packet, fec_level_bit);
             for crc in CRCS {
                 let info = parse(&header, crc).expect("an encoded header parses");
                 prop_assert_eq!(info.payload_byte_count, payload.len());

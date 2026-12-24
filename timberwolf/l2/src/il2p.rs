@@ -1022,7 +1022,9 @@ mod tests {
     #[test]
     fn a_packet_read_softly_decodes_as_it_was_sent() {
         let payload = b"Test IL2P round-trip";
-        let encoded = crate::il2p_encode::il2p_encode(payload, TrailingCrc::Absent).unwrap();
+        let encoded =
+            crate::il2p_encode::il2p_encode(payload, TrailingCrc::Absent, FecLevelBit::Clear)
+                .unwrap();
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let frame = crate::bits::msb_first(&encoded)
             .find_map(|bit| decoder.push_soft(bit, 1.0).unwrap())

@@ -855,6 +855,61 @@ channel "test" {
         );
     }
 
+    fn channel_with(keys: &str) -> Result<ChannelConfig> {
+        let input = format!(
+            r#"
+server {{
+    listen {{
+        unix "/run/timberwolf/modem.sock"
+    }}
+}}
+channel "vhf" {{
+    device "hw:1,0"
+    sample-rate 44100
+    modulation {{ afsk1200 }}
+    {keys}
+}}
+"#
+        );
+        Ok(DaemonConfig::parse(&input)?.channels.remove(0))
+    }
+
+    #[test]
+    fn a_channel_with_il2p_or_il2pc_may_set_the_fec_level_bit() {
+        for framing in ["il2p", "il2pc"] {
+            let keys = format!("framing \"hdlc\" \"{framing}\"\nil2p-max-fec-bit #true");
+            let channel = channel_with(&keys).unwrap();
+            assert_eq!(channel.il2p_fec_level_bit, FecLevelBit::Set, "{framing}");
+        }
+    }
+
+    #[test]
+    fn the_fec_level_bit_is_clear_unless_the_channel_sets_it() {
+        let silent = channel_with("framing \"il2p\"").unwrap();
+        assert_eq!(silent.il2p_fec_level_bit, FecLevelBit::Clear);
+        let explicit = channel_with("framing \"il2p\"\nil2p-max-fec-bit #false").unwrap();
+        assert_eq!(explicit.il2p_fec_level_bit, FecLevelBit::Clear);
+    }
+
+    #[test]
+    fn a_fec_level_bit_on_a_channel_without_il2p_is_refused() {
+        for value in ["#true", "#false"] {
+            let keys = format!("framing \"hdlc\" \"fx25\"\nil2p-max-fec-bit {value}");
+            let err = channel_with(&keys).unwrap_err();
+            assert_eq!(
+                format!("{err:#}"),
+                "channel 'vhf': il2p-max-fec-bit requires framing 'il2p' or 'il2pc'",
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fec_level_bit_that_is_not_a_boolean_is_refused() {
+        let err = channel_with("framing \"il2p\"\nil2p-max-fec-bit \"yes\"").unwrap_err();
+        assert_eq!(format!("{err:#}"), "channel 'vhf': il2p-max-fec-bit must be #true or #false");
+    }
+
     #[test]
     fn rejects_unknown_framing() {
         let input = r#"

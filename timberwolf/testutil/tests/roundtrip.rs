@@ -2,6 +2,7 @@
 //! demodulated and decoded, and must come back unchanged.
 
 use testutil::hdlc::Receiver;
+use twl2::il2p::FecLevelBit;
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::framing::{self, Framing};
 use twmodem::nrzi::NrziDecoder;
@@ -11,7 +12,7 @@ const SAMPLE_RATE: f32 = 48000.0;
 
 fn round_trip(src: &str, dst: &str, payload: &[u8]) -> Option<Vec<u8>> {
     let original = testutil::ax25::ui(src, dst, payload);
-    let hdlc_bits = framing::frame(&original, Framing::Hdlc).unwrap();
+    let hdlc_bits = framing::frame(&original, Framing::Hdlc, FecLevelBit::Clear).unwrap();
 
     let mut tx_bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
     tx_bits.extend(&hdlc_bits);
@@ -57,7 +58,7 @@ fn round_trip_100_byte_payload() {
 fn round_trip_at_44100() {
     let sample_rate = 44100.0;
     let original = testutil::ax25::ui("N0CALL", "CQ", b"44100 Hz test");
-    let hdlc_bits = framing::frame(&original, Framing::Hdlc).unwrap();
+    let hdlc_bits = framing::frame(&original, Framing::Hdlc, FecLevelBit::Clear).unwrap();
 
     let mut tx_bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
     tx_bits.extend(&hdlc_bits);

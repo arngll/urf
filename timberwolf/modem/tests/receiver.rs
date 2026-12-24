@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use proptest::prelude::*;
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twmodem::channel::receive::{self, Event, Receiver};
 use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
@@ -43,7 +43,7 @@ impl Air {
     }
 
     fn send(&mut self, framing: Framing, frame: &[u8], tx_delay: Option<Duration>) {
-        self.key(framing, &[framing::frame(frame, framing).unwrap()], tx_delay);
+        self.key(framing, &[framing::frame(frame, framing, FecLevelBit::Clear).unwrap()], tx_delay);
     }
 
     fn key(&mut self, framing: Framing, frames: &[Vec<bool>], tx_delay: Option<Duration>) {
@@ -142,7 +142,7 @@ fn a_frame_sent_again_directly_after_its_first_transmission_is_reported_again() 
 
 #[test]
 fn a_frame_sent_twice_in_one_burst_with_one_flag_between_is_reported_twice() {
-    let first = framing::frame(UA, Framing::Hdlc).unwrap();
+    let first = framing::frame(UA, Framing::Hdlc, FecLevelBit::Clear).unwrap();
     let second = first[8..].to_vec();
     let mut air = Air::new(Modulation::Afsk1200, SAMPLE_RATE);
     air.key(Framing::Hdlc, &[first, second], None);

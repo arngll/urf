@@ -120,6 +120,7 @@ fn il2p_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use twl2::il2p::FecLevelBit;
 
     const FIGURE_3_4: &[u8] = b"\x98\x94\x6e\xa0\x40\x40\xe0\x98\x6e\x98\x8a\x9a\x40\x61\x3e\xf0";
 
@@ -176,7 +177,8 @@ mod tests {
     }
 
     fn after_ten_zeros(frame: &[u8], framing: Framing) -> Vec<bool> {
-        [vec![false; 10], crate::framing::frame(frame, framing).unwrap()].concat()
+        [vec![false; 10], crate::framing::frame(frame, framing, FecLevelBit::Clear).unwrap()]
+            .concat()
     }
 
     #[test]

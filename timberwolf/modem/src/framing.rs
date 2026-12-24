@@ -219,8 +219,20 @@ mod tests {
     fn il2p_with_the_crc_sends_it() {
         let payload = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0";
         assert_eq!(
-            encode(payload, Framing::Il2p(TrailingCrc::Present)),
-            Ok(il2p_encode(payload, TrailingCrc::Present).unwrap())
+            encode(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Clear),
+            Ok(il2p_encode(payload, TrailingCrc::Present, FecLevelBit::Clear).unwrap())
+        );
+    }
+
+    #[test]
+    fn il2p_sends_the_fec_level_bit_it_is_given() {
+        let payload = b"\x86\xa2\x40\x40\x40\x40\x60\x96\x96\x68\x90\x8a\x94\xff\x03\xf0";
+        assert_eq!(
+            encode(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Set),
+            Ok(vec![
+                0xf1, 0x5e, 0x48, 0xe2, 0x22, 0x76, 0x1a, 0xe3, 0x45, 0x90, 0xed, 0xfd, 0x06, 0xca,
+                0xe1, 0x69, 0x84, 0x4a, 0x47, 0x6c, 0x54, 0x54,
+            ])
         );
     }
 
@@ -328,7 +340,10 @@ mod tests {
         expected.extend([false; 7]);
 
         let octet = Some(Duration::from_millis(1));
-        let frames = [frame(first, Framing::Hdlc).unwrap(), frame(second, Framing::Hdlc).unwrap()];
+        let frames = [
+            frame(first, Framing::Hdlc, FecLevelBit::Clear).unwrap(),
+            frame(second, Framing::Hdlc, FecLevelBit::Clear).unwrap(),
+        ];
         assert_eq!(
             burst(
                 &preamble(Framing::Hdlc, Modulation::Afsk1200, octet),

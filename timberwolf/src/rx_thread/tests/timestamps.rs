@@ -24,7 +24,7 @@ fn a_frame_is_timed_from_the_start_of_the_daemon() {
     let air = modulation.modem();
     let bits = twmodem::framing::burst(
         &twmodem::framing::preamble(framing, air, None),
-        &[twmodem::framing::frame(FRAME, framing).unwrap()],
+        &[twmodem::framing::frame(FRAME, framing, config::FecLevelBit::Clear).unwrap()],
         &twmodem::framing::tail(framing, air, None),
     );
     let Signal::Real(samples) = Tx::new(air, 48000.0).burst(&bits, framing) else {

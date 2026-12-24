@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::HdlcDecoder;
 use twl2::ieee802154::Ieee802154Decoder;
-use twl2::il2p::{Il2pDecoder, TrailingCrc};
+use twl2::il2p::{FecLevelBit, Il2pDecoder, TrailingCrc};
 use twmodem::framing::{Framing, encode, frame};
 
 /// The payload lengths that every framing can carry.  The minimum is the
@@ -26,14 +26,18 @@ fn framing() -> impl Strategy<Value = Framing> {
     ])
 }
 
+fn fec_level_bit() -> impl Strategy<Value = FecLevelBit> {
+    prop_oneof![Just(FecLevelBit::Clear), Just(FecLevelBit::Set)]
+}
+
 /// Returns the payloads that the link layer decodes from what `framing`
 /// sends.
-fn received(payload: &[u8], framing: Framing) -> Vec<Vec<u8>> {
+fn received(payload: &[u8], framing: Framing, fec_level_bit: FecLevelBit) -> Vec<Vec<u8>> {
     let mut buf = [0; 4096];
     match framing {
         Framing::Hdlc => {
             let mut decoder = HdlcDecoder::new();
-            frame(payload, framing)
+            frame(payload, framing, fec_level_bit)
                 .unwrap()
                 .into_iter()
                 .filter_map(|bit| decoder.push_bit(bit, &mut buf).ok().flatten())
@@ -42,7 +46,7 @@ fn received(payload: &[u8], framing: Framing) -> Vec<Vec<u8>> {
         }
         Framing::Fx25 => {
             let mut decoder = Fx25Decoder::new();
-            frame(payload, framing)
+            frame(payload, framing, fec_level_bit)
                 .unwrap()
                 .into_iter()
                 .filter_map(|bit| decoder.push_bit(bit).ok().flatten())
@@ -51,7 +55,7 @@ fn received(payload: &[u8], framing: Framing) -> Vec<Vec<u8>> {
         }
         Framing::Il2p(crc) => {
             let mut decoder = Il2pDecoder::new(crc);
-            frame(payload, framing)
+            frame(payload, framing, fec_level_bit)
                 .unwrap()
                 .into_iter()
                 .filter_map(|bit| decoder.push_bit(bit).ok().flatten())
@@ -60,7 +64,7 @@ fn received(payload: &[u8], framing: Framing) -> Vec<Vec<u8>> {
         }
         Framing::Ieee802154 => {
             let mut decoder = Ieee802154Decoder::new();
-            encode(payload, framing)
+            encode(payload, framing, fec_level_bit)
                 .unwrap()
                 .into_iter()
                 .filter_map(|byte| decoder.push_byte(byte, &mut buf).ok().flatten())
@@ -77,16 +81,18 @@ proptest! {
     fn a_payload_every_framing_carries_decodes_to_itself(
         payload in prop::collection::vec(any::<u8>(), CARRIED),
         framing in framing(),
+        fec_level_bit in fec_level_bit(),
     ) {
-        prop_assert_eq!(received(&payload, framing), vec![payload]);
+        prop_assert_eq!(received(&payload, framing, fec_level_bit), vec![payload]);
     }
 
     #[test]
     fn any_payload_is_framed_or_refused_with_a_reason(
         payload in prop::collection::vec(any::<u8>(), 0..=2048),
         framing in framing(),
+        fec_level_bit in fec_level_bit(),
     ) {
-        match (encode(&payload, framing), frame(&payload, framing)) {
+        match (encode(&payload, framing, fec_level_bit), frame(&payload, framing, fec_level_bit)) {
             (Ok(bytes), Ok(bits)) => prop_assert!(!bytes.is_empty() && !bits.is_empty()),
             (Err(encoding), Err(framing)) => prop_assert!(!encoding.is_empty() && !framing.is_empty()),
             (encoded, framed) => prop_assert!(false, "encode {encoded:?} but frame {framed:?}"),

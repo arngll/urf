@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use twl2::il2p::{Il2pDecoder, Il2pFrame, TrailingCrc};
+use twl2::il2p::{FecLevelBit, Il2pDecoder, Il2pFrame, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -68,7 +68,7 @@ fn each_header_symbol_is_corrected_before_descrambling() {
 #[test]
 fn transparent_transmit_header_matches_independent_polynomial_division() {
     let packet = bytes("86a24040404060969668908a94ff0320");
-    let encoded = il2p_encode(&packet, TrailingCrc::Absent).unwrap();
+    let encoded = il2p_encode(&packet, TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
     assert_eq!(&encoded[..18], bytes("f15e480f70b36f43984826747de0ff8771f6"));
     let (frames, errors) = receive(&encoded);
     assert_eq!(errors, 0);
@@ -116,10 +116,58 @@ fn published_v06_examples_encode_byte_for_byte() {
         [(S_PACKET, S_FRAME_CRC), (UI_PACKET, UI_FRAME_CRC), (I_PACKET, I_FRAME_CRC)]
     {
         assert_eq!(
-            il2p_encode(&bytes(packet), TrailingCrc::Present).unwrap(),
+            il2p_encode(&bytes(packet), TrailingCrc::Present, FecLevelBit::Clear).unwrap(),
             bytes(wire),
             "{packet}"
         );
+    }
+}
+
+const S_FRAME_FEC_BIT_SET: &str = "f15e48ae9fa78f1386c409882edfbe19a8377f001d2b";
+const UI_FRAME_FEC_BIT_SET: &str = "f15e48e222761ae34590edfd06cae169844a476c5454";
+const I_FRAME_FEC_BIT_SET: &str = "f15e48aedb87da6eaa9711484889790e56c23c699f0c755a38a17fa5dad8f6ea57373db12ab0de44a820d01d5a2b38";
+
+#[test]
+fn with_the_fec_level_bit_set_only_the_header_of_each_published_example_changes() {
+    for (packet, wire) in [
+        (S_PACKET, S_FRAME_FEC_BIT_SET),
+        (UI_PACKET, UI_FRAME_FEC_BIT_SET),
+        (I_PACKET, I_FRAME_FEC_BIT_SET),
+    ] {
+        assert_eq!(
+            il2p_encode(&bytes(packet), TrailingCrc::Present, FecLevelBit::Set).unwrap(),
+            bytes(wire),
+            "{packet}"
+        );
+    }
+}
+
+#[test]
+fn frames_with_the_fec_level_bit_set_decode_without_corrections() {
+    for (wire, packet) in [
+        (S_FRAME_FEC_BIT_SET, S_PACKET),
+        (UI_FRAME_FEC_BIT_SET, UI_PACKET),
+        (I_FRAME_FEC_BIT_SET, I_PACKET),
+    ] {
+        let (frames, errors) = receive_with(&bytes(wire), TrailingCrc::Present);
+        let received: Vec<_> =
+            frames.iter().map(|frame| (frame.data.to_vec(), frame.rs_corrections)).collect();
+        assert_eq!((received, errors), (vec![(bytes(packet), 0)], 0), "{wire}");
+    }
+}
+
+#[test]
+fn a_type_0_packet_with_the_fec_level_bit_set_decodes_with_and_without_the_trailing_crc() {
+    let packet = bytes("86a24040404060969668908a94ff0320");
+    for crc in [TrailingCrc::Absent, TrailingCrc::Present] {
+        let clear = il2p_encode(&packet, crc, FecLevelBit::Clear).unwrap();
+        let set = il2p_encode(&packet, crc, FecLevelBit::Set).unwrap();
+        assert_eq!(&set[..18], bytes("f15e4887b859b7a1cc24df96a144ecbd6401"));
+        assert_eq!(&set[18..], &clear[18..]);
+        let (frames, errors) = receive_with(&set, crc);
+        let received: Vec<_> =
+            frames.iter().map(|frame| (frame.data.to_vec(), frame.rs_corrections)).collect();
+        assert_eq!((received, errors), (vec![(packet.clone(), 0)], 0), "{crc:?}");
     }
 }
 
@@ -192,7 +240,7 @@ fn headers_decoders_read_differently_go_untranslated() {
         (LAYER_3_20_PACKET, LAYER_3_20_TYPE_0),
     ] {
         assert_eq!(
-            il2p_encode(&bytes(packet), TrailingCrc::Present).unwrap(),
+            il2p_encode(&bytes(packet), TrailingCrc::Present, FecLevelBit::Clear).unwrap(),
             bytes(wire),
             "{packet}"
         );
@@ -226,7 +274,7 @@ fn a_sync_word_inside_a_failed_header_starts_its_own_packet() {
 
 #[test]
 fn a_packet_cut_short_does_not_swallow_the_packet_after_it() {
-    let long = il2p_encode(&[0x5a; 500], TrailingCrc::Present).unwrap();
+    let long = il2p_encode(&[0x5a; 500], TrailingCrc::Present, FecLevelBit::Clear).unwrap();
     let mut wire = long[..60].to_vec();
     wire.extend(bytes(UI_FRAME_CRC));
     wire.extend([0x55; 8]);

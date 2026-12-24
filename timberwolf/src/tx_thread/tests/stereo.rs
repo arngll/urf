@@ -46,6 +46,7 @@ fn sent_in_stereo(modulation: Modulation) -> Vec<[f32; 2]> {
             stream: StreamConfig { sample_rate: 48000, channels: Channels::Stereo },
             tx_delay: None,
             tx_tail: None,
+            il2p_fec_level_bit: config::FecLevelBit::Clear,
         },
         on_a_clear_channel(output),
         &receiver,
@@ -62,7 +63,7 @@ fn modulated(modulation: &ModulationConfig) -> Signal {
     let air = modulation.modem();
     let bits = framing::burst(
         &framing::preamble(HDLC, air, None),
-        &[framing::frame(FRAME, HDLC).unwrap()],
+        &[framing::frame(FRAME, HDLC, config::FecLevelBit::Clear).unwrap()],
         &framing::tail(HDLC, air, None),
     );
     Tx::new(air, 48000.0).burst(&bits, HDLC)

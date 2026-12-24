@@ -4,7 +4,7 @@
 //! CRC, from the transmitter to the receiver at 7200 samples a second,
 //! which is KK4HEJ's sample rate.
 
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twmodem::channel::receive::{Event, Receiver};
 use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
@@ -55,7 +55,7 @@ fn keyings(modulation: Modulation, tx_delay: std::time::Duration, gap: usize) ->
         .flat_map(|frame| {
             let bits = framing::burst(
                 &framing::preamble(FRAMING, modulation, Some(tx_delay)),
-                &[framing::frame(&frame, FRAMING).unwrap()],
+                &[framing::frame(&frame, FRAMING, FecLevelBit::Clear).unwrap()],
                 &framing::tail(FRAMING, modulation, None),
             );
             let samples = match tx.burst(&bits, FRAMING) {

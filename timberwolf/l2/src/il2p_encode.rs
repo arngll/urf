@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn encode_small_payload() {
         let payload = b"Hello, IL2P!";
-        let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
+        let encoded = il2p_encode(payload, TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
 
         assert_eq!(encoded[0], 0xF1);
         assert_eq!(encoded[1], 0x5E);
@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn header_contains_payload_length() {
         let payload = vec![0xAA; 100];
-        let encoded = il2p_encode(&payload, TrailingCrc::Absent).unwrap();
+        let encoded = il2p_encode(&payload, TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
 
         let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
         let mut block255 = [0u8; 255];
@@ -108,7 +108,7 @@ mod tests {
         use crate::il2p::Il2pDecoder;
 
         let payload = b"Test IL2P round-trip";
-        let encoded = il2p_encode(payload, TrailingCrc::Absent).unwrap();
+        let encoded = il2p_encode(payload, TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
 
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let result =
@@ -120,27 +120,30 @@ mod tests {
 
     #[test]
     fn empty_payload() {
-        assert_eq!(format!("{:?}", il2p_encode(&[], TrailingCrc::Absent)), "Err(EmptyPayload)");
+        assert_eq!(
+            format!("{:?}", il2p_encode(&[], TrailingCrc::Absent, FecLevelBit::Clear)),
+            "Err(EmptyPayload)"
+        );
     }
 
     #[test]
     fn rejects_too_large() {
         let big = vec![0u8; MAX_PAYLOAD_BYTES + 1];
-        assert!(il2p_encode(&big, TrailingCrc::Absent).is_err());
+        assert!(il2p_encode(&big, TrailingCrc::Absent, FecLevelBit::Clear).is_err());
     }
 
     #[test]
     fn an_empty_packet_is_not_encoded() {
         assert!(matches!(
-            il2p_encode(&[], TrailingCrc::Absent),
+            il2p_encode(&[], TrailingCrc::Absent, FecLevelBit::Clear),
             Err(Il2pEncodeError::EmptyPayload)
         ));
     }
 
     #[test]
     fn a_trailing_crc_follows_the_blocks_hamming_coded() {
-        let absent = il2p_encode(b"Test", TrailingCrc::Absent).unwrap();
-        let present = il2p_encode(b"Test", TrailingCrc::Present).unwrap();
+        let absent = il2p_encode(b"Test", TrailingCrc::Absent, FecLevelBit::Clear).unwrap();
+        let present = il2p_encode(b"Test", TrailingCrc::Present, FecLevelBit::Clear).unwrap();
         assert_eq!((present.len(), &present[..absent.len()]), (absent.len() + 4, &absent[..]));
         let mut decoder = crate::il2p::Il2pDecoder::new(TrailingCrc::Present);
         let frame = crate::bits::msb_first(&present).find_map(|bit| decoder.push_bit(bit).unwrap());

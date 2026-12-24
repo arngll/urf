@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use twl2::il2p::{Il2pDecoder, TrailingCrc};
+use twl2::il2p::{FecLevelBit, Il2pDecoder, TrailingCrc};
 use twl2::il2p_encode::{Il2pEncodeError, il2p_encode};
 
 fn receive(wire: &[u8], crc: TrailingCrc) -> Vec<Vec<u8>> {
@@ -61,12 +61,20 @@ fn crc() -> impl Strategy<Value = TrailingCrc> {
     prop_oneof![Just(TrailingCrc::Absent), Just(TrailingCrc::Present)]
 }
 
+fn fec_level_bit() -> impl Strategy<Value = FecLevelBit> {
+    prop_oneof![Just(FecLevelBit::Clear), Just(FecLevelBit::Set)]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
-    fn every_encodable_packet_decodes_to_itself(packet in packet(), crc in crc()) {
-        let wire = il2p_encode(&packet, crc).unwrap();
+    fn every_encodable_packet_decodes_to_itself(
+        packet in packet(),
+        crc in crc(),
+        fec_level_bit in fec_level_bit(),
+    ) {
+        let wire = il2p_encode(&packet, crc, fec_level_bit).unwrap();
         prop_assert_eq!(receive(&wire, crc), vec![packet]);
     }
 
@@ -74,8 +82,9 @@ proptest! {
     fn encoding_any_bytes_frames_them_or_refuses_an_empty_or_oversized_payload(
         packet in prop::collection::vec(any::<u8>(), 0..=1100),
         crc in crc(),
+        fec_level_bit in fec_level_bit(),
     ) {
-        match il2p_encode(&packet, crc) {
+        match il2p_encode(&packet, crc, fec_level_bit) {
             Ok(wire) => prop_assert_eq!(&wire[..3], &[0xf1, 0x5e, 0x48]),
             Err(Il2pEncodeError::EmptyPayload) => prop_assert!(packet.is_empty()),
             Err(Il2pEncodeError::PayloadTooLarge(length)) => prop_assert!(length > 1023),

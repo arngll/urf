@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use twl2::il2p::TrailingCrc;
+use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twmodem::channel::receive::{Event, Receiver};
 use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
@@ -38,7 +38,7 @@ fn decoded(
     let bursts = frames().into_iter().flat_map(|frame| {
         let bits = framing::burst(
             &framing::preamble(framing, modulation, None),
-            &[framing::frame(&frame, framing).unwrap()],
+            &[framing::frame(&frame, framing, FecLevelBit::Clear).unwrap()],
             &framing::tail(framing, modulation, None),
         );
         match tx.burst(&bits, framing) {

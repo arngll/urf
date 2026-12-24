@@ -297,6 +297,7 @@ mod tests {
                     dcd_hold: None,
                     tx_delay: None,
                     tx_tail: None,
+                    il2p_fec_level_bit: config::FecLevelBit::Clear,
                     access: crate::channel_access::Access::default(),
                 },
                 telemetry: Arc::new(Mutex::new(crate::telemetry::ChannelTelemetry::new())),

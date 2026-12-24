@@ -12,7 +12,7 @@ fn on_air(modulation: &config::ModulationConfig, iq: IqMode) -> Vec<f32> {
     let framing = config::Framing::Hdlc;
     let bits = twmodem::framing::burst(
         &twmodem::framing::preamble(framing, air, None),
-        &[twmodem::framing::frame(FRAME, framing).unwrap()],
+        &[twmodem::framing::frame(FRAME, framing, config::FecLevelBit::Clear).unwrap()],
         &twmodem::framing::tail(framing, air, None),
     );
     match twmodem::channel::Tx::new(air, 48000.0).burst(&bits, framing) {

@@ -13,7 +13,7 @@ fn mono(modulation: &config::ModulationConfig, carrier: IqMode) -> Vec<f32> {
     let air = modulation.modem();
     let bits = twmodem::framing::burst(
         &twmodem::framing::preamble(HDLC, air, None),
-        &[twmodem::framing::frame(FRAME, HDLC).unwrap()],
+        &[twmodem::framing::frame(FRAME, HDLC, config::FecLevelBit::Clear).unwrap()],
         &twmodem::framing::tail(HDLC, air, None),
     );
     match twmodem::channel::Tx::new(air, 48000.0).burst(&bits, HDLC) {

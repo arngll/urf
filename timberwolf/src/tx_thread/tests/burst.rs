@@ -34,7 +34,10 @@ struct Sent {
     audio: Vec<f32>,
 }
 
-fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
+fn transmit(
+    il2p_fec_level_bit: config::FecLevelBit,
+    requests: &[(&[u8], config::Framing)],
+) -> Sent {
     let (output, mut input) = loopback_pair(1 << 21);
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut responses = Vec::new();
@@ -61,6 +64,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
             stream: MONO,
             tx_delay: None,
             tx_tail: None,
+            il2p_fec_level_bit,
         },
         transmitter,
         &receiver,
@@ -84,14 +88,14 @@ fn afsk() -> TxEncoder {
 #[test]
 fn frames_queued_together_go_out_in_one_keying() {
     let framing = config::Framing::Hdlc;
-    let sent = transmit(&[(FIRST, framing), (SECOND, framing)]);
+    let sent = transmit(config::FecLevelBit::Clear, &[(FIRST, framing), (SECOND, framing)]);
     assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed]);
     assert_eq!(sent.replies, vec![TxResult::Accepted, TxResult::Accepted]);
     let bits = twmodem::framing::burst(
         &twmodem::framing::preamble(framing, twmodem::channel::Modulation::Afsk1200, None),
         &[
-            twmodem::framing::frame(FIRST, framing).unwrap(),
-            twmodem::framing::frame(SECOND, framing).unwrap(),
+            twmodem::framing::frame(FIRST, framing, config::FecLevelBit::Clear).unwrap(),
+            twmodem::framing::frame(SECOND, framing, config::FecLevelBit::Clear).unwrap(),
         ],
         &twmodem::framing::tail(framing, twmodem::channel::Modulation::Afsk1200, None),
     );
@@ -102,7 +106,10 @@ fn frames_queued_together_go_out_in_one_keying() {
 fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
     let hdlc = config::Framing::Hdlc;
     let il2p = config::Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
-    let sent = transmit(&[(FIRST, hdlc), (SECOND, il2p), (FIRST, il2p), (SECOND, hdlc)]);
+    let sent = transmit(
+        config::FecLevelBit::Clear,
+        &[(FIRST, hdlc), (SECOND, il2p), (FIRST, il2p), (SECOND, hdlc)],
+    );
     assert_eq!(
         sent.ptt,
         vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]
@@ -113,7 +120,9 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
             &twmodem::framing::preamble(framing, twmodem::channel::Modulation::Afsk1200, None),
             &frames
                 .iter()
-                .map(|payload| twmodem::framing::frame(payload, framing).unwrap())
+                .map(|payload| {
+                    twmodem::framing::frame(payload, framing, config::FecLevelBit::Clear).unwrap()
+                })
                 .collect::<Vec<_>>(),
             &twmodem::framing::tail(framing, twmodem::channel::Modulation::Afsk1200, None),
         )
@@ -128,18 +137,51 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
 #[test]
 fn frames_past_the_transmission_limit_wait_for_the_next_keying() {
     let long = [0u8; 590];
-    let sent = transmit(&[(&long, config::Framing::Hdlc), (&long, config::Framing::Hdlc)]);
+    let sent = transmit(
+        config::FecLevelBit::Clear,
+        &[(&long, config::Framing::Hdlc), (&long, config::Framing::Hdlc)],
+    );
     assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]);
     assert_eq!(sent.replies, vec![TxResult::Accepted; 2]);
 }
 
 #[test]
 fn a_frame_longer_than_the_transmission_limit_is_refused_unsent() {
-    let sent = transmit(&[(&[0u8; 800], config::Framing::Hdlc)]);
+    let sent = transmit(config::FecLevelBit::Clear, &[(&[0u8; 800], config::Framing::Hdlc)]);
     assert_eq!(sent.ptt, vec![]);
     assert_eq!(
         sent.replies,
         vec![TxResult::Error("frame is longer than the 5s transmission limit".into())]
     );
     assert_eq!(sent.audio, Vec::<f32>::new());
+}
+
+const UI: &[u8] = b"\x86\xa2\x40\x40\x40\x40\x60\x96\x96\x68\x90\x8a\x94\xff\x03\xf0";
+
+fn sends_ui_as(il2p_fec_level_bit: config::FecLevelBit, frame: &[u8]) {
+    let il2pc = config::Framing::Il2p(config::TrailingCrc::Present);
+    let sent = transmit(il2p_fec_level_bit, &[(UI, il2pc)]);
+    assert_eq!(sent.replies, vec![TxResult::Accepted]);
+    let bits = twmodem::framing::burst(
+        &twmodem::framing::preamble(il2pc, twmodem::channel::Modulation::Afsk1200, None),
+        &[twl2::bits::msb_first(frame).collect()],
+        &twmodem::framing::tail(il2pc, twmodem::channel::Modulation::Afsk1200, None),
+    );
+    assert_eq!(sent.audio, afsk().burst(&bits, il2pc));
+}
+
+#[test]
+fn a_channel_sends_il2p_with_the_fec_level_bit_clear() {
+    sends_ui_as(
+        config::FecLevelBit::Clear,
+        b"\xf1\x5e\x48\x6a\xea\x9c\xc2\x01\x11\xfc\x14\x1f\xda\x6e\xf2\x53\x91\xbd\x47\x6c\x54\x54",
+    );
+}
+
+#[test]
+fn a_channel_configured_to_set_the_fec_level_bit_sends_il2p_with_it_set() {
+    sends_ui_as(
+        config::FecLevelBit::Set,
+        b"\xf1\x5e\x48\xe2\x22\x76\x1a\xe3\x45\x90\xed\xfd\x06\xca\xe1\x69\x84\x4a\x47\x6c\x54\x54",
+    );
 }

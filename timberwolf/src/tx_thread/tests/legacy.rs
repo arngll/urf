@@ -30,6 +30,7 @@ fn transmit(
             modulations: vec![modulation],
             tx_delay: None,
             tx_tail: None,
+            il2p_fec_level_bit: config::FecLevelBit::Clear,
         },
         on_a_clear_channel(output),
         &receiver,

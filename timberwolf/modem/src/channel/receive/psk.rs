@@ -421,7 +421,7 @@ mod tests {
     use crate::framing;
     use crate::iq::iq;
     use crate::psk::constellation::{Constellation, demap};
-    use twl2::il2p::TrailingCrc;
+    use twl2::il2p::{FecLevelBit, TrailingCrc};
 
     const IL2P_CRC: Framing = Framing::Il2p(TrailingCrc::Present);
 
@@ -451,7 +451,7 @@ mod tests {
     }
 
     fn damaged(positions: &[usize]) -> Vec<bool> {
-        let mut bits = framing::frame(UI_FRAME, IL2P_CRC).unwrap();
+        let mut bits = framing::frame(UI_FRAME, IL2P_CRC, FecLevelBit::Clear).unwrap();
         for &position in positions {
             bits[position] = !bits[position];
         }
@@ -480,7 +480,7 @@ mod tests {
 
     fn k7_keying_bits(frame: &[u8]) -> Vec<bool> {
         let mut bits = framing::preamble(Framing::Hdlc, K7_QPSK, None);
-        bits.extend(framing::frame(frame, Framing::Hdlc).unwrap());
+        bits.extend(framing::frame(frame, Framing::Hdlc, FecLevelBit::Clear).unwrap());
         bits.extend(framing::tail(Framing::Hdlc, K7_QPSK, None));
         coding::Code::ViterbiK7.encode(&bits)
     }
@@ -526,7 +526,7 @@ mod tests {
     fn k7_frame_after_zeros(flags: usize, every: Option<usize>) -> Vec<SoftSymbol> {
         let mut bits = vec![false; 400];
         bits.extend(std::iter::repeat_n(FLAG, flags - 1).flatten());
-        bits.extend(framing::frame(UI_FRAME, Framing::Hdlc).unwrap());
+        bits.extend(framing::frame(UI_FRAME, Framing::Hdlc, FecLevelBit::Clear).unwrap());
         bits.extend([false; 200]);
         contradicted(coding::Code::ViterbiK7.encode(&bits), every)
     }
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn a_k7_quadrant_takes_its_frame_though_another_hears_more_of_its_keyings_flags_end_later() {
-        let frame = framing::frame(UI_FRAME, Framing::Hdlc).unwrap();
+        let frame = framing::frame(UI_FRAME, Framing::Hdlc, FecLevelBit::Clear).unwrap();
         let early: Vec<bool> =
             [vec![false; 8 * 19], FLAG.repeat(10), frame.clone(), vec![false; 300]].concat();
         let mut late: Vec<bool> =
@@ -658,7 +658,7 @@ mod tests {
         let frames = [[UI_FRAME, &[b'0'; 48]].concat(), [UI_FRAME, b"!", &[b'0'; 48]].concat()];
         let mut bits = framing::preamble(Framing::Hdlc, qpsk, None);
         for frame in &frames {
-            bits.extend(framing::frame(frame, Framing::Hdlc).unwrap());
+            bits.extend(framing::frame(frame, Framing::Hdlc, FecLevelBit::Clear).unwrap());
         }
         bits.extend(framing::tail(Framing::Hdlc, qpsk, None));
         assert_eq!(heard_by_each_quadrant(&bits), frames);
