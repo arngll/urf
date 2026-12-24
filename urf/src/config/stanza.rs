@@ -87,7 +87,10 @@ impl config::Config {
 }
 
 pub(super) fn lsockemud(lsockemud: &config::lsockemud::Config) -> Vec<KdlNode> {
-    let mut c = vec![value("socket", path(&lsockemud.socket))];
+    let mut c = vec![
+        value("socket", path(&lsockemud.socket)),
+        value("allow_routing_updates", lsockemud.allow_routing_updates),
+    ];
     c.extend(lsockemud.interfaces.iter().map(interface));
     c.extend(lsockemud.users.iter().map(user));
     c.extend(neighbors(&lsockemud.neighbors));

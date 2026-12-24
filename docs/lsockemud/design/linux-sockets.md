@@ -879,6 +879,7 @@ configuration ([config](../../stationd/config.md)):
 ```kdl
 lsockemud {
     socket "/run/lsockemud/lsockemud.sock"
+    allow_routing_updates #true
     interface "ax0" {
         ax25 {
             port "vhf"
@@ -914,8 +915,13 @@ from its own configuration.  lsockemud asks stationd for the socket where
 packetd serves its clients, and stationd writes the path of packetd's
 control socket into the stanza it passes on.  A program that adds or
 removes a route or a neighbor through one of its sockets changes the
-station, and lsockemud makes the change on the control socket.  `socket`
-is the service socket's path, and may be left out.
+station, and lsockemud makes the change on the control socket.  An
+operator who does not want programs to do that sets
+`allow_routing_updates` to `#false`.  stationd still writes the control
+socket's path, because where packetd is and whether lsockemud may
+reconfigure it are separate facts, but lsockemud never connects there and
+refuses the change.  The key is `#true` when it is left out.  `socket` is
+the service socket's path, and may be left out too.
 
 The stanza is read by `urf::config::lsockemud`, in stationd when it reads
 the station's configuration and again in lsockemud.  The parser is in the
@@ -2032,10 +2038,11 @@ is the same code for each.
   configuration and are not offered.  Those two files are served for
   reading, cannot be written, and hold the kernel's defaults whatever
   packetd's configuration says.
-* A route or neighbor is changed only if lsockemud's configuration names
-  packetd's control socket.  Otherwise `SIOCADDRT`, `SIOCDELRT` and
-  `SIOCRSCLRRT` fail with `EPERM` for every caller, the superuser
-  included.  The kernel refused only a caller without `CAP_NET_ADMIN`.
+* The operator may forbid changes to routes and neighbors, with
+  `allow_routing_updates #false` in the `lsockemud` stanza.  `SIOCADDRT`,
+  `SIOCDELRT` and `SIOCRSCLRRT` then fail with `EPERM` for every caller,
+  the superuser included.  The kernel refused only a caller without
+  `CAP_NET_ADMIN`.
 * packetd keeps one table of neighbors, where the kernel kept AX.25
   routes, NET/ROM neighbors and ROSE neighbors separately.  A neighbor
   added by one family's `SIOCADDRT` keeps what packetd has configured

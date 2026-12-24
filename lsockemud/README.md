@@ -71,14 +71,17 @@ lsockemud {
 The stanza is lsockemud's whole configuration, and it has no file of its
 own.  [The configuration reference](../docs/stationd/config.md) lists the
 keys.  `stationd --check` prints the service socket, the interfaces, the
-user associations and the neighbors that lsockemud would serve.  Run by
-hand, lsockemud says that stationd starts it, and exits.
+user associations and the neighbors that lsockemud would serve, and says
+when it would refuse routing updates.  Run by hand, lsockemud says that
+stationd starts it, and exits.
 
 stationd tells lsockemud where packetd's two sockets are, from the `tnc`
 section of the same file.  lsockemud uses the control socket only to
 change the station's routes and neighbors when a program asks for that
 through a socket, as `axparms`, `nrparms`, `rsparms` and FPAC's `fpad`
-do.
+do.  With `allow_routing_updates #false` in the stanza, lsockemud refuses
+those changes with `EPERM`, even to the superuser, and never connects to
+the control socket.  The default is `#true`.
 
 `socket` is the path of the service socket, the Unix-domain socket that
 librax25 connects to.  The default is `/run/lsockemud/lsockemud.sock`.

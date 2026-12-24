@@ -33,7 +33,7 @@ use socket::Host;
 
 struct Packetd {
     sessions: urf::dial::Address,
-    control: urf::dial::SocketPath,
+    control: Option<urf::dial::SocketPath>,
 }
 
 #[tokio::main]
@@ -41,8 +41,9 @@ async fn main() -> anyhow::Result<()> {
     let mut program = Program::started("lsockemud").await.context(
         "lsockemud is a service that stationd starts, for a configuration with an lsockemud stanza",
     )?;
-    let Config { socket, interfaces, users, neighbors } =
-        Config::parse(&program.stanza).context("the lsockemud stanza")?;
+    let config = Config::parse(&program.stanza).context("the lsockemud stanza")?;
+    let control = config::control(&program.stanza, &config).context("the lsockemud stanza")?;
+    let Config { socket, interfaces, users, neighbors, allow_routing_updates: _ } = config;
     let interfaces = Interfaces::new(interfaces);
     let shadowed = interfaces.shadowed().context("asking the kernel for its interfaces")?;
     if let Some(interface) = shadowed {
@@ -52,7 +53,6 @@ async fn main() -> anyhow::Result<()> {
             interface.name
         );
     }
-    let control = config::control(&program.stanza).context("the lsockemud stanza")?;
     let sessions =
         program.station.lookup().find(Service::Packetd).await.context("cannot find packetd")?;
     let packetd = Packetd { sessions, control };
@@ -107,14 +107,18 @@ async fn run(
         netrom,
         rose,
         packetd: packetd.clone(),
-        control: Some(control(&at.control)),
+        control: at.control.as_ref().map(control),
         charge,
         clock: clock::monotonic,
     };
     let table = serve::start(socket, host, interfaces, packetd)
         .with_context(|| format!("serving {shown}"))?;
     let Packetd { sessions, control } = &at;
-    tracing::info!("lsockemud up: serving {shown} through {sessions}, routes changed at {control}");
+    let routing = match control {
+        Some(control) => format!("routes changed at {control}"),
+        None => "routing updates refused".to_owned(),
+    };
+    tracing::info!("lsockemud up: serving {shown} through {sessions}, {routing}");
     program.told_to_stop().await;
     tracing::info!("{} socket(s) open", table.live().borrow().len());
     Ok(())

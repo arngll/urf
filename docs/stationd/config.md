@@ -358,13 +358,21 @@ stationd starts lsockemud once packetd has the station's identity and
 serves its clients, and tells it where packetd's sockets are, so the
 stanza needs the `tnc` section and says nothing of them.  The program
 must be beside stationd's own.  `stationd --check` prints the service
-socket, the interfaces, the users and the neighbors.  It does not ask
-the kernel for its interfaces.  lsockemud does when it starts, and does
-not run if the kernel has one with the name of one of its own.
+socket, the interfaces, the users and the neighbors, and says when
+lsockemud refuses routing updates.  It does not ask the kernel for its
+interfaces.  lsockemud does when it starts, and does not run if the
+kernel has one with the name of one of its own.
+
+A program such as `axparms`, `nrparms` or `rsparms`, run by the superuser
+or by the user lsockemud runs as, changes the station's routes and
+neighbors in packetd through lsockemud.  If `allow_routing_updates` is
+`#false`, lsockemud refuses every such change, whoever asks for it, and
+never connects to packetd's control socket.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `lsockemud.socket` | path | `/run/lsockemud/lsockemud.sock` | The Unix-domain socket where lsockemud answers librax25. |
+| `lsockemud.allow_routing_updates` | bool | `#true` | Whether programs may change the station's routes and neighbors.  With `#false` the ioctls `SIOCADDRT`, `SIOCDELRT` and `SIOCRSCLRRT` fail with `EPERM` for every caller, the superuser included. |
 | `lsockemud.interface` | blocks | none | `interface "NAME" { … }`, one for each interface, with one of the three blocks below.  The name is 1 to 15 characters, as the kernel's are. |
 | `lsockemud.interface.ax25` | block | none | An interface on one of packetd's ports. |
 | `lsockemud.interface.ax25.port` | port name | required in the block | The port. |

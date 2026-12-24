@@ -413,6 +413,7 @@ static LSOCKEMUD_NEIGHBOR: Section = Section { keys: &[key("options", Type::Tabl
 pub(crate) static LSOCKEMUD: Section = Section {
     keys: &[
         key("socket", Type::Value),
+        key("allow_routing_updates", Type::Value),
         with("interface", Type::Blocks(&LSOCKEMUD_INTERFACE), values(1)),
         with("user", Type::Values, values(2)),
         with("neighbor", Type::Entries(&LSOCKEMUD_NEIGHBOR), values(1)),

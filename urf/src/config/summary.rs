@@ -78,6 +78,9 @@ fn started((name, command): (&str, &CommandLine)) -> String {
 
 fn lsockemud_lines(lsockemud: &lsockemud::Config) -> Vec<String> {
     let mut out = vec![format!("starts lsockemud: serves {}", lsockemud.socket.display())];
+    if !lsockemud.allow_routing_updates {
+        out.push("lsockemud refuses routing updates".to_owned());
+    }
     out.extend(lsockemud.interfaces.iter().map(|interface| {
         format!("lsockemud interface {}: {}", interface.name, interface.addressing)
     }));

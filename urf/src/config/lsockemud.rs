@@ -8,7 +8,7 @@ use kdl::{KdlDocument, KdlNode};
 use rustix::process::Uid;
 
 use crate::kdl::{
-    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_str, named_options,
+    Error, Invalid, argument, integer_of, invalid, kdl_bool, kdl_children, kdl_str, named_options,
     nodes_named, ranged, required, string_of,
 };
 use crate::types::netrom::Alias;
@@ -19,6 +19,7 @@ pub const SOCKET: &str = "/run/lsockemud/lsockemud.sock";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub socket: PathBuf,
+    pub allow_routing_updates: bool,
     pub interfaces: Vec<Interface>,
     pub users: Vec<User>,
     pub neighbors: Neighbors,
@@ -63,6 +64,7 @@ impl Config {
     pub fn parse(stanza: &KdlDocument) -> Result<Self, Error> {
         Ok(Self {
             socket: socket(stanza)?,
+            allow_routing_updates: kdl_bool(stanza, "allow_routing_updates")?.unwrap_or(true),
             interfaces: interfaces(stanza)?,
             users: users(stanza)?,
             neighbors: Neighbors::parse(stanza)?,
