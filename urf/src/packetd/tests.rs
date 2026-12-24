@@ -402,6 +402,86 @@ async fn a_refused_hand_over_says_why_and_rejects_the_call() {
     assert_eq!(station.protocol.ports().len(), 2);
 }
 
+#[tokio::test]
+async fn a_station_that_stops_listening_keeps_its_registration_and_its_circuits() {
+    let mut station = Answering::new().await;
+    station.packetd.circuits_as(Some(ax25_established()));
+    station.packetd.rings(0, ax25_caller());
+    let mut circuit = soon(station.ringing().await.answer()).await.unwrap().circuit;
+    assert_eq!(station.packetd.listening(), 2);
+    station.protocol.stop_listening();
+    until(|| station.packetd.listening() == 0).await;
+    station.packetd.send_on(0, Bytes::from_static(b"in"));
+    assert_eq!(soon(circuit.recv()).await, Ok(Received::Data(Bytes::from_static(b"in"))));
+    circuit.sender().send(Bytes::from_static(b"out")).await.unwrap();
+    until(|| station.packetd.written(0).len() == 1).await;
+    assert_eq!(station.protocol.ports().len(), 2);
+    assert_eq!(station.packetd.steps(), BROUGHT_UP);
+}
+
+#[tokio::test]
+async fn a_packetd_that_restarts_after_the_station_stops_listening_has_no_listener_opened() {
+    let station = Answering::new().await;
+    station.protocol.stop_listening();
+    until(|| station.packetd.listening() == 0).await;
+    station.packetd.end_registration();
+    let steps = stepped(&station.packetd, "start_ports", 2).await;
+    let again = ["configure", "serve_clients", "register", "start_ports"];
+    assert_eq!(steps, [&BROUGHT_UP[..], &again].concat());
+}
+
+const LONG_ENOUGH_TO_TRY_AGAIN: Duration = Duration::from_millis(500);
+
+#[tokio::test]
+async fn a_packetd_is_quiesced_and_is_not_brought_up_again_when_its_registration_ends() {
+    let station = Answering::new().await;
+    station.packetd.leaves_links(1);
+    station.protocol.stop_bringing_up();
+    assert_eq!(soon(station.protocol.quiesce(WAIT)).await, Ok(1));
+    station.packetd.end_registration();
+    soon(async {
+        while station.protocol.status().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(LONG_ENOUGH_TO_TRY_AGAIN).await;
+    assert_eq!(station.packetd.steps(), [&BROUGHT_UP[..], &["quiesce"]].concat());
+}
+
+#[tokio::test]
+async fn a_station_that_stops_bringing_packetd_up_leaves_one_that_starts_later_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (listener, sockets) = sockets_at(dir.path()).await;
+    let protocol = bringing_up(sockets.clone());
+    protocol.stop_bringing_up();
+    let (double, packetd) = quiet();
+    serve_all(double, listener.into_std().unwrap(), sockets).await;
+    tokio::time::sleep(LONG_ENOUGH_TO_TRY_AGAIN).await;
+    assert_eq!(packetd.steps(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn quiescing_a_packetd_that_does_not_answer_ends_within_the_time_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_listener, sockets) = sockets_at(dir.path()).await;
+    let _silent = std::os::unix::net::UnixListener::bind(dir.path().join("control.sock")).unwrap();
+    let protocol = bringing_up(sockets);
+    let quiesced = soon(protocol.quiesce(Duration::from_millis(200))).await;
+    assert_eq!(
+        quiesced,
+        Err(ProtocolError::Failed("packetd did not answer within 0.2 s".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_station_with_no_packetd_has_none_to_quiesce() {
+    let protocol = Protocol::none();
+    protocol.stop_listening();
+    protocol.stop_bringing_up();
+    assert_eq!(protocol.quiesce(WAIT).await, Err(ProtocolError::NotConfigured));
+}
+
 async fn took(
     call: crate::wire::calls::HandedCall,
     packetd: &Recorder,
