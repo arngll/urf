@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use urf::mail::BbsConfig;
-use urf::store::message as message_store;
 use urf::store::profile;
 use urf::types::message;
 use urf::types::station;
@@ -27,12 +26,12 @@ fn make_identity() -> urf::identity::Local {
 }
 
 fn make_text_ui() -> TextUi {
-    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
     TextUi::new(t.bbs, t.identity, Caller::User)
 }
 
 fn make_sysop_ui() -> TextUi {
-    let t = urf::mail::bbs::tests_support::bbs("N7LEM", true, make_bbs_config());
+    let t = messagesd::test_util::bbs::bbs("N7LEM", true, make_bbs_config());
     TextUi::new(t.bbs, t.identity, Caller::User)
 }
 
@@ -222,11 +221,7 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
 }
 
-fn placed_by_the_white_pages(
-    t: &urf::mail::bbs::tests_support::TestBbs,
-    call: &str,
-    homebbs: &str,
-) {
+fn placed_by_the_white_pages(t: &messagesd::test_util::bbs::TestBbs, call: &str, homebbs: &str) {
     t.wp.update(
         &who(call),
         urf::types::wp::Type::User,
@@ -238,7 +233,7 @@ fn placed_by_the_white_pages(
 
 #[tokio::test]
 async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
-    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
@@ -261,7 +256,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 
 #[tokio::test]
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
-    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     t.messages
         .create_message(
@@ -360,8 +355,7 @@ async fn a_listing_lines_its_columns_up_under_the_header() {
 #[tokio::test]
 async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
-    let today =
-        urf::mail::bbs::tests_support::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+    let today = messagesd::test_util::bbs::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
     let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));
@@ -510,7 +504,7 @@ async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
 
 #[tokio::test]
 async fn a_password_is_the_rest_of_the_line_as_typed() {
-    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
     let identity = t.identity;
     let mut ui = TextUi::new(t.bbs, identity.clone(), Caller::User);
 
@@ -529,10 +523,8 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
 
 #[tokio::test]
 async fn reading_someone_elses_message_is_refused_in_words() {
-    let messages =
-        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+    let messages = messagesd::test_util::served().client.messages;
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = profiles.white_pages();
     let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
@@ -545,17 +537,12 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        urf::mail::bbs::Mail {
+        messagesd_client::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            forward: urf::mail::bbs::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &urf::mail::bbs::tests_support::hadr(),
-            ),
+            forward: messagesd::test_util::bbs::forward_for(&messages),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
         },
     )
     .unwrap();
@@ -645,24 +632,17 @@ async fn sysop_welcome() {
 async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a_partner() {
     let ui = make_text_ui();
     assert_eq!(ui.prompt(), "N7LEM BBS> ");
-    let messages =
-        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+    let messages = messagesd::test_util::served().client.messages;
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = profiles.white_pages();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        urf::mail::bbs::Mail {
+        messagesd_client::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            forward: urf::mail::bbs::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &urf::mail::bbs::tests_support::hadr(),
-            ),
+            forward: messagesd::test_util::bbs::forward_for(&messages),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
         },
     )
     .unwrap();
@@ -674,24 +654,17 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
 
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
-    let messages =
-        message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+    let messages = messagesd::test_util::served().client.messages;
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = profiles.white_pages();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        urf::mail::bbs::Mail {
+        messagesd_client::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            forward: urf::mail::bbs::tests_support::forward_for(
-                &messages,
-                &profiles,
-                &wp,
-                &urf::mail::bbs::tests_support::hadr(),
-            ),
+            forward: messagesd::test_util::bbs::forward_for(&messages),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
         },
     )
     .unwrap();
@@ -750,7 +723,7 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
 
 #[tokio::test]
 async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
-    let t = urf::mail::bbs::tests_support::bbs(
+    let t = messagesd::test_util::bbs::bbs(
         "N7LEM",
         false,
         BbsConfig { isp_gateway: true, ..make_bbs_config() },
@@ -827,4 +800,53 @@ async fn help_with_a_command_says_its_usage_and_help() {
     assert_eq!(say(&mut ui, "? READ").await, said("R[EAD] which...\n  Read messages\n"));
     assert_eq!(say(&mut ui, "HELP SP").await, said("SP stands for send /personal\n"));
     assert_eq!(say(&mut ui, "HELP XYZZY").await, said("*** Unknown command: XYZZY\n"));
+}
+
+#[tokio::test]
+async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_killed_there() {
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    let messages = t.messages.clone();
+    let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
+    compose(&mut ui, 1, "VK2DOT", "Net tonight", "1900 local").await;
+
+    let sent = messages.get_header(message::Id(1)).unwrap().unwrap();
+    assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
+    assert_eq!(sent.dst, urf::test_util::station("VK2DOT", ""));
+    assert_eq!(messages.read_body(message::Id(1)).unwrap(), "1900 local");
+
+    assert_eq!(
+        say(&mut ui, "L 1").await,
+        said(concat!(
+            "   ID Typ Stat From       To         Subject\n",
+            "    1 P   N    N7LEM      VK2DOT     Net tonight\n",
+        ))
+    );
+    let read = say(&mut ui, "R 1").await;
+    let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
+    assert!(text.contains("1900 local"), "{text}");
+
+    assert_eq!(say(&mut ui, "K 1").await, said("Message 1 killed.\n"));
+    assert!(messages.get_header(message::Id(1)).unwrap().unwrap().killed);
+}
+
+#[tokio::test]
+async fn a_command_says_so_when_messagesd_cannot_be_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
+    let messages = messagesd_client::Client::at(&nowhere).unwrap().messages;
+    let bbs = Bbs::new(
+        who("N7LEM"),
+        false,
+        messagesd_client::bbs::Mail {
+            forward: messagesd::test_util::bbs::forward_for(&messages),
+            messages,
+            profiles: profile::Handle::open(Path::new(":memory:")).unwrap(),
+            config: make_bbs_config(),
+            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
+        },
+    )
+    .unwrap();
+    let mut ui = TextUi::new(bbs, make_identity(), Caller::User);
+
+    assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
 }

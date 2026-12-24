@@ -857,12 +857,12 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         })),
         option::of(services()),
         telemetry,
-        (path(), option::of(path()), option::of(Just(userd()))),
+        (path(), option::of(path()), option::of(Just(userd())), option::of(path())),
         option::of(isp()),
         option::of(ttylink()),
     )
         .prop_map(|(station, identity, tls, tnc, services, telemetry, kept, isp, ttylink)| {
-            let (storage, sockets, userd) = kept;
+            let (storage, sockets, userd, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let (netrom, rose, arngll, ports) = identity;
             crate::config::Config {
@@ -883,6 +883,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                 isp,
                 ttylink,
                 userd,
+                messagesd: cfg::MessagesdConfig { storage: messages },
             }
         })
         .boxed()

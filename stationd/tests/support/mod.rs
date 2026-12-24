@@ -26,6 +26,25 @@ fn finger() {
     BUILT.get_or_init(|| cargo_build(&["--package", "urf-finger", "--bin", "finger"]));
 }
 
+fn messagesd() {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| cargo_build(&["--package", "messagesd", "--bin", "messagesd"]));
+}
+
+pub fn pids(stationd: &ChildGuard, service: &str) -> Vec<i32> {
+    let started = format!("/{service}): pid ");
+    testkit::process::plain(&stationd.output_so_far())
+        .lines()
+        .filter_map(|line| line.split_once(&started)?.1.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+pub fn kill(pid: i32) -> Result<(), String> {
+    let pid = rustix::process::Pid::from_raw(pid).ok_or("a pid of 0")?;
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL)
+        .map_err(|e| format!("killing {pid:?}: {e}"))
+}
+
 pub fn cargo_build(arguments: &[&str]) -> PathBuf {
     testkit_cargo::build(Path::new(env!("CARGO_TARGET_TMPDIR")), arguments)
 }
@@ -45,6 +64,7 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
     ubbnode();
     userd();
     finger();
+    messagesd();
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
     testkit::process::spawn_publishing(

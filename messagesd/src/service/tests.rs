@@ -214,7 +214,7 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
     let w1aw = partner("W1AW");
     assert_eq!(messages.unrouted().unwrap(), [id]);
 
-    messages.enqueue_and_mark_routed(id, vec![w1aw], NOW).unwrap();
+    messages.enqueue_and_mark_routed(id, &[w1aw], NOW).unwrap();
     assert_eq!(messages.unrouted().unwrap(), []);
     assert_eq!(messages.queued().unwrap(), std::collections::HashSet::from([id]));
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), [id]);
@@ -223,7 +223,7 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
     assert_eq!(messages.unrouted().unwrap(), [id]);
 
-    messages.enqueue_for_remotes(id, vec![w1aw], NOW).unwrap();
+    messages.enqueue_for_remotes(id, &[w1aw], NOW).unwrap();
     assert_eq!(messages.unrouted().unwrap(), [id]);
     messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
@@ -312,8 +312,7 @@ fn a_store_that_fails_is_an_error_that_names_the_service() {
     let bid = message::Bid::new("SAME").unwrap();
     assert_eq!(
         client.messages.has_bid(&bid).unwrap_err().to_string(),
-        "messagesd: database: no such table: msg_bids in SELECT 1 FROM msg_bids WHERE bid = ?1 \
-         at offset 14"
+        "messagesd: database: no such table: msg_bids"
     );
 }
 
@@ -406,9 +405,8 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw();
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let listed = |which| v1::ListRequest { which };
-    let selected = |selection, scope| {
-        listed(Some(Which::Selected(Box::new(v1::Selected { selection, scope }))))
-    };
+    let selected =
+        |selection, scope| listed(Some(Which::Selected(v1::Selected { selection, scope })));
     let scope = wire::scope(&store::Scope {
         operator: who("VK2DOT"),
         sysop: false,
@@ -431,11 +429,8 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         ),
         (listed(Some(Which::Expired(v1::Lifetimes::default()))), "expired.personal: is absent"),
         (selected(None, Some(scope.clone())), "selected.selection: is absent"),
-        (selected(Some(Box::new(not_nothing)), Some(scope)), "selected.selection.not: is absent"),
-        (
-            selected(Some(Box::new(wire::selection(&Selection::All))), None),
-            "selected.scope: is absent",
-        ),
+        (selected(Some(not_nothing), Some(scope)), "selected.selection.not.selection: is absent"),
+        (selected(Some(wire::selection(&Selection::All)), None), "selected.scope: is absent"),
     ] {
         let reply = runtime.block_on(messages.list(Request::new(request)));
         assert_eq!(refused(reply.map(|_| ())), why);

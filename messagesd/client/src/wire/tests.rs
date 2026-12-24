@@ -221,10 +221,11 @@ fn an_outcome_reads_back_as_it_was() {
 }
 
 #[test]
-fn a_length_of_time_reads_back_as_it_was_and_may_be_negative() {
-    for sent in [SignedDuration::from_hours(720), SignedDuration::from_millis(-1_500)] {
-        assert_eq!(read_age("age", Some(age(sent))), Ok(sent));
-    }
+fn a_length_of_time_reads_back_as_it_was_and_a_negative_one_is_refused() {
+    let month = SignedDuration::from_hours(720);
+    assert_eq!(read_age("age", Some(age(month))), Ok(month));
+    let refused = read_age("age", Some(age(SignedDuration::from_millis(-1_500)))).unwrap_err();
+    assert_eq!(refused.field(), "age");
 }
 
 #[test]

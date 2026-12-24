@@ -123,6 +123,25 @@ async fn a_service_reads_its_own_block_and_then_end_of_file() {
 }
 
 #[tokio::test]
+async fn messagesd_is_given_the_station_and_its_directory_and_is_found_at_its_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = urf::test_util::test_config();
+    config.storage.sqlite_data_dir = "/var/lib/urf".into();
+    let mut messagesd = script(
+        dir.path(),
+        Service::Messagesd,
+        &format!("cat > read\necho end >> read\n{UNTIL_KILLED}"),
+    );
+    messagesd.stanza = config.messagesd_stanza();
+    let supervisor = supervised(dir.path(), vec![messagesd]);
+    let read = holds(dir.path().join("read"), |text| text.ends_with("end\n")).await;
+    assert_eq!(read, "messagesd {\n    id N7LEM\n    storage \"/var/lib/urf\"\n}\nend\n");
+    let socket = Address::Unix(dir.path().join("sockets/messagesd.sock"));
+    assert_eq!(supervisor.directory().get(Service::Messagesd), Some(&socket));
+    supervisor.stop().await;
+}
+
+#[tokio::test]
 async fn a_service_that_exits_is_started_again() {
     let dir = tempfile::tempdir().unwrap();
     let programs = vec![script(dir.path(), Service::Userd, "echo started >> log\nexit 3")];

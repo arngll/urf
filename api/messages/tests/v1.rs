@@ -84,8 +84,8 @@ fn a_selection_nests() {
         right: Some(of(Selection::New(v1::New {}))),
     }));
     round_trip(&v1::ListRequest {
-        which: Some(v1::list_request::Which::Selected(Box::new(v1::Selected {
-            selection: Some(of(Selection::Last(Box::new(v1::Last {
+        which: Some(v1::list_request::Which::Selected(v1::Selected {
+            selection: Some(*of(Selection::Last(Box::new(v1::Last {
                 count: 5,
                 of: Some(of(mine_or_new)),
             })))),
@@ -96,7 +96,7 @@ fn a_selection_nests() {
                 now: Some(CREATED),
                 killed: false,
             }),
-        }))),
+        })),
     });
 }
 

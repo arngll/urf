@@ -2016,3 +2016,24 @@ fn a_route_says_what_is_wrong_with_it() {
         "invalid value for rose route: '11' (a mask is 0 to 10 digits)"
     );
 }
+
+#[test]
+fn messagesd_is_given_the_station_and_where_its_files_are() {
+    let given = |kdl: &str| {
+        crate::config::parse_kdl_station_config(kdl).unwrap().into_config().messagesd_stanza()
+    };
+    assert_eq!(
+        given(r#"station { id "N7LEM-1" }"#),
+        "messagesd {\n    id N7LEM-1\n    storage \"./data\"\n}\n"
+    );
+    assert_eq!(
+        given(r#"station { id "N7LEM-1"; storage "/var/lib/urf" }"#),
+        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n}\n"
+    );
+    assert_eq!(
+        given(
+            "station { id \"N7LEM-1\"; storage \"/var/lib/urf\" }\nmessagesd { storage \"/srv/mail\" }\n"
+        ),
+        "messagesd {\n    id N7LEM-1\n    storage \"/srv/mail\"\n}\n"
+    );
+}

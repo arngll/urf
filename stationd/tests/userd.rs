@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use testkit::ChildGuard;
-
 mod support;
 use support::*;
-
-fn userds(stationd: &ChildGuard) -> Vec<i32> {
-    testkit::process::plain(&stationd.output_so_far())
-        .lines()
-        .filter_map(|line| {
-            line.split_once("/userd): pid ")?.1.split_whitespace().next()?.parse().ok()
-        })
-        .collect()
-}
 
 fn listed(telnet: &mut testkit::Telnet) -> Result<Vec<String>, String> {
     telnet.say("USERS");
@@ -31,7 +20,8 @@ fn callers_are_listed_and_a_userd_that_dies_is_started_again_and_lists_them() {
     );
     let mut child = stationd_up(dir.path(), &config, &[]);
     let port = child.bound("telnet", WITHIN).port();
-    let first = testkit::wait::tried(WITHIN, || userds(&child).first().copied().ok_or("no userd"));
+    let first =
+        testkit::wait::tried(WITHIN, || pids(&child, "userd").first().copied().ok_or("no userd"));
     let first = first.expect("stationd starts userd");
 
     against(&child, || {
@@ -41,10 +31,8 @@ fn callers_are_listed_and_a_userd_that_dies_is_started_again_and_lists_them() {
             return Err(format!("before: {before:?}"));
         }
 
-        let pid = rustix::process::Pid::from_raw(first).ok_or("a pid of 0")?;
-        rustix::process::kill_process(pid, rustix::process::Signal::KILL)
-            .map_err(|e| format!("killing userd: {e}"))?;
-        testkit::wait::tried(WITHIN, || userds(&child).get(1).copied().ok_or("one userd"))
+        kill(first)?;
+        testkit::wait::tried(WITHIN, || pids(&child, "userd").get(1).copied().ok_or("one userd"))
             .map_err(|e| format!("userd is not started again: {e}"))?;
 
         let mut kz2x = login(port, "KZ2X", "N7LEM")?;
