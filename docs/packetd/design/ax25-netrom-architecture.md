@@ -3655,10 +3655,11 @@ it can wait for the file and then connect.  The program already holds
 each port when it writes it down, so nothing else can take one in
 between, as it can when a port is found free first and configured
 afterwards.  packetd names `sessions`; `ether` names `modem`;
-`axinetd` names `modem` and each socket of its configuration file by the
-socket's name.  When it is given options in place of the file, it names
-`udp` when a channel has a UDP peer, and `channel.NAME` for each address
-on which that channel's peer connects to it.  A socket
+`axinetd` names `modem`, and `socket.NAME` for each socket of its
+configuration file, so that no name chosen in the file can be `modem`.
+When it is given options in place of the file, it names `udp` when a
+channel has a UDP peer, and `channel.NAME` for each address on which
+that channel's peer connects to it.  A socket
 path is not listed, since whoever asked for it knows it.  The file
 must not exist beforehand: the program refuses to start over one that
 does, rather than leave a reader with an earlier run's ports.  The

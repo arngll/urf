@@ -63,7 +63,7 @@ impl Sockets {
         let opened = opened
             .with_context(|| format!("binding socket \"{}\" to {}", socket.name, socket.bind))?;
         for one in &opened.sockets {
-            self.listeners.add(socket.name.as_str(), local_address(one)?);
+            self.listeners.add(socket.listed_as.as_str(), local_address(one)?);
         }
         Ok(opened)
     }

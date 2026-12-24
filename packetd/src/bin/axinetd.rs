@@ -261,7 +261,8 @@ impl Args {
             channels: Vec::new(),
         };
         if !self.peers.is_empty() {
-            config.udp.push(Socket { name: "udp".into(), bind: Bind::One(self.bind) });
+            let bind = Bind::One(self.bind);
+            config.udp.push(Socket { name: "udp".into(), listed_as: "udp".into(), bind });
         }
         for (channel, peer) in &self.peers {
             config.add_peer(channel, Remote::Udp { socket: 0, peer: peer.clone() });

@@ -303,8 +303,11 @@ took.
 `--port-file` may accompany either.  It says nothing of sockets or
 routes: it names a file in which axinetd writes the address of each
 socket it has bound, so that a test can bind port 0 and learn the port
-axinetd was given.  A socket of the configuration file is listed there
-under its own name.
+axinetd was given.  The modem interface is listed there as `modem` when
+it is served over TCP, and a socket of the configuration file as
+`socket.NAME`, where `NAME` is its name in the file.  A socket may
+therefore have any name, `modem` included, and its entry cannot be
+mistaken for another's.
 
 `--peer` keeps its name.
 

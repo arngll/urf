@@ -46,6 +46,7 @@ pub(crate) struct Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Socket {
     pub(crate) name: String,
+    pub(crate) listed_as: String,
     pub(crate) bind: Bind,
 }
 
@@ -192,7 +193,8 @@ impl Config {
 
     pub(crate) fn add_listener(&mut self, channel: &str, address: SocketAddr, framing: Framing) {
         let socket = self.tcp.len();
-        self.tcp.push(Socket { name: format!("channel.{channel}"), bind: Bind::One(address) });
+        let name = format!("channel.{channel}");
+        self.tcp.push(Socket { listed_as: name.clone(), name, bind: Bind::One(address) });
         self.add_peer(channel, Remote::TcpListen { socket, framing, caller: Caller::Anyone });
     }
 
@@ -406,7 +408,7 @@ fn parse_sockets(doc: &KdlDocument) -> Result<(Vec<Socket>, Vec<Socket>), Invali
         if let Some(other) = sockets.iter().find(|socket| socket.bind == bind) {
             return Err(invalid(&key, bind, format!("already socket \"{}\"", other.name)));
         }
-        sockets.push(Socket { name, bind });
+        sockets.push(Socket { listed_as: format!("socket.{name}"), name, bind });
     }
     Ok((udp, tcp))
 }
