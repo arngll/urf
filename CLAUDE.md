@@ -161,7 +161,7 @@ is and may depend on.
 | `term` | The program that answers one call over the air for a program that knows nothing of packetd, which stationd starts; the package is `urf-rf-term` |
 | `forward` | The FBB, DIDADIT and ABTP forwarding protocols, without I/O, shared by the programs that call a partner and those that answer one; the package is `urf-forward` |
 | `rfmsgsfwd` | The program that calls one forwarding partner over the air and exchanges messages with it, which stationd starts |
-| `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |
+| `messagesd` (+ `client`) | The service that keeps the station's messages, filters and routes them, and has the forwarding queue and its history |
 | `webd` | The web server: the status and administration pages, webmail and the terminal over a WebSocket.  A service to which stationd passes each HTTP connection |
 | `ubbnode` | The node and BBS application, one process per session |
 | `aprsd` | APRS |
