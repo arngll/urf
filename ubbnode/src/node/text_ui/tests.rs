@@ -14,11 +14,10 @@ use crate::definitions::bind::Signature;
 use crate::session::mode::Next;
 use crate::test_util::test_state;
 use async_trait::async_trait;
-use urf::test_util::who;
+use urf::types::station::testing::{id, who};
 
 use urf::transport::Endpoint;
 use urf::types::rose;
-use urf::types::station::testing::id;
 
 fn make_ui() -> TextUi {
     make_ui_with_auth().0

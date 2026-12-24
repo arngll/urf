@@ -19,7 +19,7 @@ const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
 
 fn header() -> impl Strategy<Value = message::Header> {
     let station = (prop::sample::select(CALLS), prop::option::of(prop::sample::select(BBSS)))
-        .prop_map(|(to, at)| urf::test_util::station(to, at.unwrap_or("")));
+        .prop_map(|(to, at)| urf::types::message::testing::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let moment = (-90i64..90).prop_map(|days| {
         NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
@@ -45,7 +45,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 killed: flags.0,
                 held: flags.1,
                 delivered: flags.2,
-                ..urf::test_util::header(0, msg_type, from, "", "", created)
+                ..urf::types::message::testing::header(0, msg_type, from, "", "", created)
             }
         })
 }
@@ -96,7 +96,14 @@ fn leaf() -> impl Strategy<Value = Selection> {
         )),
         ids().prop_map(|ids| Selection::Listed(
             ids.into_iter()
-                .map(|id| urf::test_util::header(id.0, message::Type::Personal, "", "", "", NOW))
+                .map(|id| urf::types::message::testing::header(
+                    id.0,
+                    message::Type::Personal,
+                    "",
+                    "",
+                    "",
+                    NOW
+                ))
                 .collect()
         )),
     ]
@@ -141,7 +148,8 @@ fn scope(killed: bool) -> Scope {
 
 fn stored(all: &[message::Header]) -> Handle {
     let messages =
-        Handle::open(std::path::Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
+        Handle::open(std::path::Path::new(":memory:"), &urf::types::station::testing::id("N7LEM"))
+            .unwrap();
     let partner = station::Id::try_from("W1AW").unwrap();
     for h in all {
         let new = message::New {
@@ -367,7 +375,7 @@ const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 fn odd_header() -> impl Strategy<Value = message::New> {
     let station =
         (prop::sample::select(ODD_CALLS), prop::option::of(prop::sample::select(ODD_BBSS)))
-            .prop_map(|(to, at)| urf::test_util::station(to, at.unwrap_or("")));
+            .prop_map(|(to, at)| urf::types::message::testing::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let from = prop_oneof![
         prop::sample::select(ODD_CALLS).prop_map(message::Originator::from),
@@ -514,7 +522,14 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
                 },
             )
             .unwrap();
-            let last = urf::test_util::header(listed, message::Type::Personal, "", "", "", NOW);
+            let last = urf::types::message::testing::header(
+                listed,
+                message::Type::Personal,
+                "",
+                "",
+                "",
+                NOW,
+            );
             bbs.listed(&[last]).unwrap();
             let partner = station::Id::try_from("W1AW").unwrap();
             for (new, [read, forwarded, delivered, held, killed]) in written {

@@ -386,7 +386,7 @@ mod tests {
             urf::mail::Delivery {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
-                dst: urf::test_util::station("VK2DOT", "NOAM"),
+                dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
                 bid: message::Bid::new("12345_N7LEM"),
                 subject: "Hi".into(),
                 body: bytes::Bytes::from_static(b"body"),

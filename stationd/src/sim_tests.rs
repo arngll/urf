@@ -461,7 +461,7 @@ fn station_config(
     peer: station::Id,
     forwarding: Forwarding,
 ) -> urf::config::Config {
-    let mut config = urf::test_util::test_config();
+    let mut config = urf::config::testing::config();
     config.station = StationConfig::new(me);
     config.services = Some(ServicesConfig {
         bbs: Some(MailConfig {
@@ -611,7 +611,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
         let new = message::New {
             msg_type: message::Type::Personal,
             from: station.id.operator().as_str().into(),
-            dst: urf::test_util::station(&post.to, peer.operator().as_str()),
+            dst: urf::types::message::testing::station(&post.to, peer.operator().as_str()),
             subject: post.subject,
             created: Timestamp::constant(1_700_000_000, 0),
             ..Default::default()

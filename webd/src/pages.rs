@@ -351,10 +351,9 @@ pub(crate) fn page_404(call: &station::Id) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::test_call;
-    use urf::test_util::who;
     use urf::types::geo::Position;
     use urf::types::station::Id;
+    use urf::types::station::testing::{id, who};
     use userd_client::sessions::Number;
 
     fn n7lem() -> urf::types::station::Id {
@@ -372,7 +371,7 @@ mod tests {
         to: &str,
         subject: &str,
     ) -> message::Header {
-        urf::test_util::header(
+        urf::types::message::testing::header(
             id,
             msg_type,
             from,
@@ -421,7 +420,7 @@ mod tests {
 
     #[test]
     fn unknown_path_returns_404() {
-        let body = page_404(&test_call()).into_string();
+        let body = page_404(&id("N7LEM")).into_string();
         assert!(body.contains("404"));
     }
 
@@ -439,7 +438,7 @@ mod tests {
     #[test]
     fn streams_page_empty() {
         let body =
-            page_streams(&test_call(), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
+            page_streams(&id("N7LEM"), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
         assert!(body.contains("Streams (0)"));
         assert!(body.contains("(none)"));
     }
@@ -458,7 +457,7 @@ mod tests {
             doing: None,
             placed: None,
         };
-        let body = page_streams(&test_call(), &[session], Timestamp::constant(1_700_003_725, 0))
+        let body = page_streams(&id("N7LEM"), &[session], Timestamp::constant(1_700_003_725, 0))
             .into_string();
         assert!(
             body.contains("<td>W1AW</td><td>bbs</td><td>NET/ROM</td><td>01:02:05</td>"),
@@ -468,7 +467,7 @@ mod tests {
 
     #[test]
     fn mail_page_empty() {
-        let body = page_mail(&test_call(), &[]).into_string();
+        let body = page_mail(&id("N7LEM"), &[]).into_string();
         assert!(body.contains("(no messages)"));
     }
 
@@ -477,7 +476,7 @@ mod tests {
         let personal = header(42, message::Type::Personal, "N7LEM", "W1AW", "Test");
         let mut bulletin = header(99, message::Type::Bulletin, "N7LEM", "ALL", "DX Bulletin");
         bulletin.forwarded_at = Some(Timestamp::constant(1_700_000_000, 0));
-        let body = page_mail(&test_call(), &[&personal, &bulletin]).into_string();
+        let body = page_mail(&id("N7LEM"), &[&personal, &bulletin]).into_string();
         assert!(
             body.contains(
                 "<tr><td>42</td><td>P</td><td>N7LEM</td><td>W1AW</td><td>Test</td><td>N</td></tr>"
@@ -493,26 +492,26 @@ mod tests {
     #[test]
     fn mail_page_escapes_html() {
         let hostile = header(1, message::Type::Personal, "<script>", "W1AW", "Normal");
-        let body = page_mail(&test_call(), &[&hostile]).into_string();
+        let body = page_mail(&id("N7LEM"), &[&hostile]).into_string();
         assert!(body.contains("<td>&lt;SCRIPT&gt;</td>"), "{body}");
         assert!(!body.contains("<script>"));
     }
 
     #[test]
     fn profiles_page_empty() {
-        let body = page_profiles(&test_call(), &[]).into_string();
+        let body = page_profiles(&id("N7LEM"), &[]).into_string();
         assert!(body.contains("(no profiles)"));
     }
 
     #[test]
     fn chat_topics_disabled() {
-        let body = page_chat_topics(&test_call(), None).into_string();
+        let body = page_chat_topics(&id("N7LEM"), None).into_string();
         assert!(body.contains("not enabled"));
     }
 
     #[test]
     fn chat_messages_has_send_form() {
-        let body = page_chat_messages(&test_call(), &Topic::default(), Some(&[])).into_string();
+        let body = page_chat_messages(&id("N7LEM"), &Topic::default(), Some(&[])).into_string();
         assert!(body.contains("Send Message"));
         assert!(body.contains("/chat/send"));
         assert!(body.contains("name=\"text\""), "{body}");
@@ -521,13 +520,13 @@ mod tests {
 
     #[test]
     fn aprs_overview_empty() {
-        let body = page_aprs_overview(&test_call(), &[]).into_string();
+        let body = page_aprs_overview(&id("N7LEM"), &[]).into_string();
         assert!(body.contains("(no stations)"));
     }
 
     #[test]
     fn monitor_empty() {
-        let body = page_monitor(&test_call(), &[]).into_string();
+        let body = page_monitor(&id("N7LEM"), &[]).into_string();
         assert!(body.contains("(no frames captured)"));
     }
 
@@ -584,7 +583,7 @@ mod tests {
     #[test]
     fn mheard_empty() {
         let body =
-            page_mheard(&test_call(), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
+            page_mheard(&id("N7LEM"), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
         assert!(body.contains("(none)"));
     }
 
@@ -602,7 +601,7 @@ mod tests {
         mheard.update(&heard("VK2RZA", "vhf0", vec![Id::parse("VK2RZB").unwrap()])).unwrap();
         let entries = mheard.all_entries().unwrap();
 
-        let body = page_mheard(&test_call(), &entries, Timestamp::constant(1_700_003_725, 0))
+        let body = page_mheard(&id("N7LEM"), &entries, Timestamp::constant(1_700_003_725, 0))
             .into_string();
         assert!(body.contains("MHeard (2)"), "{body}");
         assert!(
@@ -623,7 +622,7 @@ mod tests {
         record.name = "ARRL HQ".into();
         record.first_qth = "Newington".into();
         record.seen_count = 42;
-        let body = page_wp(&test_call(), &[record]).into_string();
+        let body = page_wp(&id("N7LEM"), &[record]).into_string();
         assert!(body.contains("1 records"), "{body}");
         assert!(
             body.contains("<tr><td>W1AW</td><td>U</td><td>W1AW-5</td><td>ARRL HQ</td><td>Newington</td><td>42</td></tr>"),
@@ -638,7 +637,7 @@ mod tests {
         profile.homebbs = message::At::new("N7LEM-5");
         profile.qth = "Portland".into();
         profile.zip = "97201".into();
-        let body = page_profiles(&test_call(), &[profile]).into_string();
+        let body = page_profiles(&id("N7LEM"), &[profile]).into_string();
         assert!(body.contains("1 profiles"), "{body}");
         assert!(
             body.contains(
@@ -654,7 +653,7 @@ mod tests {
             aprs_station("W1AW-9", Some(Position::new(41.7148, -72.7274)), "Digipeater"),
             aprs_station("N0POS", None, ""),
         ];
-        let body = page_aprs_overview(&test_call(), &stations).into_string();
+        let body = page_aprs_overview(&id("N7LEM"), &stations).into_string();
         assert!(body.contains("2 stations tracked"), "{body}");
         assert!(
             body.contains("<tr><td><a href=\"/aprs/station/W1AW-9\">W1AW-9</a></td><td>41.7148, -72.7274</td><td>15</td><td>udp0</td><td>Digipeater</td></tr>"),
@@ -675,7 +674,7 @@ mod tests {
             port: urf::types::port::Name::parse("vhf0").unwrap(),
             direction: Direction::Received,
         };
-        let body = page_monitor(&test_call(), &[frame]).into_string();
+        let body = page_monitor(&id("N7LEM"), &[frame]).into_string();
         assert!(body.contains("1 frames"), "{body}");
         assert!(
             body.contains(
@@ -688,7 +687,7 @@ mod tests {
     #[test]
     fn chat_topics_with_entries() {
         let topics = [(Topic::default(), 3), (Topic::new("DX"), 1)];
-        let body = page_chat_topics(&test_call(), Some(&topics)).into_string();
+        let body = page_chat_topics(&id("N7LEM"), Some(&topics)).into_string();
         assert!(body.contains("4 users in 2 topics"), "summary");
         assert!(body.contains("href=\"/chat/messages?topic=General\">General<"), "the lobby");
         assert!(body.contains(">3<"), "user count");
@@ -714,7 +713,7 @@ mod tests {
             },
         };
         let msgs = [said(0, "first"), said(1, "second")];
-        let body = page_chat_messages(&test_call(), &Topic::new("DX"), Some(&msgs)).into_string();
+        let body = page_chat_messages(&id("N7LEM"), &Topic::new("DX"), Some(&msgs)).into_string();
         assert!(
             body.contains(
                 "<tr><td>22:13 N7LEM: first</td></tr><tr><td>22:14 N7LEM: second</td></tr>"
@@ -739,7 +738,7 @@ mod tests {
             doing: None,
             placed: None,
         };
-        let body = page_users(&test_call(), &[session]).into_string();
+        let body = page_users(&id("N7LEM"), &[session]).into_string();
         assert!(
             body.contains("<tr><td>VK2DOT-7</td><td>ROSE</td><td>node</td><td>4242</td></tr>"),
             "{body}"

@@ -94,7 +94,7 @@ mod tests {
     fn make_header(id: message::Id, category: &str) -> message::Header {
         message::Header {
             body_length: 120,
-            ..urf::test_util::header(
+            ..urf::types::message::testing::header(
                 id.0,
                 message::Type::Bulletin,
                 "N7LEM",

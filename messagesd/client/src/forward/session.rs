@@ -604,7 +604,7 @@ mod tests {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut ours = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let mut ours = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(

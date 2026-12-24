@@ -3,7 +3,7 @@
 use super::*;
 use message::Selection;
 use messagesd_client::message::{Category, Scope};
-use urf::test_util::who;
+use urf::types::station::testing::who;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -21,7 +21,7 @@ fn new(
 }
 
 fn dst(to: &str, at: &str) -> message::Destination {
-    urf::test_util::station(to, at)
+    urf::types::message::testing::station(to, at)
 }
 
 fn email(address: &str) -> message::Destination {

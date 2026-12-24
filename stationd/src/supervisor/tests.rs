@@ -165,7 +165,7 @@ async fn only_a_service_that_reads_the_configuration_is_told_where_it_is() {
 #[tokio::test]
 async fn messagesd_is_given_the_station_and_its_directory_and_is_found_at_its_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = urf::test_util::test_config();
+    let mut config = urf::config::testing::config();
     config.storage.sqlite_data_dir = "/var/lib/urf".into();
     let mut messagesd = script(
         dir.path(),

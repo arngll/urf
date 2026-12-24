@@ -157,7 +157,7 @@ impl Model {
 
     fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
         let id = self.next_id();
-        let bbs = urf::test_util::test_call();
+        let bbs = urf::types::station::testing::id("N7LEM");
         let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(message::Id(id), &bbs));
         if self.bids.contains_key(bid.as_str()) {
             return Outcome::DuplicateBid(bid.as_str().to_owned());
@@ -263,12 +263,12 @@ impl Subject {
     fn open() -> Self {
         let dir = crate::store::tmpfs_dir();
         let path = dir.path().join("messages.db");
-        let store = Handle::open(&path, &urf::test_util::test_call()).unwrap();
+        let store = Handle::open(&path, &urf::types::station::testing::id("N7LEM")).unwrap();
         Self { _dir: dir, path, store }
     }
 
     fn reopen(&mut self) {
-        self.store = Handle::open(&self.path, &urf::test_util::test_call()).unwrap();
+        self.store = Handle::open(&self.path, &urf::types::station::testing::id("N7LEM")).unwrap();
     }
 }
 

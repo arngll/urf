@@ -7,8 +7,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
+use urf::config::testing::config;
 use urf::monitor::MonitorLog;
-use urf::test_util::test_config;
 
 /// A test station, with public fields for tests to use directly.
 pub(crate) struct TestStation {
@@ -37,7 +37,7 @@ impl std::ops::Deref for TestStation {
 /// The returned [`CancellationToken`] is for tasks that a test spawns
 /// itself.  No background tasks are started here.
 pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
-    spawn_station_with_config(test_config())
+    spawn_station_with_config(config())
 }
 
 /// Create a [`TestStation`] from a custom configuration.
@@ -51,7 +51,7 @@ pub(crate) fn spawn_station_with_config(
         station,
         monitor_log: MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY),
         started_at: Timestamp::now(),
-        packet: Arc::new(urf::test_util::Double::offering().protocol()),
+        packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
         monitor_tx,
     };
 

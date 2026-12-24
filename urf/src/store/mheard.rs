@@ -493,7 +493,7 @@ mod tests {
     fn a_heard_list_that_cannot_be_opened_fails_the_opening() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("mheard.db")).unwrap();
-        let mut config = crate::test_util::test_config();
+        let mut config = crate::config::testing::config();
         config.storage.sqlite_data_dir = dir.path().to_path_buf();
         assert!(Handle::open_for(&config).is_err());
     }

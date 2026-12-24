@@ -1061,7 +1061,7 @@ mod tests {
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
         };
-        conn.session.authenticate(urf::test_util::who(call), login);
+        conn.session.authenticate(urf::types::station::testing::who(call), login);
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite);
         conn
     }
@@ -1098,7 +1098,13 @@ mod tests {
         body: &str,
     ) -> message::Id {
         let created = jiff::Timestamp::from_second(second).unwrap();
-        let new = urf::test_util::new_message(message::Type::Personal, from, to, subject, created);
+        let new = urf::types::message::testing::new_message(
+            message::Type::Personal,
+            from,
+            to,
+            subject,
+            created,
+        );
         ts.messagesd.messages.create_message(new, body).unwrap()
     }
 
@@ -1267,7 +1273,7 @@ mod tests {
     }
 
     fn create_bulletin(ts: &messagesd::test_util::TestStation) -> message::Id {
-        let new = urf::test_util::new_message(
+        let new = urf::types::message::testing::new_message(
             message::Type::Bulletin,
             "N7LEM",
             "WX",
@@ -1454,7 +1460,7 @@ mod tests {
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        urf::test_util::header(
+        urf::types::message::testing::header(
             id,
             message::Type::Personal,
             from,

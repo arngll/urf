@@ -18,7 +18,7 @@ const WRITER: &str = "URF_STORE_WRITER";
 const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
 
 fn opened(dir: &Path) -> Stores {
-    Stores::open(dir, &urf::test_util::test_call()).unwrap()
+    Stores::open(dir, &urf::types::station::testing::id("N7LEM")).unwrap()
 }
 
 fn station(n: usize) -> station::Callsign {
@@ -44,7 +44,7 @@ fn write_rounds(dir: &Path, writer: usize) {
         let call = station(round % STATIONS);
         let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 1 };
         stores.hadr.record_fwd("WW", &partner(round % PARTNERS), delivered, at(round)).unwrap();
-        let new = urf::test_util::new_message(
+        let new = urf::types::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             call.as_str(),

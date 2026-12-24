@@ -24,8 +24,8 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
 
 fn make_message(to: &str, at: &str, mt: message::Type) -> message::New {
     message::New {
-        dst: urf::test_util::station(to, at),
-        ..urf::test_util::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
+        dst: urf::types::message::testing::station(to, at),
+        ..urf::types::message::testing::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
     }
 }
 
@@ -41,7 +41,7 @@ fn delivery(
     Delivery {
         msg_type,
         from: from.into(),
-        dst: urf::test_util::station(to, at_bbs),
+        dst: urf::types::message::testing::station(to, at_bbs),
         bid: urf::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
@@ -302,7 +302,7 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     let (notice, text) = notice.expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), urf::test_util::station("SYSOP", ""), "Held message 1")
+        ("SYSTEM".into(), urf::types::message::testing::station("SYSOP", ""), "Held message 1")
     );
     assert_eq!(text, "Held message 1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
 }
@@ -355,7 +355,7 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
 
 #[test]
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
-    let mut config = urf::test_util::test_config_with_bbs();
+    let mut config = urf::config::testing::config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
     let forwarding = Forwarding::of(config.mail().unwrap(), id("AB8PA"));
     let store = stores_at(&id("AB8PA")).messages;
@@ -383,7 +383,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
 
 #[test]
 fn a_forwarded_message_the_mail_filters_hold_is_held() {
-    let mut config = urf::test_util::test_config_with_bbs();
+    let mut config = urf::config::testing::config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
@@ -410,7 +410,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
 
 #[test]
 fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
-    let mut config = urf::test_util::test_config_with_bbs();
+    let mut config = urf::config::testing::config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
@@ -436,7 +436,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), urf::test_util::station("N7LEM", ""), "Held message 1")
+        ("SYSTEM".into(), urf::types::message::testing::station("N7LEM", ""), "Held message 1")
     );
     assert_eq!(
         store.read_body(notice.id).unwrap(),
@@ -468,7 +468,7 @@ fn receive_message_creates_in_store() {
 
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from.to_string(), "VK2DOT");
-    assert_eq!(hdr.dst, urf::test_util::station("N7LEM", "NOAM"));
+    assert_eq!(hdr.dst, urf::types::message::testing::station("N7LEM", "NOAM"));
     assert_eq!(hdr.bid.as_str(), "BID123");
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
@@ -846,7 +846,7 @@ fn run_housekeeping_mixed_types() {
 fn auto_generate_bid() {
     let forwarding = Forwarding::new(vec![], id("KZ2X"));
     let store = stores_at(&id("KZ2X")).messages;
-    let hdr = urf::test_util::new_message(
+    let hdr = urf::types::message::testing::new_message(
         message::Type::Personal,
         "N7LEM",
         "VK2DOT",

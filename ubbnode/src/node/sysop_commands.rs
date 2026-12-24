@@ -183,7 +183,7 @@ mod tests {
     fn sysop_stack_over(
         sessions: Option<userd_client::sessions::Sessions>,
     ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
-        let config = urf::test_util::test_config();
+        let config = urf::config::testing::config();
         let config = std::sync::Arc::new(config);
         let hadr = messagesd::test_util::served().client.hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);

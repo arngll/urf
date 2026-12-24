@@ -15,7 +15,7 @@ use urf::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
-use urf::test_util::serving::Listening;
+use urf::station::testing::serving::Listening;
 use urf::transport::Protocol;
 use urf::wire::calls::HandedCall;
 use userd_client::sessions::{Number, Opening, Sessions, Terminal};
@@ -148,7 +148,7 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
     let child = command.spawn().unwrap();
     let serving = std::thread::spawn(move || {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(urf::test_util::serve_station(station, ours));
+        runtime.block_on(urf::station::testing::serve_station(station, ours));
     });
     (child, Serving { _station: serving, _messagesd: listening, _userd: userd, _sockets: sockets })
 }
@@ -373,7 +373,7 @@ fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
     let _userd =
         userd::test_util::listening(UnixListener::bind(&path).unwrap(), Path::new(":memory:"));
     let users = userd_client::Client::at(&urf::dial::Address::Unix(path.clone())).unwrap();
-    let kz2x = urf::test_util::who("KZ2X");
+    let kz2x = urf::types::station::testing::who("KZ2X");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(users.auth.set_password(&kz2x, "s3cret")).unwrap();
     users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).unwrap();

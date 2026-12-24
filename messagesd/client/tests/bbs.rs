@@ -52,7 +52,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         let held = bbs
             .store(Outgoing::text(
                 message::Type::Personal,
-                urf::test_util::station("VK2DOT", ""),
+                urf::types::message::testing::station("VK2DOT", ""),
                 "Offer",
                 "cheap spam",
             ))
@@ -62,7 +62,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
             (notice.from, notice.dst, notice.subject.as_str()),
-            ("SYSTEM".into(), urf::test_util::station(noticed, ""), "Held message 1")
+            ("SYSTEM".into(), urf::types::message::testing::station(noticed, ""), "Held message 1")
         );
         assert_eq!(
             t.messages.read_body(message::Id(2)).unwrap(),
@@ -104,7 +104,7 @@ fn seed_message(
     let hdr = message::New {
         msg_type,
         from: from.into(),
-        dst: urf::test_util::station(to, at),
+        dst: urf::types::message::testing::station(to, at),
         subject: subject.to_string(),
         created: Timestamp::now(),
         ..Default::default()
@@ -346,7 +346,7 @@ async fn send_personal_accepted() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("W1AW", ""),
+            urf::types::message::testing::station("W1AW", ""),
             "Hello",
             "body text",
         ))
@@ -363,7 +363,7 @@ async fn send_rejected_by_filter() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("BANNED", ""),
+            urf::types::message::testing::station("BANNED", ""),
             "Hello",
             "body",
         ))
@@ -380,7 +380,7 @@ async fn send_held_by_filter() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("SUSPECT", ""),
+            urf::types::message::testing::station("SUSPECT", ""),
             "Hello",
             "body",
         ))
@@ -402,7 +402,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("W1AW", ""),
+            urf::types::message::testing::station("W1AW", ""),
             "Hello",
             "body text",
         ))
@@ -467,7 +467,7 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let result = bbs
         .store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("N7LEM", ""),
+            urf::types::message::testing::station("N7LEM", ""),
             "To myself",
             "body",
         ))
@@ -621,7 +621,7 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     {
         bbs.store(Outgoing::text(
             message::Type::Bulletin,
-            urf::test_util::station(to, ""),
+            urf::types::message::testing::station(to, ""),
             subject,
             "body",
         ))
@@ -629,7 +629,7 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     }
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        urf::test_util::station("K1ABC", ""),
+        urf::types::message::testing::station("K1ABC", ""),
         "hello",
         "body",
     ))
@@ -655,7 +655,7 @@ async fn a_reversed_listing_shows_the_newest_first() {
     for subject in ["first", "second", "third"] {
         bbs.store(Outgoing::text(
             message::Type::Personal,
-            urf::test_util::station("K1ABC", ""),
+            urf::types::message::testing::station("K1ABC", ""),
             subject,
             "body",
         ))
@@ -679,7 +679,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        urf::test_util::station("K1ABC", ""),
+        urf::types::message::testing::station("K1ABC", ""),
         "a question",
         "body",
     ))
@@ -694,14 +694,14 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
         composing,
         Composition {
             kind: message::Type::Personal,
-            dst: urf::test_util::station("K1ABC", ""),
+            dst: urf::types::message::testing::station("K1ABC", ""),
             subject: Some("Re: a question".to_owned()),
         }
     );
 
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        urf::test_util::station("K1ABC", ""),
+        urf::types::message::testing::station("K1ABC", ""),
         "Re: a question",
         "body",
     ))
@@ -721,7 +721,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let (mut bbs, messages) = test_bbs("K1ABC");
     let from = "SMTP:john.wiseman@ntlworld.com";
-    let header = urf::test_util::new_message(
+    let header = urf::types::message::testing::new_message(
         message::Type::Personal,
         from,
         "K1ABC",
@@ -741,7 +741,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let (mut bbs, _messages) = test_bbs("K1ABC");
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        urf::test_util::station("K1ABC", ""),
+        urf::types::message::testing::station("K1ABC", ""),
         "a notice",
         "the body\nof it",
     ))
@@ -752,7 +752,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 
     let all = bbs.select(&message::Selection::All).unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(all[1].dst, urf::test_util::station("VK2DOT", ""));
+    assert_eq!(all[1].dst, urf::types::message::testing::station("VK2DOT", ""));
     assert_eq!(all[1].subject, "a notice");
     assert_eq!(all[1].from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
     let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
@@ -867,7 +867,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
             message::New {
                 msg_type: message::Type::Personal,
                 from: "W1AW".into(),
-                dst: urf::test_util::station("K1ABC", ""),
+                dst: urf::types::message::testing::station("K1ABC", ""),
                 subject: "long ago".into(),
                 created: tests_support::NOW - jiff::SignedDuration::from_hours(24 * 40),
                 ..Default::default()
@@ -877,7 +877,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
         .unwrap();
     bbs.store(Outgoing::text(
         message::Type::Personal,
-        urf::test_util::station("K1ABC", ""),
+        urf::types::message::testing::station("K1ABC", ""),
         "today",
         "new",
     ))

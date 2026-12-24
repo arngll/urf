@@ -21,7 +21,7 @@ const WIRED: [&str; 4] = [
 ];
 
 fn wired(test: &str) -> bool {
-    if !urf::test_util::netns::inside(test) {
+    if !testkit::netns::inside(test) {
         return false;
     }
     for command in WIRED {

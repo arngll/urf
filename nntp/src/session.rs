@@ -625,7 +625,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]

@@ -799,10 +799,10 @@ mod properties;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use crate::types::station::testing::who;
 
     fn personal(from: &str, to: &str) -> Header {
-        crate::test_util::header(1, Type::Personal, from, to, "", Timestamp::UNIX_EPOCH)
+        testing::header(1, Type::Personal, from, to, "", Timestamp::UNIX_EPOCH)
     }
 
     #[test]
@@ -922,8 +922,7 @@ mod tests {
 
     #[test]
     fn status_priority_order() {
-        let mut hdr =
-            crate::test_util::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
+        let mut hdr = testing::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
         assert_eq!(hdr.status(), Status::New);
         hdr.read_at = Some(ts(1_735_689_600));
         assert_eq!(hdr.status(), Status::Read);
@@ -939,8 +938,7 @@ mod tests {
 
     #[test]
     fn header_read_and_forwarded() {
-        let mut hdr =
-            crate::test_util::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
+        let mut hdr = testing::header(1, Type::Personal, "A", "B", "", Timestamp::UNIX_EPOCH);
         hdr.read_at = Some(ts(1_735_689_600));
         hdr.forwarded_at = Some(ts(1_735_689_600));
         assert!(hdr.read());
@@ -1060,7 +1058,7 @@ mod selection_tests {
         assert_eq!(Destination::parse("smtp:a@b"), Ok(email("a@b")));
         assert_eq!(
             Destination::parse("user@example.com"),
-            Ok(crate::test_util::station("USER", "EXAMPLE.COM"))
+            Ok(testing::station("USER", "EXAMPLE.COM"))
         );
         assert_eq!(
             Destination::parse("SMTP:nobody"),
@@ -1094,9 +1092,9 @@ mod selection_tests {
         let header = |msg_type, dst| Header {
             msg_type,
             dst,
-            ..crate::test_util::header(1, Type::Personal, "N7LEM", "", "", Timestamp::UNIX_EPOCH)
+            ..testing::header(1, Type::Personal, "N7LEM", "", "", Timestamp::UNIX_EPOCH)
         };
-        let wx = crate::test_util::station("WX", "ALLUS");
+        let wx = testing::station("WX", "ALLUS");
         let email = Destination::parse("SMTP:a@b").unwrap();
         assert_eq!(header(Type::Bulletin, wx.clone()).category(), Some(&Recipient::from("WX")));
         assert_eq!(header(Type::Personal, wx).category(), None);
@@ -1106,7 +1104,7 @@ mod selection_tests {
     #[test]
     fn a_message_is_read_once_its_addressee_has_read_it() {
         let mut header =
-            crate::test_util::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
+            testing::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
         assert!(!header.read());
         header.read_at = Some(Timestamp::UNIX_EPOCH);
         assert!(header.read());
@@ -1125,7 +1123,7 @@ mod selection_tests {
         let killed = || Box::new(Selection::Status(Status::Killed));
         let all = || Box::new(Selection::All);
         let mut gone =
-            crate::test_util::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
+            testing::header(1, Type::Personal, "N7LEM", "W1AW", "", Timestamp::UNIX_EPOCH);
         gone.killed = true;
         let kills = [
             Selection::Status(Status::Killed),
@@ -1158,10 +1156,7 @@ mod selection_tests {
     #[test]
     fn a_reply_goes_to_whoever_sent_the_message() {
         assert_eq!(Recipient::from(&Sender::from("n7lem")), "N7LEM");
-        assert_eq!(
-            Destination::from(&Originator::from("n7lem")),
-            crate::test_util::station("N7LEM", "")
-        );
+        assert_eq!(Destination::from(&Originator::from("n7lem")), testing::station("N7LEM", ""));
         assert_eq!(
             Destination::from(&Originator::from("SMTP:a@b")),
             Destination::Email("a@b".parse().unwrap())
@@ -1170,7 +1165,7 @@ mod selection_tests {
 
     #[test]
     fn a_destination_is_written_as_its_station_or_as_smtp_and_an_address() {
-        assert_eq!(crate::test_util::station("WX", "ALLUS").to_string(), "WX");
+        assert_eq!(testing::station("WX", "ALLUS").to_string(), "WX");
         assert_eq!(Destination::parse("SMTP:a@b").unwrap().to_string(), "SMTP:a@b");
     }
 
@@ -1178,7 +1173,7 @@ mod selection_tests {
     fn a_destination_is_an_address_in_either_column_or_a_station_at_a_bbs() {
         let columns =
             |to: &str, at: &str| Destination::from(Columns { to: to.into(), at: at.into() });
-        assert_eq!(columns("WX", "ALLUS"), crate::test_util::station("WX", "ALLUS"));
+        assert_eq!(columns("WX", "ALLUS"), testing::station("WX", "ALLUS"));
         assert_eq!(columns("", "a@b"), Destination::Email("a@b".parse().unwrap()));
         assert_eq!(columns("a@b", ""), Destination::Email("a@b".parse().unwrap()));
     }
@@ -1246,7 +1241,7 @@ mod selection_tests {
         assert_eq!(Selection::Not(Box::new(Selection::New)).to_string(), "[not [new]]");
         assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_string(), "[reverse [all]]");
         assert_eq!(
-            Selection::Listed(vec![crate::test_util::header(
+            Selection::Listed(vec![testing::header(
                 1,
                 Type::Personal,
                 "W1AW",

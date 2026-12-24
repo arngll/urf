@@ -201,7 +201,7 @@ mod tests {
             Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: urf::test_util::station("VK2DOT", ""),
+                dst: urf::types::message::testing::station("VK2DOT", ""),
                 bid: message::Bid::new("DIDAF4EGJ5QK"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),
@@ -217,7 +217,7 @@ mod tests {
             .messagesd
             .messages
             .create_message(
-                urf::test_util::new_message(
+                urf::types::message::testing::new_message(
                     message::Type::Personal,
                     "VK2DOT",
                     "N7LEM",

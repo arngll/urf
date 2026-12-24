@@ -119,7 +119,7 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
         &store,
         &mut rand::rng(),
         &userd::test_util::password_hash(),
-        &urf::test_util::who(call),
+        &urf::types::station::testing::who(call),
         password,
     )
     .expect("write the row");

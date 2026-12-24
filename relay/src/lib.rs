@@ -346,7 +346,7 @@ async fn send_line<S: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
@@ -427,7 +427,7 @@ mod tests {
         use urf::types::circuit::Received;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
+        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
         async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
             let mut heard = Vec::new();
             let mut buf = [0u8; 256];

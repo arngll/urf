@@ -297,15 +297,22 @@ impl Routes {
 mod tests {
     use super::*;
     use jiff::Timestamp;
-    use urf::test_util::who;
     use urf::types::message;
     use urf::types::station;
+    use urf::types::station::testing::who;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            dst: urf::test_util::station(to, at),
+            dst: urf::types::message::testing::station(to, at),
             body_length: 10,
-            ..urf::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
+            ..urf::types::message::testing::header(
+                1,
+                msg_type,
+                from,
+                to,
+                "Test",
+                Timestamp::UNIX_EPOCH,
+            )
         }
     }
 

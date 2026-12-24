@@ -7,9 +7,10 @@ use std::time::Duration;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
 use urf::config::MailConfig;
-use urf::test_util::serving::{self, Listening};
-use urf::test_util::{NOW, test_call};
+use urf::station::testing::serving::{self, Listening};
+use urf::types::message::testing::NOW;
 use urf::types::station;
+use urf::types::station::testing::id;
 use urf::types::time::Clock;
 
 use crate::Station;
@@ -23,7 +24,7 @@ pub struct Served {
 }
 
 pub fn stores() -> Stores {
-    stores_at(&test_call())
+    stores_at(&id("N7LEM"))
 }
 
 pub fn stores_at(bbs: &station::Id) -> Stores {
@@ -50,7 +51,7 @@ pub fn station(bbs: &station::Id) -> Station {
 }
 
 pub fn served() -> Served {
-    served_at(&test_call())
+    served_at(&id("N7LEM"))
 }
 
 pub fn served_at(bbs: &station::Id) -> Served {
@@ -62,7 +63,7 @@ pub fn served_in(storage: &Path, bbs: &station::Id) -> Served {
 }
 
 pub fn served_with(mail: MailConfig) -> Served {
-    served_as(stores(), Station { mail: Some(mail), ..station(&test_call()) })
+    served_as(stores(), Station { mail: Some(mail), ..station(&id("N7LEM")) })
 }
 
 pub fn served_as(stores: Stores, station: Station) -> Served {
@@ -71,7 +72,7 @@ pub fn served_as(stores: Stores, station: Station) -> Served {
 }
 
 pub fn socket() -> UnixStream {
-    serve(stores(), station(&test_call()))
+    serve(stores(), station(&id("N7LEM")))
 }
 
 fn serve(stores: Stores, station: Station) -> UnixStream {
@@ -79,7 +80,7 @@ fn serve(stores: Stores, station: Station) -> UnixStream {
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
-    listening_as(listener, opened(storage, &test_call()), station(&test_call()))
+    listening_as(listener, opened(storage, &id("N7LEM")), station(&id("N7LEM")))
 }
 
 pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) -> Listening {
@@ -101,7 +102,7 @@ impl std::ops::Deref for TestStation {
 }
 
 pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
-    spawn_station_with_config(urf::test_util::test_config())
+    spawn_station_with_config(urf::config::testing::config())
 }
 
 pub fn spawn_station_with_config(

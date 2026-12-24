@@ -5,7 +5,7 @@ mod properties;
 
 use super::*;
 
-use urf::test_util::abtp_key as test_key;
+use urf::types::abtp::testing::key as test_key;
 
 fn make_transfer() -> Transfer {
     Transfer { filename: "test.txt".into(), total_size: 0, crc32: 0, compressed: false }

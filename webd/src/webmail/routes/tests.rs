@@ -3,7 +3,7 @@
 use super::*;
 use std::fmt::Write as _;
 use tower::ServiceExt;
-use urf::test_util::who;
+use urf::types::station::testing::who;
 
 fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, sysop);
@@ -16,7 +16,7 @@ fn webmail_station(
 ) -> (messagesd::test_util::TestStation, Router, String) {
     let (ts, _cancel) = messagesd::test_util::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
-        let mut header = urf::test_util::new_message(
+        let mut header = urf::types::message::testing::new_message(
             msg_type,
             "N7LEM",
             to,
@@ -57,7 +57,7 @@ fn webmail_station(
     let auth = ts.users.auth.clone();
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: urf::test_util::test_call(),
+        node_id: urf::types::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),
@@ -91,7 +91,7 @@ async fn login(
 ) -> axum::response::Response {
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: urf::test_util::test_call(),
+        node_id: urf::types::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),

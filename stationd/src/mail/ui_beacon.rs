@@ -156,7 +156,8 @@ mod tests {
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         // 2024-03-04 16:00:00 UTC
         let created = Timestamp::constant(1_709_568_000, 0);
-        let mut header = urf::test_util::header(id, msg_type, from, to, subject, created);
+        let mut header =
+            urf::types::message::testing::header(id, msg_type, from, to, subject, created);
         header.body_length = 100;
         header
     }
@@ -168,7 +169,7 @@ mod tests {
         subject: &str,
     ) -> urf::types::message::New {
         let created = Timestamp::constant(1_709_568_000, 0);
-        urf::test_util::new_message(msg_type, from, to, subject, created)
+        urf::types::message::testing::new_message(msg_type, from, to, subject, created)
     }
 
     #[test]
@@ -227,7 +228,7 @@ mod tests {
     #[test]
     fn a_header_line_has_the_type_of_a_read_message_and_the_first_label_of_its_bbs() {
         let mut hdr = make_header(5, Type::Personal, "A", "B", "Subject");
-        hdr.dst = urf::test_util::station("B", "N7LEM.#NCA.CA.USA.NOAM");
+        hdr.dst = urf::types::message::testing::station("B", "N7LEM.#NCA.CA.USA.NOAM");
         hdr.read_at = Some(hdr.created);
         assert_eq!(
             String::from_utf8(format_header_beacon(&[hdr])).unwrap(),

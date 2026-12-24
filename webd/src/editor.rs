@@ -159,12 +159,12 @@ pub(crate) async fn handle_editor_post(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::test_call;
+    use urf::types::station::testing::id;
 
     #[test]
     fn editor_page_contains_textarea() {
         let html =
-            page_editor(&test_call(), "/etc/ubbnode.kdl", "NODECALL=N7LEM", None).into_string();
+            page_editor(&id("N7LEM"), "/etc/ubbnode.kdl", "NODECALL=N7LEM", None).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("NODECALL=N7LEM"));
         assert!(html.contains("/etc/ubbnode.kdl"));
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn editor_page_with_success_message() {
         let html = page_editor(
-            &test_call(),
+            &id("N7LEM"),
             "/etc/ubbnode.kdl",
             "content",
             Some(Notice::Saved("Saved OK")),
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn editor_page_with_error_message() {
         let html = page_editor(
-            &test_call(),
+            &id("N7LEM"),
             "/etc/ubbnode.kdl",
             "content",
             Some(Notice::Failed("File not found")),
@@ -200,14 +200,14 @@ mod tests {
     #[test]
     fn editor_page_escapes_html() {
         let html =
-            page_editor(&test_call(), "/path", "<script>alert(1)</script>", None).into_string();
+            page_editor(&id("N7LEM"), "/path", "<script>alert(1)</script>", None).into_string();
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;"));
     }
 
     #[test]
     fn editor_page_empty_content() {
-        let html = page_editor(&test_call(), "/path", "", None).into_string();
+        let html = page_editor(&id("N7LEM"), "/path", "", None).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("rows=\"20\""));
     }

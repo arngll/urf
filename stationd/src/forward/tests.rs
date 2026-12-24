@@ -38,7 +38,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
     let forward = messagesd::forward::spawn(messagesd::forward::Setup::of(station, stores()));
     let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
     let cancel = CancellationToken::new();
-    let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
+    let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
     let program = InProcess {
         station: id("N7LEM"),
         partners: partners.clone(),
@@ -139,7 +139,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
             hadr: hadr.clone(),
             partners: vec![],
             maint_interval: None,
-            packet: Arc::new(urf::test_util::Double::routing(tables).protocol()),
+            packet: Arc::new(urf::packetd::testing::Double::routing(tables).protocol()),
             clock: Clock::fixed(NOW),
         },
         &cancel,
@@ -179,7 +179,7 @@ async fn housekeeping_is_asked_for_once_an_interval() {
             hadr: served().client.hadr,
             partners: vec![],
             maint_interval: Some(Duration::from_secs(3600)),
-            packet: Arc::new(urf::test_util::Double::offering().protocol()),
+            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
             clock: Clock::fixed(NOW),
         },
         &cancel,

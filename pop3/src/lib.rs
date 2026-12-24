@@ -452,7 +452,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
@@ -480,7 +480,8 @@ mod tests {
             vec![Response::FetchMailbox { call: who("N7LEM"), password: "secret".into() }]
         );
         assert_eq!(
-            session.confirm_auth(Some((urf::test_util::who("N7LEM"), make_mailbox()))),
+            session
+                .confirm_auth(Some((urf::types::station::testing::who("N7LEM"), make_mailbox()))),
             "+OK Maildrop has 3 messages (950 octets)"
         );
         session
@@ -508,7 +509,7 @@ mod tests {
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
-            session.confirm_auth(Some((urf::test_util::who("N7LEM"), Vec::new()))),
+            session.confirm_auth(Some((urf::types::station::testing::who("N7LEM"), Vec::new()))),
             "+OK Maildrop has 0 messages (0 octets)"
         );
         assert_eq!(*session.state(), State::Transaction { call: who("N7LEM") });
@@ -635,7 +636,7 @@ mod tests {
     }
     fn a_station_with_one_message_for_k1abc() -> (messagesd::test_util::TestStation, message::Id) {
         let (station, _cancel) = messagesd::test_util::spawn_station();
-        let header = urf::test_util::new_message(
+        let header = urf::types::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             "K1ABC",

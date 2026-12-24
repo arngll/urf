@@ -72,7 +72,7 @@ impl Control for Journal {
 }
 
 fn messagesd(journal: Journal) -> messagesd_client::Client {
-    let socket = urf::test_util::serving::over_a_pair("messagesd", move || {
+    let socket = urf::station::testing::serving::over_a_pair("messagesd", move || {
         tonic::transport::Server::builder().add_service(ControlServer::new(journal))
     });
     messagesd_client::Client::over(socket).unwrap()

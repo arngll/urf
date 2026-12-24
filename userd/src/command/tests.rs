@@ -2,7 +2,7 @@
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use urf::test_util::who;
+use urf::types::station::testing::who;
 
 use super::*;
 use crate::identity::Verified;

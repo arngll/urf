@@ -85,7 +85,7 @@ pub fn broadcast_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()
@@ -229,7 +229,7 @@ mod tests {
             message::New {
                 msg_type: message::Type::Bulletin,
                 from: "N7LEM".into(),
-                dst: urf::test_util::station("WP", "W1AW"),
+                dst: urf::types::message::testing::station("WP", "W1AW"),
                 subject: "WP Update".into(),
                 created: ts(1000),
                 ..Default::default()

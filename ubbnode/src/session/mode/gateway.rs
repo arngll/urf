@@ -181,8 +181,7 @@ mod tests {
     use urf::circuit::Circuit;
     use urf::circuit::Sender;
     use urf::circuit::pair;
-    use urf::test_util::Script;
-    use urf::test_util::Scripted;
+    use urf::circuit::testing::{Script, Scripted};
     use urf::types::circuit::ResetReason;
     use urf::types::station::testing::id;
 
@@ -421,7 +420,7 @@ mod tests {
         let sessions = userd::test_util::sessions();
         let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
         let (answered, mut calls) = mpsc::channel(1);
-        let packet = urf::test_util::Double::answering(answered).protocol();
+        let packet = urf::packetd::testing::Double::answering(answered).protocol();
         let (from, src) = (id("KZ2X-7"), Ok(id("KZ2X-8")));
         let calling = Calls::new(from, src, std::sync::Arc::new(packet), Some(opened.seat.clone()));
         let to = urf::transport::Endpoint::Netrom { dst: id("VK2DOT"), user: from };

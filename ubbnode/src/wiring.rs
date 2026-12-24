@@ -159,7 +159,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_chat_user_joins_chat_with_the_name_and_qth_of_their_profile() {
-        let mut config = urf::test_util::test_config();
+        let mut config = urf::config::testing::config();
         config.services.get_or_insert_with(Default::default).chat =
             Some(urf::config::ChatConfig::default());
         let (ts, _cancel) = spawn_station_with_config(config);

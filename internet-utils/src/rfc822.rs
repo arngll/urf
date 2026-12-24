@@ -205,7 +205,7 @@ mod tests {
     }
 
     fn header() -> message::Header {
-        let mut header = urf::test_util::header(
+        let mut header = urf::types::message::testing::header(
             42,
             message::Type::Personal,
             "VK2DOT",

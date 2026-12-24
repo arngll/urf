@@ -37,7 +37,7 @@ fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
     let new = New {
         msg_type,
         from: "W1AW".into(),
-        dst: urf::test_util::station(to, ""),
+        dst: urf::types::message::testing::station(to, ""),
         subject: "x".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()

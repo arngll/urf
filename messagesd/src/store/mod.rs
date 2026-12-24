@@ -46,7 +46,7 @@ mod tests {
     fn both_stores_open_in_a_fresh_data_directory() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("db");
-        let stores = Stores::open(&data, &urf::test_util::test_call()).unwrap();
+        let stores = Stores::open(&data, &urf::types::station::testing::id("N7LEM")).unwrap();
         let mut made: Vec<String> = std::fs::read_dir(&data)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -62,7 +62,7 @@ mod tests {
         for name in ["hadr.db", "messages.db"] {
             let dir = tempfile::tempdir().unwrap();
             std::fs::create_dir(dir.path().join(name)).unwrap();
-            assert!(Stores::open(dir.path(), &urf::test_util::test_call()).is_err());
+            assert!(Stores::open(dir.path(), &urf::types::station::testing::id("N7LEM")).is_err());
         }
     }
 

@@ -5,8 +5,9 @@ use station_api::v1::lookup_server::LookupServer;
 use super::*;
 use crate::station_socket::Directory;
 use urf::dial::Address;
-use urf::test_util::{station_socket, who};
+use urf::station::testing::station_socket;
 use urf::types::message;
+use urf::types::station::testing::who;
 
 async fn lookup(running: impl IntoIterator<Item = (Service, Address)>) -> Lookup {
     let directory: Directory = running.into_iter().collect();

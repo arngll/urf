@@ -8,10 +8,11 @@ use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
 use tonic::{Code, Request, Status};
 use urf::store::StoreError;
-use urf::test_util::{new_message, test_call, who};
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::types::message::testing::new_message;
 use urf::types::message::{self, Selection};
 use urf::types::station;
+use urf::types::station::testing::who;
 
 use crate::test_util::{Served, served};
 
@@ -41,7 +42,7 @@ fn a_message_created_through_the_client_is_read_back_whole() {
         size: data.len(),
     };
     let new = message::New {
-        dst: urf::test_util::station("VK2DOT", "NOAM"),
+        dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
         bid: message::Bid::new("77_KZ2X"),
         attachments: vec![descriptor.clone()],
         held: true,
@@ -60,7 +61,7 @@ fn a_message_created_through_the_client_is_read_back_whole() {
             id,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::test_util::station("VK2DOT", "NOAM"),
+            dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
             bid: message::Bid::new("77_KZ2X").unwrap(),
             subject: "Lunch".into(),
             body_length: 12,
@@ -237,7 +238,7 @@ fn housekeeping_purges_the_killed_and_forgets_old_bids() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
-    let bid = message::Bid::assigned(id, &test_call());
+    let bid = message::Bid::assigned(id, &urf::types::station::testing::id("N7LEM"));
     assert!(messages.has_bid(&bid).unwrap());
     messages.kill_message(id).unwrap();
     let later = NOW + SignedDuration::from_hours(1);

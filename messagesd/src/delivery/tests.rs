@@ -13,7 +13,7 @@ fn note(body: &'static [u8]) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
         from: "N7LEM".into(),
-        dst: urf::test_util::station("VK2DOT", ""),
+        dst: urf::types::message::testing::station("VK2DOT", ""),
         bid: message::Bid::new("12_N7LEM"),
         subject: "Offer".into(),
         body: Bytes::from_static(body),

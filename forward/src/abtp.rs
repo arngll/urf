@@ -338,7 +338,7 @@ mod tests {
     use crate::abtp::session::State;
     use crate::fbb::proposal;
 
-    use urf::test_util::abtp_key as key;
+    use urf::types::abtp::testing::key;
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {

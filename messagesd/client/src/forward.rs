@@ -393,7 +393,7 @@ mod tests {
         Delivery {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::test_util::station("VK2DOT", ""),
+            dst: urf::types::message::testing::station("VK2DOT", ""),
             bid: message::Bid::new("BID456"),
             subject: "Hi".into(),
             body: bytes::Bytes::from_static(b"body"),

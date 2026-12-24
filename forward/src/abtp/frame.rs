@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(FrameHeader::parse(&file), Err(FrameError::InvalidTransferType(0)));
     }
 
-    use urf::test_util::abtp_key as test_key;
+    use urf::types::abtp::testing::key as test_key;
 
     fn make_frame(kind: Kind, seq: u16, payload: &[u8]) -> Frame {
         Frame {

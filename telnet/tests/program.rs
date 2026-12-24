@@ -3,7 +3,7 @@
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use tokio::io::AsyncWriteExt as _;
-use urf::test_util::who;
+use urf::types::station::testing::who;
 use userd_client::auth::Flags;
 
 const SERVICES: &str = r#"services {

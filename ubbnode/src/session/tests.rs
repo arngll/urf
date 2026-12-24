@@ -327,7 +327,7 @@ fn make_bbs_config() -> BbsConfig {
 }
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
-    let config = urf::test_util::test_config_with_bbs();
+    let config = urf::config::testing::config_with_bbs();
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     let services = mode::ServiceHandles {
@@ -544,7 +544,7 @@ async fn session_survives_gateway_abort_then_commands() {
 }
 
 async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
-    let mut config = urf::test_util::test_config();
+    let mut config = urf::config::testing::config();
     let services = config.services.get_or_insert_with(Default::default);
     services.chat = Some(urf::config::ChatConfig::default());
     services.convers = Some(urf::config::ConversConfig::default());

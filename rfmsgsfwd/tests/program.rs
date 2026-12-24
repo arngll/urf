@@ -14,8 +14,9 @@ use urf::config::{AtCall, ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
 use urf::packet::double::example::{netrom_established, node_identity};
 use urf::packet::double::{self, Double, Recorder};
-use urf::test_util::serving::Listening;
-use urf::test_util::{NOW, new_message, test_call};
+use urf::station::testing::serving::Listening;
+use urf::types::message::testing::{NOW, new_message};
+use urf::types::station::testing::id;
 use urf::types::{message, station};
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -40,10 +41,6 @@ impl v1::lookup_server::Lookup for Directory {
         };
         Ok(tonic::Response::new(v1::FindReply { address }))
     }
-}
-
-fn id(text: &str) -> station::Id {
-    station::Id::parse(text).unwrap()
 }
 
 fn mail() -> MailConfig {
@@ -74,7 +71,7 @@ impl Drop for Running {
 
 fn queue(client: &messagesd_client::Client, runtime: &tokio::runtime::Runtime) -> message::Id {
     let new = message::New {
-        dst: urf::test_util::station("KZ2X", "VK2DOT"),
+        dst: urf::types::message::testing::station("KZ2X", "VK2DOT"),
         bid: message::Bid::new("BID1"),
         ..new_message(message::Type::Personal, "N7LEM", "KZ2X", "Lunch", NOW)
     };
@@ -95,7 +92,7 @@ fn started(answers: bool) -> Running {
     let serving = Listening::on("messagesd", UnixListener::bind(&path).unwrap(), || {
         let station = messagesd::Station {
             mail: Some(mail()),
-            ..messagesd::test_util::station(&test_call())
+            ..messagesd::test_util::station(&id("N7LEM"))
         };
         messagesd::router(messagesd::test_util::stores(), station).unwrap()
     });
@@ -122,7 +119,7 @@ fn started(answers: bool) -> Running {
     let directory = Directory { messagesd: at, packetd: packetd_at };
     let station = tonic::transport::Server::builder()
         .add_service(v1::lookup_server::LookupServer::new(directory));
-    runtime.spawn(async move { urf::test_util::serve_station(station, ours).await });
+    runtime.spawn(async move { urf::station::testing::serve_station(station, ours).await });
     Running {
         child,
         packetd,

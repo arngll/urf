@@ -875,14 +875,14 @@ mod tests {
             bound("SB wx @ noam"),
             BbsCommands::Send {
                 kind: message::Type::Bulletin,
-                dst: urf::test_util::station("WX", "NOAM"),
+                dst: urf::types::message::testing::station("WX", "NOAM"),
             }
         );
         assert_eq!(
             bound("s vk2dot"),
             BbsCommands::Send {
                 kind: message::Type::Personal,
-                dst: urf::test_util::station("VK2DOT", "")
+                dst: urf::types::message::testing::station("VK2DOT", "")
             }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));

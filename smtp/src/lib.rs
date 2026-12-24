@@ -552,7 +552,7 @@ mod tests {
         let away = userd_client::Client::at(&nowhere).unwrap().auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
-        serve(near, &away, &urf::test_util::test_call(), None, false).await.unwrap();
+        serve(near, &away, &urf::types::station::testing::id("N7LEM"), None, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(
@@ -568,7 +568,7 @@ mod tests {
     async fn a_message_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let operator = urf::test_util::who("K1ABC");
+        let operator = urf::types::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
@@ -630,8 +630,8 @@ mod tests {
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
-                from: urf::test_util::who("W1AW"),
-                to: vec![urf::test_util::station("N7LEM", "")],
+                from: urf::types::station::testing::who("W1AW"),
+                to: vec![urf::types::message::testing::station("N7LEM", "")],
                 message_id: None,
                 subject: "Clock".into(),
                 body: "A message".into(),
@@ -700,7 +700,7 @@ mod tests {
     async fn a_message_not_stored_for_every_recipient_is_451_so_that_the_client_sends_it_again() {
         use tokio::io::AsyncReadExt;
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let refused = urf::test_util::station("VK2DOT", "");
+        let refused = urf::types::message::testing::station("VK2DOT", "");
         let (forward, _recorder) =
             messagesd_client::test_util::recording_forward(None, move |delivery| {
                 if delivery.dst == refused {
@@ -720,10 +720,10 @@ mod tests {
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
-                from: urf::test_util::who("N7LEM"),
+                from: urf::types::station::testing::who("N7LEM"),
                 to: vec![
-                    urf::test_util::station("W1AW", ""),
-                    urf::test_util::station("VK2DOT", ""),
+                    urf::types::message::testing::station("W1AW", ""),
+                    urf::types::message::testing::station("VK2DOT", ""),
                 ],
                 message_id: Some("one@client.example".into()),
                 subject: "Hello".into(),
@@ -753,7 +753,7 @@ mod tests {
             session.process_line("."),
             vec![Response::StoreMessage {
                 from: sysop(),
-                to: vec![urf::test_util::station("W1AW", "")],
+                to: vec![urf::types::message::testing::station("W1AW", "")],
                 message_id: None,
                 subject: "Dots".into(),
                 body: "Above\n .\nBelow".into(),
@@ -939,8 +939,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: urf::test_util::who("SYSOP"),
-                to: vec![urf::test_util::station("VK2DOT", "")],
+                from: urf::types::station::testing::who("SYSOP"),
+                to: vec![urf::types::message::testing::station("VK2DOT", "")],
                 message_id: None,
                 subject: "Test".into(),
                 body: "Body text".into(),
@@ -970,10 +970,10 @@ mod tests {
         assert_eq!(
             session.state,
             State::RcptTo {
-                from: urf::test_util::who("SYSOP"),
+                from: urf::types::station::testing::who("SYSOP"),
                 to: vec![
-                    urf::test_util::station("VK2DOT", ""),
-                    urf::test_util::station("W1AW", "")
+                    urf::types::message::testing::station("VK2DOT", ""),
+                    urf::types::message::testing::station("W1AW", "")
                 ]
             }
         );
@@ -983,7 +983,7 @@ mod tests {
     fn a_recipient_is_read_as_linbpq_reads_it() {
         let node = station::Id::parse("N7LEM").unwrap();
         let email = |text: &str| message::Destination::Email(text.parse().unwrap());
-        let station = urf::test_util::station;
+        let station = urf::types::message::testing::station;
         assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("w1aw@w1aw.noam", &node, false), Ok(station("W1AW", "W1AW.NOAM")));
@@ -1000,7 +1000,7 @@ mod tests {
     #[test]
     fn a_bbs_named_by_this_stations_callsign_is_this_one_whatever_the_ssid() {
         let node = station::Id::parse("N7LEM-1").unwrap();
-        let station = urf::test_util::station;
+        let station = urf::types::message::testing::station;
         assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("vk2dot@n7lem-1", &node, false), Ok(station("VK2DOT", "")));
         assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
@@ -1042,8 +1042,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: urf::test_util::who("SYSOP"),
-                to: vec![urf::test_util::station("VK2DOT", "")],
+                from: urf::types::station::testing::who("SYSOP"),
+                to: vec![urf::types::message::testing::station("VK2DOT", "")],
                 message_id: None,
                 subject: "Hello World".into(),
                 body: "This is the body\nSecond line".into(),
@@ -1080,8 +1080,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: urf::test_util::who("SYSOP"),
-                to: vec![urf::test_util::station("VK2DOT", "")],
+                from: urf::types::station::testing::who("SYSOP"),
+                to: vec![urf::types::message::testing::station("VK2DOT", "")],
                 message_id: None,
                 subject: "Report".into(),
                 body: "See the file.".into(),
@@ -1125,8 +1125,8 @@ mod tests {
         assert_eq!(
             session.process_line("."),
             vec![Response::StoreMessage {
-                from: urf::test_util::who("SYSOP"),
-                to: vec![urf::test_util::station("DST", "")],
+                from: urf::types::station::testing::who("SYSOP"),
+                to: vec![urf::types::message::testing::station("DST", "")],
                 message_id: None,
                 subject: "Dots".into(),
                 body: ".leading dot\nnormal line".into(),

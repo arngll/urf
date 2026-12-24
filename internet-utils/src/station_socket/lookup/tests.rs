@@ -8,7 +8,7 @@ use urf::dial::Address;
 use urf::station::lookup::Service;
 
 async fn asking(directory: Directory) -> urf::station::Socket {
-    urf::test_util::station_socket(
+    urf::station::testing::station_socket(
         tonic::transport::Server::builder()
             .add_service(v1::lookup_server::LookupServer::new(directory)),
     )
@@ -58,7 +58,7 @@ async fn a_program_can_ask_for_every_service_and_have_the_directory_that_answere
 
 #[tokio::test]
 async fn a_directory_is_not_made_from_a_station_that_does_not_answer() {
-    let socket = urf::test_util::station_socket(
+    let socket = urf::station::testing::station_socket(
         tonic::transport::Server::builder().add_routes(tonic::service::Routes::default()),
     )
     .await;

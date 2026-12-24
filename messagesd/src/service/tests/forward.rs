@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tonic::Request;
 use urf::config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf::mail::Delivery;
-use urf::test_util::serving;
+use urf::station::testing::serving;
 use urf::types::fwd_history::Outcome;
 use urf::types::time::Clock;
 use urf::types::{message, station};
@@ -216,7 +216,7 @@ fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given(
     let Served { client, .. } = served_with(MailConfig { filters, ..Default::default() });
     let messages = &client.messages;
     let to = |to: &str, bid: &str, body: &'static [u8]| Delivery {
-        dst: urf::test_util::station(to, ""),
+        dst: urf::types::message::testing::station(to, ""),
         body: Bytes::from_static(body),
         ..delivery(bid)
     };
@@ -226,7 +226,7 @@ fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given(
         Accepted::Stored(message::Id(1))
     );
     let kept = messages.get_header(message::Id(1)).unwrap().unwrap();
-    assert_eq!((kept.created, kept.held), (urf::test_util::NOW, false));
+    assert_eq!((kept.created, kept.held), (urf::types::message::testing::NOW, false));
     assert_eq!(
         messages.submit(to("N7LEM", "2_X", b"spam")).unwrap(),
         Accepted::Held(message::Id(2))

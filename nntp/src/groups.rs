@@ -62,7 +62,14 @@ mod tests {
     fn only_a_live_bulletin_is_an_article() {
         let header = |msg_type, killed| message::Header {
             killed,
-            ..urf::test_util::header(1, msg_type, "W1AW", "WX", "", jiff::Timestamp::UNIX_EPOCH)
+            ..urf::types::message::testing::header(
+                1,
+                msg_type,
+                "W1AW",
+                "WX",
+                "",
+                jiff::Timestamp::UNIX_EPOCH,
+            )
         };
         assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&"WX".into()));
         assert_eq!(category(&header(message::Type::Bulletin, true)), None);

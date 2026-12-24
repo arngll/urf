@@ -125,8 +125,8 @@ mod tests {
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
             let header = message::Header {
-                dst: urf::test_util::station("KD8QQQ", at),
-                ..urf::test_util::header(
+                dst: urf::types::message::testing::station("KD8QQQ", at),
+                ..urf::types::message::testing::header(
                     1,
                     message::Type::Personal,
                     "KD8XYZ",

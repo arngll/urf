@@ -8,7 +8,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
-use urf::test_util::serving::{self, Listening};
+use urf::station::testing::serving::{self, Listening};
 use userd_client::Client;
 use userd_client::sessions::Sessions;
 
@@ -80,7 +80,7 @@ pub struct TestStation {
 }
 
 pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
-    spawn_station_with_config(urf::test_util::test_config())
+    spawn_station_with_config(urf::config::testing::config())
 }
 
 pub fn spawn_station_with_config(

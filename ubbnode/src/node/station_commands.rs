@@ -454,7 +454,7 @@ mod tests {
         let mut context = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
-            packet: Arc::new(urf::test_util::Double::offering().protocol()),
+            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
             mheard,
         };
         let mut state = test_state();

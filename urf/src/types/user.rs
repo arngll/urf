@@ -118,7 +118,7 @@ impl From<crate::types::wp::Record> for Known {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
+    use crate::types::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("valid timestamp")

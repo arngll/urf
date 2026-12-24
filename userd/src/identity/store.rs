@@ -172,7 +172,7 @@ fn write(conn: &rusqlite::Transaction<'_>, call: &str, record: &Record) -> rusql
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     #[test]
     fn a_record_round_trips_and_is_keyed_by_callsign_case_insensitively() {

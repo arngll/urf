@@ -133,9 +133,8 @@ fn a_subnet_of_31_or_32_bits_has_no_broadcast() {
 #[tokio::test]
 #[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
 async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
-    if !urf::test_util::netns::inside(
-        "fib::tests::the_kernel_says_the_next_hop_and_the_devices_addresses",
-    ) {
+    if !testkit::netns::inside("fib::tests::the_kernel_says_the_next_hop_and_the_devices_addresses")
+    {
         return;
     }
     let name = Name::parse("ipg0").unwrap();
@@ -187,7 +186,7 @@ async fn ipv6_next_hops_and_addresses_are_kept_alike() {
 #[tokio::test]
 #[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
 async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
-    if !urf::test_util::netns::inside(
+    if !testkit::netns::inside(
         "fib::tests::the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses",
     ) {
         return;
@@ -233,7 +232,7 @@ async fn owning_the_link_local_asks_the_kernel_and_forgets_the_addresses() {
 #[tokio::test]
 #[ignore = "makes a TUN device in a user and network namespace; tools/interop.sh runs it"]
 async fn the_device_holds_the_one_link_local_address_it_is_given() {
-    if !urf::test_util::netns::inside(
+    if !testkit::netns::inside(
         "fib::tests::the_device_holds_the_one_link_local_address_it_is_given",
     ) {
         return;
@@ -271,7 +270,7 @@ async fn pacing_the_neighbors_asks_the_kernel() {
 #[tokio::test]
 #[ignore = "makes a TAP device in a user and network namespace; tools/interop.sh runs it"]
 async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
-    if !urf::test_util::netns::inside(
+    if !testkit::netns::inside(
         "fib::tests::the_kernel_keeps_packet_radios_neighbor_times_for_the_device",
     ) {
         return;

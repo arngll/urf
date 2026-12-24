@@ -47,7 +47,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn listeners() -> Listeners {
     let destinations =
-        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
+        crate::session::Destinations::from_config(&crate::config::testing::config()).unwrap();
     Listeners::new(&id("N7LEM"), None, &destinations)
 }
 
@@ -238,10 +238,10 @@ fn two_meters() -> BTreeMap<port::Num, Port> {
 async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     let (calls, mut dialled) = mpsc::channel(1);
     let (ui, mut sent) = mpsc::unbounded_channel();
-    let protocol = crate::test_util::Double {
+    let protocol = crate::packetd::testing::Double {
         ports: vec![(1, "2m")],
         ui: Some(ui),
-        ..crate::test_util::Double::answering(calls)
+        ..crate::packetd::testing::Double::answering(calls)
     }
     .protocol();
     assert_eq!(protocol.ports(), two_meters());

@@ -202,9 +202,16 @@ proptest! {
 
 #[test]
 fn the_headers_of_a_listing_are_named_by_their_ids() {
-    let now = urf::test_util::NOW;
+    let now = urf::types::message::testing::NOW;
     let listed = [3, 5].map(|id| {
-        urf::test_util::header(id, message::Type::Personal, "KZ2X", "VK2DOT", "Lunch", now)
+        urf::types::message::testing::header(
+            id,
+            message::Type::Personal,
+            "KZ2X",
+            "VK2DOT",
+            "Lunch",
+            now,
+        )
     });
     assert_eq!(
         read_selection(selection(&Selection::Listed(listed.to_vec()))),

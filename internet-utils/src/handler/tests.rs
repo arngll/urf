@@ -351,7 +351,7 @@ async fn start_as(test: &str) -> (Child, BufReader<TcpStream>) {
         .stdout(Stdio::null());
     urf::station::pass(theirs.into(), &mut command).unwrap();
     let child = command.spawn().unwrap();
-    tokio::spawn(urf::test_util::serve_station(
+    tokio::spawn(urf::station::testing::serve_station(
         Server::builder().add_service(v1::lookup_server::LookupServer::new(Chatd)),
         ours,
     ));

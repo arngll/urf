@@ -281,7 +281,7 @@ pub fn seed_station(
 mod tests {
     use super::*;
     use jiff::Timestamp;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     fn open_memory() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()

@@ -557,10 +557,11 @@ mod tests {
     fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages = messagesd::test_util::served_in(dir.path(), &urf::test_util::test_call())
-            .client
-            .messages;
-        let mut header = urf::test_util::new_message(
+        let messages =
+            messagesd::test_util::served_in(dir.path(), &urf::types::station::testing::id("N7LEM"))
+                .client
+                .messages;
+        let mut header = urf::types::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",
@@ -594,11 +595,12 @@ mod tests {
     fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages = messagesd::test_util::served_in(dir.path(), &urf::test_util::test_call())
-            .client
-            .messages;
+        let messages =
+            messagesd::test_util::served_in(dir.path(), &urf::types::station::testing::id("N7LEM"))
+                .client
+                .messages;
         let map = urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
-        let mut new = urf::test_util::new_message(
+        let mut new = urf::types::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",
@@ -883,7 +885,7 @@ mod tests {
     async fn confirmed_after(script: Vec<Step>) -> Vec<(message::Id, station::Id)> {
         let (port, served) = server(script).await;
         let messages = messagesd::test_util::served().client.messages;
-        let mut header = urf::test_util::new_message(
+        let mut header = urf::types::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",

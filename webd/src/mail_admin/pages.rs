@@ -558,14 +558,14 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::header;
-    use urf::test_util::test_call;
+    use urf::types::message::testing::header;
+    use urf::types::station::testing::id;
 
     const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
     #[test]
     fn the_index_shows_the_next_message_number_and_takes_a_new_one() {
-        let html = page_index(&test_call(), 0, 0, message::Id(43)).into_string();
+        let html = page_index(&id("N7LEM"), 0, 0, message::Id(43)).into_string();
         assert!(html.contains(r#"<form method="post" action="/mail-admin/next">"#));
         assert!(html.contains(r#"<input type="number" name="next" value="43" min="44">"#));
     }
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn msg_list_page_empty() {
-        let html = page_msg_list(&test_call(), &[], 0, 1, 50, "").into_string();
+        let html = page_msg_list(&id("N7LEM"), &[], 0, 1, 50, "").into_string();
         assert!(html.contains("(no messages)"));
     }
 
@@ -589,7 +589,7 @@ mod tests {
     fn msg_list_page_with_entries() {
         let mut listed = header(123, message::Type::Personal, "N7LEM", "W1AW", "Test subject", AT);
         listed.body_length = 256;
-        let html = page_msg_list(&test_call(), &[&listed], 1, 1, 50, "").into_string();
+        let html = page_msg_list(&id("N7LEM"), &[&listed], 1, 1, 50, "").into_string();
         assert!(
             html.contains(
                 "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">123</a></td><td>P</td><td>N</td>\
@@ -602,9 +602,9 @@ mod tests {
     #[test]
     fn msg_detail_page_has_actions() {
         let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
-        msg.dst = urf::test_util::station("W1AW", "NOAM");
+        msg.dst = urf::types::message::testing::station("W1AW", "NOAM");
         msg.body_length = 100;
-        let html = page_msg_detail(&test_call(), &msg, "Message body here").into_string();
+        let html = page_msg_detail(&id("N7LEM"), &msg, "Message body here").into_string();
         for action in ["kill", "hold", "unhold"] {
             assert!(
                 html.contains(&format!(
@@ -620,12 +620,12 @@ mod tests {
     #[test]
     fn user_list_page() {
         let users = vec![UserListEntry {
-            call: urf::test_util::who("W1AW"),
+            call: urf::types::station::testing::who("W1AW"),
             name: "ARRL HQ".into(),
             homebbs: message::At::new("W1AW.CT.USA.NOAM"),
             last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
         }];
-        let html = page_user_list(&test_call(), &users).into_string();
+        let html = page_user_list(&id("N7LEM"), &users).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn user_detail_page_ticks_the_settings_that_are_set() {
         let user = UserDetail {
-            call: urf::test_util::who("N7LEM"),
+            call: urf::types::station::testing::who("N7LEM"),
             name: "John".into(),
             homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
             qth: "Portland".into(),
@@ -651,7 +651,7 @@ mod tests {
             flags: Flags::KEY_ONLY,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
-        let html = page_user_detail(&test_call(), &user).into_string();
+        let html = page_user_detail(&id("N7LEM"), &user).into_string();
         assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
         assert!(html.contains(r#"<input type="checkbox" name="expert" value="1">"#));
         assert!(html.contains(r#"<input type="checkbox" name="disabled" value="1">"#));
@@ -671,7 +671,7 @@ mod tests {
             interval: Some(Duration::from_secs(3600)),
             enabled: true,
         }];
-        let html = page_fwd_list(&test_call(), &partners).into_string();
+        let html = page_fwd_list(&id("N7LEM"), &partners).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/fwd/W1AW\">W1AW</a></td><td>5</td><td>1h</td><td>Yes</td></tr>"
@@ -689,7 +689,7 @@ mod tests {
             bid_lifetime: 60,
             maint_interval: Some(std::time::Duration::from_secs(24 * 3600)),
         };
-        let html = page_housekeeping(&test_call(), &hk).into_string();
+        let html = page_housekeeping(&id("N7LEM"), &hk).into_string();
         assert!(
             html.contains("<div class=\"field\"><label>Personal:</label><span>30</span></div>"),
             "{html}"
@@ -707,7 +707,7 @@ mod tests {
             bid_lifetime: 0,
             maint_interval: Some(std::time::Duration::from_secs(5400)),
         };
-        let html = page_housekeeping(&test_call(), &hk).into_string();
+        let html = page_housekeeping(&id("N7LEM"), &hk).into_string();
         assert!(html.contains("<label>Maint Interval:</label><span>1h 30m</span>"), "{html}");
     }
 
@@ -720,13 +720,13 @@ mod tests {
             bid_lifetime: 0,
             maint_interval: None,
         };
-        let html = page_housekeeping(&test_call(), &hk).into_string();
+        let html = page_housekeeping(&id("N7LEM"), &hk).into_string();
         assert!(html.contains("<label>Maint Interval:</label><span>(disabled)</span>"), "{html}");
     }
 
     #[test]
     fn welcome_page() {
-        let html = page_welcome(&test_call(), "Hello & welcome!").into_string();
+        let html = page_welcome(&id("N7LEM"), "Hello & welcome!").into_string();
         assert!(html.contains("Hello &amp; welcome!"));
         assert!(html.contains("Save Welcome Message"));
     }
@@ -734,14 +734,14 @@ mod tests {
     #[test]
     fn wp_list_page() {
         let records = vec![WpListEntry {
-            call: urf::test_util::who("VK2DOT"),
+            call: urf::types::station::testing::who("VK2DOT"),
             wp_type: wp::Type::User,
             homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
             name: "Dave".into(),
             qth: "Sydney".into(),
             seen_count: 3,
         }];
-        let html = page_wp_list(&test_call(), &records).into_string();
+        let html = page_wp_list(&id("N7LEM"), &records).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/wp/VK2DOT\">VK2DOT</a></td><td>User</td>\
@@ -760,7 +760,7 @@ mod tests {
             content_type: "text/plain".into(),
             size: 1024,
         }];
-        let html = page_msg_detail(&test_call(), &msg, "See attached").into_string();
+        let html = page_msg_detail(&id("N7LEM"), &msg, "See attached").into_string();
         assert!(
             html.contains(
                 "<li><a href=\"/mail-admin/msg/10/attachment/0\">doc.txt</a> (1024 bytes)</li>"
@@ -771,7 +771,7 @@ mod tests {
 
     #[test]
     fn nav_bar_has_all_links() {
-        let html = page_index(&test_call(), 0, 0, message::Id(1)).into_string();
+        let html = page_index(&id("N7LEM"), 0, 0, message::Id(1)).into_string();
         assert!(html.contains("/mail-admin/status"));
         assert!(html.contains("/mail-admin/msgs"));
         assert!(html.contains("/mail-admin/users"));
@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn xss_protection() {
-        let html = page_welcome(&test_call(), "<script>alert(1)</script>").into_string();
+        let html = page_welcome(&id("N7LEM"), "<script>alert(1)</script>").into_string();
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
         assert!(!html.contains("<script>"));
     }

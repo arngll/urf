@@ -258,7 +258,7 @@ pub(crate) async fn handle_log_view(
 mod tests {
     use super::*;
     use std::fs;
-    use urf::test_util::test_call;
+    use urf::types::station::testing::id;
 
     #[test]
     fn sanitize_log_name_valid() {
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn page_log_index_contains_files() {
         let files = vec![LogFileInfo { name: "node.log".into(), size: 12345 }];
-        let html = page_log_index(&test_call(), "/tmp", &files).into_string();
+        let html = page_log_index(&id("N7LEM"), "/tmp", &files).into_string();
         assert!(html.contains("node.log"));
         assert!(html.contains("12.1 KB"));
         assert!(html.contains("/logs/node.log"));
@@ -334,13 +334,13 @@ mod tests {
 
     #[test]
     fn page_log_index_empty() {
-        let html = page_log_index(&test_call(), "/tmp", &[]).into_string();
+        let html = page_log_index(&id("N7LEM"), "/tmp", &[]).into_string();
         assert!(html.contains("no log files found"));
     }
 
     #[test]
     fn page_log_view_shows_content() {
-        let html = page_log_view(&test_call(), "test.log", "line1\nline2\nline3").into_string();
+        let html = page_log_view(&id("N7LEM"), "test.log", "line1\nline2\nline3").into_string();
         assert!(html.contains("test.log"));
         assert!(html.contains("line1"));
         assert!(html.contains("line3"));
@@ -349,14 +349,14 @@ mod tests {
 
     #[test]
     fn page_log_view_escapes_html() {
-        let html = page_log_view(&test_call(), "test.log", "<script>bad</script>").into_string();
+        let html = page_log_view(&id("N7LEM"), "test.log", "<script>bad</script>").into_string();
         assert!(!html.contains("<script>bad</script>"));
         assert!(html.contains("&lt;script&gt;"));
     }
 
     #[test]
     fn page_log_error_shows_message() {
-        let html = page_log_error(&test_call(), "File not found").into_string();
+        let html = page_log_error(&id("N7LEM"), "File not found").into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("Error"));
     }

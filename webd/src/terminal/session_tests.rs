@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use super::*;
 use crate::connections::Arrived;
-use urf::test_util::who;
+use urf::types::station::testing::who;
 use userd_client::auth::Role;
 
 const WITHIN: Duration = Duration::from_secs(20);

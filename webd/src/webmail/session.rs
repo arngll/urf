@@ -81,7 +81,7 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use std::time::Duration;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     fn seeded() -> SessionStore {
         SessionStore::new(StdRng::seed_from_u64(1))

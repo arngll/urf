@@ -327,7 +327,7 @@ mod tests {
         std::mem::forget(cancel);
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
+            packet: std::sync::Arc::new(urf::packetd::testing::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn session_stack() -> CommandStack {
-        stack_with(urf::test_util::test_config())
+        stack_with(urf::config::testing::config())
     }
 
     async fn say(stack: &mut CommandStack, state: &mut State, line: &str) -> Vec<Response> {
@@ -451,11 +451,11 @@ mod tests {
     #[tokio::test]
     async fn stats_and_dump_say_what_packetd_is_serving() {
         use urf::transport::Status;
-        let mut handles = handles_with(urf::test_util::test_config());
+        let mut handles = handles_with(urf::config::testing::config());
         handles.packet = std::sync::Arc::new(
-            urf::test_util::Double {
+            urf::packetd::testing::Double {
                 status: Some(Status { listeners: 1, circuits: Vec::new() }),
-                ..urf::test_util::Double::offering()
+                ..urf::packetd::testing::Double::offering()
             }
             .protocol(),
         );
@@ -490,7 +490,7 @@ mod tests {
             port: None,
         };
         w1aw.seat.call_placed(&placed).await.unwrap();
-        let mut handles = handles_with(urf::test_util::test_config());
+        let mut handles = handles_with(urf::config::testing::config());
         handles.sessions = Some(sessions.clone());
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -618,7 +618,7 @@ mod tests {
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = urf::test_util::test_config();
+        let mut config = urf::config::testing::config();
         // One of our services, on an SSID of its own.
         config.services.get_or_insert_with(Default::default).spawn =
             vec![urf::config::services::SpawnServiceConfig {
@@ -635,7 +635,7 @@ mod tests {
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
+            packet: std::sync::Arc::new(urf::packetd::testing::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),

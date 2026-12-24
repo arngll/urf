@@ -350,11 +350,11 @@ fn matches_exactly(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
     use userd_client::auth::Login;
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        urf::test_util::header(
+        urf::types::message::testing::header(
             id,
             message::Type::Personal,
             from,
@@ -364,7 +364,7 @@ mod tests {
         )
     }
     fn test_message(from: &str, to: &str, subject: &str) -> message::New {
-        urf::test_util::new_message(
+        urf::types::message::testing::new_message(
             message::Type::Personal,
             from,
             to,

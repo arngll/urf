@@ -42,7 +42,7 @@ fn scheduling(partners: Vec<ForwardRemoteConfig>, local: &str) -> Scheduled {
 }
 
 fn note(to: &str, subject: &str) -> message::New {
-    urf::test_util::new_message(message::Type::Personal, "N7LEM", to, subject, NOW)
+    urf::types::message::testing::new_message(message::Type::Personal, "N7LEM", to, subject, NOW)
 }
 
 #[tokio::test]
@@ -70,7 +70,7 @@ async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
     let w1aw_bbs = id("W1AW-1");
     let Scheduled { forward, messages, .. } =
         scheduling(vec![ForwardRemoteConfig::new(w1aw_bbs)], "N7LEM");
-    let header = urf::test_util::new_message(
+    let header = urf::types::message::testing::new_message(
         message::Type::Personal,
         "N7LEM",
         "W1AW",
@@ -96,7 +96,7 @@ async fn the_sysop_queues_messages_for_a_partner_by_hand() {
     );
     let local = messages
         .create_message(
-            urf::test_util::new_message(
+            urf::types::message::testing::new_message(
                 message::Type::Personal,
                 "N7LEM",
                 "VK2DOT",
@@ -128,7 +128,7 @@ async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are(
     );
     let waiting = messages
         .create_message(
-            urf::test_util::new_message(
+            urf::types::message::testing::new_message(
                 message::Type::Personal,
                 "N7LEM",
                 "VK2DOT",
@@ -155,7 +155,7 @@ fn delivery(
     urf::mail::Delivery {
         msg_type,
         from: "VK2DOT".into(),
-        dst: urf::test_util::station(to, at_bbs),
+        dst: urf::types::message::testing::station(to, at_bbs),
         bid: urf::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
@@ -229,7 +229,7 @@ fn forwarding_to_ab8pa() -> Scheduled {
 async fn a_reply_is_queued_for_ab8pa(forward: &Handle, messages: &message_store::Handle, to: &str) {
     let reply = messages
         .create_message(
-            urf::test_util::new_message(
+            urf::types::message::testing::new_message(
                 message::Type::Personal,
                 "KD8QQQ",
                 to,
@@ -328,7 +328,7 @@ async fn fwd_confirm_sent_via_forward_handle() {
     let hdr = message::New {
         msg_type: message::Type::Bulletin,
         from: "N7LEM".into(),
-        dst: urf::test_util::station("WX", "WW"),
+        dst: urf::types::message::testing::station("WX", "WW"),
         subject: "Test".into(),
         created: Timestamp::UNIX_EPOCH,
         ..Default::default()
@@ -419,19 +419,19 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
             (
                 message::Type::Personal,
                 "SYSTEM".into(),
-                urf::test_util::station("SYSOP", ""),
+                urf::types::message::testing::station("SYSOP", ""),
                 "Housekeeping"
             ),
             (
                 message::Type::Bulletin,
                 "N7LEM".into(),
-                urf::test_util::station("WP", "W1AW"),
+                urf::types::message::testing::station("WP", "W1AW"),
                 "WP Update"
             ),
             (
                 message::Type::Bulletin,
                 "N7LEM".into(),
-                urf::test_util::station("WP", "VK2DOT"),
+                urf::types::message::testing::station("WP", "VK2DOT"),
                 "WP Update"
             ),
         ],

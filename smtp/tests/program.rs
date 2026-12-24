@@ -3,8 +3,8 @@
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use urf::station::lookup::Service;
-use urf::test_util::who;
 use urf::types::message;
+use urf::types::station::testing::who;
 
 const STANZA: &str = "smtp {\n    address \"tcp\" \"127.0.0.1\" 25\n}\n";
 const LOGIN: &str = "EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n";

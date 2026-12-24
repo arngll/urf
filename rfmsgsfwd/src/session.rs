@@ -221,7 +221,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
+        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
         let (fwd, _recorded) = messagesd_client::test_util::recording_forward(None, |_| {
             panic!("the partner sends nothing")
         });
@@ -301,10 +301,10 @@ mod tests {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut l4 = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let mut l4 = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
         let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
         let remote = station::Id::parse("W1AW").unwrap();
-        let packet = urf::test_util::Double::default().protocol();
+        let packet = urf::packetd::testing::Double::default().protocol();
         run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH).await
     }
 

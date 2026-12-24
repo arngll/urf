@@ -94,7 +94,7 @@ async fn a_call_is_placed_from_the_callers_source_whatever_the_endpoint_names() 
         [(ax25(n7lem), ax25(src)), (netrom(n7lem), netrom(src)), (rose(n7lem), rose(src))]
     {
         let (answered, mut far) = mpsc::channel(1);
-        let packet = urf::test_util::Double::answering(answered).protocol();
+        let packet = urf::packetd::testing::Double::answering(answered).protocol();
         calls(packet, Ok(src)).place(asked).await.unwrap();
         assert_eq!(far.recv().await.unwrap().0, placed);
     }
@@ -103,7 +103,7 @@ async fn a_call_is_placed_from_the_callers_source_whatever_the_endpoint_names() 
 #[tokio::test]
 async fn a_refused_caller_is_told_why_and_packetd_is_asked_for_nothing() {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = urf::test_util::Double::answering(answered).protocol();
+    let packet = urf::packetd::testing::Double::answering(answered).protocol();
     let refused = calls(packet, Err(Refused::NotProved(id("KZ2X-7")))).place(to_vk2dot()).await;
     assert_eq!(
         refused.err().map(|why| why.to_string()),
@@ -121,7 +121,7 @@ async fn a_station_without_packetd_says_so() {
 #[tokio::test]
 async fn a_call_placed_is_listed_on_its_session_until_it_ends() {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = Arc::new(urf::test_util::Double::answering(answered).protocol());
+    let packet = Arc::new(urf::packetd::testing::Double::answering(answered).protocol());
     let sessions = userd::test_util::sessions();
     let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
     let calls = Calls::new(id("KZ2X-7"), Ok(id("KZ2X-8")), packet, Some(opened.seat.clone()));

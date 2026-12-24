@@ -3,8 +3,9 @@
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use urf::station::lookup::Service;
-use urf::test_util::{NOW, new_message, who};
 use urf::types::message::Type;
+use urf::types::message::testing::{NOW, new_message};
+use urf::types::station::testing::who;
 
 const STANZA: &str = "pop3 {\n    address \"tcp\" \"127.0.0.1\" 110\n}\n";
 

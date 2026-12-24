@@ -76,7 +76,7 @@ mod tests {
     }
 
     fn test_header() -> crate::types::message::Header {
-        let mut header = crate::test_util::header(
+        let mut header = crate::types::message::testing::header(
             1,
             crate::types::message::Type::Personal,
             "N7LEM",

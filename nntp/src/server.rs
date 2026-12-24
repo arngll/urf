@@ -506,7 +506,7 @@ mod tests {
     #[tokio::test]
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let operator = urf::test_util::who("K1ABC");
+        let operator = urf::types::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
@@ -550,7 +550,7 @@ mod tests {
     async fn transcript_over(bulletins: &[(&str, &str)], commands: &str) -> String {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         for (category, subject) in bulletins {
-            let new = urf::test_util::new_message(
+            let new = urf::types::message::testing::new_message(
                 message::Type::Bulletin,
                 "N7LEM",
                 category,
@@ -819,7 +819,7 @@ mod tests {
     #[tokio::test]
     async fn an_article_whose_body_is_beyond_ascii_declares_utf_8() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let bulletin = urf::test_util::new_message(
+        let bulletin = urf::types::message::testing::new_message(
             message::Type::Bulletin,
             "N7LEM",
             "WX",
@@ -850,7 +850,7 @@ mod tests {
     #[tokio::test]
     async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let personal = urf::test_util::new_message(
+        let personal = urf::types::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             "W1AW",

@@ -118,7 +118,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
 
     #[derive(Clone)]
     struct Configured {
@@ -142,7 +142,7 @@ mod tests {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
             auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).unwrap();
         }
-        Configured { auth, id: urf::test_util::test_call() }
+        Configured { auth, id: urf::types::station::testing::id("N7LEM") }
     }
 
     async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {
@@ -183,7 +183,7 @@ mod tests {
     async fn a_login_is_unavailable_and_not_refused_while_userd_does_not_answer() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let auth = userd_client::Client::at(&nowhere).unwrap().auth;
-        let state = Configured { auth, id: urf::test_util::test_call() };
+        let state = Configured { auth, id: urf::types::station::testing::id("N7LEM") };
         let credentials = "Basic TjdMRU06c2VjcmV0";
         let status = sysop_status(&state, Some(credentials)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);

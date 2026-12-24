@@ -84,7 +84,8 @@ fn start(test: &str, directory: &Path, passed: Option<OwnedFd>) -> Started {
     let mut child = command.spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"testd {\n    motto \"QRP\"\n}\n").unwrap();
     let stationd = tokio::runtime::Runtime::new().unwrap();
-    stationd.spawn(crate::test_util::serve_station(answering("unix:/chatd.sock".into()), ours));
+    stationd
+        .spawn(crate::station::testing::serve_station(answering("unix:/chatd.sock".into()), ours));
     Started { child, stationd, path, _listener: listener }
 }
 

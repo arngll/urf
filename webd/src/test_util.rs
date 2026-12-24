@@ -20,7 +20,7 @@ pub(crate) fn state_for(ts: &messagesd::test_util::TestStation) -> HttpState {
             monitor_log: urf::monitor::MonitorLog::new(16),
             started_at: jiff::Timestamp::now(),
         },
-        packetd: Arc::new(urf::test_util::Double::offering().protocol()),
+        packetd: Arc::new(urf::packetd::testing::Double::offering().protocol()),
         sessions: sessions.clone(),
         users: ts.users.clone(),
         mheard: ts.mheard.clone(),

@@ -347,7 +347,7 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: urf::test_util::station("N7LEM", "NOAM"),
+                dst: urf::types::message::testing::station("N7LEM", "NOAM"),
                 bid: urf::types::message::Bid::new("BID456"),
                 subject: "BID456".into(),
                 body: bytes::Bytes::from_static(b"Hello world"),
@@ -486,7 +486,7 @@ fn b2_receive_decompress_and_extract() {
         date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        to: urf::test_util::station("N7LEM", ""),
+        to: urf::types::message::testing::station("N7LEM", ""),
         subject: "Test B2 Message".into(),
         mbo: "RELAY".into(),
         body: b"Hello".to_vec(),
@@ -531,7 +531,7 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
     let when = Timestamp::from_second(1_700_000_000).unwrap();
     let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello").unwrap();
     let delivery = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
-    assert_eq!(delivery.dst, urf::test_util::station("KD8QQQ", "AB8PB"));
+    assert_eq!(delivery.dst, urf::types::message::testing::station("KD8QQQ", "AB8PB"));
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
             from: "VK2DOT".into(),
-            dst: urf::test_util::station("N7LEM", "NOAM"),
+            dst: urf::types::message::testing::station("N7LEM", "NOAM"),
             bid: urf::types::message::Bid::new("BID456"),
             subject: "Fifth try".into(),
             body: bytes::Bytes::from_static(b"plain body"),
@@ -583,7 +583,7 @@ fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
     FwdAction::StoreMessage(Delivery {
         msg_type: message::Type::Personal,
         from: "VK2DOT".into(),
-        dst: urf::test_util::station("N7LEM", "NOAM"),
+        dst: urf::types::message::testing::station("N7LEM", "NOAM"),
         bid: urf::types::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),

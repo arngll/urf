@@ -185,7 +185,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
-    use urf::test_util::who;
+    use urf::types::station::testing::who;
     use userd_client::sessions::Opening;
 
     async fn asked(sessions: Sessions, query: &str) -> String {

@@ -11,9 +11,9 @@ use messagesd_client::forward::HousekeepingResult;
 use urf::config::{MailConfig, WpConfig};
 use urf::dial::Address;
 use urf::store::StoreError;
-use urf::test_util::serving::Listening;
-use urf::test_util::{NOW, new_message, test_call};
+use urf::station::testing::serving::Listening;
 use urf::types::message;
+use urf::types::message::testing::{NOW, new_message};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -75,7 +75,7 @@ fn broadcasting_white_pages_of(userd: &Path, userd_within: Duration, at: &Path) 
     let station = Station {
         mail: Some(MailConfig { wp: Some(WpConfig { broadcast_to }), ..MailConfig::default() }),
         users: userd_client::Client::at_within(&Address::Unix(userd.into()), userd_within).unwrap(),
-        ..station(&test_call())
+        ..station(&urf::types::station::testing::id("N7LEM"))
     };
     listening_as(UnixListener::bind(at).unwrap(), stores(), station)
 }

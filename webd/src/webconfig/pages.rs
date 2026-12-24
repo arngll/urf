@@ -112,7 +112,7 @@ pub(crate) fn page_chat_status(node_id: &station::Id, users: &[User], links: &[C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::test_util::test_call;
+    use urf::types::station::testing::id;
 
     use chatd_client::chat::{Life, LinkId, Topic};
     use urf::types::station::Id;
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn config_index_links_editor_and_chat_status() {
-        let html = page_config_index(&test_call()).into_string();
+        let html = page_config_index(&id("N7LEM")).into_string();
         assert!(html.contains("/config/editor"));
         assert!(html.contains("/config/chat/status"));
         assert!(html.contains("restart"));
@@ -158,20 +158,20 @@ mod tests {
         let vk2dot = Id::parse("VK2DOT").unwrap();
         let links =
             [Life::Linked, Life::Idle].map(|life| ChatLink { id: vk2dot, alias: None, life });
-        let html = page_chat_status(&test_call(), &[], &links).into_string();
+        let html = page_chat_status(&id("N7LEM"), &[], &links).into_string();
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");
     }
 
     #[test]
     fn chat_status_page_auto_refresh() {
-        let html = page_chat_status(&test_call(), &[], &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &[], &[]).into_string();
         assert!(html.contains("setTimeout(function() { location.reload(true); }, 10000);"));
     }
 
     #[test]
     fn chat_status_empty_tables() {
-        let html = page_chat_status(&test_call(), &[], &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &[], &[]).into_string();
         assert!(html.contains("no users connected"));
         assert!(html.contains("no links configured"));
         assert!(html.contains("0 local user(s)"));
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn chat_status_escapes_user_input() {
         let users = [user("N7LEM", "Name&bad", "", Via::Local)];
-        let html = page_chat_status(&test_call(), &users, &[]).into_string();
+        let html = page_chat_status(&id("N7LEM"), &users, &[]).into_string();
         assert!(html.contains("Name&amp;bad"));
     }
 }

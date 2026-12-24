@@ -15,7 +15,7 @@ const WRITER: &str = "URF_STORE_WRITER";
 const TEST: &str = "store::processes_tests::two_processes_writing_one_heard_list_lose_nothing";
 
 fn mheard_in(dir: &Path) -> super::mheard::Handle {
-    let mut config = crate::test_util::test_config();
+    let mut config = crate::config::testing::config();
     config.storage.sqlite_data_dir = dir.to_path_buf();
     super::mheard::Handle::open_for(&config).unwrap()
 }

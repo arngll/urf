@@ -536,7 +536,7 @@ mod tests {
     #[tokio::test]
     async fn mail_admin_creates_a_profile_at_the_http_time() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let operator = urf::test_util::who("N7LEM");
+        let operator = urf::types::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
         let req = Request::builder()
@@ -550,7 +550,12 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.users.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
+            ts.users
+                .profiles
+                .get(&urf::types::station::testing::who("W1AW"))
+                .unwrap()
+                .unwrap()
+                .created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
     }
@@ -575,7 +580,7 @@ mod tests {
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
         let clock = urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
         let served = chatd::test_util::served(&config, None, &clock);
-        let operator = urf::test_util::who("W1AW");
+        let operator = urf::types::station::testing::who("W1AW");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         let state = HttpState { chat: Some(served.client), ..state_for(&ts) };
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
@@ -638,7 +643,7 @@ mod tests {
     const SYSOP: &str = "Basic TjdMRU06c2VjcmV0";
 
     async fn add_sysop(ts: &messagesd::test_util::TestStation) {
-        let operator = urf::test_util::who("N7LEM");
+        let operator = urf::types::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).unwrap();
     }
@@ -660,7 +665,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let now = jiff::Timestamp::constant(1_700_000_000, 0);
-        ts.users.profiles.get_or_create(&urf::test_util::who("W1AW"), now).unwrap();
+        ts.users.profiles.get_or_create(&urf::types::station::testing::who("W1AW"), now).unwrap();
         let app = app_for(&ts);
 
         for path in ["/profiles", "/mail-admin/users"] {
@@ -696,7 +701,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
-        let operator = urf::test_util::who("W1AW");
+        let operator = urf::types::station::testing::who("W1AW");
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -724,8 +729,9 @@ mod tests {
     async fn the_public_mail_page_lists_bulletins_and_no_personal_message() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let created = jiff::Timestamp::constant(1_700_000_000, 0);
-        let new =
-            |kind, from, to, subject| urf::test_util::new_message(kind, from, to, subject, created);
+        let new = |kind, from, to, subject| {
+            urf::types::message::testing::new_message(kind, from, to, subject, created)
+        };
         let messages = &ts.messagesd.messages;
         let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");
         messages.create_message(bulletin, "Bring a generator.").unwrap();
@@ -812,7 +818,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("HTML")).unwrap();
         std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
-        let mut config = urf::test_util::test_config();
+        let mut config = urf::config::testing::config();
         config.storage.data_dir = dir.path().to_path_buf();
         let (ts, _cancel) = messagesd::test_util::spawn_station_with_config(config);
         let app = app_for(&ts);

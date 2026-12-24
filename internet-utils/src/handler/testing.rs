@@ -20,8 +20,8 @@ use crate::station_socket;
 use urf::config::MailConfig;
 use urf::dial::Address;
 use urf::station::lookup::Service;
-use urf::test_util::serving::Listening;
-use urf::test_util::test_call;
+use urf::station::testing::serving::Listening;
+use urf::types::station::testing::id;
 use urf::types::time::Clock;
 use userd_client::sessions::Sessions;
 
@@ -56,7 +56,7 @@ impl Station {
                 mail: Some(MailConfig::default()),
                 users: users.clone(),
                 clock: Clock::system(),
-                ..messagesd::test_util::station(&test_call())
+                ..messagesd::test_util::station(&id("N7LEM"))
             },
         );
         let messages_at = Address::Unix(messages_at);
@@ -73,7 +73,7 @@ impl Station {
 
     #[must_use]
     pub fn configured(self, settings: &str) -> Self {
-        let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", test_call());
+        let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", id("N7LEM"));
         std::fs::write(&self.config, text).expect("the station's configuration");
         self
     }
@@ -106,7 +106,7 @@ impl Station {
         let (connection, remote) = listener.accept().await.expect("the connection");
         let given = Given {
             protocol,
-            station: test_call(),
+            station: id("N7LEM"),
             remote,
             local,
             config: self.config.clone(),
