@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use super::*;
-use urf::types::circuit::Received;
+use urf::types::circuit::{Received, Size};
 use urf_term::{Charset, LineEnding, Mode};
 use userd_client::sessions::Session;
 
@@ -50,7 +50,7 @@ fn terminal() -> Terminal {
         mode: Mode::Cooked,
         charset: Charset::Ascii,
     };
-    Terminal { config, hold: Duration::ZERO }
+    Terminal { config, hold: Duration::ZERO, size: None }
 }
 
 fn calling(sessions: &Sessions, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
@@ -215,6 +215,82 @@ async fn a_call_that_is_not_handed_over_starts_no_program() {
     tokio::time::timeout(WITHIN, running).await.expect("it gives up").unwrap();
     assert!(!started.exists());
     assert_eq!(sessions.list().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_program_on_a_pseudo_terminal_starts_with_the_size_of_the_callers_window() {
+    let (near, mut far) = urf::circuit::pair(16);
+    let program = Program { attach: Attach::Pty { signals: true }, ..shell("stty size") };
+    let terminal = Terminal { size: Some(Size { columns: 132, rows: 43 }), ..terminal() };
+    let manager = manager(userd::test_util::sessions());
+    let running =
+        tokio::spawn(async move { manager.run(program, w1aw(), terminal, near).await });
+    hears(&mut far, "43 132\r\n").await;
+    tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
+}
+
+#[tokio::test]
+async fn a_program_run_aside_is_no_session_and_its_errors_do_not_reach_the_caller() {
+    let sessions = userd::test_util::sessions();
+    let manager = manager(sessions.clone());
+    let (near, mut far) = urf::circuit::pair(16);
+    let script = "echo oops >&2; echo \"$URF_REMOTE_USER ${URF_SESSION-none}\"; read line; \
+                  echo \"$line\"";
+    let program = Program { attach: Attach::Socket, ..shell(script) };
+    let running = tokio::spawn(async move { manager.run_aside(program, w1aw(), near).await });
+    hears(&mut far, "W1AW none\n").await;
+    assert_eq!(sessions.list().await.unwrap(), []);
+    far.send(bytes::Bytes::from_static(b"73\n")).await.unwrap();
+    hears(&mut far, "73\n").await;
+    tokio::time::timeout(WITHIN, running).await.expect("the program ends").unwrap();
+    assert!(matches!(far.recv().await, Ok(Received::Closed(_)) | Err(_)));
+}
+
+#[tokio::test]
+async fn ending_the_callers_ends_a_program_run_aside_and_no_other_is_started() {
+    let manager = manager(userd::test_util::sessions());
+    let aside = |script: &str| {
+        let (near, far) = urf::circuit::pair(16);
+        let program = Program { attach: Attach::Socket, ..shell(script) };
+        let manager = manager.clone();
+        (far, tokio::spawn(async move { manager.run_aside(program, w1aw(), near).await }))
+    };
+    let waits = "trap 'echo ended; exit 0' TERM; echo up; while :; do sleep 0.1; done";
+    let (mut far, running) = aside(waits);
+    hears(&mut far, "up\n").await;
+    tokio::time::timeout(WITHIN, manager.end_callers()).await.expect("the program ends");
+    hears(&mut far, "ended\n").await;
+    running.await.unwrap();
+    let (mut late, refused) = aside("echo up");
+    tokio::time::timeout(WITHIN, refused).await.expect("nothing is started").unwrap();
+    assert!(matches!(late.recv().await, Ok(Received::Closed(_)) | Err(_)));
+}
+
+#[tokio::test]
+async fn a_program_is_not_given_what_stationd_told_its_handler_of_the_connection() {
+    let command = manager(userd::test_util::sessions()).command(&shell(""), &w1aw(), None);
+    let set: std::collections::BTreeMap<_, _> = command
+        .as_std()
+        .get_envs()
+        .map(|(name, value)| (name.to_str().unwrap(), value.map(|value| value.to_str().unwrap())))
+        .collect();
+    let expected = [
+        ("URF_AUTHENTICATED", None),
+        ("URF_CONFIG", Some("/nonexistent/station.kdl")),
+        ("URF_HANDED", None),
+        ("URF_LOCAL_ADDRESS", None),
+        ("URF_MAY_TRANSMIT", None),
+        ("URF_PROTOCOL", Some("telnet")),
+        ("URF_REMOTE_ADDRESS", None),
+        ("URF_REMOTE_USER", Some("W1AW")),
+        ("URF_SESSION", None),
+        ("URF_STANZA", None),
+        ("URF_STATION", None),
+        ("URF_TLS", None),
+        ("URF_TLS_CERT", None),
+        ("URF_TLS_KEY", None),
+    ];
+    assert_eq!(set, expected.into_iter().collect());
 }
 
 const UNTIL_A_LINE: &str = "echo \"session $URF_SESSION\"; read line";
