@@ -2,6 +2,7 @@
 
 mod arngll;
 mod ax25;
+mod axinetd;
 mod axtcp;
 mod digipeat;
 mod digipeater;
