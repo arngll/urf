@@ -30,7 +30,7 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
-use urf::transport::Endpoint;
+use urf::transport::Called;
 use urf::types::port;
 use urf::types::station;
 use userd_client::sessions::Sessions;
@@ -186,16 +186,16 @@ impl NodeCommands {
                 Ok(Evaluated::text(state.apply_idletime(limit)))
             }
             Self::Connect(target) => {
-                let endpoint = match target {
+                let called = match target {
                     // A call to an address that this station answers goes
-                    // over packetd's loopback, so the endpoint names no
+                    // over packetd's loopback, so the call names no
                     // port.  A NET/ROM circuit would not work, because
                     // packetd offers one only to a NET/ROM listener, and
                     // most of the station's services listen on AX.25.
                     Target::Netrom { dst } if answers_here(handles, &dst) => {
-                        Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: state.id }
+                        Called::Ax25 { port: None, dst, via: Vec::new() }
                     }
-                    Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id },
+                    Target::Netrom { dst } => Called::Netrom { dst },
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.packet.ports();
                         let Some(port) = urf::transport::named(&ports, port) else {
@@ -203,13 +203,13 @@ impl NodeCommands {
                                 "*** CONNECT: there is no port {port}\n"
                             )));
                         };
-                        Endpoint::Ax25 { port: Some(port.to_owned()), dst, via, src: state.id }
+                        Called::Ax25 { port: Some(port.to_owned()), dst, via }
                     }
-                    Target::Rose { dst, called } => Endpoint::Rose { dst, user: state.id, called },
+                    Target::Rose { dst, called } => Called::Rose { dst, called },
                 };
                 Ok(Evaluated {
-                    value: Some(Value::Text(format!("Connecting to {endpoint}...\n"))),
-                    control: Control::Transition(Next::Call(endpoint)),
+                    value: Some(Value::Text(format!("Connecting to {called}...\n"))),
+                    control: Control::Transition(Next::Call(called)),
                 })
             }
             Self::Version => Ok(Evaluated::text(commands::cmd_version("unode"))),

@@ -74,7 +74,7 @@ enum Next {
     Chat,
     Convers,
     ConversAddress,
-    Call(Endpoint),
+    Call(Called),
     FbbRelay { ours: SidFlags, theirs: SidFlags },
     Abtp,
     Didadit(didadit::Transfer),
@@ -186,7 +186,7 @@ struct Maker {
 }
 
 impl Maker {
-    async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> { ... }
+    async fn gateway(&self, called: Called, tty: &mut Tty) -> Box<dyn Mode> { ... }
     fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> { ... }
     fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> { ... }
     async fn abtp(&self, state: &State) -> Box<dyn Mode> { ... }
@@ -548,9 +548,10 @@ which follows from the service the caller reached. The session's `Tty`
 is its own discipline's for a call it was handed, and otherwise
 `urf_term::remote`'s, so cooked and raw, and echo, go through station.v1
 `Tty` to the discipline of the program that spawned ubbnode.
-`Next::Call` places its call with ubbnode's own packetd client; the Chat
-and CONVERS modes subscribe to what `chatd` publishes and make their
-requests of it through `chatd-client`; the spawn mode and `Next::Spawn`
-are deleted, since ubbnode spawns nothing.  `Next` is `Node`, `Bbs`,
-`Chat`, `Convers`, `ConversAddress`, `Call`, `FbbRelay`, `Abtp` and
-`Didadit`.
+`Next::Call` names only the station called (`urf::transport::Called`), and
+`Calls::place` adds the source address and places the call with ubbnode's
+own packetd client; the Chat and CONVERS modes subscribe to what `chatd`
+publishes and make their requests of it through `chatd-client`; the spawn
+mode and `Next::Spawn` are deleted, since ubbnode spawns nothing.  `Next`
+is `Node`, `Bbs`, `Chat`, `Convers`, `ConversAddress`, `Call`,
+`FbbRelay`, `Abtp` and `Didadit`.

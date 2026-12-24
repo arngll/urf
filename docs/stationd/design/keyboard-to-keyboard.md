@@ -27,7 +27,7 @@ air should follow ham convention, and the convention here is NOS's.
 ## Placing a call and answering one
 
 Placing a call needs nothing beyond the node.  `C KZ2X-4` at the node
-prompt is an outbound call: `Next::Call(Endpoint)` into `GatewayMode`,
+prompt is an outbound call: `Next::Call(Called)` into `GatewayMode`,
 which is a bidirectional line relay between the session's IO and a
 circuit.  Any station that answers keyboard-to-keyboard on some SSID can
 be reached from here this way, and the operator typing at this end sees

@@ -249,9 +249,9 @@ A `gateway "NAME" { call …; address … }` service answers at its
 addresses and places the call it names for whoever reaches it.  LinBPQ's
 CMDALIAS applications do the same by typing a command into the caller's
 session (`L2Code.c`).  Here, stationd runs `ubbnode gateway NAME`, whose
-session starts in `Next::Call` with the endpoint.  The call is an AX.25
-link from the caller's callsign, as the node's `CONNECT` places one, or
-a NET/ROM circuit for the caller.  The call is parsed with the
+session starts in `Next::Call` with the station called.  The call is an
+AX.25 link from the caller's callsign, as the node's `CONNECT` places
+one, or a NET/ROM circuit for the caller.  The call is parsed with the
 configuration, so if a gateway names no call, or one that does not
 parse, the station does not start.
 

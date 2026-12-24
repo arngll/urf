@@ -40,7 +40,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::monitor::MonitorLog;
-use urf::transport::Endpoint;
+use urf::transport::Called;
 use urf::types::station;
 use urf_forward::fbb::sid::SidFlags;
 
@@ -103,8 +103,8 @@ pub(crate) enum Next {
     /// The CONVERS conference.
     Convers,
     ConversAddress,
-    /// An outbound call, over whichever protocol the endpoint names.
-    Call(Endpoint),
+    /// An outbound call, over whichever protocol it names.
+    Call(Called),
     /// FBB mail forwarding.
     FbbRelay {
         ours: SidFlags,
@@ -399,10 +399,10 @@ impl Maker {
 
     /// Build a Gateway mode for an outbound connect, by placing the call.
     /// Returns an [`ErrorStub`] if the call fails or the user interrupts it.
-    pub(crate) async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> {
+    pub(crate) async fn gateway(&self, called: Called, tty: &mut Tty) -> Box<dyn Mode> {
         use self::gateway::GatewayMode;
 
-        let connecting = self.handles.calls.place(endpoint);
+        let connecting = self.handles.calls.place(called);
         let mut typed = Vec::new();
         tty.set_mode(urf_term::Mode::Raw);
         let answered = tokio::select! {
@@ -502,8 +502,8 @@ impl Cache {
             Next::Chat => Kind::Chat,
             Next::Convers => Kind::Convers,
             Next::ConversAddress => Kind::ConversAddress,
-            Next::Call(endpoint) => {
-                return self.ephemeral(maker.gateway(endpoint.clone(), tty).await);
+            Next::Call(called) => {
+                return self.ephemeral(maker.gateway(called.clone(), tty).await);
             }
             Next::FbbRelay { ours, theirs } => {
                 return self.ephemeral(maker.fbb_relay(*ours, *theirs));

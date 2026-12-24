@@ -12,7 +12,7 @@ use crate::terminal::{self, Terminal};
 use chatd_client::conference::Conferences;
 use urf::config::services::{GatewayCall, Name};
 use urf::station::lookup::Service;
-use urf::transport::Endpoint;
+use urf::transport::Called;
 use urf::transport::Protocol;
 use urf::types::station;
 use userd_client::sessions::{Number, Sessions};
@@ -96,7 +96,7 @@ impl Caller {
     }
 }
 
-fn gateway(config: &urf::config::Config, name: &Name, caller: station::Id) -> anyhow::Result<Next> {
+fn gateway(config: &urf::config::Config, name: &Name) -> anyhow::Result<Next> {
     let gateway = config
         .services
         .as_ref()
@@ -104,20 +104,20 @@ fn gateway(config: &urf::config::Config, name: &Name, caller: station::Id) -> an
         .with_context(|| format!("no gateway {name} in the station configuration"))?;
     Ok(Next::Call(match &gateway.call {
         GatewayCall::Ax25 { port, dst, via } => {
-            Endpoint::Ax25 { port: Some(port.clone()), dst: *dst, via: via.clone(), src: caller }
+            Called::Ax25 { port: Some(port.clone()), dst: *dst, via: via.clone() }
         }
-        GatewayCall::Netrom { dst } => Endpoint::Netrom { dst: *dst, user: caller },
+        GatewayCall::Netrom { dst } => Called::Netrom { dst: *dst },
     }))
 }
 
-fn initial(mode: &Mode, config: &urf::config::Config, caller: station::Id) -> anyhow::Result<Next> {
+fn initial(mode: &Mode, config: &urf::config::Config) -> anyhow::Result<Next> {
     Ok(match mode {
         Mode::Node => Next::Node,
         Mode::Bbs => Next::Bbs,
         Mode::Chat => Next::Chat,
         Mode::Convers => Next::ConversAddress,
         Mode::Abtp => Next::Abtp,
-        Mode::Gateway(name) => return gateway(config, name, caller),
+        Mode::Gateway(name) => return gateway(config, name),
     })
 }
 
@@ -162,7 +162,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         Some(log) => Some(urf::telemetry::init_appending("ubbnode", &config.telemetry, &log)?),
         None => None,
     };
-    let next = initial(&mode, &config, caller.id)?;
+    let next = initial(&mode, &config)?;
     let source =
         crate::calls::source(caller.id, caller.transmit, &crate::calls::own_callsigns(&config)?);
     let socket = urf::station::Socket::inherited().await?;

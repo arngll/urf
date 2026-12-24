@@ -419,19 +419,18 @@ pub(super) fn each_chosen(
     Ok(Evaluated::text(out))
 }
 
-fn ask_operator(bbs: &Bbs, state: &State) -> Evaluated {
+fn ask_operator(bbs: &Bbs) -> Evaluated {
     let Some(dst) = bbs.talks_at().cloned() else {
         return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
     };
     // The BBS calls the talk service as a client rather than keeping a
-    // second copy of it.  Because the endpoint names no port, packetd
+    // second copy of it.  Because the call names no port, packetd
     // serves the call here, over the loopback.  The talk service decides
     // whether anyone answers.
-    let endpoint =
-        urf::transport::Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: *state.node_id() };
+    let called = urf::transport::Called::Ax25 { port: None, dst, via: Vec::new() };
     Evaluated {
-        value: Some(Value::Text(format!("Asking for a person at {endpoint}...\n"))),
-        control: Control::Transition(Next::Call(endpoint)),
+        value: Some(Value::Text(format!("Asking for a person at {called}...\n"))),
+        control: Control::Transition(Next::Call(called)),
     }
 }
 
@@ -490,13 +489,12 @@ impl BbsCommands {
     fn perform(
         self,
         bbs: &mut Bbs,
-        state: &State,
         listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
-            Self::Operator => Ok(ask_operator(bbs, state)),
+            Self::Operator => Ok(ask_operator(bbs)),
             Self::Send { kind, dst } => send(bbs, kind, dst),
             Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
                 Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
@@ -746,7 +744,7 @@ impl Commands for BbsCommands {
             _ => Vec::new(),
         };
         let mut bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.perform(&mut bbs, state, &listed)
+        self.perform(&mut bbs, &listed)
     }
 }
 

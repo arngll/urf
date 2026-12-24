@@ -55,6 +55,13 @@ pub enum Endpoint {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Called {
+    Ax25 { port: Option<port::Name>, dst: station::Id, via: Vec<station::Id> },
+    Netrom { dst: station::Id },
+    Rose { dst: rose::Address, called: Option<station::Id> },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CircuitId(pub u64);
 
@@ -184,24 +191,40 @@ impl Endpoint {
             Self::Netrom { .. } | Self::Rose { .. } => None,
         }
     }
+
+    pub fn called(&self) -> Called {
+        match self {
+            Self::Ax25 { port, dst, via, .. } => {
+                Called::Ax25 { port: port.clone(), dst: *dst, via: via.clone() }
+            }
+            Self::Netrom { dst, .. } => Called::Netrom { dst: *dst },
+            Self::Rose { dst, called, .. } => Called::Rose { dst: *dst, called: *called },
+        }
+    }
 }
 
 impl std::fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.called(), f)
+    }
+}
+
+impl std::fmt::Display for Called {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             // A call to an address this station answers at names no port,
             // because packetd serves it here.
             Self::Ax25 { port: None, dst, .. } => write!(f, "{dst}"),
-            Self::Ax25 { port: Some(port), dst, via, .. } if via.is_empty() => {
+            Self::Ax25 { port: Some(port), dst, via } if via.is_empty() => {
                 write!(f, "{dst} on port {port}")
             }
-            Self::Ax25 { port: Some(port), dst, via, .. } => {
+            Self::Ax25 { port: Some(port), dst, via } => {
                 let path: Vec<String> = via.iter().map(ToString::to_string).collect();
                 write!(f, "{dst} on port {port} via {}", path.join(", "))
             }
-            Self::Netrom { dst, .. } => write!(f, "{dst}"),
-            Self::Rose { dst, called: Some(called), .. } => write!(f, "{called} at {dst}"),
-            Self::Rose { dst, called: None, .. } => write!(f, "{dst}"),
+            Self::Netrom { dst } => write!(f, "{dst}"),
+            Self::Rose { dst, called: Some(called) } => write!(f, "{called} at {dst}"),
+            Self::Rose { dst, called: None } => write!(f, "{dst}"),
         }
     }
 }

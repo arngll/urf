@@ -6,7 +6,7 @@ use std::sync::Arc;
 use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::{Destinations, Established};
-use urf::transport::{Address, Endpoint, Protocol};
+use urf::transport::{Address, Called, Endpoint, Protocol};
 use urf::types::station;
 use userd_client::sessions::{self, PlacedCall, Seat};
 
@@ -58,19 +58,19 @@ pub(crate) fn own_callsigns(
     Ok(own)
 }
 
-fn called_from(endpoint: Endpoint, src: station::Id) -> Endpoint {
-    match endpoint {
-        Endpoint::Ax25 { port, dst, via, .. } => Endpoint::Ax25 { port, dst, via, src },
-        Endpoint::Netrom { dst, .. } => Endpoint::Netrom { dst, user: src },
-        Endpoint::Rose { dst, called, .. } => Endpoint::Rose { dst, user: src, called },
+fn called_from(called: Called, src: station::Id) -> Endpoint {
+    match called {
+        Called::Ax25 { port, dst, via } => Endpoint::Ax25 { port, dst, via, src },
+        Called::Netrom { dst } => Endpoint::Netrom { dst, user: src },
+        Called::Rose { dst, called } => Endpoint::Rose { dst, user: src, called },
     }
 }
 
-fn called(endpoint: &Endpoint) -> (Protocol, Address) {
-    match endpoint {
-        Endpoint::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
-        Endpoint::Netrom { dst, .. } => (Protocol::Netrom, Address::Station(*dst)),
-        Endpoint::Rose { dst, .. } => (Protocol::Rose, Address::X121(*dst)),
+fn protocol_and_address(called: &Called) -> (Protocol, Address) {
+    match called {
+        Called::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
+        Called::Netrom { dst } => (Protocol::Netrom, Address::Station(*dst)),
+        Called::Rose { dst, .. } => (Protocol::Rose, Address::X121(*dst)),
     }
 }
 
@@ -92,12 +92,11 @@ impl Calls {
         Self { caller, source, packet, seat }
     }
 
-    pub(crate) async fn place(&self, to: Endpoint) -> Result<Placed, Unplaced> {
+    pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
         let src = self.source.clone()?;
-        let endpoint = called_from(to, src);
-        log::info!("{} calls {endpoint} as {src}", self.caller);
-        let (protocol, called) = called(&endpoint);
-        let Established { circuit, port, .. } = self.packet.connect(endpoint).await?;
+        log::info!("{} calls {to} as {src}", self.caller);
+        let (protocol, called) = protocol_and_address(&to);
+        let Established { circuit, port, .. } = self.packet.connect(called_from(to, src)).await?;
         let listed = self.listed(&sessions::Placed { protocol, called, port }).await;
         Ok(Placed { circuit, listed })
     }
