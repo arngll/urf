@@ -473,6 +473,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_while_userd_does_not_answer_is_400_and_the_connection_closes() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let (near, mut client) = tokio::io::duplex(4096);
+        let commands = b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n";
+        client.write_all(commands).await.unwrap();
+        serve(near, &away, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             400 Service not available\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::test_util::who("K1ABC");

@@ -173,7 +173,7 @@ fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
 async fn nobody_gets_in(client: &Client) {
     let asked = Instant::now();
     let auth = &client.auth;
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::WrongPassword));
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Unavailable));
     assert_eq!(auth.srp_challenge(&who("K1ABC")), None);
     assert!(!auth.is_sysop(&who("K1ABC")));
     assert!(auth.has_password(&who("K1ABC")), "a password is asked for");

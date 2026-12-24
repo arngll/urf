@@ -626,6 +626,10 @@ mod tests {
             let status = get_from(&app, path).await.0;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path} without userd");
         }
+        for path in ["/profiles", "/mail-admin/users"] {
+            let status = get_as_sysop(&app, path).await.0;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path} without userd");
+        }
         for path in ["/mail", "/mheard"] {
             assert_eq!(get_from(&app, path).await.0, StatusCode::OK, "{path} without userd");
         }

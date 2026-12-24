@@ -487,6 +487,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let (messages, _, _) = files::testing::filed();
+        let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        client.write_all(b"USER K1ABC\r\nPASS hunter2\r\n").await.unwrap();
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let served = serve(near, None, (49152, 65535), away, node_id, messages);
+        tokio::time::timeout(std::time::Duration::from_secs(10), served)
+            .await
+            .expect("the server hangs up")
+            .unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        let replies: Vec<&str> = said.lines().collect();
+        assert_eq!(replies.len(), 3, "{said:?}");
+        assert_eq!(replies[0], "220 ubb BBS FTP server ready");
+        assert!(replies[1].starts_with("331 "), "{said:?}");
+        assert_eq!(replies[2], "421 Service not available, closing control connection.");
+    }
+
+    #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
         let (storage, theirs, _) = seeded();
         let user = User { call: station::Callsign::new("N7LEM").unwrap() };

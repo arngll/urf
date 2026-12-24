@@ -178,6 +178,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_is_unavailable_and_not_refused_while_userd_does_not_answer() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let auth = userd_client::Client::at(&nowhere).unwrap().auth;
+        let state = Configured { auth, id: urf::test_util::test_call() };
+        let credentials = "Basic TjdMRU06c2VjcmV0";
+        let status = sysop_status(&state, Some(credentials)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+        let request = axum::http::Request::builder().header("authorization", credentials);
+        let (mut parts, ()) = request.body(()).unwrap().into_parts();
+        let refused = UserAuth::from_request_parts(&mut parts, &state).await.err().unwrap();
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
         state.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();

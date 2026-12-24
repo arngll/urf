@@ -539,6 +539,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
+        serve(near, &away, &urf::test_util::test_call(), None, false).await.unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "220 N7LEM ubb SMTP Service Ready\r\n\
+             334 VXNlcm5hbWU6\r\n\
+             334 UGFzc3dvcmQ6\r\n\
+             421 N7LEM Service not available, closing transmission channel\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn a_message_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = messagesd::test_util::spawn_station();

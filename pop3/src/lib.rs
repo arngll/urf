@@ -656,6 +656,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_while_userd_does_not_answer_is_a_temporary_error_and_the_connection_closes() {
+        let (station, _cancel) = messagesd::test_util::spawn_station();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"USER K1ABC\r\nPASS hunter2\r\nQUIT\r\n").await.unwrap();
+        serve(near, &away, &station.my_id, &station.messagesd.messages).await.unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "+OK N7LEM ubb POP3 server ready\r\n\
+             +OK User K1ABC accepted\r\n\
+             -ERR [SYS/TEMP] Service not available\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
         let (station, _cancel) = messagesd::test_util::spawn_station();
         let (near, mut far) = tokio::io::duplex(4096);

@@ -84,6 +84,51 @@ async fn request(router: &Router, method: &str, uri: &str, cookie: &str) -> (Sta
     (status, String::from_utf8_lossy(&body).into_owned())
 }
 
+async fn login(
+    ts: &messagesd::test_util::TestStation,
+    auth: userd_client::auth::AuthService,
+    secure: bool,
+) -> axum::response::Response {
+    let router = routes(WebMailState {
+        clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+        node_id: urf::test_util::test_call(),
+        data_dir: std::path::PathBuf::new(),
+        messages: ts.messagesd.messages.clone(),
+        profiles: ts.users.profiles.clone(),
+        auth,
+        bbs: None,
+        sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
+    });
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/login")
+        .extension(ConnectInfo(Arrived {
+            local: "127.0.0.1:8080".parse().unwrap(),
+            remote: "127.0.0.1:50000".parse().unwrap(),
+            secure,
+        }))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("call=k1abc&password=hunter2"))
+        .unwrap();
+    router.oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_login_page_says_that_nobody_can_log_in_while_userd_does_not_answer() {
+    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+    let away = userd_client::Client::at(&nowhere).unwrap().auth;
+    let response = login(&ts, away, false).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers().get("set-cookie"), None);
+    let page = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let page = String::from_utf8_lossy(&page);
+    assert!(
+        page.contains("<p class=\"error\">Nobody can log in now; try again later</p>"),
+        "{page}"
+    );
+}
+
 #[tokio::test]
 async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
     for (secure, expected) in [
@@ -92,28 +137,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
     ] {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         ts.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        let router = routes(WebMailState {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            node_id: urf::test_util::test_call(),
-            data_dir: std::path::PathBuf::new(),
-            messages: ts.messagesd.messages.clone(),
-            profiles: ts.users.profiles.clone(),
-            auth: ts.users.auth.clone(),
-            bbs: None,
-            sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
-        });
-        let request = axum::http::Request::builder()
-            .method("POST")
-            .uri("/login")
-            .extension(ConnectInfo(Arrived {
-                local: "127.0.0.1:8080".parse().unwrap(),
-                remote: "127.0.0.1:50000".parse().unwrap(),
-                secure,
-            }))
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(Body::from("call=k1abc&password=hunter2"))
-            .unwrap();
-        let response = router.oneshot(request).await.unwrap();
+        let response = login(&ts, ts.users.auth.clone(), secure).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         let profile = ts.users.profiles.get(&who("K1ABC")).unwrap().unwrap();
         assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));

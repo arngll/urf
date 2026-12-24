@@ -1085,6 +1085,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_while_userd_does_not_answer_is_answered_with_bye_and_the_connection_closes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        client.write_all(b"a LOGIN K1ABC hunter2\r\n").await.unwrap();
+        let served = serve(Either::Left(near), &away, &ts.my_id, &ts.messagesd.messages);
+        tokio::time::timeout(std::time::Duration::from_secs(10), served)
+            .await
+            .expect("the server hangs up")
+            .unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "* OK N7LEM IMAP4rev1 ready\r\n* BYE Service not available\r\n");
+    }
+
+    #[tokio::test]
     async fn imap_records_read_at_the_connection_time() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
