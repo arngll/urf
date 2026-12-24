@@ -1422,7 +1422,7 @@ fn a_node_whose_retry_counts_restart_on_progress_has_them_do_so_on_every_port() 
 #[test]
 fn each_example_station_restarts_its_retry_counts_on_progress() {
     let kz2x = include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl");
-    assert_eq!(retries_restarts(kz2x), [RetriesRestart::OnProgress; 8]);
+    assert_eq!(retries_restarts(kz2x), [RetriesRestart::OnProgress; 4]);
     let n7lem = include_str!("../../../docs/packetd/stations/n7lem-1/packetd.kdl");
     assert_eq!(retries_restarts(n7lem), [RetriesRestart::OnProgress; 1]);
 }
@@ -1948,10 +1948,10 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
 fn kz2x_is_a_configuration() {
     let config =
         Config::parse(include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl")).unwrap();
-    assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["tcp", "tw", "udp0", "udp1"]);
+    assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["axinetd", "tw"]);
     assert_eq!(
         config.ports.keys().map(ToString::to_string).collect::<Vec<_>>(),
-        ["hb1bbs", "ka5d", "kw1u", "ky2d", "n3hym", "udp1", "vhf0", "vhf1"]
+        ["inet", "loopback", "vhf0", "vhf1"]
     );
 }
 

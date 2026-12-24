@@ -18,18 +18,12 @@ fn check_says_what_kz2x_would_run_and_exits() {
              control: unix /run/packetd-control/control.sock\n\
              sessions: unix /run/packetd/sessions.sock\n\
              descriptors: unix /run/packetd/descriptors.sock\n\
-             modem tcp: unix:/run/axinetd/tcp.sock\n\
+             modem axinetd: unix:/run/axinetd/axinetd.sock\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
-             modem udp0: unix:/run/axinetd/udp0.sock\n\
-             modem udp1: unix:/run/axinetd/udp1.sock\n\
              port 1 vhf0: modem tw channel 2m, AFSK1200 HDLC\n\
              port 2 vhf1: modem tw channel aprs, AFSK1200 HDLC\n\
-             port 3 ka5d: modem udp0 channel ka5d, AFSK1200 HDLC\n\
-             port 4 hb1bbs: modem udp0 channel hb1bbs, AFSK1200 HDLC\n\
-             port 5 ky2d: modem udp0 channel ky2d, AFSK1200 HDLC\n\
-             port 6 n3hym: modem udp0 channel n3hym, AFSK1200 HDLC\n\
-             port 7 udp1: modem udp1 channel loopback, AFSK1200 HDLC\n\
-             port 8 kw1u: modem tcp channel kw1u, AFSK1200 HDLC\n\
+             port 3 inet: modem axinetd channel inet, AFSK1200 HDLC\n\
+             port 4 loopback: modem axinetd channel loopback, AFSK1200 HDLC\n\
              netrom\n\
              rose\n"
         ),

@@ -42,6 +42,30 @@ fn check_says_what_the_file_holds_and_exits_without_binding_or_looking_up_a_name
 }
 
 #[test]
+fn check_says_what_kz2x_would_carry_and_where() {
+    let output =
+        check(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/stations/kz2x/axinetd.kdl"));
+    assert_eq!(
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
+        (
+            Some(0),
+            "listen: unix:/run/axinetd/axinetd.sock\n\
+             mtu: 500\n\
+             socket udp0: udp *:10093\n\
+             socket udp1: udp 127.0.0.1:10094\n\
+             channel inet route KA5D-7: udp to 192.0.2.1:10093 from udp0\n\
+             channel inet route HB1BBS: udp to 192.0.2.3:10093 from udp0\n\
+             channel inet route KY2D: udp to 192.0.2.4:10093 from udp0\n\
+             channel inet route N3HYM: udp to 192.0.2.5:10093 from udp0\n\
+             channel inet route KW1U: tcp connect to 192.0.2.2:10093\n\
+             channel loopback route *: udp to 127.0.0.1:10094 from udp1\n"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn check_names_what_it_refuses_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("axinetd.kdl");
