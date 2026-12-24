@@ -189,9 +189,10 @@ fn config_nothing_reads_is_not_accepted() {
             "embedded_configs { a \"1\" }",
             "line 1: unknown key \"embedded_configs\" at the top level",
         ),
+        ("services { upnp {} }", "line 1: unknown key \"upnp\" in services"),
         (
-            "services { upnp { upnp_mapping { protocol \"TCP\" } } }",
-            "line 1: unknown key \"upnp_mapping\" in services > upnp",
+            "services { http { rhp_enabled #true } }",
+            "line 1: unknown key \"rhp_enabled\" in services > http",
         ),
         (
             "station { srp_enable_internode #true }",
@@ -206,7 +207,6 @@ fn config_nothing_reads_is_not_accepted() {
         ),
         None
     );
-    assert_eq!(report("services { upnp {} }"), None);
 }
 
 #[test]
@@ -323,23 +323,6 @@ tnc {
         ),
     ];
     assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| Some(refusal(problem))));
-}
-
-#[test]
-fn upnp_is_a_service() {
-    assert_eq!(
-        report("upnp { enabled #true }"),
-        Some(refusal(
-            "line 1: unknown key \"upnp\" at the top level (services belong under `services`)"
-        )),
-        "upnp is a service"
-    );
-    assert_eq!(report("services { upnp {} }"), None);
-    assert_eq!(
-        report("services { upnp { enabled #true } }"),
-        Some(refusal("line 1: unknown key \"enabled\" in services > upnp")),
-        "presence is enough"
-    );
 }
 
 #[test]
