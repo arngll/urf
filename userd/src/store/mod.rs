@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod numbers;
 pub mod profile;
 mod schema;
 pub mod wp;
@@ -21,6 +22,7 @@ pub struct Stores {
     pub identity: identity::store::Handle,
     pub profiles: profile::Handle,
     pub wp: wp::Handle,
+    pub numbers: numbers::Handle,
 }
 
 impl Stores {
@@ -32,7 +34,7 @@ impl Stores {
             let profiles = profile::Handle::open(&profiles);
             let identity = opened(identity)?;
             let profiles = profiles?;
-            Ok(Self { identity, wp: profiles.white_pages(), profiles })
+            Ok(Self { identity, wp: profiles.white_pages(), numbers: profiles.numbers(), profiles })
         })
     }
 }

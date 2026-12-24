@@ -29,9 +29,9 @@ pub fn router(stores: Stores, password_hash: Params) -> Router {
 }
 
 pub(crate) fn router_over(identity: Local, stores: Stores, password_hash: Params) -> Router {
-    let Stores { identity: _, profiles, wp } = stores;
+    let Stores { identity: _, profiles, wp, numbers } = stores;
     Server::builder()
-        .add_service(SessionsServer::new(Sessions { table: Table::spawn() }))
+        .add_service(SessionsServer::new(Sessions { table: Table::spawn(numbers) }))
         .add_service(AccountsServer::new(accounts::Accounts { identity, password_hash }))
         .add_service(ProfilesServer::new(profiles::Profiles { store: profiles }))
         .add_service(WhitePagesServer::new(white_pages::WhitePages { store: wp }))

@@ -52,9 +52,11 @@ log in at all, and the station turns their calls away.  A row with a
 hash has a password, and a row with a salt and verifier can answer SRP.
 `roles` says what a callsign may do.  The only role so far is `sysop`.
 
-`profiles_node.db` holds the profiles and the White Pages.  They are in
-one file because the sysop's searches by home BBS and postal code read
-both.  How a White Pages record is updated and promoted is described in
+`profiles_node.db` holds the profiles and the White Pages, and one number
+from which the sessions are numbered ([sessions](sessions.md), "When
+userd restarts").  The profiles and the White Pages are in one file
+because the sysop's searches by home BBS and postal code read both.  How
+a White Pages record is updated and promoted is described in
 [white-pages](../../ubbnode/design/white-pages.md).
 
 ## Passwords

@@ -6,19 +6,25 @@ use std::num::NonZeroU64;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
+use urf::store::StoreError;
 use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
 
+use crate::store::numbers;
+
 const TOLD: usize = 16;
+const BLOCK: u64 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Token(pub(crate) u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Refused {
     #[error("there is no session {0}")]
     NoSession(Number),
     #[error("there is a session {0} already")]
     Taken(Number),
+    #[error("the session's number is not recorded: {0}")]
+    NotRecorded(String),
     #[error("the session has no terminal")]
     NoTerminal,
     #[error("the program that holds the session has its terminal")]
@@ -90,9 +96,9 @@ impl Drop for Seat {
 }
 
 impl Table {
-    pub(crate) fn spawn() -> Self {
+    pub(crate) fn spawn(numbers: numbers::Handle) -> Self {
         let (commands, received) = mpsc::unbounded_channel();
-        tokio::spawn(keep(received));
+        tokio::spawn(keep(Entries::numbered_by(numbers), received));
         Self { commands }
     }
 
@@ -147,12 +153,11 @@ impl Table {
     }
 }
 
-async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
-    let mut entries = Entries::default();
+async fn keep(mut entries: Entries, mut commands: mpsc::UnboundedReceiver<Command>) {
     while let Some(command) = commands.recv().await {
         match command {
             Command::Enter(opening, table, reply) => {
-                let entered = entries.enter(opening);
+                let entered = entries.enter(opening).await;
                 let _ =
                     reply.send(entered.map(|(occupancy, told)| Seat { table, occupancy, told }));
             }
@@ -236,25 +241,85 @@ struct Entry {
     holder: mpsc::Sender<String>,
 }
 
-#[derive(Default)]
+struct Numbers {
+    store: numbers::Handle,
+    next: NonZeroU64,
+    bound: NonZeroU64,
+}
+
+impl Numbers {
+    fn new(store: numbers::Handle) -> Self {
+        Self { store, next: NonZeroU64::MIN, bound: NonZeroU64::MIN }
+    }
+
+    async fn unused(&mut self) -> Result<Number, Refused> {
+        if self.next == self.bound {
+            self.next = self.record(|store| store.take_block(BLOCK)).await?;
+            self.bound = self.next.saturating_add(BLOCK);
+        }
+        let number = Number::from(self.next);
+        self.next = self.next.saturating_add(1);
+        Ok(number)
+    }
+
+    async fn grant(&mut self, number: Number) -> Result<(), Refused> {
+        if number >= Number::from(self.bound) {
+            self.record(move |store| store.raise_above(number)).await?;
+            self.next = self.bound;
+        } else if number >= Number::from(self.next) {
+            self.next = NonZeroU64::MIN.saturating_add(number.get());
+        }
+        Ok(())
+    }
+
+    async fn record<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&numbers::Handle) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, Refused> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || ask(&store))
+            .await
+            .map_err(|_| Refused::Stopped)?
+            .map_err(|e| Refused::NotRecorded(e.to_string()))
+    }
+}
+
 struct Entries {
     sessions: BTreeMap<Number, Entry>,
-    highest: Option<Number>,
+    numbers: Numbers,
     entered: u64,
     calls: u64,
     draining: Option<Vec<oneshot::Sender<()>>>,
 }
 
 impl Entries {
-    fn enter(&mut self, opening: Opening) -> Result<(Occupancy, mpsc::Receiver<String>), Refused> {
+    fn numbered_by(numbers: numbers::Handle) -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+            numbers: Numbers::new(numbers),
+            entered: 0,
+            calls: 0,
+            draining: None,
+        }
+    }
+
+    async fn enter(
+        &mut self,
+        opening: Opening,
+    ) -> Result<(Occupancy, mpsc::Receiver<String>), Refused> {
         if self.draining.is_some() {
             return Err(Refused::ShuttingDown);
         }
-        let number = opening.number.unwrap_or_else(|| self.unused());
-        if self.sessions.contains_key(&number) {
-            return Err(Refused::Taken(number));
-        }
-        self.highest = self.highest.max(Some(number));
+        let number = match opening.number {
+            Some(number) if self.sessions.contains_key(&number) => {
+                return Err(Refused::Taken(number));
+            }
+            Some(number) => {
+                self.numbers.grant(number).await?;
+                number
+            }
+            None => self.numbers.unused().await?,
+        };
         self.entered += 1;
         let (holder, told) = mpsc::channel(TOLD);
         let entry = Entry {
@@ -278,11 +343,6 @@ impl Entries {
         let occupancy = Occupancy { number, entry: entry.id };
         self.sessions.insert(number, entry);
         Ok((occupancy, told))
-    }
-
-    fn unused(&self) -> Number {
-        let highest = self.highest.map_or(0, Number::get);
-        Number::from(NonZeroU64::MIN.saturating_add(highest))
     }
 
     fn entry(&mut self, number: Number) -> Result<&mut Entry, Refused> {

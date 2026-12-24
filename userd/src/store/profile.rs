@@ -36,12 +36,19 @@ impl Handle {
     /// Open a profile store backed by SQLite at `path`.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::PROFILE_SCHEMA, "profile-store")?;
-        db.write(|tx| tx.execute_batch(schema::WP_SCHEMA))?;
+        db.write(|tx| {
+            tx.execute_batch(schema::WP_SCHEMA)?;
+            tx.execute_batch(schema::NUMBERS_SCHEMA)
+        })?;
         Ok(Self { db })
     }
 
     pub fn white_pages(&self) -> crate::store::wp::Handle {
         crate::store::wp::Handle::on(self.db.clone())
+    }
+
+    pub(in crate::store) fn numbers(&self) -> crate::store::numbers::Handle {
+        crate::store::numbers::Handle::on(self.db.clone())
     }
 }
 

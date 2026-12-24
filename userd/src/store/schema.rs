@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Embedded SQL schema definitions for the stores: profiles and white pages.
+//! Embedded SQL schema definitions for the stores: profiles, white pages and
+//! session numbers.
 
 pub const PROFILE_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS profiles (
@@ -34,4 +35,12 @@ CREATE TABLE IF NOT EXISTS wp_records (
     first_qth       TEXT    NOT NULL DEFAULT '',
     second_qth      TEXT    NOT NULL DEFAULT ''
 );
+";
+
+pub const NUMBERS_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS session_numbers (
+    id     INTEGER PRIMARY KEY CHECK (id = 0),
+    bound  INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO session_numbers (id, bound) VALUES (0, 1);
 ";

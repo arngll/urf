@@ -306,8 +306,8 @@ leads callers to the block's first `ax25` address, so a block with a
 stationd starts `userd`, the service that knows the station's users and
 who is connected, and gives it this block together with
 `station.password_hash`.  `userd` keeps two databases, `identity.db` for
-passwords, keys and roles, and `profiles_node.db` for the profiles and
-the White Pages.  The block may be left out.
+passwords, keys and roles, and `profiles_node.db` for the profiles, the
+White Pages and the number that the next sessions are numbered from.  The block may be left out.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -27,7 +27,7 @@ impl From<Refused> for Status {
             }
             Refused::Behind => Status::resource_exhausted(why),
             Refused::Gone => Status::unavailable(why),
-            Refused::Stopped => Status::internal(why),
+            Refused::NotRecorded(_) | Refused::Stopped => Status::internal(why),
         }
     }
 }

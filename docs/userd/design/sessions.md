@@ -24,7 +24,9 @@ station is recorded while it lasts.
 
 A session has a number.  `userd` gives a new session a number one higher
 than any it has seen, so a number that a sysop reads in a list never
-comes to mean another caller while they are typing.
+comes to mean another caller while they are typing.  This holds across a
+restart of `userd` too ("When userd restarts", below), and the numbers
+stay small enough to type.
 
 ## A session lasts as long as its stream
 
@@ -117,25 +119,40 @@ The table is in memory.  When `userd` dies the streams end, and the
 programs that hold sessions open them again.  Such a program asks for
 the number the session had before, because the process that serves the
 caller has that number in its environment and cannot be given another.
-The new `userd` grants it unless another session has taken it, and
-numbers the sessions that come later above it.
+The new `userd` grants it.
+
+A new caller may arrive before a former holder has asked.  If that caller
+were given the holder's number, the holder would be refused it, and what
+its program reports would be taken for the new session.  `userd`
+therefore keeps in its store a bound that every number it has given is
+below.  It takes numbers from the store 64 at a time: it first writes the
+bound raised by 64, and only then gives the numbers below the new bound.
+The first number that a new `userd` gives is the bound it finds, so it is
+above every number given before, and a restart skips at most 64 numbers.
+Writing the bound once for each block saves a write for most sessions.
+A holder's number is normally below the bound already.  If it is not, the
+bound is raised above it before it is granted.
+
+If the bound cannot be written, the session is refused with the store's
+error, because a number that is not recorded could be given twice.  A
+holder whose number is below the bound still gets it.  When the station
+keeps its stores in memory the bound lasts only as long as the process.
+
+The bound could have been taken from the clock instead, which needs no
+store.  Such numbers are sixteen digits long, and a clock that is set
+back would repeat them.
 
 What a session was doing, and a call that it had placed, are not
 restored.  They return the next time the program reports them.  `ubbnode`
 sends what its session is doing until `userd` has accepted it, so a
 change made while `userd` was away is not lost.  A program that hears its
 session asks for that again too, and keeps asking until the session has
-been opened again.  Another session can take a number in the short time before its former holder has
-asked for it.  The former holder keeps asking and is listed again when
-the other session ends, and until then what its program reports is taken
-for the other session.  This is unlikely, because the programs ask as
-soon as their streams end and a new caller arrives later.  The callers
-are served as before in any case.
+been opened again.  The callers are served as before in any case.
 
-Keeping the table in a file was not done.  The entries describe
-processes and connections, and a file would describe those that existed
-when it was written.  The programs that hold the sessions know which
-still exist.
+Keeping the table in a file was not done, and the bound is all that is
+kept of the sessions.  The entries describe processes and connections,
+and a file would describe those that existed when it was written.  The
+programs that hold the sessions know which still exist.
 
 ## The client
 
