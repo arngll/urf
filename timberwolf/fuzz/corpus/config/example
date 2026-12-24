@@ -60,7 +60,7 @@ channel "vhf" {
 
 // UHF channel: 9600 baud G3RUH (70cm high-speed packet).
 // channel "uhf" {
-//     device "hw:2,0"
+//     device "hw:CARD=Device,DEV=0"
 //     sample-rate 48000
 //     modulation {
 //         g3ruh9600
@@ -70,7 +70,7 @@ channel "vhf" {
 
 // PSK channel: QPSK at 16 kbaud with Viterbi FEC via sound card.
 // channel "psk" {
-//     device "hw:1,0"
+//     device "hw:CARD=CODEC,DEV=0"
 //     sample-rate 48000
 //     modulation {
 //         qpsk {

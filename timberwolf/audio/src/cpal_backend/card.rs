@@ -1,5 +1,67 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt::Display;
+
+pub(super) fn with_card<T: Display>(pcm: &str, lookup: impl FnOnce(&str) -> Option<T>) -> String {
+    replace_card(pcm, lookup).unwrap_or_else(|| pcm.to_owned())
+}
+
+fn replace_card<T: Display>(pcm: &str, lookup: impl FnOnce(&str) -> Option<T>) -> Option<String> {
+    let (prefix, args) = pcm.split_once(':')?;
+    if !matches!(prefix, "hw" | "plughw") {
+        return None;
+    }
+    let (card_arg, rest) = args.split_at(args.find(',').unwrap_or(args.len()));
+    let (key, card) = match card_arg.strip_prefix("CARD=") {
+        Some(card) => ("CARD=", card),
+        None => ("", card_arg),
+    };
+    let replacement = lookup(card)?;
+    Some(format!("{prefix}:{key}{replacement}{rest}"))
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd"
+))]
+mod lookup {
+    use std::ffi::CString;
+
+    use alsa::{Card, Ctl};
+
+    pub(in crate::cpal_backend) fn number(id: &str) -> Option<i32> {
+        let id = CString::new(id).ok()?;
+        let card = Card::from_str(&id).ok()?;
+        Some(card.get_index())
+    }
+
+    pub(in crate::cpal_backend) fn id(number: &str) -> Option<String> {
+        let card = Card::new(number.parse().ok()?);
+        let info = Ctl::from_card(&card, false).ok()?.card_info().ok()?;
+        info.get_id().ok().map(str::to_owned)
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd"
+)))]
+mod lookup {
+    pub(in crate::cpal_backend) fn number(_: &str) -> Option<i32> {
+        None
+    }
+
+    pub(in crate::cpal_backend) fn id(_: &str) -> Option<String> {
+        None
+    }
+}
+
+pub(super) use lookup::{id, number};
+
 #[cfg(test)]
 mod tests {
     use super::with_card;

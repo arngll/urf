@@ -19,6 +19,22 @@ or by a host name, which `axinetd` looks up.  An `axinetd`
 has one UDP address and one modem socket, so there are three of them, one
 for each of the modems that `packetd.kdl` reaches over the Internet.
 
+Each channel in `timberwolf.kdl` has a `device`, which names the sound
+card of its radio.  ALSA knows a card by an id and by a number, and
+timberwolf accepts either: `hw:CARD=Device,DEV=0` and `hw:CARD=1,DEV=0`
+are the same device if the card with the id `Device` has the number 1.
+The kernel numbers the cards in the order it finds them, so the number
+of a USB card can change from one boot to the next.  The id is made from
+the card's name, and it survives a reboot as long as no other card has
+the same name, which is why the file uses it.
+`timberwolf --list-devices` prints the names to use.
+
+The two DigiRigs do have the same name.  The kernel gives the id
+`Device` to the one it finds first and `Device_1` to the other, so the
+two ids can change places when the machine starts.  A udev rule that sets
+the `id` attribute of each card according to the USB port it is plugged
+into gives each an id that stays its own.
+
 Each channel of an `axinetd` has one peer.  The four stations reached by
 AXUDP, KA5D-7, HB1BBS, KY2D and N3HYM, therefore each have a channel of
 the first `axinetd` and a port of their own in `packetd.kdl`, both named

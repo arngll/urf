@@ -12,6 +12,9 @@ thiserror.workspace = true
 tracing.workspace = true
 twmodem = { path = "../modem" }
 
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+alsa = "0.11"
+
 # The loom models use loom's atomics in place of std's. tools/loom.sh builds
 # them with RUSTFLAGS='--cfg timberwolf_loom'.
 [target.'cfg(timberwolf_loom)'.dependencies]

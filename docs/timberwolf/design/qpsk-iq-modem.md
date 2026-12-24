@@ -1503,7 +1503,7 @@ path:
 
 ```kdl
 channel "vhf-psk" {
-    device "hw:1,0"
+    device "hw:CARD=CODEC,DEV=0"
     sample-rate 48000
     framing "hdlc"
     modulation {
@@ -1514,6 +1514,13 @@ channel "vhf-psk" {
     }
 }
 ```
+
+`device` names the sound card as ALSA does, and the card may be given
+by its id, as here, or by its number, as in `hw:1,0`.  The kernel
+numbers the cards in the order it finds them, so the number of a USB
+card can change from one boot to the next, and the id is the better name
+for a configuration file.  `timberwolf --list-devices` prints the names
+to use.
 
 A block with no `baseband` node uses the direct path.  `"carrier"` has
 no default frequency, and the configuration is rejected if it does not

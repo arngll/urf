@@ -50,7 +50,13 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioInput>, BackendError> {
-        let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Input)?;
+        let device = find_device(
+            &self.host,
+            self.host.id(),
+            device_id,
+            DeviceDirection::Input,
+            card::number,
+        )?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels.count(),
@@ -92,7 +98,13 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioOutput>, BackendError> {
-        let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Output)?;
+        let device = find_device(
+            &self.host,
+            self.host.id(),
+            device_id,
+            DeviceDirection::Output,
+            card::number,
+        )?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels.count(),
@@ -135,20 +147,26 @@ impl AudioBackend for CpalBackend {
     }
 
     fn list_devices(&self) -> Vec<DeviceInfo> {
-        self.host
-            .devices()
-            .into_iter()
-            .flatten()
-            .filter_map(|dev| {
-                Some(DeviceInfo {
-                    id: dev.id().ok()?.id().to_owned(),
-                    name: dev.description().map(|d| d.name().to_owned()).unwrap_or_default(),
-                    is_input: dev.supports_input(),
-                    is_output: dev.supports_output(),
-                })
-            })
-            .collect()
+        listed_devices(&self.host, card::id)
     }
+}
+
+fn listed_devices<H: HostTrait>(
+    host: &H,
+    card_id: impl Fn(&str) -> Option<String>,
+) -> Vec<DeviceInfo> {
+    host.devices()
+        .into_iter()
+        .flatten()
+        .filter_map(|dev| {
+            Some(DeviceInfo {
+                id: card::with_card(dev.id().ok()?.id(), &card_id),
+                name: dev.description().map(|d| d.name().to_owned()).unwrap_or_default(),
+                is_input: dev.supports_input(),
+                is_output: dev.supports_output(),
+            })
+        })
+        .collect()
 }
 
 /// The receive side: the cpal callback pushes samples and the processing
@@ -310,10 +328,11 @@ fn find_device<H: HostTrait>(
     host_id: cpal::HostId,
     id: &str,
     direction: DeviceDirection,
+    card_number: impl FnOnce(&str) -> Option<i32>,
 ) -> Result<H::Device, BackendError> {
     match id {
         "default" => default_device(host, direction),
-        _ => named_device(host, host_id, id),
+        _ => named_device(host, host_id, id, card_number),
     }
 }
 
@@ -332,8 +351,10 @@ fn named_device<H: HostTrait>(
     host: &H,
     host_id: cpal::HostId,
     id: &str,
+    card_number: impl FnOnce(&str) -> Option<i32>,
 ) -> Result<H::Device, BackendError> {
-    if let Some(device) = host.device_by_id(&cpal::DeviceId::new(host_id, id)) {
+    let numbered = card::with_card(id, card_number);
+    if let Some(device) = host.device_by_id(&cpal::DeviceId::new(host_id, numbered)) {
         return Ok(device);
     }
     host.devices()
