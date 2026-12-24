@@ -614,6 +614,95 @@ channel "kiss" { route "n7lem" kiss listen "tcp0" "n3hym.example.net"; }
     assert_eq!(closed.expect("the connection is closed").unwrap(), 0);
 }
 
+const OPEN: &str = r#"
+socket "udp" bind udp "*" 0
+channel "link" { route "*" udp "udp" "*"; }
+"#;
+
+#[tokio::test]
+async fn a_strangers_frame_is_heard_and_answered_in_either_family() {
+    let axinetd = started(&file(OPEN), no_names());
+    let mut heard = hearing(&axinetd).await;
+    let port = receiving_on(&axinetd).port();
+    let n7lem = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let vk2dot = UdpSocket::bind("[::1]:0").await.unwrap();
+
+    let called = ui("KZ2X", "N7LEM", &[]);
+    n7lem.send_to(&with_trailer(&called), (loopback(1), port)).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, called);
+    let called = ui("KZ2X", "VK2DOT", &[]);
+    vk2dot.send_to(&with_trailer(&called), (Ipv6Addr::LOCALHOST, port)).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, called);
+
+    let frames = ["N7LEM", "VK2DOT", "NODES"].map(|dst| ui(dst, "KZ2X", &[]));
+    for frame in &frames {
+        assert!(transmitted(&axinetd, frame).await.accepted);
+    }
+    let [to_n7lem, to_vk2dot, nodes] = frames.map(|frame| with_trailer(&frame));
+    assert_eq!(received(&n7lem).await, to_n7lem);
+    assert_eq!(received(&n7lem).await, nodes);
+    assert_eq!(received(&vk2dot).await, to_vk2dot);
+    assert_eq!(received(&vk2dot).await, nodes);
+}
+
+#[tokio::test]
+async fn a_strangers_frame_is_dropped_on_a_socket_with_no_route_from_anywhere() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stranger = UdpSocket::bind((loopback(2), 0)).await.unwrap();
+    let link = [("link", Address::Ip(peer.local_addr().unwrap()))];
+    let axinetd = over_udp(&link, &no_names());
+    let mut heard = hearing(&axinetd).await;
+
+    let at = receiving_on(&axinetd);
+    stranger.send_to(&with_trailer(b"from a stranger"), at).await.unwrap();
+    peer.send_to(&with_trailer(b"from the peer"), at).await.unwrap();
+    assert_eq!(next(&mut heard).await.payload, b"from the peer".to_vec());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_of_strangers_has_nobody_to_send_to_before_one_is_heard_and_after_an_hour() {
+    let axinetd = started(&file(OPEN), no_names());
+    let mut heard = hearing(&axinetd).await;
+    let nodes = ui("NODES", "KZ2X", &[]);
+    let nobody = (false, "the channel has no address to send to".to_owned());
+    let answer = transmitted(&axinetd, &nodes).await;
+    assert_eq!((answer.accepted, answer.error), nobody);
+
+    let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let at = (loopback(1), receiving_on(&axinetd).port());
+    stranger.send_to(&with_trailer(&ui("KZ2X", "N7LEM", &[])), at).await.unwrap();
+    heard.next().await.unwrap().unwrap();
+    assert!(transmitted(&axinetd, &nodes).await.accepted);
+
+    tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+    let answer = transmitted(&axinetd, &nodes).await;
+    assert_eq!((answer.accepted, answer.error), nobody);
+}
+
+#[tokio::test]
+async fn a_connection_from_anywhere_is_taken_by_the_route_from_anywhere() {
+    let config = file(
+        r#"
+socket "tcp0" bind tcp "127.0.0.1" 0
+channel "kw1u" { route "kw1u" tcp listen  "tcp0" "127.0.0.1"; }
+channel "kiss" { route "*"    kiss listen "tcp0" "*"; }
+"#,
+    );
+    let axinetd = started(&config, no_names());
+    let at = axinetd.listeners.at("tcp0").unwrap();
+    let mut heard = hearing(&axinetd).await;
+
+    let mut stranger = calling(loopback(2), at).await;
+    stranger.write_all(&fended(&Framing::Kiss.body(b"from a stranger"))).await.unwrap();
+    let frame = next(&mut heard).await;
+    assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("kiss", &b"from a stranger"[..]));
+
+    let mut kw1u = calling(loopback(1), at).await;
+    kw1u.write_all(&fended(&Framing::Trailer.body(b"from KW1U"))).await.unwrap();
+    let frame = next(&mut heard).await;
+    assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("kw1u", &b"from KW1U"[..]));
+}
+
 #[test]
 fn a_host_name_is_the_same_in_any_case() {
     assert_eq!("KW1U.net".parse::<HostName>(), "kw1u.net".parse::<HostName>());

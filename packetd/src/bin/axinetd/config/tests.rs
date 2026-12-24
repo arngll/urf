@@ -22,6 +22,11 @@ channel "inet" {
 
 channel "f6bvp" {
     route "f6bvp" udp "udp0" "2001:db8::1" 10096
+    route "*"     udp "udp0" "*"
+}
+
+channel "kiss" {
+    route "*" kiss listen "tcp0" "*"
 }
 "#;
 
@@ -69,7 +74,9 @@ fn check_says_what_was_read() {
          channel inet route GB7XYZ: tcp connect to gb7xyz.example.net:8093\n\
          channel inet route GB7ZYX: tcp listen on tcp0 for gb7zyx.ampr.org\n\
          channel inet route N7LEM: kiss listen on tcp0 for 192.0.2.9\n\
-         channel f6bvp route F6BVP: udp to [2001:db8::1]:10096 from udp0"
+         channel f6bvp route F6BVP: udp to [2001:db8::1]:10096 from udp0\n\
+         channel f6bvp route *: udp to and from anyone on udp0\n\
+         channel kiss route *: kiss listen on tcp0 for anyone"
     );
 }
 
@@ -315,4 +322,47 @@ fn a_socket_of_every_address_has_both_families_and_one_of_an_address_has_its_own
     assert_eq!(Bind::Every { port: 10093 }.families(), Families::Both);
     assert_eq!(one("127.0.0.1:10093"), Families::V4);
     assert_eq!(one("[::1]:10093"), Families::V6);
+}
+
+#[test]
+fn a_second_route_from_anywhere_on_a_socket_is_refused() {
+    let anyone = "route \"*\" tcp listen \"tcp0\" \"*\"";
+    assert_eq!(
+        refused_socket(&format!("channel \"b\" {{ {anyone}; }}\nchannel \"c\" {{ {anyone}; }}")),
+        "channel \"c\" route \"*\" socket \"tcp0\" = \"*\": \
+         already on channel \"b\" from this socket"
+    );
+    let input = with_routes("route \"*\" udp \"udp0\" \"*\"");
+    assert_eq!(
+        refusal(&format!("{input}channel \"c\" {{ route \"*\" udp \"udp0\" \"*\"; }}")),
+        "channel \"c\" route \"*\" socket \"udp0\" = \"*\": \
+         already on channel \"b\" from this socket"
+    );
+}
+
+#[test]
+fn a_route_from_anywhere_that_names_a_station_is_refused() {
+    assert_eq!(
+        refused_route("route \"n7lem\" udp \"udp0\" \"*\""),
+        "channel \"b\" route = \"n7lem\": \
+         a route whose host is \"*\" has no station to name, so its name is \"*\""
+    );
+}
+
+#[test]
+fn a_route_from_anywhere_with_a_port_number_is_refused() {
+    assert_eq!(
+        refused_route("route \"*\" udp \"udp0\" \"*\" 10093"),
+        "channel \"b\" route \"*\" udp = \"10093\": \
+         a route whose host is \"*\" has no port number"
+    );
+}
+
+#[test]
+fn a_connection_to_anywhere_is_refused() {
+    assert_eq!(
+        refused_route("route \"*\" tcp connect \"*\" 10093"),
+        "channel \"b\" route \"*\" tcp connect = \"*\": \
+         the host is not an IP address or a DNS name"
+    );
 }

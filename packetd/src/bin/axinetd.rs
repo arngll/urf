@@ -87,6 +87,10 @@ mod peer;
 mod routes;
 #[path = "axinetd/sockets.rs"]
 mod sockets;
+#[path = "axinetd/stations.rs"]
+mod stations;
+#[path = "axinetd/strangers.rs"]
+mod strangers;
 #[cfg(test)]
 #[path = "axinetd/testing.rs"]
 mod testing;
