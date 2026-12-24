@@ -23,6 +23,9 @@ fn a_status_is_a_lost_connection_a_lost_registration_an_ended_object_or_a_refusa
 }
 
 #[cfg(feature = "full")]
+mod handing;
+
+#[cfg(feature = "full")]
 mod recording {
     use std::time::Duration;
 
@@ -207,7 +210,7 @@ mod calling {
         Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::IP)]).unwrap()
     }
 
-    fn established() -> ax25::Established {
+    pub(super) fn established() -> ax25::Established {
         ax25::Established {
             remote: id("W1AW-5"),
             local: id("KZ2X-7"),
@@ -421,7 +424,7 @@ mod calling {
         ));
     }
 
-    fn caller() -> ax25::Caller {
+    pub(super) fn caller() -> ax25::Caller {
         ax25::Caller {
             remote: id("W1AW-5"),
             local: id("KZ2X-7"),
@@ -608,7 +611,7 @@ mod netrom_calls {
         Handle::register(crate::dial::dial(&address).await.unwrap()).await.unwrap()
     }
 
-    fn kz2x() -> Identity {
+    pub(super) fn kz2x() -> Identity {
         let own_addresses = [id("KZ2X-3")].into();
         let node = netrom::Node { address: id("KZ2X"), alias: None, own_addresses };
         Identity { netrom: Some(node), ..Default::default() }
@@ -641,7 +644,7 @@ mod netrom_calls {
         NeighborLinked { neighbor: id("N0CALL"), link }
     }
 
-    fn established() -> netrom::Established {
+    pub(super) fn established() -> netrom::Established {
         netrom::Established {
             remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
             local: netrom::Address { node: id("KZ2X"), user: id("KZ2X-3") },
@@ -766,7 +769,7 @@ mod netrom_calls {
         ));
     }
 
-    fn caller() -> netrom::Caller {
+    pub(super) fn caller() -> netrom::Caller {
         netrom::Caller {
             remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
             local: id("KZ2X-3"),
@@ -833,7 +836,7 @@ mod rose_calls {
         Station { address: Address::parse_str(digits).unwrap(), ax25: id("IP") }
     }
 
-    fn identity() -> Identity {
+    pub(super) fn identity() -> Identity {
         let Station { address, .. } = at("2403110100");
         let node = Node {
             ax25: id("KZ2X-1"),
@@ -859,7 +862,7 @@ mod rose_calls {
         NeighborLinked { neighbor: id("W1AW"), link }
     }
 
-    fn established() -> rose::Established {
+    pub(super) fn established() -> rose::Established {
         rose::Established {
             remote: at("2403110200").into(),
             local: at("2403110100").into(),

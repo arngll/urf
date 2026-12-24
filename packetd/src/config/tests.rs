@@ -445,7 +445,8 @@ fn unaudited_address(sessions: &str, modem: &str) -> String {
 #[test]
 fn an_address_names_its_kind() {
     let cfg = addressed("address tcp \"::1\" 60052", MODEM_URL);
-    assert_eq!(cfg.sessions, Some(urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap())));
+    let address = urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap());
+    assert_eq!(cfg.sessions, Some(Sessions { address, descriptors: None }));
     assert_eq!(
         cfg.modems["tw"].address,
         "http://127.0.0.1:50051".parse::<urf::dial::Address>().unwrap()
@@ -454,7 +455,8 @@ fn an_address_names_its_kind() {
         "address unix \"/run/packetd/sessions.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
     );
-    assert_eq!(cfg.sessions, Some(urf::listen::Listen::Unix("/run/packetd/sessions.sock".into())));
+    let address = urf::listen::Listen::Unix("/run/packetd/sessions.sock".into());
+    assert_eq!(cfg.sessions, Some(Sessions { address, descriptors: None }));
     assert_eq!(
         cfg.modems["tw"].address,
         urf::dial::Address::Unix("/run/timberwolf/modem.sock".into())
@@ -533,6 +535,27 @@ fn a_station_with_no_clients_names_no_sessions_socket() {
             "modem tw: http://127.0.0.1:50051",
             "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC",
         ]
+    );
+}
+
+#[test]
+fn a_station_may_name_the_socket_descriptors_are_passed_on() {
+    let named = |descriptors: &str| format!("{SESSIONS_TCP}\n    {descriptors}");
+    let socket = "descriptors unix \"/run/packetd/descriptors.sock\"";
+    let config = addressed(&named(socket), MODEM_URL);
+    let sessions = config.sessions.as_ref().unwrap();
+    assert_eq!(sessions.descriptors, "/run/packetd/descriptors.sock".parse().ok());
+    assert_eq!(
+        config.summary()[2..4],
+        ["sessions: tcp 127.0.0.1:50052", "descriptors: unix /run/packetd/descriptors.sock"]
+    );
+    assert_eq!(
+        unaudited_address(&named("descriptors tcp \"127.0.0.1\" 50053"), MODEM_URL),
+        "sessions descriptors = \"tcp\": expected unix \"/path\""
+    );
+    assert_eq!(
+        unaudited_address(&named(&format!("{socket}\n    {socket}")), MODEM_URL),
+        "sessions descriptors = \"unix\": descriptors are passed on one socket"
     );
 }
 

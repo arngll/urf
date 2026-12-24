@@ -28,9 +28,15 @@ async fn a_ringing_call_is_held_until_it_ends() {
     let (_registration, table) = table();
     let remote = netrom::Address { node: id("W1AW"), user: id("N7LEM") };
     let caller = netrom::Caller { remote, local: id("KZ2X"), window: 4, through: through() };
-    let (handle, _mailbox) = ringing::mailbox::<Netrom>(caller, Number(9));
+    let rang = Arc::new(ringing::Rang::<Netrom> {
+        client: Number(1),
+        name: netrom::Name::CallsOnly,
+        caller,
+        since: jiff::Timestamp::UNIX_EPOCH,
+    });
+    let (handle, _mailbox) = ringing::mailbox(rang, Some(Number(9)));
     let (_, number) = table.ring(Number(1), handle).unwrap();
-    assert_eq!(table.ringing(number).unwrap().endpoint(), Number(9));
+    assert_eq!(table.ringing(number).unwrap().endpoint(), Some(Number(9)));
     table.forget_ringing(number);
     assert_eq!(table.ringing(number).err(), Some(Refused::Ended));
 }

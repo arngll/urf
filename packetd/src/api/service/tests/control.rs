@@ -28,7 +28,7 @@ fn waiting_without_sessions() -> Station {
 }
 
 impl Station {
-    async fn serves_clients(&self) -> Result<station_wire::Step, Status> {
+    pub(super) async fn serves_clients(&self) -> Result<station_wire::Step, Status> {
         let reply = self.service.serve_clients(Request::new(v1::ServeClientsRequest {})).await?;
         Ok(reply.into_inner().into())
     }
@@ -223,7 +223,8 @@ async fn a_client_socket_that_cannot_be_bound_is_refused_with_the_systems_reason
     let blocked = station.dir.path().join("blocked");
     std::fs::write(&blocked, b"").unwrap();
     let at = Listen::Unix(blocked.join(CLIENTS));
-    let clients = ClientSocket::at(Some(at.clone()), HealthReporter::new());
+    let sessions = Sessions { address: at.clone(), descriptors: None };
+    let clients = ClientSocket::at(Some(sessions), HealthReporter::new());
     let (switch, stack) = (station.switch.clone(), Arc::clone(&station.stack));
     station.service = Service::start(switch, stack, Timers::elapsing(), clients).unwrap();
 

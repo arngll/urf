@@ -457,6 +457,7 @@ fn each_reason_packetd_refuses_a_request_for_is_an_errno() {
         (ErrorReason::Stopping, Errno::NETDOWN),
         (ErrorReason::ConfigurationChanged, Errno::PROTO),
         (ErrorReason::AlreadyOpen, Errno::PROTO),
+        (ErrorReason::NoDescriptorSocket, Errno::PROTO),
     ];
     for (reason, errno) in cases {
         assert_eq!(errno_of(&refused(reason)), errno, "{reason:?}");

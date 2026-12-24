@@ -274,6 +274,10 @@ impl<P: Spoken> Listening<P> {
 }
 
 impl<P: Spoken> Taken<P> {
+    pub fn answered(client: Handle, circuit: Circuit<P>) -> Self {
+        Self { circuit, client, endpoint: None }
+    }
+
     /// A line of text down the circuit.
     pub async fn say(&self, text: &str) {
         self.write(&format!("{text}\r")).await;

@@ -21,8 +21,8 @@ use crate::wire::ax25;
 use crate::wire::calls::{
     Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
-    Endpoint, EndpointStatus, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol, Reject,
-    Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
+    Endpoint, EndpointStatus, Figures, HandedCall, ListenEvent, Netrom, Offered, Outcome, Protocol,
+    Reject, Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
 };
 use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
@@ -716,21 +716,25 @@ fn ringing<P: Sample>() -> impl Strategy<Value = Ringing<P>> {
     opaque().prop_map(Ringing::new)
 }
 
-pub(super) fn any_listen_event<P: Sample>() -> impl Strategy<Value = ListenEvent<P>> {
-    let ring = (ringing(), any::<u64>(), P::caller()).prop_map(|(ringing, number, caller)| Ring {
+fn any_ring<P: Sample>() -> impl Strategy<Value = Ring<P>> {
+    (ringing(), any::<u64>(), P::caller()).prop_map(|(ringing, number, caller)| Ring {
         ringing,
         number,
         caller,
-    });
+    })
+}
+
+pub(super) fn any_listen_event<P: Sample>() -> impl Strategy<Value = ListenEvent<P>> {
     let mut arms = vec![
         any::<u64>().prop_map(ListenEvent::Dropped).boxed(),
         any_port().prop_map(ListenEvent::PortChanged).boxed(),
-        ring.prop_map(ListenEvent::Ring).boxed(),
+        any_ring().prop_map(ListenEvent::Ring).boxed(),
         ringing().prop_map(ListenEvent::Unanswered).boxed(),
         (ringing(), any_cause(P::ended()))
             .prop_map(|(ringing, cause)| ListenEvent::Abandoned(ringing, cause))
             .boxed(),
         P::caller().prop_map(ListenEvent::Refused).boxed(),
+        ringing().prop_map(ListenEvent::Handed).boxed(),
     ];
     arms.extend(P::packets().into_iter().map(|p| p.prop_map(ListenEvent::Received).boxed()));
     Union::new(arms)
@@ -1132,10 +1136,18 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
 }
 
 pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
-    (opaque(), any::<[u8; 16]>()).prop_map(|(client, instance)| Registered {
-        client: Client::new(client).unwrap(),
-        instance: Instance(instance),
-    })
+    let handed = prop_oneof![
+        any_ring().prop_map(HandedCall::Ax25),
+        any_ring().prop_map(HandedCall::Netrom),
+        any_ring().prop_map(HandedCall::Rose),
+    ];
+    (opaque(), any::<[u8; 16]>(), prop::option::of(handed)).prop_map(
+        |(client, instance, handed)| Registered {
+            client: Client::new(client).unwrap(),
+            instance: Instance(instance),
+            handed,
+        },
+    )
 }
 
 fn identity() -> impl Strategy<Value = Identity> {

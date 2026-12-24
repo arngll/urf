@@ -2,7 +2,7 @@
 
 use tokio::net::UnixStream;
 use tokio::sync::watch;
-use urf::dial::{self, SocketPath};
+use urf::dial;
 use urf::listen::Socket;
 use urf::packet::{
     Arrival, Circuit, Closed, Control, Dialing, Error, Gone, Handle, NotConnected, Received, Rung,
@@ -127,7 +127,7 @@ pub(super) fn n7lem() -> ax25::Name {
     ax25("N7LEM").name
 }
 
-fn here() -> ax25::Dial {
+pub(super) fn here() -> ax25::Dial {
     ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw() }
 }
 

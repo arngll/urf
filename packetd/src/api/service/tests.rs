@@ -14,6 +14,7 @@ use tonic_health::server::HealthReporter;
 use urf::codec::ax25::{Frame, Unnumbered};
 use urf::codec::netrom::nodes::Nodes;
 use urf::codec::rose::packet::Lci;
+use urf::dial::SocketPath;
 use urf::listen::Listen;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
@@ -31,6 +32,8 @@ use super::super::client_socket::ClientSocket;
 use super::super::rings::Rings;
 use super::super::route;
 use super::*;
+use crate::acks::Elapsing;
+use crate::config::Sessions;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
@@ -42,6 +45,7 @@ mod client;
 mod control;
 mod dama;
 mod digipeater;
+mod handing;
 mod info;
 mod modes;
 mod monitor;
@@ -56,13 +60,14 @@ const UHF: port::Num = port::num(2);
 const SOON: Duration = Duration::from_secs(5);
 const CLIENTS: &str = "clients.sock";
 const CONTROL: &str = "control.sock";
+const DESCRIPTORS: &str = "descriptors.sock";
 
 type Started = mpsc::UnboundedReceiver<(Duration, oneshot::Sender<()>)>;
 
 struct Manual(mpsc::UnboundedSender<(Duration, oneshot::Sender<()>)>);
 
 impl Timer for Manual {
-    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    fn elapse(&self, after: Duration) -> Elapsing {
         let (fire, fired) = oneshot::channel();
         let _ = self.0.send((after, fire));
         Box::pin(async move {
@@ -109,7 +114,10 @@ fn waiting_station_over(
     has_sessions: bool,
 ) -> Station {
     let dir = tempfile::tempdir().unwrap();
-    let sessions = has_sessions.then(|| Listen::Unix(dir.path().join(CLIENTS)));
+    let sessions = has_sessions.then(|| Sessions {
+        address: Listen::Unix(dir.path().join(CLIENTS)),
+        descriptors: Some(SocketPath::new(dir.path().join(DESCRIPTORS)).unwrap()),
+    });
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, _uhf) = crossbeam_channel::unbounded();
@@ -437,6 +445,7 @@ async fn registering_names_the_client_once_and_every_other_request_needs_one() {
     let mut registration = station.service.register(request).await.unwrap().into_inner();
     let registered = Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap();
     assert_eq!(registered.instance, station.service.0.clients.instance());
+    assert_eq!(registered.handed, None);
     assert!(registration.next().now_or_never().is_none(), "it stays open and says no more");
     let request = Request::new(v1::BindRequest { protocol: None });
     let refused = station.service.bind(request).await.unwrap_err();

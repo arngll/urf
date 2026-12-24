@@ -557,7 +557,8 @@ impl Unconnected {
                 | Arrival::PortChanged(_)
                 | Arrival::Unanswered(_)
                 | Arrival::Abandoned(..)
-                | Arrival::Refused(_) => {}
+                | Arrival::Refused(_)
+                | Arrival::Handed(_) => {}
             }
         }
     }
@@ -868,7 +869,8 @@ impl<P: Calls> Listener<P> {
                 | Arrival::PortChanged(_)
                 | Arrival::Unanswered(_)
                 | Arrival::Abandoned(..)
-                | Arrival::Refused(_) => {}
+                | Arrival::Refused(_)
+                | Arrival::Handed(_) => {}
             }
         };
         rung.answer(Settings::default()).await.expect("the call is answered")

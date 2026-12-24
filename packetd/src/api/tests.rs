@@ -12,6 +12,8 @@ fn a_refusal_is_the_status_the_interface_gives_it() {
         (Refused::StaleInstance, ErrorReason::StaleInstance, Code::FailedPrecondition),
         (Refused::UnknownDescriptor, ErrorReason::UnknownDescriptor, Code::NotFound),
         (Refused::Ended, ErrorReason::Ended, Code::NotFound),
+        (Refused::NoDescriptorSocket, ErrorReason::NoDescriptorSocket, Code::FailedPrecondition),
+        (Refused::NoRoom, ErrorReason::NoRoom, Code::ResourceExhausted),
     ];
     for (refused, reason, code) in expected {
         let status = Status::from(refused);

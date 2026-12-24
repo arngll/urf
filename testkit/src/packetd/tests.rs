@@ -31,6 +31,18 @@ fn a_station_names_the_two_sockets_it_is_given_in_their_own_blocks() {
 }
 
 #[test]
+fn a_station_names_the_socket_descriptors_are_passed_on_beside_the_one_for_sessions() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let station = Station::new("N7LEM", &modem)
+        .counting_retries_as_the_sdl_does()
+        .descriptors_at(Path::new("/tmp/a-descriptors.sock"));
+    assert_eq!(
+        station.to_kdl(Path::new("/tmp/a-control.sock"), Path::new("/tmp/a.sock")),
+        "control {\n    address unix \"/tmp/a-control.sock\"\n}\n\nsessions {\n    address unix \"/tmp/a.sock\"\n    descriptors unix \"/tmp/a-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address unix \"/tmp/ether.sock\"\n}\n\n"
+    );
+}
+
+#[test]
 fn a_station_counting_retries_as_the_sdl_does_has_no_node_block() {
     let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
     let station = Station::new("N7LEM", &modem).counting_retries_as_the_sdl_does();
