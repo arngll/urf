@@ -354,7 +354,10 @@ impl Bbs {
             attachments,
         };
         match self.messages.submit(delivery) {
-            Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(id)),
+            Ok(Accepted::Stored(id)) => {
+                self.mark_seen(id);
+                Ok(SendResult::Saved(id))
+            }
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
