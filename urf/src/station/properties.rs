@@ -5,6 +5,7 @@ use proptest::sample::select;
 use station_api::v1;
 
 use super::conference::{Conference, Kind};
+use super::lookup::Service;
 use super::tty::{Delivered, Terminal, Written};
 use crate::transport::Protocol;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
@@ -68,6 +69,26 @@ proptest! {
         if let Ok(wire) = v1::Kind::try_from(number) {
             let named = (wire != v1::Kind::Unspecified).then_some(wire);
             prop_assert_eq!(Kind::try_from(wire).ok().map(v1::Kind::from), named);
+        }
+    }
+
+    #[test]
+    fn a_service_comes_back(
+        service in select(vec![
+            Service::Userd,
+            Service::Messagesd,
+            Service::Chatd,
+            Service::Packetd,
+        ]),
+    ) {
+        prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
+    }
+
+    #[test]
+    fn only_an_unspecified_service_is_refused(number in -1i32..16) {
+        if let Ok(wire) = v1::Service::try_from(number) {
+            let named = (wire != v1::Service::Unspecified).then_some(wire);
+            prop_assert_eq!(Service::try_from(wire).ok().map(v1::Service::from), named);
         }
     }
 

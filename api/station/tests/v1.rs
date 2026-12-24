@@ -338,7 +338,16 @@ fn a_session_names_its_caller_protocol_service_pid_arrival_doing_and_placed_call
 }
 
 #[test]
+fn a_lookup_names_a_service_and_is_answered_with_its_address() {
+    let find = v1::FindRequest { service: v1::Service::Chatd.into() };
+    assert_eq!(find.encode_to_vec(), [0x08, 3]);
+    round_trip(&find);
+    round_trip(&v1::FindReply { address: "unix:/run/urf/chatd.sock".into() });
+}
+
+#[test]
 fn the_services_are_named_in_their_package() {
+    assert_eq!(v1::lookup_server::SERVICE_NAME, "station.v1.Lookup");
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
     assert_eq!(v1::conferences_server::SERVICE_NAME, "station.v1.Conferences");
     assert_eq!(v1::call_server::SERVICE_NAME, "station.v1.Call");

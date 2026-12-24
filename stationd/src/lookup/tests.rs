@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: ISC
+
+use station_api::v1;
+use tonic::Code;
+
+use super::Directory;
+use urf::dial::Address;
+use urf::station::lookup::Service;
+
+async fn asking(directory: Directory) -> urf::station::Socket {
+    urf::test_util::station_socket(
+        tonic::transport::Server::builder()
+            .add_service(v1::lookup_server::LookupServer::new(directory)),
+    )
+    .await
+}
+
+fn refused<T: std::fmt::Debug>(answer: Result<T, urf::station::Error>) -> (Code, String) {
+    match answer {
+        Err(urf::station::Error::Status(status)) => (status.code(), status.message().to_owned()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_service_the_station_runs_is_found_and_another_is_refused_by_name() {
+    let userd = Address::Unix("/run/urf/userd.sock".into());
+    let packetd: Address = "http://127.0.0.1:50052".parse().unwrap();
+    let directory =
+        [(Service::Userd, userd.clone()), (Service::Packetd, packetd.clone())].into_iter();
+    let lookup = asking(directory.collect()).await.lookup();
+    assert_eq!(lookup.find(Service::Userd).await.unwrap(), userd);
+    assert_eq!(lookup.find(Service::Packetd).await.unwrap(), packetd);
+    assert_eq!(
+        refused(lookup.find(Service::Messagesd).await),
+        (Code::NotFound, "this station does not run messagesd".to_owned())
+    );
+    assert_eq!(
+        refused(lookup.find(Service::Chatd).await),
+        (Code::NotFound, "this station does not run chatd".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_request_that_names_no_service_is_refused() {
+    let socket = asking(Directory::default()).await;
+    let mut client = v1::lookup_client::LookupClient::new(socket.channel());
+    for service in [0, 99] {
+        let status = client.find(v1::FindRequest { service }).await.unwrap_err();
+        assert_eq!(
+            (status.code(), status.message()),
+            (Code::InvalidArgument, "the request names no service")
+        );
+    }
+}
