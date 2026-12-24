@@ -59,12 +59,17 @@ fn beside(program: &str) -> anyhow::Result<PathBuf> {
 
 fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
-    let userd =
-        Program { service: Service::Userd, path: beside("userd")?, stanza: sc.userd_stanza() };
+    let userd = Program {
+        service: Service::Userd,
+        path: beside("userd")?,
+        stanza: sc.userd_stanza(),
+        takes_descriptors: false,
+    };
     let messagesd = Program {
         service: Service::Messagesd,
         path: beside("messagesd")?,
         stanza: sc.messagesd_stanza(),
+        takes_descriptors: false,
     };
     let sockets = sc.storage.socket_dir();
     Supervisor::start(&sockets, vec![userd, messagesd], packetd, &sc.telemetry)

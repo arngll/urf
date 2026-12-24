@@ -22,6 +22,9 @@ depends on which program happened to start first.
   ([session-manager](session-manager.md) 4.4).
 - **Descriptor 4 is the service's listening socket.**  The service
   accepts connections on it and never binds an address of its own.
+- **Descriptor 5 is a socket on which stationd passes it connections**,
+  if the service is one that takes them ("Passing a connection to a
+  running service", below).
 - **Standard input is the service's own block of the station's
   configuration**, as KDL text, and then end of file.  There is one
   configuration file and stationd is the only program that opens it for
@@ -33,10 +36,11 @@ depends on which program happened to start first.
   that `urf::telemetry` reads.
 
 Every service does the same things with these, and `urf::service` does
-them.  `Service::started` takes both descriptors, reads the block and
-sets up logging and the signal handlers.  `Service::serve` serves a
+them.  `Service::started` takes the first two descriptors, reads the
+block and sets up logging and the signal handlers.  `Service::passed`
+takes the third.  `Service::serve` serves a
 tonic router on the listening socket until the service is told to stop.
-A service's `main` is those two calls and whatever is particular to the
+A service's `main` is these calls and whatever is particular to the
 service in between.  The module is in `urf` and not in a crate of its
 own because it consists of parts of `urf` (the station socket, KDL,
 telemetry, signals and listening) and knows nothing of any service.
@@ -69,6 +73,44 @@ stationd makes the directory for its own user alone, which is what keeps
 other users of the host from calling a service.  A socket file that an
 earlier run left is replaced.  The databases' directory was not used,
 because `station.storage` may be `":memory:"`, which names no directory.
+
+## Passing a connection to a running service
+
+stationd listens for the station, so some connections reach stationd
+that a service is to serve.  A program that is started for one
+connection inherits it.  A service is already running when the
+connection arrives, so the open descriptor has to be sent to it, which
+is what `SCM_RIGHTS` on a Unix-domain socket does.
+
+A service that takes descriptors is therefore started with one more
+socket, on descriptor 5, and stationd keeps the other end.  For each
+connection stationd writes a record of eight bytes, which is a number,
+and the descriptor goes with it.  The number says what the connection is
+for, and what each number means is between stationd and that service.
+Everything else that the service needs to know it learns from the
+connection.  The record is the one that packetd and its clients use to
+pass a connection (`urf::handover`).  Nothing is sent back.
+
+`urf::service::passing` has the two ends.  The service's end,
+`Passed::next`, waits for the next record and its descriptor.  A record
+that comes with no descriptor is logged and skipped, since there is
+nothing to serve, and the record after it is read as usual.
+
+stationd's end is `supervisor::Passer`, which `Supervisor::passer` gives
+for a service that takes descriptors.  It stays good when the service is
+restarted, because the supervisor makes a new pair of sockets each time
+it starts the program and the `Passer` uses the newest.  While the
+program is not running there is no socket and passing fails at once.
+Connections are not kept for the next process, as they are in the
+listening socket's queue, because a caller whose call is ringing should
+be turned away and not left to wait for a service that may not come
+back.  Passing also fails if the service has stopped reading and the
+socket is full, so stationd never waits for a service here.
+
+Once a record has been written, stationd has no more to do with the
+connection.  If the service dies before it reads the record, the kernel
+closes the descriptor with the socket, and the far end sees its
+connection close.
 
 ## Starting and restarting
 

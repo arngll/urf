@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -14,6 +16,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::lookup::Directory;
 use urf::dial::Address;
 use urf::retry::Backoff;
+use urf::service::{Inherited, passing};
 use urf::station::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 
@@ -48,6 +51,37 @@ pub struct Program {
     pub service: Service,
     pub path: PathBuf,
     pub stanza: String,
+    pub takes_descriptors: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Passer(Arc<Mutex<Option<passing::Passer>>>);
+
+impl Passer {
+    pub fn pass(&self, number: u64, connection: OwnedFd) -> std::io::Result<()> {
+        match self.running().as_ref() {
+            Some(running) => running.pass(number, connection.as_fd()),
+            None => Err(std::io::ErrorKind::NotConnected.into()),
+        }
+    }
+
+    fn running(&self) -> MutexGuard<'_, Option<passing::Passer>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn open(&self) -> std::io::Result<(Passing, OwnedFd)> {
+        let (passer, passed) = passing::pair()?;
+        *self.running() = Some(passer);
+        Ok((Passing(self.clone()), passed))
+    }
+}
+
+struct Passing(Passer);
+
+impl Drop for Passing {
+    fn drop(&mut self) {
+        *self.0.running() = None;
+    }
 }
 
 struct Listening {
@@ -74,6 +108,8 @@ pub struct Supervisor {
 }
 
 struct Running {
+    service: Service,
+    passer: Option<Passer>,
     stopping: CancellationToken,
     supervised: tokio::task::JoinHandle<()>,
 }
@@ -101,6 +137,7 @@ impl Supervisor {
             .into_iter()
             .map(|Listening { program, listener, .. }| {
                 Supervised {
+                    passer: program.takes_descriptors.then(Passer::default),
                     program,
                     listener,
                     directory: directory.clone(),
@@ -116,8 +153,12 @@ impl Supervisor {
         &self.directory
     }
 
+    pub fn passer(&self, service: Service) -> Option<Passer> {
+        self.services.iter().find(|running| running.service == service)?.passer.clone()
+    }
+
     pub async fn stop(self) {
-        for Running { stopping, supervised } in self.services.into_iter().rev() {
+        for Running { stopping, supervised, .. } in self.services.into_iter().rev() {
             stopping.cancel();
             let _ = supervised.await;
         }
@@ -139,6 +180,7 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
 
 struct Supervised {
     program: Program,
+    passer: Option<Passer>,
     listener: UnixListener,
     directory: Directory,
     environment: Environment,
@@ -148,14 +190,16 @@ struct Process {
     child: Child,
     since: Instant,
     _station: DropGuard,
+    _passing: Option<Passing>,
 }
 
 impl Supervised {
     fn start(self) -> Running {
         let stopping = CancellationToken::new();
+        let (service, passer) = (self.program.service, self.passer.clone());
         let first = self.launch();
         let supervised = tokio::spawn(self.supervise(first, stopping.clone()));
-        Running { stopping, supervised }
+        Running { service, passer, stopping, supervised }
     }
 
     async fn supervise(self, first: std::io::Result<Process>, stopping: CancellationToken) {
@@ -189,8 +233,13 @@ impl Supervised {
             .env_remove("OTEL_SERVICE_NAME")
             .process_group(0)
             .kill_on_drop(true);
-        let listener = self.listener.try_clone()?;
-        urf::service::pass(station.into(), listener.into(), command.as_std_mut())?;
+        let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
+        let inherited = Inherited {
+            station: station.into(),
+            listener: self.listener.try_clone()?.into(),
+            passed,
+        };
+        urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         let pid = child.id().unwrap_or_default();
         log::info!("{} ({}): pid {pid}", self.program.service, self.program.path.display());
@@ -198,7 +247,7 @@ impl Supervised {
             let stanza = self.program.stanza.clone();
             tokio::spawn(async move { stdin.write_all(stanza.as_bytes()).await });
         }
-        Ok(Process { child, since: Instant::now(), _station: ended })
+        Ok(Process { child, since: Instant::now(), _station: ended, _passing: passing })
     }
 
     async fn until_ended(&self, mut process: Process, stopping: &CancellationToken) -> Duration {

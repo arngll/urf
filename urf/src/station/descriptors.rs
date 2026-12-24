@@ -7,7 +7,8 @@ use std::process::Command;
 
 pub(crate) const STATION: i32 = 3;
 pub(crate) const LISTENER: i32 = 4;
-const FIRST_FREE: i32 = 5;
+pub(crate) const PASSED: i32 = 5;
+const FIRST_FREE: i32 = 6;
 
 struct Passed {
     number: i32,
@@ -15,8 +16,8 @@ struct Passed {
     _reserved: OwnedFd,
 }
 
-pub(crate) fn pass<const N: usize>(
-    sockets: [(i32, OwnedFd); N],
+pub(crate) fn pass(
+    sockets: impl IntoIterator<Item = (i32, OwnedFd)>,
     command: &mut Command,
 ) -> std::io::Result<()> {
     let passed = sockets

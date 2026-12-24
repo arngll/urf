@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,9 +17,12 @@ use crate::shutdown::Signals;
 use crate::station::{self, descriptors};
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 
+pub mod passing;
+
 const FINISH: Duration = Duration::from_secs(1);
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
+static PASSED_TAKEN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -31,10 +34,12 @@ pub enum Error {
     Stanza(#[source] std::io::Error),
     #[error("the configuration on standard input is not KDL")]
     NotKdl(#[source] crate::kdl::Error),
-    #[error("the listening socket was taken already")]
+    #[error("a socket that stationd passed was taken already")]
     Taken,
     #[error("descriptor {listener} is not a listening socket", listener = descriptors::LISTENER)]
     NotAListener(#[source] std::io::Error),
+    #[error("descriptor {passed} is not a socket", passed = descriptors::PASSED)]
+    NotASocket(#[source] std::io::Error),
     #[error("cannot reach stationd")]
     Station(#[from] station::Error),
     #[error("cannot watch the connection to stationd")]
@@ -70,6 +75,20 @@ impl Service {
         Ok(Self { stanza, station, listener, signals, stationd, _telemetry: telemetry })
     }
 
+    pub fn passed(&self) -> Result<passing::Passed, Error> {
+        if PASSED_TAKEN.swap(true, Ordering::SeqCst) {
+            return Err(Error::Taken);
+        }
+        // SAFETY: We rely on the program having been started with a socket as
+        // descriptor 5, which is how stationd starts a service that takes
+        // descriptors. Nothing here establishes that 5 is open, or that
+        // nothing else in the program owns it. `PASSED_TAKEN` keeps us from
+        // making a second `OwnedFd` for it.
+        let socket = UnixStream::from(unsafe { OwnedFd::from_raw_fd(descriptors::PASSED) });
+        socket.peer_addr().map_err(Error::NotASocket)?;
+        passing::Passed::over(socket.into()).map_err(Error::NotASocket)
+    }
+
     pub async fn serve(self, router: Router) -> Result<(), Error> {
         let finish = CancellationToken::new();
         let serving = router.serve_with_incoming_shutdown(
@@ -90,8 +109,20 @@ impl Service {
     }
 }
 
-pub fn pass(station: OwnedFd, listener: OwnedFd, command: &mut Command) -> std::io::Result<()> {
-    descriptors::pass([(descriptors::STATION, station), (descriptors::LISTENER, listener)], command)
+pub struct Inherited {
+    pub station: OwnedFd,
+    pub listener: OwnedFd,
+    pub passed: Option<OwnedFd>,
+}
+
+pub fn pass(inherited: Inherited, command: &mut Command) -> std::io::Result<()> {
+    let Inherited { station, listener, passed } = inherited;
+    let sockets = [
+        Some((descriptors::STATION, station)),
+        Some((descriptors::LISTENER, listener)),
+        passed.map(|passed| (descriptors::PASSED, passed)),
+    ];
+    descriptors::pass(sockets.into_iter().flatten(), command)
 }
 
 fn inherited_listener() -> Result<Bound, Error> {
