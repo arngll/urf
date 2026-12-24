@@ -12,7 +12,12 @@ fuzz = []
 [lints]
 workspace = true
 
+[[bin]]
+name = "smtp"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 base64.workspace = true
 bytes.workspace = true
 internet-utils.workspace = true
@@ -26,6 +31,7 @@ userd-client.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true

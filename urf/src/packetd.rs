@@ -187,6 +187,12 @@ impl Protocol {
         }
     }
 
+    pub async fn until_attached(&self) {
+        if let Inner::Attached(attached) = &self.0 {
+            attached.until_registered().await;
+        }
+    }
+
     pub fn listen(&self, router: Arc<dyn session::Router>) {
         if let Inner::Attached(attached) = &self.0 {
             let _ = attached.router.send(Some(router));

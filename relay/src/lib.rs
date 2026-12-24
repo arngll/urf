@@ -97,29 +97,16 @@ pub async fn start_relay_server(
 ) -> Result<internet_utils::serve::Serving, io::Error> {
     let bound = serve::bind(binding, "Relay").await?;
 
-    let fallback_msg = if fallback_to_relay {
-        Some("No CMS connection available — using relay.\r\n".to_string())
-    } else {
-        None
-    };
-
-    Ok(bound.connections(move |stream, addr| {
-        let forward = forward.clone();
-        let login = login.clone();
-        let packet = packet.clone();
-        let fallback_msg = fallback_msg.clone();
-        async move {
-            handle_connection(
-                stream,
-                addr,
-                &login,
-                &packet,
-                forward.as_ref(),
-                fallback_msg.as_deref(),
-            )
-            .await
-        }
-    }))
+    Ok(
+        bound.connections(move |stream, addr| {
+            let forward = forward.clone();
+            let login = login.clone();
+            let packet = packet.clone();
+            async move {
+                serve(stream, addr, fallback_to_relay, &login, &packet, forward.as_ref()).await
+            }
+        }),
+    )
 }
 
 /// Read one line from the framed stream, returning `None` on EOF or error.
@@ -163,13 +150,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
 }
 
 /// Handle a single relay connection.
-async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
+pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
+    fallback_to_relay: bool,
     login: &Login,
-    packet: &std::sync::Arc<urf::packetd::Protocol>,
+    packet: &urf::packetd::Protocol,
     forward: Option<&messagesd_client::forward::Handle>,
-    fallback_msg: Option<&str>,
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
 
@@ -226,8 +213,11 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
 
-    if let Some(msg) = fallback_msg {
-        framed.get_mut().write_all(msg.as_bytes()).await?;
+    if fallback_to_relay {
+        framed
+            .get_mut()
+            .write_all("No CMS connection available — using relay.\r\n".as_bytes())
+            .await?;
     }
 
     run_incoming_fbb(framed, addr, &call, forward).await
@@ -238,10 +228,11 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
-    packet: &std::sync::Arc<urf::packetd::Protocol>,
+    packet: &urf::packetd::Protocol,
 ) -> io::Result<()> {
     use urf::packetd::ProtocolError;
     use urf::transport::endpoint_for;
+    packet.until_attached().await;
     let endpoint = match endpoint_for(&packet.ports(), port, id, dst) {
         Ok(endpoint) => endpoint,
         Err(e) => {
@@ -267,7 +258,9 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     if !parts.read_buf.is_empty() && circuit.send(parts.read_buf.freeze()).await.is_err() {
         return Ok(());
     }
-    join(stream, &mut circuit).await
+    let joined = join(stream, &mut circuit).await;
+    circuit.hang_up().await;
+    joined
 }
 
 async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
@@ -280,10 +273,7 @@ async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
     loop {
         tokio::select! {
             read = from_client.read(&mut buf) => match read {
-                Ok(0) | Err(_) => {
-                    circuit.disconnect();
-                    return Ok(());
-                }
+                Ok(0) | Err(_) => return Ok(()),
                 Ok(n) => {
                     if circuit.send(bytes::Bytes::copy_from_slice(&buf[..n])).await.is_err() {
                         return Ok(());
@@ -314,9 +304,13 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     forward: Option<&messagesd_client::forward::Handle>,
 ) -> io::Result<()> {
     let offer = match forward {
-        Some(forward) => {
-            forward.offer(remote_call).await.map_err(|e| io::Error::other(e.to_string()))?
-        }
+        Some(forward) => match forward.offer(remote_call).await {
+            Ok(offer) => offer,
+            Err(e) => {
+                log::error!("Relay {addr}: hanging up on {remote_call}: {e}");
+                return Ok(());
+            }
+        },
         None => None,
     };
     let offer = offer.unwrap_or_else(|| Offer::to(None));

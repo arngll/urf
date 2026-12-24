@@ -7368,11 +7368,15 @@ dependencies = [
 name = "urf-ftp"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "internet-utils",
  "jiff",
  "libunftp",
+ "log",
  "messagesd-client",
+ "rand 0.10.5",
+ "rustix 1.1.6",
  "tokio",
  "tokio-util",
  "unftp-core",
@@ -7384,6 +7388,7 @@ dependencies = [
 name = "urf-imap"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "imap-next",
  "internet-utils",
  "jiff",
@@ -7432,6 +7437,7 @@ dependencies = [
 name = "urf-nntp"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "internet-utils",
  "jiff",
@@ -7451,6 +7457,7 @@ dependencies = [
 name = "urf-pop3"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "internet-utils",
  "jiff",
  "log",
@@ -7475,6 +7482,7 @@ dependencies = [
 name = "urf-relay"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "futures-util",
  "internet-utils",
@@ -7517,6 +7525,7 @@ dependencies = [
 name = "urf-smtp"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytes",
  "internet-utils",

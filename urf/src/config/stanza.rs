@@ -19,6 +19,42 @@ impl config::FingerConfig {
     }
 }
 
+impl config::SmtpConfig {
+    pub fn stanza(&self) -> String {
+        document(vec![smtp(self)])
+    }
+}
+
+impl config::Pop3Config {
+    pub fn stanza(&self) -> String {
+        document(vec![pop3(self)])
+    }
+}
+
+impl config::NntpConfig {
+    pub fn stanza(&self) -> String {
+        document(vec![nntp(self)])
+    }
+}
+
+impl config::ImapConfig {
+    pub fn stanza(&self) -> String {
+        document(vec![imap(self)])
+    }
+}
+
+impl config::FtpConfig {
+    pub fn stanza(&self) -> String {
+        document(vec![ftp(self)])
+    }
+}
+
+impl config::RelayConfig {
+    pub fn stanza(&self) -> String {
+        document(vec![relay(self)])
+    }
+}
+
 impl config::Config {
     pub fn chatd_stanza(&self) -> Option<String> {
         let services = self.services.as_ref()?;
@@ -42,6 +78,13 @@ impl config::Config {
 
 pub(super) fn finger(finger: &config::FingerConfig) -> KdlNode {
     block("finger", bindings(&finger.tcp))
+}
+
+pub(super) fn relay(relay: &config::RelayConfig) -> KdlNode {
+    let mut c = bindings(&relay.tcp);
+    c.push(value("fallback_to_relay", relay.fallback_to_relay));
+    c.push(value("authenticate", relay.authenticate));
+    block("relay", c)
 }
 
 pub(super) fn chat(chat: &config::ChatConfig) -> KdlNode {
@@ -326,12 +369,28 @@ fn wp_broadcast_to(wp: &config::WpConfig) -> Vec<KdlNode> {
 
 fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {
     let mut c = Vec::new();
-    c.extend(listeners.smtp.as_ref().map(|l| block("smtp", bindings(&l.tcp))));
-    c.extend(listeners.pop3.as_ref().map(|l| block("pop3", bindings(&l.tcp))));
-    c.extend(listeners.nntp.as_ref().map(|l| block("nntp", bindings(&l.tcp))));
-    c.extend(listeners.imap.as_ref().map(|l| block("imap", bindings(&l.tcp))));
+    c.extend(listeners.smtp.as_ref().map(smtp));
+    c.extend(listeners.pop3.as_ref().map(pop3));
+    c.extend(listeners.nntp.as_ref().map(nntp));
+    c.extend(listeners.imap.as_ref().map(imap));
     c.extend(listeners.ftp.as_ref().map(ftp));
     c
+}
+
+fn smtp(smtp: &config::SmtpConfig) -> KdlNode {
+    block("smtp", bindings(&smtp.tcp))
+}
+
+fn pop3(pop3: &config::Pop3Config) -> KdlNode {
+    block("pop3", bindings(&pop3.tcp))
+}
+
+fn nntp(nntp: &config::NntpConfig) -> KdlNode {
+    block("nntp", bindings(&nntp.tcp))
+}
+
+fn imap(imap: &config::ImapConfig) -> KdlNode {
+    block("imap", bindings(&imap.tcp))
 }
 
 fn ftp(ftp: &config::FtpConfig) -> KdlNode {

@@ -106,6 +106,8 @@ pub trait Reader: Send + Sync {
     /// `Ok(Received::Closed)` when the far end or the transport ended the
     /// conversation, and `Err` when this side disconnected.
     async fn recv(&mut self) -> Result<Received, Error>;
+
+    async fn closed(&mut self) {}
 }
 
 /// A connection between a transport and a session.
@@ -132,6 +134,11 @@ impl Circuit {
 
     pub fn disconnect(&self) {
         self.sender.disconnect();
+    }
+
+    pub async fn hang_up(mut self) {
+        self.disconnect();
+        self.reader.closed().await;
     }
 
     pub fn sender(&self) -> Sender {

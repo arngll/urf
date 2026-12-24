@@ -13,6 +13,8 @@ pub mod wire;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use messages_api::v1::GetNextIdRequest;
+use messages_api::v1::messages_client::MessagesClient;
 use urf::calls::Calls;
 use urf::config::ForwardRemoteConfig;
 use urf::dial::Address;
@@ -54,6 +56,12 @@ impl Client {
             hadr: hadr::Handle::new(calls.clone()),
             calls,
         }
+    }
+
+    pub async fn answers(&self) -> Result<(), StoreError> {
+        let mut messages = MessagesClient::new(self.calls.channel());
+        let next_id = async move { messages.get_next_id(GetNextIdRequest {}).await };
+        self.calls.ask(next_id).await.map(drop).map_err(|error| wire::failed(&error))
     }
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {

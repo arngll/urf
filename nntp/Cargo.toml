@@ -12,7 +12,12 @@ fuzz = []
 [lints]
 workspace = true
 
+[[bin]]
+name = "nntp"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 bytes.workspace = true
 internet-utils.workspace = true
 jiff.workspace = true
@@ -25,6 +30,7 @@ userd-client.workspace = true
 wildmatch.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true

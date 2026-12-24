@@ -9,12 +9,20 @@ description = "The FTP server, which gives a client the message store as read-on
 [lints]
 workspace = true
 
+[[bin]]
+name = "ftp"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
 internet-utils.workspace = true
 jiff.workspace = true
 libunftp = { workspace = true, features = ["aws_lc_rs"] }
+log.workspace = true
 messagesd-client.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["net"] }
 tokio.workspace = true
 tokio-util.workspace = true
 unftp-core.workspace = true

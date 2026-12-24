@@ -28,6 +28,7 @@ use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
+use tokio_util::either::Either;
 use urf::types::message;
 use urf::types::station;
 
@@ -49,20 +50,14 @@ pub async fn start_imap_server(
         let auth = auth.clone();
         let node_id = node_id;
         let messages = messages.clone();
-        async move {
-            let imap_stream = match stream {
-                tokio_util::either::Either::Left(tcp) => Stream::insecure(tcp),
-                tokio_util::either::Either::Right(secured) => {
-                    Stream::tls(tokio_rustls::TlsStream::Server(secured))
-                }
-            };
-            run_imap_session(imap_stream, &auth, &node_id, &messages).await
-        }
+        async move { serve(stream, &auth, &node_id, &messages).await }
     }))
 }
 
+pub const UNAVAILABLE: &str = "* BYE Service not available";
+
 #[derive(Debug, thiserror::Error)]
-enum Error {
+pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -71,12 +66,16 @@ enum Error {
     Greeting(#[from] imap_next::imap_types::error::ValidationError),
 }
 
-async fn run_imap_session(
-    mut stream: Stream,
+pub async fn serve(
+    connection: serve::Connection,
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error> {
+    let mut stream = match connection {
+        Either::Left(tcp) => Stream::insecure(tcp),
+        Either::Right(secured) => Stream::tls(tokio_rustls::TlsStream::Server(secured)),
+    };
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
         clock: urf::types::time::Clock::system(),

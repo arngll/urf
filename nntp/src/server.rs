@@ -27,20 +27,18 @@ pub async fn start_nntp_server(
     messages: messagesd_client::message::Handle,
     forward: Option<messagesd_client::forward::Handle>,
 ) -> Result<internet_utils::serve::Serving, std::io::Error> {
-    Ok(
-        serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
-            let auth = auth.clone();
-            let node_id = node_id;
-            let messages = messages.clone();
-            let forward = forward.clone();
-            async move {
-                handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref()).await
-            }
-        }),
-    )
+    Ok(serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
+        let auth = auth.clone();
+        let node_id = node_id;
+        let messages = messages.clone();
+        let forward = forward.clone();
+        async move { serve(stream, &auth, &node_id, &messages, forward.as_ref()).await }
+    }))
 }
 
-async fn handle_nntp_connection<S>(
+pub const UNAVAILABLE: &str = "400 Service not available";
+
+pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,

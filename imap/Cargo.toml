@@ -12,7 +12,12 @@ fuzz = []
 [lints]
 workspace = true
 
+[[bin]]
+name = "imap"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 imap-next = { workspace = true, features = ["serde", "stream"] }
 internet-utils.workspace = true
 jiff.workspace = true
@@ -27,5 +32,6 @@ urf.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

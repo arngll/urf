@@ -9,7 +9,12 @@ description = "The FBB relay port, where a client forwards mail to the station o
 [lints]
 workspace = true
 
+[[bin]]
+name = "relay"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 internet-utils.workspace = true
@@ -21,6 +26,7 @@ urf.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 messagesd-client = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

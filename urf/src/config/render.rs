@@ -8,7 +8,7 @@ use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
     addresses, bindings, block, chat, comma_joined, convers, document, duration, duration_text,
-    entry, finger, integer, mail, node, password_hash, path, prop, tcp_address, value,
+    entry, finger, integer, mail, node, password_hash, path, prop, relay, tcp_address, value,
     with_children,
 };
 use crate::config::{self, IspConfig, Security, Transmit, ttylink};
@@ -297,13 +297,6 @@ fn ssh(ssh: &config::SshConfig) -> KdlNode {
 
 fn http(http: &config::HttpConfig) -> KdlNode {
     block("http", bindings(&http.tcp))
-}
-
-fn relay(relay: &config::RelayConfig) -> KdlNode {
-    let mut c = bindings(&relay.tcp);
-    c.push(value("fallback_to_relay", relay.fallback_to_relay));
-    c.push(value("authenticate", relay.authenticate));
-    block("relay", c)
 }
 
 fn spawn(spawn: &config::services::SpawnServiceConfig) -> KdlNode {

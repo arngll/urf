@@ -298,11 +298,13 @@ pub async fn start_pop3_server(
         let auth = auth.clone();
         let node_id = node_id;
         let messages = messages.clone();
-        async move { handle_pop3_connection(stream, &auth, &node_id, &messages).await }
+        async move { serve(stream, &auth, &node_id, &messages).await }
     }))
 }
 
-async fn handle_pop3_connection<S>(
+pub const UNAVAILABLE: &str = "-ERR [SYS/TEMP] Service not available";
+
+pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,

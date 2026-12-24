@@ -354,13 +354,15 @@ pub async fn start_smtp_server(
         let auth = auth.clone();
         let node_id = node_id;
         let forward = forward.clone();
-        async move {
-            handle_smtp_connection(stream, &auth, &node_id, forward.as_ref(), isp_gateway).await
-        }
+        async move { serve(stream, &auth, &node_id, forward.as_ref(), isp_gateway).await }
     }))
 }
 
-async fn handle_smtp_connection<S>(
+pub fn unavailable(node_id: &station::Id) -> String {
+    format!("421 {node_id} Service not available, closing transmission channel")
+}
+
+pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,

@@ -17,14 +17,20 @@
 
 use std::fmt::{self, Debug, Display, Formatter};
 use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use libunftp::options::FtpsRequired;
+use libunftp::options::{Binder, FtpsRequired};
 use libunftp::{Server, ServerBuilder};
+use rand::seq::IteratorRandom;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio_util::either::Either;
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 use unftp_core::auth::{
     AuthenticationError, Authenticator, Credentials, Principal, UserDetail, UserDetailError,
     UserDetailProvider,
@@ -38,6 +44,8 @@ use urf::types::station;
 
 use internet_utils::tls::TlsState;
 use userd_client::auth;
+
+const BACKLOG: i32 = 1;
 
 // ── User ─────────────────────────────────────────────────────────
 
@@ -174,6 +182,7 @@ pub(crate) struct Storage {
     /// called.
     operator: Option<station::Callsign>,
     opened: SystemTime,
+    _transfer: TaskTrackerToken,
 }
 
 impl Debug for Storage {
@@ -186,8 +195,13 @@ impl Debug for Storage {
 }
 
 impl Storage {
-    fn new(messages: message::Handle, node_id: station::Id, opened: SystemTime) -> Self {
-        Self { messages, node_id, operator: None, opened }
+    fn new(
+        messages: message::Handle,
+        node_id: station::Id,
+        opened: SystemTime,
+        transfer: TaskTrackerToken,
+    ) -> Self {
+        Self { messages, node_id, operator: None, opened, _transfer: transfer }
     }
 }
 
@@ -336,16 +350,36 @@ pub async fn start_ftp_server(
     node_id: station::Id,
     messages: message::Handle,
 ) -> Result<internet_utils::serve::Serving, io::Error> {
-    let server = server(messages, node_id, auth, passive_ports, binding.tls.as_ref())?;
-    serve(internet_utils::serve::Binding { tls: None, ..binding }, Arc::new(server)).await
+    let internet_utils::serve::Binding { addr, cancel, tls } = binding;
+    let binding = internet_utils::serve::Binding { addr, cancel, tls: None };
+    let bound = internet_utils::serve::bind(binding, "FTP").await?;
+    Ok(bound.connections(move |stream, _addr| {
+        let (auth, messages, tls) = (auth.clone(), messages.clone(), tls.clone());
+        async move {
+            let Either::Left(stream) = stream else {
+                return Err(io::Error::other("no FTP over TLS"));
+            };
+            serve(stream, tls.as_ref(), passive_ports, auth, node_id, messages).await
+        }
+    }))
 }
 
-async fn serve(
-    binding: internet_utils::serve::Binding,
-    server: Arc<Server<Storage, User>>,
-) -> Result<internet_utils::serve::Serving, io::Error> {
-    let bound = internet_utils::serve::bind(binding, "FTP").await?;
-    Ok(bound.connections(move |stream, _addr| session(server.clone(), stream)))
+pub const UNAVAILABLE: &str = "421 Service not available, closing control connection.";
+
+pub async fn serve(
+    stream: TcpStream,
+    tls: Option<&TlsState>,
+    passive_ports: (u16, u16),
+    auth: auth::AuthService,
+    node_id: station::Id,
+    messages: message::Handle,
+) -> Result<(), io::Error> {
+    let transfers = TaskTracker::new();
+    let server = server(messages, node_id, auth, passive_ports, tls, transfers.clone())?;
+    let served = server.service(stream).await.map_err(|e| io::Error::other(e.to_string()));
+    transfers.close();
+    transfers.wait().await;
+    served
 }
 
 fn server(
@@ -354,13 +388,17 @@ fn server(
     auth: auth::AuthService,
     passive_ports: (u16, u16),
     tls: Option<&TlsState>,
+    transfers: TaskTracker,
 ) -> Result<Server<Storage, User>, io::Error> {
     let server = ServerBuilder::with_user_detail_provider(
-        Box::new(move || Storage::new(messages.clone(), node_id, SystemTime::now())),
+        Box::new(move || {
+            Storage::new(messages.clone(), node_id, SystemTime::now(), transfers.token())
+        }),
         Arc::new(UserProvider),
     )
     .authenticator(Arc::new(Auth { auth }))
     .passive_ports(passive_ports.0..=passive_ports.1)
+    .binder(PassivePorts)
     .greeting("ubb BBS FTP server ready");
     let server = match tls {
         Some(tls) => server
@@ -371,18 +409,44 @@ fn server(
     server.build().map_err(|e| io::Error::other(e.to_string()))
 }
 
-async fn session(
-    server: Arc<Server<Storage, User>>,
-    stream: internet_utils::serve::Connection,
-) -> Result<(), io::Error> {
-    let Either::Left(stream) = stream else {
-        return Err(io::Error::other("no FTP over TLS"));
+#[derive(Debug)]
+struct PassivePorts;
+
+#[async_trait]
+impl Binder for PassivePorts {
+    async fn bind(&mut self, local: IpAddr, ports: RangeInclusive<u16>) -> io::Result<TcpSocket> {
+        let first =
+            ports.clone().choose(&mut rand::rng()).ok_or(io::ErrorKind::AddrNotAvailable)?;
+        first_free(local, ports, first)
+    }
+}
+
+fn first_free(local: IpAddr, ports: RangeInclusive<u16>, first: u16) -> io::Result<TcpSocket> {
+    let mut taken = io::Error::from(io::ErrorKind::AddrNotAvailable);
+    for port in (first..=*ports.end()).chain(*ports.start()..first) {
+        match claimed(SocketAddr::new(local, port)) {
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => taken = e,
+            settled => return settled,
+        }
+    }
+    Err(taken)
+}
+
+fn claimed(address: SocketAddr) -> io::Result<TcpSocket> {
+    let socket = match address {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
     };
-    server.service(stream).await.map_err(|e| io::Error::other(e.to_string()))
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    rustix::net::listen(&socket, BACKLOG)?;
+    Ok(socket)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     fn seeded() -> (Storage, urf::types::message::Id, urf::types::message::Id) {

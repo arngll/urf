@@ -12,7 +12,12 @@ fuzz = []
 [lints]
 workspace = true
 
+[[bin]]
+name = "pop3"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 internet-utils.workspace = true
 log.workspace = true
 messagesd-client.workspace = true
@@ -21,6 +26,7 @@ urf.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 jiff.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true

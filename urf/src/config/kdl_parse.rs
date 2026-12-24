@@ -403,7 +403,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
             pop3: listener("pop3")?.map(|tcp| config::Pop3Config { tcp }),
             nntp: listener("nntp")?.map(|tcp| config::NntpConfig { tcp }),
             imap: listener("imap")?.map(|tcp| config::ImapConfig { tcp }),
-            ftp: kdl_children(doc, "ftp").map(parse_ftp).transpose()?.flatten(),
+            ftp: kdl_children(doc, "ftp").map(config::FtpConfig::parse).transpose()?.flatten(),
         },
         maint: kdl_node(doc, "maint").map(parse_maint).transpose()?,
         beacon: kdl_children(doc, "beacon").map(parse_mail_beacon).transpose()?,
@@ -493,18 +493,31 @@ fn parse_mail_beacon(doc: &KdlDocument) -> Result<config::MailBeaconConfig, Conf
     })
 }
 
-fn parse_ftp(doc: &KdlDocument) -> Result<Option<config::FtpConfig>, ConfigError> {
-    let Some(tcp) = parse_tcp_bindings(doc)? else {
-        return Ok(None);
-    };
-    let passive_ports = match kdl_node(doc, "passive_ports") {
-        Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
-            [lo, hi] => (*lo, *hi),
-            _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
-        },
-        None => config::FtpConfig::default_passive_ports(),
-    };
-    Ok(Some(config::FtpConfig { tcp, passive_ports }))
+impl config::FtpConfig {
+    pub fn parse(ftp: &KdlDocument) -> Result<Option<Self>, ConfigError> {
+        let Some(tcp) = parse_tcp_bindings(ftp)? else {
+            return Ok(None);
+        };
+        let passive_ports = match kdl_node(ftp, "passive_ports") {
+            Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
+                [lo, hi] => (*lo, *hi),
+                _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
+            },
+            None => Self::default_passive_ports(),
+        };
+        Ok(Some(Self { tcp, passive_ports }))
+    }
+}
+
+impl RelayConfig {
+    pub fn parse(relay: &KdlDocument) -> Result<Option<Self>, ConfigError> {
+        let Some(tcp) = parse_tcp_bindings(relay)? else {
+            return Ok(None);
+        };
+        let fallback_to_relay = kdl_bool(relay, "fallback_to_relay")?.unwrap_or(false);
+        let authenticate = kdl_bool(relay, "authenticate")?.unwrap_or(false);
+        Ok(Some(Self { tcp, fallback_to_relay, authenticate }))
+    }
 }
 
 fn parse_mail_filter_config(doc: &KdlDocument) -> Result<config::MailFilterConfig, ConfigError> {
@@ -1181,12 +1194,8 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
     {
         svc.finger = Some(config::FingerConfig { tcp });
     }
-    if let Some(d) = kdl_children(doc, "relay")
-        && let Some(tcp) = parse_tcp_bindings(d)?
-    {
-        let fallback_to_relay = kdl_bool(d, "fallback_to_relay")?.unwrap_or(false);
-        let authenticate = kdl_bool(d, "authenticate")?.unwrap_or(false);
-        svc.relay = Some(RelayConfig { tcp, fallback_to_relay, authenticate });
+    if let Some(d) = kdl_children(doc, "relay") {
+        svc.relay = RelayConfig::parse(d)?;
     }
     for node in nodes_named(doc, "spawn") {
         if let Some(children) = node.children() {

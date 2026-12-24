@@ -104,4 +104,8 @@ impl Reader for Stream {
         }
         received.ok_or(Error::Disconnected)
     }
+
+    async fn closed(&mut self) {
+        while self.received.recv().await.is_some() {}
+    }
 }

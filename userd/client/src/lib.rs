@@ -12,6 +12,8 @@ use std::time::Duration;
 use urf::calls::Calls;
 use urf::dial::Address;
 use urf::store::StoreError;
+use user_api::v1::CountProfilesRequest;
+use user_api::v1::profiles_client::ProfilesClient;
 
 const WITHIN: Duration = Duration::from_secs(30);
 
@@ -22,6 +24,7 @@ pub struct Client {
     pub auth: auth::AuthService,
     pub profiles: profile::Handle,
     pub wp: wp::Handle,
+    calls: Calls,
 }
 
 impl Client {
@@ -45,7 +48,14 @@ impl Client {
         Self {
             auth: auth::AuthService::new(calls.clone()),
             wp: wp::Handle::new(calls.clone()),
-            profiles: profile::Handle::new(calls),
+            profiles: profile::Handle::new(calls.clone()),
+            calls,
         }
+    }
+
+    pub async fn answers(&self) -> Result<(), StoreError> {
+        let mut profiles = ProfilesClient::new(self.calls.channel());
+        let count = async move { profiles.count(CountProfilesRequest {}).await };
+        self.calls.ask(count).await.map(drop).map_err(|error| wire::failed(&error))
     }
 }
