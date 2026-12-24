@@ -13,6 +13,7 @@ for _ in $(seq 1 50); do
     pgrep -x ax25ipd >/dev/null || pgrep -x netromd >/dev/null || break
   sleep 0.1
 done
+pkill -KILL -f "^$here/bin/" || true
 for module in rose netrom mkiss ax25; do
   until ! lsmod | grep -q "^$module " || rmmod "$module" 2>/dev/null; do
     tries=$((${tries:-0} + 1))
