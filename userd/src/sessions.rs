@@ -3,6 +3,7 @@
 use std::pin::Pin;
 
 use futures_util::{Stream, StreamExt};
+use tokio::sync::mpsc;
 use tonic::{Request, Response, Status};
 use user_api::v1;
 use user_api::v1::session_event::Event;
@@ -20,7 +21,7 @@ impl From<Refused> for Status {
         match refused {
             Refused::NoSession(_) => Status::not_found(why),
             Refused::Taken(_) => Status::already_exists(why),
-            Refused::NoTerminal => Status::failed_precondition(why),
+            Refused::NoTerminal | Refused::HeldElsewhere => Status::failed_precondition(why),
             Refused::Behind => Status::resource_exhausted(why),
             Refused::Gone => Status::unavailable(why),
             Refused::Stopped => Status::internal(why),
@@ -41,9 +42,19 @@ async fn told(mut seat: Seat) -> Option<(v1::SessionEvent, Seat)> {
     Some((event(Event::Told(v1::Told { text })), seat))
 }
 
+async fn heard(
+    mut lines: mpsc::Receiver<String>,
+) -> Option<(v1::SessionEvent, mpsc::Receiver<String>)> {
+    let text = lines.recv().await?;
+    Some((event(Event::Told(v1::Told { text })), lines))
+}
+
+type Events = Pin<Box<dyn Stream<Item = Result<v1::SessionEvent, Status>> + Send>>;
+
 #[tonic::async_trait]
 impl v1::sessions_server::Sessions for Sessions {
-    type OpenStream = Pin<Box<dyn Stream<Item = Result<v1::SessionEvent, Status>> + Send>>;
+    type OpenStream = Events;
+    type HearStream = Events;
 
     async fn open(
         &self,
@@ -96,6 +107,15 @@ impl v1::sessions_server::Sessions for Sessions {
         let request = request.into_inner();
         self.table.tell(number(request.number)?, request.text).await?;
         Ok(Response::new(v1::TellReply {}))
+    }
+
+    async fn hear(
+        &self,
+        request: Request<v1::HearRequest>,
+    ) -> Result<Response<Self::HearStream>, Status> {
+        let lines = self.table.hear(number(request.into_inner().number)?).await?;
+        let events = futures_util::stream::unfold(lines, heard);
+        Ok(Response::new(Box::pin(events.map(Ok))))
     }
 
     async fn call_placed(

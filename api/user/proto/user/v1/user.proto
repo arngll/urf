@@ -14,6 +14,7 @@ service Sessions {
   rpc Started(StartedRequest) returns (StartedReply);
   rpc Doing(DoingRequest) returns (DoingReply);
   rpc Tell(TellRequest) returns (TellReply);
+  rpc Hear(HearRequest) returns (stream SessionEvent);
   rpc CallPlaced(CallPlacedRequest) returns (CallPlacedReply);
   rpc CallEnded(CallEndedRequest) returns (CallEndedReply);
 }
@@ -29,6 +30,13 @@ enum Protocol {
   PROTOCOL_SFTP = 7;
 }
 
+enum Terminal {
+  TERMINAL_UNSPECIFIED = 0;
+  TERMINAL_ABSENT = 1;
+  TERMINAL_HOLDER = 2;
+  TERMINAL_PROGRAM = 3;
+}
+
 message OpenRequest {
   string caller = 1;
   Protocol protocol = 2;
@@ -36,7 +44,7 @@ message OpenRequest {
   google.protobuf.Timestamp since = 4;
   string remote = 5;
   string port = 6;
-  bool terminal = 7;
+  Terminal terminal = 7;
   optional uint64 number = 8;
   optional uint32 pid = 9;
 }
@@ -107,6 +115,10 @@ message TellRequest {
 }
 
 message TellReply {}
+
+message HearRequest {
+  uint64 number = 1;
+}
 
 message CallPlacedRequest {
   uint64 number = 1;

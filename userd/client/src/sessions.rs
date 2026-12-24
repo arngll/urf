@@ -98,6 +98,13 @@ impl Session {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    Absent,
+    Holder,
+    Program,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opening {
     pub number: Option<Number>,
@@ -108,7 +115,7 @@ pub struct Opening {
     pub since: Timestamp,
     pub remote: Option<Address>,
     pub port: Option<port::Name>,
-    pub terminal: bool,
+    pub terminal: Terminal,
 }
 
 #[derive(Clone)]
@@ -201,6 +208,11 @@ impl Seat {
         let request = v1::DoingRequest { number: self.number.get(), doing: doing.to_owned() };
         self.client().doing(request).await?;
         Ok(())
+    }
+
+    pub async fn hear(&self) -> Result<Told, Error> {
+        let request = v1::HearRequest { number: self.number.get() };
+        Ok(Told { events: self.client().hear(request).await?.into_inner() })
     }
 
     pub async fn call_placed(&self, placed: &Placed) -> Result<PlacedCall, Error> {

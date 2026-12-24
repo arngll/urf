@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use user_api::v1;
 
-use super::{Error, Number, Opening, Placed, Session};
+use super::{Error, Number, Opening, Placed, Session, Terminal};
 use urf::transport::{Address, Protocol};
 use urf::types::{port, station};
 
@@ -29,6 +29,23 @@ fn read_protocol(protocol: v1::Protocol) -> Result<Protocol, Error> {
         v1::Protocol::Ssh => Ok(Protocol::Ssh),
         v1::Protocol::Sftp => Ok(Protocol::Sftp),
         v1::Protocol::Http => Ok(Protocol::Http),
+    }
+}
+
+fn terminal(terminal: Terminal) -> v1::Terminal {
+    match terminal {
+        Terminal::Absent => v1::Terminal::Absent,
+        Terminal::Holder => v1::Terminal::Holder,
+        Terminal::Program => v1::Terminal::Program,
+    }
+}
+
+fn read_terminal(terminal: v1::Terminal) -> Result<Terminal, Error> {
+    match terminal {
+        v1::Terminal::Unspecified => Err(Error::Malformed("terminal")),
+        v1::Terminal::Absent => Ok(Terminal::Absent),
+        v1::Terminal::Holder => Ok(Terminal::Holder),
+        v1::Terminal::Program => Ok(Terminal::Program),
     }
 }
 
@@ -131,7 +148,7 @@ impl From<&Opening> for v1::OpenRequest {
             since: Some(since(opening.since)),
             remote: text_of(opening.remote.as_ref()),
             port: text_of(opening.port.as_ref()),
-            terminal: opening.terminal,
+            terminal: terminal(opening.terminal).into(),
             number: opening.number.map(Number::get),
             pid: opening.pid,
         }
@@ -154,8 +171,8 @@ impl TryFrom<v1::OpenRequest> for Opening {
             since: read_since(request.since)?,
             remote: read_remote(&request.remote)?,
             port: read_port(&request.port)?,
+            terminal: read_terminal(request.terminal())?,
             service: request.service,
-            terminal: request.terminal,
         })
     }
 }

@@ -16,7 +16,7 @@ use urf::config::services::Attach;
 use urf::transport::Address;
 use urf::transport::Protocol;
 use urf::types::{port, station};
-use userd_client::sessions::{Number, Opening, Sessions};
+use userd_client::sessions::{self, Number, Opening, Sessions};
 
 pub(crate) mod call;
 mod discipline;
@@ -105,7 +105,10 @@ impl Manager {
             since: jiff::Timestamp::now(),
             remote: caller.remote.clone(),
             port: caller.port.clone(),
-            terminal: matches!(program.attach, Attach::Tty),
+            terminal: match program.attach {
+                Attach::Tty => sessions::Terminal::Holder,
+                Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
+            },
         };
         Listing::open(&self.sessions, opening)
             .await

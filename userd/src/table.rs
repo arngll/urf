@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
-use userd_client::sessions::{Number, Opening, Placed, Session};
+use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
 
 const TOLD: usize = 16;
 
@@ -21,6 +21,8 @@ pub(crate) enum Refused {
     Taken(Number),
     #[error("the session has no terminal")]
     NoTerminal,
+    #[error("the program that holds the session has its terminal")]
+    HeldElsewhere,
     #[error("the session has not taken what it was told before")]
     Behind,
     #[error("the session has gone")]
@@ -41,6 +43,7 @@ enum Command {
     Placed(Number, Placed, Reply<Token>),
     CallEnded(Number, Token, Reply<()>),
     Tell(Number, String, Reply<()>),
+    Hear(Number, Reply<mpsc::Receiver<String>>),
 }
 
 #[derive(Clone)]
@@ -120,6 +123,10 @@ impl Table {
     pub(crate) async fn tell(&self, number: Number, text: String) -> Result<(), Refused> {
         self.ask(|reply| Command::Tell(number, text, reply)).await
     }
+
+    pub(crate) async fn hear(&self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {
+        self.ask(|reply| Command::Hear(number, reply)).await
+    }
 }
 
 async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -153,6 +160,45 @@ async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
             Command::Tell(number, text, reply) => {
                 let _ = reply.send(entries.tell(number, text));
             }
+            Command::Hear(number, reply) => {
+                let _ = reply.send(entries.hear(number));
+            }
+        }
+    }
+}
+
+struct Hearing {
+    tell: mpsc::Sender<String>,
+    unheard: Option<mpsc::Receiver<String>>,
+}
+
+impl Hearing {
+    fn new() -> Self {
+        let (tell, told) = mpsc::channel(TOLD);
+        Self { tell, unheard: Some(told) }
+    }
+
+    fn hear(&mut self) -> mpsc::Receiver<String> {
+        self.unheard.take().unwrap_or_else(|| {
+            let (tell, told) = mpsc::channel(TOLD);
+            self.tell = tell;
+            told
+        })
+    }
+}
+
+enum Shown {
+    Nowhere,
+    ByHolder,
+    ByProgram(Hearing),
+}
+
+impl From<Terminal> for Shown {
+    fn from(terminal: Terminal) -> Self {
+        match terminal {
+            Terminal::Absent => Self::Nowhere,
+            Terminal::Holder => Self::ByHolder,
+            Terminal::Program => Self::ByProgram(Hearing::new()),
         }
     }
 }
@@ -161,8 +207,8 @@ struct Entry {
     id: u64,
     session: Session,
     call: Option<Token>,
-    terminal: bool,
-    told: mpsc::Sender<String>,
+    shown: Shown,
+    holder: mpsc::Sender<String>,
 }
 
 #[derive(Default)]
@@ -181,7 +227,7 @@ impl Entries {
         }
         self.highest = self.highest.max(Some(number));
         self.entered += 1;
-        let (tell, told) = mpsc::channel(TOLD);
+        let (holder, told) = mpsc::channel(TOLD);
         let entry = Entry {
             id: self.entered,
             session: Session {
@@ -197,8 +243,8 @@ impl Entries {
                 placed: None,
             },
             call: None,
-            terminal: opening.terminal,
-            told: tell,
+            shown: opening.terminal.into(),
+            holder,
         };
         let occupancy = Occupancy { number, entry: entry.id };
         self.sessions.insert(number, entry);
@@ -258,13 +304,23 @@ impl Entries {
 
     fn tell(&mut self, number: Number, text: String) -> Result<(), Refused> {
         let entry = self.entry(number)?;
-        if !entry.terminal {
-            return Err(Refused::NoTerminal);
-        }
-        entry.told.try_send(text).map_err(|e| match e {
+        let tell = match &entry.shown {
+            Shown::Nowhere => return Err(Refused::NoTerminal),
+            Shown::ByHolder => &entry.holder,
+            Shown::ByProgram(hearing) => &hearing.tell,
+        };
+        tell.try_send(text).map_err(|e| match e {
             TrySendError::Full(_) => Refused::Behind,
             TrySendError::Closed(_) => Refused::Gone,
         })
+    }
+
+    fn hear(&mut self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {
+        match &mut self.entry(number)?.shown {
+            Shown::Nowhere => Err(Refused::NoTerminal),
+            Shown::ByHolder => Err(Refused::HeldElsewhere),
+            Shown::ByProgram(hearing) => Ok(hearing.hear()),
+        }
     }
 }
 

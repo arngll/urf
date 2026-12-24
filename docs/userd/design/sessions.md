@@ -39,16 +39,40 @@ too old to believe.  The stream needs no such rule.  packetd's `Register`
 and `Listen` work the same way for the same reason
 ([packet-api](../../packetd/design/packet-api.md), "Clients").
 
-The later messages on the stream are the lines that other users have
-told this session.  They go to the program that holds the session,
-because that program has the user's terminal.
-
 ## Telling a session something
+
+A line that another user tells a session has to be written to the
+terminal of the session's user, between the lines the user is typing.
+Only the program that runs the terminal's line discipline can do that,
+and that may be one of two programs.  For a session that arrived by
+telnet it is stationd, which opened the session and holds its stream.
+For a call that arrived by radio it is `ubbnode`, the program that serves
+the caller, which knows the session only by the number stationd gave it
+([rf-calls](../../ubbnode/design/rf-calls.md)).  The program that opens a
+session therefore says who has the terminal: itself, the program that
+serves the session, or nobody, when the caller is a program or is
+forwarding mail.
+
+When the holder has the terminal, the lines are the later messages on
+the stream that opened the session.  When the serving program has it,
+that program asks `userd` to hear the session, naming its number, and
+the reply is a stream of the same messages that lasts as long as the
+session does.  The stream of the holder then carries no lines.  Lines
+that are told before the program asks wait for it, because it takes some
+time to start.  If the program asks again, its new stream replaces the
+old one.
+
+The alternative was for stationd to pass the lines on to `ubbnode`.
+stationd would then need a service of its own for that, on the station
+socket, and the lines would stop when stationd did.  `userd` already has
+the line and knows the session, and `ubbnode` already has a connection
+to `userd`.
 
 `userd` accepts a line for a session only if the line can be shown.  It
 refuses when there is no session of that number, when the session has no
 terminal (the caller is a program, or is forwarding mail), and when the
-session has not yet taken the last sixteen lines it was told.  Each
+session has not yet taken the last sixteen lines it was told.  It also
+refuses when the program that was to show the lines has gone.  Each
 refusal has its own status and a text that says which it is, so that
 the sender learns that the line was not delivered.
 
@@ -67,7 +91,9 @@ The new `userd` grants it unless another session has taken it, and
 numbers the sessions that come later above it.
 
 What a session was doing, and a call that it had placed, are not
-restored.  They return the next time the program reports them.  Another
+restored.  They return the next time the program reports them.  A
+program that hears its session asks for that again too, and keeps asking
+until the session has been opened again.  Another
 session can take a number in the short time before its former holder has
 asked for it.  The former holder keeps asking and is listed again when
 the other session ends, and until then what its program reports is taken
