@@ -200,6 +200,35 @@ async fn what_was_written_before_a_circuit_is_let_go_of_still_arrives() {
 }
 
 #[tokio::test]
+async fn a_program_that_acts_for_the_station_calls_from_its_address_and_ends_the_call_when_it_goes()
+{
+    let station = station();
+    let at = station.serve().await;
+    let client = client::registered(&at).await;
+    let attached = Attachment::to(&station, &at, "").await;
+    let holder = client::registered(&at).await;
+    answered(&station, Kind::Ax25, Called::Station(id("KZ2X"))).await;
+    let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let from_the_station =
+        || Endpoint::Ax25 { port: None, dst: id("KZ2X-7"), via: vec![], src: id("KZ2X") };
+
+    let another = Attached::acting_for(&at.clone().into(), holder.client()).await;
+    let refused = soon(another.connect(from_the_station())).await.err();
+    let in_use = NotConnected::Failed("another client holds that name".to_owned());
+    assert_eq!(refused, Some(ProtocolError::NotConnected(in_use)));
+
+    let acting = Attached::acting_for(&at.into(), attached.protocol.client().unwrap()).await;
+    let answering = async {
+        let mut rung = client::ring(&mut endpoint).await;
+        assert_eq!(rung.caller().remote, id("KZ2X"));
+        rung.answer(Settings::default()).await.unwrap()
+    };
+    let (placed, mut far) = tokio::join!(soon(acting.connect(from_the_station())), answering);
+    drop((placed.unwrap(), acting));
+    assert_eq!(soon(far.recv()).await, Received::Closed(client::disconnected()));
+}
+
+#[tokio::test]
 async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
     let station = station_with(true, true);
     let at = station.serve().await;

@@ -495,6 +495,24 @@ async fn a_station_with_no_packetd_is_not_waited_for() {
 }
 
 #[tokio::test]
+async fn a_program_that_acts_for_a_client_calls_as_that_client_and_does_not_register() {
+    let (double, packetd) = Double::recording();
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    let address = serve_at(double).await;
+    let registered = Protocol::attach(&address, broadcast::channel(4).0);
+    soon(registered.serving_clients()).await;
+    let client = registered.client().unwrap();
+
+    let acting = Protocol::acting_for(&address, client.clone()).await;
+    let endpoint = Endpoint::Netrom { dst: id("N0CALL"), user: id("N7LEM") };
+    let placed = soon(acting.connect(endpoint)).await.unwrap();
+    assert_eq!(placed.protocol, Over::Netrom);
+    assert_eq!(acting.client(), Some(client));
+    assert_eq!(packetd.steps(), ["register"]);
+    assert_eq!(packetd.netrom_connects().len(), 1);
+}
+
+#[tokio::test]
 async fn a_handed_call_says_the_longest_packet_its_circuit_sends() {
     for (call, longest) in [
         (handed_ax25(ax25_caller()), 300),
