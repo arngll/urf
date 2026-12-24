@@ -403,6 +403,8 @@ mod escaping_tests {
 
 #[cfg(test)]
 mod channel_adapter_tests {
+    use std::time::Duration;
+
     use super::*;
 
     mod properties {
@@ -579,6 +581,102 @@ mod channel_adapter_tests {
         assert_eq!(far.read_to_end(&mut rest).await.unwrap(), 0);
         pumped.done.await.unwrap();
         assert!(far.write_all(b"unread").await.is_err());
+    }
+
+    async fn said(circuit: &mut Circuit, between: Duration) -> (Vec<u8>, Close) {
+        let mut heard = Vec::new();
+        loop {
+            tokio::time::sleep(between).await;
+            match circuit.recv().await.unwrap() {
+                Received::Data(data) => heard.extend_from_slice(&data),
+                Received::Closed(close) => return (heard, close),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_an_exited_program_wrote_is_sent_however_slowly_the_circuit_takes_it() {
+        use tokio::io::AsyncWriteExt;
+        let written: Vec<u8> = (0..80 * 1024_u32).map(|n| n.to_le_bytes()[0]).collect();
+        let (ours, mut theirs) = pair(1);
+        let (near, mut far) = tokio::io::duplex(written.len());
+        far.write_all(&written).await.unwrap();
+        let pumped = pump(ours, near);
+        pumped.exited.cancel();
+        let (heard, close) = said(&mut theirs, Duration::from_secs(60)).await;
+        assert!(heard == written, "{} of {} bytes", heard.len(), written.len());
+        assert_eq!(close, Close::normal());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_left_open_and_quiet_by_an_exited_program_is_let_go() {
+        let (ours, mut theirs) = pair(4);
+        let (near, _held) = tokio::io::duplex(64);
+        let pumped = pump(ours, near);
+        let started = tokio::time::Instant::now();
+        pumped.exited.cancel();
+        assert_eq!(said(&mut theirs, Duration::ZERO).await, (vec![], Close::normal()));
+        assert_eq!(started.elapsed().as_secs(), QUIET.as_secs());
+    }
+
+    struct Shut;
+
+    impl tokio::io::AsyncWrite for Shut {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_that_takes_no_more_is_still_read_to_its_end() {
+        use tokio::io::AsyncWriteExt;
+        let (ours, mut theirs) = pair(4);
+        let (near, mut far) = tokio::io::duplex(64);
+        let _pumped = pump(ours, tokio::io::join(near, Shut));
+        theirs.send(Bytes::from_static(b"late")).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        far.write_all(b"73").await.unwrap();
+        drop(far);
+        assert_eq!(said(&mut theirs, Duration::ZERO).await, (b"73".to_vec(), Close::normal()));
+    }
+
+    #[tokio::test]
+    async fn a_pump_told_to_hang_up_lets_go_of_a_stream_that_takes_no_more() {
+        use tokio::io::AsyncReadExt;
+        let (ours, theirs) = pair(4);
+        let (near, mut far) = tokio::io::duplex(1);
+        let pumped = pump(ours, near);
+        theirs.send(Bytes::from_static(b"more than it holds")).await.unwrap();
+        let mut first = [0];
+        far.read_exact(&mut first).await.unwrap();
+        assert_eq!(&first, b"m");
+        pumped.hang_up();
+        pumped.done.await.unwrap();
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(20), far.read_to_end(&mut rest))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rest.len() <= 1, "{rest:?}");
     }
 
     #[tokio::test]

@@ -392,6 +392,19 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
 }
 
 #[tokio::test]
+async fn a_handed_call_says_the_longest_packet_its_circuit_sends() {
+    for (call, longest) in [
+        (handed_ax25(ax25_caller()), 300),
+        (handed_netrom(netrom_caller()), 32_639),
+        (handed_rose(rose_caller()), 32_639),
+    ] {
+        let (double, packetd) = Double::recording();
+        let taken = took(call, &packetd, double).await;
+        assert_eq!(soon(taken.paclen).await, Ok(longest));
+    }
+}
+
+#[tokio::test]
 async fn a_connection_that_carries_no_call_is_not_answered() {
     let (double, packetd) = Double::recording();
     let refused = handed::Call::answer(connection(double, None), broadcast::channel(4).0).await;

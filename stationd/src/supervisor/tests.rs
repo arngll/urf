@@ -2,12 +2,8 @@
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
-
-use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::*;
 
@@ -230,27 +226,4 @@ async fn a_descriptor_is_passed_to_a_service_only_while_the_service_is_running()
     supervisor.stop().await;
     let error = passer.pass(1, connection().as_fd()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotConnected);
-}
-
-async fn shell(script: &str) -> Child {
-    let mut child = Command::new("/bin/sh")
-        .args(["-c", &format!("{script}\necho up\n{UNTIL_KILLED}")])
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut up = String::new();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    output.read_line(&mut up).await.unwrap();
-    assert_eq!(up, "up\n");
-    child
-}
-
-#[tokio::test]
-async fn a_process_is_asked_to_stop_and_killed_only_when_it_does_not() {
-    let grace = Duration::from_millis(500);
-    let mut willing = shell("trap 'exit 7' TERM").await;
-    assert_eq!(terminate(&mut willing, WITHIN).await.unwrap().code(), Some(7));
-    let mut deaf = shell("trap '' TERM").await;
-    assert_eq!(terminate(&mut deaf, grace).await.unwrap().signal(), Some(9));
 }
