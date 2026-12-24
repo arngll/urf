@@ -19,11 +19,15 @@ more programs, each with one job and an interface of its own:
   a handler program for each.  It serves no user itself.
 - `userd`, `messagesd` and `chatd` are the services that outlive a
   session: users and their sessions, the message store, and chat with
-  CONVERS.  `web` is a fourth.
+  CONVERS.  `webd` is a fourth.
 - A handler program serves one call or one connection: `ubbnode`,
-  `telnetd`, `sshd`, `term`, and one program for each Internet protocol.
+  `telnet`, `ssh`, `term`, and one program for each Internet protocol.
 - packetd, the modem and `axinetd` are as they are, and still run
   without any of this.
+
+Only a program that keeps running has a name that ends in `d`.  A
+program started for one call or one connection is named for what it
+serves.
 
 ## The problem
 
@@ -70,7 +74,7 @@ make a set of programs into one station:
 In order, stationd starts the software modem (timberwolf here),
 `axinetd`, and packetd, which it configures; then `userd`, `messagesd`
 and `chatd`; then, each only if the station is configured with it,
-`web`, `aprsd`, `ipgated`, `lsockemud` and `kissemud`.  The order among
+`webd`, `aprsd`, `ipgated`, `lsockemud` and `kissemud`.  The order among
 `userd`, `messagesd` and `chatd` does not matter.  What matters is that
 everything is running before the station serves traffic.
 
@@ -102,13 +106,13 @@ that user's session.
 its own listener for MQTT; that listener is not one of those stationd is
 configured with.
 
-**`web`** is the HTTP(S) server: the status and administration pages,
+**`webd`** is the HTTP(S) server: the status and administration pages,
 webmail, and the terminal that runs over a WebSocket.  It is a service
 that keeps running, not a handler started for each connection, because
 HTTP keeps connections alive, upgrades them to WebSockets and reuses TLS
 sessions.  stationd has the listening socket, as it has every other,
-and passes each connection it accepts to `web` as a descriptor over a
-Unix-domain socket.  `web` does the rest.
+and passes each connection it accepts to `webd` as a descriptor over a
+Unix-domain socket.  `webd` does the rest.
 
 Each service has an interface made for what it does, as packetd has.
 
@@ -130,17 +134,17 @@ The handlers:
   of the BBS's commands are in it.  It calls `userd`, `messagesd` and
   `chatd` for what they keep, and it places its own outgoing calls by
   attaching to packetd directly.
-- **`telnetd`** and **`sshd`** each serve one connection of their
+- **`telnet`** and **`ssh`** each serve one connection of their
   protocol and run whatever the station configured for that port,
   `ubbnode` or something else.
 - **`term`** serves an RF call for a listener configured to run a
   program that knows nothing of packetd.  It runs that program and
   carries the bytes between it and the call.
-- **One program for each Internet protocol**, mostly not interactive:
-  SMTP, NNTP, IMAP, POP3, finger, the ttylink service, FTP, SFTP, and
-  whatever is added later of that kind.  IMAP and NNTP call `userd` to
-  authenticate and `messagesd` for messages and bulletins; SMTP calls
-  `messagesd` to deliver.
+- **One program for each Internet protocol**, mostly not interactive,
+  and named for its protocol: `smtp`, `nntp`, `imap`, `pop3`, `finger`,
+  `ttylink`, `ftp`, `sftp`, and whatever is added later of that kind.
+  IMAP and NNTP call `userd` to authenticate and `messagesd` for
+  messages and bulletins; SMTP calls `messagesd` to deliver.
 
 A program that serves RF calls speaks the session interface itself.
 That interface says things a byte stream cannot, and a relay in between
@@ -186,7 +190,7 @@ interface on one end, tied to the call, and sends the other end to
 stationd as a descriptor.  The handler inherits it from stationd.  A
 gRPC message cannot carry a descriptor, so packetd and stationd have a
 Unix-domain socket beside the gRPC one for this, which is the same
-mechanism by which stationd passes connections to `web`.  The handler
+mechanism by which stationd passes connections to `webd`.  The handler
 then starts from a descriptor in both the Internet and the RF case, and
 the call has one owner at a time with no window between them.  The
 mechanism is written into
@@ -207,7 +211,7 @@ to.
 
 ### The terminal discipline
 
-What a front end (`telnetd`, `sshd`, `web`, `term`) does about the
+What a front end (`telnet`, `ssh`, `webd`, `term`) does about the
 terminal depends only on what it runs:
 
 1. *The program runs on a pseudo-terminal.*  The kernel's discipline
@@ -252,7 +256,7 @@ between the two processes is needed for it.
 ### Sessions
 
 The program that authenticates the user creates the session in `userd`
-and keeps that connection open; `sshd` authenticates inside its own
+and keeps that connection open; `ssh` authenticates inside its own
 protocol.  The front end passes a session identifier in the environment
 of the program it runs, and `ubbnode` attaches to that session to update
 its state and to hear of new messages.  An RF call works the same way.
@@ -317,11 +321,11 @@ are those of the appendix's tables, tests included.
 | Today | Lines | In the design |
 |---|---|---|
 | stationd's session daemon: `session`, `router`, `services`, `internet`, `table`, `servers`, `main` | about 5,000 | stationd: the listeners, the choice of handler for a call, the supervisor, the name service and the periodic work.  The relaying of bytes and the discipline it runs today leave; the table of sessions goes to `userd` |
-| stationd `telnet`, `ttylink`, `internet/ssh` | 1,160 and SSH | The programs `telnetd`, `ttylink` and `sshd` |
+| stationd `telnet`, `ttylink`, `internet/ssh` | 1,160 and SSH | The programs `telnet`, `ttylink` and `ssh` |
 | Nothing | | `term` |
 | stationd `mail`, `forward`, `relay`, `isp`, `rfc822`, `bid` | 10,500 | `messagesd` for routing, expiry, the queue and R: lines; `rfmsgsfwd` for outgoing sessions; the White Pages to `userd` |
 | stationd `imap`, `nntp`, `smtp`, `pop3`, `ftp`, `sftp`, `finger`, `files`, `wire` | 8,700 | One program each, with what they share in the Internet library |
-| stationd `http` | 8,500 with the next row | `web` |
+| stationd `http` | 8,500 with the next row | `webd` |
 | stationd `rhp`, `upnp` | | Removed, with the configuration that turns them on.  Either can be brought back later if it is wanted |
 | stationd `chat`, `convers`, `hub`, `backlog` | 6,300 | `chatd` |
 | `urf::mail`, `urf::store` | 23,000 | `messagesd` for the stores and the BBS's rules; the forwarding protocols in their library; profiles and White Pages to `userd` |
@@ -361,10 +365,10 @@ without tests:
 
 | Module | Lines | Refers to these modules of stationd | Moves as it is to |
 |---|---|---|---|
-| `telnet` | 590 | none | `telnetd` |
+| `telnet` | 590 | none | The crate `telnet` |
 | `rfc822`, `wire`, `bid` | 370, 55, 13 | none | The Internet library |
-| `imap`, `nntp`, `pop3`, `smtp` | 2,860, 2,800, 990, 1,400 | `rfc822`, `wire`, `bid` | A crate each, on the Internet library |
-| `files`, `ftp`, `sftp` | 360, 450, 420 | `files` refers to `rfc822` | A crate each, with `files` shared |
+| `imap`, `nntp`, `pop3`, `smtp` | 2,860, 2,800, 990, 1,400 | `rfc822`, `wire`, `bid` | The crates `imap`, `nntp`, `pop3` and `smtp`, on the Internet library |
+| `files`, `ftp`, `sftp` | 360, 450, 420 | `files` refers to `rfc822` | The crates `ftp` and `sftp`, with `files` shared in the Internet library |
 | `finger` | 280 | `table` | Its crate, once `table` has an owner |
 | `isp`, `relay` | 2,150, 720 | none | Crates of their own |
 | `hub`, `backlog`, `chat`, `convers` | 610, 180, 1,890, 1,070 | `chat` and `convers` refer to `hub` and `backlog` | `chatd`, with `urf::chat` and `urf::convers` |
