@@ -139,8 +139,15 @@ stationd is the station.  It reads the station configuration and:
    the circuit.  When the circuit ends, it closes the child's descriptor
    and, after a grace period, signals the child.  stationd reaps every
    child.
+   stationd opens the session in `userd`
+   ([sessions](../../userd/design/sessions.md)) before it spawns the
+   program, and holds it open until the session ends.  It writes the
+   lines that others tell the session to the user's terminal, through the
+   line discipline.  If `userd` restarts, stationd opens the session
+   there again under the same number.  If `userd` does not answer within
+   five seconds the session runs all the same and is not listed.
 5. **Passes the caller in the environment** (4.6): `URF_REMOTE_USER`,
-   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_CONFIG`.
+   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_CONFIG`, `URF_SESSION`.
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
 
@@ -270,7 +277,11 @@ environment (4.6).  It:
   discipline, and setting mode and echo through `Tty` (4.1.1);
 - places outgoing calls through the station socket (4.5);
 - takes part in chat and CONVERS through `Conferences` (4.4.1), and
-  reaches forwarding and the session table through the station socket;
+  reaches forwarding through the station socket;
+- finds `userd` through `Lookup` (4.4) and calls it to list the sessions
+  for USERS, INFO, STATS, DUMP and LINKED, to tell a session something
+  for SEND, and to say what its own session is doing as it enters each
+  mode;
 - subscribes to packetd's `Monitor` for the MONITOR command, and reads
   NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packetd`;
   it places no call there;
@@ -285,12 +296,12 @@ Chat and CONVERS talk to remote systems, so stationd handles their
 links.  The users taking part interactively are each served by a
 separate process, ubbnode in its chat or CONVERS mode.  stationd's chat
 and CONVERS components reach those processes by publish/subscribe
-(4.4.1), not by a per-session call.  All other shared state and station
-services are in stationd too.
+(4.4.1), not by a per-session call.  `userd` knows who is connected.
+All other shared state and station services are in stationd too.
 
 | What | Where | Reached by a session through |
 |---|---|---|
-| session table | stationd | station socket, `Sessions` |
+| who is connected | `userd` | `userd-client`, at the address `Lookup` gives |
 | the chat rooms and CONVERS channels | stationd | station socket, `Conferences`, and the `PUB` socket |
 | chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component | — |
 | CONVERS host links | stationd's CONVERS component | — |
@@ -348,14 +359,8 @@ session ends.  The services:
   `Offer`, `ConfirmSent`, `QueueFor`, `Reroute`, `IsPartner`.  An inbound forward session in ubbnode (one the BBS starts
   when it receives a SID, or an ABTP one) speaks the protocol itself and
   asks through `Forward` for whatever the schedule decides.
-- **`Sessions`**: the session table, for USERS, STATS, DUMP, LINKED and
-  SEND.  Each entry names its caller, how the caller arrived (protocol,
-  remote address, port), the service, the child's pid, what the session
-  says it is doing (`Doing`, which the child sends as it enters each
-  mode) and the call that stationd has placed for it, while that call
-  lasts.  `Tell` sends a line to another session through its line
-  discipline, outside the child's own output, and only a sysop's session
-  may use it.  This is the only session table.
+- **`Lookup`**: the address of a service that the station runs
+  ([supervision](supervision.md), "Finding a service").
 
 #### 4.4.1 Conferences
 
@@ -534,12 +539,13 @@ at spawn.  The whole set:
 | `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
 | `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
+| `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
 The environment does not carry the node, which is in the configuration,
 or the caller's roles, which are in `identity.db`.  It does not carry
 the paclen, remote address or port either.  stationd keeps those,
-because it holds the circuit, places the calls and keeps the session
-table.
+because it holds the circuit, places the calls and opens the session in
+`userd`.
 
 ### 4.7 Where each piece is
 
@@ -552,7 +558,7 @@ table.
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
 | chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |
-| the session table | stationd (`stationd/src/table.rs`) |
+| who is connected | `userd` (`userd/`); stationd's side is `stationd/src/session/listing.rs` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and children's reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
 | `sim_tests` | in stationd, with the forwarding code; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |

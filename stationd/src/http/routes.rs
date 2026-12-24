@@ -78,21 +78,21 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
         .with_state(state)
 }
 
-async fn handle_index(State(state): State<HttpState>) -> Html {
-    let session_count = state.table.list().await.len();
+async fn handle_index(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+    let session_count = state.listed().await?.len();
     let packetd = state.packetd.status().await;
-    pages::page_index(
+    Ok(pages::page_index(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
         session_count,
         packetd.as_ref(),
-    )
+    ))
 }
 
-async fn handle_users(State(state): State<HttpState>) -> Html {
-    let sessions = state.table.list().await;
+async fn handle_users(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+    let sessions = state.listed().await?;
     let call = &state.station.my_id;
-    pages::page_users(call, &sessions)
+    Ok(pages::page_users(call, &sessions))
 }
 
 async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
@@ -104,17 +104,17 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCod
     Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
 
-async fn handle_stats(State(state): State<HttpState>) -> Html {
-    let session_count = state.table.list().await.len();
+async fn handle_stats(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+    let session_count = state.listed().await?.len();
     let uptime = state.uptime(state.clock.now());
     let packetd = state.packetd.status().await;
-    pages::page_stats(
+    Ok(pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
         uptime,
         session_count,
         packetd.as_ref(),
-    )
+    ))
 }
 
 const MAIL_PAGE: usize = 50;
@@ -243,10 +243,10 @@ async fn handle_chat_send(
     axum::response::Redirect::to(&back).into_response()
 }
 
-async fn handle_streams(State(state): State<HttpState>) -> Html {
-    let sessions = state.table.list().await;
+async fn handle_streams(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+    let sessions = state.listed().await?;
     let call = &state.station.my_id;
-    pages::page_streams(call, &sessions, state.clock.now())
+    Ok(pages::page_streams(call, &sessions, state.clock.now()))
 }
 
 /// Export the APRS stations that have a position as text.
@@ -429,9 +429,8 @@ async fn handle_api_users(
     State(state): State<HttpState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let users: Vec<serde_json::Value> = state
-        .table
-        .list()
-        .await
+        .listed()
+        .await?
         .iter()
         .map(|session| {
             serde_json::json!({
@@ -511,7 +510,7 @@ mod tests {
                 started_at: jiff::Timestamp::now(),
             },
             packetd: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
-            table: stationd::table::Table::spawn(),
+            sessions: userd::test_util::sessions(),
             stores: ts.stores.clone(),
             aprs: None,
             bbs: None,

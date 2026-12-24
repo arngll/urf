@@ -160,7 +160,6 @@ async fn main() -> anyhow::Result<()> {
 
     let auth = authentication(sc)?;
     let stores = urf::store::open_stores(sc)?;
-    let table = stationd::table::Table::spawn();
     let destinations = urf::session::Destinations::with_ttylink(sc, |config| {
         ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
     })?;
@@ -188,13 +187,15 @@ async fn main() -> anyhow::Result<()> {
         endpoint: publisher.endpoint().to_owned(),
     };
     let supervisor = supervisor(sc)?;
+    let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
+    let sessions = userd_client::sessions::Sessions::at(userd);
     let manager = session::Manager::new(
         config_path,
-        table.clone(),
+        sessions.clone(),
+        supervisor.directory().clone(),
         calls,
         conferencing,
         Some(forward.clone()),
-        auth.clone(),
         GRACE,
     );
     let chat = components.chat.clone();
@@ -218,7 +219,7 @@ async fn main() -> anyhow::Result<()> {
         my_id,
         auth: auth.clone(),
         stores,
-        table,
+        sessions,
         packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         forward: Some(forward),
         tls: internet_utils::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
@@ -248,7 +249,7 @@ async fn main() -> anyhow::Result<()> {
             clock: urf::types::time::Clock::system(),
             station: station.clone(),
             packetd: servers.packetd.clone(),
-            table: servers.table.clone(),
+            sessions: servers.sessions.clone(),
             stores: servers.stores.clone(),
             aprs: aprs.clone(),
             bbs: bbs.clone(),

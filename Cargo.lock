@@ -6171,6 +6171,8 @@ dependencies = [
  "urf-smtp",
  "urf-telnet",
  "urf-term",
+ "userd",
+ "userd-client",
  "winnow 1.0.5",
 ]
 

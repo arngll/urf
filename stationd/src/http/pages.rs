@@ -13,7 +13,6 @@ use urf::chat::message::Topic;
 use urf::monitor::DecodedFrame;
 use urf::packetd::ProtocolError;
 use urf::station::conference::{Down, Event};
-use urf::station::sessions::Session;
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
@@ -22,6 +21,7 @@ use urf::types::station;
 use urf::types::user;
 use urf::types::wp;
 use urf::wire::monitor::Direction;
+use userd_client::sessions::Session;
 
 use super::layout;
 
@@ -60,7 +60,7 @@ pub(crate) fn page_users(call: &station::Id, sessions: &[Session]) -> Html {
                         td { (session.caller) }
                         td { (session.protocol) }
                         td { (session.service) }
-                        td { (session.pid) }
+                        td { @if let Some(pid) = session.pid { (pid) } }
                     }
                 }
             }
@@ -355,6 +355,7 @@ mod tests {
     use urf::test_util::who;
     use urf::types::geo::Position;
     use urf::types::station::Id;
+    use userd_client::sessions::Number;
 
     fn n7lem() -> urf::types::station::Id {
         urf::types::station::Id::parse("N7LEM").unwrap()
@@ -446,11 +447,11 @@ mod tests {
     #[test]
     fn a_stream_row_names_the_caller_the_service_how_it_arrived_and_how_long_ago() {
         let session = Session {
-            number: 3,
+            number: Number::new(3).unwrap(),
             caller: Id::parse("W1AW").unwrap(),
             protocol: urf::transport::Protocol::Netrom,
             service: "bbs".into(),
-            pid: 77,
+            pid: Some(77),
             since: Timestamp::constant(1_700_000_000, 0),
             remote: None,
             port: None,
@@ -727,11 +728,11 @@ mod tests {
     #[test]
     fn the_users_page_lists_each_session_by_caller_protocol_service_and_process() {
         let session = Session {
-            number: 1,
+            number: Number::new(1).unwrap(),
             caller: Id::parse("VK2DOT-7").unwrap(),
             protocol: urf::transport::Protocol::Rose,
             service: "node".into(),
-            pid: 4242,
+            pid: Some(4242),
             since: Timestamp::constant(1_700_000_000, 0),
             remote: None,
             port: None,

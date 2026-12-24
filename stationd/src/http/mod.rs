@@ -55,7 +55,7 @@ pub(crate) struct HttpState {
     pub(crate) clock: urf::types::time::Clock,
     pub(crate) station: Station,
     pub(crate) packetd: Arc<urf::packetd::Protocol>,
-    pub(crate) table: stationd::table::Table,
+    pub(crate) sessions: userd_client::sessions::Sessions,
     pub(crate) stores: urf::store::Stores,
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
@@ -73,6 +73,15 @@ pub(crate) struct Listening {
 }
 
 impl HttpState {
+    pub(crate) async fn listed(
+        &self,
+    ) -> Result<Vec<userd_client::sessions::Session>, axum::http::StatusCode> {
+        self.sessions.list().await.map_err(|e| {
+            log::error!("listing the sessions: {e}");
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        })
+    }
+
     pub(crate) fn uptime(&self, now: jiff::Timestamp) -> Duration {
         Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }

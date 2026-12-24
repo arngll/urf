@@ -25,6 +25,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 
 use urf::types::station;
 use urf::types::user;
+use userd_client::sessions::Sessions;
 
 use internet_utils::serve;
 
@@ -114,7 +115,7 @@ pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser])
 #[derive(Clone)]
 pub struct FingerState {
     pub node_id: station::Id,
-    pub table: crate::table::Table,
+    pub sessions: Sessions,
     pub profiles: urf::store::profile::Handle,
 }
 
@@ -127,6 +128,35 @@ pub async fn start_finger_server(
         let state = state.clone();
         async move { handle_connection(stream, addr, &state).await }
     }))
+}
+
+async fn answer(query: &Query, addr: SocketAddr, state: &FingerState) -> Option<String> {
+    let sessions =
+        state.sessions.list().await.inspect_err(|e| log::error!("Finger {addr}: {e}")).ok()?;
+    match query {
+        Query::ListUsers => {
+            let users: Vec<OnlineUser> = sessions
+                .into_iter()
+                .map(|session| OnlineUser {
+                    description: format!(
+                        "{} {} {}",
+                        session.caller, session.protocol, session.service
+                    ),
+                })
+                .collect();
+            Some(format_users_response(&state.node_id, &users))
+        }
+        Query::User(operator) => {
+            let profile = state
+                .profiles
+                .get(operator)
+                .inspect_err(|e| log::error!("Finger {addr}: profile store: {e}"))
+                .ok()?;
+            let online =
+                sessions.iter().any(|session| session.caller.callsign() == operator.as_str());
+            Some(format_user_response(&state.node_id, profile.as_ref().map(|p| (p, online))))
+        }
+    }
 }
 
 /// Handle a single Finger connection.
@@ -160,41 +190,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
     };
     log::debug!("Finger {addr}: {query:?}");
 
-    let response = match query {
-        Query::ListUsers => {
-            let users: Vec<OnlineUser> = state
-                .table
-                .list()
-                .await
-                .into_iter()
-                .map(|session| OnlineUser {
-                    description: format!(
-                        "{} {} {}",
-                        session.caller, session.protocol, session.service
-                    ),
-                })
-                .collect();
-
-            format_users_response(&state.node_id, &users)
-        }
-        Query::User(ref operator) => {
-            let profile = match state.profiles.get(operator) {
-                Ok(profile) => profile,
-                Err(e) => {
-                    log::error!("Finger {addr}: profile store: {e}");
-                    framed.get_mut().write_all(b"Server error.\r\n").await?;
-                    return framed.get_mut().shutdown().await;
-                }
-            };
-            let online = state
-                .table
-                .list()
-                .await
-                .iter()
-                .any(|session| session.caller.callsign() == operator.as_str());
-            format_user_response(&state.node_id, profile.as_ref().map(|p| (p, online)))
-        }
-    };
+    let response = answer(&query, addr, state).await.unwrap_or_else(|| "Server error.\r\n".into());
 
     let writer = framed.get_mut();
     writer.write_all(response.as_bytes()).await?;
@@ -205,7 +201,51 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
     use urf::test_util::who;
+    use userd_client::sessions::Opening;
+
+    async fn asked(sessions: Sessions, query: &str) -> String {
+        let (station, _cancel) = urf::test_util::spawn_station();
+        let state = FingerState {
+            node_id: station::Id::parse("W1AW").unwrap(),
+            sessions,
+            profiles: station.stores.profiles.clone(),
+        };
+        let (mut client, server) = tokio::io::duplex(1024);
+        client.write_all(query.as_bytes()).await.unwrap();
+        handle_connection(server, SocketAddr::from(([127, 0, 0, 1], 79)), &state).await.unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        answer
+    }
+
+    #[tokio::test]
+    async fn an_empty_query_lists_the_sessions_that_userd_has() {
+        let sessions = userd::test_util::sessions();
+        let opening = Opening {
+            number: None,
+            caller: station::Id::parse("G8BPQ-2").unwrap(),
+            protocol: urf::transport::Protocol::Telnet,
+            service: "node".to_owned(),
+            pid: None,
+            since: jiff::Timestamp::UNIX_EPOCH,
+            remote: None,
+            port: None,
+            terminal: true,
+        };
+        let _opened = sessions.open(&opening).await.unwrap();
+        assert_eq!(
+            asked(sessions, "\r\n").await,
+            "Online users at W1AW:\r\n  G8BPQ-2 Telnet node\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_query_that_userd_does_not_answer_is_a_server_error() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        assert_eq!(asked(Sessions::at(&nowhere), "\r\n").await, "Server error.\r\n");
+    }
 
     #[test]
     fn parse_empty_query() {

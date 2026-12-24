@@ -69,8 +69,11 @@ numbers the sessions that come later above it.
 What a session was doing, and a call that it had placed, are not
 restored.  They return the next time the program reports them.  Another
 session can take a number in the short time before its former holder has
-asked for it.  The former holder's session is then missing from the list
-until the caller leaves, but the caller is served as before.
+asked for it.  The former holder keeps asking and is listed again when
+the other session ends, and until then what its program reports is taken
+for the other session.  This is unlikely, because the programs ask as
+soon as their streams end and a new caller arrives later.  The callers
+are served as before in any case.
 
 Keeping the table in a file was not done.  The entries describe
 processes and connections, and a file would describe those that existed

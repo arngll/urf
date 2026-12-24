@@ -4,23 +4,24 @@ use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
-use stationd::table::{Entry, Seat, Table, Tell};
+use stationd::lookup::Directory;
 use urf::circuit::Circuit;
 use urf::config::services::Attach;
 use urf::transport::Address;
 use urf::transport::Protocol;
 use urf::types::{port, station};
+use userd_client::sessions::{Number, Opening, Sessions};
 
 pub(crate) mod call;
 mod discipline;
 mod forward;
+mod listing;
 mod network;
 mod relay;
 mod socket;
@@ -28,6 +29,7 @@ mod socket;
 pub(crate) use socket::Conferencing;
 
 pub(crate) use discipline::{Attachment, Terminal, attach};
+use listing::Listing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Program {
@@ -50,11 +52,11 @@ pub(crate) struct Caller {
 #[derive(Clone)]
 pub(crate) struct Manager {
     config: PathBuf,
-    table: Table,
+    sessions: Sessions,
+    directory: Directory,
     calls: call::Calls,
     conferencing: socket::Conferencing,
     forward: Option<urf::mail::forward::Handle>,
-    auth: urf::auth::AuthService,
     grace: Duration,
 }
 
@@ -83,28 +85,46 @@ fn stdio(fd: &OwnedFd) -> std::io::Result<Stdio> {
 impl Manager {
     pub(crate) fn new(
         config: PathBuf,
-        table: Table,
+        sessions: Sessions,
+        directory: Directory,
         calls: call::Calls,
         conferencing: socket::Conferencing,
         forward: Option<urf::mail::forward::Handle>,
-        auth: urf::auth::AuthService,
         grace: Duration,
     ) -> Self {
-        Self { config, table, calls, conferencing, forward, auth, grace }
+        Self { config, sessions, directory, calls, conferencing, forward, grace }
     }
 
-    fn sysop(&self, caller: &Caller) -> bool {
-        caller.authenticated && self.auth.is_sysop(caller.id.operator())
+    async fn listed(&self, program: &Program, caller: &Caller) -> Option<Listing> {
+        let opening = Opening {
+            number: None,
+            caller: caller.id,
+            protocol: caller.protocol,
+            service: program.service.clone(),
+            pid: None,
+            since: jiff::Timestamp::now(),
+            remote: caller.remote.clone(),
+            port: caller.port.clone(),
+            terminal: matches!(program.attach, Attach::Tty),
+        };
+        Listing::open(&self.sessions, opening)
+            .await
+            .inspect_err(|e| log::warn!("{} for {}: not listed: {e}", program.service, caller.id))
+            .ok()
     }
 
-    fn command(&self, program: &Program, caller: &Caller) -> Command {
+    fn command(&self, program: &Program, caller: &Caller, number: Option<Number>) -> Command {
         let mut command = Command::new(&program.path);
         command
             .args(&program.args)
             .env("URF_REMOTE_USER", caller.id.to_string())
             .env("URF_PROTOCOL", caller.protocol.env_word())
             .env("URF_CONFIG", &self.config)
+            .env_remove("URF_SESSION")
             .env_remove("URF_AUTHENTICATED");
+        if let Some(number) = number {
+            command.env("URF_SESSION", number.to_string());
+        }
         if caller.authenticated {
             command.env("URF_AUTHENTICATED", "true");
         }
@@ -115,10 +135,11 @@ impl Manager {
         &self,
         program: &Program,
         caller: &Caller,
+        number: Option<Number>,
         child_end: &OwnedFd,
         station: OwnedFd,
     ) -> std::io::Result<Child> {
-        let mut command = self.command(program, caller);
+        let mut command = self.command(program, caller, number);
         command.stdin(stdio(child_end)?).stdout(stdio(child_end)?).stderr(stdio(child_end)?);
         urf::station::pass(station, command.as_std_mut())?;
         if matches!(program.attach, Attach::Pty { .. }) {
@@ -140,9 +161,11 @@ impl Manager {
         terminal: Terminal,
         circuit: Circuit,
     ) {
+        let listing = self.listed(&program, &caller).await;
+        let number = listing.as_ref().map(Listing::number);
         let started = attachment(program.attach).and_then(|(ours, theirs)| {
             let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
-            let child = self.spawn(&program, &caller, &theirs, station_child.into())?;
+            let child = self.spawn(&program, &caller, number, &theirs, station_child.into())?;
             Ok((ours, station, child))
         });
         let (ours, station, mut child) = match started {
@@ -150,6 +173,7 @@ impl Manager {
             Err(e) => {
                 log::warn!("{}: cannot run {}: {e}", program.service, program.path.display());
                 circuit.disconnect();
+                abandon(listing).await;
                 return;
             }
         };
@@ -168,34 +192,23 @@ impl Manager {
                 log::warn!("{}: cannot attach to pid {pid}: {e}", program.service);
                 let _ = child.start_kill();
                 let _ = child.wait().await;
+                abandon(listing).await;
                 return;
             }
         };
-        let entry = Entry {
-            caller: caller.id,
-            protocol: caller.protocol,
-            service: program.service.clone(),
-            pid,
-            since: jiff::Timestamp::now(),
-            remote: caller.remote.clone(),
-            port: caller.port.clone(),
-            tell: bridged
-                .discipline
-                .clone()
-                .map(|discipline| Arc::new(discipline) as Arc<dyn Tell>),
+        let seat = match listing {
+            Some(listing) => {
+                Some(listing.started(pid, bridged.discipline.clone(), ended.clone()).await)
+            }
+            None => None,
         };
-        let seat = self.table.enter(entry).await;
         let services = socket::Services {
             discipline: bridged.discipline,
-            sessions: socket::Sessions {
-                table: self.table.clone(),
-                number: seat.as_ref().map(Seat::number),
-                sysop: self.sysop(&caller),
-            },
+            directory: self.directory.clone(),
             call: call::Call {
                 calls: self.calls.clone(),
                 caller: caller.clone(),
-                placed: seat.as_ref().map(|seat| (self.table.clone(), seat.number())),
+                seat: seat.clone(),
             },
             conferences: socket::Conferences {
                 conferencing: self.conferencing.clone(),
@@ -209,7 +222,9 @@ impl Manager {
         }
         self.supervise(&mut child, bridged.hung_up, bridged.done).await;
         ended.cancel();
-        drop(seat);
+        if let Some(seat) = seat {
+            listing::hang_up(&seat).await;
+        }
         log::info!("{} for {}: pid {pid} ended", program.service, caller.id);
     }
 
@@ -233,6 +248,12 @@ impl Manager {
             return;
         }
         let _ = stationd::supervisor::terminate(child, self.grace).await;
+    }
+}
+
+async fn abandon(listing: Option<Listing>) {
+    if let Some(listing) = listing {
+        listing.abandon().await;
     }
 }
 
@@ -280,3 +301,6 @@ fn bridge(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

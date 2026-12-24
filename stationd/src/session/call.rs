@@ -11,15 +11,14 @@ use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Caller;
-use stationd::table::Table;
 use urf::circuit;
 use urf::packetd::{NotConnected, Protocol as Packetd, ProtocolError};
 use urf::session::Established;
-use urf::station::sessions::Placed;
 use urf::transport::Protocol;
 use urf::transport::{Address, Endpoint};
 use urf::types::circuit::{Close, Reason, Received};
 use urf::types::{rose, station};
+use userd_client::sessions::{Placed, PlacedCall, Seat};
 
 const QUEUE: usize = 8;
 
@@ -162,7 +161,7 @@ fn unreached(why: &ProtocolError) -> v1::ended::Reason {
 pub(super) struct Call {
     pub(super) calls: Calls,
     pub(super) caller: Caller,
-    pub(super) placed: Option<(Table, u64)>,
+    pub(super) seat: Option<Seat>,
 }
 
 fn called(endpoint: &Endpoint) -> (Protocol, Address) {
@@ -212,22 +211,29 @@ impl v1::call_server::Call for Call {
         };
         let _ = down.send(Ok(connected)).await;
         let Established { circuit, port, .. } = established;
-        let recorded = match &self.placed {
-            Some((table, number)) => table
-                .placed(*number, Placed { protocol, called, port })
-                .await
-                .map(|token| (table.clone(), *number, token)),
-            None => None,
-        };
+        let recorded = recorded(self.seat.clone(), &Placed { protocol, called, port }).await;
         let (sender, reader) = circuit.split();
         tokio::spawn(typed(up, sender));
         tokio::spawn(async move {
             heard(reader, down).await;
-            if let Some((table, number, token)) = recorded {
-                table.call_ended(number, token);
+            if let Some((seat, call)) = recorded
+                && let Err(e) = seat.call_ended(call).await
+            {
+                log::debug!("session {}: {e}", seat.number());
             }
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_call))))
+    }
+}
+
+async fn recorded(seat: Option<Seat>, placed: &Placed) -> Option<(Seat, PlacedCall)> {
+    let seat = seat?;
+    match seat.call_placed(placed).await {
+        Ok(call) => Some((seat, call)),
+        Err(e) => {
+            log::warn!("session {}: its call is not listed: {e}", seat.number());
+            None
+        }
     }
 }
 

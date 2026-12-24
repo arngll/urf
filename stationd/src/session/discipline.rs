@@ -48,14 +48,11 @@ pub(super) struct Discipline {
     writer: TtyWriter,
 }
 
-#[async_trait::async_trait]
-impl stationd::table::Tell for Discipline {
-    async fn tell(&self, text: &str) -> bool {
+impl Discipline {
+    pub(super) async fn tell(&self, text: &str) -> bool {
         self.writer.write_str(text).await.is_ok() && self.writer.flush().await.is_ok()
     }
-}
 
-impl Discipline {
     async fn ask<T>(
         &self,
         request: impl FnOnce(oneshot::Sender<T>) -> Request,
@@ -237,7 +234,6 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stationd::table::Tell;
     use urf_term::{Charset, LineEnding, Mode};
 
     #[tokio::test]

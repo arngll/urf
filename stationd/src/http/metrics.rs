@@ -61,17 +61,17 @@ impl Default for Metrics {
 pub(crate) async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
-) -> impl IntoResponse {
-    metrics.record(state.uptime(state.clock.now()), state.table.list().await.len());
+) -> Result<impl IntoResponse, StatusCode> {
+    let sessions = state.listed().await?.len();
+    metrics.record(state.uptime(state.clock.now()), sessions);
 
     let body = metrics.encode();
 
-    (
+    Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/openmetrics-text; version=1.0.0; charset=utf-8")],
         body,
-    )
-        .into_response()
+    ))
 }
 
 #[cfg(test)]

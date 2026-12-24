@@ -8,7 +8,7 @@ use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
 use chatd::hub::{ClientId, Request as Asked, Service};
-use stationd::table::{NotTold, Table};
+use stationd::lookup::Directory;
 use urf::station::conference::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
 use urf_term::Change;
@@ -74,46 +74,6 @@ impl v1::tty_server::Tty for Tty {
     ) -> Result<Response<v1::DrainReply>, Status> {
         self.discipline()?.drain(Written(request.into_inner().output)).await?;
         Ok(Response::new(v1::DrainReply {}))
-    }
-}
-
-pub(super) struct Sessions {
-    pub(super) table: Table,
-    pub(super) number: Option<u64>,
-    pub(super) sysop: bool,
-}
-
-#[tonic::async_trait]
-impl v1::sessions_server::Sessions for Sessions {
-    async fn list(&self, _: Request<v1::ListRequest>) -> Result<Response<v1::ListReply>, Status> {
-        let sessions = self.table.list().await.iter().map(v1::Session::from).collect();
-        Ok(Response::new(v1::ListReply { sessions }))
-    }
-
-    async fn doing(
-        &self,
-        request: Request<v1::DoingRequest>,
-    ) -> Result<Response<v1::DoingReply>, Status> {
-        let number =
-            self.number.ok_or_else(|| Status::unavailable("this session is not seated"))?;
-        self.table.doing(number, &request.into_inner().doing);
-        Ok(Response::new(v1::DoingReply {}))
-    }
-
-    async fn tell(
-        &self,
-        request: Request<v1::TellRequest>,
-    ) -> Result<Response<v1::TellReply>, Status> {
-        if !self.sysop {
-            return Err(Status::permission_denied("only the sysop tells a session something"));
-        }
-        let request = request.into_inner();
-        match self.table.tell(request.number, &request.text).await {
-            Ok(()) => Ok(Response::new(v1::TellReply {})),
-            Err(e @ NotTold::NoSession) => Err(Status::not_found(e.to_string())),
-            Err(e @ NotTold::NoTerminal) => Err(Status::failed_precondition(e.to_string())),
-            Err(e @ NotTold::Gone) => Err(Status::unavailable(e.to_string())),
-        }
     }
 }
 
@@ -320,7 +280,7 @@ impl v1::conferences_server::Conferences for Conferences {
 
 pub(super) struct Services {
     pub(super) discipline: Option<Discipline>,
-    pub(super) sessions: Sessions,
+    pub(super) directory: Directory,
     pub(super) call: super::call::Call,
     pub(super) conferences: Conferences,
     pub(super) forward: Option<super::forward::Forward>,
@@ -331,10 +291,10 @@ pub(super) fn serve(
     services: Services,
     ended: CancellationToken,
 ) -> std::io::Result<()> {
-    let Services { discipline, sessions, call, conferences, forward } = services;
+    let Services { discipline, directory, call, conferences, forward } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
-        .add_service(v1::sessions_server::SessionsServer::new(sessions))
+        .add_service(v1::lookup_server::LookupServer::new(directory))
         .add_service(v1::call_server::CallServer::new(call))
         .add_service(v1::conferences_server::ConferencesServer::new(conferences))
         .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));

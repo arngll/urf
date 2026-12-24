@@ -24,7 +24,7 @@ pub struct Servers {
     pub my_id: station::Id,
     pub auth: urf::auth::AuthService,
     pub stores: urf::store::Stores,
-    pub table: crate::table::Table,
+    pub sessions: userd_client::sessions::Sessions,
     pub packetd: Arc<urf::packetd::Protocol>,
     pub forward: Option<urf::mail::forward::Handle>,
     pub tls: Option<TlsState>,
@@ -140,7 +140,7 @@ impl Servers {
                     binding,
                     crate::finger::FingerState {
                         node_id: self.my_id,
-                        table: self.table.clone(),
+                        sessions: self.sessions.clone(),
                         profiles: self.stores.profiles.clone(),
                     },
                 )

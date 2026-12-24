@@ -158,7 +158,7 @@ services {
 
 - **`spawn` names go on the KDL node.**  `spawn "TIP" { ... }`
   declares a service named TIP.  stationd uses the name in its log and
-  in the session table, and to match a TCP listener to its service
+  in `userd`, and to match a TCP listener to its service
   (below, "Routing").  A caller reaches the service only at its
   addresses.  The node prompt does not take the name as a command, and
   no listing at the node shows it.  Multiple spawn blocks declare
