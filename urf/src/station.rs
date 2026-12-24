@@ -3,6 +3,7 @@
 pub mod call;
 pub mod conference;
 pub mod forward;
+pub mod lookup;
 pub mod sessions;
 pub mod tty;
 
@@ -116,6 +117,10 @@ impl Socket {
 
     pub fn calls(&self) -> call::Calls {
         call::Calls::new(self.channel.clone())
+    }
+
+    pub fn lookup(&self) -> lookup::Lookup {
+        lookup::Lookup::new(self.channel.clone())
     }
 
     pub fn sessions(&self) -> sessions::Sessions {

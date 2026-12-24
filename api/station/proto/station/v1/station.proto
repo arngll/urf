@@ -78,6 +78,26 @@ message DrainRequest {
 
 message DrainReply {}
 
+service Lookup {
+  rpc Find(FindRequest) returns (FindReply);
+}
+
+enum Service {
+  SERVICE_UNSPECIFIED = 0;
+  SERVICE_USERD = 1;
+  SERVICE_MESSAGESD = 2;
+  SERVICE_CHATD = 3;
+  SERVICE_PACKETD = 4;
+}
+
+message FindRequest {
+  Service service = 1;
+}
+
+message FindReply {
+  string address = 1;
+}
+
 service Conferences {
   rpc Endpoint(EndpointRequest) returns (EndpointReply);
   rpc Join(JoinRequest) returns (JoinReply);
