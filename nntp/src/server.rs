@@ -622,27 +622,27 @@ mod tests {
         [("DX", "Opening"), ("WX", "Forecast"), ("DX", "Closing"), ("WX", "Storm warning")];
 
     #[tokio::test]
-    async fn an_article_number_is_the_message_number_in_group_list_and_xover() {
+    async fn an_article_number_is_the_number_in_the_group_in_group_list_and_xover() {
         assert_eq!(
             transcript_over(
                 &MIXED,
-                "GROUP bbs.wx\r\nLIST\r\nNEWGROUPS 20240101 000000\r\nSTAT 4\r\nXOVER\r\n\
-                 XOVER 5-\r\nARTICLE 3\r\nQUIT\r\n"
+                "GROUP bbs.wx\r\nLIST\r\nNEWGROUPS 20240101 000000\r\nSTAT 2\r\nXOVER\r\n\
+                 XOVER 3-\r\nARTICLE 4\r\nQUIT\r\n"
             )
             .await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
-             211 2 2 4 bbs.wx\r\n\
+             211 2 1 2 bbs.wx\r\n\
              215 List of newsgroups follows\r\n\
-             bbs.dx 3 1 y\r\n\
-             bbs.wx 4 2 y\r\n\
+             bbs.dx 2 1 y\r\n\
+             bbs.wx 2 1 y\r\n\
              .\r\n\
              231 List of new newsgroups follows\r\n\
-             bbs.dx 3 1 y\r\n\
-             bbs.wx 4 2 y\r\n\
+             bbs.dx 2 1 y\r\n\
+             bbs.wx 2 1 y\r\n\
              .\r\n\
-             223 4 <4@n7lem> article exists\r\n\
+             223 2 <4@n7lem> article exists\r\n\
              224 Overview information follows\r\n\
-             4\tStorm warning\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
+             2\tStorm warning\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
              .\r\n\
              420 No article(s) selected\r\n\
              423 No such article number\r\n\
@@ -677,8 +677,8 @@ mod tests {
             transcript_over(
                 &MIXED,
                 "OVER <3@n7lem>\r\nHDR Subject <3@n7lem>\r\nGROUP bbs.wx\r\nOVER\r\n\
-                 HDR Subject 1-9\r\nHDR :bytes 2\r\nHDR :lines 2\r\nOVER 5-\r\n\
-                 HDR Subject 5-\r\nOVER <9@n7lem>\r\nQUIT\r\n"
+                 HDR Subject 1-9\r\nHDR :bytes 1\r\nHDR :lines 1\r\nOVER 3-\r\n\
+                 HDR Subject 3-\r\nOVER <9@n7lem>\r\nQUIT\r\n"
             )
             .await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
@@ -688,19 +688,19 @@ mod tests {
              225 Headers follow\r\n\
              0 Closing\r\n\
              .\r\n\
-             211 2 2 4 bbs.wx\r\n\
+             211 2 1 2 bbs.wx\r\n\
              224 Overview information follows\r\n\
-             2\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<2@n7lem>\t\t5\t1\r\n\
+             1\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<2@n7lem>\t\t5\t1\r\n\
              .\r\n\
              225 Headers follow\r\n\
-             2 Forecast\r\n\
-             4 Storm warning\r\n\
+             1 Forecast\r\n\
+             2 Storm warning\r\n\
              .\r\n\
              225 Headers follow\r\n\
-             2 5\r\n\
+             1 5\r\n\
              .\r\n\
              225 Headers follow\r\n\
-             2 1\r\n\
+             1 1\r\n\
              .\r\n\
              423 No articles in that range\r\n\
              423 No articles in that range\r\n\
@@ -719,12 +719,12 @@ mod tests {
             .await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
              412 No newsgroup selected\r\n\
-             211 2 2 4 bbs.wx\r\n\
+             211 2 1 2 bbs.wx\r\n\
              422 No previous article in this group\r\n\
-             223 4 <4@n7lem> article exists\r\n\
+             223 2 <4@n7lem> article exists\r\n\
              421 No next article in this group\r\n\
-             223 4 <4@n7lem> article exists\r\n\
-             223 2 <2@n7lem> article exists\r\n\
+             223 2 <4@n7lem> article exists\r\n\
+             223 1 <2@n7lem> article exists\r\n\
              205 Goodbye\r\n"
         );
     }
@@ -739,7 +739,7 @@ mod tests {
             .await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
              215 List of newsgroups follows\r\n\
-             bbs.dx 3 1 y\r\n\
+             bbs.dx 2 1 y\r\n\
              .\r\n\
              215 Descriptions of newsgroups follow\r\n\
              bbs.dx\tBulletins to DX\r\n\

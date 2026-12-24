@@ -388,6 +388,7 @@ async fn bbs_normal_command_after_welcome() {
                 "  U[SERS]      Active sessions\n",
                 "  V[ERSION]    Software version\n",
                 "Mail:\n",
+                "  AR[EA]       Show or change the current area\n",
                 "  COPY         Copy messages to another station\n",
                 "  DELIV[ERED]  Mark traffic delivered\n",
                 "  K[ILL]       Kill messages\n",

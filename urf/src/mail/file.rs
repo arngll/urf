@@ -33,20 +33,22 @@ pub fn id(filename: &str) -> Option<crate::types::message::Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::message;
 
     #[test]
-    fn id_valid() {
-        assert_eq!(id("42_hello_world.txt"), Some(crate::types::message::Id(42)));
+    fn number_valid() {
+        assert_eq!(number("42_hello_world.txt"), message::Number::new(42));
+        assert_eq!(number("42"), message::Number::new(42));
     }
 
     #[test]
-    fn id_no_underscore() {
-        assert_eq!(id("nodigits.txt"), None);
+    fn number_no_underscore() {
+        assert_eq!(number("nodigits.txt"), None);
     }
 
     #[test]
-    fn id_zero() {
-        assert_eq!(id("0_zero.txt"), Some(crate::types::message::Id(0)));
+    fn number_zero() {
+        assert_eq!(number("0_zero.txt"), None);
     }
 
     #[test]
@@ -58,7 +60,8 @@ mod tests {
     #[test]
     fn name_format() {
         let hdr = crate::types::message::Header {
-            id: crate::types::message::Id(42),
+            id: crate::types::message::Id(1042),
+            number: message::Number::new(42).unwrap(),
             subject: "Weather Report".into(),
             ..test_header()
         };

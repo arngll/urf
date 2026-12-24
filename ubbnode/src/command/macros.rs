@@ -276,10 +276,8 @@ command "p*ick" returns="command" help="Pick" {
 }
 "#;
 
-    fn ids(v: &[u32]) -> Value {
-        Value::MsgList(urf::types::message::Selection::Ids(
-            v.iter().map(|n| urf::types::message::Id(*n)).collect(),
-        ))
+    fn numbers(typed: &str) -> Value {
+        Value::Numbers(typed.parse().unwrap())
     }
 
     fn outer() -> Definitions {
@@ -410,7 +408,7 @@ command "p*ick" returns="command" help="Pick" {
         let bound = Invocation {
             given: Vec::new(),
             verb: macros.command("sw").unwrap(),
-            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Station(k1abc)],
+            params: vec![numbers("1-5"), Value::Station(k1abc)],
             quals: [("DAYS".to_string(), Value::Int(14)), ("MINE".to_string(), Value::Bool(true))]
                 .into_iter()
                 .collect(),
@@ -422,7 +420,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(
             scope,
             vec![
-                ("RANGE".to_string(), Some(ValueType::MsgList), Some(ids(&[1, 2, 3, 4, 5]))),
+                ("RANGE".to_string(), Some(ValueType::MsgList), Some(numbers("1-5"))),
                 ("WHO".to_string(), Some(ValueType::Station), Some(Value::Station(k1abc))),
                 ("DAYS".to_string(), Some(ValueType::Int), Some(Value::Int(14))),
                 ("MINE".to_string(), Some(ValueType::Bool), Some(Value::Bool(true))),
@@ -431,12 +429,12 @@ command "p*ick" returns="command" help="Pick" {
         let bare = Invocation {
             given: Vec::new(),
             verb: macros.command("sweep").unwrap(),
-            params: vec![ids(&[7])],
+            params: vec![numbers("7")],
             quals: BTreeMap::new(),
         };
         let values: Vec<Option<Value>> =
             macros.expansion(&bare).unwrap().scope.into_iter().map(|(_, v)| v).collect();
-        assert_eq!(values, vec![Some(ids(&[7])), None, None, None]);
+        assert_eq!(values, vec![Some(numbers("7")), None, None, None]);
         let list = outer();
         let not_a_macro = Invocation {
             given: Vec::new(),

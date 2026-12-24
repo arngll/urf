@@ -1407,8 +1407,8 @@ mod tests {
         create_message(&ts);
         let mut conn = connection(&ts);
         assert_eq!(
-            answer(&mut conn, "A2 UID STORE 2 +FLAGS (\\Seen)"),
-            "* 1 FETCH (FLAGS (\\Seen) UID 2)\r\nA2 OK STORE completed\r\n"
+            answer(&mut conn, "A2 UID STORE 1 +FLAGS (\\Seen)"),
+            "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\nA2 OK STORE completed\r\n"
         );
     }
 
@@ -1960,7 +1960,7 @@ mod tests {
             ("OR SEEN SUBJECT clock", " 1 2"),
             ("(SEEN SUBJECT clock)", ""),
             ("2:*", " 2 3"),
-            ("UID 2", " 1"),
+            ("UID 2", " 2"),
         ] {
             assert_eq!(
                 answer(&mut conn, &format!("A3 SEARCH {keys}")),
@@ -1970,7 +1970,7 @@ mod tests {
         }
         assert_eq!(
             answer(&mut conn, "A4 UID SEARCH UNSEEN"),
-            "* SEARCH 2 4\r\nA4 OK SEARCH completed\r\n"
+            "* SEARCH 1 3\r\nA4 OK SEARCH completed\r\n"
         );
     }
 

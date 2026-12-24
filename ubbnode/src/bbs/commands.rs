@@ -815,12 +815,10 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::definitions::Definitions;
+    use urf::types::message::testing::selected;
+    use urf::types::station::testing::who;
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
-
-    fn ids(v: &[u32]) -> Selection {
-        Selection::Ids(v.iter().map(|n| message::Id(*n)).collect())
-    }
 
     fn todo() -> sequence::Name {
         "todo".parse().unwrap()
@@ -884,55 +882,53 @@ mod tests {
 
     fn bound(line: &str) -> BbsCommands {
         let defs = Definitions::parse(BBS).unwrap();
-        let bound = defs.resolve(line).unwrap();
+        let mut bound = defs.resolve(line).unwrap();
+        for value in bound.params.iter_mut().chain(bound.quals.values_mut()) {
+            *value = value.clone().placed(&"AX25".into(), &who("N7LEM"));
+        }
         BbsCommands::bind(&bound.verb.bind, &bound).unwrap()
+    }
+
+    fn listed(line: &str) -> Selection {
+        let BbsCommands::List(listing) = bound(line) else { panic!("{line} is not a listing") };
+        listing.within("AX25".into())
+    }
+
+    fn in_ax25(by: Selection) -> Selection {
+        Selection::And(Box::new(Selection::Area("AX25".into())), Box::new(by))
     }
 
     #[test]
     fn a_call_binds_to_its_typed_command() {
-        assert_eq!(bound("r 42"), BbsCommands::Read { which: vec![ids(&[42])] });
-        assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: vec![ids(&[1, 2, 3, 7])] });
-        assert_eq!(bound("k 1 2-3"), BbsCommands::Kill { which: vec![ids(&[1]), ids(&[2, 3])] });
-        assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: vec![ids(&[4])] });
+        assert_eq!(bound("r 42"), BbsCommands::Read { which: vec![selected("AX25/42")] });
+        assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: vec![selected("AX25/1-3,7")] });
+        assert_eq!(
+            bound("k 1 2-3"),
+            BbsCommands::Kill { which: vec![selected("AX25/1"), selected("AX25/2-3")] }
+        );
+        assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: vec![selected("AX25/4")] });
         assert_eq!(
             bound("mark Todo 4"),
-            BbsCommands::Mark { name: todo(), which: ids(&[4]), mark: SequenceMark::Add }
+            BbsCommands::Mark { name: todo(), which: selected("AX25/4"), mark: SequenceMark::Add }
         );
         assert_eq!(
             bound("mark todo 4 7-8 /d"),
             BbsCommands::Mark {
                 name: todo(),
-                which: Selection::Or(Box::new(ids(&[4])), Box::new(ids(&[7, 8]))),
+                which: Selection::Or(Box::new(selected("AX25/4")), Box::new(selected("AX25/7-8"))),
                 mark: SequenceMark::Delete
             }
         );
+        assert_eq!(bound("r wx/42"), BbsCommands::Read { which: vec![selected("WX/42")] });
         assert_eq!(bound("mark"), BbsCommands::Sequences);
-        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: vec![ids(&[5])] });
+        assert_eq!(bound("area"), BbsCommands::Area(None));
+        assert_eq!(bound("ar wx"), BbsCommands::Area(Some("wx".into())));
+        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: vec![selected("AX25/5")] });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
         assert_eq!(bound("node"), BbsCommands::Node);
         assert_eq!(bound("chat"), BbsCommands::Chat);
         assert_eq!(bound("v"), BbsCommands::Version);
-        assert_eq!(bound("l 5"), BbsCommands::List { which: ids(&[5]) });
-        assert_eq!(bound("lb"), BbsCommands::List { which: Selection::Bulletins(None) });
-        assert_eq!(
-            bound("lb wx"),
-            BbsCommands::List { which: Selection::Bulletins(Some("WX".into())) }
-        );
-        assert_eq!(bound("l> vk2dot"), BbsCommands::List { which: Selection::To("VK2DOT".into()) });
-        assert_eq!(bound("l< w1aw"), BbsCommands::List { which: Selection::From("W1AW".into()) });
-        assert_eq!(
-            bound("l@ noam"),
-            BbsCommands::List { which: Selection::At(message::At::new("NOAM").unwrap()) }
-        );
-        assert_eq!(
-            bound("lt"),
-            BbsCommands::List { which: Selection::Kind(message::Type::Traffic) }
-        );
-        assert_eq!(
-            bound("ll 5"),
-            BbsCommands::List { which: Selection::Last(5, Box::new(Selection::All)) }
-        );
         assert_eq!(bound("status n"), BbsCommands::Select(Selection::Status(message::Status::New)));
         assert_eq!(bound("traffic"), BbsCommands::Select(Selection::Kind(message::Type::Traffic)));
         assert_eq!(bound("mine"), BbsCommands::Select(Selection::Mine));
@@ -973,40 +969,58 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_runs_newest_first_when_asked_and_names_the_categories_on_offer() {
+    fn a_listing_that_names_no_place_is_of_the_current_area() {
+        assert_eq!(listed("l"), in_ax25(Selection::New));
+        assert_eq!(listed("lr"), Selection::Reversed(Box::new(Selection::Area("AX25".into()))));
+        assert_eq!(listed("ll 5"), Selection::Last(5, Box::new(Selection::Area("AX25".into()))));
+        assert_eq!(listed("l< w1aw"), in_ax25(Selection::From("W1AW".into())));
+        assert_eq!(listed("l> vk2dot"), in_ax25(Selection::To("VK2DOT".into())));
+        assert_eq!(listed("l@ noam"), in_ax25(Selection::At(message::At::new("NOAM").unwrap())));
         assert_eq!(
-            bound("lr"),
-            BbsCommands::List { which: Selection::Reversed(Box::new(Selection::All)) }
+            listed("l /r /last=2 /from=w1aw"),
+            Selection::Reversed(Box::new(Selection::Last(
+                2,
+                Box::new(in_ax25(Selection::From("W1AW".into())))
+            )))
+        );
+    }
+
+    #[test]
+    fn a_listing_given_a_selection_or_a_kind_is_not_of_the_current_area() {
+        let bulletins = |category: Option<&str>| Selection::Bulletins(category.map(Into::into));
+        assert_eq!(listed("l 5"), selected("AX25/5"));
+        assert_eq!(listed("l wx/5"), selected("WX/5"));
+        assert_eq!(listed("lb"), bulletins(None));
+        assert_eq!(listed("lb wx"), bulletins(Some("WX")));
+        assert_eq!(listed("lt"), Selection::Kind(message::Type::Traffic));
+        assert_eq!(listed("lp"), Selection::Kind(message::Type::Personal));
+        assert_eq!(
+            listed("list 1-3 /reverse"),
+            Selection::Reversed(Box::new(selected("AX25/1-3")))
+        );
+        assert_eq!(listed("lb wx /rev"), Selection::Reversed(Box::new(bulletins(Some("WX")))));
+        assert_eq!(
+            listed("list /personal /to w1aw"),
+            Selection::And(
+                Box::new(Selection::Kind(message::Type::Personal)),
+                Box::new(Selection::To("W1AW".into()))
+            )
         );
         assert_eq!(
-            bound("list 1-3 /reverse"),
-            BbsCommands::List { which: Selection::Reversed(Box::new(ids(&[1, 2, 3]))) }
+            listed("l/p/r/f KZ2X"),
+            Selection::Reversed(Box::new(Selection::And(
+                Box::new(Selection::Kind(message::Type::Personal)),
+                Box::new(Selection::From("KZ2X".into()))
+            )))
         );
         assert_eq!(
-            bound("lb wx /rev"),
-            BbsCommands::List {
-                which: Selection::Reversed(Box::new(Selection::Bulletins(Some("WX".into()))))
-            }
+            listed("l wx/1-9 /bulletin"),
+            Selection::And(Box::new(selected("WX/1-9")), Box::new(bulletins(None)))
         );
-        assert_eq!(
-            bound("list /personal /to w1aw"),
-            BbsCommands::List {
-                which: Selection::And(
-                    Box::new(Selection::Kind(message::Type::Personal)),
-                    Box::new(Selection::To("W1AW".into()))
-                )
-            }
-        );
-        assert_eq!(bound("list"), BbsCommands::List { which: Selection::New });
-        assert_eq!(
-            bound("l/p/r/f KZ2X"),
-            BbsCommands::List {
-                which: Selection::Reversed(Box::new(Selection::And(
-                    Box::new(Selection::Kind(message::Type::Personal)),
-                    Box::new(Selection::From("KZ2X".into()))
-                )))
-            }
-        );
+    }
+
+    #[test]
+    fn a_call_binds_to_the_categories_a_lookup_a_reply_or_a_copy() {
         assert_eq!(bound("lc"), BbsCommands::Categories);
         assert_eq!(
             bound("i w1aw"),
@@ -1019,10 +1033,13 @@ mod tests {
         assert_eq!(bound("iz 06111"), BbsCommands::Info(Lookup::Zip("06111".into())));
         assert_eq!(bound("ih noam"), BbsCommands::Info(Lookup::Home("NOAM".into())));
         assert_eq!(bound("info"), BbsCommands::Info(Lookup::Nobody));
-        assert_eq!(bound("sr 7"), BbsCommands::Reply { which: ids(&[7]) });
+        assert_eq!(bound("sr 7"), BbsCommands::Reply { which: selected("AX25/7") });
         assert_eq!(
             bound("sc 7 VK2DOT"),
-            BbsCommands::Copy { which: ids(&[7]), to: station::Id::parse("VK2DOT").unwrap() }
+            BbsCommands::Copy {
+                which: selected("AX25/7"),
+                to: station::Id::parse("VK2DOT").unwrap()
+            }
         );
     }
 }

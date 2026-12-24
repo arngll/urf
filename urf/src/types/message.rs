@@ -960,24 +960,7 @@ mod selection_tests {
     use super::*;
 
     #[test]
-    fn a_literal_is_numbers_and_ranges() {
-        let ids = |v: &[u32]| Selection::Ids(v.iter().map(|n| Id(*n)).collect());
-        assert_eq!("42".parse::<Selection>().unwrap(), ids(&[42]));
-        assert_eq!("1-3".parse::<Selection>().unwrap(), ids(&[1, 2, 3]));
-        assert_eq!("1,3, 7-9".parse::<Selection>().unwrap(), ids(&[1, 3, 7, 8, 9]));
-        for bad in ["", "0", "x", "5-2", "1-", "[new]"] {
-            assert_eq!(
-                bad.parse::<Selection>().unwrap_err().to_string(),
-                format!("{bad} is not a message list")
-            );
-        }
-    }
-
-    #[test]
     fn a_selection_is_written_as_it_would_be_typed() {
-        let ids = |v: &[u32]| Selection::Ids(v.iter().map(|n| Id(*n)).collect());
-        assert_eq!(ids(&[1, 2, 3, 7, 9, 10]).to_string(), "1-3, 7, 9-10");
-        assert_eq!(ids(&[42]).to_string(), "42");
         assert_eq!(Selection::Mine.to_string(), "[mine]");
         assert_eq!(
             Selection::And(Box::new(Selection::Mine), Box::new(Selection::OlderThan(30)))
@@ -1265,7 +1248,7 @@ mod selection_tests {
                 Timestamp::UNIX_EPOCH
             )])
             .to_string(),
-            "1"
+            "K1ABC/1"
         );
         assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }

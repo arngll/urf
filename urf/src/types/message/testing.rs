@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 
-use super::{At, Bid, Destination, Header, Id, New, Type};
+use super::{At, Bid, Destination, Header, Id, New, Number, Numbers, Selection, Type};
 
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -18,9 +18,11 @@ pub fn header(
     subject: &str,
     created: Timestamp,
 ) -> Header {
+    let number = Number::new(id).unwrap_or(Number::FIRST);
     let id = Id(id);
     Header {
         id,
+        number,
         msg_type,
         from: from.into(),
         dst: station(to, ""),
@@ -46,4 +48,13 @@ pub fn new_message(msg_type: Type, from: &str, to: &str, subject: &str, created:
         created,
         ..Default::default()
     }
+}
+
+pub fn selected(names: &str) -> Selection {
+    let user = crate::types::station::testing::who("N7LEM");
+    let placed = |name: &str| {
+        let numbers: Numbers = name.parse().expect("an area and its numbers");
+        numbers.placed(&"N7LEM".into(), &user)
+    };
+    Selection::Numbered(names.split_whitespace().map(placed).collect())
 }

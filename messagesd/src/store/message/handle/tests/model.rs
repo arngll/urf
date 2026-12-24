@@ -131,6 +131,7 @@ struct Message {
 #[derive(Debug, Default)]
 struct Model {
     messages: BTreeMap<u32, Message>,
+    numbers: BTreeMap<String, u32>,
     bids: BTreeMap<String, Timestamp>,
     next: Option<u32>,
     queue: BTreeSet<(String, u32)>,
@@ -163,8 +164,11 @@ impl Model {
             return Outcome::DuplicateBid(bid.as_str().to_owned());
         }
         self.bids.insert(bid.as_str().to_owned(), new.created);
+        let number = self.numbers.entry(new.area().to_string()).or_default();
+        *number += 1;
         let header = message::Header {
             id: message::Id(id),
+            number: message::Number::new(*number).unwrap(),
             msg_type: new.msg_type,
             from: new.from.clone(),
             dst: new.dst.clone(),

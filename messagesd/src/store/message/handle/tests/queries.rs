@@ -3,6 +3,7 @@
 use super::*;
 use message::Selection;
 use messagesd_client::message::{Category, Scope};
+use urf::types::message::testing::selected;
 use urf::types::station::testing::who;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
@@ -85,13 +86,11 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
     assert_eq!(picked(Selection::Kind(message::Type::Personal)), [1, 2, 5]);
     assert_eq!(picked(Selection::Status(message::Status::Read)), [2]);
     assert_eq!(picked(Selection::Status(message::Status::New)), [1, 4, 5]);
-    assert_eq!(picked(Selection::Ids([5, 3, 1, 9].map(message::Id).to_vec())), [1, 5]);
-    assert_eq!(picked(Selection::Ids(Vec::new())), Vec::<u32>::new());
+    assert_eq!(picked(selected("N7LEM/2 VK2DOT/2 N7LEM/1 N7LEM/9")), [1, 5]);
+    assert_eq!(picked(Selection::Numbered(Vec::new())), Vec::<u32>::new());
     assert_eq!(
         picked(Selection::Listed(
-            store
-                .select(&Selection::Ids(vec![message::Id(4), message::Id(2)]), &scope(true, false))
-                .unwrap()
+            store.select(&selected("WX/1 VK2DOT/1"), &scope(true, false)).unwrap()
         )),
         [2, 4]
     );
@@ -225,15 +224,15 @@ fn a_category_is_a_live_bulletin_addressee_with_its_count_and_its_lowest_and_hig
                 name: "ALL".into(),
                 count: 1,
                 new: 1,
-                low: message::Id(2),
-                high: message::Id(2)
+                low: message::Number::FIRST,
+                high: message::Number::FIRST
             },
             Category {
                 name: "WX".into(),
                 count: 2,
                 new: 2,
-                low: message::Id(1),
-                high: message::Id(3)
+                low: message::Number::FIRST,
+                high: message::Number::new(2).unwrap()
             },
         ]
     );

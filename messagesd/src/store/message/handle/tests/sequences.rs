@@ -6,7 +6,7 @@ use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
 use messagesd_client::message::{Scope, Sequence, SequenceMark};
-use urf::types::message::testing::{NOW, new_message};
+use urf::types::message::testing::{NOW, new_message, selected};
 use urf::types::station::testing::who;
 
 fn reader(call: &str) -> Scope {
@@ -15,10 +15,6 @@ fn reader(call: &str) -> Scope {
 
 fn sysop(call: &str) -> Scope {
     Scope { sysop: true, ..reader(call) }
-}
-
-fn numbered(ids: &[u32]) -> Selection {
-    Selection::Ids(ids.iter().copied().map(message::Id).collect())
 }
 
 fn category(name: &str) -> Selection {
@@ -122,9 +118,9 @@ fn a_member_is_kept_under_the_area_of_its_message() {
 fn a_message_already_in_a_sequence_is_not_added_again() {
     let store = mailbox();
     let n7lem = reader("N7LEM");
-    assert_eq!(mark(&store, &todo(), &numbered(&[1, 2]), Add, &n7lem), 2);
-    assert_eq!(mark(&store, &todo(), &numbered(&[1, 2]), Add, &n7lem), 0);
-    assert_eq!(mark(&store, &todo(), &numbered(&[2, 3]), Add, &n7lem), 1);
+    assert_eq!(mark(&store, &todo(), &selected("WX/1 ALL/1"), Add, &n7lem), 2);
+    assert_eq!(mark(&store, &todo(), &selected("WX/1 ALL/1"), Add, &n7lem), 0);
+    assert_eq!(mark(&store, &todo(), &selected("ALL/1 N7LEM/1"), Add, &n7lem), 1);
     assert_eq!(members(&store, todo(), &n7lem), [1, 2, 3]);
 }
 
@@ -132,8 +128,8 @@ fn a_message_already_in_a_sequence_is_not_added_again() {
 fn a_sequence_is_gone_when_its_last_member_is_taken_out() {
     let store = mailbox();
     let n7lem = reader("N7LEM");
-    mark(&store, &todo(), &numbered(&[1, 2]), Add, &n7lem);
-    assert_eq!(mark(&store, &todo(), &numbered(&[2, 3]), Delete, &n7lem), 1);
+    mark(&store, &todo(), &selected("WX/1 ALL/1"), Add, &n7lem);
+    assert_eq!(mark(&store, &todo(), &selected("ALL/1 N7LEM/1"), Delete, &n7lem), 1);
     assert_eq!(members(&store, todo(), &n7lem), [1]);
     assert_eq!(mark(&store, &todo(), &Selection::Sequence(todo()), Delete, &n7lem), 1);
     assert_eq!(store.sequences(&who("N7LEM")).unwrap(), []);
@@ -144,7 +140,7 @@ fn a_message_taken_out_of_seen_is_new_again() {
     let store = mailbox();
     let n7lem = reader("N7LEM");
     mark(&store, &Name::seen(), &Selection::All, Add, &n7lem);
-    assert_eq!(mark(&store, &Name::seen(), &numbered(&[3]), Delete, &n7lem), 1);
+    assert_eq!(mark(&store, &Name::seen(), &selected("N7LEM/1"), Delete, &n7lem), 1);
     assert_eq!(new(&store, &n7lem), [3]);
 }
 
@@ -162,7 +158,7 @@ fn a_sequence_other_than_seen_does_not_change_what_is_new() {
 #[test]
 fn a_user_marks_only_the_messages_they_may_read() {
     let store = mailbox();
-    let theirs = numbered(&[4]);
+    let theirs = selected("VK2DOT/1");
     assert_eq!(mark(&store, &todo(), &theirs, Add, &reader("N7LEM")), 0);
     assert_eq!(mark(&store, &todo(), &theirs, Add, &sysop("N7LEM")), 1);
     assert_eq!(mark(&store, &todo(), &theirs, Add, &reader("VK2DOT")), 1);
@@ -193,7 +189,7 @@ fn one_users_sequences_are_not_anothers() {
 fn a_message_removed_for_good_leaves_every_sequence() {
     let store = mailbox();
     mark(&store, &Name::seen(), &category("WX"), Add, &reader("N7LEM"));
-    mark(&store, &todo(), &numbered(&[1]), Add, &reader("VK2DOT"));
+    mark(&store, &todo(), &selected("WX/1"), Add, &reader("VK2DOT"));
     store.kill_message(message::Id(1)).unwrap();
 
     let (purged, _) = store.run_housekeeping(SignedDuration::from_hours(24), NOW).unwrap();
@@ -207,7 +203,7 @@ fn the_sequences_are_listed_by_area_and_then_by_name_with_their_members() {
     let store = mailbox();
     let n7lem = reader("N7LEM");
     mark(&store, &todo(), &Selection::All, Add, &n7lem);
-    mark(&store, &Name::seen(), &numbered(&[1, 3]), Add, &n7lem);
+    mark(&store, &Name::seen(), &selected("WX/1 N7LEM/1"), Add, &n7lem);
     assert_eq!(
         store.sequences(&who("N7LEM")).unwrap(),
         [
@@ -223,7 +219,7 @@ fn the_sequences_are_listed_by_area_and_then_by_name_with_their_members() {
 #[test]
 fn a_category_says_how_many_of_its_messages_are_new_to_the_user() {
     let store = mailbox();
-    mark(&store, &Name::seen(), &numbered(&[2, 5]), Add, &reader("N7LEM"));
+    mark(&store, &Name::seen(), &selected("ALL/1 WX/2"), Add, &reader("N7LEM"));
     mark(&store, &todo(), &Selection::All, Add, &reader("N7LEM"));
     let new = |operator: Option<&str>| -> Vec<(String, usize, usize)> {
         let operator = operator.map(who);

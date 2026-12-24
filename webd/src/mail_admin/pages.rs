@@ -590,7 +590,7 @@ mod tests {
         let html = page_msg_list(&id("N7LEM"), &[&listed], 1, 1, 50, "").into_string();
         assert!(
             html.contains(
-                "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">123</a></td><td>P</td><td>N</td>\
+                "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">W1AW/123</a></td><td>P</td><td>N</td>\
                  <td>N7LEM</td><td>W1AW</td><td>Test subject</td><td>256</td><td>2024-01-01 00:00</td></tr>"
             ),
             "{html}"
@@ -613,6 +613,7 @@ mod tests {
             );
         }
         assert!(html.contains("<pre>Message body here</pre>"), "{html}");
+        assert!(html.contains("<h2>Message W1AW/42</h2>"), "{html}");
     }
 
     #[test]

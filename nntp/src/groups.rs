@@ -103,8 +103,8 @@ mod tests {
             name: name.into(),
             count: 1,
             new: 1,
-            low: message::Id(low),
-            high: message::Id(high),
+            low: message::Number::new(low).unwrap(),
+            high: message::Number::new(high).unwrap(),
         }
     }
 
@@ -119,8 +119,8 @@ mod tests {
         let groups = list_active_groups(&[category_of("WX", 1, 5)]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name, "bbs.wx");
-        assert_eq!(groups[0].low, message::Id(1));
-        assert_eq!(groups[0].high, message::Id(5));
+        assert_eq!(groups[0].low.get(), 1);
+        assert_eq!(groups[0].high.get(), 5);
     }
 
     #[test]

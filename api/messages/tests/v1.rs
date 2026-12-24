@@ -42,6 +42,7 @@ fn a_new_message_goes_with_its_body_and_its_attachments() {
 fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
     round_trip(&v1::Header {
         id: 7,
+        number: 5,
         r#type: v1::MessageType::Bulletin.into(),
         from: "SMTP:dan@example.net".into(),
         dst: Some(v1::Destination {
@@ -108,7 +109,12 @@ fn the_requests_about_a_users_sequences_keep_every_field() {
         name: "todo".into(),
         selected: Some(v1::Selected {
             selection: Some(v1::Selection {
-                selection: Some(v1::selection::Selection::Ids(v1::Ids { ids: vec![3, 5] })),
+                selection: Some(v1::selection::Selection::Numbered(v1::Numbered {
+                    areas: vec![v1::NumbersInArea {
+                        area: "WX".into(),
+                        spans: vec![v1::Span { first: 3, last: 3 }, v1::Span { first: 5, last: 9 }],
+                    }],
+                })),
             }),
             scope: Some(v1::Scope {
                 operator: "KZ2X".into(),

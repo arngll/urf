@@ -599,6 +599,20 @@ mod tests {
     }
 
     #[test]
+    fn a_uid_is_the_messages_number_in_its_mailbox() {
+        let store = messagesd::test_util::served().client.messages;
+        for to in ["K1ABC", "N7LEM", "K1ABC", "N7LEM", "N7LEM"] {
+            store.create_message(test_message("W1AW", to, "Hello"), "body").unwrap();
+        }
+        store.kill_message(message::Id(4)).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
+        let uids: Vec<(u32, message::Id)> =
+            msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
+        assert_eq!(uids, [(1, message::Id(2)), (3, message::Id(5))]);
+        assert_eq!(uid_next(&msgs).get(), 4);
+    }
+
+    #[test]
     fn load_mailbox_bulletin_category() {
         let store = messagesd::test_util::served().client.messages;
 

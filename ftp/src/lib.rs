@@ -458,11 +458,10 @@ mod tests {
 
     use super::*;
 
-    fn seeded() -> (Storage, urf::types::message::Id, urf::types::message::Id) {
-        let (store, theirs, bulletin) = files::testing::filed();
+    fn seeded() -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
-            store,
+            files::testing::filed(),
             station::Id::parse("N7LEM").unwrap(),
             opened,
             TaskTracker::new().token(),
@@ -472,7 +471,7 @@ mod tests {
             &User { call: station::Callsign::new("N7LEM").unwrap() },
         )
         .unwrap();
-        (storage, theirs, bulletin)
+        storage
     }
 
     async fn fetched(storage: &Storage, path: &str) -> Result<String, storage::ErrorKind> {
@@ -523,7 +522,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let away = userd_client::Client::at(&nowhere).unwrap().auth;
-        let (messages, _, _) = files::testing::filed();
+        let messages = files::testing::filed();
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
@@ -546,41 +545,35 @@ mod tests {
 
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
-        let (storage, theirs, _) = seeded();
+        let storage = seeded();
         let user = User { call: station::Callsign::new("N7LEM").unwrap() };
-        for path in [format!("/personal/{theirs}_x.txt"), format!("/bulletins/WX/{theirs}_x.txt")] {
-            assert_eq!(
-                fetched(&storage, &path).await,
-                Err(storage::ErrorKind::PermissionDenied),
-                "{path}"
-            );
-            let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(&path)).await;
-            assert_eq!(
-                meta.map(|_| ()).map_err(|e| e.kind()),
-                Err(storage::ErrorKind::PermissionDenied),
-                "{path}"
-            );
+        for (path, refusal) in [
+            ("/personal/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
+            ("/bulletins/K1ABC/1_x.txt", storage::ErrorKind::PermissionDenied),
+        ] {
+            assert_eq!(fetched(&storage, path).await, Err(refusal), "{path}");
+            let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(path)).await;
+            assert_eq!(meta.map(|_| ()).map_err(|e| e.kind()), Err(refusal), "{path}");
         }
     }
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
-        let (storage, _, bulletin) = seeded();
+        let storage = seeded();
         assert_eq!(
-            fetched(&storage, &format!("/bulletins/WX/{bulletin}_x.txt")).await,
-            Ok(format!(
-                "From: <w1aw@n7lem>\r\n\
-                 To: <wx@n7lem>\r\n\
-                 Subject: x\r\n\
-                 Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
-                 Message-ID: <{bulletin}@n7lem>\r\n\
-                 \r\n\
-                 weather"
-            ))
+            fetched(&storage, "/bulletins/WX/1_x.txt").await,
+            Ok("From: <w1aw@n7lem>\r\n\
+                To: <wx@n7lem>\r\n\
+                Subject: x\r\n\
+                Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+                Message-ID: <2@n7lem>\r\n\
+                \r\n\
+                weather"
+                .to_owned())
         );
         assert_eq!(
-            fetched(&storage, &format!("/bulletins/DX/{bulletin}_x.txt")).await,
-            Err(storage::ErrorKind::PermissionDenied)
+            fetched(&storage, "/bulletins/DX/1_x.txt").await,
+            Err(storage::ErrorKind::PermanentFileNotAvailable)
         );
     }
 }

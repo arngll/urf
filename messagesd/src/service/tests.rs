@@ -10,7 +10,7 @@ use tonic::{Code, Request, Status};
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::sequence::Name;
-use urf::types::message::testing::new_message;
+use urf::types::message::testing::{new_message, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 use urf::types::station::testing::who;
@@ -56,10 +56,13 @@ fn a_message_created_through_the_client_is_read_back_whole() {
         .unwrap();
 
     assert_eq!(id, message::Id(1));
+    let name = message::Name { area: "VK2DOT".into(), number: message::Number::FIRST };
+    assert_eq!(client.messages.get_named(&name).unwrap(), client.messages.get_header(id).unwrap());
     assert_eq!(
         client.messages.get_header(id).unwrap(),
         Some(message::Header {
             id,
+            number: message::Number::FIRST,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
             dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
@@ -180,7 +183,7 @@ fn messages_marked_through_the_client_are_selected_counted_and_listed() {
     }
     let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
     let picked = |which: Selection| ids(&messages.select(&which, &scope).unwrap());
-    let second = Selection::Ids(vec![message::Id(2)]);
+    let second = selected("WX/2");
     let mark = |name: &Name, which: &Selection, mark: SequenceMark| {
         messages.mark_sequence(name, which, mark, &scope).unwrap()
     };
@@ -237,8 +240,8 @@ fn the_counts_and_the_categories_are_the_stores() {
             name: "WX".into(),
             count: 2,
             new: 2,
-            low: message::Id(3),
-            high: message::Id(4)
+            low: message::Number::FIRST,
+            high: message::Number::new(2).unwrap()
         }]
     );
     let found = messages.search("vk2", 1, 1).unwrap();
@@ -474,6 +477,9 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         assert_eq!(refused(reply.map(|_| ())), why);
     }
 
+    let nothing = v1::FindHeaderRequest { area: "WX".into(), number: 0 };
+    let unnumbered = runtime.block_on(messages.find_header(Request::new(nothing)));
+    assert_eq!(refused(unnumbered.map(|_| ())), "number: is absent");
     let mark = |mark| v1::MarkRequest { id: 1, mark };
     let unmarked = runtime.block_on(messages.mark(Request::new(mark(None))));
     assert_eq!(refused(unmarked), "mark: is absent");

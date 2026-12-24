@@ -183,7 +183,7 @@ pub mod testing {
 
     use super::*;
 
-    pub(crate) fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) -> Id {
+    pub(crate) fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) {
         let new = New {
             msg_type,
             from: "W1AW".into(),
@@ -192,14 +192,14 @@ pub mod testing {
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()
         };
-        store.create_message(new, body).unwrap()
+        store.create_message(new, body).unwrap();
     }
 
-    pub fn filed() -> (message::Handle, Id, Id) {
+    pub fn filed() -> message::Handle {
         let store = messagesd::test_util::served().client.messages;
-        let theirs = stored(&store, Type::Personal, "K1ABC", "their secret");
-        let bulletin = stored(&store, Type::Bulletin, "WX", "weather");
-        (store, theirs, bulletin)
+        stored(&store, Type::Personal, "K1ABC", "their secret");
+        stored(&store, Type::Bulletin, "WX", "weather");
+        store
     }
 }
 
@@ -209,10 +209,10 @@ mod tests {
 
     use super::*;
 
-    fn seeded() -> (message::Handle, Id, Id) {
-        let (store, _, bulletin) = testing::filed();
-        let mine = testing::stored(&store, Type::Personal, "N7LEM", "hello");
-        (store, bulletin, mine)
+    fn seeded() -> message::Handle {
+        let store = testing::filed();
+        testing::stored(&store, Type::Personal, "N7LEM", "hello");
+        store
     }
 
     fn n7lem() -> station::Callsign {
@@ -223,13 +223,16 @@ mod tests {
         Entry { name: name.to_owned(), kind: Kind::Dir }
     }
 
-    fn file(name: String, size: u64) -> Entry {
-        Entry { name, kind: Kind::File { size, created: jiff::Timestamp::UNIX_EPOCH } }
+    fn file(name: &str, size: u64) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            kind: Kind::File { size, created: jiff::Timestamp::UNIX_EPOCH },
+        }
     }
 
     #[test]
     fn the_root_lists_personal_only_to_an_operator() {
-        let (store, _, _) = seeded();
+        let store = seeded();
         assert_eq!(list(&store, Path::new("/"), None).unwrap(), [dir("bulletins")]);
         assert_eq!(
             list(&store, Path::new("/"), Some(&n7lem())).unwrap(),
@@ -239,36 +242,32 @@ mod tests {
 
     #[test]
     fn bulletins_list_their_categories_and_a_category_its_bulletins() {
-        let (store, bulletin, _) = seeded();
+        let store = seeded();
         assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), [dir("WX")]);
-        assert_eq!(
-            list(&store, Path::new("/bulletins/WX"), None).unwrap(),
-            [file(format!("{bulletin}_x.txt"), 7)]
-        );
+        assert_eq!(list(&store, Path::new("/bulletins/WX"), None).unwrap(), [file("1_x.txt", 7)]);
     }
 
     #[test]
     fn a_category_whose_bulletins_are_all_killed_is_not_listed() {
-        let (store, bulletin, _) = seeded();
-        store.kill_by_ids(&[bulletin]).unwrap();
+        let store = seeded();
+        store.kill_by_ids(&[Id(2)]).unwrap();
         assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), []);
     }
 
     #[test]
     fn personal_lists_the_operators_own_messages_and_nothing_without_one() {
-        let (store, _, mine) = seeded();
+        let store = seeded();
         assert_eq!(
             list(&store, Path::new("/personal"), Some(&n7lem())).unwrap(),
-            [file(format!("{mine}_x.txt"), 5)]
+            [file("1_x.txt", 5)]
         );
         assert!(matches!(list(&store, Path::new("/personal"), None), Err(NotServed::NotYours)));
     }
 
     #[test]
     fn a_message_or_an_unknown_path_is_not_a_directory() {
-        let (store, bulletin, _) = seeded();
-        let filed = format!("/bulletins/WX/{bulletin}_x.txt");
-        for path in [filed.as_str(), "/nonexistent"] {
+        let store = seeded();
+        for path in ["/bulletins/WX/1_x.txt", "/nonexistent"] {
             assert!(
                 matches!(list(&store, Path::new(path), None), Err(NotServed::NotADirectory)),
                 "{path}"
@@ -278,11 +277,10 @@ mod tests {
 
     #[test]
     fn stat_says_a_directory_a_message_file_or_no_such_file() {
-        let (store, bulletin, _) = seeded();
-        let filed = format!("/bulletins/WX/{bulletin}_x.txt");
+        let store = seeded();
         assert_eq!(stat(&store, Path::new("/bulletins/WX"), None).unwrap(), Kind::Dir);
         assert_eq!(
-            stat(&store, Path::new(&filed), None).unwrap(),
+            stat(&store, Path::new("/bulletins/WX/1_x.txt"), None).unwrap(),
             Kind::File { size: 7, created: jiff::Timestamp::UNIX_EPOCH }
         );
         assert!(matches!(
@@ -292,21 +290,51 @@ mod tests {
     }
 
     #[test]
-    fn contents_are_the_message_rendered_for_the_station() {
-        let (store, bulletin, _) = seeded();
-        let filed = format!("/bulletins/WX/{bulletin}_x.txt");
-        let node = station::Id::parse("N7LEM").unwrap();
-        assert_eq!(
-            String::from_utf8(contents(&store, Path::new(&filed), None, &node).unwrap()).unwrap(),
-            format!(
-                "From: <w1aw@n7lem>\r\n\
-                 To: <wx@n7lem>\r\n\
-                 Subject: x\r\n\
-                 Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
-                 Message-ID: <{bulletin}@n7lem>\r\n\
-                 \r\n\
-                 weather"
+    fn a_file_is_the_message_of_its_number_in_the_directorys_area() {
+        let store = seeded();
+        testing::stored(&store, Type::Bulletin, "WX", "gale warning");
+        testing::stored(&store, Type::Bulletin, "N7LEM", "hi all");
+        let found = |path: &str| {
+            header_at(
+                &store,
+                match classify_path(Path::new(path)) {
+                    VPath::Message(filed) => filed,
+                    other => panic!("{path}: {other:?}"),
+                },
+                Some(&n7lem()),
             )
+            .map(|header| header.id)
+            .map_err(|e| e.to_string())
+        };
+        assert_eq!(found("/personal/1_x.txt"), Ok(Id(3)));
+        assert_eq!(found("/bulletins/WX/1_x.txt"), Ok(Id(2)));
+        assert_eq!(found("/bulletins/wx/2_x.txt"), Ok(Id(4)));
+        assert_eq!(found("/bulletins/N7LEM/2_x.txt"), Ok(Id(5)));
+        for theirs in ["/bulletins/K1ABC/1_x.txt", "/bulletins/N7LEM/1_x.txt", "/personal/2_x.txt"]
+        {
+            assert_eq!(found(theirs), Err("not yours to read".to_owned()), "{theirs}");
+        }
+        for absent in ["/bulletins/WX/3_x.txt", "/bulletins/WX/0_x.txt", "/personal/x.txt"] {
+            assert_eq!(found(absent), Err("no such message".to_owned()), "{absent}");
+        }
+        store.kill_by_ids(&[Id(2)]).unwrap();
+        assert_eq!(found("/bulletins/WX/1_x.txt"), Ok(Id(2)));
+    }
+
+    #[test]
+    fn contents_are_the_message_rendered_for_the_station() {
+        let store = seeded();
+        let node = station::Id::parse("N7LEM").unwrap();
+        let bulletin = Path::new("/bulletins/WX/1_x.txt");
+        assert_eq!(
+            String::from_utf8(contents(&store, bulletin, None, &node).unwrap()).unwrap(),
+            "From: <w1aw@n7lem>\r\n\
+             To: <wx@n7lem>\r\n\
+             Subject: x\r\n\
+             Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+             Message-ID: <2@n7lem>\r\n\
+             \r\n\
+             weather"
         );
         assert!(matches!(
             contents(&store, Path::new("/bulletins"), None, &node),

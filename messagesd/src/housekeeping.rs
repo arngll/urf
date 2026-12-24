@@ -471,7 +471,7 @@ mod tests {
                 .iter()
                 .map(|(report, _)| report.subject.as_str())
                 .collect::<Vec<_>>(),
-            ["NDR: Message 3 to VK2DOT undelivered"]
+            ["NDR: Message VK2DOT/3 to VK2DOT undelivered"]
         );
     }
 

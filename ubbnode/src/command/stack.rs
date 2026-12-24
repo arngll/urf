@@ -738,16 +738,45 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [count]", &mut state).await,
-            vec![Response::Output("list 3 from -\n".into())]
+            vec![Response::Output("list N7LEM/3 from -\n".into())]
         );
         assert_eq!(
             stack.dispatch("list [[pick count]]", &mut state).await,
-            vec![Response::Output("list 3 from -\n".into())],
+            vec![Response::Output("list N7LEM/3 from -\n".into())],
             "a computed form in a msglist place is widened once it has a value"
         );
         assert_eq!(
             stack.dispatch("list [[pick me]]", &mut state).await,
             vec![Response::Output("*** LIST: range takes a message list, not \"N7LEM\"\n".into())]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listing_is_printed_as_lines_to_its_viewer_and_named_by_number_inside_a_call() {
+        let sent = urf::types::message::Header {
+            dst: urf::types::message::Destination::Email("a@b.example".parse().unwrap()),
+            ..urf::types::message::testing::header(
+                3,
+                urf::types::message::Type::Personal,
+                "N7LEM",
+                "",
+                "Hi",
+                jiff::Timestamp::UNIX_EPOCH,
+            )
+        };
+        let listed = Value::MsgList(urf::types::message::Selection::Listed(vec![sent]));
+        assert_eq!(listed.to_string(), "N7LEM.SENT/3");
+        let printed = |viewer: &str| {
+            print(Ok(Evaluated::value(listed.clone())), &urf::types::station::testing::who(viewer))
+        };
+        let header = "   ID Typ Stat From       To         Subject\n";
+        assert_eq!(
+            printed("N7LEM"),
+            vec![Response::Output(format!("{header}    3 P   N    N7LEM      SENT       Hi\n"))]
+        );
+        assert_eq!(
+            printed("KZ2X"),
+            vec![Response::Output(format!("{header}    3 P   N    N7LEM      N7LEM.SENT Hi\n"))]
         );
     }
 
@@ -800,7 +829,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("list 42", &mut state).await,
-            vec![Response::Output("list 42 from -\n".into())],
+            vec![Response::Output("list N7LEM/42 from -\n".into())],
             "an int is the one-message list"
         );
         assert_eq!(

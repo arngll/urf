@@ -126,11 +126,13 @@ pub(crate) fn format_known(found: &[urf::types::user::Known]) -> String {
 mod tests {
     use super::*;
     use urf::types::message;
+    use urf::types::message::testing::{NOW, header};
+    use urf::types::station::testing::who;
 
     #[test]
     fn message_not_found() {
         let content = Read::NotFound;
-        assert_eq!(format_message(&content), "Message not found.\n");
+        assert_eq!(format_message(&content, &who("N7LEM")), "Message not found.\n");
     }
 
     #[test]
@@ -147,38 +149,52 @@ mod tests {
                     jiff::Timestamp::UNIX_EPOCH,
                 )
             };
-            format_message(&Read::Message(Box::new(messagesd_client::bbs::MessageContent {
-                header,
-                body: "Hello".into(),
-            })))
+            let content = messagesd_client::bbs::MessageContent { header, body: "Hello".into() };
+            format_message(&Read::Message(Box::new(content)), &who("N7LEM"))
         };
-        assert_eq!(read(""), "Message #1 P N\nFrom: KD8XYZ\nTo: KD8QQQ\nSubject: Hi\n\nHello\n");
+        assert_eq!(
+            read(""),
+            "Message KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ\nSubject: Hi\n\nHello\n"
+        );
         assert_eq!(
             read("AB8PB"),
-            "Message #1 P N\nFrom: KD8XYZ\nTo: KD8QQQ @ AB8PB\nSubject: Hi\n\nHello\n"
+            "Message KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ @ AB8PB\nSubject: Hi\n\nHello\n"
         );
+    }
+
+    fn sent() -> Box<message::Header> {
+        Box::new(message::Header {
+            dst: message::Destination::Email("a@b.example".parse().unwrap()),
+            ..header(7, message::Type::Personal, "N7LEM", "", "Hi", NOW)
+        })
     }
 
     #[test]
     fn send_saved() {
-        let result = SendResult::Saved(message::Id(42));
-        assert_eq!(format_send_result(&result), "Message 42 saved.\n");
+        let letter = header(42, message::Type::Personal, "N7LEM", "KZ2X", "Hi", NOW);
+        let result = SendResult::Saved(Box::new(letter));
+        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message KZ2X/42 saved.\n");
+        let result = SendResult::Saved(sent());
+        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 saved.\n");
     }
 
     #[test]
     fn send_held() {
-        let result = SendResult::Held(message::Id(7));
-        assert_eq!(format_send_result(&result), "Message 7 held for review.\n");
+        let result = SendResult::Held(sent());
+        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 held for review.\n");
     }
 
     #[test]
     fn send_rejected() {
-        assert_eq!(format_send_result(&SendResult::Rejected), "Message rejected by filter.\n");
+        assert_eq!(
+            format_send_result(&SendResult::Rejected, &who("N7LEM")),
+            "Message rejected by filter.\n"
+        );
     }
 
     #[test]
     fn kill_result() {
-        let result = KillResult::Killed(message::Id(99));
-        assert_eq!(format_kill_result(&result), "Message 99 killed.\n");
+        let result = KillResult::Killed(message::Id(1099));
+        assert_eq!(format_kill_result(&result, "N7LEM/99"), "Message N7LEM/99 killed.\n");
     }
 }

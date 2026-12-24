@@ -372,14 +372,12 @@ mod tests {
         assert_eq!((attrs.mtime, attrs.atime), (Some(1_700_000_000), Some(1_700_000_000)));
     }
 
-    fn seeded() -> (SftpSession, urf::types::message::Id, urf::types::message::Id) {
-        let (store, theirs, bulletin) = files::testing::filed();
-        let session = SftpSession::new(
-            store,
+    fn seeded() -> SftpSession {
+        SftpSession::new(
+            files::testing::filed(),
             station::Id::parse("N7LEM").unwrap(),
             station::Callsign::new("N7LEM").unwrap(),
-        );
-        (session, theirs, bulletin)
+        )
     }
 
     async fn opened(session: &mut SftpSession, path: &str) -> Result<(), StatusCode> {
@@ -394,32 +392,22 @@ mod tests {
 
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
-        let (mut session, theirs, _) = seeded();
-        for path in [format!("/personal/{theirs}_x.txt"), format!("/bulletins/WX/{theirs}_x.txt")] {
-            assert_eq!(
-                opened(&mut session, &path).await,
-                Err(StatusCode::PermissionDenied),
-                "{path}"
-            );
-            assert_eq!(
-                stat(&mut session, &path).await,
-                Err(StatusCode::PermissionDenied),
-                "{path}"
-            );
+        let mut session = seeded();
+        for (path, refusal) in [
+            ("/personal/1_x.txt", StatusCode::NoSuchFile),
+            ("/bulletins/K1ABC/1_x.txt", StatusCode::PermissionDenied),
+        ] {
+            assert_eq!(opened(&mut session, path).await, Err(refusal), "{path}");
+            assert_eq!(stat(&mut session, path).await, Err(refusal), "{path}");
         }
     }
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
-        let (mut session, _, bulletin) = seeded();
-        assert_eq!(opened(&mut session, &format!("/bulletins/WX/{bulletin}_x.txt")).await, Ok(()));
-        assert_eq!(
-            opened(&mut session, &format!("/bulletins/DX/{bulletin}_x.txt")).await,
-            Err(StatusCode::PermissionDenied)
-        );
-        assert_eq!(
-            stat(&mut session, &format!("/personal/{bulletin}_x.txt")).await,
-            Err(StatusCode::PermissionDenied)
-        );
+        let mut session = seeded();
+        assert_eq!(opened(&mut session, "/bulletins/WX/1_x.txt").await, Ok(()));
+        for path in ["/bulletins/DX/1_x.txt", "/personal/1_x.txt"] {
+            assert_eq!(stat(&mut session, path).await, Err(StatusCode::NoSuchFile), "{path}");
+        }
     }
 }

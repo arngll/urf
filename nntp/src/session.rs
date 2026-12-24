@@ -657,8 +657,12 @@ mod tests {
     fn make_group_session() -> Session {
         let mut s = make_session();
         assert_eq!(s.process_line("GROUP bbs.wx", NOW), vec![Response::FetchGroup("WX".into())]);
-        s.set_article_ids(vec![message::Id(10), message::Id(20), message::Id(30)]);
+        s.set_articles(vec![article(1, 10), article(4, 20), article(5, 30)]);
         s
+    }
+
+    fn article(number: u32, id: u32) -> Article {
+        Article { number: message::Number::new(number).unwrap(), id: message::Id(id) }
     }
 
     #[test]
@@ -694,24 +698,24 @@ mod tests {
     }
 
     #[test]
-    fn an_article_is_named_by_its_message_number() {
+    fn an_article_is_named_by_its_number_in_the_group() {
         let mut session = make_group_session();
-        for (command, number, parts) in [
-            ("ARTICLE 20", 20, ArticleParts::Full),
-            ("HEAD 10", 10, ArticleParts::Head),
-            ("BODY 30", 30, ArticleParts::Body),
+        for (command, number, id, parts) in [
+            ("ARTICLE 4", 4, 20, ArticleParts::Full),
+            ("HEAD 1", 1, 10, ArticleParts::Head),
+            ("BODY 5", 5, 30, ArticleParts::Body),
         ] {
             assert_eq!(
                 session.process_line(command, NOW),
                 vec![Response::FetchArticle {
-                    msg_id: message::Id(number),
+                    msg_id: message::Id(id),
                     parts,
                     article_num: number
                 }],
                 "{command}"
             );
         }
-        for command in ["ARTICLE 2", "ARTICLE 99"] {
+        for command in ["ARTICLE 2", "ARTICLE 0", "ARTICLE 20"] {
             assert_eq!(session.process_line(command, NOW), reply("423 No such article number"));
         }
     }
@@ -740,14 +744,14 @@ mod tests {
     fn an_article_named_by_its_message_id_does_not_become_the_current_one() {
         let mut session = make_group_session();
         session.process_line("ARTICLE <30@n7lem>", NOW);
-        assert_eq!(session.process_line("STAT", NOW), reply("223 10 <10@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT", NOW), reply("223 1 <10@n7lem> article exists"));
     }
 
     #[test]
     fn an_empty_group_has_no_current_article() {
         let mut session = make_session();
         session.process_line("GROUP bbs.empty", NOW);
-        session.set_article_ids(Vec::new());
+        session.set_articles(Vec::new());
         for command in ["ARTICLE", "STAT", "XOVER", "XHDR subject"] {
             assert_eq!(
                 session.process_line(command, NOW),
@@ -772,16 +776,16 @@ mod tests {
     #[test]
     fn naming_an_article_makes_it_the_current_one() {
         let mut session = make_group_session();
-        session.process_line("ARTICLE 20", NOW);
-        assert_eq!(session.process_line("STAT", NOW), reply("223 20 <20@n7lem> article exists"));
+        session.process_line("ARTICLE 4", NOW);
+        assert_eq!(session.process_line("STAT", NOW), reply("223 4 <20@n7lem> article exists"));
         session.process_line("STAT 99", NOW);
-        assert_eq!(session.process_line("STAT", NOW), reply("223 20 <20@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT", NOW), reply("223 4 <20@n7lem> article exists"));
     }
 
     #[test]
     fn stat_says_the_article_exists_with_its_message_id() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("STAT 20", NOW), reply("223 20 <20@n7lem> article exists"));
+        assert_eq!(session.process_line("STAT 4", NOW), reply("223 4 <20@n7lem> article exists"));
     }
 
     #[test]
@@ -896,7 +900,7 @@ mod tests {
     #[test]
     fn xover_asks_for_the_range_the_client_named_or_the_current_article() {
         let mut session = make_group_session();
-        assert_eq!(session.process_line("XOVER", NOW), fetch_range("WX", 10, 10, Listing::Xover));
+        assert_eq!(session.process_line("XOVER", NOW), fetch_range("WX", 1, 1, Listing::Xover));
         assert_eq!(
             session.process_line("XOVER 1-10", NOW),
             fetch_range("WX", 1, 10, Listing::Xover)
@@ -1082,10 +1086,10 @@ mod tests {
             session.process_line("XHDR subject 1-10", NOW),
             fetch_range("WX", 1, 10, Listing::Xhdr("subject".into()))
         );
-        session.process_line("STAT 20", NOW);
+        session.process_line("STAT 4", NOW);
         assert_eq!(
             session.process_line("XHDR From", NOW),
-            fetch_range("WX", 20, 20, Listing::Xhdr("From".into()))
+            fetch_range("WX", 4, 4, Listing::Xhdr("From".into()))
         );
         assert_eq!(
             session.process_line("XHDR subject <10@n7lem>", NOW),

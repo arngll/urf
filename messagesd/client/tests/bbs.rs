@@ -10,6 +10,7 @@ use messagesd_client::message as message_store;
 use urf::config::{MailConfig, MailFilterConfig};
 use urf::mail::BbsConfig;
 use urf::types::message::sequence::Name;
+use urf::types::message::testing::selected;
 use urf::types::time::Clock;
 use urf::types::{message, station, user};
 use userd_client::{profile, wp};
@@ -59,15 +60,22 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
             ))
             .unwrap();
 
-        assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
+        assert!(
+            matches!(held, SendResult::Held(ref h) if h.name().to_string() == "VK2DOT/1"),
+            "{held:?}"
+        );
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
             (notice.from, notice.dst, notice.subject.as_str()),
-            ("SYSTEM".into(), urf::types::message::testing::station(noticed, ""), "Held message 1")
+            (
+                "SYSTEM".into(),
+                urf::types::message::testing::station(noticed, ""),
+                "Held message VK2DOT/1"
+            )
         );
         assert_eq!(
             t.messages.read_body(message::Id(2)).unwrap(),
-            "Held message 1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
+            "Held message VK2DOT/1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
         );
     }
 }
@@ -130,7 +138,10 @@ async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
         ))
         .unwrap();
 
-    assert!(matches!(sent, SendResult::Saved(message::Id(1))), "{sent:?}");
+    assert!(
+        matches!(sent, SendResult::Saved(ref h) if h.name().to_string() == "K1ABC/1"),
+        "{sent:?}"
+    );
     assert_eq!(new(&sender), [] as [u32; 0]);
     assert_eq!(new(&Bbs::new(who("K1ABC"), false, mail())), [1]);
 }
@@ -169,7 +180,7 @@ async fn a_user_marks_the_messages_they_may_read_and_lists_the_sequences() {
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
     let new = || numbers(&bbs.select(&message::Selection::New).unwrap());
     let todo: Name = "todo".parse().unwrap();
-    let first = message::Selection::Ids(vec![message::Id(1)]);
+    let first = selected("WX/1");
     let all = message::Selection::All;
 
     assert_eq!(bbs.sequences().unwrap(), []);
@@ -506,14 +517,14 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
             "body text",
         ))
         .unwrap();
-    let SendResult::Saved(id) = result else {
+    let SendResult::Saved(sent) = result else {
         panic!("expected the message to be saved, got {result:?}");
     };
     bbs.forward().route_pending().await.unwrap();
 
     assert_eq!(
         store.pending_for_remote(&partner).unwrap(),
-        vec![id],
+        vec![sent.id],
         "the message this station composed is queued for W1AW"
     );
 }
@@ -725,13 +736,13 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
 
     assert_eq!(
         bbs.categories().unwrap(),
-        [("ALL", 2, 1, 1, 2), ("NOAM", 1, 1, 4, 4), ("SALE", 1, 1, 3, 3)].map(
+        [("ALL", 2, 1, 1, 2), ("NOAM", 1, 1, 1, 1), ("SALE", 1, 1, 1, 1)].map(
             |(name, count, new, low, high)| message_store::Category {
                 name: name.into(),
                 count,
                 new,
-                low: message::Id(low),
-                high: message::Id(high),
+                low: message::Number::new(low).unwrap(),
+                high: message::Number::new(high).unwrap(),
             }
         ),
         "categories come in order, personal mail is not one of them"
@@ -991,4 +1002,22 @@ fn a_subject_is_prefixed_once_whatever_the_case() {
     assert_eq!(prefixed("Re", "Re:"), "Re: Re");
     assert_eq!(prefixed("Fw: Hello", "FW:"), "Fw: Hello");
     assert_eq!(prefixed("Re: Hello", "FW:"), "FW: Re: Hello");
+}
+
+#[tokio::test]
+async fn the_messages_under_some_numbers_are_found_killed_or_not_whoever_they_are_for() {
+    let (bbs, store) = test_bbs("N7LEM");
+    for subject in ["One", "Two", "Three"] {
+        seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", subject, "wx");
+    }
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+    store.kill_message(message::Id(2)).unwrap();
+    let under = |text: &str| -> Vec<String> {
+        let message::Selection::Numbered(numbered) = selected(text) else { panic!("{text}") };
+        let found = bbs.under(&numbered[0]).unwrap();
+        found.iter().map(|h| h.subject.clone()).collect()
+    };
+    assert_eq!(under("WX/1-3"), ["One", "Two", "Three"]);
+    assert_eq!(under("K1ABC/1"), ["Theirs"]);
+    assert_eq!(under("WX/4"), [] as [String; 0]);
 }

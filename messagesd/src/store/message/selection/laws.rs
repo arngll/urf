@@ -55,16 +55,52 @@ fn header() -> impl Strategy<Value = message::Header> {
 
 fn headers() -> impl Strategy<Value = Vec<message::Header>> {
     prop::collection::vec(header(), 0..24).prop_map(|headers| {
+        let mut given: BTreeMap<String, u32> = BTreeMap::new();
         headers
             .into_iter()
             .enumerate()
-            .map(|(n, h)| message::Header { id: message::Id(u32::try_from(n).unwrap() + 1), ..h })
+            .map(|(n, h)| {
+                let number = given.entry(h.area().to_string()).or_insert(0);
+                *number += 1;
+                message::Header {
+                    id: message::Id(u32::try_from(n).unwrap() + 1),
+                    number: message::Number::new(*number).unwrap(),
+                    ..h
+                }
+            })
             .collect()
     })
 }
 
-fn ids() -> impl Strategy<Value = Vec<message::Id>> {
-    prop::collection::vec((1u32..26).prop_map(message::Id), 0..6)
+fn number() -> impl Strategy<Value = message::Number> {
+    (1u32..10).prop_map(|n| message::Number::new(n).unwrap())
+}
+
+fn area(calls: &'static [&'static str]) -> impl Strategy<Value = message::Area> {
+    (prop::sample::select(calls), any::<bool>()).prop_map(|(call, sent)| {
+        if sent { message::Area::Sent(call.into()) } else { message::Area::To(call.into()) }
+    })
+}
+
+fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message::Numbered>> {
+    let span =
+        (number(), number()).prop_map(|(a, b)| message::Span::new(a.min(b), a.max(b)).unwrap());
+    let numbers = (area(calls), prop::collection::vec(span, 0..4))
+        .prop_map(|(area, spans)| message::Numbered { area, spans });
+    prop::collection::vec(numbers, 0..4)
+}
+
+fn listed() -> impl Strategy<Value = Vec<message::Header>> {
+    let one = (prop::sample::select(CALLS), number()).prop_map(|(to, number)| {
+        urf::types::message::testing::header(number.get(), message::Type::Personal, "", to, "", NOW)
+    });
+    prop::collection::vec(one, 0..6)
+}
+
+fn names(numbered: &[message::Numbered], h: &message::Header) -> bool {
+    numbered
+        .iter()
+        .any(|n| n.area == h.area() && n.spans.iter().any(|span| span.contains(h.number)))
 }
 
 type Sequences = BTreeMap<Name, BTreeSet<message::Id>>;
@@ -95,7 +131,9 @@ fn mark(store: &Handle, call: &str, name: &Name, which: &Selection) {
 
 fn mark_all(store: &Handle, call: &str, sequences: &Sequences) {
     for (name, members) in sequences {
-        mark(store, call, name, &Selection::Ids(members.iter().copied().collect()));
+        let members =
+            store.all_headers().unwrap().into_iter().filter(|h| members.contains(&h.id)).collect();
+        mark(store, call, name, &Selection::Listed(members));
         mark(store, "KZ2X", name, &Selection::All);
     }
 }
@@ -111,7 +149,8 @@ fn leaf() -> impl Strategy<Value = Selection> {
         prop::sample::select(vec!["seen", "todo", "done"])
             .prop_map(|name| Selection::Sequence(name.parse().unwrap())),
         Just(Selection::Mine),
-        ids().prop_map(Selection::Ids),
+        numbered(CALLS).prop_map(Selection::Numbered),
+        area(CALLS).prop_map(Selection::Area),
         prop::sample::select(CALLS).prop_map(|c| Selection::From(c.into())),
         prop::sample::select(CALLS).prop_map(|c| Selection::To(c.into())),
         prop::sample::select(BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
@@ -136,18 +175,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
         (-90i32..90).prop_map(|days| Selection::Since(
             NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() + jiff::Span::new().days(days)
         )),
-        ids().prop_map(|ids| Selection::Listed(
-            ids.into_iter()
-                .map(|id| urf::types::message::testing::header(
-                    id.0,
-                    message::Type::Personal,
-                    "",
-                    "",
-                    "",
-                    NOW
-                ))
-                .collect()
-        )),
+        listed().prop_map(Selection::Listed),
     ]
 }
 
@@ -197,6 +225,7 @@ fn stored(all: &[message::Header], sequences: &Sequences) -> Handle {
         };
         let id = messages.create_message(new, "").unwrap();
         assert_eq!(id, h.id);
+        assert_eq!(messages.get_header(id).unwrap().unwrap().name(), h.name());
     }
     mark_all(&messages, "N7LEM", sequences);
     for h in all {
@@ -252,8 +281,9 @@ impl Case {
             Selection::New => !is_member(&self.sequences, &Name::seen(), h.id),
             Selection::Sequence(name) => is_member(&self.sequences, name, h.id),
             Selection::Mine => h.dst.names(self.scope.operator.as_str()),
-            Selection::Ids(ids) => ids.contains(&h.id),
-            Selection::Listed(listed) => listed.iter().any(|l| l.id == h.id),
+            Selection::Numbered(numbered) => names(numbered, h),
+            Selection::Area(area) => h.area() == *area,
+            Selection::Listed(listed) => listed.iter().any(|l| l.name() == h.name()),
             Selection::From(call) => h.from.is(call),
             Selection::To(call) => h.dst.names(call),
             Selection::At(bbs) => matches!(
@@ -440,6 +470,8 @@ fn odd_leaf() -> impl Strategy<Value = Selection> {
         1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::To(c.into())),
         1 => prop::sample::select(ODD_BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
         1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::Bulletins(Some(c.into()))),
+        1 => numbered(ODD_CALLS).prop_map(Selection::Numbered),
+        1 => area(ODD_CALLS).prop_map(Selection::Area),
     ]
 }
 
@@ -485,7 +517,8 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
         Selection::New => keep(&|h| !is_member(&reader.sequences, &Name::seen(), h.id)),
         Selection::Sequence(name) => keep(&|h| is_member(&reader.sequences, name, h.id)),
         Selection::Mine => keep(&|h| h.dst.names(reader.operator.as_str())),
-        Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
+        Selection::Numbered(numbered) => keep(&|h| names(numbered, h)),
+        Selection::Area(area) => keep(&|h| h.area() == *area),
         Selection::From(call) => keep(&|h| h.from.is(call)),
         Selection::To(call) => keep(&|h| h.dst.names(call)),
         Selection::At(bbs) => keep(
@@ -527,7 +560,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
             picked.reverse();
             picked
         }
-        Selection::Listed(headers) => keep(&|h| headers.iter().any(|l| l.id == h.id)),
+        Selection::Listed(headers) => keep(&|h| headers.iter().any(|l| l.name() == h.name())),
     }
 }
 

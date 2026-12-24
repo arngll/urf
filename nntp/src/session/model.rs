@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use proptest::prelude::*;
 
-use super::{ArticleParts, GroupList, Listing, Response, Session, Wildmat};
+use super::{Article, ArticleParts, GroupList, Listing, Response, Session, Wildmat};
 use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
@@ -115,15 +115,23 @@ struct Model {
     pending: Option<station::Callsign>,
     post: Option<Vec<Vec<u8>>>,
     group: Option<message::Recipient>,
-    articles: Vec<message::Id>,
-    current: Option<message::Id>,
+    articles: Vec<Article>,
+    current: Option<Article>,
     counts: [usize; 2],
 }
 
 impl Model {
-    fn ids(&self, group: &message::Recipient) -> Vec<message::Id> {
+    fn stored(&self, group: &message::Recipient) -> Vec<Article> {
         let count = if group == "WX" { self.counts[0] } else { self.counts[1] };
-        (0..count).map(|i| message::Id(u32::try_from(40 + 3 * i).unwrap())).collect()
+        (0..count)
+            .map(|i| {
+                let number = u32::try_from(40 + 3 * i).unwrap();
+                Article {
+                    number: message::Number::new(number).unwrap(),
+                    id: message::Id(1000 + number),
+                }
+            })
+            .collect()
     }
 
     fn select(name: &str) -> Result<message::Recipient, Response> {
@@ -138,23 +146,23 @@ impl Model {
     }
 
     fn fetched(&mut self, category: &message::Recipient) {
-        self.articles = self.ids(category);
+        self.articles = self.stored(category);
         self.current = self.articles.first().copied();
         self.group = Some(category.clone());
     }
 
-    fn article(&mut self, n: Option<u32>) -> Result<message::Id, Response> {
+    fn article(&mut self, n: Option<u32>) -> Result<Article, Response> {
         if self.group.is_none() {
             return Err(reply("412 No newsgroup selected"));
         }
         let Some(n) = n else {
             return self.current.ok_or_else(|| reply("420 No current article selected"));
         };
-        if !self.articles.contains(&message::Id(n)) {
+        let Some(article) = self.articles.iter().copied().find(|a| a.number.get() == n) else {
             return Err(reply("423 No such article number"));
-        }
-        self.current = Some(message::Id(n));
-        Ok(message::Id(n))
+        };
+        self.current = Some(article);
+        Ok(article)
     }
 
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
@@ -222,8 +230,8 @@ impl Model {
             Ok(current) => current,
             Err(refused) => return vec![refused],
         };
-        match self.articles.iter().copied().find(|id| *id > current) {
-            Some(id) => self.stat(Some(id.0)),
+        match self.articles.iter().copied().find(|a| a.number > current.number) {
+            Some(article) => self.stat(Some(article.number.get())),
             None => vec![reply("421 No next article in this group")],
         }
     }
@@ -233,8 +241,8 @@ impl Model {
             Ok(current) => current,
             Err(refused) => return vec![refused],
         };
-        match self.articles.iter().copied().rfind(|id| *id < current) {
-            Some(id) => self.stat(Some(id.0)),
+        match self.articles.iter().copied().rfind(|a| a.number < current.number) {
+            Some(article) => self.stat(Some(article.number.get())),
             None => vec![reply("422 No previous article in this group")],
         }
     }
@@ -277,16 +285,20 @@ impl Model {
 
     fn fetch_article(&mut self, parts: &ArticleParts, n: Option<u32>) -> Vec<Response> {
         match self.article(n) {
-            Ok(msg_id) => {
-                vec![Response::FetchArticle { msg_id, parts: parts.clone(), article_num: msg_id.0 }]
-            }
+            Ok(Article { number, id }) => vec![Response::FetchArticle {
+                msg_id: id,
+                parts: parts.clone(),
+                article_num: number.get(),
+            }],
             Err(refused) => vec![refused],
         }
     }
 
     fn stat(&mut self, n: Option<u32>) -> Vec<Response> {
         match self.article(n) {
-            Ok(id) => vec![reply(format!("223 {id} <{id}@n7lem> article exists"))],
+            Ok(Article { number, id }) => {
+                vec![reply(format!("223 {number} <{id}@n7lem> article exists"))]
+            }
             Err(refused) => vec![refused],
         }
     }
@@ -315,7 +327,7 @@ impl Model {
 
     fn overview(&self, range: &str, listing: Listing) -> Vec<Response> {
         let (low, high) = match (range, self.current) {
-            ("", Some(current)) => (current.0, current.0),
+            ("", Some(current)) => (current.number.get(), current.number.get()),
             ("", None) if self.group.is_some() => {
                 return vec![reply("420 No current article selected")];
             }
@@ -347,7 +359,7 @@ proptest! {
                 Some(
                     Response::FetchGroup(group)
                     | Response::FetchRange { category: group, listing: Listing::Numbers, .. },
-                ) => session.set_article_ids(model.ids(group)),
+                ) => session.set_articles(model.stored(group)),
                 _ => {}
             }
             prop_assert_eq!(&said, &model.step(op, *proves), "after {:?}", op);

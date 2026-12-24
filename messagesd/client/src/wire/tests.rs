@@ -9,6 +9,7 @@ use prost::Message as _;
 use tonic::Code;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::types::message::testing::selected;
 use urf::types::message::{self, Selection};
 use urf::types::station;
 
@@ -72,16 +73,25 @@ fn descriptor() -> impl Strategy<Value = message::Attachment> {
 
 fn headers() -> impl Strategy<Value = message::Header> {
     (
-        (any::<u32>(), kind(), originator(), destination(), bid(), ".{0,40}", 0usize..1 << 40),
+        (
+            (any::<u32>(), number()),
+            kind(),
+            originator(),
+            destination(),
+            bid(),
+            ".{0,40}",
+            0usize..1 << 40,
+        ),
         (moment(), prop::option::of(moment()), prop::option::of(moment())),
         prop::collection::vec(descriptor(), 0..3),
         any::<[bool; 3]>(),
     )
         .prop_map(|(named, times, attachments, [killed, held, delivered])| {
-            let (id, msg_type, from, dst, bid, subject, body_length) = named;
+            let ((id, number), msg_type, from, dst, bid, subject, body_length) = named;
             let (created, read_at, forwarded_at) = times;
             message::Header {
                 id: message::Id(id),
+                number,
                 msg_type,
                 from,
                 dst,
@@ -99,13 +109,37 @@ fn headers() -> impl Strategy<Value = message::Header> {
         })
 }
 
+fn number() -> impl Strategy<Value = message::Number> {
+    (1u32..).prop_map(|n| message::Number::new(n).unwrap())
+}
+
+fn area() -> impl Strategy<Value = message::Area> {
+    ("[A-Z0-9]{1,8}", any::<bool>()).prop_map(|(name, sent)| {
+        if sent {
+            message::Area::Sent(name.as_str().into())
+        } else {
+            message::Area::To(name.as_str().into())
+        }
+    })
+}
+
+fn span() -> impl Strategy<Value = message::Span> {
+    (number(), number()).prop_map(|(a, b)| message::Span::new(a.min(b), a.max(b)).unwrap())
+}
+
+fn numbered() -> impl Strategy<Value = message::Numbered> {
+    (area(), prop::collection::vec(span(), 0..4))
+        .prop_map(|(area, spans)| message::Numbered { area, spans })
+}
+
 fn leaf() -> impl Strategy<Value = Selection> {
     prop_oneof![
         Just(Selection::All),
         Just(Selection::New),
         "[a-m][a-z0-9]{0,8}".prop_map(|name| Selection::Sequence(name.parse().unwrap())),
         Just(Selection::Mine),
-        prop::collection::vec(any::<u32>().prop_map(message::Id), 0..5).prop_map(Selection::Ids),
+        prop::collection::vec(numbered(), 0..3).prop_map(Selection::Numbered),
+        area().prop_map(Selection::Area),
         "[A-Z0-9]{0,8}".prop_map(|call| Selection::From(call.as_str().into())),
         "[A-Z0-9]{0,8}".prop_map(|call| Selection::To(call.as_str().into())),
         "[A-Z0-9.]{1,8}".prop_map(|bbs| Selection::At(message::At::new(&bbs).unwrap())),
@@ -202,7 +236,7 @@ proptest! {
 }
 
 #[test]
-fn the_headers_of_a_listing_are_named_by_their_ids() {
+fn the_headers_of_a_listing_are_named_by_their_area_and_numbers() {
     let now = urf::types::message::testing::NOW;
     let listed = [3, 5].map(|id| {
         urf::types::message::testing::header(
@@ -216,21 +250,47 @@ fn the_headers_of_a_listing_are_named_by_their_ids() {
     });
     assert_eq!(
         read_selection(selection(&Selection::Listed(listed.to_vec()))),
-        Ok(Selection::Ids(vec![message::Id(3), message::Id(5)]))
+        Ok(selected("VK2DOT/3,5"))
     );
 }
 
 #[test]
 fn a_category_reads_back_as_it_was() {
-    let sent =
-        Category { name: "WX".into(), count: 3, new: 2, low: message::Id(1), high: message::Id(7) };
+    let sent = Category {
+        name: "WX".into(),
+        count: 3,
+        new: 2,
+        low: message::Number::FIRST,
+        high: message::Number::new(7).unwrap(),
+    };
     assert_eq!(read_category(over_the_wire(&category(&sent))), Ok(sent));
 }
 
 #[test]
+fn a_number_that_is_nought_and_a_range_that_runs_backwards_are_refused() {
+    let now = urf::types::message::testing::NOW;
+    let sent =
+        urf::types::message::testing::header(1, message::Type::Bulletin, "KZ2X", "WX", "Rain", now);
+    let unnumbered = v1::Header { number: 0, ..header(&sent) };
+    assert_eq!(read_header(unnumbered).unwrap_err().to_string(), "number: is absent");
+    let numbered = |first, last| {
+        let spans = vec![v1::Span { first, last }];
+        let areas = vec![v1::NumbersInArea { area: "WX".into(), spans }];
+        let which = v1::selection::Selection::Numbered(v1::Numbered { areas });
+        read_selection(v1::Selection { selection: Some(which) })
+    };
+    assert_eq!(numbered(2, 3), Ok(selected("WX/2-3")));
+    assert_eq!(numbered(0, 3).unwrap_err().to_string(), "numbered.first: is absent");
+    assert_eq!(numbered(3, 2).unwrap_err().to_string(), "numbered: 3-2 runs backwards");
+}
+
+#[test]
 fn a_sequence_reads_back_as_it_was_and_one_without_a_name_is_refused() {
+    for area in ["WX", "N7LEM.SENT"] {
+        let sent = Sequence { area: area.into(), name: "todo".parse().unwrap(), members: 2 };
+        assert_eq!(read_sequence(over_the_wire(&sequence(&sent))), Ok(sent));
+    }
     let sent = Sequence { area: "WX".into(), name: "todo".parse().unwrap(), members: 2 };
-    assert_eq!(read_sequence(over_the_wire(&sequence(&sent))), Ok(sent.clone()));
     let unnamed = v1::Sequence { name: String::new(), ..sequence(&sent) };
     assert_eq!(
         read_sequence(unnamed).unwrap_err().to_string(),

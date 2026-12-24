@@ -725,12 +725,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         assert_eq!(held.params, vec![Arg::Value(Value::Word("H".into()))]);
         assert_eq!(bound(&rd("uh all", &t).unwrap().params[0]).verb.name, "STATUS");
         let mixed = rd("UH 3 ALL", &t).unwrap();
-        assert_eq!(
-            mixed.params[0],
-            Arg::Value(Value::MsgList(urf::types::message::Selection::Ids(vec![
-                urf::types::message::Id(3)
-            ])))
-        );
+        assert_eq!(mixed.params[0], Arg::Value(Value::Numbers("3".parse().unwrap())));
         assert_eq!(bound(&mixed.params[1]).verb.name, "STATUS");
         assert_eq!(
             rd("UH ALLX", &t).unwrap_err().to_string(),
@@ -844,6 +839,25 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     }
 
     #[test]
+    fn a_slash_before_a_digit_is_part_of_the_word() {
+        let t = commands();
+        for typed in ["WX/3", "WX/1-5", "N7LEM.SENT/3,7"] {
+            let got = rd(&format!("list {typed}/from=k1abc"), &t).unwrap();
+            assert_eq!(got.params, vec![Arg::Value(Value::Numbers(typed.parse().unwrap()))]);
+            assert_eq!(got.quals["FROM"], Arg::Value(Value::Station(call("K1ABC"))));
+        }
+        assert_eq!(
+            rd("list /3", &t).unwrap_err().to_string(),
+            "*** LIST: cannot read \"/3\"",
+            "a word does not begin with a slash"
+        );
+        assert_eq!(
+            rd("list WX/", &t).unwrap_err().to_string(),
+            "*** LIST: range takes a message list, not \"WX\""
+        );
+    }
+
+    #[test]
     fn a_default_is_read_like_anything_typed_and_may_be_a_call() {
         let t = commands();
         let got = rd("list", &t).unwrap();
@@ -871,17 +885,13 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         assert_eq!(escaped.params[0], Arg::Value(Value::Word("a \" b \\ c".into())));
         let doubled = rd("echo 1[[2", &t).unwrap();
         assert_eq!(doubled.params[0], Arg::Value(Value::Word("1[2".into())));
-        let ids = |v: &[u32]| {
-            Value::MsgList(urf::types::message::Selection::Ids(
-                v.iter().map(|n| urf::types::message::Id(*n)).collect(),
-            ))
-        };
-        assert_eq!(
-            rd("list 42", &t).unwrap().params[0],
-            Arg::Value(ids(&[42])),
-            "an int is the one-message list"
-        );
-        assert_eq!(rd("list 1-3,7", &t).unwrap().params[0], Arg::Value(ids(&[1, 2, 3, 7])));
+        for typed in ["42", "1-3,7"] {
+            assert_eq!(
+                rd(&format!("list {typed}"), &t).unwrap().params[0],
+                Arg::Value(Value::Numbers(typed.parse().unwrap())),
+                "{typed}"
+            );
+        }
         assert_eq!(
             rd("list x", &t).unwrap_err().to_string(),
             "*** LIST: range takes a message list, not \"x\""

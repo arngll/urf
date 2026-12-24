@@ -2,8 +2,8 @@
 
 use super::*;
 
-fn ids(v: &[u32]) -> Value {
-    Value::MsgList(message::Selection::Ids(v.iter().map(|n| message::Id(*n)).collect()))
+fn numbers(typed: &str) -> Value {
+    Value::Numbers(typed.parse().unwrap())
 }
 
 const MAIL: &str = r#"
@@ -90,7 +90,7 @@ fn a_command_answers_to_its_truncations_and_nothing_else() {
 fn parameters_and_qualifiers_are_typed_and_defaulted() {
     let t = mail();
     let full = t.resolve("l 42 /si=0901 /fr=k1abc /mi /pa=500").unwrap();
-    assert_eq!(full.params, vec![ids(&[42])]);
+    assert_eq!(full.params, vec![numbers("42")]);
     assert_eq!(
         full.quals,
         BTreeMap::from([
@@ -101,7 +101,7 @@ fn parameters_and_qualifiers_are_typed_and_defaulted() {
         ])
     );
     let bare = t.resolve("l").unwrap();
-    assert_eq!(bare.params, vec![ids(&[1])]);
+    assert_eq!(bare.params, vec![numbers("1")]);
     assert_eq!(
         bare.quals,
         BTreeMap::from([
@@ -113,7 +113,7 @@ fn parameters_and_qualifiers_are_typed_and_defaulted() {
     let dated = t.resolve("l /since=20260901").unwrap();
     assert_eq!(dated.quals["SINCE"], Value::Date(DateSpec { year: Some(2026), month: 9, day: 1 }));
     let many = t.resolve("k 1 2 3").unwrap();
-    assert_eq!(many.params, vec![ids(&[1]), ids(&[2]), ids(&[3])]);
+    assert_eq!(many.params, vec![numbers("1"), numbers("2"), numbers("3")]);
 }
 
 #[test]
@@ -352,7 +352,7 @@ fn a_command_is_a_value() {
     assert_eq!(ValueType::Command.parse("list"), Some(Value::Command("LIST".into())));
     assert_eq!(Value::Command("LIST".into()).to_string(), "LIST");
     assert_eq!(Value::Command("LIST".into()).ty(), ValueType::Command);
-    assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(ids(&[7])));
+    assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(numbers("7")));
     assert_eq!(Value::Word("hi".into()).widen(ValueType::Text), Some(Value::Text("hi".into())));
     assert_eq!(Value::Word("hi".into()).widen(ValueType::Command), None);
     let t = Definitions::parse(
@@ -360,6 +360,26 @@ fn a_command_is_a_value() {
     )
     .unwrap();
     assert_eq!(t.resolve("run list").unwrap().params, vec![Value::Command("LIST".into())]);
+}
+
+#[test]
+fn an_integer_no_message_has_does_not_widen_to_a_message_list() {
+    for n in [0, -1, i64::from(u32::MAX) + 1] {
+        assert_eq!(Value::Int(n).widen(ValueType::MsgList), None, "{n}");
+    }
+}
+
+#[test]
+fn numbers_are_placed_in_the_current_area_and_every_other_value_is_as_it_was() {
+    use urf::types::message::testing::selected;
+    let user = urf::types::station::testing::who("KZ2X");
+    let placed = |value: Value| value.placed(&"WX".into(), &user);
+    assert_eq!(placed(numbers("1-3")), Value::MsgList(selected("WX/1-3")));
+    assert_eq!(placed(numbers("dx/7")), Value::MsgList(selected("DX/7")));
+    assert_eq!(placed(numbers("SENT/7")), Value::MsgList(selected("KZ2X.SENT/7")));
+    let new = Value::MsgList(message::Selection::New);
+    assert_eq!(placed(new.clone()), new);
+    assert_eq!(placed(Value::Int(3)), Value::Int(3));
 }
 
 #[test]
@@ -410,17 +430,17 @@ abbrev "sp" "send /personal"
 
 #[test]
 fn message_lists_are_read_whole_one_or_from_a_parameter_on() {
+    use urf::types::message::testing::selected;
     let t = mail();
-    let read = t.resolve("r 3").unwrap();
-    assert_eq!(read.msg_list("range"), Ok(message::Selection::Ids(vec![message::Id(3)])));
-    let killed = t.resolve("k 3 4").unwrap();
-    assert_eq!(
-        killed.msg_lists("range"),
-        Ok(vec![
-            message::Selection::Ids(vec![message::Id(3)]),
-            message::Selection::Ids(vec![message::Id(4)]),
-        ])
-    );
+    let placed = |line: &str| {
+        let mut call = t.resolve(line).unwrap();
+        let user = urf::types::station::testing::who("KZ2X");
+        call.params =
+            call.params.into_iter().map(|value| value.placed(&"WX".into(), &user)).collect();
+        call
+    };
+    assert_eq!(placed("r 3").msg_list("range"), Ok(selected("WX/3")));
+    assert_eq!(placed("k 3 dx/4").msg_lists("range"), Ok(vec![selected("WX/3"), selected("DX/4")]));
     let sent = t.resolve("s KZ2X hello").unwrap();
     assert_eq!(
         sent.msg_list_opt("to").unwrap_err().to_string(),
