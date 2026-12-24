@@ -1,8 +1,9 @@
 #!/bin/sh
 # interop-test.sh — specification for tools/interop.sh.  It runs this
-# workspace's interop.sh on a fixture workspace shaped like this one:
-# a packetd whose library, linbpq, digipeat and jnos2 tests are
-# ignored, with a simulation module among them, and a twgpu and a
+# workspace's interop.sh and .config/nextest.toml on a fixture workspace
+# shaped like this one: a package interop with a test binary for each
+# peer, a packetd whose library has ignored tests, with a simulation
+# module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
 # The fixture's tests check that PACKETD_BIN holds the built packetd and
 # that LINBPQ_BIN, JNOS2_BIN and DIREWOLF_BIN name what they should, and
@@ -21,11 +22,12 @@ fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 f=$fixture
-mkdir -p "$f/tools" "$f/packetd/src" "$f/packetd/tests" "$f/twgpu/src" \
+mkdir -p "$f/tools" "$f/.config" "$f/packetd/src" "$f/twgpu/src" \
   "$f/twmodem/src" "$f/twmodem/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
-  "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/stationd/tests" \
-  "$f/ipgated/src" "$f/ipgated/tests" "$f/lsockemud/src" "$f/lsockemud/tests" || exit 1
+  "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" \
+  "$f/interop/src" "$f/interop/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
+cp .config/nextest.toml "$f/.config/" || exit 1
 mkdir -p "$f/librax25/src" "$f/librax25/include/netax25" || exit 1
 cp librax25/install.sh "$f/librax25/" || exit 1
 printf '#define FIXTURE 1\n' >"$f/librax25/include/netax25/axlib.h"
@@ -54,7 +56,7 @@ direwolf_source() {
 direwolf_source '>= MAX_RADIO_CHANS' '== MEDIUM_RADIO' "$f/stubs/direwolf-src/src" '' '' ''
 printf '#!/bin/sh\n: >"%s/sudo-ran"\n' "$f" >"$f/stubs/path/sudo"
 chmod +x "$f/stubs/path/sudo"
-mkdir -p "$f/vm" && : >"$f/vm/ssh_config" || exit 1
+mkdir -p "$f/vm" "$f/default-vm" && : >"$f/vm/ssh_config" && : >"$f/default-vm/ssh_config" || exit 1
 cat >"$f/tools/linux-vm.sh" <<EOF
 #!/bin/sh
 dir=\${LINUX_VM:-$f/default-vm}
@@ -70,18 +72,17 @@ chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
-members = ["packetd", "stationd", "ipgated", "librax25", "lsockemud", "twgpu", "twmodem"]
+members = ["interop", "packetd", "stationd", "librax25", "twgpu", "twmodem"]
 resolver = "2"
 EOF
-for p in packetd stationd ipgated librax25 lsockemud twgpu twmodem; do
+for p in interop packetd stationd librax25 twgpu twmodem; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$p" \
     >"$f/$p/Cargo.toml"
 done
 printf '[lib]\nname = "rax25"\ncrate-type = ["cdylib"]\n' >>"$f/librax25/Cargo.toml"
 : >"$f/twmodem/src/lib.rs"
 : >"$f/stationd/src/lib.rs"
-: >"$f/ipgated/src/lib.rs"
-: >"$f/lsockemud/src/lib.rs"
+: >"$f/interop/src/lib.rs"
 echo 'fn main() {}' >"$f/packetd/src/main.rs"
 cat >"$f/packetd/src/lib.rs" <<'EOF'
 #[test]
@@ -111,26 +112,116 @@ mod sim_tests {
     }
 }
 EOF
-for t in linbpq digipeat; do
-  cat >"$f/packetd/tests/$t.rs" <<'EOF'
-#[test]
-#[ignore]
-fn stands_linbpq_up() {
+cat >"$f/interop/tests/linbpq.rs" <<'EOF'
+fn linbpq_is_there() {
     let dir = std::env::var("LINBPQ_BIN").unwrap();
     assert!(std::path::Path::new(&dir).join("linbpq").is_file());
 }
-EOF
-done
-cat >"$f/packetd/tests/jnos2.rs" <<'EOF'
-#[test]
-#[ignore]
-fn stands_jnos2_up() {
-    assert!(std::path::Path::new(&std::env::var("JNOS2_BIN").unwrap()).is_file());
+
+mod ipgated {
+    #[test]
+    fn stands_linbpq_up() {
+        crate::linbpq_is_there();
+    }
+}
+
+mod packetd {
+    mod digipeat {
+        #[test]
+        fn stands_linbpq_up() {
+            crate::linbpq_is_there();
+        }
+    }
+
+    #[test]
+    fn stands_linbpq_up() {
+        crate::linbpq_is_there();
+    }
+}
+
+mod stationd {
+    #[test]
+    fn stands_linbpq_up() {
+        crate::linbpq_is_there();
+    }
 }
 EOF
-for p in stationd ipgated; do
-  cp "$f/packetd/tests/linbpq.rs" "$f/packetd/tests/jnos2.rs" "$f/$p/tests/"
-done
+{
+  for p in ipgated packetd stationd; do
+    cat <<EOF
+mod $p {
+    #[test]
+    fn stands_jnos2_up() {
+        assert!(std::path::Path::new(&std::env::var("JNOS2_BIN").unwrap()).is_file());
+    }
+}
+EOF
+  done
+} >"$f/interop/tests/jnos2.rs"
+cat >"$f/interop/tests/direwolf.rs" <<'EOF'
+mod packetd {
+    #[test]
+    fn stands_direwolf_up() {
+        assert!(std::path::Path::new(&std::env::var("DIREWOLF_BIN").unwrap()).is_file());
+    }
+}
+EOF
+cat >"$f/interop/tests/linux.rs" <<'EOF'
+mod packetd {
+    #[test]
+    fn stands_the_linux_vm_up() {
+        let dir = std::env::var("LINUX_VM").unwrap();
+        assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
+    }
+}
+EOF
+cat >"$f/interop/tests/ours.rs" <<'EOF'
+mod packetd {
+    #[test]
+    fn finds_packetd_where_packetd_bin_says() {
+        let dir = std::env::var("PACKETD_BIN").unwrap();
+        assert!(std::path::Path::new(&dir).join("packetd").is_file());
+    }
+}
+EOF
+runs_a_program() {
+  cat <<EOF
+    mod $1 {
+        #[test]
+        fn runs_a_program() {
+            let fails_with = std::env::var("FIXTURE_FAILS_WITH");
+            let fails = fails_with.is_ok() && fails_with == std::env::var("PROGRAMS_BUILT_WITH");
+            assert!(!(fails && module_path!().ends_with("::call")));
+        }
+    }
+EOF
+}
+runs_in_the_first_pass_only() {
+  cat <<EOF
+    mod $1 {
+        #[test]
+        fn runs_in_the_first_pass_only() {
+            assert!(std::env::var_os("PROGRAMS_BUILT_WITH").is_none());
+        }
+    }
+EOF
+}
+{
+  echo 'mod lsockemud {'
+  for t in call listen netrom rose axctl ax25mond ax25rtd ax25d beacon user_access user_call axparms \
+    nrparms rsparms mheardd axspawn netromd attach kissparms rxecho axwrapper axgetput ttylinkd; do
+    runs_a_program "$t"
+  done
+  for t in built_with_librax25 libax25 answer datagram; do
+    runs_in_the_first_pass_only "$t"
+  done
+  echo '}'
+} >"$f/interop/tests/libax25.rs"
+{
+  echo 'mod lsockemud {'
+  runs_a_program calls
+  echo '}'
+} >"$f/interop/tests/fpac.rs"
 cat >"$f/twgpu/src/lib.rs" <<'EOF'
 #[test]
 #[ignore]
@@ -147,14 +238,15 @@ fn a_known_failure() {
 EOF
 git -C "$f" init -q || exit 1
 
-# run NAME [VAR=VALUE]...: interop.sh in the fixture, with a fresh
-# TMPDIR for its caches, under the environment given.
+peers=
+# run NAME [VAR=VALUE]...: interop.sh in the fixture, for $peers, with a
+# fresh TMPDIR for its caches, under the environment given.
 run() {
   tmp="$f/tmp-$1"
   shift
   mkdir -p "$tmp"
   got=$(cd "$f" && env PATH="$f/stubs/path:$PATH" TMPDIR="$tmp" CARGO_TARGET_DIR="$f/target" \
-    DIREWOLF_BIN="$f/stubs/direwolf" "$@" tools/interop.sh 2>/dev/null)
+    DIREWOLF_BIN="$f/stubs/direwolf" "$@" tools/interop.sh $peers 2>/dev/null)
   jq -nc --argjson status "$?" --arg got "$got" \
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
@@ -211,14 +303,6 @@ no_linbpq=$(run no-linbpq LINBPQ_SRC="$f/nonexistent" JNOS2_BIN="$f/stubs/jnos")
 neither=$(run neither LINBPQ_BIN="$f/stubs/empty" JNOS2_SRC="$f/nonexistent")
 killed=$(run killed LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" FIXTURE_KILL=1)
 
-cat >"$f/packetd/tests/linux.rs" <<'EOF'
-#[test]
-#[ignore]
-fn stands_the_linux_vm_up() {
-    let dir = std::env::var("LINUX_VM").unwrap();
-    assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
-}
-EOF
 vm() {
   rm -f "$f/vm-calls"
   stub_libraries "$1"
@@ -230,7 +314,6 @@ vm() {
 vm_absent=$(vm vm-absent absent "$f/no-vm")
 vm_cold=$(vm vm-cold cold "$f/vm")
 vm_warm=$(vm vm-warm warm "$f/vm")
-rm "$f/packetd/tests/linux.rs"
 
 mkdir -p "$f/stubs/ax25-src" "$f/stubs/autotools" || exit 1
 printf '#!/bin/sh\n' >"$f/stubs/autotools/autoreconf"
@@ -318,27 +401,6 @@ printf 'compile_error!("no librax25");\n' >"$f/librax25/src/lib.rs"
 ax_no_librax25=$(run ax-no-librax25 LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
 : >"$f/librax25/src/lib.rs"
 
-for t in call listen netrom rose axctl ax25mond ax25rtd ax25d beacon user_access user_call axparms \
-  nrparms rsparms mheardd axspawn netromd attach kissparms rxecho axwrapper axgetput ttylinkd fpac; do
-  cat >"$f/lsockemud/tests/$t.rs" <<'EOF'
-#[test]
-#[ignore]
-fn runs_a_program() {
-    let fails_with = std::env::var("FIXTURE_FAILS_WITH");
-    let fails = fails_with.is_ok() && fails_with == std::env::var("PROGRAMS_BUILT_WITH");
-    assert!(!(fails && env!("CARGO_CRATE_NAME") == "call"));
-}
-EOF
-done
-for t in built_with_librax25 libax25 answer datagram; do
-  cat >"$f/lsockemud/tests/$t.rs" <<'EOF'
-#[test]
-#[ignore]
-fn runs_in_the_first_pass_only() {
-    assert!(std::env::var_os("PROGRAMS_BUILT_WITH").is_none());
-}
-EOF
-done
 for c in both-builds librax25-fails no-librax25-fpac; do stub_libraries "$c"; done
 rm -r "$f/tmp-no-librax25-fpac/fpac-interop-v4.2.2-librax25-$headers" || exit 1
 both_builds=$(run both-builds LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
@@ -347,15 +409,6 @@ librax25_fails=$(run librax25-fails LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/s
   FIXTURE_FAILS_WITH=librax25)
 no_librax25_fpac=$(run no-librax25-fpac LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
   FPAC_SRC="$f/nonexistent")
-rm "$f/lsockemud/tests/"*.rs
-
-cat >"$f/packetd/tests/direwolf.rs" <<'EOF'
-#[test]
-#[ignore]
-fn stands_direwolf_up() {
-    assert!(std::path::Path::new(&std::env::var("DIREWOLF_BIN").unwrap()).is_file());
-}
-EOF
 direwolf() {
   name=$1
   shift
@@ -384,8 +437,14 @@ dw_unbuilt=$(direwolf dw-unbuilt DIREWOLF_BIN="$f/stubs/empty/direwolf")
 dw_want=$(direwolf_text "$f/direwolf-want")
 dw_built_source=$(direwolf_text "$f/tmp-dw-built/direwolf-interop-build/src")
 dw_stale_source=$(direwolf_text "$f/tmp-dw-stale/direwolf-interop-build/src")
-rm "$f/packetd/tests/direwolf.rs"
-mkdir "$f/.config"
+for c in two-peers fpac-only; do stub_libraries "$c"; done
+peers='linbpq jnos2'
+two_peers=$(run two-peers LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
+peers=fpac
+fpac_only=$(run fpac-only LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
+peers=nonesuch
+no_such_peer=$(run no-such-peer)
+peers=
 printf '[profile.default]\nfail-fast = "sometimes"\n' >"$f/.config/nextest.toml"
 rejected=$(run rejected LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
 
@@ -403,6 +462,8 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson ax_librax25 "$ax_librax25" --argjson ax_no_librax25 "$ax_no_librax25" \
   --argjson both_builds "$both_builds" --argjson librax25_fails "$librax25_fails" \
   --argjson no_librax25_fpac "$no_librax25_fpac" \
+  --argjson two_peers "$two_peers" --argjson fpac_only "$fpac_only" \
+  --argjson no_such_peer "$no_such_peer" \
   --arg headers "$headers" \
   --argjson stale "$stale" --argjson sudo_ran "$sudo_ran" --arg corrected "$corrected" \
   --arg built_source "$built_source" --arg stale_source "$stale_source" '
@@ -415,10 +476,10 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def skipped: ["packetd sim_tests::seeds", "twgpu needs_a_gpu",
                 "twmodem::psk_clean a_known_failure"];
   def needs($binary; $test; $needs): {test: "\($binary) \($test)", needs: $needs};
-  def linbpq_tests: ["ipgated::linbpq", "packetd::digipeat", "packetd::linbpq", "stationd::linbpq"]
-    | map(needs(.; "stands_linbpq_up"; "linbpq"));
-  def jnos2_tests: ["ipgated::jnos2", "packetd::jnos2", "stationd::jnos2"]
-    | map(needs(.; "stands_jnos2_up"; "jnos2"));
+  def linbpq_tests: ["ipgated", "packetd::digipeat", "packetd", "stationd"]
+    | map(needs("interop::linbpq"; "\(.)::stands_linbpq_up"; "linbpq"));
+  def jnos2_tests: ["ipgated", "packetd", "stationd"]
+    | map(needs("interop::jnos2"; "\(.)::stands_jnos2_up"; "jnos2"));
   def vm: {status, passed: .report.tests.passed, failed: .report.tests.failed,
            linux_vm: .report.linux_vm, missing: .report.missing.linux_vm,
            missing_dependency: [.report.tests.missing_dependency[] | select(.needs == "linux_vm")],
@@ -430,7 +491,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                    passed: .report.tests.passed, failed: .report.tests.failed,
                    built_with_librax25: (.report.built_with_librax25
                      | if . == null then null
-                       else {passed, failed, failures: [.failures[].name | split("$")[0]],
+                       else {passed, failed, failures: [.failures[].name],
                              nextest: .nextest.status} end)};
   def ax25: {status, missing: .report.missing, apps, tools};
   def apps: ["bin/call", "bin/listen", "sbin/ax25mond", "sbin/ax25rtctl", "sbin/ax25rtd"];
@@ -439,14 +500,14 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
               "sbin/kissparms", "sbin/mheardd", "sbin/netrom_call", "sbin/netromd",
               "sbin/nrattach", "sbin/nrparms", "sbin/rose_call", "sbin/rsattach",
               "sbin/rsdwnlnk", "sbin/rsparms", "sbin/rxecho", "sbin/ttylinkd"];
-  def direwolf_runs($bin): {status: 0, passed: 10, failed: 0, direwolf: $bin, missing: null,
+  def direwolf_runs($bin): {status: 0, passed: 40, failed: 0, direwolf: $bin, missing: null,
                             missing_dependency: []};
-  def direwolf_waits($why): {status: 2, passed: 9, failed: 0, direwolf: null, missing: $why,
-                             missing_dependency: [needs("packetd::direwolf"; "stands_direwolf_up"; "direwolf")]};
+  def direwolf_waits($why): {status: 2, passed: 39, failed: 0, direwolf: null, missing: $why,
+                             missing_dependency: [needs("interop::direwolf"; "packetd::stands_direwolf_up"; "direwolf")]};
   [
-    {name: "every ignored test runs serially but the skipped, which are named",
+    {name: "every test of interop and every ignored test runs serially but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
-     want: {status: 0, blocked: false, passed: 9, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 40, failed: 0, nextest: 0,
             skipped: skipped}},
     {name: "of the ignored tests, those that ran are not counted as ignored",
      got: ($cached | {ignored: .report.tests.ignored, not_run: .report.tests.not_run}),
@@ -468,29 +529,29 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: {source: $corrected, sudo: false}},
     {name: "a LinBPQ cached without the correction is built again with it",
      got: {source: $stale_source, linbpq: $stale.report.linbpq, passed: $stale.report.tests.passed},
-     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 9}},
+     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 40}},
     {name: "LinBPQ is built from LINBPQ_SRC into the cache",
      got: ($built | counts + found),
-     want: {status: 0, blocked: false, passed: 9, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 40, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug",
             linbpq: "\($f)/tmp-built/linbpq-interop-build",
             jnos2: "\($f)/stubs/jnos", missing: {}, missing_dependency: []}},
     {name: "no LinBPQ source blocks its tests as a missing dependency, and the rest run",
      got: ($no_linbpq | counts + found),
-     want: {status: 2, blocked: true, passed: 5, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 36, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: "\($f)/stubs/jnos",
             missing: {linbpq: "no LinBPQ source at \($f)/nonexistent (set LINBPQ_SRC or LINBPQ_BIN)"},
             missing_dependency: linbpq_tests}},
     {name: "a LINBPQ_BIN with nothing built and no JNOS2 source block both",
      got: ($neither | counts + found),
-     want: {status: 2, blocked: true, passed: 2, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 33, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: null,
             missing: {linbpq: "LINBPQ_BIN=\($f)/stubs/empty holds no built linbpq",
                       jnos2: "no JNOS2 source at \($f)/nonexistent (set JNOS2_SRC or JNOS2_BIN)"},
             missing_dependency: (linbpq_tests + jnos2_tests)}},
     {name: "a nextest killed partway blocks with its status",
      got: ($killed | counts),
-     want: {status: 2, blocked: true, passed: 3, failed: 0, nextest: 137}},
+     want: {status: 2, blocked: true, passed: 39, failed: 0, nextest: 137}},
     {name: "a nextest config nextest rejects blocks and says why",
      got: ($rejected | counts
            + {why: (.report.nextest.stderr // "" | split("\n")
@@ -499,17 +560,17 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
             why: "  profile.default.fail-fast: invalid type: string \"sometimes\", expected a boolean or { max-fail = ... }"}},
     {name: "a Linux VM that cannot be brought up leaves its tests unrun, listed with the reason",
      got: ($vm_absent | vm),
-     want: {status: 2, passed: 9, failed: 0, linux_vm: null,
+     want: {status: 2, passed: 39, failed: 0, linux_vm: null,
             missing: "no Linux VM at \($f)/no-vm (set LINUX_VM)",
-            missing_dependency: [needs("packetd::linux"; "stands_the_linux_vm_up"; "linux_vm")],
+            missing_dependency: [needs("interop::linux"; "packetd::stands_the_linux_vm_up"; "linux_vm")],
             calls: ["start"]}},
     {name: "a Linux VM interop.sh starts is named to its tests and stopped at the end",
      got: ($vm_cold | vm),
-     want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 40, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start", "stop"]}},
     {name: "a Linux VM that was already running is named to its tests and left running",
      got: ($vm_warm | vm),
-     want: {status: 0, passed: 10, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 40, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start"]}},
     {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
      got: ($ax_stale | ax25),
@@ -557,21 +618,29 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
     {name: "the tests of ax25-apps, ax25-tools and FPAC run a second time, built with librax25, and are reported apart",
      got: ($both_builds | two_passes),
-     want: {status: 0, blocked: false, missing: {}, passed: 37, failed: 0,
+     want: {status: 0, blocked: false, missing: {}, passed: 40, failed: 0,
             built_with_librax25: {passed: 24, failed: 0, failures: [], nextest: 0}}},
     {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
      got: ($librax25_fails | two_passes),
-     want: {status: 2, blocked: true, missing: {}, passed: 37, failed: 0,
-            built_with_librax25: {passed: 23, failed: 1, failures: ["lsockemud::call"], nextest: 100}}},
+     want: {status: 2, blocked: true, missing: {}, passed: 40, failed: 0,
+            built_with_librax25: {passed: 23, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
     {name: "with one of the packages not built with librax25, the second pass does not run",
      got: ($no_librax25_fpac | two_passes),
      want: {status: 2, blocked: true,
             missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
-            passed: 37, failed: 0, built_with_librax25: null}},
-    {name: "with no test of lsockemud among those run, there is no second pass",
-     got: ($cached | two_passes),
-     want: {status: 0, blocked: false, missing: {}, passed: 9, failed: 0,
-            built_with_librax25: null}},
+            passed: 40, failed: 0, built_with_librax25: null}},
+    {name: "the peers named are the only ones whose tests run, and with none of the programs among them there is no second pass",
+     got: ($two_peers | two_passes + {skipped: .report.tests.skipped}),
+     want: {status: 0, blocked: false, missing: {}, passed: 7, failed: 0,
+            built_with_librax25: null, skipped: []}},
+    {name: "a peer whose programs are built with librax25 too has a second pass of its own tests",
+     got: ($fpac_only | two_passes),
+     want: {status: 0, blocked: false, missing: {}, passed: 1, failed: 0,
+            built_with_librax25: {passed: 1, failed: 0, failures: [], nextest: 0}}},
+    {name: "a peer that is not one of them blocks and says which there are",
+     got: $no_such_peer,
+     want: {status: 2, report: {blocked: true,
+            error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, libax25, fpac or ours"}}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),
      want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},

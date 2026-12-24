@@ -6,13 +6,13 @@
 # nextest's status; a hung test is terminated and named; a failing
 # doctest blocks; and a run in which every test passes is clean.
 # It runs this repo's test.sh and .config/nextest.toml (with the slow
-# timeout cut to seconds and the filters changed to match the
-# fixture) on a fixture crate with one passing and two failing tests,
-# one thread at a time, and a binary for nextest.toml's filters to
+# timeout cut to seconds) on a fixture crate with one passing and two
+# failing tests, one thread at a time, and a package interop, whose
+# test fails, for nextest.toml's filters to
 # match.  It then runs them with a filter that matches nothing, with a
 # config that nextest rejects, with an ignored test that kills nextest
-# after the passing test, with an ignored test that hangs, and with a
-# crate beside it whose doctest fails.
+# after the passing test, with an ignored test that hangs, with a
+# crate beside it whose doctest fails, and over the whole workspace.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
@@ -21,11 +21,10 @@ fixture=$(mktemp -d) || exit 2
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 export GIT_CEILING_DIRECTORIES="$fixture"
 
-mkdir -p "$fixture/src/bin" "$fixture/tools" "$fixture/.config" "$fixture/docs/src"
+mkdir -p "$fixture/src" "$fixture/tools" "$fixture/.config" "$fixture/docs/src" \
+  "$fixture/interop/src" "$fixture/interop/tests"
 cp tools/test.sh tools/test-report.jq tools/diagnostics.jq "$fixture/tools/"
 sed -e 's/period = "[^"]*"/period = "1s"/' -e 's/terminate-after = [0-9]*/terminate-after = 2/' \
-  -e 's/package([^)]*)/package(fixture)/g' \
-  -e 's|binary_id([^)]*)|binary_id(fixture::bin/idle)|g' \
   .config/nextest.toml >"$fixture/.config/nextest.toml"
 cat >"$fixture/Cargo.toml" <<'EOF2'
 [package]
@@ -34,7 +33,7 @@ version = "0.0.0"
 edition = "2021"
 
 [workspace]
-members = [".", "docs"]
+members = [".", "docs", "interop"]
 EOF2
 cat >"$fixture/src/lib.rs" <<'EOF2'
 #[test]
@@ -63,7 +62,15 @@ fn z_kills_the_runner() {
     std::process::Command::new("kill").args(["-KILL", &runner]).status().unwrap();
 }
 EOF2
-echo 'fn main() {}' >"$fixture/src/bin/idle.rs"
+printf '[package]\nname = "interop"\nversion = "0.0.0"\nedition = "2021"\n' \
+  >"$fixture/interop/Cargo.toml"
+: >"$fixture/interop/src/lib.rs"
+cat >"$fixture/interop/tests/linux.rs" <<'EOF2'
+#[test]
+fn starts_other_programs() {
+    panic!("tools/interop.sh runs this");
+}
+EOF2
 printf '[package]\nname = "docs"\nversion = "0.0.0"\nedition = "2021"\n' \
   >"$fixture/docs/Cargo.toml"
 cat >"$fixture/docs/src/lib.rs" <<'EOF2'
@@ -91,10 +98,12 @@ killed=$(run -p fixture --test-threads 1 --run-ignored all \
 hung=$(run -p fixture --run-ignored all -E 'test(=y_hangs)')
 green=$(run -p fixture -E 'test(=a_passes)')
 doctest=$(run -p fixture -p docs -E 'test(=a_passes)')
+workspace=$(run --workspace --test-threads 1)
 
 report=$(jq -nc --argjson red "$red" --argjson none "$none" \
   --argjson rejected "$rejected" --argjson killed "$killed" --argjson hung "$hung" \
-  --argjson green "$green" --argjson doctest "$doctest" '
+  --argjson green "$green" --argjson doctest "$doctest" \
+  --argjson workspace "$workspace" '
   def counts: {status, blocked: .report.blocked,
                passed: .report.tests.passed, failed: .report.tests.failed,
                nextest: .report.nextest.status};
@@ -133,7 +142,13 @@ report=$(jq -nc --argjson red "$red" --argjson none "$none" \
      got: ($doctest | counts + {doctest: .report.doctest.status,
                                 says: (.report.doctest.output // "" | test("src/lib.rs - one"))}),
      want: {status: 2, blocked: true, passed: 1, failed: 0, nextest: 0,
-            doctest: 101, says: true}}
+            doctest: 101, says: true}},
+    {name: "a run of the whole workspace leaves out the tests of the package interop",
+     got: ($workspace | counts + {failures: [.report.tests.failures[]?.name],
+                                  not_run: .report.tests.not_run}),
+     want: {status: 2, blocked: true, passed: 1, failed: 2, nextest: 100,
+            failures: ["fixture::fixture$b_fails", "fixture::fixture$c_fails"],
+            not_run: [{binary: "fixture::fixture", ignored: 2}]}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
