@@ -633,3 +633,19 @@ fn a_quoted_key_reads_as_its_bare_spelling() {
         "no doubled quotes"
     );
 }
+
+#[test]
+fn a_station_may_start_several_modems_but_one_packetd() {
+    assert_eq!(
+        report("programs { modem \"a\"\n modem \"b\"\n axinetd \"c\"\n axinetd \"d\" }"),
+        None
+    );
+    assert_eq!(
+        report("programs { packetd \"a\"\n packetd \"b\" }"),
+        Some(refusal("line 2: \"packetd\" is already set in programs"))
+    );
+    assert_eq!(
+        report("programs { packetd }"),
+        Some(refusal("line 1: \"packetd\" in programs takes at least 1 value, got 0"))
+    );
+}

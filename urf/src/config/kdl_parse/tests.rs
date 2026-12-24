@@ -2158,3 +2158,96 @@ services {
     assert_eq!((chat.links_to(&vk2dot), chat.links_to(&vk2dot_1)), (true, false));
     assert_eq!((convers.links_to(&vk2dot), convers.links_to(&vk2dot_1)), (false, true));
 }
+
+const TNC: &str = r#"
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+}
+"#;
+
+fn command_line(program: &str, args: &[&str]) -> config::programs::CommandLine {
+    config::programs::CommandLine {
+        program: config::services::Program::parse(program).unwrap(),
+        args: args.iter().map(Into::into).collect(),
+    }
+}
+
+#[test]
+fn the_programs_section_names_each_program_that_stationd_starts_and_its_arguments() {
+    let sc = accept(&format!(
+        r#"{TNC}
+programs {{
+    kissemud "kissemud" "/etc/urf/kissemud.kdl"
+    modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
+    axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:8772"
+    packetd "/opt/urf/bin/packetd" "/etc/urf/packetd.kdl"
+    lsockemud "lsockemud" "/etc/urf/lsockemud.kdl"
+}}
+"#
+    ));
+    let udp0 = ["--listen", "/run/axinetd/udp0.sock", "--peer", "peers=192.0.2.1:10093"];
+    let tcp = ["--listen", "/run/axinetd/tcp.sock", "--tcp-connect", "kw1u=192.0.2.2:8772"];
+    assert_eq!(
+        sc.programs,
+        config::programs::Programs {
+            modem: vec![command_line("timberwolf", &["--config", "/etc/urf/timberwolf.kdl"])],
+            axinetd: vec![command_line("axinetd", &udp0), command_line("axinetd", &tcp)],
+            packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
+            aprsd: None,
+            ipgated: None,
+            lsockemud: Some(command_line("lsockemud", &["/etc/urf/lsockemud.kdl"])),
+            kissemud: Some(command_line("kissemud", &["/etc/urf/kissemud.kdl"])),
+        }
+    );
+}
+
+#[test]
+fn programs_are_listed_in_the_order_they_are_started_whatever_the_order_of_the_file() {
+    let sc = accept(&format!(
+        r#"{TNC}
+programs {{
+    kissemud "kissemud"
+    lsockemud "lsockemud"
+    ipgated "ipgated"
+    aprsd "aprsd"
+    packetd "packetd"
+    axinetd "axinetd"
+    modem "timberwolf"
+}}
+"#
+    ));
+    let names = |programs: Vec<(&'static str, &config::programs::CommandLine)>| {
+        programs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(sc.programs.packetd_and_its_modems()), ["modem", "axinetd", "packetd"]);
+    assert_eq!(
+        names(sc.programs.clients_of_packetd()),
+        ["aprsd", "ipgated", "lsockemud", "kissemud"]
+    );
+}
+
+#[test]
+fn a_station_that_names_no_program_has_none_started() {
+    assert_eq!(accept("").programs, config::programs::Programs::default());
+}
+
+#[test]
+fn packetd_and_its_clients_are_started_only_for_a_station_that_says_where_packetd_is() {
+    for program in ["packetd", "aprsd", "ipgated", "lsockemud", "kissemud"] {
+        assert_eq!(
+            value_error(&format!("programs {{ {program} \"{program}\" }}")),
+            format!("missing tnc, which programs.{program} needs")
+        );
+    }
+    accept("programs { modem \"timberwolf\"; axinetd \"axinetd\"; }");
+}
+
+#[test]
+fn a_program_with_an_empty_path_is_refused() {
+    assert_eq!(
+        value_error("programs { modem \"\" }"),
+        "programs.modem = \"\": a program path must not be empty"
+    );
+}

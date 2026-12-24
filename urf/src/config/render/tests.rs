@@ -12,6 +12,7 @@ use proptest::prelude::*;
 use strum::IntoEnumIterator;
 
 use crate::config::parse_kdl_station_config;
+use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{
     self, Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding,
 };
@@ -541,6 +542,36 @@ fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
         .boxed()
 }
 
+fn command_line() -> impl Strategy<Value = CommandLine> {
+    ("(?s).{1,12}", texts()).prop_map(|(program, args)| CommandLine {
+        program: services::Program::parse(program).unwrap(),
+        args: args.into_iter().map(Into::into).collect(),
+    })
+}
+
+fn programs() -> BoxedStrategy<Programs> {
+    let program = || option::of(command_line());
+    (
+        vec(command_line(), 0..3),
+        vec(command_line(), 0..3),
+        program(),
+        program(),
+        program(),
+        program(),
+        program(),
+    )
+        .prop_map(|(modem, axinetd, packetd, aprsd, ipgated, lsockemud, kissemud)| Programs {
+            modem,
+            axinetd,
+            packetd,
+            aprsd,
+            ipgated,
+            lsockemud,
+            kissemud,
+        })
+        .boxed()
+}
+
 fn gateway() -> BoxedStrategy<services::GatewayServiceConfig> {
     let call = prop_oneof![
         (port_name(), any::<station::Id>(), vec(any::<station::Id>(), 0..2))
@@ -865,8 +896,14 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         (path(), option::of(path()), option::of(path()), option::of(path())),
         option::of(isp()),
         option::of(ttylink()),
+        programs(),
     )
-        .prop_map(|(station, identity, tls, tnc, services, telemetry, kept, isp, ttylink)| {
+        .prop_map(|(station, identity, tls, tnc, services, telemetry, kept, isp, ttylink, all)| {
+            let programs = if tnc.is_some() {
+                all
+            } else {
+                Programs { modem: all.modem, axinetd: all.axinetd, ..Programs::default() }
+            };
             let (storage, sockets, users, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
             let (netrom, rose, arngll, ports) = identity;
@@ -889,6 +926,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                 ttylink,
                 userd: cfg::UserdConfig { storage: users },
                 messagesd: cfg::MessagesdConfig { storage: messages },
+                programs,
             }
         })
         .boxed()
@@ -997,6 +1035,28 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
         "port \"vhf\" {\n    neighbor \"K2ABC-7\" max-calls=254 {\n        options {\n            \
          long-info-fields\n            message-per-packet\n            nointerrupts\n        \
          }\n    }\n}\n"
+    );
+}
+
+#[test]
+fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
+    let line = |program: &str, args: &[&str]| CommandLine {
+        program: services::Program::parse(program).unwrap(),
+        args: args.iter().map(Into::into).collect(),
+    };
+    let programs = Programs {
+        modem: vec![line("timberwolf", &["--config", "/etc/urf/timberwolf.kdl"])],
+        axinetd: vec![line("axinetd", &["--mtu", "500"]), line("axinetd", &[])],
+        packetd: Some(line("packetd", &["/etc/urf/packetd.kdl"])),
+        kissemud: Some(line("/opt/urf/kissemud", &["/etc/urf/kissemud.kdl"])),
+        ..Programs::default()
+    };
+    assert_eq!(
+        super::document(vec![super::programs(&programs)]),
+        "programs {\n    modem \"timberwolf\" \"--config\" \"/etc/urf/timberwolf.kdl\"\n    \
+         axinetd \"axinetd\" \"--mtu\" \"500\"\n    axinetd \"axinetd\"\n    \
+         packetd \"packetd\" \"/etc/urf/packetd.kdl\"\n    \
+         kissemud \"/opt/urf/kissemud\" \"/etc/urf/kissemud.kdl\"\n}\n"
     );
 }
 

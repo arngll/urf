@@ -365,6 +365,35 @@ ttylink {
     }
 
     #[test]
+    fn the_summary_names_each_program_that_would_be_started_in_order() {
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+tnc { address unix "/run/packetd/sessions.sock" }
+programs {
+    aprsd "aprsd" "/etc/urf/aprsd.kdl"
+    packetd "packetd" "/etc/urf/packetd.kdl"
+    axinetd "axinetd" "--peer" "udp=192.0.2.1:10093"
+    axinetd "axinetd" "--tcp-connect" "tcp=192.0.2.2:8772"
+    modem "/opt/tw/timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: unix:/run/packetd/sessions.sock",
+                "starts modem: /opt/tw/timberwolf --config /etc/urf/timberwolf.kdl",
+                "starts axinetd: axinetd --peer udp=192.0.2.1:10093",
+                "starts axinetd: axinetd --tcp-connect tcp=192.0.2.2:8772",
+                "starts packetd: packetd /etc/urf/packetd.kdl",
+                "starts aprsd: aprsd /etc/urf/aprsd.kdl",
+            ]
+        );
+    }
+
+    #[test]
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"
