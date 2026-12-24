@@ -57,7 +57,8 @@ modem "udp1" {
 //
 //     axinetd --listen /run/axinetd/tcp.sock --tcp-connect kw1u=<host>:<port>
 //
-// The host and port are KW1U's to give; fill them in before running.
+// The host and port are KW1U's to give; fill them in in station.kdl,
+// whose programs section starts axinetd, before running.
 modem "tcp" {
     address unix "/run/axinetd/tcp.sock"
 }

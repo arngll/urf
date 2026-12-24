@@ -22,6 +22,7 @@ station {
     ctext "KZ2X Amateur Radio Computing Resource Complex, Cambridge MA.\n"
     info "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA\n"
     storage "/var/lib/stationd"
+    sockets "/run/stationd/sockets"
 }
 
 // KZPAD belongs to axpad below, so the node takes an alias of its
@@ -30,6 +31,30 @@ station {
 netrom {
     id "KZ2X-3"
     alias "KZNODE"
+
+    // The neighbors over AXUDP.  A configured route is locked: it
+    // survives an interval with nothing heard, which a learned one
+    // does not.  inp3=#true on the ones that speak it, which adds a
+    // measured round trip and a hop count to what NET/ROM's quality
+    // alone would say.
+    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "HB1BBS" port="udp0" quality=200
+    route "KY2D" port="udp0" quality=200
+    route "N3HYM" port="udp0" quality=200
+    route "KW1U" port="kw1u" quality=200 inp3=#true
+}
+
+// ROSE, where a caller gives an X.121 number rather than a callsign.
+// 2403 is the DNIC; the rest is the station's own number.  A
+// route sends everything beginning with a prefix to one neighbor.
+rose {
+    ax25 "KZ2X"
+    address "2403110100"
+    route "2403110" via="KA5D-7" port="udp0"
+}
+
+arngll {
+    address "KZ2X"
 }
 
 tls {
@@ -40,6 +65,17 @@ tnc {
     control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
     descriptors unix "/run/packetd/descriptors.sock"
+}
+
+programs {
+    modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--bind" "0.0.0.0:10093" \
+        "--peer" "peers=192.0.2.1:10093"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp1.sock" "--bind" "127.0.0.1:10094" \
+        "--peer" "loopback=127.0.0.1:10094"
+    axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:10093"
+    packetd "packetd" "/etc/urf/packetd.kdl"
+    aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }
 
 services {
