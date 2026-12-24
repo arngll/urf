@@ -235,9 +235,12 @@ position, because only a hash is stored.  If the callsign holds the
 role, the proof makes the session sysop and pushes the sysop definitions
 onto the command stack.
 
-The BBS makes one exception.  A callsign that holds the role is the
-sysop there even if it reached the BBS over radio without a password,
-which is how LinBPQ's BBS sysop flag works.
+The BBS makes no exception.  LinBPQ's BBS takes a callsign flagged as
+sysop to be the sysop however it arrived, and over radio a callsign is
+whatever the caller's frames say.  Here a session that has proved
+nothing is a user's in the BBS, whichever callsign it has.  A sysop who
+calls over the air gives `PASSWORD` at the node first and then enters
+the BBS.
 
 ## Who may transmit
 

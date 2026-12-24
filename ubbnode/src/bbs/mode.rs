@@ -41,11 +41,10 @@ pub(crate) fn factory(
     let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id;
-        let authenticated_sysop = state.proven.sysop();
+        let sysop = state.proven.sysop();
         let auth = auth.clone();
         let mail = mail.clone();
         Box::pin(async move {
-            let sysop = authenticated_sysop || auth.is_sysop(id.operator()).await;
             let caller = match mail.forward.offer(&id).await {
                 Ok(Some(offer)) => Caller::ForwardingPartner(offer),
                 Ok(None) => Caller::User,
