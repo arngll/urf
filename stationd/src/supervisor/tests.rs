@@ -85,7 +85,8 @@ fn bound(dir: &Path, programs: Vec<ServiceProgram>) -> Services {
     let packetd = (Service::Packetd, "unix:/run/packetd.sock".parse().unwrap());
     let telemetry = TelemetryConfig::default();
     let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
-    Services::bind(&dir.join("sockets"), programs, [packetd], &telemetry, station).unwrap()
+    let sockets = Locked::open(&dir.join("sockets")).unwrap();
+    Services::bind(&sockets, programs, [packetd], &telemetry, station).unwrap()
 }
 
 fn started(programs: Vec<Program>) -> Supervisor {
@@ -125,8 +126,8 @@ async fn every_services_socket_is_there_before_the_first_service_starts() {
         script(dir.path(), Service::Chatd, UNTIL_KILLED),
     ];
     let supervisor = supervised(dir.path(), programs);
-    let listed = holds(dir.path().join("listed"), |text| text.lines().count() == 2).await;
-    assert_eq!(listed, "chatd.sock\nuserd.sock\n");
+    let listed = holds(dir.path().join("listed"), |text| text.lines().count() == 3).await;
+    assert_eq!(listed, "chatd.sock\nstationd.lock\nuserd.sock\n");
     std::os::unix::net::UnixStream::connect(dir.path().join("sockets/userd.sock")).unwrap();
     supervisor.stop().await;
 }
@@ -251,7 +252,9 @@ async fn a_client_of_packetd_with_a_stanza_is_given_it_and_the_station_socket_an
     supervisor.start_when(async {}, vec![services.client("lsockemud", path, stanza)]);
     let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
     assert_eq!(given, "lsockemud {\n    user 1000 KZ2X\n}\nsocket 3\nend\n");
-    assert_eq!(std::fs::read_dir(dir.path().join("sockets")).unwrap().count(), 0);
+    let made = std::fs::read_dir(dir.path().join("sockets")).unwrap();
+    let made: Vec<_> = made.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(made, ["stationd.lock"]);
     supervisor.stop().await;
 }
 

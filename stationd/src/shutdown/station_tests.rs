@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::{Packetd, Shutdown, Within};
+use crate::sockets::Locked;
 use crate::station_socket::Station;
 use crate::supervisor::{Program, ServiceProgram, Services, Supervisor};
 use urf::packetd::{Protocol, ProtocolError, Scripted};
@@ -112,7 +113,8 @@ fn webd(dir: &Path) -> Vec<Program> {
     };
     let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
     let telemetry = TelemetryConfig::default();
-    Services::bind(&dir.join("sockets"), vec![webd], [], &telemetry, station).unwrap().programs
+    let sockets = Locked::open(&dir.join("sockets")).unwrap();
+    Services::bind(&sockets, vec![webd], [], &telemetry, station).unwrap().programs
 }
 
 async fn calls(sessions: &Sessions, caller: &str) -> Result<Opened, Error> {
