@@ -32,7 +32,9 @@ use urf::wire::ax25::{self, Setting};
 use urf::wire::calls::{self, Ax25, Cause};
 use urf_protocol::ax25::{ControlField, Pid};
 
-mod support;
+mod digipeat;
+
+use interop::packetd as support;
 use support::ax25_listen;
 use support::{
     Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, Taken, ax25_dial, bins,
@@ -229,7 +231,6 @@ fn relay_all_but(
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
@@ -278,7 +279,6 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
 /// the cost either way is xid-retries, which is why its default is one
 /// and not three (ukza-7fy.23).
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
@@ -354,7 +354,6 @@ packetd:
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     // LinBPQ reads the HDLC field most significant octet first and
     // FRMRs an XID that does not then offer modulo 8 and SREJ
@@ -428,7 +427,6 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
 /// and the two must not spend the channel arguing.  The link must still
 /// come up and the node's answer still come back.
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     let bin = linbpq_bin();
     let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", Loss { share: 0.2, seed: 1 });
@@ -480,7 +478,6 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
 /// a dozen window-fulls, and every one of them must arrive in order and
 /// intact.
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn bulk_to_linbpq_fills_the_window_over_and_over() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
@@ -565,7 +562,6 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alone() {
     const LOSES_THE_EIGHTH_FRAME: Loss = Loss { share: 0.05, seed: 336 };
     let bin = linbpq_bin();
@@ -635,7 +631,6 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() {
     let info: String = (0..20).map(|n| format!("line {n:02} {}\n", "-".repeat(40))).collect();
     let bin = linbpq_bin();
@@ -719,7 +714,6 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
 /// neither end may confuse them.  Both are up at the same time here,
 /// and each must answer for itself.
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
@@ -796,7 +790,6 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
 /// what makes it send one.  The listener must see the session end
 /// normally rather than time out.
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_hangs_up_first_and_the_session_ends() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
@@ -836,7 +829,6 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-2", None);
@@ -868,7 +860,6 @@ fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
@@ -1043,7 +1034,6 @@ fn trio_over(
 /// stations.  packetd between two of them is the other way round: two
 /// ports, each with the other named as where a repeat goes.
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     // The same geometry as the digipeat above, with the station behind
     // the digipeater a NET/ROM node, which every LinBPQ test but this
@@ -1096,7 +1086,6 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_packetd() {
     // The other way about from the circuit packetd places: LinBPQ's
     // operator types the connect, its node is the one that asks, and
@@ -1167,7 +1156,6 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_packetd() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
     let bin = linbpq_bin();
     let trio = trio(&bin, "G8BPQ-4");
@@ -1216,7 +1204,6 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // LinBPQ's operator can name a service rather than a callsign:
     // C NTTY@NODEA goes out under its own opcode 8, L4CREQX, with the
@@ -1319,7 +1306,6 @@ fn inp3_route(d: &Destination) -> Option<String> {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn linbpq_and_packetd_learn_nodes_from_each_others_rifs_and_a_circuit_crosses_the_routes() {
     let bin = linbpq_bin();
     let linbpq = Some(Neighbor::Inp3("G8BPQ-3"));
@@ -1439,7 +1425,6 @@ fn pids_from(frames: &[Frame], src: &str) -> Vec<Option<Pid>> {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_batch_linbpq_compresses_into_three_frames_arrives_whole_at_packetd() {
     let lines = hashed_lines();
     let pair = compressing_pair(Some(&lines.join("\n")));
@@ -1529,14 +1514,12 @@ fn text_crosses_compressed_to_linbpq(paclen: u16) -> Vec<Option<Pid>> {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn text_packetd_compresses_into_four_frames_arrives_whole_at_linbpq() {
     let sent = text_crosses_compressed_to_linbpq(256);
     assert_eq!(sent, [Some(Pid::CompressedFinal); 4]);
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn four_batches_packetd_cuts_into_two_frames_each_arrive_whole_at_linbpq() {
     let sent = text_crosses_compressed_to_linbpq(100);
     let batch = [Some(Pid::CompressedMore), Some(Pid::CompressedFinal)];
@@ -1544,7 +1527,6 @@ fn four_batches_packetd_cuts_into_two_frames_each_arrive_whole_at_linbpq() {
 }
 
 #[test]
-#[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn text_written_while_the_window_is_full_reaches_linbpq_in_one_batch() {
     let losing = Arc::new(AtomicBool::new(false));
     let setup = Setup {

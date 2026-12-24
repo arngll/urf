@@ -12,7 +12,7 @@ pub fn inside(test: &str) -> bool {
     let status = Command::new("unshare")
         .args(["--user", "--map-root-user", "--net", "--"])
         .arg(me)
-        .args([test, "--exact", "--ignored", "--nocapture"])
+        .args([test, "--exact", "--include-ignored", "--nocapture"])
         .env(INSIDE, "1")
         .status()
         .expect("unshare runs");

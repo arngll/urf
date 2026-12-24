@@ -7,7 +7,7 @@ use testkit::linbpq::{self, Config, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{free_ports, log_dir, socket_at, write_file};
 
-mod support;
+use interop::ipgated as support;
 
 const LINBPQ: &str = "G8BPQ-1";
 
@@ -21,7 +21,7 @@ const WIRED: [&str; 4] = [
 ];
 
 fn wired(test: &str) -> bool {
-    if !testkit::netns::inside(test) {
+    if !testkit::netns::inside(&format!("ipgated::{test}")) {
         return false;
     }
     for command in WIRED {
@@ -97,7 +97,6 @@ fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<
 const LINBPQ_MAC: &str = "02:31:3a:66:ce:af";
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
     if !wired("ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames") {
         return;
@@ -107,7 +106,6 @@ fn ipgated_pings_linbpqs_ip_gateway_through_a_gateway_in_ax25_ui_frames() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
     if !wired("ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session") {
         return;
@@ -125,7 +123,6 @@ fn ipgated_pings_linbpq_in_virtual_circuit_mode_beside_a_text_session() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn a_link_linbpq_opens_to_carry_ip_rings_no_node_here() {
     if !wired("a_link_linbpq_opens_to_carry_ip_rings_no_node_here") {
         return;
@@ -140,7 +137,6 @@ fn a_link_linbpq_opens_to_carry_ip_rings_no_node_here() {
 const AT_PACKETD: &str = "ARP 44.0.0.1 N7LEM 0 V\n";
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
     if !wired("ipgated_pings_linbpqs_ip_gateway_across_netrom") {
         return;
@@ -162,7 +158,6 @@ fn ipgated_pings_linbpqs_ip_gateway_across_netrom() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
     if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames") {
         return;
@@ -174,7 +169,6 @@ fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_in_ax25_ui_frames() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
     if !wired("ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode") {
         return;
@@ -186,7 +180,6 @@ fn ipgated_in_tap_mode_pings_linbpq_in_virtual_circuit_mode() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom() {
     if !wired("ipgated_in_tap_mode_pings_linbpqs_ip_gateway_across_netrom") {
         return;

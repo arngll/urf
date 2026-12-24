@@ -9,7 +9,7 @@ use testkit::linbpq::{Config, Node, bpq_config, linbpq_bin};
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, write_file};
 
-mod support;
+use interop::stationd as support;
 
 const WITHIN: Duration = Duration::from_secs(30);
 const LINKED_WITHIN: Duration = Duration::from_secs(240);
@@ -275,7 +275,6 @@ fn undated(read: &str) -> Vec<&str> {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up: tools/interop.sh"]
 fn linbpq_calls_our_node_bbs_and_chat_and_each_answers_in_a_process_of_its_own() {
     let network = Network::start(&Setup { services: CHAT, ..plain() });
     network.until_linbpq_knows(&["LEMNOD:N7LEM ", "LEMCHT:N7LEM-2"]);
@@ -299,7 +298,6 @@ fn linbpq_calls_our_node_bbs_and_chat_and_each_answers_in_a_process_of_its_own()
 }
 
 #[test]
-#[ignore = "stands LinBPQ up: tools/interop.sh"]
 fn a_message_posted_on_each_bbs_reaches_the_other() {
     let network = Network::start(&Setup {
         applications: &[BPQ_BBS],
@@ -398,7 +396,6 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up: tools/interop.sh"]
 fn a_node_connect_from_a_spawned_ubbnode_reaches_linbpq_from_the_callers_flipped_ssid() {
     let network = Network::start(&plain());
     let mut operator = network.operator();
@@ -485,13 +482,11 @@ fn each_chat_lists_the_others_user_and_shows_what_it_says(network: &Network) {
 }
 
 #[test]
-#[ignore = "stands LinBPQ up: tools/interop.sh"]
 fn linbpqs_chat_calls_ours_and_each_lists_the_others_user_and_shows_what_it_says() {
     each_chat_lists_the_others_user_and_shows_what_it_says(&chat_network("LEMCHT:N7LEM-2"));
 }
 
 #[test]
-#[ignore = "stands LinBPQ up: tools/interop.sh"]
 fn ours_calls_linbpqs_chat_and_each_lists_the_others_user_and_shows_what_it_says() {
     each_chat_lists_the_others_user_and_shows_what_it_says(&chat_network(
         "LEMCHT:N7LEM-2|C NOWHERE\\r\\n",

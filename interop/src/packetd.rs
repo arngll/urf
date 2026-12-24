@@ -15,6 +15,8 @@ use urf::wire::monitor::{self, Event, Observed, Watch, Watched};
 use urf::wire::{Settings, ax25, netrom, rose as x25};
 use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 
+pub mod digipeat;
+
 pub use urf::dial;
 
 pub use testkit::axinetd::Axinetd;

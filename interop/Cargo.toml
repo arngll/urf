@@ -11,6 +11,7 @@ description = "The tests that start other programs, a test binary for each peer:
 
 [dependencies]
 bytes.workspace = true
+rand.workspace = true
 rax25-testkit = { path = "../librax25/testkit" }
 rax25-wire = { path = "../librax25/wire" }
 rustix = { workspace = true, features = ["process"] }
@@ -18,11 +19,14 @@ testkit.workspace = true
 tokio.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 urf-protocol.workspace = true
+userd = { workspace = true, features = ["test-util"] }
 
 [dev-dependencies]
+hex.workspace = true
 jiff.workspace = true
 modem-api.workspace = true
 protocol = { path = "../packetd/protocol" }
+sha2-11.workspace = true
 tempfile.workspace = true
 tonic.workspace = true
 
