@@ -957,13 +957,33 @@ pub struct FtpConfig {
     /// TCP bindings.
     pub tcp: services::Bindings,
     /// Passive port range for data connections.
-    pub passive_ports: (u16, u16),
+    pub passive_ports: PortRange,
 }
 
 impl FtpConfig {
     /// Default passive port range for FTP data connections.
-    pub(crate) fn default_passive_ports() -> (u16, u16) {
-        (49152, 65535)
+    pub(crate) fn default_passive_ports() -> PortRange {
+        PortRange { first: 49152, last: 65535 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortRange {
+    first: u16,
+    last: u16,
+}
+
+impl PortRange {
+    pub fn new(first: u16, last: u16) -> Option<Self> {
+        (first <= last).then_some(Self { first, last })
+    }
+
+    pub fn first(self) -> u16 {
+        self.first
+    }
+
+    pub fn last(self) -> u16 {
+        self.last
     }
 }
 
@@ -1153,9 +1173,9 @@ mod config_tests {
 
     #[test]
     fn ftp_default_passive_ports() {
-        let (lo, hi) = FtpConfig::default_passive_ports();
-        assert_eq!(lo, 49152);
-        assert_eq!(hi, 65535);
+        let ports = FtpConfig::default_passive_ports();
+        assert_eq!(ports.first(), 49152);
+        assert_eq!(ports.last(), 65535);
     }
 
     #[test]

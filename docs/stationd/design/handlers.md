@@ -252,9 +252,10 @@ is barred admits nobody.
 
 A client in passive mode opens a second connection for each file or
 listing, to a port that the server names.  The range these ports come from
-is `passive_ports` in the `ftp` block.  Every client has an `ftp` process
-of its own, and all of them share the range without knowing of each
-other.
+is `passive_ports` in the `ftp` block.  A range whose first port is above
+its last is refused when the configuration is read.  Every client has an
+`ftp` process of its own, and all of them share the range without knowing
+of each other.
 
 For each transfer the process picks a port of the range at random, binds
 it and listens on it.  If another process has the port, the kernel refuses

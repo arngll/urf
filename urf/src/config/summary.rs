@@ -138,8 +138,13 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
         .flatten(),
     );
     if let Some(ftp) = &mail.listeners.ftp {
-        let (lo, hi) = ftp.passive_ports;
-        out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
+        let ports = ftp.passive_ports;
+        out.push(format!(
+            "ftp: {} (passive {}-{})",
+            bindings(&ftp.tcp),
+            ports.first(),
+            ports.last()
+        ));
     }
     if let Some(abtp) = &mail.abtp {
         out.push(format!("abtp: answers at {}", addresses(&abtp.address)));

@@ -385,13 +385,18 @@ fn lifetimes() -> BoxedStrategy<cfg::Lifetimes> {
         .boxed()
 }
 
+fn port_range() -> impl Strategy<Value = cfg::PortRange> {
+    any::<(u16, u16)>()
+        .prop_map(|(a, b)| cfg::PortRange::new(a.min(b), a.max(b)).expect("in order"))
+}
+
 fn listeners() -> BoxedStrategy<cfg::Listeners> {
     (
         option::of(bindings()),
         option::of(bindings()),
         option::of(bindings()),
         option::of(bindings()),
-        option::of((bindings(), any::<(u16, u16)>())),
+        option::of((bindings(), port_range())),
     )
         .prop_map(|(smtp, pop3, nntp, imap, ftp)| cfg::Listeners {
             smtp: smtp.map(|tcp| cfg::SmtpConfig { tcp }),
@@ -1003,7 +1008,8 @@ fn a_mail_protocols_stanza_is_its_own_block_and_not_the_bbss() {
 
 #[test]
 fn ftps_stanza_has_the_passive_ports() {
-    let ftp = cfg::FtpConfig { tcp: on_port(21), passive_ports: (60000, 60100) };
+    let passive_ports = cfg::PortRange::new(60000, 60100).unwrap();
+    let ftp = cfg::FtpConfig { tcp: on_port(21), passive_ports };
     assert_eq!(
         ftp.stanza(),
         "ftp {\n    address \"tcp\" \"127.0.0.1\" 21\n    passive_ports 60000 60100\n}\n"
@@ -1195,7 +1201,7 @@ proptest! {
     #[test]
     fn an_ftp_stanza_is_read_back_as_the_settings_it_was_written_from(
         tcp in bindings(),
-        passive_ports in any::<(u16, u16)>(),
+        passive_ports in port_range(),
     ) {
         let ftp = cfg::FtpConfig { tcp, passive_ports };
         let settings = crate::service::stanza("ftp", &ftp.stanza()).unwrap();

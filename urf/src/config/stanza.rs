@@ -405,10 +405,13 @@ fn imap(imap: &config::ImapConfig) -> KdlNode {
 
 fn ftp(ftp: &config::FtpConfig) -> KdlNode {
     let mut f = bindings(&ftp.tcp);
-    let (lo, hi) = ftp.passive_ports;
+    let ports = ftp.passive_ports;
     f.push(node(
         "passive_ports",
-        [entry(KdlValue::Integer(lo.into())), entry(KdlValue::Integer(hi.into()))],
+        [
+            entry(KdlValue::Integer(ports.first().into())),
+            entry(KdlValue::Integer(ports.last().into())),
+        ],
     ));
     block("ftp", f)
 }

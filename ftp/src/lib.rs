@@ -43,6 +43,7 @@ use internet_utils::files;
 use internet_utils::services;
 use messagesd_client::message;
 
+use urf::config::PortRange;
 use urf::types::station;
 
 use internet_utils::tls::TlsState;
@@ -357,7 +358,7 @@ pub const UNAVAILABLE: &str = "421 Service not available, closing control connec
 pub async fn serve(
     stream: TcpStream,
     tls: Option<&TlsState>,
-    passive_ports: (u16, u16),
+    passive_ports: PortRange,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: message::Handle,
@@ -393,7 +394,7 @@ fn server(
     messages: message::Handle,
     node_id: station::Id,
     auth: Auth,
-    passive_ports: (u16, u16),
+    passive_ports: PortRange,
     tls: Option<&TlsState>,
     transfers: TaskTracker,
 ) -> Result<Server<Storage, User>, io::Error> {
@@ -404,7 +405,7 @@ fn server(
         Arc::new(UserProvider),
     )
     .authenticator(Arc::new(auth))
-    .passive_ports(passive_ports.0..=passive_ports.1)
+    .passive_ports(passive_ports.first()..=passive_ports.last())
     .binder(PassivePorts)
     .greeting("ubb BBS FTP server ready");
     let server = match tls {
@@ -527,7 +528,8 @@ mod tests {
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\n").await.unwrap();
         let node_id = station::Id::parse("N7LEM").unwrap();
-        let served = serve(near, None, (49152, 65535), away, node_id, messages);
+        let ports = PortRange::new(49152, 65535).unwrap();
+        let served = serve(near, None, ports, away, node_id, messages);
         tokio::time::timeout(std::time::Duration::from_secs(10), served)
             .await
             .expect("the server hangs up")

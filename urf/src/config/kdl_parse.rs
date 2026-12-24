@@ -501,7 +501,13 @@ impl config::FtpConfig {
         };
         let passive_ports = match kdl_node(ftp, "passive_ports") {
             Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
-                [lo, hi] => (*lo, *hi),
+                [first, last] => config::PortRange::new(*first, *last).ok_or_else(|| {
+                    invalid(
+                        "passive_ports",
+                        format_args!("{first} {last}"),
+                        "the first port is above the last",
+                    )
+                })?,
                 _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
             },
             None => Self::default_passive_ports(),

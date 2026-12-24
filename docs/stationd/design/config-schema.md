@@ -67,9 +67,9 @@ present and unusable, the error is `ConfigError::InvalidValue { key,
 value, reason }`, where the reason is for example `expected a string`,
 `expected #true or #false`, `expected an integer from 0 to 65535`, `not
 a callsign: …`, `not a duration such as "24h" or "90m"`, `expected an IP
-address or *` or `expected a port number from 1 to 128`.  If a required
-part is missing, it is `ConfigError::Missing` (`link.remote`,
-`tls.cert`).  The parser never substitutes something else for a bad
+address or *`, `expected a port number from 1 to 128` or `the first port
+is above the last`.  If a required part is missing, it is
+`ConfigError::Missing` (`link.remote`, `tls.cert`).  The parser never substitutes something else for a bad
 value.  A bad host, a bad partner port or a chat link without a remote
 is an error; it does not drop the service, select NET/ROM or drop the
 link.  The parse functions return `Result`, and the setter macros

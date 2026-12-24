@@ -199,7 +199,7 @@ station { id "N7LEM" }
     let cfg = parse_station_config(&doc).unwrap();
     let ftp = cfg.services.unwrap().bbs.unwrap().listeners.ftp.unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
-    assert_eq!(ftp.passive_ports, (60000, 60100));
+    assert_eq!(Some(ftp.passive_ports), config::PortRange::new(60000, 60100));
 }
 
 /// `host_key` under `ssh` names the persistent host key file.
@@ -1795,7 +1795,7 @@ fn the_ftp_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021".parse().unwrap();
     let ftp = config::FtpConfig::parse(&doc).unwrap().unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
-    assert_eq!(ftp.passive_ports, (49152, 65535));
+    assert_eq!(Some(ftp.passive_ports), config::PortRange::new(49152, 65535));
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021\npassive_ports 60000".parse().unwrap();
     assert_eq!(
         config::FtpConfig::parse(&doc).unwrap_err().to_string(),
@@ -1813,6 +1813,14 @@ fn a_passive_port_range_whose_first_port_is_above_its_last_is_refused() {
         config::FtpConfig::parse(&doc).unwrap_err().to_string(),
         "invalid value for passive_ports: '60100 60000' (the first port is above the last)"
     );
+}
+
+#[test]
+fn a_passive_port_range_may_be_a_single_port() {
+    let doc: KdlDocument =
+        "address tcp \"127.0.0.1\" 8021\npassive_ports 60000 60000".parse().unwrap();
+    let ports = config::FtpConfig::parse(&doc).unwrap().unwrap().passive_ports;
+    assert_eq!((ports.first(), ports.last()), (60000, 60000));
 }
 
 #[test]
