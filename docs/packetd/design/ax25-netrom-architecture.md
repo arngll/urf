@@ -4683,7 +4683,8 @@ wait for packetd's response.
 
 The LinBPQ tests lose one frame of five that packetd sends on a link its
 XID exchange settled.  LinBPQ asks for it with SREJ, F clear, and
-acknowledges all five once packetd has sent that one again.  They also
+acknowledges all five once packetd has sent that one again, either
+unasked or in answer to packetd's poll, whichever comes first.  They also
 lose the second of four frames LinBPQ sends.  packetd asks for it with
 SREJ, F set, and LinBPQ sends it at once.  LinBPQ had set P in the last of
 the four, and the first SREJ has gone out by the time packetd hears that

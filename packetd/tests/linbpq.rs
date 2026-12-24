@@ -569,11 +569,20 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alone() {
     const LOSES_THE_EIGHTH_FRAME: Loss = Loss { share: 0.05, seed: 336 };
     let bin = linbpq_bin();
-    let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", LOSES_THE_EIGHTH_FRAME);
+    let pair = pair_over(
+        &bin,
+        "N7LEM",
+        "G8BPQ-1",
+        Setup {
+            loss: Some(LOSES_THE_EIGHTH_FRAME),
+            port: "t1 \"10s\"\nt2 \"9s\"",
+            ..Setup::default()
+        },
+    );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
 
-    let _ = bins().place_call(&[
+    let (_, _, stderr) = bins().place_call(&[
         "G8BPQ-1",
         "--from",
         "N7LEM",
@@ -602,8 +611,9 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
         .filter(|f| !matches!(f.control, urf_protocol::ax25::ControlField::U { .. }))
         .map(|f| format!("{} {}", f.src, f.control))
         .collect();
+    let (recovery, after) = numbered.split_at(numbered.len().min(7));
     assert_eq!(
-        numbered,
+        recovery,
         [
             "N7LEM I s0 r0",
             "N7LEM I s1 r0",
@@ -612,13 +622,16 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
             "N7LEM I s4 r0",
             "G8BPQ-1 SREJ r1",
             "N7LEM I s1 r0",
-            "N7LEM RR r0 p",
-            "G8BPQ-1 RR r5 f",
         ],
-        "linbpq:\n{}\npacketd:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("packetd.log"))
+        "{}",
+        pair.logs()
     );
+    let sent_after: std::vec::Vec<&String> =
+        after.iter().filter(|frame| frame.starts_with("N7LEM I ")).collect();
+    assert!(sent_after.is_empty(), "{after:?}\n{}", pair.logs());
+    let last = after.last().map(|frame| frame.trim_end_matches(" f"));
+    assert_eq!(last, Some("G8BPQ-1 RR r5"), "{after:?}\n{}", pair.logs());
+    assert!(stderr.ends_with("giving up after 15s\n"), "{stderr}\n{}", pair.logs());
 }
 
 #[test]
