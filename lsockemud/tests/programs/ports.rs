@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use rax25_testkit::program::{Linking, Sources};
-use urf::packet::double::{Double, serve_at};
+use urf::packet::double::Double;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
 use urf::wire::rose::Node;
 use urf::wire::station::Identity;
 
 use crate::calls::at_nr0;
-use crate::lsockemud::Daemon;
+use crate::lsockemud::{Daemon, Packetd};
 
 const LIBRAX25S_SOURCES: Sources = Sources {
     directory: concat!(env!("CARGO_MANIFEST_DIR"), "/../librax25/tests/c"),
@@ -25,7 +25,7 @@ fn answers_with_interfaces(identity: Identity, ready: &str, source: &str, file: 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (double, recorder) = Double::recording();
     recorder.identity_as(identity);
-    let packetd = runtime.block_on(serve_at(double));
+    let packetd = runtime.block_on(Packetd::serve(double));
     let lsockemud = Daemon::start(&packetd, INTERFACES, ready);
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join(file);

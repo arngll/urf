@@ -851,7 +851,10 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         station_stanza(),
         identity(),
         option::of(tls),
-        option::of(daemon_address().prop_map(|address| cfg::TncConfig { address })),
+        option::of((option::of("(?s).{1,12}"), daemon_address()).prop_map(|(control, address)| {
+            let control = control.map(|path| crate::dial::SocketPath::new(path).unwrap());
+            cfg::TncConfig { control, address }
+        })),
         option::of(services()),
         telemetry,
         path(),

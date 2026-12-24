@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
 use packet_api::v1;
+use packet_api::v1::control_server::{Control, ControlServer};
 use packet_api::v1::packet_server::{Packet, PacketServer};
 use packet_api::v1::station_server::{Station, StationServer};
 use tokio::net::TcpListener;
@@ -25,7 +26,7 @@ use crate::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Double {
     pub called: Option<mpsc::UnboundedSender<&'static str>>,
     pub recording: Option<Recorder>,
@@ -59,6 +60,7 @@ struct Recorded {
     rose_connects: Vec<v1::rose::ConnectRequest>,
     identity: Option<v1::Identity>,
     configures: Vec<v1::ConfigureRequest>,
+    steps: Vec<&'static str>,
     route_stat_refused_once: Option<v1::ErrorReason>,
     netrom_circuits_as: Option<netrom::Established>,
     netrom_connects: Vec<v1::netrom::ConnectRequest>,
@@ -793,8 +795,12 @@ impl Recorder {
         self.recorded().configures.clone()
     }
 
+    pub fn steps(&self) -> Vec<&'static str> {
+        self.recorded().steps.clone()
+    }
+
     pub fn restarts_before_routes(&self) {
-        self.recorded().route_stat_refused_once = Some(v1::ErrorReason::NotRegistered);
+        self.recorded().route_stat_refused_once = Some(v1::ErrorReason::Stopping);
     }
 
     pub fn identity_as(&self, identity: crate::wire::station::Identity) {
@@ -1263,6 +1269,12 @@ impl Double {
         (Self { called: None, recording: Some(recorder.clone()) }, recorder)
     }
 
+    fn step(&self, what: &'static str) {
+        if let Some(recorder) = &self.recording {
+            recorder.recorded().steps.push(what);
+        }
+    }
+
     fn called(&self, what: &'static str) {
         if let Some(called) = &self.called {
             let _ = called.send(what);
@@ -1290,6 +1302,7 @@ impl Packet for Double {
         _: Request<v1::RegisterRequest>,
     ) -> Result<Response<Self::RegisterStream>, Status> {
         self.called("register");
+        self.step("register");
         Ok(Response::new(registering(self.recording.as_ref())))
     }
 
@@ -1301,6 +1314,7 @@ impl Packet for Double {
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
+        self.step("bind");
         self.binding(&request.into_inner())
     }
 
@@ -1371,15 +1385,6 @@ impl Station for Double {
         Ok(Response::new(v1::PortsReply { ports: ports(self.recording.as_ref()) }))
     }
 
-    async fn configure(
-        &self,
-        request: Request<v1::ConfigureRequest>,
-    ) -> Result<Response<v1::ConfigureReply>, Status> {
-        self.answer_from_recording("configure", request.into_inner(), |recorded, asked| {
-            Ok(recorded.configure(asked))
-        })
-    }
-
     async fn configuration(
         &self,
         _: Request<v1::ConfigurationRequest>,
@@ -1387,43 +1392,11 @@ impl Station for Double {
         self.configured()
     }
 
-    async fn neighbor_add(
-        &self,
-        request: Request<v1::NeighborAddRequest>,
-    ) -> Result<Response<v1::NeighborAddReply>, Status> {
-        self.answer_from_recording("neighbor_add", request.into_inner(), Recorded::add_neighbor)
-    }
-
-    async fn neighbor_remove(
-        &self,
-        request: Request<v1::NeighborRemoveRequest>,
-    ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
-        self.answer_from_recording(
-            "neighbor_remove",
-            request.into_inner(),
-            Recorded::remove_neighbor,
-        )
-    }
-
     async fn neighbor_stat(
         &self,
         request: Request<v1::NeighborStatRequest>,
     ) -> Result<Response<v1::NeighborStatReply>, Status> {
         self.answer_from_recording("neighbor_stat", request.into_inner(), Recorded::neighbor_stat)
-    }
-
-    async fn route_add(
-        &self,
-        request: Request<v1::RouteAddRequest>,
-    ) -> Result<Response<v1::RouteAddReply>, Status> {
-        self.answer_from_recording("route_add", request.into_inner(), Recorded::add_route)
-    }
-
-    async fn route_remove(
-        &self,
-        request: Request<v1::RouteRemoveRequest>,
-    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        self.answer_from_recording("route_remove", request.into_inner(), Recorded::remove_route)
     }
 
     async fn route_stat(
@@ -1444,6 +1417,67 @@ impl Station for Double {
         self.answer_from_recording("objects", request.into_inner(), |recorded, _| {
             Ok(recorded.objects())
         })
+    }
+}
+
+#[tonic::async_trait]
+impl Control for Double {
+    async fn configure(
+        &self,
+        request: Request<v1::ConfigureRequest>,
+    ) -> Result<Response<v1::ConfigureReply>, Status> {
+        self.step("configure");
+        self.answer_from_recording("configure", request.into_inner(), |recorded, asked| {
+            Ok(recorded.configure(asked))
+        })
+    }
+
+    async fn neighbor_add(
+        &self,
+        request: Request<v1::NeighborAddRequest>,
+    ) -> Result<Response<v1::NeighborAddReply>, Status> {
+        self.answer_from_recording("neighbor_add", request.into_inner(), Recorded::add_neighbor)
+    }
+
+    async fn neighbor_remove(
+        &self,
+        request: Request<v1::NeighborRemoveRequest>,
+    ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
+        self.answer_from_recording(
+            "neighbor_remove",
+            request.into_inner(),
+            Recorded::remove_neighbor,
+        )
+    }
+
+    async fn route_add(
+        &self,
+        request: Request<v1::RouteAddRequest>,
+    ) -> Result<Response<v1::RouteAddReply>, Status> {
+        self.answer_from_recording("route_add", request.into_inner(), Recorded::add_route)
+    }
+
+    async fn route_remove(
+        &self,
+        request: Request<v1::RouteRemoveRequest>,
+    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
+        self.answer_from_recording("route_remove", request.into_inner(), Recorded::remove_route)
+    }
+
+    async fn serve_clients(
+        &self,
+        _: Request<v1::ServeClientsRequest>,
+    ) -> Result<Response<v1::ServeClientsReply>, Status> {
+        self.step("serve_clients");
+        Ok(Response::new(v1::ServeClientsReply { already_served: false }))
+    }
+
+    async fn start_ports(
+        &self,
+        _: Request<v1::StartPortsRequest>,
+    ) -> Result<Response<v1::StartPortsReply>, Status> {
+        self.step("start_ports");
+        Ok(Response::new(v1::StartPortsReply { already_started: false }))
     }
 }
 
@@ -1724,4 +1758,14 @@ pub fn serve_on(double: Double, listener: TcpListener) -> crate::dial::Address {
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
     address
+}
+
+pub async fn serve_control(double: Double, at: &crate::dial::SocketPath) {
+    let double = Arc::new(double);
+    let listen = crate::listen::Listen::Unix(at.path().to_owned());
+    let bound = crate::listen::bind(&listen).await.unwrap();
+    let control = tonic::transport::Server::builder()
+        .add_service(ControlServer::from_arc(double.clone()))
+        .add_service(StationServer::from_arc(double));
+    tokio::spawn(crate::listen::serve(bound.incoming(), control));
 }

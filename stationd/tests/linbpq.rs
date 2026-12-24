@@ -42,12 +42,9 @@ const FORWARD_TO_BPQ: &str = r#"        forward_remote {
         }
 "#;
 
-fn station_config(data: &Path, sessions: &str, bbs: &str, services: &str) -> String {
+fn station_config(data: &Path, tnc: &str, bbs: &str, services: &str) -> String {
     format!(
-        r#"{}tnc {{
-    address {sessions}
-}}
-services {{
+        r#"{}{tnc}services {{
     telnet {{
         address tcp "127.0.0.1" 0
     }}
@@ -187,13 +184,13 @@ impl Network {
             .block(&Netrom::every(5).forgetting_after(30).kdl())
             .netrom_alias("LEMNOD")
             .netrom_route(r#"route "W9BPQ" port="udp" quality=200"#);
-        let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
-        let sessions = packetd.sessions.kdl();
+        let packetd = Packetd::configured(&bins, dir.path(), "packetd", &station);
+        let tnc = packetd.tnc();
         children.push(packetd.child);
 
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
-        let config = station_config(&data, &sessions, setup.bbs, setup.services);
+        let config = station_config(&data, &tnc, setup.bbs, setup.services);
         let mut stationd = support::stationd_up(dir.path(), &config, support::DEBUG);
         let ours_telnet = stationd.bound("telnet", Duration::from_secs(20)).port();
         children.push(stationd);

@@ -175,6 +175,22 @@ mod tests {
     }
 
     #[test]
+    fn a_socket_path_is_a_unix_domain_address_and_nothing_else() {
+        let socket: SocketPath = "/run/packetd-control/control.sock".parse().unwrap();
+        assert_eq!(socket.path(), Path::new("/run/packetd-control/control.sock"));
+        assert_eq!(socket.to_string(), "unix:/run/packetd-control/control.sock");
+        assert_eq!(socket.to_string().parse(), Ok(socket.clone()));
+        assert_eq!(
+            Address::from(socket),
+            Address::Unix("/run/packetd-control/control.sock".into())
+        );
+        for refused in ["", "unix:", "http://127.0.0.1:50053", "127.0.0.1:50053", "control.sock"] {
+            assert_eq!(refused.parse::<SocketPath>(), Err(NotASocketPath), "{refused}");
+        }
+        assert_eq!(NotASocketPath.to_string(), "expected /path or unix:/path");
+    }
+
+    #[test]
     fn a_socket_address_is_dialed_over_http() {
         let v4: std::net::SocketAddr = "127.0.0.1:60053".parse().unwrap();
         assert_eq!(Address::from(v4).to_string(), "http://127.0.0.1:60053");
@@ -206,6 +222,12 @@ mod tests {
             #[test]
             fn an_address_parses_back(address in address()) {
                 prop_assert_eq!(parse(&address.to_string()), Ok(address));
+            }
+
+            #[test]
+            fn a_socket_path_parses_back(path in "(?s).{1,20}") {
+                let socket = SocketPath::new(path).unwrap();
+                prop_assert_eq!(socket.to_string().parse(), Ok(socket));
             }
 
             #[test]

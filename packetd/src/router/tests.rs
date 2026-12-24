@@ -871,13 +871,22 @@ fn route_to(neighbor: &str) -> StaticRoute {
 }
 
 fn node_with_route(node: &str, route: StaticRoute) -> Inp3Node {
+    node_with_route_over(switch::Handle::new, node, route)
+}
+
+type OverPorts = fn(
+    std::sync::Arc<BTreeMap<port::Num, std::sync::Arc<port::Mac>>>,
+    station::Id,
+    crossbeam_channel::Sender<switch::Command>,
+) -> switch::Handle;
+
+fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3Node {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let port = port::Num::new(2).expect("a port");
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
     let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
-    let switch =
-        switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node), mgmt);
+    let switch = over(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node), mgmt);
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let nodes_rx = no_nodes();
     let setup = Setup {
@@ -1068,12 +1077,33 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
     assert_eq!(calls_placed(&c), vec![two]);
 }
 
+#[test]
+fn a_router_places_its_neighbors_links_and_times_its_first_nodes_once_the_ports_are_started() {
+    let mut c = node_with_route_over(switch::Handle::waiting, "VK3XX", route_to("VK2DOT"));
+    let start = c.router.now;
+    c.router.begin();
+    assert_eq!(calls_placed(&c), vec![]);
+    let (told, _locked) = crossbeam_channel::bounded(1);
+    let lock = RouteCommand::Lock { route: route_to("W1AW"), told };
+    assert!(c.router.step(Picked::Command(Command::Route(lock)), start));
+    let started = start + Duration::from_secs(3600);
+    assert!(c.router.step(Picked::Nothing, started));
+    assert_eq!(calls_placed(&c), vec![], "no link however long the ports wait");
+    assert_eq!(c.router.timers.deadline(Timer::Broadcast), None, "and no broadcast");
+
+    c.router.switch.start_ports();
+    assert!(c.router.step(Picked::Command(Command::PortsStarted), started));
+    let two = std::num::NonZeroU8::new(2);
+    assert_eq!(calls_placed(&c), vec![two, two], "a link to each neighbor");
+    assert_eq!(c.router.timers.deadline(Timer::Broadcast), Some(started + FIRST_BROADCAST));
+}
+
 fn switch_with_no_room(node: station::Id) -> switch::Handle {
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", node, tx));
     let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
     let ports = std::sync::Arc::new(BTreeMap::from([(port::num(2), mac)]));
-    switch::Handle::with_max_links(ports, mgmt, 0)
+    switch::Handle::with_max_links(ports, mgmt, 0).with_ports_started()
 }
 
 #[test]

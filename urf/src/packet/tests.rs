@@ -158,6 +158,24 @@ async fn a_client_attaches_to_a_packetd_that_starts_after_it() {
 }
 
 #[cfg(feature = "full")]
+#[tokio::test]
+async fn a_client_registered_once_is_not_registered_again_when_its_registration_ends() {
+    use crate::packet::double::{Double, serve_at};
+    use crate::packet::{Error, Gone, Handle};
+
+    let (double, recorder) = Double::recording();
+    let address = serve_at(double).await;
+    let client = Handle::register_once(crate::dial::dial_lazy(&address)).await.unwrap();
+    let over = client.registration().borrow().over();
+    recorder.end_registration();
+    let ended = std::time::Duration::from_secs(10);
+    tokio::time::timeout(ended, over.cancelled()).await.expect("the registration ends");
+    let refused = client.ports().await.unwrap_err();
+    assert!(matches!(refused, Error::Gone(Gone::Ended)), "{refused:?}");
+    assert_eq!(recorder.steps(), ["register"]);
+}
+
+#[cfg(feature = "full")]
 mod calling {
     use std::time::Duration;
 

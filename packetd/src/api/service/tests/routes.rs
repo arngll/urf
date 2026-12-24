@@ -123,16 +123,6 @@ async fn a_route_names_a_port_there_is_and_a_protocol_the_station_does() {
     assert_eq!(refused.message(), "rose.port: there is no port hf");
     let absent = station.service.route_add(from(&client, v1::RouteAddRequest { rose: None }));
     assert_eq!(reason(&absent.await.unwrap_err()), ErrorReason::Malformed);
-
-    let unknown = Request::new(v1::RouteAddRequest { rose: Some(route.clone().into()) });
-    let refused = station.service.route_add(unknown).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::NotRegistered);
-    let unknown = Request::new(RouteRemove::Rose(route).into());
-    let refused = station.service.route_remove(unknown).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::NotRegistered);
-    let unknown = Request::new(v1::RouteStatRequest {});
-    let refused = station.service.route_stat(unknown).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::NotRegistered);
 }
 
 #[tokio::test]

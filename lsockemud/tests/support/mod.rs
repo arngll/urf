@@ -19,7 +19,7 @@ use tokio::time::timeout;
 use urf::codec::rose::packet::{Kind, Unread};
 use urf::dial;
 use urf::packet::{
-    Arrival, Calls, Circuit, Closed, Endpoint, Handle, Monitor, NotConnected, Received,
+    Arrival, Calls, Circuit, Closed, Control, Endpoint, Handle, Monitor, NotConnected, Received,
 };
 use urf::types::ax25::Frame;
 use urf::types::netrom::Alias;
@@ -216,8 +216,9 @@ impl Lsockemud {
 
         let socket = socket_at(&dir, "lsockemud.sock");
         let config = format!(
-            "daemon {{ address url \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{extra_config}",
+            "daemon {{ address url \"{}\"; control unix \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{extra_config}",
             packetd.sessions.url(),
+            packetd.control.display(),
             socket.display()
         );
         let config = write_file(&dir, "lsockemud.kdl", &config);
@@ -242,7 +243,7 @@ fn with_a_node(station: Station) -> Station {
 }
 
 pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: NeighborOptions) {
-    let client = client(&at.sessions.url()).await;
+    let control = control(at);
     let via = via.iter().map(|&digipeater| id(digipeater)).collect();
     let neighbor = Neighbor {
         port: port::Name::parse("vhf").unwrap(),
@@ -253,7 +254,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
         max_calls: None,
         options,
     };
-    client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
+    control.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
 }
 
 pub fn librax25() -> &'static Path {
@@ -293,6 +294,11 @@ pub fn shared(dir: &Path, library: &str) -> PathBuf {
     let shared = dir.join(format!("lib{library}.so"));
     program::compile(&source, &shared, &["-shared".into(), "-fPIC".into()]);
     shared
+}
+
+fn control(at: &Packetd) -> Control {
+    let socket = dial::SocketPath::new(&at.control).unwrap();
+    Control::over(dial::dial_lazy(&socket.into()))
 }
 
 async fn client(sessions: &str) -> Handle {
@@ -581,14 +587,14 @@ pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::Role {
 }
 
 pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
-    let client = client(&at.sessions.url()).await;
+    let control = control(at);
     let route = rose::Route {
         prefix: x121(address),
         digits: urf::wire::Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
         port: port::Name::parse("vhf").unwrap(),
     };
-    client.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
+    control.route_add(route).await.unwrap_or_else(|why| panic!("{address} via {neighbor}: {why}"));
 }
 
 struct RoseNode<'a> {

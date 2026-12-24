@@ -20,7 +20,7 @@ fn conference() -> Conference {
     let bins = Bins::from_env();
     let dir = tempfile::tempdir().unwrap();
     let ether = Ether::start(&bins, dir.path(), &["2m"]);
-    let n7lem = Packetd::start(
+    let n7lem = Packetd::configured(
         &bins,
         dir.path(),
         "n7lem",
@@ -37,10 +37,7 @@ fn conference() -> Conference {
         dir.path(),
         "stationd.kdl",
         &format!(
-            r#"{}tnc {{
-    address {}
-}}
-services {{
+            r#"{}{}services {{
     telnet {{
         address tcp "127.0.0.1" 0
     }}
@@ -54,7 +51,7 @@ services {{
 }}
 "#,
             support::station(&dir.path().join("data")),
-            n7lem.sessions.kdl()
+            n7lem.tnc()
         ),
     );
     let mut stationd = support::spawn_stationd(&config, &[], &[]);

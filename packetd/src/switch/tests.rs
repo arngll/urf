@@ -13,7 +13,7 @@ use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
-use urf::wire::station::NeighborOptions;
+use urf::wire::station::{NeighborOptions, Step};
 use urf_protocol::ax25::ControlField;
 use urf_protocol::ax25::Final;
 use urf_protocol::ax25::Modulus;
@@ -31,6 +31,14 @@ impl Handle {
         node: station::Id,
         mgmt: Sender<Command>,
     ) -> Self {
+        Self::waiting(ports, node, mgmt).with_ports_started()
+    }
+
+    pub(crate) fn waiting(
+        ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
+        node: station::Id,
+        mgmt: Sender<Command>,
+    ) -> Self {
         for mac in ports.values() {
             if mac.local_id().is_none() {
                 mac.answer(port::Answers {
@@ -43,6 +51,11 @@ impl Handle {
             }
         }
         Self::with_max_links(ports, mgmt, crate::config::DEFAULT_MAX_LINKS)
+    }
+
+    pub(crate) fn with_ports_started(self) -> Self {
+        self.start_ports();
+        self
     }
 
     pub(crate) fn with_no_ports() -> Self {
@@ -485,7 +498,7 @@ fn dispatch_rejects_at_max_links() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
-    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1).with_ports_started();
     let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
@@ -521,7 +534,7 @@ fn dispatch_max_links_zero_rejects_all() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
-    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0).with_ports_started();
 
     let sabm = Frame::command_u(
         id("NJ7P"),
@@ -1250,7 +1263,7 @@ fn a_held_call_through_digipeaters_with_no_room_for_a_link_is_refused_back_along
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
-    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1).with_ports_started();
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
     handle.insert_link(LinkKey::between(VHF, "W1AW", "NJ7P"), LinkEntry::fed_by(link_tx));
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
@@ -1590,7 +1603,7 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
-    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1).with_ports_started();
     let to = |call| handle.dial(LinkKey::between(VHF, call, "NJ7P"), vec![], None, &[]);
 
     let _first = to("W1AW").expect("the one link there is room for");
@@ -2895,7 +2908,8 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         arngll: crate::config::PortArngll::default(),
     };
     let mac = Arc::new(port::Mac::from_config(&config, BTreeMap::new(), port_tx).unwrap());
-    let handle = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), mgmt_tx, 4);
+    let handle = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), mgmt_tx, 4)
+        .with_ports_started();
     let raw = Frame::command_u(
         id("VK3XX"),
         id("N7LEM"),
@@ -3115,6 +3129,40 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
     assert_eq!(seen(), (3, true));
     handle.transmit_on_port(VHF, ready("W1AW", "NJ7P"), None);
     assert_eq!(seen(), (0, false));
+}
+
+#[test]
+fn no_frame_is_sent_or_delivered_or_seen_until_the_ports_are_started_and_none_is_kept() {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let mac = Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx));
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::clone(&mac))]));
+    let handle = Handle::waiting(ports, id("NJ7P"), mgmt_tx);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    let mut watching = handle.monitor().subscribe(crate::monitor::Filter::every_frame());
+    let poll = urf_protocol::ax25::Poll::Poll;
+    let sabm = Frame::command_u(id("NJ7P-7"), id("N7LEM"), Unnumbered::Sabm, poll).encode();
+    let to_n7lem = Frame::command_u(id("N7LEM"), id("NJ7P"), Unnumbered::Sabm, poll).encode();
+
+    assert!(!handle.ports_started());
+    handle.route_frame(VHF, &sabm);
+    handle.transmit_on_port(VHF, to_n7lem.clone(), None);
+    assert!(calls.try_take().is_none(), "the call is not delivered");
+    assert!(port_rx.try_recv().is_err(), "nothing is sent");
+    assert!(watching.try_recv().is_none(), "nothing is seen");
+    assert!(mac.observed(Instant::now()).is_empty(), "nobody is heard");
+
+    assert_eq!(handle.start_ports(), Step::Taken);
+    assert!(handle.ports_started());
+    assert!(calls.try_take().is_none(), "the frame heard before is not kept");
+    assert!(port_rx.try_recv().is_err(), "nor is the one sent before");
+    handle.route_frame(VHF, &sabm);
+    let ringing = calls.try_take();
+    assert!(ringing.is_some(), "a call heard now is delivered");
+    handle.transmit_on_port(VHF, to_n7lem.clone(), None);
+    assert_eq!(port_rx.try_recv().expect("sent now").frame, to_n7lem);
+    assert_eq!(handle.start_ports(), Step::TakenBefore);
+    assert!(mgmt_rx.try_recv().is_err(), "no link is built for a call nobody has answered");
 }
 
 #[test]

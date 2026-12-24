@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use urf::dial::SocketPath;
+use urf::packet::Control;
+use urf::wire::station::Step;
+
 use crate::logs::socket_beside;
 use crate::process::{ChildGuard, env_path, level, spawn_publishing, spawn_with, write_file};
 
@@ -248,6 +252,7 @@ impl Netrom {
 /// protocols it runs besides AX.25.
 pub struct Station {
     callsign: String,
+    control: Option<PathBuf>,
     /// The socket where sessions are served, or `None` for one beside
     /// the packetd's log.
     sessions: Option<PathBuf>,
@@ -269,6 +274,7 @@ impl Station {
     pub fn new(callsign: &str, modem: &Address) -> Self {
         Self {
             callsign: callsign.to_owned(),
+            control: None,
             sessions: None,
             modem: format!("address {}", modem.kdl()),
             ports: Vec::new(),
@@ -286,6 +292,12 @@ impl Station {
     #[must_use]
     pub fn counting_retries_as_the_sdl_does(mut self) -> Self {
         self.node = "";
+        self
+    }
+
+    #[must_use]
+    pub fn control_at(mut self, socket: &Path) -> Self {
+        self.control = Some(socket.to_path_buf());
         self
     }
 
@@ -428,10 +440,11 @@ impl Station {
 
     /// The contents of the station's configuration file, which serves
     /// sessions at `sessions`.
-    fn to_kdl(&self, sessions: &Path) -> String {
+    fn to_kdl(&self, control: &Path, sessions: &Path) -> String {
         format!(
-            "{node}sessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             node = self.node,
+            control = control.display(),
             sessions = sessions.display(),
             modem = self.modem,
             ports = self.ports.join("\n"),
@@ -444,22 +457,57 @@ impl Station {
 pub struct Packetd {
     /// The process.
     pub child: ChildGuard,
+    pub control: PathBuf,
     /// The address where it serves sessions.
     pub sessions: Address,
 }
 
 impl Packetd {
     /// Start `station`, with its configuration in `name.kdl` and its log
-    /// in `name.log` under `dir`, wait until its session interface
-    /// answers, and apply its identity with `packetctl`.
+    /// in `name.log` under `dir`, wait until its control socket
+    /// answers, apply its identity with `packetctl`, and bring it up.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        let packetd = Self::without_identity(bins, dir, name, station);
+        let packetd = Self::serving(bins, dir, name, station);
+        packetd.start_ports();
+        packetd
+    }
+
+    pub fn serving(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
+        let packetd = Self::configured(bins, dir, name, station);
+        packetd.controlled("ServeClients", async |control| control.serve_clients().await);
+        packetd
+    }
+
+    pub fn configured(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
+        let packetd = Self::launch(bins, dir, name, station);
         packetd.apply(bins, dir, name, &station.to_packetctl());
         packetd
     }
 
-    pub fn without_identity(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        Self::launch(bins, dir, name, station)
+    pub fn start_ports(&self) {
+        self.controlled("StartPorts", async |control| control.start_ports().await);
+    }
+
+    pub fn tnc(&self) -> String {
+        tnc(&self.control, &self.sessions)
+    }
+
+    fn controlled(
+        &self,
+        what: &str,
+        ask: impl AsyncFnOnce(Control) -> Result<Step, urf::packet::Error> + Send,
+    ) {
+        let at = SocketPath::new(&self.control).expect("a socket's path");
+        let asked = std::thread::scope(|threads| {
+            let asking = threads.spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+                runtime
+                    .expect("a runtime")
+                    .block_on(async { ask(Control::over(urf::dial::dial_lazy(&at.into()))).await })
+            });
+            asking.join().expect("the request ends")
+        });
+        asked.unwrap_or_else(|why| panic!("{what} at {}: {why}", self.control.display()));
     }
 
     /// Write `packetctl` under `dir` as `name.packetctl.kdl` and run
@@ -471,7 +519,7 @@ impl Packetd {
             .arg("--config")
             .arg(&config)
             .arg("--packetd")
-            .arg(self.sessions.url())
+            .arg(&self.control)
             .arg("apply")
             .output()
             .expect("run packetctl");
@@ -483,19 +531,31 @@ impl Packetd {
         );
     }
 
-    fn launch(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
+    pub fn launch(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
         let log = dir.join(format!("{name}.log"));
-        let socket = station.sessions.clone().unwrap_or_else(|| socket_beside(&log));
-        let config = write_file(dir, &format!("{name}.kdl"), &station.to_kdl(&socket));
+        let sessions = station.sessions.clone().unwrap_or_else(|| socket_beside(&log));
+        let control = station
+            .control
+            .clone()
+            .unwrap_or_else(|| socket_beside(&dir.join(format!("{name}-control.log"))));
+        let config = write_file(dir, &format!("{name}.kdl"), &station.to_kdl(&control, &sessions));
         let child = spawn_with(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
             &log,
             &[("RUST_LOG", &level())],
         );
-        crate::wait::wait_for_socket(&format!("packetd {name}"), &socket, TO_BIND);
-        Self { child, sessions: Address::Unix(socket) }
+        crate::wait::wait_for_socket(&format!("packetd {name}"), &control, TO_BIND);
+        Self { child, control, sessions: Address::Unix(sessions) }
     }
+}
+
+fn tnc(control: &Path, sessions: &Address) -> String {
+    format!(
+        "tnc {{\n    control unix \"{}\"\n    address {}\n}}\n",
+        control.display(),
+        sessions.kdl()
+    )
 }
 
 #[cfg(test)]

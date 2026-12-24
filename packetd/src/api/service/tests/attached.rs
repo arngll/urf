@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::net::SocketAddr;
-
 use tokio::sync::broadcast;
 use urf::circuit::Circuit;
+use urf::dial::SocketPath;
 use urf::packet::{Arrival, Dialing, Handle, Received};
 use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError};
 use urf::session::{Answered, Destinations, Established, Info, Router};
@@ -55,7 +54,11 @@ struct Attachment {
 }
 
 impl Attachment {
-    async fn to(at: SocketAddr, configuration: &str) -> Self {
+    async fn to(station: &Station, at: &SocketPath, configuration: &str) -> Self {
+        Self::over(&station.serve_control().await, at, configuration).await
+    }
+
+    async fn over(control: &SocketPath, at: &SocketPath, configuration: &str) -> Self {
         let text = format!("station {{ id \"KZ2X\" }}\n{configuration}");
         let config = urf::config::parse_kdl_station_config(&text).unwrap().into_config();
         let destinations = Destinations::from_config(&config).unwrap();
@@ -63,7 +66,7 @@ impl Attachment {
         let listeners = Listeners::new(&config.station.id, netrom, &destinations);
         let (events, monitor) = broadcast::channel(64);
         let identity = urf::packetd::identity(&config);
-        let protocol = Attached::attach(&at.into(), Some(listeners), identity, events);
+        let protocol = Attached::bring_up(control, &at.clone().into(), listeners, identity, events);
         let (arrived, calls) = mpsc::unbounded_channel();
         protocol.listen(Arc::new(Recorder(arrived)));
         until(async || protocol.status().await.is_ok()).await;
@@ -113,8 +116,8 @@ async fn failed(call: impl Future<Output = Result<Established, ProtocolError>>) 
 async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circuits_paclen() {
     let station = station();
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let attached = Attachment::to(at, "").await;
+    let client = client::registered(&at).await;
+    let attached = Attachment::to(&station, &at, "").await;
     let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     let answering = async {
         let mut rung = client::ring(&mut endpoint).await;
@@ -140,7 +143,7 @@ async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circu
 #[tokio::test]
 async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_paclen() {
     let station = station();
-    let attached = Attachment::to(station.serve().await, "").await;
+    let attached = Attachment::to(&station, &station.serve().await, "").await;
     let vhf = port::Name::parse("vhf").unwrap();
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf), dst: id("W1AW"), via: vec![], src: id("N7LEM") };
@@ -173,8 +176,8 @@ async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_pa
 async fn what_was_written_before_a_circuit_is_let_go_of_still_arrives() {
     let station = station();
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let attached = Attachment::to(at, "").await;
+    let client = client::registered(&at).await;
+    let attached = Attachment::to(&station, &at, "").await;
     let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     let answering = async {
         let mut rung = client::ring(&mut endpoint).await;
@@ -195,8 +198,8 @@ async fn what_was_written_before_a_circuit_is_let_go_of_still_arrives() {
 async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let attached = Attachment::to(at, IDENTITY).await;
+    let client = client::registered(&at).await;
+    let attached = Attachment::to(&station, &at, IDENTITY).await;
     let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     let refusing = async {
         client::ring(&mut endpoint).await.reject(None).await;
@@ -219,8 +222,8 @@ async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
 async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let attached = Attachment::to(at, IDENTITY).await;
+    let client = client::registered(&at).await;
+    let attached = Attachment::to(&station, &at, IDENTITY).await;
     let advertisement = |alias: &str| netrom::Advertisement {
         alias: Alias::new(alias).unwrap(),
         quality: Quality::new(255).unwrap(),
@@ -251,8 +254,8 @@ async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
 async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let mut attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
+    let client = client::registered(&at).await;
+    let mut attached = Attachment::to(&station, &at, &format!("{IDENTITY}{SERVICES}")).await;
     bound(&client, 8).await;
     answered(&station, Kind::Ax25, Called::Station(id("KZ2X-2"))).await;
     answered(&station, Kind::Netrom, Called::Station(id("KZ2X-2"))).await;
@@ -301,8 +304,8 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
 async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let _attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
+    let client = client::registered(&at).await;
+    let _attached = Attachment::to(&station, &at, &format!("{IDENTITY}{SERVICES}")).await;
     bound(&client, 8).await;
     let held = client.objects().await.unwrap();
     let mut ax25: Vec<_> = held.ax25.endpoints.into_iter().map(|of| of.name).collect();
@@ -348,10 +351,10 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
 async fn a_station_that_states_no_identity_answers_at_the_rose_address_packetd_already_has() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let configure = Configure { identity: identity(), expected_generation: None };
-    client.configure(configure).await.unwrap();
-    let _attached = Attachment::to(at, "").await;
+    let client = client::registered(&at).await;
+    let configure = station_wire::Configure { identity: identity(), expected_generation: None };
+    station.control().await.configure(configure).await.unwrap();
+    let _attached = Attachment::to(&station, &at, "").await;
     until(async || client.objects().await.unwrap().rose.endpoints.len() == 4).await;
 }
 
@@ -359,8 +362,12 @@ async fn a_station_that_states_no_identity_answers_at_the_rose_address_packetd_a
 async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     let station = station_with(true, true);
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    client.configure(Configure { identity: identity(), expected_generation: None }).await.unwrap();
+    let client = client::registered(&at).await;
+    let control = station.control().await;
+    control
+        .configure(station_wire::Configure { identity: identity(), expected_generation: None })
+        .await
+        .unwrap();
     let vhf = port::Name::parse("vhf").unwrap();
     for call in ["W1AW", "N7LEM"] {
         let neighbor = station_wire::Neighbor {
@@ -372,7 +379,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
             max_calls: None,
             options: station_wire::NeighborOptions::default(),
         };
-        client.neighbor_add(neighbor).await.unwrap();
+        control.neighbor_add(neighbor).await.unwrap();
     }
     let route = |digits: u32, neighbor: &str| rose::Route {
         prefix: x121("2043000000"),
@@ -380,9 +387,9 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
         neighbor: id(neighbor),
         port: vhf.clone(),
     };
-    client.route_add(route(3, "W1AW")).await.unwrap();
+    control.route_add(route(3, "W1AW")).await.unwrap();
 
-    let attached = Attachment::to(at, IDENTITY).await;
+    let attached = Attachment::to(&station, &at, IDENTITY).await;
     let there = client.neighbors().await.unwrap();
     let there: Vec<_> = there.into_iter().filter(|of| of.configured).collect();
     assert_eq!(there.iter().map(|of| of.neighbor.address).collect::<Vec<_>>(), [id("N7LEM")]);
@@ -411,9 +418,13 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
 async fn a_restarted_packetd_is_given_the_identity_again_and_answered_at_again() {
     let (before, after) = (station_with(true, true), station_with(true, true));
     let cable = Cable::to(&before).await;
-    let mut attached = Attachment::to(cable.at(), IDENTITY).await;
+    let near = before.socket("control-cable.sock");
+    let control = Cable::between(near, before.serve_control().await).await;
+    let mut attached = Attachment::over(control.at(), cable.at(), IDENTITY).await;
     bound(&before.client().await, 6).await;
+    control.cut();
     cable.cut();
+    control.mend(after.serve_control().await);
     cable.mend(after.serve().await);
     let client = after.client().await;
     soon(async {
@@ -434,8 +445,8 @@ async fn a_restarted_packetd_is_given_the_identity_again_and_answered_at_again()
 async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
     let station = station();
     let at = station.serve().await;
-    let client = client::registered(at).await;
-    let mut attached = Attachment::to(at, "").await;
+    let client = client::registered(&at).await;
+    let mut attached = Attachment::to(&station, &at, "").await;
     answered(&station, Kind::Ax25, Called::Station(id("KZ2X"))).await;
     let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw() };
     let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
@@ -453,7 +464,7 @@ async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
 #[tokio::test]
 async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_monitor() {
     let station = station();
-    let mut attached = Attachment::to(station.serve().await, "").await;
+    let mut attached = Attachment::to(&station, &station.serve().await, "").await;
     let vhf = port::Name::parse("vhf").unwrap();
     let text = Bytes::from_static(b"N7LEM beacon");
     let seen = soon(async {
@@ -483,14 +494,14 @@ async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_
 async fn a_service_answers_only_on_the_ports_it_names_and_not_on_one_there_is_not() {
     let station = station();
     let at = station.serve().await;
-    let client = client::registered(at).await;
+    let client = client::registered(&at).await;
     let services = r#"
 services {
     chat { address ax25 "KZ2X-2" ports="uhf" }
     convers { address ax25 "KZ2X-4" ports="hf" }
 }
 "#;
-    let _attached = Attachment::to(at, services).await;
+    let _attached = Attachment::to(&station, &at, services).await;
     until(async || client.objects().await.unwrap().ax25.endpoints.len() == 2).await;
     let held = client.objects().await.unwrap().ax25.endpoints;
     let mut ports: Vec<_> = held.into_iter().map(|of| of.name.ports).collect();

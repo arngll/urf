@@ -333,5 +333,22 @@ station { id "N7LEM" }
 "#,
         );
         assert_eq!(got, ["station: N7LEM", "tnc: not attached"]);
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: unix:/run/packetd/sessions.sock, \
+                 configured at unix:/run/packetd-control/control.sock",
+            ]
+        );
     }
 }

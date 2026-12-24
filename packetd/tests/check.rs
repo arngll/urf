@@ -15,6 +15,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (
             Some(0),
             "node: max-links 1024\n\
+             control: unix /run/packetd-control/control.sock\n\
              sessions: unix /run/packetd/sessions.sock\n\
              modem tcp: unix:/run/axinetd/tcp.sock\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
@@ -62,6 +63,7 @@ fn check_names_every_key_its_schema_refuses() {
         &config,
         "node {\n    telemtry #true\n}\n\
          sessions {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+         control {\n    address unix \"/run/packetd-control/control.sock\"\n}\n\
          modem \"tw\" {\n    address unix \"/run/timberwolf/modem.sock\"\n}\n\
          port \"vhf0\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    \
          framing \"HDLC\"\n    quality 200\n}\n",
@@ -79,7 +81,7 @@ fn check_names_every_key_its_schema_refuses() {
             "",
             "Error: configuration does not match the schema:\n  \
              line 2: unknown key \"telemtry\" in node (did you mean \"telemetry\"?)\n  \
-             line 15: unknown key \"quality\" in port\n"
+             line 18: unknown key \"quality\" in port\n"
         )
     );
 }

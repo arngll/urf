@@ -34,7 +34,10 @@ interface "lo" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
 fn check_prints_what_lsockemud_would_serve_and_the_neighbors_with_their_options() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("lsockemud.kdl");
-    let text = r#"daemon { address unix "/run/packetd/sessions.sock"; }
+    let text = r#"daemon {
+    address unix "/run/packetd/sessions.sock"
+    control unix "/run/packetd-control/control.sock"
+}
 socket "/run/lsockemud/lsockemud.sock"
 interface "axcheck0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nrcheck0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -50,7 +53,8 @@ neighbor "KZ2Z"
         .expect("lsockemud runs");
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     assert_eq!(output.status.code(), Some(0));
-    let expected = "daemon: unix:/run/packetd/sessions.sock\n\
+    let expected = "daemon: unix:/run/packetd/sessions.sock, \
+                    routes changed at unix:/run/packetd-control/control.sock\n\
                     socket: /run/lsockemud/lsockemud.sock\n\
                     interface axcheck0 0x41580000: ax25 KZ2X-1 on vhf\n\
                     interface nrcheck0 0x41580001: netrom KZ2X-2 alias KZNODE\n\

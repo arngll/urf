@@ -164,7 +164,7 @@ async fn an_ax25_caller_finds_the_operator_away_then_available_then_busy() {
     let bins = Arc::new(Bins::from_env());
     let dir = tempfile::tempdir().unwrap();
     let ether = Ether::start(&bins, dir.path(), &["2m"]);
-    let n7lem = Packetd::start(
+    let n7lem = Packetd::configured(
         &bins,
         dir.path(),
         "n7lem",
@@ -176,8 +176,8 @@ async fn an_ax25_caller_finds_the_operator_away_then_available_then_busy() {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let tnc = format!("tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl());
-    let (_stationd, operator) = stationd(dir.path(), &tnc, "    address ax25 \"N7LEM-4\"\n");
+    let (_stationd, operator) =
+        stationd(dir.path(), &n7lem.tnc(), "    address ax25 \"N7LEM-4\"\n");
     let sessions = vk2dot.sessions.url();
 
     let away = {

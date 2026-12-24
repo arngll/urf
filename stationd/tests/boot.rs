@@ -111,9 +111,11 @@ station {{
     id "N7LEM"
 }}
 tnc {{
+    control unix "{}"
     address unix "{}"
 }}
 "#,
+            dir.path().join("control.sock").display(),
             packetd.display()
         ),
     );
@@ -180,7 +182,8 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "netrom: N7LEM-3 alias LEM",
-            "tnc: unix:/run/packetd/sessions.sock",
+            "tnc: unix:/run/packetd/sessions.sock, configured at \
+             unix:/run/packetd-control/control.sock",
             "tls: self-signed certificate",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
@@ -205,7 +208,8 @@ fn the_reference_config_passes_check() {
 
 const KZ2X: &str = "station: KZ2X\n\
                     netrom: KZ2X-3 alias KZNODE\n\
-                    tnc: unix:/run/packetd/sessions.sock\n\
+                    tnc: unix:/run/packetd/sessions.sock, configured at \
+                    unix:/run/packetd-control/control.sock\n\
                     tls: self-signed certificate\n\
                     telnet: [::]:23, [::]:992 (tls)\n\
                     ssh: [::]:22\n\
@@ -413,11 +417,28 @@ services {
 }
 
 #[test]
+fn stationd_refuses_a_tnc_without_packetds_control_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "station {\n    id \"N7LEM\"\n}\ntnc {\n    address unix \"/run/packetd/sessions.sock\"\n}\n",
+    );
+    for args in [&["--check"][..], &[]] {
+        let output = spawn_stationd_with(args, &config).wait_exit(Duration::from_secs(10));
+        assert!(!output.status.success(), "stationd must refuse to run without packetd's control");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "Error: missing required parameter: tnc.control\n"
+        );
+    }
+}
+
+#[test]
 fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "station {\n    id \"N7LEM\"\n}\ntnc {\n    address url \"not an endpoint\"\n}\n",
+        "station {\n    id \"N7LEM\"\n}\ntnc {\n    control unix \"/run/packetd-control/control.sock\"\n    address url \"not an endpoint\"\n}\n",
     );
     let output = spawn_stationd(&config).wait_exit(Duration::from_secs(10));
     assert!(!output.status.success(), "stationd must refuse an unusable packetd address");

@@ -43,6 +43,8 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
         max_queued: 8,
         stream_window: 16_384,
         keepalive: Duration::from_secs(20),
+        serves_clients: false,
+        ports_started: true,
     };
     assert_eq!(station.info(&registered.client).await, expected);
 
@@ -51,8 +53,8 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
     let info = plain.info(&client).await;
     assert_eq!((info.netrom, info.rose), (None, None));
 
-    let unknown = station.service.info(Request::new(v1::InfoRequest {})).await;
-    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
+    let unnamed = station.service.info(Request::new(v1::InfoRequest {})).await.unwrap();
+    assert_eq!(Info::try_from(unnamed.into_inner()).unwrap(), expected);
 }
 
 #[tokio::test]
@@ -95,8 +97,8 @@ async fn ports_describes_each_port_and_the_loopback() {
     let expected = [radio("vhf", vec![hdlc, il2p]), radio("uhf", vec![hdlc]), loopback];
     assert_eq!(ports(reply.unwrap().into_inner()).unwrap(), expected);
 
-    let unknown = station.service.ports(Request::new(v1::PortsRequest {})).await;
-    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
+    let unnamed = station.service.ports(Request::new(v1::PortsRequest {})).await.unwrap();
+    assert_eq!(ports(unnamed.into_inner()).unwrap(), expected);
 }
 
 #[test]

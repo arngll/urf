@@ -58,11 +58,11 @@ impl GuestAndPacketd {
         let bins = bins();
         let (axinetd, modem) = axudp(&bins, &dir);
         let station = configured(Station::new(CALL, &modem).port(PORT, PORT));
-        let packetd = Packetd::without_identity(&bins, &dir, "k1urf", &station);
+        let packetd = Packetd::serving(&bins, &dir, "k1urf", &station);
         let sessions = packetd.sessions.url();
         let runtime = Runtime::new().unwrap();
         let frames = runtime.block_on(watch(&sessions));
-        packetd.apply(&bins, &dir, "k1urf", &station.to_packetctl());
+        packetd.start_ports();
         Self { guest, sessions, runtime, frames, dir, _packetd: packetd, _axinetd: axinetd }
     }
 

@@ -268,6 +268,7 @@ services {
     }
 }
 tnc {
+    control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
 }
 "#
@@ -321,6 +322,11 @@ tnc {
             "tnc { address tcp \"127.0.0.1\" 50052 }",
             "line 1: unknown address kind \"tcp\" in tnc; a tnc address is unix or url",
         ),
+        (
+            "tnc { control url \"http://127.0.0.1:50053\" }",
+            "line 1: unknown address kind \"url\" in tnc; a control address is unix",
+        ),
+        ("tnc { control unix }", "line 1: \"control unix\" in tnc takes 1 value, got 0"),
     ];
     assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| Some(refusal(problem))));
 }

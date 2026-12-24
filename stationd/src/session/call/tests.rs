@@ -228,7 +228,7 @@ async fn attached(double: Double, recorder: &Recorder) -> Packetd {
     recorder.routes_as(Routes::default());
     recorder.neighbors_as(Vec::new());
     let address = serve_at(double).await;
-    let packetd = Packetd::attach(&address, None, None, broadcast::channel(4).0);
+    let packetd = Packetd::attach(&address, broadcast::channel(4).0);
     let attached = async {
         while packetd.routes().await.is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;

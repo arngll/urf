@@ -15,6 +15,7 @@ const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\
 
 const DESIGN: &str = r#"daemon {
     address unix "/run/packetd/sessions.sock"
+    control unix "/run/packetd-control/control.sock"
 }
 socket "/run/lsockemud/lsockemud.sock"
 interface "ax0" {
@@ -69,7 +70,10 @@ fn rose(name: &str, address: &str) -> String {
 #[test]
 fn the_designs_configuration_parses() {
     let expected = Config {
-        daemon: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+        daemon: Daemon {
+            address: urf::dial::Address::Unix("/run/packetd/sessions.sock".into()),
+            control: Some("/run/packetd-control/control.sock".parse().unwrap()),
+        },
         socket: "/run/lsockemud/lsockemud.sock".into(),
         interfaces: vec![
             Interface {
@@ -110,6 +114,22 @@ fn the_service_socket_is_where_the_library_looks_unless_configured_elsewhere() {
         std::path::Path::new("/tmp/l.sock")
     );
     assert_eq!(error("socket \"\"\n"), "socket = \"\": expected a path");
+}
+
+#[test]
+fn the_control_socket_may_be_left_out_and_is_a_socket() {
+    assert_eq!(parse("").unwrap().daemon.control, None);
+    let refused = |control: &str| {
+        let sessions = "address unix \"/run/packetd/sessions.sock\"";
+        let text = format!("daemon {{\n    {sessions}\n    control {control}\n}}\n");
+        Config::parse(&text).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused("url \"http://127.0.0.1:50052\""),
+        "configuration does not match the schema:\n  \
+         line 3: unknown address kind \"url\" in daemon; a control address is unix"
+    );
+    assert_eq!(refused("unix \"\""), "daemon.control = \"unix\": expected unix \"/path\"");
 }
 
 #[test]
@@ -354,7 +374,7 @@ fn a_neighbor_reads_as_it_is_configured() {
 fn configuration_like() -> impl Strategy<Value = String> {
     vec(
         prop_oneof![
-            "(daemon|address|unix|socket|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
+            "(daemon|address|control|unix|socket|interface|ax25|netrom|rose|port|id|alias|user|neighbor|options|drop-first-datagram-octet)",
             "\"[ -~]{0,12}\"",
             "\"[A-Z0-9]{1,6}(-[0-9]{1,2})?\"",
             "[0-9]{1,11}",

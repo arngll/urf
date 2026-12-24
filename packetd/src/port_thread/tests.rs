@@ -16,6 +16,7 @@ use urf::wire::link::{Framing, Mode, Modulation};
 
 /// A port thread running as `config` says, as VK3XX.
 struct Running {
+    switch: switch::Handle,
     heard: crossbeam_channel::Sender<crate::modem::Frame>,
     given: tokio::sync::mpsc::Receiver<TransmitRequest>,
     shutdown: Arc<AtomicBool>,
@@ -24,6 +25,12 @@ struct Running {
 
 impl Running {
     fn start(config: &PortConfig) -> Self {
+        let running = Self::waiting(config);
+        running.switch.start_ports();
+        running
+    }
+
+    fn waiting(config: &PortConfig) -> Self {
         let (heard, in_rx) = crossbeam_channel::unbounded();
         let (out_tx, given) = tokio::sync::mpsc::channel(16);
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
@@ -34,7 +41,7 @@ impl Running {
         );
         let mut ports = BTreeMap::new();
         ports.insert(num(1), Arc::clone(&mac));
-        let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
+        let switch = switch::Handle::waiting(Arc::new(ports), id("NJ7P"), mgmt_tx);
         let shutdown = Arc::new(AtomicBool::new(false));
         let mut port = Port::new(
             num(1),
@@ -46,10 +53,10 @@ impl Running {
                 modes_rx: crossbeam_channel::never(),
             },
             Arc::clone(&shutdown),
-            SwitchPort { switch, port_rx },
+            SwitchPort { switch: switch.clone(), port_rx },
         );
         let thread = std::thread::spawn(move || port.run());
-        Self { heard, given, shutdown, thread }
+        Self { switch, heard, given, shutdown, thread }
     }
 
     /// What the modem is given next, waited for a while.
@@ -104,6 +111,21 @@ fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
         }
     };
     assert_eq!(answered.nonce, Some(nonce));
+    running.stop();
+}
+
+#[test]
+fn a_port_sends_no_beacon_until_the_ports_are_started_and_its_first_then() {
+    let mut config = PortConfig::for_tests("vhf");
+    config.arngll.beacon_interval = Some(Duration::from_millis(50));
+    let mut running = Running::waiting(&config);
+
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(running.given.try_recv().is_err(), "no beacon goes out before the ports start");
+    running.switch.start_ports();
+    let sent = running.next_given().expect("a beacon");
+    let (frame, _) = protocol::arngll::FrameInfo::parse(&sent.payload).unwrap();
+    assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
     running.stop();
 }
 

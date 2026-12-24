@@ -10,14 +10,14 @@ description = "What the live tests of packetd, stationd and ubbnode share: guard
 [dependencies]
 camino.workspace = true
 port-file.workspace = true
-urf = { path = "../urf", default-features = false, features = ["port-file"] }
+urf = { path = "../urf", default-features = false, features = ["dial", "packet-api", "port-file"] }
 tempfile.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

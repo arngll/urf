@@ -142,7 +142,7 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
     let bins = Bins::from_env();
     let dir = tempfile::tempdir().unwrap();
     let ether = Ether::start(&bins, dir.path(), &["2m"]);
-    let n7lem = Packetd::start(
+    let n7lem = Packetd::configured(
         &bins,
         dir.path(),
         "n7lem",
@@ -154,10 +154,8 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let station = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\ntnc {{\n    address {}\n}}\n",
-        n7lem.sessions.kdl()
-    );
+    let station =
+        format!("station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\n{}", n7lem.tnc());
     let addresses = format!("ax25 \"N7LEM-5\"\n        address {ANY_PORT}");
     let (mut stationd, config) =
         stationd(dir.path(), &station, &spawned("ECHO", "echo", "tty", &addresses));
@@ -226,7 +224,7 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
     let bins = Bins::from_env();
     let dir = tempfile::tempdir().unwrap();
     let ether = Ether::start(&bins, dir.path(), &["2m"]);
-    let n7lem = Packetd::start(
+    let n7lem = Packetd::configured(
         &bins,
         dir.path(),
         "n7lem",
@@ -238,10 +236,8 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
         "vk2dot",
         &Station::new("VK2DOT", &ether.at).port("vhf", "2m"),
     );
-    let station = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\ntnc {{\n    address {}\n}}\n",
-        n7lem.sessions.kdl()
-    );
+    let station =
+        format!("station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\n{}", n7lem.tnc());
     let services = format!(
         "    telnet {{\n        address {ANY_PORT}\n    }}\n{}",
         spawned("LIST", "sessions", "socket", ANY_PORT)

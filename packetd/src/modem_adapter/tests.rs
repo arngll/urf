@@ -148,6 +148,9 @@ fn transmit_request_fields() {
 const TWO_MODEMS: &str = r#"
 node {
 }
+control {
+address unix "/run/packetd-control/control.sock"
+}
 sessions {
 address tcp "127.0.0.1" 50052
 }

@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use urf::dial::SocketPath;
+use urf::packet::Control;
+use urf::packet::double::{Double, serve_control};
 use urf::packet::identity::File;
 
 use clap::Parser;
@@ -17,11 +20,11 @@ use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
-    PortIdentity, RouteRemove, Routes,
+    PortIdentity, RouteRemove, Routes, Step,
 };
 use urf::wire::{ax25, netrom, rose};
 
-use super::{Args, Asked, Change, plan};
+use super::{Args, Asked, Change, packetd, plan, up};
 
 fn check(text: &str) -> String {
     plan::describe(&File::parse(text).unwrap().identity)
@@ -71,7 +74,7 @@ fn check_says_what_apply_sends() {
     assert_eq!(
         check(
             r#"
-packetd { address unix "/run/packetd.sock" }
+packetd { address unix "/run/packetd-control/control.sock" }
 netrom {
     id "KZ2X-1"
     alias "KZ2X"
@@ -101,6 +104,56 @@ port "vhf" {
          neighbor W2XYZ port vhf netrom quality 192 inp3\n\
          neighbor K2ABC-7 port vhf\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n"
+    );
+}
+
+fn args(words: &[&str]) -> Args {
+    Args::try_parse_from(["packetctl"].iter().chain(words)).unwrap()
+}
+
+#[test]
+fn packetd_is_reached_at_the_control_socket_given_or_the_one_the_file_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("packetctl.kdl");
+    std::fs::write(&file, "packetd { address unix \"/run/a/control.sock\"; }\n").unwrap();
+    let file = file.to_str().unwrap();
+    let named = packetd(&args(&["--config", file, "up"])).unwrap();
+    assert_eq!(named, "/run/a/control.sock".parse().unwrap());
+    let given = args(&["--config", file, "--packetd", "/run/b/control.sock", "up"]);
+    assert_eq!(packetd(&given).unwrap(), "/run/b/control.sock".parse().unwrap());
+}
+
+#[test]
+fn there_is_no_control_socket_unless_one_is_named() {
+    let refused = packetd(&args(&["--config", "none.kdl", "up"])).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "packetd's control socket is not known: give --packetd, or a packetd stanza in none.kdl"
+    );
+    let url = Args::try_parse_from(["packetctl", "--packetd", "http://127.0.0.1:50052", "up"]);
+    assert_eq!(url.err().unwrap().kind(), clap::error::ErrorKind::ValueValidation);
+}
+
+#[tokio::test]
+async fn up_serves_clients_and_then_starts_the_ports() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = SocketPath::new(dir.path().join("control.sock")).unwrap();
+    let (double, recorder) = Double::recording();
+    serve_control(double, &at).await;
+    let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
+    assert_eq!(up(&control).await.unwrap(), "clients served\nports started\n");
+    assert_eq!(recorder.steps(), ["serve_clients", "start_ports"]);
+}
+
+#[test]
+fn up_says_what_was_already_done() {
+    assert_eq!(
+        plan::brought_up(Step::TakenBefore, Step::Taken),
+        "clients already served\nports started\n"
+    );
+    assert_eq!(
+        plan::brought_up(Step::Taken, Step::TakenBefore),
+        "clients served\nports already started\n"
     );
 }
 

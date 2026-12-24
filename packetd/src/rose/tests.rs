@@ -2111,10 +2111,16 @@ fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<cra
 
 fn switch_on_port_1() -> (crate::switch::Handle, crossbeam_channel::Receiver<crate::switch::Command>)
 {
+    let (switch, mgmt_rx) = switch_waiting_on_port_1();
+    (switch.with_ports_started(), mgmt_rx)
+}
+
+fn switch_waiting_on_port_1()
+-> (crate::switch::Handle, crossbeam_channel::Receiver<crate::switch::Command>) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mac = crate::port::Mac::for_tests("vhf", node(), port_tx);
-    let switch = crate::switch::Handle::new(
+    let switch = crate::switch::Handle::waiting(
         std::sync::Arc::new(std::collections::BTreeMap::from([(
             crate::port::num(1),
             std::sync::Arc::new(mac),
@@ -3561,10 +3567,17 @@ fn with_routes_through(
     neighbors: &[super::Via<crate::port::Num>],
 ) -> (super::Rose, crossbeam_channel::Receiver<crate::switch::Command>) {
     let (switch, mgmt_rx) = switch_on_port_1();
+    (routing_through(neighbors, switch), mgmt_rx)
+}
+
+fn routing_through(
+    neighbors: &[super::Via<crate::port::Num>],
+    switch: crate::switch::Handle,
+) -> super::Rose {
     let (setup, _, _) = setup_at(HERE);
     let setup = super::Setup { switch, routes: routes_through(neighbors), ..setup };
     let (_handle, rose) = super::build(setup, std::time::Instant::now());
-    (rose, mgmt_rx)
+    rose
 }
 
 fn link_placed(
@@ -3609,6 +3622,23 @@ fn a_rose_neighbors_link_is_placed_at_start_and_restarted_once_up() {
     let now = rose.now;
     step_at(&mut rose, now);
     assert_eq!(n0l.heard(), vec![restart_request()]);
+}
+
+#[test]
+fn a_rose_neighbors_link_is_placed_once_the_ports_are_started_and_not_before() {
+    let (switch, mgmt_rx) = switch_waiting_on_port_1();
+    let mut rose = routing_through(&[n0l()], switch);
+    rose.begin();
+    let start = rose.now;
+    let routes = routes_through(&[n0l(), named("N0R")]);
+    assert!(rose.step(Picked::Command(super::Command::Routes(routes)), start));
+    let started = start + Duration::from_secs(3600);
+    step_at(&mut rose, started);
+    assert_eq!(links_placed(&rose, &mgmt_rx), []);
+
+    rose.switch.start_ports();
+    assert!(rose.step(Picked::Command(super::Command::PortsStarted), started));
+    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L"), id("N0R")]);
 }
 
 #[test]

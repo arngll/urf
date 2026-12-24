@@ -64,7 +64,8 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "netrom: N7LEM-3 alias LEM",
-            "tnc: unix:/run/packetd/sessions.sock",
+            "tnc: unix:/run/packetd/sessions.sock, configured at \
+             unix:/run/packetd-control/control.sock",
             "tls: self-signed certificate",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
@@ -100,7 +101,8 @@ fn kz2x_passes_check() {
         [
             "station: KZ2X",
             "netrom: KZ2X-3 alias KZNODE",
-            "tnc: unix:/run/packetd/sessions.sock",
+            "tnc: unix:/run/packetd/sessions.sock, configured at \
+             unix:/run/packetd-control/control.sock",
             "tls: self-signed certificate",
             "telnet: [::]:23, [::]:992 (tls)",
             "ssh: [::]:22",
@@ -133,7 +135,8 @@ fn check_says_what_kz2x_would_run() {
             Some(0),
             "station: KZ2X\n\
              netrom: KZ2X-3 alias KZNODE\n\
-             tnc: unix:/run/packetd/sessions.sock\n\
+             tnc: unix:/run/packetd/sessions.sock, configured at \
+             unix:/run/packetd-control/control.sock\n\
              tls: self-signed certificate\n\
              telnet: [::]:23, [::]:992 (tls)\n\
              ssh: [::]:22\n\

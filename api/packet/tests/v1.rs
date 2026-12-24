@@ -39,6 +39,15 @@ fn each_protocol_has_a_service_of_its_own_for_its_streams() {
     assert_eq!(arngll::arngll_server::SERVICE_NAME, "packet.v1.arngll.Arngll");
     assert_eq!(v1::packet_server::SERVICE_NAME, "packet.v1.Packet");
     assert_eq!(v1::station_server::SERVICE_NAME, "packet.v1.Station");
+    assert_eq!(v1::control_server::SERVICE_NAME, "packet.v1.Control");
+}
+
+#[test]
+fn the_replies_of_the_two_steps_say_whether_each_was_taken_before() {
+    assert_eq!(v1::ServeClientsReply { already_served: true }.encode_to_vec(), [0x08, 1]);
+    assert_eq!(v1::StartPortsReply { already_started: true }.encode_to_vec(), [0x08, 1]);
+    let info = v1::InfoReply { serves_clients: true, ports_started: true, ..Default::default() };
+    assert_eq!(info.encode_to_vec(), [0x50, 1, 0x58, 1]);
 }
 
 #[test]

@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use rax25_wire::{Reply, Request};
 use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType};
 use tempfile::TempDir;
+use urf::dial::{Address, SocketPath};
+use urf::packet::double::{Double, serve_at, serve_control};
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(20);
@@ -17,6 +19,21 @@ const IFF_UP: u8 = 0x01;
 const IFREQ: usize = 40;
 const FLAGS: usize = 16;
 
+pub struct Packetd {
+    address: Address,
+    control: SocketPath,
+    _directory: TempDir,
+}
+
+impl Packetd {
+    pub async fn serve(double: Double) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let control = SocketPath::new(directory.path().join("control.sock")).unwrap();
+        serve_control(double.clone(), &control).await;
+        Self { address: serve_at(double).await, control, _directory: directory }
+    }
+}
+
 pub struct Daemon {
     _directory: TempDir,
     path: PathBuf,
@@ -24,12 +41,14 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    pub fn start(packetd: &urf::dial::Address, interfaces: &str, ready: &str) -> Self {
+    pub fn start(packetd: &Packetd, interfaces: &str, ready: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("lsockemud.sock");
         let config = directory.path().join("lsockemud.kdl");
         let text = format!(
-            "daemon {{ address url \"{packetd}\"; }}\nsocket \"{}\"\n{interfaces}",
+            "daemon {{ address url \"{}\"; control unix \"{}\"; }}\nsocket \"{}\"\n{interfaces}",
+            packetd.address,
+            packetd.control.path().display(),
             path.display()
         );
         std::fs::write(&config, text).unwrap();

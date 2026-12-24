@@ -87,9 +87,6 @@ async fn a_neighbor_names_a_port_there_is_a_mode_it_offers_and_a_protocol_the_st
     assert_eq!(reason(&refused), ErrorReason::Malformed);
     let refused = station.removes_neighbor(&client, "W1AW").await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NeighborNotFound, "none of them was kept");
-    let unknown = Request::new(v1::NeighborAddRequest { neighbor: Some(direct("W1AW").into()) });
-    let refused = station.service.neighbor_add(unknown).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::NotRegistered);
 }
 
 #[tokio::test]
@@ -300,7 +297,4 @@ async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_o
         unobserved(on_uhf),
     ];
     assert_eq!(listed, expected);
-
-    let unknown = station.service.neighbor_stat(Request::new(v1::NeighborStatRequest {})).await;
-    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
 }

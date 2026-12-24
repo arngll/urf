@@ -495,8 +495,8 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     let other = station.registered().await;
     let seen = station.objects(&other).await;
     assert_eq!(seen.arngll[0].endpoint, None);
-    let nobody = station.service.objects(Request::new(v1::ObjectsRequest {})).await.unwrap_err();
-    assert_eq!(reason(&nobody), ErrorReason::NotRegistered);
+    let unnamed = station.service.objects(Request::new(v1::ObjectsRequest {})).await.unwrap();
+    assert_eq!(Objects::try_from(unnamed.into_inner()).unwrap(), seen);
 }
 
 #[tokio::test]

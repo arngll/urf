@@ -3,7 +3,8 @@
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
-use urf::packet::Handle;
+use urf::dial::SocketPath;
+use urf::packet::Control;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
@@ -47,10 +48,10 @@ fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-async fn configured(handle: &Handle, wanted: &Identity, said: impl Fn() -> String) {
+async fn configured(control: &Control, wanted: &Identity, said: impl Fn() -> String) {
     let deadline = Instant::now() + WITHIN;
     loop {
-        let there = handle.configuration().await.unwrap().identity;
+        let there = control.configuration().await.unwrap().identity;
         if there == *wanted {
             return;
         }
@@ -63,10 +64,10 @@ async fn configured(handle: &Handle, wanted: &Identity, said: impl Fn() -> Strin
     }
 }
 
-async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::Route>) {
-    let neighbors = handle.neighbors().await.unwrap().into_iter();
+async fn neighbors_and_routes(control: &Control) -> (Vec<Neighbor>, Vec<rose::Route>) {
+    let neighbors = control.neighbors().await.unwrap().into_iter();
     let configured = neighbors.filter(|status| status.configured).map(|status| status.neighbor);
-    (configured.collect(), handle.routes().await.unwrap().rose)
+    (configured.collect(), control.routes().await.unwrap().rose)
 }
 
 #[test]
@@ -75,7 +76,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
     let bins = Bins::from_env();
     let dir = tempfile::tempdir().unwrap();
     let ether = Ether::start(&bins, dir.path(), &["2m"]);
-    let n7lem = Packetd::start(
+    let n7lem = Packetd::configured(
         &bins,
         dir.path(),
         "n7lem",
@@ -86,7 +87,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
             .netrom_route(r#"route "W1AW" port="vhf" quality=150"#)
             .rose("3100555123", ""),
     );
-    let config = format!("{STATION}tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl());
+    let config = format!("{STATION}{}", n7lem.tnc());
     let stationd = support::stationd_up(dir.path(), &config, &[]);
 
     let wanted = Identity {
@@ -125,15 +126,15 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let channel = urf::dial::dial(&n7lem.sessions.url().parse().unwrap()).await.unwrap();
-        let handle = Handle::register(channel).await.unwrap();
-        configured(&handle, &wanted, || stationd.output_so_far()).await;
+        let at = SocketPath::new(&n7lem.control).unwrap();
+        let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
+        configured(&control, &wanted, || stationd.output_so_far()).await;
         let expected = (vec![vk2dot], vec![route]);
         let deadline = Instant::now() + WITHIN;
-        while neighbors_and_routes(&handle).await != expected && Instant::now() < deadline {
+        while neighbors_and_routes(&control).await != expected && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert_eq!(neighbors_and_routes(&handle).await, expected);
+        assert_eq!(neighbors_and_routes(&control).await, expected);
     });
     drop(stationd);
     drop(n7lem);

@@ -1,33 +1,38 @@
 // SPDX-License-Identifier: ISC
 
-use std::net::SocketAddr;
-
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::UnixStream;
 use tokio::sync::watch;
+use urf::dial::{self, SocketPath};
+use urf::listen::Socket;
 use urf::packet::{
-    Arrival, Circuit, Closed, Dialing, Error, Gone, Handle, NotConnected, Received, Rung, Unsent,
+    Arrival, Circuit, Closed, Control, Dialing, Error, Gone, Handle, NotConnected, Received, Rung,
+    Unsent,
 };
 use urf::wire::OptionRefused;
 
 use super::*;
 
 pub(super) struct Cable {
-    at: SocketAddr,
-    to: watch::Sender<Option<SocketAddr>>,
+    at: SocketPath,
+    to: watch::Sender<Option<SocketPath>>,
     joined: Arc<()>,
 }
 
 impl Cable {
     pub(super) async fn to(station: &Station) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
-        let to = watch::Sender::new(Some(station.serve().await));
+        Self::between(station.socket("cable.sock"), station.serve().await).await
+    }
+
+    pub(super) async fn between(at: SocketPath, far: SocketPath) -> Self {
+        let listener = urf::listen::bind(&Listen::Unix(at.path().into())).await.unwrap();
+        let mut incoming = listener.incoming();
+        let to = watch::Sender::new(Some(far));
         let plugged = to.subscribe();
         let joined = Arc::new(());
         let each = Arc::downgrade(&joined);
         tokio::spawn(async move {
             loop {
-                let (near, _) = listener.accept().await.unwrap();
+                let near = incoming.next().await.unwrap().unwrap();
                 let (plugged, each) = (plugged.clone(), each.upgrade());
                 tokio::spawn(async move {
                     join(near, plugged).await;
@@ -38,8 +43,8 @@ impl Cable {
         Self { at, to, joined }
     }
 
-    pub(super) fn at(&self) -> SocketAddr {
-        self.at
+    pub(super) fn at(&self) -> &SocketPath {
+        &self.at
     }
 
     fn joined(&self) -> usize {
@@ -50,22 +55,23 @@ impl Cable {
         self.to.send_replace(None);
     }
 
-    pub(super) fn mend(&self, to: SocketAddr) {
+    pub(super) fn mend(&self, to: SocketPath) {
         self.to.send_replace(Some(to));
     }
 
     async fn registered(&self) -> Handle {
-        registered(self.at).await
+        registered(self.at()).await
     }
 }
 
-pub(super) async fn registered(at: SocketAddr) -> Handle {
-    Handle::register(urf::dial::dial_lazy(&at.into())).await.unwrap()
+pub(super) async fn registered(at: &SocketPath) -> Handle {
+    Handle::register(dial::dial_lazy(&at.clone().into())).await.unwrap()
 }
 
-async fn join(mut near: TcpStream, mut plugged: watch::Receiver<Option<SocketAddr>>) {
-    let Some(to) = *plugged.borrow_and_update() else { return };
-    let mut far = TcpStream::connect(to).await.unwrap();
+async fn join(mut near: Socket, mut plugged: watch::Receiver<Option<SocketPath>>) {
+    let to = plugged.borrow_and_update().clone();
+    let Some(to) = to else { return };
+    let mut far = UnixStream::connect(to.path()).await.unwrap();
     tokio::select! {
         _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
         _ = plugged.changed() => {}
@@ -73,13 +79,26 @@ async fn join(mut near: TcpStream, mut plugged: watch::Receiver<Option<SocketAdd
 }
 
 impl Station {
-    pub(super) async fn serve(&self) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
-        let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
-        let served = crate::api::serving::server(&self.service).serve_with_incoming(incoming);
-        tokio::spawn(served);
+    pub(super) fn socket(&self, name: &str) -> SocketPath {
+        SocketPath::new(self.dir.path().join(name)).unwrap()
+    }
+
+    pub(super) async fn serve(&self) -> SocketPath {
+        let at = self.socket("served.sock");
+        let bound = urf::listen::bind(&Listen::Unix(at.path().into())).await.unwrap();
+        let served = crate::api::serving::clients(&self.service, HealthReporter::new());
+        tokio::spawn(urf::listen::serve(bound.incoming(), served));
         at
+    }
+
+    pub(super) async fn serve_control(&self) -> SocketPath {
+        let at = self.socket(CONTROL);
+        crate::api::serving::serve_control(&self.service, &at).await.unwrap();
+        at
+    }
+
+    pub(super) async fn control(&self) -> Control {
+        Control::over(dial::dial_lazy(&self.serve_control().await.into()))
     }
 
     async fn rings_until_heard(&self, call: &str, at: &mut urf::packet::Endpoint<Ax25>) {
@@ -96,7 +115,7 @@ impl Station {
     }
 
     pub(super) async fn client(&self) -> Handle {
-        registered(self.serve().await).await
+        registered(&self.serve().await).await
     }
 }
 
@@ -199,7 +218,7 @@ async fn a_call_being_dialed_is_abandoned_when_its_clients_connection_is_lost() 
         "{failed:?}"
     );
     soon(async {
-        while !station.service.0.ax25.all_dialed(Number(0)).is_empty() {
+        while !station.service.0.ax25.all_dialed(Some(Number(0))).is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
@@ -247,7 +266,7 @@ async fn a_call_no_longer_followed_is_abandoned() {
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(dialing);
     soon(async {
-        while !station.service.0.ax25.all_dialed(Number(0)).is_empty() {
+        while !station.service.0.ax25.all_dialed(Some(Number(0))).is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
@@ -425,7 +444,7 @@ async fn a_client_whose_connection_was_lost_is_registered_anew_by_its_next_reque
     let cable = Cable::to(&station).await;
     let client = cable.registered().await;
     let mut registration = client.registration();
-    let plugged = *cable.to.borrow();
+    let plugged = cable.to.borrow().clone();
     cable.cut();
     cable.mend(plugged.unwrap());
     soon(async {
@@ -573,7 +592,7 @@ async fn the_monitor_gives_the_frames_asked_for_and_goes_on_after_the_connection
     station.hears(&sabm("W1AW", "KZ2X-7"));
     station.hears(&sabm("N7LEM", "KZ2X-7"));
     assert_eq!(source(soon(monitor.next()).await.unwrap()), id("N7LEM"));
-    let plugged = *cable.to.borrow();
+    let plugged = cable.to.borrow().clone();
     cable.cut();
     cable.mend(plugged.unwrap());
     soon(async {
@@ -634,10 +653,12 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     };
     let station = station_with(true, true);
     let client = station.client().await;
-    let configure = Configure { identity: identity(), expected_generation: None };
-    let generation = client.configure(configure).await.unwrap();
+    let configure = station_wire::Configure { identity: identity(), expected_generation: None };
+    let control = station.control().await;
+    let generation = control.configure(configure).await.unwrap();
     let in_force = Configuration { generation, identity: identity() };
     assert_eq!(client.configuration().await.unwrap(), in_force);
+    assert_eq!(control.configuration().await.unwrap(), in_force);
 
     let vhf = port::Name::parse("vhf").unwrap();
     let neighbor = Neighbor {
@@ -649,7 +670,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         max_calls: None,
         options: NeighborOptions::default(),
     };
-    client.neighbor_add(neighbor.clone()).await.unwrap();
+    control.neighbor_add(neighbor.clone()).await.unwrap();
     let neighbors = client.neighbors().await.unwrap();
     assert_eq!(neighbors.iter().map(|n| &n.neighbor).collect::<Vec<_>>(), [&neighbor]);
 
@@ -659,13 +680,13 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         neighbor: id("N7LEM"),
         port: vhf.clone(),
     };
-    client.route_add(route.clone()).await.unwrap();
+    control.route_add(route.clone()).await.unwrap();
     assert_eq!(client.routes().await.unwrap().rose, std::slice::from_ref(&route));
     let remove = NeighborRemove { port: vhf.clone(), address: id("N7LEM") };
-    let refused = client.neighbor_remove(remove.clone()).await.unwrap_err();
+    let refused = control.neighbor_remove(remove.clone()).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::NeighborInUse));
-    client.route_remove(RouteRemove::Rose(route)).await.unwrap();
-    client.neighbor_remove(remove).await.unwrap();
+    control.route_remove(RouteRemove::Rose(route)).await.unwrap();
+    control.neighbor_remove(remove).await.unwrap();
     assert_eq!(client.neighbors().await.unwrap(), []);
     assert_eq!(client.routes().await.unwrap().rose, []);
 }

@@ -9,7 +9,7 @@ use rax25_testkit::program::{FORTIFIED, Linking, Program, Running};
 use rax25_testkit::script;
 use rax25_wire::{Family, Kind, Reply, Request};
 use tokio::runtime::Runtime;
-use urf::packet::double::{Double, Recorder, serve_at};
+use urf::packet::double::{Double, Recorder};
 use urf::types::port;
 use urf::types::station::testing::id;
 use urf::wire::ax25::{Effective, Ended, Established, Path as Digipeaters, Version};
@@ -19,13 +19,14 @@ use urf::wire::netrom::Node;
 use urf::wire::station::Identity;
 
 use crate::SOURCES;
-use crate::lsockemud::{Daemon, PATIENCE};
+use crate::lsockemud::{Daemon, PATIENCE, Packetd};
 
 pub const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }"#;
 
 pub struct Station {
     pub lsockemud: Daemon,
     pub recorder: Recorder,
+    _served: Packetd,
     _packetd: Runtime,
 }
 
@@ -40,9 +41,9 @@ impl Station {
         let packetd = Runtime::new().unwrap();
         let (double, recorder) = Double::recording();
         recorder.identity_as(at_nr0());
-        let address = packetd.block_on(serve_at(double));
-        let lsockemud = Daemon::start(&address, interfaces, ready);
-        Self { lsockemud, recorder, _packetd: packetd }
+        let served = packetd.block_on(Packetd::serve(double));
+        let lsockemud = Daemon::start(&served, interfaces, ready);
+        Self { lsockemud, recorder, _served: served, _packetd: packetd }
     }
 
     pub fn run(&self, linking: Linking, arguments: &[&Path]) -> Running {

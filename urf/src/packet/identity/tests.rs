@@ -8,13 +8,20 @@ use proptest::sample::Index;
 use strum::IntoEnumIterator;
 
 use super::*;
-use crate::packet::double::{Double, serve_at};
+use crate::packet::double::{Double, serve_control};
 use crate::types::rose::{Address, MaxCalls};
 use crate::types::station::testing::id;
 use crate::wire::Bounded;
 use crate::wire::ax25;
 use crate::wire::link::{Framing, Modulation};
 use crate::wire::station::{NeighborOptions, Routes};
+
+async fn control(double: Double) -> (tempfile::TempDir, Control) {
+    let dir = tempfile::tempdir().unwrap();
+    let at = crate::dial::SocketPath::new(dir.path().join("control.sock")).unwrap();
+    serve_control(double, &at).await;
+    (dir, Control::over(crate::dial::dial_lazy(&at.into())))
+}
 
 fn port(name: &str) -> port::Name {
     port::Name::parse(name).unwrap()
@@ -85,7 +92,7 @@ fn a_rose_route_the_file_does_not_name_is_stale() {
 }
 
 const KZ2X: &str = r#"
-packetd { address unix "/run/packetd.sock" }
+packetd { address unix "/run/packetd-control/control.sock" }
 netrom {
     id "KZ2X-1"
     alias "KZ2X"
@@ -107,9 +114,19 @@ port "vhf" {
 "#;
 
 #[test]
+fn a_packetctl_file_reaches_packetd_by_a_socket_and_by_nothing_else() {
+    let refused = File::parse("packetd { address tcp \"127.0.0.1:7320\"; }").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "configuration does not match the schema:\n  \
+         line 1: unknown address kind \"tcp\" in packetd; a packetd address is unix"
+    );
+}
+
+#[test]
 fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it_names() {
     let file = File::parse(KZ2X).unwrap();
-    assert_eq!(file.packetd, Some(crate::dial::Address::Unix("/run/packetd.sock".into())));
+    assert_eq!(file.packetd, Some("/run/packetd-control/control.sock".parse().unwrap()));
     assert_eq!(
         file.identity,
         Identity {
@@ -442,8 +459,7 @@ fn options_on_a_rose_route_are_refused_saying_where_they_go() {
 #[tokio::test]
 async fn apply_sends_the_far_ends_with_the_rose_node() {
     let (double, recorder) = Double::recording();
-    let address = serve_at(double).await;
-    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let (_dir, control) = control(double).await;
     recorder.neighbors_as(Vec::new());
     recorder.routes_as(Routes::default());
     let text = r#"
@@ -457,9 +473,9 @@ rose {
     }
 }
 "#;
-    File::parse(text).unwrap().identity.apply(&handle).await.unwrap();
+    File::parse(text).unwrap().identity.apply(&control).await.unwrap();
     assert_eq!(
-        handle.configuration().await.unwrap().identity.rose,
+        control.configuration().await.unwrap().identity.rose,
         Some(rose::Node {
             ax25: id("KZ2X-7"),
             address: x121("3100123456"),
@@ -475,8 +491,7 @@ rose {
 #[tokio::test]
 async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
     let (double, recorder) = Double::recording();
-    let address = serve_at(double).await;
-    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let (_dir, control) = control(double).await;
     let there = route("2080000000", "K2ABC-7");
     let alternate = route("2080000000", "W2XYZ");
     let new = route("3100000000", "W2XYZ");
@@ -492,12 +507,12 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
         },
         routes: vec![there.clone(), alternate.clone(), new.clone()],
     };
-    Identity::new(None, Some(&rose), None, &[]).apply(&handle).await.unwrap();
+    Identity::new(None, Some(&rose), None, &[]).apply(&control).await.unwrap();
     let sent = |route: &rose::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
     assert_eq!(recorder.routes_removed(), [removed]);
-    assert_eq!(handle.routes().await.unwrap().rose, [there, alternate, new]);
+    assert_eq!(control.routes().await.unwrap().rose, [there, alternate, new]);
 }
 
 #[test]
@@ -528,11 +543,10 @@ rose {
 async fn apply_configures_the_node_once_packetd_has_its_neighbors_and_routes() {
     let (double, recorder) = Double::recording();
     let (called, mut calls) = tokio::sync::mpsc::unbounded_channel();
-    let address = serve_at(Double { called: Some(called), ..double }).await;
-    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let (_dir, control) = control(Double { called: Some(called), ..double }).await;
     recorder.neighbors_as(Vec::new());
     recorder.routes_as(Routes::default());
-    File::parse(ROUTED).unwrap().identity.apply(&handle).await.unwrap();
+    File::parse(ROUTED).unwrap().identity.apply(&control).await.unwrap();
     let changes = std::iter::from_fn(|| calls.try_recv().ok())
         .filter(|call| ["neighbor_add", "route_add", "configure"].contains(call));
     assert_eq!(changes.collect::<Vec<_>>(), ["neighbor_add", "route_add", "configure"]);
@@ -541,11 +555,10 @@ async fn apply_configures_the_node_once_packetd_has_its_neighbors_and_routes() {
 #[tokio::test]
 async fn apply_configures_the_node_though_packetd_refuses_a_neighbor_or_route() {
     let (double, recorder) = Double::recording();
-    let address = serve_at(double).await;
-    let handle = Handle::attach(crate::dial::dial_lazy(&address)).await;
+    let (_dir, control) = control(double).await;
     let identity = File::parse(ROUTED).unwrap().identity;
-    assert!(identity.apply(&handle).await.is_err());
-    assert_eq!(handle.configuration().await.unwrap().identity, identity.station);
+    assert!(identity.apply(&control).await.is_err());
+    assert_eq!(control.configuration().await.unwrap().identity, identity.station);
     assert_eq!(recorder.routes_added(), []);
 }
 

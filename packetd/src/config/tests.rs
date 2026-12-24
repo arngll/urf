@@ -89,6 +89,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 
 modem "tw" {
     address url "http://127.0.0.1:50051"
@@ -107,6 +110,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -178,6 +184,9 @@ node {{
 sessions {{
     address tcp "127.0.0.1" 50052
 }}
+control {{
+    address unix "/run/packetd-control/control.sock"
+}}
 modem "tw" {{
     address url "http://127.0.0.1:50051"
 }}
@@ -228,6 +237,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 port "vhf" {
     modem "tw"
@@ -296,6 +308,9 @@ node {{
 sessions {{
     address tcp "127.0.0.1" 50052
 }}
+control {{
+    address unix "/run/packetd-control/control.sock"
+}}
 modem "tw" {{
     address url "http://127.0.0.1:50051"
 }}
@@ -318,6 +333,9 @@ node {{
 sessions {{
     address tcp "127.0.0.1" 50052
 }}
+control {{
+    address unix "/run/packetd-control/control.sock"
+}}
 modem "tw" {{
     address url "127.0.0.1 50051"
 }}
@@ -339,6 +357,9 @@ node {{
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
+}}
+control {{
+    address unix "/run/packetd-control/control.sock"
 }}
 modem "tw" {{
     address url "http://127.0.0.1:50051"
@@ -372,6 +393,9 @@ node {{
 sessions {{
     address tcp "127.0.0.1" 50052
 }}
+control {{
+    address unix "/run/packetd-control/control.sock"
+}}
 modem "tw" {{
     address url "http://127.0.0.1:50051"
 }}
@@ -394,6 +418,9 @@ node {{
 }}
 sessions {{
     {sessions}
+}}
+control {{
+    address unix "/run/packetd-control/control.sock"
 }}
 modem "tw" {{
     {modem}
@@ -418,7 +445,7 @@ fn unaudited_address(sessions: &str, modem: &str) -> String {
 #[test]
 fn an_address_names_its_kind() {
     let cfg = addressed("address tcp \"::1\" 60052", MODEM_URL);
-    assert_eq!(cfg.sessions, urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap()));
+    assert_eq!(cfg.sessions, Some(urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap())));
     assert_eq!(
         cfg.modems["tw"].address,
         "http://127.0.0.1:50051".parse::<urf::dial::Address>().unwrap()
@@ -427,7 +454,7 @@ fn an_address_names_its_kind() {
         "address unix \"/run/packetd/sessions.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
     );
-    assert_eq!(cfg.sessions, urf::listen::Listen::Unix("/run/packetd/sessions.sock".into()));
+    assert_eq!(cfg.sessions, Some(urf::listen::Listen::Unix("/run/packetd/sessions.sock".into())));
     assert_eq!(
         cfg.modems["tw"].address,
         urf::dial::Address::Unix("/run/timberwolf/modem.sock".into())
@@ -458,6 +485,54 @@ fn an_address_names_its_kind() {
             MODEM_URL
         ),
         "sessions address = \"unix\": the session interface is served in one place"
+    );
+}
+
+const CONTROL: &str = "control {\n    address unix \"/run/packetd-control/control.sock\"\n}\n";
+const SESSIONS: &str = "sessions {\n    address tcp \"127.0.0.1\" 50052\n}\n";
+
+#[test]
+fn the_control_socket_is_a_unix_socket_and_is_required() {
+    let controlled = |control: &str| MINIMAL_CONFIG.replace(CONTROL, control);
+    assert_eq!(
+        Config::parse(MINIMAL_CONFIG).unwrap().control,
+        "/run/packetd-control/control.sock".parse::<urf::dial::SocketPath>().unwrap()
+    );
+    assert_eq!(refusal(&controlled("")), "missing control");
+    assert_eq!(refusal(&controlled("control {\n}\n")), "missing control address");
+    assert_eq!(
+        refusal(&controlled("control {\n    address tcp \"127.0.0.1\" 50053\n}\n")),
+        "configuration does not match the schema:\n  \
+         line 8: unknown address kind \"tcp\" in control; a control address is unix"
+    );
+    assert_eq!(
+        unaudited(&controlled("control {\n    address tcp \"127.0.0.1\" 50053\n}\n")),
+        "control address = \"tcp\": expected unix \"/path\""
+    );
+    assert_eq!(
+        unaudited(&controlled("control {\n    address unix \"\"\n}\n")),
+        "control address = \"unix\": expected unix \"/path\""
+    );
+    let twice = "control {\n    address unix \"/a.sock\"\n    address unix \"/b.sock\"\n}\n";
+    assert_eq!(
+        unaudited(&controlled(twice)),
+        "control address = \"unix\": the control socket is in one place"
+    );
+}
+
+#[test]
+fn a_station_with_no_clients_names_no_sessions_socket() {
+    let config = Config::parse(&MINIMAL_CONFIG.replace(SESSIONS, "")).unwrap();
+    assert_eq!(config.sessions, None);
+    assert_eq!(
+        config.summary(),
+        [
+            "node: max-links 1024",
+            "control: unix /run/packetd-control/control.sock",
+            "sessions: not served",
+            "modem tw: http://127.0.0.1:50051",
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC",
+        ]
     );
 }
 
@@ -510,7 +585,7 @@ fn parse_minimal_config() {
 fn a_rose_block_with_max_calls_is_refused() {
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}rose {{\n    max-calls 254\n}}\n")),
-        "configuration does not match the schema:\n  line 19: unknown key \"max-calls\" in rose"
+        "configuration does not match the schema:\n  line 22: unknown key \"max-calls\" in rose"
     );
 }
 
@@ -660,6 +735,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 
 modem "tw" {
     address url "http://127.0.0.1:50051"
@@ -753,7 +831,7 @@ port "vhf" {
     framing "HDLC"
 }
 "#;
-    assert_eq!(Config::parse(input).unwrap_err().to_string(), "missing sessions");
+    assert_eq!(Config::parse(input).unwrap_err().to_string(), "missing control");
 }
 
 // --- Error: duplicate port names ---
@@ -765,6 +843,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -798,6 +879,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 
 modem "tw" {
     address url "http://127.0.0.1:50051"
@@ -829,6 +913,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -867,6 +954,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 
 modem "tw" {
     address url "http://127.0.0.1:50051"
@@ -892,6 +982,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -928,6 +1021,9 @@ node {{
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
+}}
+control {{
+    address unix "/run/packetd-control/control.sock"
 }}
 
 modem "tw" {{
@@ -1089,6 +1185,9 @@ node {{
 sessions {{
     address tcp "127.0.0.1" 50052
 }}
+control {{
+    address unix "/run/packetd-control/control.sock"
+}}
 
 modem "udp" {{
     address url "http://127.0.0.1:50051"
@@ -1198,6 +1297,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 
 modem "tw" {
     address url "http://127.0.0.1:50051"
@@ -1230,6 +1332,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -1286,7 +1391,7 @@ fn what_restarts_the_retry_count_is_true_or_false_and_not_a_ports_to_say() {
     assert_eq!(
         refusal(&config_with_ax25("n2-restarts-on-progress #true")),
         "configuration does not match the schema:\n  \
-         line 17: unknown key \"n2-restarts-on-progress\" in port (did you mean \"n2\"?)"
+         line 20: unknown key \"n2-restarts-on-progress\" in port (did you mean \"n2\"?)"
     );
 }
 
@@ -1305,6 +1410,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -1345,6 +1453,9 @@ node {
 sessions {
     address tcp "127.0.0.1" 50052
 }
+control {
+    address unix "/run/packetd-control/control.sock"
+}
 modem "tw" {
     address url "http://127.0.0.1:50051"
 }
@@ -1360,6 +1471,9 @@ node {
 }
 sessions {
     address tcp "127.0.0.1" 50052
+}
+control {
+    address unix "/run/packetd-control/control.sock"
 }
 
 modem "tw" {
@@ -1808,7 +1922,7 @@ fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     let mismatch = |problem: &str| format!("configuration does not match the schema:\n  {problem}");
     assert_eq!(
         refusal(&config_with_ax25("dama-slave #true note=\"x\"")),
-        mismatch("line 17: \"dama-slave\" in port takes no properties, got \"note\"")
+        mismatch("line 20: \"dama-slave\" in port takes no properties, got \"note\"")
     );
     assert_eq!(
         refusal(
@@ -1819,15 +1933,15 @@ fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     );
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
-        mismatch("line 12: \"port\" at the top level takes 1 value, got 0")
+        mismatch("line 15: \"port\" at the top level takes 1 value, got 0")
     );
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}mqtt {{\n    address unix \"/run/mqtt.sock\"\n}}\n")),
-        mismatch("line 19: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
+        mismatch("line 22: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
     );
     assert_eq!(
         refusal(&config_with_ax25("digipeat-trace hops=2")),
-        mismatch("line 17: \"digipeat-trace\" in port takes 1 value, got 0")
+        mismatch("line 20: \"digipeat-trace\" in port takes 1 value, got 0")
     );
 }
 
@@ -1847,17 +1961,17 @@ fn an_identity_or_a_route_in_the_file_is_refused() {
     assert_eq!(node("    callsign \"VK3XX\"\n"), unknown(3, "callsign", "node"));
     assert_eq!(node("    hamaddr \"VK3XX\"\n"), unknown(3, "hamaddr", "node"));
     assert_eq!(node("    alias \"RELAY\"\n"), unknown(3, "alias", "node"));
-    assert_eq!(refusal(&config_with_ax25("callsign \"VK3XX-1\"")), unknown(17, "callsign", "port"));
-    assert_eq!(refusal(&config_with_ax25("hamaddr \"VK3XX-1\"")), unknown(17, "hamaddr", "port"));
+    assert_eq!(refusal(&config_with_ax25("callsign \"VK3XX-1\"")), unknown(20, "callsign", "port"));
+    assert_eq!(refusal(&config_with_ax25("hamaddr \"VK3XX-1\"")), unknown(20, "hamaddr", "port"));
     assert_eq!(
         refusal(&config_with_ax25("digipeat-aliases \"RELAY\"")),
-        unknown(17, "digipeat-aliases", "port") + " (did you mean \"digipeat\"?)"
+        unknown(20, "digipeat-aliases", "port") + " (did you mean \"digipeat\"?)"
     );
-    assert_eq!(rose("address \"2080931214\""), unknown(19, "address", "rose"));
-    assert_eq!(rose("route \"2080\" via=\"VK2RZA\" port=\"vhf\""), unknown(19, "route", "rose"));
-    assert_eq!(rose("coverage \"2080931215\""), unknown(19, "coverage", "rose"));
-    assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(48, "callsign", "netrom"));
-    assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(48, "route", "netrom"));
+    assert_eq!(rose("address \"2080931214\""), unknown(22, "address", "rose"));
+    assert_eq!(rose("route \"2080\" via=\"VK2RZA\" port=\"vhf\""), unknown(22, "route", "rose"));
+    assert_eq!(rose("coverage \"2080931215\""), unknown(22, "coverage", "rose"));
+    assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(51, "callsign", "netrom"));
+    assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(51, "route", "netrom"));
 }
 
 #[test]

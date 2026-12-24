@@ -492,6 +492,28 @@ mod tests {
     }
 
     #[test]
+    fn a_control_interface_is_reached_by_a_socket_and_by_nothing_else() {
+        let control = |text: &str| {
+            let doc: KdlDocument = text.parse().expect("KDL");
+            socket_path(doc.get("control").expect("a control node"), "tnc.control")
+        };
+        assert_eq!(
+            control(r#"control unix "/run/packetd-control/control.sock""#).map(|at| at.to_string()),
+            Ok("unix:/run/packetd-control/control.sock".into())
+        );
+        for (text, value) in [
+            (r#"control url "http://127.0.0.1:50053""#, "url"),
+            (r#"control unix"#, "unix"),
+            (r#"control unix """#, "unix"),
+            ("control", ""),
+        ] {
+            let reason = "expected unix \"/path\"".into();
+            let refused = Invalid { key: "tnc.control".into(), value: value.into(), reason };
+            assert_eq!(control(text), Err(refused));
+        }
+    }
+
+    #[test]
     fn a_url_that_is_not_an_endpoint_is_refused_and_says_why() {
         assert_eq!(
             address(r#"address url "ftp://127.0.0.1:60052""#),

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::dial::SocketPath;
+use urf::packet::double::serve_control;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
 use urf::wire::netrom::NeighborSettings;
@@ -83,9 +85,42 @@ fn route_to_far() -> Route {
 }
 
 async fn with_neighbor_table() -> (Lsockemud, Recorder) {
+    let (double, recorder) = Double::recording();
+    recorder.neighbors_as(Vec::new());
+    let (directory, path) = service_path();
+    let at = SocketPath::new(directory.path().join("control.sock")).unwrap();
+    serve_control(double.clone(), &at).await;
+    let control = Some(packet::Control::over(urf::dial::dial_lazy(&at.into())));
+    let packetd = Packetd { attached: attached_to(double).await, control };
+    let neighbors = Neighbors::default();
+    (Lsockemud::start(directory, path, packetd, Vec::new(), neighbors).await, recorder)
+}
+
+#[tokio::test]
+async fn without_a_control_socket_every_change_of_a_route_is_eperm_and_none_is_asked_for() {
     let (lsockemud, recorder) = recorded().await;
     recorder.neighbors_as(Vec::new());
-    (lsockemud, recorder)
+    recorder.routes_as(Routes::default());
+    let (ax25, _) = lsockemud.made(AF_AX25, SOCK_SEQPACKET, 0).await;
+    let (datagrams, _) = lsockemud.made(AF_AX25, SOCK_DGRAM, 0).await;
+    let (netrom, _) = lsockemud.made(AF_NETROM, SOCK_SEQPACKET, 0).await;
+    let (rose, _) = lsockemud.made(AF_ROSE, SOCK_SEQPACKET, 0).await;
+    let changes = [
+        (&ax25, ioctl(SIOCADDRT, &routes(&[G4KLX]))),
+        (&ax25, ioctl(SIOCDELRT, &routes(&[]))),
+        (&datagrams, ioctl(SIOCADDRT, &routes(&[G4KLX]))),
+        (&netrom, ioctl(SIOCADDRT, &nr_route(NETROM_NEIGH, 192))),
+        (&rose, ioctl(SIOCADDRT, &rose_route())),
+        (&rose, ioctl(SIOCDELRT, &rose_route())),
+        (&rose, ioctl(SIOCRSCLRRT, &[])),
+    ];
+    for (socket, change) in changes {
+        assert_eq!(lsockemud.call(socket, change).await, failed(libc::EPERM));
+    }
+    assert_eq!(recorder.neighbors_added(), []);
+    assert_eq!(recorder.neighbors_removed(), []);
+    assert_eq!(recorder.routes_added(), []);
+    assert_eq!(recorder.routes_removed(), []);
 }
 
 #[tokio::test]

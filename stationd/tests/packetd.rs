@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 mod support;
@@ -21,13 +21,13 @@ fn rose_node(
     }
 }
 
-/// Config for a stationd attached to the packetd at `packetd`, with chat
+/// Config for a stationd attached to the packetd `tnc` names, with chat
 /// answering on N7LEM-2, advertised as LEMCHT.
-fn station_config(data_dir: &Path, packetd: &Path) -> String {
+fn station_config(data_dir: &Path, tnc: &str) -> String {
     station_config_for(
         "N7LEM",
         data_dir,
-        packetd,
+        tnc,
         "",
         r#"
 chat {
@@ -44,7 +44,7 @@ chat {
 fn station_config_for(
     callsign: &str,
     data_dir: &Path,
-    packetd: &Path,
+    tnc: &str,
     mail: &str,
     blocks: &str,
 ) -> String {
@@ -61,10 +61,7 @@ station {{
         lanes 1
     }}
 }}
-tnc {{
-    address unix "{}"
-}}
-services {{
+{tnc}services {{
     telnet {{
         address tcp "127.0.0.1" 0
     }}
@@ -72,7 +69,6 @@ services {{
 }}
 "#,
         data_dir.display(),
-        packetd.display(),
     )
 }
 
@@ -83,7 +79,7 @@ struct Stations {
     dir: tempfile::TempDir,
     children: Vec<ChildGuard>,
     /// Each packetd's session socket, in the order spawned.
-    sessions: Vec<PathBuf>,
+    sessions: Vec<Address>,
     stationds: Vec<ChildGuard>,
 }
 
@@ -106,53 +102,58 @@ impl Stations {
     }
 
     /// Start a packetd named `callsign` on the modem at `modem`, with its
-    /// configuration adjusted by `with`.  Returns its session socket.
+    /// configuration adjusted by `with`.
     fn packetd(
         &mut self,
         callsign: &str,
         channel: &str,
         modem: &Address,
         with: impl FnOnce(Station) -> Station,
-    ) -> PathBuf {
+    ) {
         let station = with(Station::new(callsign, modem).port("vhf", channel));
-        self.packetd_from(&callsign.to_lowercase(), &station)
+        let name = callsign.to_lowercase();
+        let packetd = Packetd::start(&self.bin, self.dir.path(), &name, &station);
+        self.runs(packetd);
     }
 
-    fn packetd_from(&mut self, name: &str, station: &Station) -> PathBuf {
-        let packetd = Packetd::start(&self.bin, self.dir.path(), name, station);
-        let Address::Unix(socket) = packetd.sessions else {
-            panic!("{name} serves sessions at a port, not a socket");
-        };
+    fn for_stationd(
+        &mut self,
+        callsign: &str,
+        channel: &str,
+        modem: &Address,
+        with: impl FnOnce(Station) -> Station,
+    ) -> String {
+        let station = with(Station::new(callsign, modem).port("vhf", channel));
+        let name = callsign.to_lowercase();
+        let packetd = Packetd::configured(&self.bin, self.dir.path(), &name, &station);
+        self.runs(packetd)
+    }
+
+    fn runs(&mut self, packetd: Packetd) -> String {
+        let tnc = packetd.tnc();
         self.children.push(packetd.child);
-        self.sessions.push(socket.clone());
-        socket
+        self.sessions.push(packetd.sessions);
+        tnc
     }
 
-    /// Start stationd attached to the packetd at `packetd`.  Returns its
+    /// Start stationd attached to the packetd `tnc` names.  Returns its
     /// telnet port.
-    fn stationd(&mut self, packetd: &Path) -> u16 {
+    fn stationd(&mut self, tnc: &str) -> u16 {
         let data_dir = self.dir.path().join("data");
-        let config =
-            write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, packetd));
+        let config = write_file(self.dir.path(), "stationd.kdl", &station_config(&data_dir, tnc));
         self.spawn(&config)
     }
 
-    /// Start a stationd named `callsign` attached to the packetd at
-    /// `packetd`, with these mail services and blocks.  Returns its
+    /// Start a stationd named `callsign` attached to the packetd `tnc`
+    /// names, with these mail services and blocks.  Returns its
     /// telnet port.
-    fn stationd_as(
-        &mut self,
-        callsign: &str,
-        packetd: &Path,
-        mail_services: &str,
-        blocks: &str,
-    ) -> u16 {
+    fn stationd_as(&mut self, callsign: &str, tnc: &str, mail_services: &str, blocks: &str) -> u16 {
         let name = callsign.to_lowercase();
         let data_dir = self.dir.path().join(format!("{name}-data"));
         let config = write_file(
             self.dir.path(),
             &format!("stationd-{name}.kdl"),
-            &station_config_for(callsign, &data_dir, packetd, mail_services, blocks),
+            &station_config_for(callsign, &data_dir, tnc, mail_services, blocks),
         );
         self.spawn(&config)
     }
@@ -165,7 +166,7 @@ impl Stations {
     }
 
     fn sessions(&self, nth: usize) -> String {
-        Address::Unix(self.sessions[nth].clone()).url()
+        self.sessions[nth].url()
     }
 
     /// Run packetd's `call` with these arguments.  Returns whether it
@@ -225,7 +226,7 @@ fn pair(
 ) -> Stations {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, a_with);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, a_with);
     stations.packetd("VK2DOT", "2m", &modem, b_with);
     stations.stationd(&a);
     stations
@@ -263,8 +264,8 @@ fn stationd_attaches_to_packetd_over_a_socket() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let socket = stations.packetd("N7LEM", "2m", &modem, |s| s);
-    let telnet = stations.stationd(&socket);
+    let tnc = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let telnet = stations.stationd(&tnc);
 
     let mut node = Telnet::connect(telnet, Duration::from_secs(10));
     node.expect("user: ", Duration::from_secs(10));
@@ -288,9 +289,9 @@ fn stationd_answers_again_once_packetd_restarts() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let socket = stations.packetd("N7LEM", "2m", &modem, |s| s);
+    let tnc = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
     stations.packetd("VK2DOT", "2m", &modem, |s| s);
-    stations.stationd(&socket);
+    stations.stationd(&tnc);
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
             &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(1), "--seconds", "3"],
@@ -302,9 +303,7 @@ fn stationd_answers_again_once_packetd_restarts() {
     reaches_the_node(&stations);
 
     drop(stations.children.remove(1));
-    let station = Station::new("N7LEM", &modem).sessions_at(&socket).port("vhf", "2m");
-    let again = Packetd::start(&stations.bin, stations.dir.path(), "n7lem-again", &station);
-    stations.children.push(again.child);
+    assert_eq!(stations.for_stationd("N7LEM", "2m", &modem, |s| s), tnc);
 
     reaches_the_node(&stations);
 }
@@ -316,9 +315,10 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations
-        .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
-    let b = stations
-        .packetd("VK2DOT", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+        .for_stationd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
+    });
     stations.stationd(&a);
     stations.stationd_as("VK2DOT", &b, "", "");
     let (stdout, _) = stations.call_until(
@@ -382,8 +382,8 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations
-        .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
-    let b = stations.packetd("VK2DOT", "2m", &modem, |s| {
+        .for_stationd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_alias("DOTNOD")
     });
     let telnet = stations.stationd(&a);
@@ -422,18 +422,17 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m", "70cm"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, |s| {
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
-    let b_station = Station::new("VK2DOT", &modem)
-        .port("vhf", "2m")
-        .port("uhf", "70cm")
-        .block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
-        .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
-        .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#);
-    let b = stations.packetd_from("vk2dot", &b_station);
-    let c = stations.packetd("VK3XX", "70cm", &modem, |s| {
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
+        s.port("uhf", "70cm")
+            .block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
+            .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
+            .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#)
+    });
+    let c = stations.for_stationd("VK3XX", "70cm", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
@@ -533,7 +532,7 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
             stations.children.push(axinetd);
             modem
         });
-    let a = stations.packetd("N7LEM", "2m", &a_modem, |s| s);
+    let a = stations.for_stationd("N7LEM", "2m", &a_modem, |s| s);
     stations.packetd("VK2DOT", "2m", &b_modem, |s| s);
     stations.stationd(&a);
     let (stdout, _) = stations.call_until(
@@ -571,8 +570,8 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, |s| s);
-    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| s);
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| s);
     let a_telnet = stations.stationd_as(
         "N7LEM",
         &a,

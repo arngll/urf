@@ -49,17 +49,14 @@ impl Network {
         children.push(spawn(&jnos2, &["-d", at.to_str().unwrap()], &dir.path().join("jnos.log")));
 
         let station = Station::new("N7LEM", &modem).port("kiss", "link");
-        let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
-        let sessions = packetd.sessions.kdl();
+        let packetd = Packetd::configured(&bins, dir.path(), "packetd", &station);
+        let tnc = packetd.tnc();
         children.push(packetd.child);
 
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
         let config = format!(
-            r#"{}tnc {{
-    address {sessions}
-}}
-services {{
+            r#"{}{tnc}services {{
     telnet {{
         address tcp "127.0.0.1" 0
     }}

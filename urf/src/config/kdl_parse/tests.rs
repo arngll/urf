@@ -77,10 +77,32 @@ fn the_tnc_section_says_where_packetd_is() {
     assert_eq!(
         cfg.tnc,
         Some(config::TncConfig {
+            control: None,
             address: "http://127.0.0.1:9100".parse::<crate::dial::Address>().unwrap()
         })
     );
     assert_eq!(value_error("tnc { }"), "missing tnc.address");
+}
+
+#[test]
+fn the_tnc_section_says_where_packetd_is_controlled() {
+    let cfg = accept(
+        r#"
+station { id "N7LEM" }
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+}
+"#,
+    );
+    let control = cfg.tnc.unwrap().control;
+    assert_eq!(control, Some("/run/packetd-control/control.sock".parse().unwrap()));
+    let over_tcp =
+        r#"tnc { control url "http://127.0.0.1:1"; address unix "/run/packetd/sessions.sock" }"#;
+    assert_eq!(
+        parse(over_tcp).unwrap_err().to_string(),
+        "configuration does not match the schema:\n  line 1: unknown address kind \"url\" in tnc; a control address is unix"
+    );
 }
 
 #[test]

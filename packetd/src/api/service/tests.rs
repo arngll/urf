@@ -4,14 +4,17 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
+use packet_api::v1::control_server::Control as _;
 use packet_api::v1::station_server::Station as _;
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::metadata::BinaryMetadataValue;
+use tonic_health::server::HealthReporter;
 use urf::codec::ax25::{Frame, Unnumbered};
 use urf::codec::netrom::nodes::Nodes;
 use urf::codec::rose::packet::Lci;
+use urf::listen::Listen;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address as X121;
@@ -24,6 +27,7 @@ use urf::wire::station::{CLIENT_KEY, Client};
 use urf::wire::{Bounded, Settings, Via, ax25};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
+use super::super::client_socket::ClientSocket;
 use super::super::rings::Rings;
 use super::super::route;
 use super::*;
@@ -35,6 +39,7 @@ use crate::switch::LinkKey;
 mod attached;
 mod calls_only;
 mod client;
+mod control;
 mod dama;
 mod digipeater;
 mod info;
@@ -49,6 +54,8 @@ mod routes;
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
 const SOON: Duration = Duration::from_secs(5);
+const CLIENTS: &str = "clients.sock";
+const CONTROL: &str = "control.sock";
 
 type Started = mpsc::UnboundedReceiver<(Duration, oneshot::Sender<()>)>;
 
@@ -70,6 +77,7 @@ struct Station {
     service: Service,
     switch: switch::Handle,
     stack: Arc<Stack>,
+    dir: tempfile::TempDir,
     vhf: crossbeam_channel::Receiver<crate::port::Leaving>,
     registrations: Mutex<Vec<(Client, Events<v1::RegisterReply>)>>,
     answers: Started,
@@ -89,6 +97,19 @@ fn station_over(
     rose: bool,
     as_configured: impl FnOnce(port::Mac) -> port::Mac,
 ) -> Station {
+    let station = waiting_station_over(netrom, rose, as_configured, true);
+    station.stack.start_ports();
+    station
+}
+
+fn waiting_station_over(
+    netrom: Option<Duration>,
+    rose: bool,
+    as_configured: impl FnOnce(port::Mac) -> port::Mac,
+    has_sessions: bool,
+) -> Station {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = has_sessions.then(|| Listen::Unix(dir.path().join(CLIENTS)));
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, _uhf) = crossbeam_channel::unbounded();
@@ -99,7 +120,8 @@ fn station_over(
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
     let taps = switch::Taps { netrom: netrom.map(|_| netrom_tx), rose: rose.then_some(rose_tx) };
-    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), management_tx).with_taps(taps);
+    let switch =
+        switch::Handle::waiting(Arc::new(ports), id("NJ7P"), management_tx).with_taps(taps);
     let managed = switch.clone();
     std::thread::spawn(move || switch::run_management(&management, managed));
     let netrom = netrom.map(|interval| {
@@ -113,9 +135,10 @@ fn station_over(
     let (ack_timer, acks) = mpsc::unbounded_channel();
     let timers =
         Timers { answer: Arc::new(Manual(answer_timer)), ack: Arc::new(Manual(ack_timer)) };
-    let service = Service::start(switch.clone(), Arc::clone(&stack), timers).unwrap();
+    let clients = ClientSocket::at(sessions, HealthReporter::new());
+    let service = Service::start(switch.clone(), Arc::clone(&stack), timers, clients).unwrap();
     let registrations = Mutex::default();
-    Station { service, switch, stack, vhf, registrations, answers, acks }
+    Station { service, switch, stack, dir, vhf, registrations, answers, acks }
 }
 
 fn station() -> Station {
@@ -1621,7 +1644,7 @@ impl Station {
         identity: station_wire::Identity,
         expected_generation: Option<u64>,
     ) -> Result<u64, Status> {
-        let asked = Configure { identity, expected_generation };
+        let asked = station_wire::Configure { identity, expected_generation };
         let reply = self.service.configure(from(client, asked.into())).await?;
         Ok(reply.into_inner().generation)
     }

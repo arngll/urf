@@ -84,6 +84,17 @@ const AX25_EXTSEQ: i32 = 7;
 const AX25_PIDINCL: i32 = 8;
 const AX25_PACLEN: i32 = 10;
 
+struct Packetd {
+    attached: watch::Receiver<Option<packet::Handle>>,
+    control: Option<packet::Control>,
+}
+
+impl From<watch::Receiver<Option<packet::Handle>>> for Packetd {
+    fn from(attached: watch::Receiver<Option<packet::Handle>>) -> Self {
+        Self { attached, control: None }
+    }
+}
+
 struct Lsockemud {
     _directory: TempDir,
     path: PathBuf,
@@ -159,7 +170,7 @@ impl Lsockemud {
     async fn start(
         directory: TempDir,
         path: PathBuf,
-        packetd: watch::Receiver<Option<packet::Handle>>,
+        packetd: impl Into<Packetd>,
         users: Vec<User>,
         neighbors: Neighbors,
     ) -> Self {
@@ -289,21 +300,24 @@ impl Asking {
 
 fn started(
     path: &Path,
-    packetd: watch::Receiver<Option<packet::Handle>>,
+    packetd: impl Into<Packetd>,
     users: Vec<User>,
     neighbors: Neighbors,
 ) -> io::Result<Table> {
     let (interfaces, current) = watch::channel(Arc::new(interfaces()));
-    let host = host(current, packetd.clone(), users, neighbors);
-    start(path, host, interfaces, packetd)
+    let packetd = packetd.into();
+    let attached = packetd.attached.clone();
+    let host = host(current, packetd, users, neighbors);
+    start(path, host, interfaces, attached)
 }
 
 fn host(
     interfaces: watch::Receiver<Arc<Interfaces>>,
-    packetd: watch::Receiver<Option<packet::Handle>>,
+    packetd: Packetd,
     users: Vec<User>,
     neighbors: Neighbors,
 ) -> Host {
+    let Packetd { attached: packetd, control } = packetd;
     Host {
         interfaces,
         associations: associations::Handle::new(users),
@@ -312,6 +326,7 @@ fn host(
         netrom: names::Handle::start(packetd.clone()),
         rose: names::Handle::start(packetd.clone()),
         packetd,
+        control,
         charge: Charge::measure(FULL).unwrap(),
         clock: clock::monotonic,
     }

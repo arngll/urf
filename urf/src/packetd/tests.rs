@@ -7,12 +7,12 @@ use packet_api::v1::bind_request;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
-use crate::packet::double::{Double, Recorder, serve_at};
+use crate::packet::double::{Double, Recorder, serve_at, serve_control};
 use crate::transport::{Endpoint, Port};
 use crate::types::circuit::Received;
 use crate::types::rose::Address;
 use crate::wire::rose;
-use crate::wire::station::Identity as StationIdentity;
+use crate::wire::station::{Identity as StationIdentity, Routes};
 
 fn id(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()
@@ -21,10 +21,7 @@ fn id(call: &str) -> station::Id {
 #[tokio::test]
 async fn packetds_ports_are_numbered_as_it_lists_them() {
     let address = serve_at(Double::default()).await;
-    let destinations =
-        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
-    let listeners = Listeners::new(&id("N7LEM"), None, &destinations);
-    let protocol = Protocol::attach(&address, Some(listeners), None, broadcast::channel(4).0);
+    let protocol = Protocol::attach(&address, broadcast::channel(4).0);
     let listed = tokio::time::timeout(Duration::from_secs(10), async {
         while protocol.ports().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -38,23 +35,77 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
     );
 }
 
-#[tokio::test]
-async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_again() {
-    let (double, recorder) = Double::recording();
-    recorder.restarts_before_routes();
+const WAIT: Duration = Duration::from_secs(10);
+
+fn listeners() -> Listeners {
+    let destinations =
+        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
+    Listeners::new(&id("N7LEM"), None, &destinations)
+}
+
+async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
+    let dir = tempfile::tempdir().unwrap();
+    let control = crate::dial::SocketPath::new(dir.path().join("control.sock")).unwrap();
+    serve_control(double.clone(), &control).await;
     let address = serve_at(double).await;
     let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
-    let _protocol = Protocol::attach(&address, None, identity(&config), broadcast::channel(4).0);
-    let again = tokio::time::timeout(Duration::from_secs(10), async {
-        while recorder.configures().len() < 2 {
+    let monitor = broadcast::channel(4).0;
+    let protocol = Protocol::bring_up(&control, &address, listeners(), identity(&config), monitor);
+    (dir, protocol)
+}
+
+async fn stepped(packetd: &Recorder, last: &str, times: usize) -> Vec<&'static str> {
+    let taken = async {
+        while packetd.steps().iter().filter(|step| **step == last).count() < times {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        recorder.configures()
-    });
-    let again = again.await.unwrap();
-    assert_eq!(again.len(), 2);
-    assert_eq!(again[0], again[1]);
+        packetd.steps()
+    };
+    tokio::time::timeout(WAIT, taken).await.expect(last)
+}
+
+const BROUGHT_UP: [&str; 6] =
+    ["configure", "serve_clients", "register", "bind", "bind", "start_ports"];
+
+#[tokio::test]
+async fn the_ports_are_started_once_packetd_is_configured_and_every_listener_is_open() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    let (_dir, protocol) = brought_up(double).await;
+    assert_eq!(stepped(&packetd, "register", 1).await, ["configure", "serve_clients", "register"]);
+    protocol.listen(Arc::new(NobodyHome));
+    assert_eq!(stepped(&packetd, "start_ports", 1).await, BROUGHT_UP);
+}
+
+#[tokio::test]
+async fn a_packetd_that_restarts_is_brought_up_by_the_same_steps_again() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    let (_dir, protocol) = brought_up(double).await;
+    protocol.listen(Arc::new(NobodyHome));
+    stepped(&packetd, "start_ports", 1).await;
+    packetd.end_registration();
+    let steps = stepped(&packetd, "start_ports", 2).await;
+    assert_eq!(steps, [BROUGHT_UP, BROUGHT_UP].concat());
+}
+
+#[tokio::test]
+async fn a_packetd_that_restarts_while_it_is_configured_is_given_the_identity_again() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    packetd.restarts_before_routes();
+    let (_dir, _protocol) = brought_up(double).await;
+    assert_eq!(
+        stepped(&packetd, "register", 1).await,
+        ["configure", "configure", "serve_clients", "register"]
+    );
+    let given = packetd.configures();
+    assert_eq!(given.len(), 2);
+    assert_eq!(given[0], given[1]);
 }
 
 fn vhf() -> port::Name {
@@ -148,32 +199,29 @@ async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     packetd.identity_as(rose_node("3100555123", rose::FarEnds::new()));
     let address = serve_at(Double { called: Some(called), ..double }).await;
     let handle = Handle::register(dial(&address)).await.unwrap();
-    let destinations =
-        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
-    let listeners = Listeners::new(&id("N7LEM"), None, &destinations);
     let every = Duration::from_millis(10);
-    let station = Arc::new(NobodyHome);
-    let following = tokio::spawn(listening::follow_rose(handle, listeners, station, every));
+    let at = listening::At { handle, router: Arc::new(NobodyHome) };
+    let (opening, _opened) = listening::opening();
+    let following = tokio::spawn(listening::follow_rose(at, listeners(), every, opening));
     let bound = async |names: usize| {
         while rose_names_bound(&packetd).len() < names {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
-    let limit = Duration::from_secs(10);
-    tokio::time::timeout(limit, bound(1)).await.expect("the node's address is bound");
+    tokio::time::timeout(WAIT, bound(1)).await.expect("the node's address is bound");
 
     let prefix = Address::parse("2080000000").unwrap().prefix(4);
     let options = [rose::Workaround::MessagePerPacket].into();
     packetd.identity_as(rose_node("3100555123", [(prefix, options)].into()));
     while calls.try_recv().is_ok() {}
     for _ in 0..4 {
-        let read = tokio::time::timeout(limit, calls.recv()).await.expect("the identity is read");
+        let read = tokio::time::timeout(WAIT, calls.recv()).await.expect("the identity is read");
         assert_eq!(read, Some("configuration"));
     }
     assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123")]);
 
     packetd.identity_as(rose_node("3100555124", rose::FarEnds::new()));
-    tokio::time::timeout(limit, bound(2)).await.expect("the node's new address is bound");
+    tokio::time::timeout(WAIT, bound(2)).await.expect("the node's new address is bound");
     assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123"), n7lem_at("3100555124")]);
     following.abort();
 }

@@ -11,7 +11,7 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
 use urf::types::station::testing::id;
-use urf::wire::station::NeighborOptions;
+use urf::wire::station::{NeighborOptions, Step};
 use urf::wire::{ax25, rose};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
@@ -61,13 +61,19 @@ pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Rose {
 }
 
 fn station() -> Station {
+    let station = waiting_station();
+    station.stack.start_ports();
+    station
+}
+
+fn waiting_station() -> Station {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
-            .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
+    let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
+    let switch = switch::Handle::waiting(ports, id("NJ7P"), management_tx)
+        .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
     let netrom = netrom(tap);
     Station { stack: Stack::new(switch.clone(), Some(netrom), None), switch, wire, management }
 }
@@ -121,6 +127,34 @@ fn answered_dm(station: &Station) -> bool {
             )
         })
     })
+}
+
+#[test]
+fn the_router_places_its_neighbors_links_when_the_ports_are_started() {
+    let station = waiting_station();
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(new_links(&station), []);
+
+    assert_eq!(station.stack.start_ports(), Step::Taken);
+    let placed = testkit::polled(Duration::from_secs(5), || new_links(&station).pop());
+    let to_vk2aaa = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
+    assert_eq!(placed, Some(to_vk2aaa));
+    assert_eq!(station.stack.start_ports(), Step::TakenBefore);
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_router_started_after_the_ports_places_its_neighbors_links_at_once() {
+    let station = waiting_station();
+    assert_eq!(station.stack.start_ports(), Step::Taken);
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    let placed = testkit::polled(Duration::from_secs(5), || new_links(&station).pop());
+    let to_vk2aaa = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
+    assert_eq!(placed, Some(to_vk2aaa));
+    station.stack.shutdown();
 }
 
 #[test]
