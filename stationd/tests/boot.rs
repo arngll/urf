@@ -3,7 +3,7 @@
 //! Tests that run the stationd program: that it boots, shuts down, and
 //! checks its configuration.
 //!
-//! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
+//! Design: [session-daemon](/docs/Archive/session-daemon.md).
 
 use std::io::{Read, Write};
 use std::path::Path;

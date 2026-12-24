@@ -2,7 +2,7 @@
 
 //! Tests of what `ubbnode --check` prints.
 //!
-//! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
+//! Design: [session-daemon](/docs/Archive/session-daemon.md).
 
 use std::time::Duration;
 

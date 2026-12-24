@@ -2,7 +2,7 @@
 
 //! The interface between the station and packetd for placing calls.
 //!
-//! Design: [extraction](/docs/stationd/design/extraction.md)
+//! Design: [extraction](/docs/Archive/extraction.md)
 //!
 //! The station does not handle frames.  Everything below the session layer
 //! (AX.25 links, NET/ROM circuits, digipeating, timers) is in packetd, on

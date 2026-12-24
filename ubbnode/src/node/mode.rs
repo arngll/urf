@@ -3,7 +3,7 @@
 //! Node command session mode.
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
-//! [session-daemon](/docs/stationd/design/session-daemon.md)
+//! [session-daemon](/docs/Archive/session-daemon.md)
 //!
 //! An interactive node session is the node's [`TextUi`] run in a
 //! [`LineMode`].  It is the default mode on connection.  The session code

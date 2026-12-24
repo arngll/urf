@@ -1,8 +1,8 @@
 # Service daemons: uaprsd, utncemud, and the monitor's MQTT feed in ukza
 
 Ruled by the owner on 2026-09-22, deciding the questions
-[aprs-placement](/docs/stationd/design/aprs-placement.md) and
-[tnc-emu-placement](/docs/stationd/design/tnc-emu-placement.md) left open:
+[aprs-placement](/docs/Archive/aprs-placement.md) and
+[tnc-emu-placement](/docs/Archive/tnc-emu-placement.md) left open:
 APRS and the TNC emulator leave usrv for daemons of their own, and
 the MQTT monitoring bridge leaves usrv for ukza.
 

@@ -2,7 +2,7 @@
 
 //! Routing for incoming packetd sessions.
 //!
-//! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
+//! Design: [session-daemon](/docs/Archive/session-daemon.md)
 //!
 //! When packetd delivers an incoming session (a network circuit or a
 //! direct link), the [`Router`] selects the service that handles it by the

@@ -308,7 +308,7 @@ there rather than listing nothing.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
-`RM` and `KM` (`docs/stationd/design/onair-audit.md`).
+`RM` and `KM` (`docs/Archive/onair-audit.md`).
 
 ## Binding
 

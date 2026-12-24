@@ -74,14 +74,15 @@ before changing what they govern.
 * `docs/stationd/design/services-config.md`, `config-schema.md` and
   `config-isomorphism.md`: the configuration model.
 * `docs/stationd/design/keyboard-to-keyboard.md`: ttylink.
-* `docs/stationd/design/service-daemons.md`: why APRS and the TNC
+* `docs/Archive/service-daemons.md`: why APRS and the TNC
   emulator are daemons of their own, and why MQTT monitoring is in
   packetd.
 * `docs/stationd/design/monitor.md`, `docs/ubbnode/design/convers.md`,
   `chat-link-tasks.md`, `http-terminal.md`: the monitor, CONVERS, chat
   and the web terminal.
-* `docs/stationd/design/scope.md` and `onair-audit.md`: what is in
-  scope, and how the node and BBS commands compare with LinBPQ's.
+* `docs/stationd/design/scope.md` and `docs/Archive/onair-audit.md`:
+  what is in scope, and how the node and BBS commands compare with
+  LinBPQ's.
 
 ## License
 

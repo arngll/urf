@@ -676,24 +676,25 @@ program that has the code it governs.  Today:
 
 | Directory | Its documents are about code that is in |
 |---|---|
-| `docs/ubbnode/design` (17) | **stationd and `urf`:** `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md`, `mail-routing.md`, `mail-filters.md`, `white-pages.md`, `r-lines.md`, `fbb-forward-model.md`, `forward-session.md`, `abtp-wiring.md`, `http-terminal.md` (which says of itself that the terminal is stationd's).  **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `session-modes.md`, `maker-decomposition.md` |
+| `docs/ubbnode/design` (16) | **stationd and `urf`:** `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md`, `mail-routing.md`, `mail-filters.md`, `white-pages.md`, `r-lines.md`, `fbb-forward-model.md`, `forward-session.md`, `abtp-wiring.md`, `http-terminal.md` (which says of itself that the terminal is stationd's).  **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `session-modes.md` |
 | `docs/ubbnode/formal` (30) | **stationd and `urf`:** the `chat_links` models (stationd's `chat`) and the `fbb_forward` models (`urf::mail::fbb` and stationd's `forward`) |
-| `docs/stationd/design` (20) | **`urf`:** `tty.md`, `monitor.md`, `authentication.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `keyboard-to-keyboard.md`, `scope.md`.  **Records of past decisions:** see below |
-| `docs/timberwolf/design` (17) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-gate.md`, `decode-gate.md`, `coverage-gate.md`, `fuzz-gate.md`) |
+| `docs/stationd/design` (13) | **`urf`:** `tty.md`, `monitor.md`, `authentication.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `keyboard-to-keyboard.md`, `scope.md`.  **Records of past decisions:** now in `docs/Archive/`, see below |
+| `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-gate.md`, `decode-gate.md`, `coverage-gate.md`, `fuzz-gate.md`) |
 | `docs/design` (3) | `layering.md`, `tools.md`, `linux-ax25-errata.md` |
 | `docs/lsockemud/design` (2) | lsockemud and librax25 together |
 | none | aprsd, kissemud and testkit have no design directory |
 
-Seven documents under `docs/stationd/design` are records, and they name
-programs and projects that no longer exist, against the rule that
-documents describe what exists now: `extraction.md` and `salvage-audit.md`
-(the move out of an earlier project), `aprs-placement.md`,
-`tnc-emu-placement.md` and `service-daemons.md` (where APRS and the TNC
-emulator should live, with the daemons' old names), `session-daemon.md`
-(which says of itself that it is a record), and `onair-audit.md`.
-`docs/ubbnode/design/maker-decomposition.md` is a finished plan, and
-`docs/timberwolf/design` has two more (`audio-crate.md`, a design that
-was not built, and `dcd-streaming-plan.md`).
+Seven documents that were under `docs/stationd/design` are records, and
+they name programs and projects that no longer exist, against the rule
+that documents describe what exists now: `extraction.md` and
+`salvage-audit.md` (the move out of an earlier project),
+`aprs-placement.md`, `tnc-emu-placement.md` and `service-daemons.md`
+(where APRS and the TNC emulator should live, with the daemons' old
+names), `session-daemon.md` (which says of itself that it is a record),
+and `onair-audit.md`.  `maker-decomposition.md`, from
+`docs/ubbnode/design`, is a finished plan, and `docs/timberwolf/design`
+had two more (`audio-crate.md`, a design that was not built, and
+`dcd-streaming-plan.md`).  All ten are now in `docs/Archive/`.
 
 ### Things that disagree with the tree
 

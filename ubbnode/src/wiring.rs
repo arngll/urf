@@ -12,7 +12,7 @@ use session::mode::{
     unavailable,
 };
 
-// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
+// Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
 /// Build the application mode registry.
 ///

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! Design: [authentication](/docs/stationd/design/authentication.md),
-//! [session-daemon](/docs/stationd/design/session-daemon.md)
+//! [session-daemon](/docs/Archive/session-daemon.md)
 
 use crate::identity::{self, Challenge, Flags, Local, Proven, Role, Token, Verified};
 use crate::types::station;

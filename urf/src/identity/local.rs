@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/stationd/design/session-daemon.md),
+//! Design: [session-daemon](/docs/Archive/session-daemon.md),
 //! [authentication](/docs/stationd/design/authentication.md)
 
 use std::collections::HashMap;

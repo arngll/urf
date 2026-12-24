@@ -250,7 +250,7 @@ pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sy
 
 /// Registry of application mode factories, keyed by [`Kind`].
 ///
-/// Design: [session-daemon](/docs/stationd/design/session-daemon.md)
+/// Design: [session-daemon](/docs/Archive/session-daemon.md)
 ///
 /// The program builds the registry at startup and gives it to the
 /// [`Session`](super::Session), which uses it to create resumable modes
@@ -284,7 +284,7 @@ impl AppModes {
     }
 }
 
-// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
+// Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
 /// The station's identity and configuration, its monitor log, and when it
 /// started.  It is cheap to clone.
@@ -345,7 +345,7 @@ impl ServiceHandles {
 
 /// Builds the ephemeral session modes.
 ///
-/// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
+/// Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 ///
 /// Application modes are built through [`AppModes`] instead.  A `Maker` is
 /// cheap to clone.
