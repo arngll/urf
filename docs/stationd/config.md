@@ -384,6 +384,13 @@ lookup fails, axinetd goes on using the address it has.  Either failure is
 logged once, and so is the recovery.  The name of a TCP peer is looked up
 each time axinetd connects to it.
 
+A datagram belongs to the channel whose peer has the address and port it
+came from.  If no peer has both, it belongs to the peer that has the
+address, provided that only one does, so a peer behind NAT is heard
+whatever port its router sends from.  Two peers at one address are told
+apart only by their ports.  Frames to a peer always go to the port in its
+argument.  axinetd drops a datagram that belongs to no channel.
+
 ## `services` (both)
 
 Each child is a service, and the service runs because its block is

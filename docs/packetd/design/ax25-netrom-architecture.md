@@ -4540,6 +4540,11 @@ channel sends to the address found last (`axinetd/peer.rs`).  A failed
 lookup leaves that address in place, because a name server that does not
 answer says nothing about the peer.  Until the first lookup succeeds the
 channel has no address, and a frame transmitted on it is refused.
+A datagram is from the peer whose address and port are its source.  When
+no peer has both, it is from the peer at that address, if there is exactly
+one (`peer::sender_of`), because NAT and some implementations send from
+a port other than the one they listen on.  Frames to the peer still go to
+the configured port.
 A channel's peer may instead be one TCP connection,
 as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
 makes it and `--tcp-listen` takes it, each frame on the stream is a

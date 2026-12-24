@@ -169,3 +169,15 @@ async fn first_reachable_from(
         io::Error::other(format!("the name has no {family} address"))
     })
 }
+
+pub(crate) fn sender_of<T>(
+    src: SocketAddr,
+    peers: impl Iterator<Item = (T, SocketAddr)> + Clone,
+) -> Option<T> {
+    if let Some((peer, _)) = peers.clone().find(|(_, addr)| *addr == src) {
+        return Some(peer);
+    }
+    let mut at_its_address = peers.filter(|(_, addr)| addr.ip() == src.ip());
+    let (peer, _) = at_its_address.next()?;
+    if at_its_address.next().is_some() { None } else { Some(peer) }
+}

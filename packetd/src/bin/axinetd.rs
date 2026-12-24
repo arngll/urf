@@ -288,6 +288,13 @@ impl Peer {
             Self::Tcp { framing, .. } => *framing,
         }
     }
+
+    fn udp_address(&self) -> Option<SocketAddr> {
+        match self {
+            Self::Udp(address) => *address.borrow(),
+            Self::Tcp { .. } => None,
+        }
+    }
 }
 
 /// A channel: the peer it is, and what has been received on it.
@@ -421,11 +428,11 @@ impl Axinetd {
                     return;
                 }
             };
-            let Some((name, channel)) = self
+            let peers = self
                 .channels
                 .iter()
-                .find(|(_, c)| matches!(&c.peer, Peer::Udp(peer) if *peer.borrow() == Some(from)))
-            else {
+                .filter_map(|(name, channel)| Some(((name, channel), channel.peer.udp_address()?)));
+            let Some((name, channel)) = peer::sender_of(from, peers) else {
                 tracing::debug!(%from, "a datagram from nobody peered");
                 continue;
             };
