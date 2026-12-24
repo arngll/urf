@@ -98,12 +98,16 @@ async fn handle_users(State(state): State<HttpState>) -> Result<Html, StatusCode
     Ok(pages::page_users(call, &sessions))
 }
 
-async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
-    let heard = state.mheard.all_entries().map_err(|e| {
+fn heard(state: &HttpState) -> Result<Vec<urf::types::mheard::Entry>, StatusCode> {
+    state.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
-    })?;
+    })
+}
+
+async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
+    let call = &state.station.my_id;
+    let heard = heard(&state)?;
     Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
 
@@ -463,8 +467,7 @@ async fn handle_api_users(
 async fn handle_api_mheard(
     State(state): State<HttpState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let entries = state.mheard.all_entries().unwrap_or_default();
-    let all_entries: Vec<serde_json::Value> = entries
+    let all_entries: Vec<serde_json::Value> = heard(&state)?
         .into_iter()
         .map(|entry| {
             serde_json::json!({
