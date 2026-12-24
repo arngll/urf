@@ -112,3 +112,13 @@ fn a_ui_frame_from_direwolf_reaches_packetd_in_il2p() {
         ["DW1LNK>K1URF pid f0 hello from Direwolf"]
     );
 }
+
+#[test]
+fn timberwolf_stops_when_asked_while_packetd_is_attached_and_has_just_transmitted() {
+    let pair = Setup::default().over_audio(AFSK1200_HDLC).start();
+    pair.packetd_sends_ui(b"hello from packetd");
+    pair.direwolf_prints("K1URF>DW1LNK:");
+    let printed = pair.stop_timberwolf();
+    let last = printed.lines().last().unwrap_or_default();
+    assert!(last.ends_with("shutdown complete"), "{printed}");
+}

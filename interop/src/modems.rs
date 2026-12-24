@@ -75,6 +75,10 @@ impl Modems {
         self.direwolf.output()
     }
 
+    pub fn stop_timberwolf(&self) -> String {
+        self.timberwolf.stop()
+    }
+
     pub fn log(&self) -> String {
         format!("direwolf:\n{}\ntimberwolf:\n{}", self.direwolf.output(), self.timberwolf.output())
     }

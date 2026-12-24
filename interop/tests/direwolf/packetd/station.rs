@@ -171,6 +171,10 @@ impl Pair {
         modes(&self.seen)
     }
 
+    pub fn stop_timberwolf(&self) -> String {
+        self.programs.stop_timberwolf()
+    }
+
     pub fn log(&self) -> String {
         format!("{}\n{}", logged(&self.packetd.child), self.programs.log())
     }

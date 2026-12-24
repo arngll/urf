@@ -50,6 +50,13 @@ impl Programs {
         }
     }
 
+    pub fn stop_timberwolf(&self) -> String {
+        match self {
+            Self::Tnc { .. } => panic!("a pair joined by a TNC has no timberwolf"),
+            Self::Audio(modems) => modems.stop_timberwolf(),
+        }
+    }
+
     pub fn log(&self) -> String {
         match self {
             Self::Tnc { axinetd, direwolf } => format!("{}\n{}", direwolf.log(), logged(axinetd)),
