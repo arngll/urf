@@ -13,10 +13,16 @@ station is starting stationd.
 | `aprsd.kdl` | aprsd | The APRS beacon and gateway. |
 
 The files go in `/etc/urf`, where the `programs` section of `station.kdl`
-says they are.  The addresses `192.0.2.1` and `192.0.2.2` in that section
-stand for the peers' own and have to be replaced.  An `axinetd` has one
-UDP address and one modem socket, so there are three of them, one for
-each of the modems that `packetd.kdl` reaches over the Internet.
+says they are.  The addresses from `192.0.2.1` to `192.0.2.5` in that
+section stand for the peers' own and have to be replaced.  An `axinetd`
+has one UDP address and one modem socket, so there are three of them, one
+for each of the modems that `packetd.kdl` reaches over the Internet.
+
+Each channel of an `axinetd` has one peer.  The four stations reached by
+AXUDP, KA5D-7, HB1BBS, KY2D and N3HYM, therefore each have a channel of
+the first `axinetd` and a port of their own in `packetd.kdl`, both named
+for the station.  The four channels share one UDP address, and `axinetd`
+tells the stations apart by the address a datagram comes from.
 
 `stationd --check /etc/urf/station.kdl` says what would run, with the
 arguments of each program.

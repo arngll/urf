@@ -343,7 +343,7 @@ tnc {
 }
 programs {
     modem "timberwolf" "--config" "/etc/urf/timberwolf.kdl"
-    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
+    axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "ka5d=192.0.2.1:10093"
     packetd "packetd" "/etc/urf/packetd.kdl"
     aprsd "aprsd" "/etc/urf/aprsd.kdl"
 }

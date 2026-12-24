@@ -13,7 +13,7 @@
 // an interface needs an address the way a NIC needs a MAC.
 //
 // A port is numbered by where it stands in this file, so vhf0 is
-// port 1 and kw1u is port 5; everything that names a port names it.
+// port 1 and kw1u is port 8; everything that names a port names it.
 
 // A link is given up after N2 timeouts in a row.  AX.25's figures
 // start that count over only once everything sent is acknowledged, and
@@ -87,9 +87,39 @@ port "vhf1" {
     digipeat-trace "WIDE" hops=2
 }
 
-port "udp0" {
+port "ka5d" {
     modem "udp0"
-    channel "peers"
+    channel "ka5d"
+    modulation "AFSK1200"
+    framing "HDLC"
+    netrom {
+        quality 200
+    }
+}
+
+port "hb1bbs" {
+    modem "udp0"
+    channel "hb1bbs"
+    modulation "AFSK1200"
+    framing "HDLC"
+    netrom {
+        quality 200
+    }
+}
+
+port "ky2d" {
+    modem "udp0"
+    channel "ky2d"
+    modulation "AFSK1200"
+    framing "HDLC"
+    netrom {
+        quality 200
+    }
+}
+
+port "n3hym" {
+    modem "udp0"
+    channel "n3hym"
     modulation "AFSK1200"
     framing "HDLC"
     netrom {

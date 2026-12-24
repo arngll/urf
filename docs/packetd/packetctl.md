@@ -68,13 +68,13 @@ netrom {
     id "KZ2X"
     alias "KZNODE"
     own_address "KZ2X-5"
-    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "KA5D-7" port="ka5d" quality=200 inp3=#true
 }
 
 rose {
     ax25 "KZ2X"
     address "2403110100"
-    route "2403110" via="KA5D-7" port="udp0"
+    route "2403110" via="KA5D-7" port="ka5d"
     prefix "2080" {
         options {
             message-per-packet
