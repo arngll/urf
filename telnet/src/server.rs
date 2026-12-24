@@ -73,13 +73,11 @@ where
 {
     telnet.negotiate().await?;
     telnet.write_raw(LOGIN_PROMPT).await?;
-    match tokio::time::timeout(LOGIN_TIMEOUT, login(telnet, auth, srp)).await {
-        Ok(user) => user.map(Some),
-        Err(_) => {
-            telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
-            Ok(None)
-        }
-    }
+    let Ok(user) = tokio::time::timeout(LOGIN_TIMEOUT, login(telnet, auth, srp)).await else {
+        telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
+        return Ok(None);
+    };
+    user.map(Some)
 }
 
 struct Watched<'a, S> {

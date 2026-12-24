@@ -10,8 +10,8 @@ fn config(storage: &str, rest: &str) -> Config {
 }
 
 const SSH: &str = "services { ssh { address tcp \"127.0.0.1\" 22 } }";
-const TTYLINK: &str = "ttylink { operator { address tcp \"127.0.0.1\" 9030; callsign \"KZ2X\"; \
-                       slots 1; } }";
+const TTYLINK: &str = "ttylink { address tcp \"127.0.0.1\" 87; operator { address tcp \
+                       \"127.0.0.1\" 9030; callsign \"KZ2X\"; slots 1; } }";
 
 fn read(path: &Path) -> (PrivateKey, u32) {
     let key = PrivateKey::read_openssh_file(path).unwrap();

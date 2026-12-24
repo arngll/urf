@@ -15,6 +15,7 @@ mod network;
 
 use network::Network;
 
+#[derive(Clone, Copy)]
 pub struct Terminal {
     pub config: Config,
     pub hold: Duration,
