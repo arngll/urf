@@ -350,6 +350,7 @@ mod tests {
     mod ldpc;
     mod quadrants;
     mod shared;
+    mod silence;
     mod stereo;
     mod timestamps;
     mod viterbi;

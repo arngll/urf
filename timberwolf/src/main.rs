@@ -11,6 +11,7 @@ mod ptt;
 mod rx_thread;
 mod service;
 pub(crate) mod signal_meter;
+mod stop;
 mod sync;
 mod telemetry;
 pub(crate) mod tx;

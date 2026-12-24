@@ -98,6 +98,7 @@ fn transmitter(
         audio: Box::new(Speaker),
         ptt: Box::new(radio.clone()),
         ptt_active: Arc::clone(ptt_active),
+        stop: Stop::default(),
     }
 }
 

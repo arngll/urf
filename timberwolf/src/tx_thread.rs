@@ -400,6 +400,7 @@ mod tests {
     mod legacy;
     mod oqpsk;
     mod stereo;
+    mod stopping;
 
     use super::*;
 
@@ -419,6 +420,7 @@ mod tests {
             audio: Box::new(audio),
             ptt: Box::new(crate::ptt::NoOpPtt),
             ptt_active: Arc::new(AtomicBool::new(false)),
+            stop: Stop::default(),
         }
     }
 }

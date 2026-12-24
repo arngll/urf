@@ -107,6 +107,7 @@ fn send(
         audio: Box::new(Output(air.clone())),
         ptt: Box::new(Radio(air.clone())),
         ptt_active: Arc::new(AtomicBool::new(false)),
+        stop: Stop::default(),
     };
     let result = {
         transmitter.wait_for_clear_channel();

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: ISC
+
+use super::*;
+use crate::stop::{RECEIVERS_LIMIT, join_within};
+
+struct Silent;
+
+impl AudioInput for Silent {
+    fn read(&mut self, _: &mut [f32]) -> usize {
+        0
+    }
+}
+
+struct Late {
+    empty_reads: usize,
+    recording: Recording,
+}
+
+impl AudioInput for Late {
+    fn read(&mut self, buf: &mut [f32]) -> usize {
+        if self.empty_reads > 0 {
+            self.empty_reads -= 1;
+            return 0;
+        }
+        self.recording.read(buf)
+    }
+}
+
+fn read_until_shutdown(
+    input: impl AudioInput,
+    shutdown: &AtomicBool,
+    audio_outs: &[channel::Sender<Arc<[f32]>>],
+) {
+    run_reader(
+        "silence-test",
+        MONO,
+        Box::new(input),
+        &Mutex::new(ChannelTelemetry::new()),
+        &AtomicBool::new(false),
+        &broadcast::channel(1).0,
+        audio_outs,
+        shutdown,
+        50.0,
+        None,
+    );
+}
+
+#[test]
+fn a_reader_whose_card_delivers_nothing_stops_when_asked() {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let asked = shutdown.clone();
+    let reader = std::thread::spawn(move || read_until_shutdown(Silent, &shutdown, &[]));
+    asked.store(true, Ordering::Relaxed);
+    assert_eq!(join_within(vec![reader], RECEIVERS_LIMIT), Vec::<String>::new());
+}
+
+#[test]
+fn a_reader_loses_nothing_from_a_card_that_delivers_late() {
+    let samples: Vec<f32> = (0..CHUNK_SIZE + 100).map(|n| n as f32 / 2048.0).collect();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let recording = Recording { samples: samples.clone(), shutdown: shutdown.clone() };
+    let (audio_tx, audio_rx) = channel::unbounded();
+    read_until_shutdown(Late { empty_reads: 20, recording }, &shutdown, &[audio_tx]);
+    let received: Vec<f32> = audio_rx.iter().flat_map(|chunk| chunk.to_vec()).collect();
+    assert_eq!(received, samples);
+}
