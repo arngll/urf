@@ -9,10 +9,12 @@ use bytes::Bytes;
 
 use crate::internet::{Channel, Login, Offer};
 use crate::session::{Caller, Manager, Program};
+use chatd_client::conference::{Conference, Conferences};
+use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
 use urf::config::services::{Attach, SpawnServiceConfig};
-use urf::session::{Destinations, Info, Ringing, Service};
+use urf::session::{Destinations, Ringing, Service};
 use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
@@ -56,8 +58,6 @@ enum Answerer {
     Barred,
     Sftp,
     Operator(crate::ttylink::Port),
-    Chat(chatd::chat::Handle),
-    Convers(chatd::convers::Handle),
     TtyLink(crate::ttylink::Port),
     Program(Program),
 }
@@ -70,61 +70,26 @@ struct Arrival {
     service: Option<urf::config::services::Name>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Components {
-    pub(crate) chat: Option<chatd::chat::Handle>,
-    pub(crate) convers: Option<chatd::convers::Handle>,
-}
-
-impl Components {
-    async fn linked(
-        &self,
-        service: &Service<crate::ttylink::Port>,
-        caller: &station::Id,
-    ) -> Option<Answerer> {
-        match (service, &self.chat, &self.convers) {
-            (Service::Chat, Some(chat), _) if chat.answers(caller).await => {
-                Some(Answerer::Chat(chat.clone()))
-            }
-            (Service::Convers, _, Some(convers)) if convers.answers(caller) => {
-                Some(Answerer::Convers(convers.clone()))
-            }
-            _ => None,
-        }
-    }
+#[derive(Clone)]
+pub(crate) struct Chatd {
+    pub(crate) conferences: Conferences,
+    pub(crate) passer: Passer,
 }
 
 pub(crate) struct Settings {
     pub(crate) ubbnode: PathBuf,
-    pub(crate) transmit: urf::config::services::ServicesConfig,
+    pub(crate) services: urf::config::services::ServicesConfig,
     pub(crate) max_data_wait: Duration,
 }
 
 pub(crate) struct Router {
     destinations: Destinations<crate::ttylink::Port>,
-    components: Components,
+    chatd: Option<Chatd>,
     auth: urf::auth::AuthService,
     stores: urf::store::Stores,
     messagesd: messagesd_client::Client,
     manager: Manager,
     settings: Settings,
-}
-
-fn caller_of(info: &Info) -> Option<station::Id> {
-    if let Some(user) = &info.user {
-        return Some(*user);
-    }
-    match &info.remote {
-        Address::Station(id) => Some(*id),
-        Address::X121(_) | Address::Socket(_) => None,
-    }
-}
-
-fn linked(arrival: &Arrival, answered: Result<(), Circuit>) {
-    if let Err(circuit) = answered {
-        log::warn!("{} called {}: its link has ended", arrival.caller.id, arrival.called);
-        circuit.disconnect();
-    }
 }
 
 enum Run<'a, T> {
@@ -169,29 +134,83 @@ impl Router {
         messagesd: messagesd_client::Client,
         manager: Manager,
         settings: Settings,
-        components: Components,
+        chatd: Option<Chatd>,
     ) -> Self {
-        Self { destinations, components, auth, stores, messagesd, manager, settings }
+        Self { destinations, chatd, auth, stores, messagesd, manager, settings }
     }
 
-    async fn serving(&self, arrival: &Arrival) -> Serving {
-        if self.auth.is_disabled(arrival.caller.id.operator()) {
+    fn is_barred(&self, caller: &station::Id) -> bool {
+        self.auth.is_disabled(caller.operator())
+    }
+
+    async fn linked(&self, arrival: &Arrival) -> Option<Conference> {
+        let caller = &arrival.caller.id;
+        if self.is_barred(caller) {
+            return None;
+        }
+        let services = &self.settings.services;
+        match self.destinations.service_for(&arrival.called, arrival.service.as_ref()) {
+            Service::Chat => {
+                let configured = services.chat.as_ref()?.links_to(caller);
+                (configured || self.is_chat_node(caller).await).then_some(Conference::Chat)
+            }
+            Service::Convers => {
+                services.convers.as_ref()?.links_to(caller).then_some(Conference::Convers)
+            }
+            _ => None,
+        }
+    }
+
+    fn running_chatd(&self) -> Option<&Chatd> {
+        self.chatd.as_ref().filter(|chatd| chatd.passer.is_connected())
+    }
+
+    async fn is_chat_node(&self, caller: &station::Id) -> bool {
+        let Some(chatd) = self.running_chatd() else { return false };
+        chatd.conferences.is_partner(caller, Conference::Chat).await.unwrap_or_else(|e| {
+            log::warn!("{caller} is taken for a user and not for a chat node: {e}");
+            false
+        })
+    }
+
+    async fn link(&self, conference: Conference, arrival: &Arrival, call: Box<dyn Ringing>) {
+        let rejected = |why: &dyn std::fmt::Display| {
+            log::warn!(
+                "{} called {}: rejecting the {conference:?} link: {why}",
+                arrival.caller.id,
+                arrival.called
+            );
+        };
+        let Some(Chatd { passer, .. }) = self.running_chatd() else {
+            return rejected(&"chatd is not running");
+        };
+        let connection = match call.hand().await {
+            Ok(connection) => connection,
+            Err(e) => return rejected(&e),
+        };
+        match passer.pass(conference.number(), connection) {
+            Ok(()) => log::info!(
+                "{} called {}: a {conference:?} link, passed to chatd",
+                arrival.caller.id,
+                arrival.called
+            ),
+            Err(e) => rejected(&e),
+        }
+    }
+
+    fn serving(&self, arrival: &Arrival) -> Serving {
+        if self.is_barred(&arrival.caller.id) {
             return Serving::Stationd(Answerer::Barred);
         }
         match &arrival.wanted {
-            Wanted::Session => self.serving_session(arrival).await,
+            Wanted::Session => self.serving_session(arrival),
             Wanted::Sftp => Serving::Stationd(Answerer::Sftp),
             Wanted::Operator(port) => Serving::Stationd(Answerer::Operator(port.clone())),
         }
     }
 
-    async fn serving_session(&self, arrival: &Arrival) -> Serving {
+    fn serving_session(&self, arrival: &Arrival) -> Serving {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
-        if arrival.origin == Origin::Radio
-            && let Some(link) = self.components.linked(&service, &arrival.caller.id).await
-        {
-            return Serving::Stationd(link);
-        }
         match Run::from(&service) {
             Run::Ubbnode(args) => Serving::Ubbnode {
                 program: self.ubbnode(&args),
@@ -255,12 +274,6 @@ impl Router {
             Answerer::Barred => self.turn_away(&arrival, &circuit).await,
             Answerer::Sftp => self.sftp(&arrival, circuit),
             Answerer::Operator(port) => Self::operate(&port, &arrival, circuit).await,
-            Answerer::Chat(chat) => {
-                linked(&arrival, chat.answer(&arrival.caller.id, circuit).await);
-            }
-            Answerer::Convers(convers) => {
-                linked(&arrival, convers.answer(&arrival.caller.id, circuit).await);
-            }
             Answerer::TtyLink(port) => {
                 Self::talk(port, &arrival, self.terminal(arrival.origin), circuit);
             }
@@ -313,7 +326,7 @@ impl Router {
             Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };
         let may_transmit =
-            authenticated || self.settings.transmit.transmit_at(&offer.local).allows(&offer.local);
+            authenticated || self.settings.services.transmit_at(&offer.local).allows(&offer.local);
         let arrival = Arrival {
             caller: Caller {
                 id: offer.user,
@@ -328,7 +341,7 @@ impl Router {
             called: Address::Socket(offer.local),
             service: Some(offer.service),
         };
-        match self.serving(&arrival).await {
+        match self.serving(&arrival) {
             Serving::Ubbnode { program, mode } => {
                 let mut terminal = self.terminal(arrival.origin);
                 terminal.config.mode = mode;
@@ -346,7 +359,7 @@ impl Router {
 impl urf::session::Router for Router {
     async fn route(&self, call: Box<dyn Ringing>) {
         let info = call.info().clone();
-        let Some(id) = caller_of(&info) else {
+        let Some(id) = info.caller() else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
             return;
         };
@@ -368,7 +381,10 @@ impl urf::session::Router for Router {
             called: info.local,
             service: info.service,
         };
-        match self.serving(&arrival).await {
+        if let Some(conference) = self.linked(&arrival).await {
+            return self.link(conference, &arrival, call).await;
+        }
+        match self.serving(&arrival) {
             Serving::Ubbnode { program, .. } => {
                 self.manager.hand(program, arrival.caller, call).await;
             }

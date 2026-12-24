@@ -18,7 +18,7 @@ impl Passer {
 pub struct Passed(UnixStream);
 
 impl Passed {
-    pub(super) fn over(socket: OwnedFd) -> io::Result<Self> {
+    pub fn over(socket: OwnedFd) -> io::Result<Self> {
         handover::stream(socket).map(Self)
     }
 

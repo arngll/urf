@@ -18,11 +18,10 @@ use rand::RngExt;
 use tokio::sync::{mpsc, oneshot};
 
 use super::server::{Config, Server};
-use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
 use crate::chat::protocol::{Ending, LinkMessage, Outbound};
-use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
-use chatd_client::chat::Topic as Room;
+use crate::hub::{Here, Hub, Published, Publisher, Request, Service, first_seat};
+use chatd_client::chat::{LinkId, Topic as Room, User};
 use chatd_client::conference::{ChatLink, Conference, Down, Event, KnownNode, Member, Topic};
 use urf::retry::Backoff;
 use urf::types::station;
@@ -65,11 +64,8 @@ enum Command {
     LinkConnectFailed { link_id: LinkId },
     LinkData { link_id: LinkId, msg: LinkMessage },
     Users { reply: oneshot::Sender<Vec<User>> },
-    Links { reply: oneshot::Sender<Vec<(station::Id, Life)>> },
-    Topics { reply: oneshot::Sender<Vec<(Room, usize)>> },
     KnownNodes { reply: oneshot::Sender<Vec<KnownNode>> },
     Circuits { reply: oneshot::Sender<Vec<ChatLink>> },
-    History { room: Room, limit: usize, reply: oneshot::Sender<Vec<Down>> },
 }
 
 const REQUESTS: usize = 64;
@@ -114,10 +110,6 @@ impl Handle {
         self.ask(|reply| Command::Users { reply }).await.unwrap_or_default()
     }
 
-    pub async fn links(&self) -> Vec<(station::Id, Life)> {
-        self.ask(|reply| Command::Links { reply }).await.unwrap_or_default()
-    }
-
     pub async fn known_nodes(&self) -> Vec<KnownNode> {
         self.ask(|reply| Command::KnownNodes { reply }).await.unwrap_or_default()
     }
@@ -128,14 +120,6 @@ impl Handle {
 
     pub fn relink(&self) {
         self.relink.notify_waiters();
-    }
-
-    pub async fn topics(&self) -> Vec<(Room, usize)> {
-        self.ask(|reply| Command::Topics { reply }).await.unwrap_or_default()
-    }
-
-    pub async fn history(&self, room: Room, limit: usize) -> Vec<Down> {
-        self.ask(|reply| Command::History { room, limit, reply }).await.unwrap_or_default()
     }
 
     async fn heard_of(&self, node: &station::Id) -> bool {
@@ -181,7 +165,7 @@ pub fn spawn(
         };
         tokio::spawn(task.run());
     }
-    let hub = Hub::new(Conference::Chat, clock.clone(), HISTORY);
+    let hub = Hub::new(Conference::Chat, clock.clone(), HISTORY).numbered_from(first_seat());
     let component = Chat { server, hub, publisher, clock };
     tokio::spawn(component.run(cmd_rx, asked, cancel));
     Handle { cmd_tx, links: Arc::new(links), service: Service::new(requests), relink }
@@ -313,21 +297,11 @@ impl Chat {
             Command::Users { reply } => {
                 let _ = reply.send(server.users());
             }
-            Command::Links { reply } => {
-                let _ = reply.send(server.link_states());
-            }
-            Command::Topics { reply } => {
-                let _ = reply.send(server.topics());
-            }
             Command::KnownNodes { reply } => {
                 let _ = reply.send(server.known_nodes());
             }
             Command::Circuits { reply } => {
                 let _ = reply.send(server.circuits());
-            }
-            Command::History { room, limit, reply } => {
-                let lines = self.hub.history(&Topic::Chat(room));
-                let _ = reply.send(lines[lines.len().saturating_sub(limit)..].to_vec());
             }
         }
     }

@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: ISC
+// Copyright (C) 2026 Dan Cross (KZ2X)
+
+syntax = "proto3";
+
+package chat.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service Conferences {
+  rpc Endpoint(EndpointRequest) returns (EndpointReply);
+  rpc Sit(SitRequest) returns (stream Seated);
+  rpc Join(JoinRequest) returns (Joined);
+  rpc Leave(LeaveRequest) returns (Done);
+  rpc Say(SayRequest) returns (Done);
+  rpc Update(UpdateRequest) returns (Done);
+  rpc Rename(RenameRequest) returns (Done);
+  rpc Invite(InviteRequest) returns (Done);
+  rpc SetTopic(SetTopicRequest) returns (Done);
+  rpc Members(MembersRequest) returns (Joined);
+  rpc History(HistoryRequest) returns (HistoryReply);
+  rpc Topics(TopicsRequest) returns (TopicList);
+  rpc Nodes(NodesRequest) returns (NodeList);
+  rpc Links(LinksRequest) returns (LinkList);
+  rpc Relink(RelinkRequest) returns (Done);
+  rpc Users(UsersRequest) returns (UserList);
+  rpc Post(PostRequest) returns (Done);
+  rpc IsPartner(IsPartnerRequest) returns (IsPartnerReply);
+}
+
+message Done {}
+
+message HistoryReply {
+  repeated Down said = 1;
+}
+
+enum Conference {
+  CONFERENCE_UNSPECIFIED = 0;
+  CONFERENCE_CHAT = 1;
+  CONFERENCE_CONVERS = 2;
+}
+
+message Topic {
+  oneof conference {
+    string chat = 1;
+    uint32 convers = 2;
+  }
+}
+
+message Attributes {
+  string name = 1;
+  string qth = 2;
+  string personal = 3;
+}
+
+message Node {
+  oneof node {
+    Here here = 1;
+    string remote = 2;
+    uint64 seat = 3;
+  }
+}
+
+message Here {}
+
+message Member {
+  string callsign = 1;
+  Node node = 2;
+  Attributes attributes = 3;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_LINE = 1;
+  KIND_ACTION = 2;
+  KIND_NOTICE = 3;
+}
+
+message EndpointRequest {}
+
+message EndpointReply {
+  string address = 1;
+}
+
+message SitRequest {
+  string caller = 1;
+  Conference conference = 2;
+}
+
+message Seated {
+  uint64 seat = 1;
+}
+
+message JoinRequest {
+  uint64 seat = 1;
+  Topic topic = 2;
+  Attributes attributes = 3;
+}
+
+message LeaveRequest {
+  uint64 seat = 1;
+  Topic topic = 2;
+}
+
+message SayRequest {
+  uint64 seat = 1;
+  Topic topic = 2;
+  Kind kind = 3;
+  string text = 4;
+  optional string to = 5;
+}
+
+message UpdateRequest {
+  uint64 seat = 1;
+  Topic topic = 2;
+  Attributes attributes = 3;
+}
+
+message RenameRequest {
+  uint64 seat = 1;
+  string name = 2;
+}
+
+message InviteRequest {
+  uint64 seat = 1;
+  string to = 2;
+  Topic topic = 3;
+}
+
+message SetTopicRequest {
+  uint64 seat = 1;
+  Topic topic = 2;
+  string text = 3;
+}
+
+message MembersRequest {
+  Topic topic = 1;
+}
+
+message HistoryRequest {
+  Topic topic = 1;
+}
+
+message TopicsRequest {
+  Conference conference = 1;
+}
+
+message NodesRequest {}
+
+message KnownNode {
+  string id = 1;
+  string alias = 2;
+  optional string version = 3;
+  bool local = 4;
+}
+
+message NodeList {
+  repeated KnownNode nodes = 1;
+}
+
+message LinksRequest {}
+
+enum Life {
+  LIFE_UNSPECIFIED = 0;
+  LIFE_IDLE = 1;
+  LIFE_CONNECTING = 2;
+  LIFE_GREETING = 3;
+  LIFE_LINKED = 4;
+  LIFE_ANSWERING = 5;
+}
+
+message ChatLink {
+  string id = 1;
+  string alias = 2;
+  Life life = 3;
+}
+
+message LinkList {
+  repeated ChatLink links = 1;
+}
+
+message RelinkRequest {}
+
+message UsersRequest {}
+
+message User {
+  string id = 1;
+  string name = 2;
+  string qth = 3;
+  string node = 4;
+  string topic = 5;
+  optional uint32 link = 6;
+}
+
+message UserList {
+  repeated User users = 1;
+}
+
+message PostRequest {
+  string caller = 1;
+  Topic topic = 2;
+  string text = 3;
+}
+
+message IsPartnerRequest {
+  string caller = 1;
+  Conference conference = 2;
+}
+
+message IsPartnerReply {
+  bool partner = 1;
+}
+
+message Down {
+  google.protobuf.Timestamp at = 1;
+  Node origin = 2;
+  uint64 sequence = 3;
+  oneof message {
+    Arrived arrived = 5;
+    Departed departed = 6;
+    Said said = 7;
+    Changed changed = 8;
+    Invited invited = 9;
+    TopicSet topic_set = 10;
+  }
+}
+
+message Joined {
+  Topic topic = 1;
+  repeated Member members = 2;
+}
+
+message Arrived {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Departed {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Said {
+  Topic topic = 1;
+  Member from = 2;
+  Kind kind = 3;
+  string text = 4;
+  optional string to = 5;
+}
+
+message Changed {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Invited {
+  Topic topic = 1;
+  Member from = 2;
+  string to = 3;
+}
+
+message TopicSet {
+  Topic topic = 1;
+  Member by = 2;
+  string text = 3;
+}
+
+message TopicList {
+  Conference conference = 1;
+  repeated Joined topics = 2;
+}

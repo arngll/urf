@@ -4,7 +4,7 @@
 
 If a chat node passes presence on to its other links only when it is
 news, as LinBPQ does, the nodes can end up disagreeing when the links
-form a cycle.  stationd breaks a cycle by closing one of its links.
+form a cycle.  `chatd` breaks a cycle by closing one of its links.
 Three rules were tried to make up for the closed link: `link_drop` keeps
 a user whose node is known on another circuit, a leave for a user known
 elsewhere is answered with the user, and an unlink for a node known
@@ -184,7 +184,7 @@ With `BreakLoops` it finds and breaks loops as above, and the variable
 - What a circuit is due leaves out its far end and the far end's
   users, and a join in the difference is followed by its topic frame.
 - A circuit the step closes for a loop is left out of the comparison,
-  because stationd has hung it up before `tell_links` runs.
+  because `chatd` has hung it up before `tell_links` runs.
 
 The variants with `BreakLoops` off, LinBPQ's among them, have no told
 sets.
@@ -216,7 +216,7 @@ The code is `chatd/src/chat/server.rs` and `types.rs` beside it.
 - **Local user moves** (`arrived`, `departed_here`, `moved`) call
   `tell_links`.
 - **Loop closing** (`heard_again`): when the later link is not the one
-  the node link came on, stationd closes it, forgets what it heard there
+  the node link came on, `chatd` closes it, forgets what it heard there
   at once, and records the node on the link it came on.  `tell_links`
   then runs once, after the frame.
 
@@ -261,10 +261,9 @@ window before loop breaking ever matters.
 
 ## Local users
 
-Chat is stationd's chat component.  Each local user is a `ubbnode chat`
-process, which subscribes to what the component publishes and makes its
-requests through `Conferences`
-([session-manager.md](../../stationd/design/session-manager.md) 4.4.1).
+Each local user is a `ubbnode chat` process, which subscribes to what
+`chatd` publishes and makes its requests of it
+([conferences](conferences.md)).
 Users connected to the local node do not go through the link protocol.
 Each topic is a publish-subscribe channel in the node: a local user
 subscribes to the topics it is in, and what a local user says is

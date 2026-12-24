@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
+use chat_api::v1;
 use jiff::Timestamp;
-use station_api::v1;
 use tonic::transport::Channel;
 
 use urf::types::{netrom, station};
 
 use crate::Error;
-use crate::chat::Topic as Room;
+use crate::chat::{Life, LinkId, Topic as Room, User, Via};
 use crate::convers::Channel as Number;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -164,6 +166,30 @@ impl From<Conference> for v1::Conference {
             Conference::Chat => Self::Chat,
             Conference::Convers => Self::Convers,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{0} is the number of no conference")]
+pub struct NotAConference(u64);
+
+impl Conference {
+    pub fn number(self) -> u64 {
+        match self {
+            Self::Chat => 1,
+            Self::Convers => 2,
+        }
+    }
+}
+
+impl TryFrom<u64> for Conference {
+    type Error = NotAConference;
+
+    fn try_from(number: u64) -> Result<Self, NotAConference> {
+        [Self::Chat, Self::Convers]
+            .into_iter()
+            .find(|conference| conference.number() == number)
+            .ok_or(NotAConference(number))
     }
 }
 
@@ -434,7 +460,7 @@ pub struct KnownNode {
 pub struct ChatLink {
     pub id: station::Id,
     pub alias: Option<netrom::Alias>,
-    pub state: String,
+    pub life: Life,
 }
 
 fn station_id(id: &str) -> Result<station::Id, Error> {
@@ -476,11 +502,70 @@ impl From<&KnownNode> for v1::KnownNode {
     }
 }
 
+impl TryFrom<v1::Life> for Life {
+    type Error = Error;
+
+    fn try_from(life: v1::Life) -> Result<Self, Error> {
+        match life {
+            v1::Life::Unspecified => Err(Error::Malformed("link state")),
+            v1::Life::Idle => Ok(Self::Idle),
+            v1::Life::Connecting => Ok(Self::Connecting),
+            v1::Life::Greeting => Ok(Self::Greeting),
+            v1::Life::Linked => Ok(Self::Linked),
+            v1::Life::Answering => Ok(Self::Answering),
+        }
+    }
+}
+
+impl From<Life> for v1::Life {
+    fn from(life: Life) -> Self {
+        match life {
+            Life::Idle => Self::Idle,
+            Life::Connecting => Self::Connecting,
+            Life::Greeting => Self::Greeting,
+            Life::Linked => Self::Linked,
+            Life::Answering => Self::Answering,
+        }
+    }
+}
+
+impl TryFrom<v1::User> for User {
+    type Error = Error;
+
+    fn try_from(user: v1::User) -> Result<Self, Error> {
+        Ok(Self {
+            id: station::Id::parse(&user.id).map_err(malformed("user"))?,
+            name: user.name,
+            qth: user.qth,
+            node: station_id(&user.node)?,
+            topic: Room::new(user.topic),
+            via: user.link.map_or(Via::Local, |link| Via::Link(LinkId(link))),
+        })
+    }
+}
+
+impl From<&User> for v1::User {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id.to_string(),
+            name: user.name.clone(),
+            qth: user.qth.clone(),
+            node: user.node.to_string(),
+            topic: user.topic.as_str().to_owned(),
+            link: match user.via {
+                Via::Local => None,
+                Via::Link(LinkId(link)) => Some(link),
+            },
+        }
+    }
+}
+
 impl TryFrom<v1::ChatLink> for ChatLink {
     type Error = Error;
 
     fn try_from(link: v1::ChatLink) -> Result<Self, Error> {
-        Ok(Self { id: station_id(&link.id)?, alias: alias(&link.alias)?, state: link.state })
+        let life = link.life().try_into()?;
+        Ok(Self { id: station_id(&link.id)?, alias: alias(&link.alias)?, life })
     }
 }
 
@@ -489,10 +574,12 @@ impl From<&ChatLink> for v1::ChatLink {
         Self {
             id: link.id.to_string(),
             alias: alias_text(link.alias.as_ref()),
-            state: link.state.clone(),
+            life: v1::Life::from(link.life).into(),
         }
     }
 }
+
+const REPLY: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Conferences {
@@ -500,32 +587,124 @@ pub struct Conferences {
 }
 
 impl Conferences {
+    pub fn at(address: &urf::dial::Address) -> Self {
+        Self::over(urf::dial::connect_lazy(address, &address.endpoint().timeout(REPLY)))
+    }
+
     pub fn over(channel: Channel) -> Self {
         Self { client: v1::conferences_client::ConferencesClient::new(channel) }
     }
 
-    pub async fn subscribe(
-        &mut self,
+    pub async fn sit(&self, caller: &station::Id, conference: Conference) -> Result<Seated, Error> {
+        let caller = caller.to_string();
+        let mut client = self.client.clone();
+        let endpoint = client.endpoint(v1::EndpointRequest {}).await?.into_inner().address;
+        let subscription = Subscription::open(&endpoint, conference, &caller)?;
+        let request =
+            v1::SitRequest { caller, conference: v1::Conference::from(conference).into() };
+        let mut held = client.sit(request).await?.into_inner();
+        let seated = held.message().await?.ok_or(Error::Malformed("answer to a seat taken"))?;
+        Ok(Seated { client, seat: Seat(seated.seat), subscription, held })
+    }
+
+    pub async fn members(&self, topic: &Topic) -> Result<Vec<Member>, Error> {
+        let request = v1::MembersRequest { topic: Some(topic.into()) };
+        let joined = self.client.clone().members(request).await?.into_inner();
+        Ok(joined_of(joined)?.1)
+    }
+
+    pub async fn history(&self, topic: &Topic) -> Result<Vec<Down>, Error> {
+        let request = v1::HistoryRequest { topic: Some(topic.into()) };
+        let reply = self.client.clone().history(request).await?.into_inner();
+        reply.said.into_iter().map(Down::try_from).collect()
+    }
+
+    pub async fn topics(&self, conference: Conference) -> Result<Vec<(Topic, Vec<Member>)>, Error> {
+        let request = v1::TopicsRequest { conference: v1::Conference::from(conference).into() };
+        let list = self.client.clone().topics(request).await?.into_inner();
+        list.topics.into_iter().map(joined_of).collect()
+    }
+
+    pub async fn nodes(&self) -> Result<Vec<KnownNode>, Error> {
+        let list = self.client.clone().nodes(v1::NodesRequest {}).await?.into_inner();
+        list.nodes.into_iter().map(KnownNode::try_from).collect()
+    }
+
+    pub async fn links(&self) -> Result<Vec<ChatLink>, Error> {
+        let list = self.client.clone().links(v1::LinksRequest {}).await?.into_inner();
+        list.links.into_iter().map(ChatLink::try_from).collect()
+    }
+
+    pub async fn relink(&self) -> Result<(), Error> {
+        self.client.clone().relink(v1::RelinkRequest {}).await?;
+        Ok(())
+    }
+
+    pub async fn users(&self) -> Result<Vec<User>, Error> {
+        let list = self.client.clone().users(v1::UsersRequest {}).await?.into_inner();
+        list.users.into_iter().map(User::try_from).collect()
+    }
+
+    pub async fn post(&self, caller: &station::Id, topic: &Topic, text: &str) -> Result<(), Error> {
+        let request = v1::PostRequest {
+            caller: caller.to_string(),
+            topic: Some(topic.into()),
+            text: text.to_owned(),
+        };
+        self.client.clone().post(request).await?;
+        Ok(())
+    }
+
+    pub async fn is_partner(
+        &self,
+        caller: &station::Id,
         conference: Conference,
-        me: &str,
-    ) -> Result<Subscription, Error> {
-        let endpoint = self.client.endpoint(v1::EndpointRequest {}).await?.into_inner().address;
-        Subscription::open(&endpoint, conference, me)
+    ) -> Result<bool, Error> {
+        let request = v1::IsPartnerRequest {
+            caller: caller.to_string(),
+            conference: v1::Conference::from(conference).into(),
+        };
+        Ok(self.client.clone().is_partner(request).await?.into_inner().partner)
+    }
+}
+
+pub struct Seated {
+    client: v1::conferences_client::ConferencesClient<Channel>,
+    seat: Seat,
+    subscription: Subscription,
+    held: tonic::Streaming<v1::Seated>,
+}
+
+impl Seated {
+    pub fn seat(&self) -> Seat {
+        self.seat
+    }
+
+    pub async fn next(&mut self) -> Option<Down> {
+        tokio::select! {
+            biased;
+            down = self.subscription.next() => down,
+            _ = self.held.message() => None,
+        }
     }
 
     pub async fn join(
         &mut self,
         topic: &Topic,
         attributes: &Attributes,
-    ) -> Result<(Seat, Vec<Member>), Error> {
-        let request =
-            v1::JoinRequest { topic: Some(topic.into()), attributes: Some(attributes.into()) };
+    ) -> Result<Vec<Member>, Error> {
+        let request = v1::JoinRequest {
+            seat: self.seat.0,
+            topic: Some(topic.into()),
+            attributes: Some(attributes.into()),
+        };
         let joined = self.client.join(request).await?.into_inner();
-        Ok((Seat(joined.seat), members_of(joined.members)?))
+        Ok(joined_of(joined)?.1)
     }
 
     pub async fn leave(&mut self, topic: &Topic) -> Result<(), Error> {
-        self.client.leave(v1::LeaveRequest { topic: Some(topic.into()) }).await?;
+        let request = v1::LeaveRequest { seat: self.seat.0, topic: Some(topic.into()) };
+        self.client.leave(request).await?;
         Ok(())
     }
 
@@ -537,6 +716,7 @@ impl Conferences {
         to: Option<&str>,
     ) -> Result<(), Error> {
         let request = v1::SayRequest {
+            seat: self.seat.0,
             topic: Some(topic.into()),
             kind: v1::Kind::from(kind).into(),
             text: text.to_owned(),
@@ -547,62 +727,34 @@ impl Conferences {
     }
 
     pub async fn update(&mut self, topic: &Topic, attributes: &Attributes) -> Result<(), Error> {
-        let request =
-            v1::UpdateRequest { topic: Some(topic.into()), attributes: Some(attributes.into()) };
+        let request = v1::UpdateRequest {
+            seat: self.seat.0,
+            topic: Some(topic.into()),
+            attributes: Some(attributes.into()),
+        };
         self.client.update(request).await?;
         Ok(())
     }
 
     pub async fn rename(&mut self, name: &str) -> Result<(), Error> {
-        self.client.rename(v1::RenameRequest { name: name.to_owned() }).await?;
+        self.client.rename(v1::RenameRequest { seat: self.seat.0, name: name.to_owned() }).await?;
         Ok(())
     }
 
     pub async fn invite(&mut self, to: &str, topic: &Topic) -> Result<(), Error> {
-        let request = v1::InviteRequest { to: to.to_owned(), topic: Some(topic.into()) };
+        let request =
+            v1::InviteRequest { seat: self.seat.0, to: to.to_owned(), topic: Some(topic.into()) };
         self.client.invite(request).await?;
         Ok(())
     }
 
     pub async fn set_topic(&mut self, topic: &Topic, text: &str) -> Result<(), Error> {
-        let request = v1::SetTopicRequest { topic: Some(topic.into()), text: text.to_owned() };
+        let request = v1::SetTopicRequest {
+            seat: self.seat.0,
+            topic: Some(topic.into()),
+            text: text.to_owned(),
+        };
         self.client.set_topic(request).await?;
-        Ok(())
-    }
-
-    pub async fn members(&mut self, topic: &Topic) -> Result<Vec<Member>, Error> {
-        let request = v1::MembersRequest { topic: Some(topic.into()) };
-        let joined = self.client.members(request).await?.into_inner();
-        Ok(joined_of(joined)?.1)
-    }
-
-    pub async fn history(&mut self, topic: &Topic) -> Result<Vec<Down>, Error> {
-        let request = v1::HistoryRequest { topic: Some(topic.into()) };
-        let reply = self.client.history(request).await?.into_inner();
-        reply.said.into_iter().map(Down::try_from).collect()
-    }
-
-    pub async fn topics(
-        &mut self,
-        conference: Conference,
-    ) -> Result<Vec<(Topic, Vec<Member>)>, Error> {
-        let request = v1::TopicsRequest { conference: v1::Conference::from(conference).into() };
-        let list = self.client.topics(request).await?.into_inner();
-        list.topics.into_iter().map(joined_of).collect()
-    }
-
-    pub async fn nodes(&mut self) -> Result<Vec<KnownNode>, Error> {
-        let list = self.client.nodes(v1::NodesRequest {}).await?.into_inner();
-        list.nodes.into_iter().map(KnownNode::try_from).collect()
-    }
-
-    pub async fn links(&mut self) -> Result<Vec<ChatLink>, Error> {
-        let list = self.client.links(v1::LinksRequest {}).await?.into_inner();
-        list.links.into_iter().map(ChatLink::try_from).collect()
-    }
-
-    pub async fn relink(&mut self) -> Result<(), Error> {
-        self.client.relink(v1::RelinkRequest {}).await?;
         Ok(())
     }
 }

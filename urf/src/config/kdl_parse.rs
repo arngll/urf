@@ -232,6 +232,18 @@ fn parse_password_hash(station: &KdlDocument) -> Result<argon2::Params, ConfigEr
         .map_err(|e| invalid("station.password_hash", format!("m={m},t={t},p={p}"), e.to_string()))
 }
 
+impl config::ChatConfig {
+    pub fn parse(chat: &KdlDocument) -> Result<Self, ConfigError> {
+        parse_chat_config(chat)
+    }
+}
+
+impl config::ConversConfig {
+    pub fn parse(convers: &KdlDocument) -> Result<Self, ConfigError> {
+        parse_convers_config(convers)
+    }
+}
+
 fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigError> {
     let mut cfg = config::ChatConfig {
         address: parse_address_block(doc)?,

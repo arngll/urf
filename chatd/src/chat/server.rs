@@ -25,7 +25,7 @@ use crate::backlog;
 use crate::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::roster::Roster;
 use crate::chat::types::*;
-use chatd_client::chat::Topic as Room;
+use chatd_client::chat::{Life, LinkId, Topic as Room, User, Via};
 use chatd_client::conference::{
     Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
 };
@@ -53,17 +53,15 @@ pub struct Config {
 }
 
 impl Config {
-    /// Build the chat configuration from the station's, or `None` if chat
-    /// is not configured.
-    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
-        let chat = config.services.as_ref()?.chat.as_ref()?;
+    pub fn of(config: &crate::config::Config) -> Option<Self> {
+        let chat = config.chat.as_ref()?;
         let call = chat.address.iter().find_map(|a| match a {
             Address::Ax25 { id, .. } => Some(*id),
             _ => None,
         });
         Some(Self {
-            node_id: call.unwrap_or(config.station.id),
-            alias: config.node_alias().copied(),
+            node_id: call.unwrap_or(config.id),
+            alias: config.alias,
             links: chat.links.iter().map(|l| LinkCfg { id: l.remote, alias: l.alias }).collect(),
         })
     }
@@ -168,21 +166,9 @@ impl Server {
             .iter()
             .map(|link| {
                 let cfg = &self.config.links[link.config_index];
-                ChatLink { id: cfg.id, alias: cfg.alias, state: link.life.name().to_owned() }
+                ChatLink { id: cfg.id, alias: cfg.alias, life: link.life }
             })
             .collect()
-    }
-
-    pub(crate) fn link_states(&self) -> Vec<(station::Id, Life)> {
-        self.links.iter().map(|link| (self.config.links[link.config_index].id, link.life)).collect()
-    }
-
-    pub(crate) fn topics(&self) -> Vec<(Room, usize)> {
-        let mut topics: BTreeMap<Room, usize> = BTreeMap::new();
-        for user in self.users.values() {
-            *topics.entry(user.topic.clone()).or_default() += 1;
-        }
-        topics.into_iter().collect()
     }
 
     /// Every link that the task must run: its id and the node it connects

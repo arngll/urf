@@ -57,7 +57,17 @@ pub struct Program {
 #[derive(Clone, Default)]
 pub struct Passer(Arc<Mutex<Option<passing::Passer>>>);
 
+impl From<passing::Passer> for Passer {
+    fn from(running: passing::Passer) -> Self {
+        Self(Arc::new(Mutex::new(Some(running))))
+    }
+}
+
 impl Passer {
+    pub fn is_connected(&self) -> bool {
+        self.running().is_some()
+    }
+
     pub fn pass(&self, number: u64, connection: OwnedFd) -> std::io::Result<()> {
         match self.running().as_ref() {
             Some(running) => running.pass(number, connection.as_fd()),

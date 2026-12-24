@@ -78,6 +78,10 @@ impl Hub {
         }
     }
 
+    pub(crate) fn numbered_from(self, first: u64) -> Self {
+        Self { next: first, ..self }
+    }
+
     pub(crate) fn take_sent(&mut self) -> Vec<Sent> {
         std::mem::take(&mut self.sent)
     }
@@ -454,6 +458,10 @@ pub struct Service {
     requests: mpsc::Sender<Request>,
 }
 
+pub(crate) fn first_seat() -> u64 {
+    rand::random::<u64>() >> 1
+}
+
 impl Service {
     pub(crate) fn new(requests: mpsc::Sender<Request>) -> Self {
         Self { requests }
@@ -463,6 +471,10 @@ impl Service {
         let (reply, answer) = oneshot::channel();
         self.requests.send(request(reply)).await.ok()?;
         answer.await.ok()
+    }
+
+    pub async fn closed(&self) {
+        self.requests.closed().await;
     }
 
     pub async fn send(&self, request: Request) {
@@ -497,10 +509,6 @@ impl Service {
 
     pub async fn history(&self, topic: Topic) -> Vec<Down> {
         self.ask(|reply| Request::History { topic, reply }).await.unwrap_or_default()
-    }
-
-    pub async fn post(&self, caller: station::Id, topic: Topic, text: String) {
-        self.send(Request::Post { caller, topic, text }).await;
     }
 }
 

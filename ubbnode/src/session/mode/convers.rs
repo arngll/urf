@@ -173,7 +173,7 @@ fn taken(name: &str) -> String {
 }
 
 async fn sign_on(
-    conferences: &mut Conferences,
+    conferences: &Conferences,
     callsign: &str,
     channel: Channel,
 ) -> Result<(String, String), chatd_client::Error> {
@@ -207,14 +207,14 @@ pub(crate) struct ConversMode {
 
 impl ConversMode {
     pub(crate) async fn join(
-        mut conferences: Conferences,
+        conferences: Conferences,
         caller: station::Id,
         conference: Conference,
         entry: Entry,
     ) -> Result<Self, chatd_client::Error> {
         let channel = Channel::default();
         let (name, greeting) = match entry {
-            Entry::Node => sign_on(&mut conferences, &caller.to_string(), channel).await?,
+            Entry::Node => sign_on(&conferences, &caller.to_string(), channel).await?,
             Entry::Address => (
                 String::new(),
                 "CONVERS.  Type /name <yours> before you speak, /? for help.\n".to_owned(),
@@ -270,7 +270,7 @@ impl ConversMode {
             return taken(name);
         }
         name.clone_into(&mut self.attributes.name);
-        let renamed = self.attached.conferences().rename(name).await;
+        let renamed = self.attached.seated().rename(name).await;
         self.attached.told(renamed);
         format!("*** You are {name} on channel {}.\n", self.channel)
     }
@@ -281,7 +281,7 @@ impl ConversMode {
         }
         if !line.is_empty() {
             let topic = self.topic();
-            let said = self.attached.conferences().say(&topic, Kind::Line, line, None).await;
+            let said = self.attached.seated().say(&topic, Kind::Line, line, None).await;
             self.attached.told(said);
         }
         Then::Show(None)
@@ -310,25 +310,21 @@ impl ConversMode {
             ConversCommands::Personal(text) => {
                 self.attributes.personal = text;
                 let (topic, attributes) = (self.topic(), self.attributes.clone());
-                let updated = self.attached.conferences().update(&topic, &attributes).await;
+                let updated = self.attached.seated().update(&topic, &attributes).await;
                 self.attached.told(updated);
                 "*** Noted.\n".to_owned()
             }
             ConversCommands::Message { who, text } => {
                 let topic = self.topic();
                 let to = who.to_string();
-                let said =
-                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&to)).await;
+                let said = self.attached.seated().say(&topic, Kind::Line, &text, Some(&to)).await;
                 self.attached.told(said);
                 format!("*** To {who}: {text}\n")
             }
             ConversCommands::Invite { who, channel } => {
                 let channel = channel.unwrap_or(self.channel);
-                let invited = self
-                    .attached
-                    .conferences()
-                    .invite(&who.to_string(), &Topic::Convers(channel))
-                    .await;
+                let invited =
+                    self.attached.seated().invite(&who.to_string(), &Topic::Convers(channel)).await;
                 self.attached.told(invited);
                 format!("*** Invited {who} to channel {channel}.\n")
             }

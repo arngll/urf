@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use chatd_client::conference::{
-    Attributes, Conferences, Down, Member, Node, Seat, Subscription, Topic,
-};
+use chatd_client::conference::{Attributes, Conferences, Down, Member, Node, Seated, Topic};
 use urf::types::station;
 use urf_term::Tty;
 
@@ -16,9 +14,8 @@ pub(super) enum Then {
 
 pub(super) struct Attached {
     conferences: Conferences,
-    subscription: Option<Subscription>,
+    seated: Seated,
     joined: bool,
-    seat: Option<Seat>,
     caller: station::Id,
     kind: Kind,
 }
@@ -31,10 +28,9 @@ impl Attached {
         topic: &Topic,
         attributes: &Attributes,
     ) -> Result<(Self, Vec<Member>), chatd_client::Error> {
-        let mut attached =
-            Self { conferences, subscription: None, joined: false, seat: None, caller, kind };
-        let members = attached.enter(topic, attributes).await?;
-        Ok((attached, members))
+        let mut seated = conferences.sit(&caller, topic.conference()).await?;
+        let members = seated.join(topic, attributes).await?;
+        Ok((Self { conferences, seated, joined: true, caller, kind }, members))
     }
 
     pub(super) async fn enter(
@@ -42,19 +38,16 @@ impl Attached {
         topic: &Topic,
         attributes: &Attributes,
     ) -> Result<Vec<Member>, chatd_client::Error> {
-        if self.subscription.is_none() {
-            let me = self.caller.to_string();
-            let subscription = self.conferences.subscribe(topic.conference(), &me).await?;
-            self.subscription = Some(subscription);
+        if !self.joined {
+            self.seated = self.conferences.sit(&self.caller, topic.conference()).await?;
         }
-        let (seat, members) = self.conferences.join(topic, attributes).await?;
-        self.seat = Some(seat);
+        let members = self.seated.join(topic, attributes).await?;
         self.joined = true;
         Ok(members)
     }
 
     pub(super) fn mine(&self, member: &Member) -> bool {
-        self.seat.is_some_and(|seat| member.node == Node::Seat(seat))
+        member.node == Node::Seat(self.seated.seat())
     }
 
     pub(super) fn answers_to(&self, who: &str, attributes: &Attributes) -> bool {
@@ -62,8 +55,12 @@ impl Attached {
             || (!attributes.name.is_empty() && who.eq_ignore_ascii_case(&attributes.name))
     }
 
-    pub(super) fn conferences(&mut self) -> &mut Conferences {
-        &mut self.conferences
+    pub(super) fn conferences(&self) -> &Conferences {
+        &self.conferences
+    }
+
+    pub(super) fn seated(&mut self) -> &mut Seated {
+        &mut self.seated
     }
 
     pub(super) fn told<T: Default>(&self, told: Result<T, chatd_client::Error>) -> T {
@@ -74,15 +71,15 @@ impl Attached {
     }
 
     pub(super) async fn leave(&mut self, topic: &Topic) {
-        let left = self.conferences.leave(topic).await;
+        let left = self.seated.leave(topic).await;
         self.told(left);
         self.joined = false;
     }
 
     pub(super) async fn heard(&mut self) -> Option<Down> {
-        let down = self.subscription.as_mut()?.next().await;
+        let down = self.seated.next().await;
         if down.is_none() {
-            self.subscription = None;
+            self.joined = false;
         }
         down
     }
@@ -100,7 +97,7 @@ pub(super) trait Relay: Send {
 
 pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), Leave> {
     let attached = mode.attached();
-    if attached.subscription.is_some() && attached.joined {
+    if attached.joined {
         return Ok(());
     }
     let kind = attached.kind;
@@ -136,7 +133,11 @@ pub(super) async fn relay<M: Relay>(
             }
             heard = mode.attached().heard() => match heard {
                 Some(down) => mode.heard(&down),
-                None => return Some(Leave::Back),
+                None => {
+                    let kind = mode.attached().kind;
+                    let _ = tty.send(&format!("*** {kind} has closed, so you have left it.\n")).await;
+                    return Some(Leave::Back);
+                }
             },
             () = tokio::time::sleep_until(idle_deadline) => {
                 tty.timed_out().await;

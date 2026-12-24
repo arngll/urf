@@ -2,6 +2,7 @@
 
 //! Axum route definitions and handlers for the web UI.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -185,14 +186,18 @@ async fn handle_monitor(State(state): State<HttpState>) -> Html {
 // ---------------------------------------------------------------------------
 
 /// GET /chat/ -- topic list page.
-async fn handle_chat_topics(State(state): State<HttpState>) -> Html {
+async fn handle_chat_topics(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref chat) = state.chat else {
-        return pages::page_chat_topics(call, None);
+        return Ok(pages::page_chat_topics(call, None));
     };
 
-    let topics = chat.topics().await;
-    pages::page_chat_topics(call, Some(&topics))
+    let mut topics: BTreeMap<Topic, usize> = BTreeMap::new();
+    for user in chat.users().await.map_err(super::no_chatd)? {
+        *topics.entry(user.topic).or_default() += 1;
+    }
+    let topics: Vec<_> = topics.into_iter().collect();
+    Ok(pages::page_chat_topics(call, Some(&topics)))
 }
 
 /// Query parameters for chat messages.
@@ -202,20 +207,24 @@ struct ChatMessagesQuery {
     topic: String,
 }
 
+const MESSAGES_SHOWN: usize = 50;
+
 /// GET /chat/messages?topic=NAME -- recent messages in a topic.
 async fn handle_chat_messages(
     State(state): State<HttpState>,
     Query(params): Query<ChatMessagesQuery>,
-) -> Html {
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let topic = Topic::new(params.topic);
 
     let Some(ref chat) = state.chat else {
-        return pages::page_chat_messages(call, &topic, None);
+        return Ok(pages::page_chat_messages(call, &topic, None));
     };
 
-    let messages = chat.history(topic.clone(), 50).await;
-    pages::page_chat_messages(call, &topic, Some(&messages))
+    let room = chatd_client::conference::Topic::Chat(topic.clone());
+    let said = chat.history(&room).await.map_err(super::no_chatd)?;
+    let shown = &said[said.len().saturating_sub(MESSAGES_SHOWN)..];
+    Ok(pages::page_chat_messages(call, &topic, Some(shown)))
 }
 
 #[derive(Deserialize)]
@@ -230,17 +239,18 @@ async fn handle_chat_send(
     auth: UserAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
-) -> axum::response::Response {
+) -> Result<Response, StatusCode> {
     let text = form.text.trim().to_owned();
     let room = Topic::new(form.topic.clone());
     if !text.is_empty()
         && let Some(chat) = &state.chat
     {
         let caller = urf::types::station::Id::from(auth.operator);
-        chat.service().post(caller, chatd_client::conference::Topic::Chat(room), text).await;
+        let room = chatd_client::conference::Topic::Chat(room);
+        chat.post(&caller, &room, &text).await.map_err(super::no_chatd)?;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
-    axum::response::Redirect::to(&back).into_response()
+    Ok(axum::response::Redirect::to(&back).into_response())
 }
 
 async fn handle_streams(State(state): State<HttpState>) -> Result<Html, StatusCode> {
@@ -569,6 +579,46 @@ mod tests {
             .unwrap_or_default();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8_lossy(&body).to_string(), content_type)
+    }
+
+    #[tokio::test]
+    async fn a_line_posted_from_the_web_is_said_in_chatd_and_shown_with_its_topic() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let directory = tempfile::tempdir().unwrap();
+        let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
+        let clock = urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
+        let served = chatd::test_util::served(&config, None, &clock);
+        let operator = urf::test_util::who("W1AW");
+        ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
+        let state = HttpState { chat: Some(served.client), ..state_for(&ts) };
+        let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
+
+        let post = Request::builder()
+            .method("POST")
+            .uri("/chat/send")
+            .header("authorization", "Basic VzFBVzpzZWNyZXQ=")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from("topic=DX&text=hello"))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(post).await.unwrap().status(), StatusCode::SEE_OTHER);
+        let (status, body, _) = get_from(&app, "/chat/messages?topic=DX").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<tr><td>22:13 W1AW: hello</td></tr>"), "{body}");
+        let (status, body, _) = get_from(&app, "/chat/").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("1 users in 1 topics"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn the_chat_pages_are_unavailable_while_chatd_does_not_answer() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/chatd.sock".into());
+        let chat = Some(chatd_client::conference::Conferences::at(&nowhere));
+        let state = HttpState { chat, ..state_for(&ts) };
+        let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
+        for path in ["/chat/", "/chat/messages?topic=DX"] {
+            assert_eq!(get_from(&app, path).await.0, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        }
     }
 
     #[tokio::test]

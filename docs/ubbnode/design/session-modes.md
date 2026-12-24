@@ -161,8 +161,8 @@ nothing has to be synchronized by hand on entry and exit.
 |------|-------|-------------|---------|
 | Node | Default for interactive sessions | `node::text_ui::TextUi` (station queries and actions) | Yes |
 | BBS | `BBS` command from Node, or direct entry | `TextUi` (owns `Bbs` controller) | Yes |
-| Chat | `CHAT` from Node or BBS, or direct entry | `Conferences` | Yes |
-| CONVERS | `CONVERS` from Node, or direct entry | `Conferences` | Yes |
+| Chat | `CHAT` from Node or BBS, or direct entry | `chatd` | Yes |
+| CONVERS | `CONVERS` from Node, or direct entry | `chatd` | Yes |
 | FbbRelay | SID received in BBS | forward handle | No |
 | Gateway | `C <call>` from Node | a call placed by the program's own packetd client (`ubbnode/src/calls.rs`) | No |
 | ABTP | ABTP mail relay protocol | message store, forward handle, identities | No |
@@ -537,7 +537,7 @@ The session's `Tty` is its own discipline's for a call it was handed,
 and otherwise `urf_term::remote`'s, so cooked and raw, and echo, go to
 stationd's discipline through station.v1 `Tty`.  `Next::Call` places its
 call with ubbnode's own packetd client; the Chat and
-CONVERS modes subscribe to stationd's conference events and ask through
-station.v1 `Conferences`; the spawn mode and `Next::Spawn` are deleted,
+CONVERS modes subscribe to what `chatd` publishes and make their
+requests of it through `chatd-client`; the spawn mode and `Next::Spawn` are deleted,
 since stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
 `ConversAddress`, `Call`, `FbbRelay`, `Abtp` and `Didadit`.

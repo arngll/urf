@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
+use chatd_client::conference::Conferences;
 use stationd::handlers::Handlers;
 use stationd::supervisor::{Program, Supervisor};
 use urf::config::summary::summary;
@@ -29,7 +30,6 @@ use urf::station::lookup::Service;
 
 const GRACE: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
-const CONFERENCES: &str = "conferences.sock";
 
 fn packetd_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
@@ -72,8 +72,21 @@ fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
         takes_descriptors: false,
     };
     let sockets = sc.storage.socket_dir();
-    Supervisor::start(&sockets, vec![userd, messagesd], packetd, &sc.telemetry)
+    let chatd = sc
+        .chatd_stanza()
+        .map(|stanza| {
+            let path = beside("chatd")?;
+            anyhow::Ok(Program { service: Service::Chatd, path, stanza, takes_descriptors: true })
+        })
+        .transpose()?;
+    let programs = [userd, messagesd].into_iter().chain(chatd).collect();
+    Supervisor::start(&sockets, programs, packetd, &sc.telemetry)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
+}
+
+fn chatd(supervisor: &Supervisor) -> Option<router::Chatd> {
+    let conferences = Conferences::at(supervisor.directory().get(Service::Chatd)?);
+    Some(router::Chatd { conferences, passer: supervisor.passer(Service::Chatd)? })
 }
 
 fn packetd_sockets<T: Clone>(
@@ -103,29 +116,6 @@ fn packetd(
     let identity = urf::packetd::identity(sc, &listeners);
     let protocol = urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone());
     Ok(Some(Arc::new(protocol)))
-}
-
-fn components(
-    sc: &urf::config::Config,
-    packetd: Option<&Arc<urf::packetd::Protocol>>,
-    publisher: &chatd::hub::Publisher,
-    cancel: &tokio_util::sync::CancellationToken,
-) -> router::Components {
-    let clock = urf::types::time::Clock::system();
-    let chat = chatd::chat::Config::from_station_config(sc).map(|config| {
-        chatd::chat::spawn(config, packetd, publisher.clone(), clock.clone(), cancel.child_token())
-    });
-    let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
-        chatd::convers::spawn(
-            config,
-            &sc.station.id,
-            packetd,
-            publisher.clone(),
-            clock.clone(),
-            cancel.child_token(),
-        )
-    });
-    router::Components { chat, convers }
 }
 
 fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
@@ -189,17 +179,7 @@ async fn main() -> anyhow::Result<()> {
         monitor: &monitor,
     };
     let (forward, running) = services::start(&station, &cancel);
-    std::fs::create_dir_all(&sc.storage.data_dir)?;
-    let publisher = chatd::hub::Publisher::bind(&format!(
-        "ipc://{}",
-        sc.storage.data_dir.join(CONFERENCES).display()
-    ))?;
-    let components = components(sc, packetd.as_ref(), &publisher, &cancel);
-    let conferencing = session::Conferencing {
-        chat: components.chat.clone(),
-        convers: components.convers.as_ref().map(|convers| convers.service().clone()),
-        endpoint: publisher.endpoint().to_owned(),
-    };
+    let chatd = chatd(&supervisor);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
         supervisor.directory().clone(),
@@ -210,11 +190,13 @@ async fn main() -> anyhow::Result<()> {
         config_path,
         sessions.clone(),
         supervisor.directory().clone(),
-        conferencing,
         Some(forward.clone()),
         GRACE,
     );
-    let chat = components.chat.clone();
+    let chat = chatd
+        .as_ref()
+        .filter(|_| sc.services.as_ref().is_some_and(|services| services.chat.is_some()))
+        .map(|chatd| chatd.conferences.clone());
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
@@ -223,10 +205,10 @@ async fn main() -> anyhow::Result<()> {
         manager,
         router::Settings {
             ubbnode: beside("ubbnode")?,
-            transmit: sc.services.clone().unwrap_or_default(),
+            services: sc.services.clone().unwrap_or_default(),
             max_data_wait: sc.station.max_data_wait,
         },
-        components,
+        chatd,
     ));
 
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());

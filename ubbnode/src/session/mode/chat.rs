@@ -201,7 +201,7 @@ impl ChatMode {
 
     async fn update(&mut self) {
         let (topic, attributes) = (self.topic(), self.attributes.clone());
-        let updated = self.attached.conferences().update(&topic, &attributes).await;
+        let updated = self.attached.seated().update(&topic, &attributes).await;
         self.attached.told(updated);
     }
 
@@ -254,8 +254,7 @@ impl ChatMode {
             ChatCommands::Users => self.users().await,
             ChatCommands::Send(to, text) => {
                 let (to, topic) = (to.to_string(), self.topic());
-                let said =
-                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&to)).await;
+                let said = self.attached.seated().say(&topic, Kind::Line, &text, Some(&to)).await;
                 self.attached.told(said);
                 format!("Private to {to}: {text}\n")
             }
@@ -357,7 +356,7 @@ impl Relay for ChatMode {
         }
         let Some(command) = line.strip_prefix('/') else {
             let topic = self.topic();
-            let said = self.attached.conferences().say(&topic, Kind::Line, line, None).await;
+            let said = self.attached.seated().say(&topic, Kind::Line, line, None).await;
             self.attached.told(said);
             return Then::Show(None);
         };
@@ -415,8 +414,12 @@ fn ports(links: &[ChatLink]) -> String {
         shown.push_str("  (none configured)\n");
     }
     for link in links {
-        let _ =
-            writeln!(shown, "  {} — {}", netrom::label(&link.id, link.alias.as_ref()), link.state);
+        let _ = writeln!(
+            shown,
+            "  {} — {}",
+            netrom::label(&link.id, link.alias.as_ref()),
+            link.life.name()
+        );
     }
     shown
 }

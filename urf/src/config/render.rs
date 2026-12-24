@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use kdl::{KdlEntry, KdlNode, KdlValue};
+use kdl::{KdlNode, KdlValue};
 
-use crate::config::services::{Address, GatewayCall, Ports, ServicesConfig};
+use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
-    binding, bindings, block, document, entry, finger, node, path, quoted, tcp_address, value,
-    with_children,
+    addresses, bindings, block, chat, comma_joined, convers, document, entry, finger, node, path,
+    prop, tcp_address, value, with_children,
 };
 use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
@@ -144,15 +144,6 @@ fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
     block("ttylink", c)
 }
 
-fn prop(name: &str, v: impl Into<KdlValue>) -> KdlEntry {
-    let v = v.into();
-    let mut e = KdlEntry::new_prop(name, v.clone());
-    if let KdlValue::String(text) = &v {
-        e.set_format(quoted(text));
-    }
-    e
-}
-
 fn integer(name: &str, n: impl Into<i128>) -> KdlNode {
     value(name, KdlValue::Integer(n.into()))
 }
@@ -160,10 +151,6 @@ fn integer(name: &str, n: impl Into<i128>) -> KdlNode {
 fn items(name: &str, texts: impl IntoIterator<Item = String>) -> Option<KdlNode> {
     let dashes: Vec<KdlNode> = texts.into_iter().map(|text| value("-", text)).collect();
     (!dashes.is_empty()).then(|| block(name, dashes))
-}
-
-fn comma_joined<T: std::fmt::Display>(list: &[T]) -> String {
-    list.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
 }
 
 fn duration(name: &str, d: Duration) -> KdlNode {
@@ -233,29 +220,6 @@ fn daemon_address(address: &crate::dial::Address) -> KdlNode {
         crate::dial::Address::Unix(p) => ("unix", path(p)),
     };
     node("address", [entry(kind), entry(text)])
-}
-
-fn addresses(list: &[Address]) -> Vec<KdlNode> {
-    list.iter()
-        .map(|address| match address {
-            Address::Tcp(b) => binding(b),
-            Address::Ax25 { id, ports } => {
-                let mut entries = vec![entry("ax25"), entry(id.to_string())];
-                if let Ports::Only(names) = ports {
-                    entries.push(prop("ports", comma_joined(names)));
-                }
-                node("address", entries)
-            }
-            Address::Netrom { alias, quality } => node(
-                "address",
-                [
-                    entry("netrom"),
-                    entry(alias.to_string()),
-                    prop("quality", KdlValue::Integer(quality.get().into())),
-                ],
-            ),
-        })
-        .collect()
 }
 
 fn transmit(t: Transmit) -> KdlNode {
@@ -398,29 +362,6 @@ fn gateway_call(call: &GatewayCall) -> KdlNode {
         }
         GatewayCall::Netrom { dst } => node("call", [entry("netrom"), entry(dst.to_string())]),
     }
-}
-
-fn chat(chat: &config::ChatConfig) -> KdlNode {
-    let mut c = addresses(&chat.address);
-    c.push(value("welcome", chat.welcome.as_str()));
-    c.extend(chat.links.iter().map(|link| {
-        let mut l = vec![value("remote", link.remote.to_string())];
-        l.extend(link.alias.as_ref().map(|a| value("alias", a.to_string())));
-        block("link", l)
-    }));
-    block("chat", c)
-}
-
-fn convers(convers: &config::ConversConfig) -> KdlNode {
-    let mut c = addresses(&convers.address);
-    c.extend(convers.host.as_ref().map(|h| value("host", h.to_string())));
-    c.extend(convers.channels.iter().map(|(name, number)| {
-        node("channel", [entry(name.as_str()), entry(KdlValue::Integer((*number).into()))])
-    }));
-    if !convers.links.is_empty() {
-        c.push(node("link", convers.links.iter().map(|id| entry(id.to_string()))));
-    }
-    block("convers", c)
 }
 
 fn heard(heard: &config::services::HeardConfig) -> KdlNode {

@@ -7,9 +7,9 @@ changing topic, the gossip of user, topic and node presence between
 nodes, and the relay of what users say with duplicate suppression.
 
 The specification is written from LinBPQ's chat server, with which
-`services.chat` interoperates, and not from stationd's own
+`services.chat` interoperates, and not from `chatd`'s own
 `chat::Server` (`chatd/src/chat/`), so that the code can be checked
-against it.  Where stationd departs from LinBPQ, a constant turns its
+against it.  Where `chatd` departs from LinBPQ, a constant turns its
 behavior on.  The specification and its configurations have only an SPDX
 line, and this document explains them.
 
@@ -64,7 +64,7 @@ Each direction of each circuit is an in-order sequence of frames
 (`chan`).  A frame is `*RTL`, the disconnect of a refused call, the
 close of a circuit whose far end failed, one of the gossip frames `J`,
 `L`, `T`, `D`, `N` and `Q`, each naming its node as LinBPQ's do, or a
-new link's state.  The constant `BreakLoops`, which turns on stationd's
+new link's state.  The constant `BreakLoops`, which turns on `chatd`'s
 way of breaking loops (see Breaking loops, below), decides the form of
 that state.  With it, the state is the frames the comparison sends (see
 What each link was told), and each is read by a step of its own (see
@@ -114,7 +114,7 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `Decline(n, c)`: with `Race`, an end that is calling and ordered
   before the caller refuses the caller's circuit and keeps its own.  The
   other end gives up its call and answers this one, so when both ends
-  call at once, one link comes up (see Where stationd does not follow
+  call at once, one link comes up (see Where `chatd` does not follow
   LinBPQ, below).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK` or the
   refusal.  On `OK`, it drops the link if the node became known
@@ -124,7 +124,7 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   reads the callee's state, which follows the `OK` on the circuit, a
   frame at a time with `ReadFrame`.
 - `ReadFrame(n, c)`: an end reads a gossip frame by the rules above.
-  With `BreakLoops`, stationd's loop rules apply too (see Breaking
+  With `BreakLoops`, `chatd`'s loop rules apply too (see Breaking
   loops, below).  A node link for a node already known on another
   circuit closes, in the same step, whichever of those circuits is the
   later link in callsign order, and a node link for the reader itself
@@ -208,7 +208,7 @@ topics, one move and four dials.  It holds NoMessageShownTwice,
 PresenceAgreesWhenQuiet (with `ToldIsHeard`) and ReachesItsTopic in one
 run.  The speaker's line goes to both its links, so the node across the
 cycle can hear it twice, and only the duplicate list keeps it from being
-shown twice (`dup_expires`).  Presence and delivery hold with stationd's
+shown twice (`dup_expires`).  Presence and delivery hold with `chatd`'s
 loop breaking and told sets, and without them they do not (see LinBPQ's
 limitations and Breaking loops, below).
 
@@ -280,12 +280,12 @@ the window before either end hears of the other's node, and then:
   another, because the split horizon then stops the relay toward the
   listener.
 
-Neither shows a message twice or keeps a frame circulating. stationd
+Neither shows a message twice or keeps a frame circulating. `chatd`
 breaks the cycle instead (below).
 
 ## Breaking loops
 
-stationd does not keep LinBPQ's window.  It finds a cycle of links and
+`chatd` does not keep LinBPQ's window.  It finds a cycle of links and
 breaks it, as its CONVERS does
 ([convers](/docs/chatd/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941).  `BreakLoops` is that behavior.  The
@@ -344,7 +344,7 @@ a user whose node was known on another circuit, answering a leave,
 answering an unlink) each fix one case of that, but on a cycle each only
 moves the failure elsewhere
 ([chat-link-told](/docs/chatd/design/chat-link-told.md)).  With
-`BreakLoops`, stationd instead records what it has told each link.
+`BreakLoops`, `chatd` instead records what it has told each link.
 
 - Each end of a link holds `told[n][c]`: the nodes it sent a node
   link for, and the users it sent a join for, each with the topic it
@@ -363,7 +363,7 @@ moves the failure elsewhere
   `ReadFrame`, `LinkDrop`, `UserJoin`, `UserLeave`, `ChangeTopic`) ends
   with a comparison.  For each linked circuit, the end sends the
   difference between what is due and what was told, then records what is
-  due as told.  (stationd records only the changes that it could queue
+  due as told.  (`chatd` records only the changes that it could queue
   in full, and closes a link that has fallen too far behind to take
   one.  The model has no such limit.)  It sends node links first, then
   joins (each followed by a topic frame, even for the default topic),
@@ -434,15 +434,15 @@ the frames: the same frames are applied in the same order and their
 relays sent in the same order.  A violation found with it is therefore
 also possible when frames are read one at a time.
 
-## Where stationd does not follow LinBPQ
+## Where `chatd` does not follow LinBPQ
 
 When both ends of a link call each other at once, each hears the other's
 `*RTL` while its own call waits for `OK`.  In LinBPQ the newer call wins
 (`rtloginl`, 2616-2640), so each closes its own call and answers the
 other's, and both circuits die.  It has no tie-break, but its two-minute
 `makelinks` delay and the time its connect scripts take make this rare.
-stationd redials in seconds, so without a tie-break two stationd nodes
-that started together would call each other in step for good. stationd
+`chatd` redials in seconds, so without a tie-break two `chatd` nodes
+that started together would call each other in step for good. `chatd`
 breaks the tie by chat callsign.  Of two ends that are both calling, the
 one whose callsign orders first keeps its call and declines the other's,
 and the other yields (`Decline`, and `Replace` from calling only for the
@@ -450,9 +450,9 @@ end that orders after).  A linked end still yields to a newer call, as
 LinBPQ does, since its circuit may be dead at the far end.
 
 Against LinBPQ the tie-break is not enough, because LinBPQ always yields
-to stationd's call.  If stationd orders first, it declines LinBPQ's call
+to `chatd`'s call.  If `chatd` orders first, it declines LinBPQ's call
 and the link comes up.  If it orders after, both yield and both circuits
-die.  So stationd also spreads its redials.  The delay grows from 5
+die.  So `chatd` also spreads its redials.  The delay grows from 5
 seconds up to 5 minutes until a link comes up.  It is reset only when
 the link is linked, not by a circuit that connects and dies before `OK`.
 Each delay is drawn from a range, so two ends that failed together do
@@ -478,14 +478,14 @@ The model leaves out:
 
 Delivery to the users here is taken to be reliable, though a ZeroMQ
 subscriber that falls behind loses what its queue cannot hold
-([session-manager.md](../../stationd/design/session-manager.md) 4.4.1).
+([conferences](conferences.md)).
 
 ## The code
 
-| Model | stationd |
+| Model | `chatd` |
 |---|---|
 | `Dial` | `LinkTask::dial` asks `Server::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Server::link_connected` sends `*RTL` |
-| `Answer`, `Replace`, `Decline` | stationd's `Router` and the chat `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Server::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Server::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
+| `Answer`, `Replace`, `Decline` | stationd passes `chatd` a call from another chat node, and the chat `Handle::answer` hands the circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Server::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Server::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked`, which clears the link's `told` (`Link::told`, a `Told` of nodes and `Joined` users) and calls `tell_links` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, `break_loop` for a node heard of on a second link, and, when the later link is not the one the node link came on, `forget` of that link and `hear` of the node on the one it came on), `handle_node_unlink_frame`, then `tell_links` after every frame, which compares, for every linked link, `due` with the link's `told` and sends the `difference` (`node_link_frame`, `join_frames`, topics, leaves, unlinks); `cn` is `Node::refs`, a user's circuit is `User::via`, and `told[n][c]` is `Link::told` |
 | `UserJoin`, `UserLeave` | `Server::arrived` and `Server::departed_here`, each with `tell_links`, from the `Arrived` and `Departed` that `chatd::hub::Hub` returns for a member here |

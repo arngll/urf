@@ -8,9 +8,11 @@ described in [handlers](handlers.md).  This document describes what
 stationd does to make those programs into one station: how it starts its
 services, keeps them running and stops them, what it gives each one, and
 how a program that it started finds the services it needs.  The services
-it runs are `userd` ([sessions](../../userd/design/sessions.md)) and
-`messagesd` ([messages](../../messagesd/design/messages.md)), in that
-order.
+it runs are `userd` ([sessions](../../userd/design/sessions.md)),
+`messagesd` ([messages](../../messagesd/design/messages.md)) and `chatd`
+([conferences](../../chatd/design/conferences.md)), in that order.
+`chatd` is run only if the station's configuration has a chat or CONVERS
+conference.
 
 ## What a service is given
 
@@ -21,10 +23,12 @@ depends on which program happened to start first.
   that a program serving a caller has
   ([session-manager](session-manager.md) 4.4).
 - **Descriptor 4 is the service's listening socket.**  The service
-  accepts connections on it and never binds an address of its own.
+  accepts connections on it and does not bind an address for itself.
+  `chatd` also publishes, on a second socket that it does bind.
 - **Descriptor 5 is a socket on which stationd passes it connections**,
   if the service is one that takes them ("Passing a connection to a
-  running service", below).
+  running service", below).  `chatd` is, for the calls of the nodes it
+  is linked to.
 - **Standard input is the service's own block of the station's
   configuration**, as KDL text, and then end of file.  There is one
   configuration file and stationd is the only program that opens it for

@@ -140,31 +140,30 @@ station that hosts the conference must be able to reach it too.
 | --- | --- |
 | The conference: who is on which channel, here and elsewhere | `chatd/src/convers/conference.rs`, sans-IO |
 | The wire | `chatd/src/convers/protocol.rs`, sans-IO |
-| The component that owns the conference, and one task per link | `chatd/src/convers/task.rs`, which owns a `chatd::hub::Hub` |
-| A caller's mode, which subscribes and asks through `Conferences` on the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
+| The task that owns the conference, and one task per link | `chatd/src/convers/task.rs`, which owns a `chatd::hub::Hub` |
+| A caller's mode, which subscribes and asks through `chatd-client` | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
 | `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |
-| A caller from the air | `Service::Convers` in stationd's destinations table; `convers::Handle::answer` takes the circuit if the caller is a configured link |
+| A caller from the air | `Service::Convers` in stationd's destinations table; if the caller is a configured link, stationd passes the call to `chatd`, whose `convers::Handle::answer` takes the circuit |
 | Its configuration | `services.convers` |
 
-The component in stationd owns the conference and every link, so nothing
-is shared and there are no locks.  Each caller has a `ubbnode convers`
-process, which subscribes to `convers/`, joins `convers/<channel>`
-through `Conferences`
-([session-manager.md](../../stationd/design/session-manager.md) 4.4.1)
-and formats what it hears.  The component hears everything its members
+One task in `chatd` owns the conference and every link, so nothing is
+shared and there are no locks.  Each caller has a `ubbnode convers`
+process, which subscribes to `convers/`, asks `chatd` to join
+`convers/<channel>` ([conferences](conferences.md)) and formats what it
+hears.  The task hears everything its members
 say and relays it on its links, and it publishes what the links say.
-`Conference` returns the lines to be sent and the component sends them,
+`Conference` returns the lines to be sent and the task sends them,
 which keeps the conference itself free of IO.
 
 A caller leaves with `/bye`.  The mode leaves the channel and returns
-the caller to the node prompt, and the component publishes `Departed`.
+the caller to the node prompt, and the conference publishes `Departed`.
 A caller who then enters CONVERS again rejoins the same channel under
 the same name, and is shown the output of `/who`.
 
 A link and a caller arrive in the same way, at the conference's address,
 and stationd tells them apart by who is calling.  A caller whose address
-is in `services.convers.link` is a host, and its circuit goes to the
-component at once.  Any other caller is a person and gets a `ubbnode
+is in `services.convers.link` is a host, and its call goes to `chatd` at
+once.  Any other caller is a person and gets a `ubbnode
 convers` process, so a host that is not configured here cannot link to
 this one.  On a link, a line without the mark is ignored.  The members
 of a host are recorded under the name in its greeting, and not under the callsign
@@ -177,7 +176,7 @@ station depends on:
   it is what we send.  A conference host reaches a station the way a
   person does, and one that reads the circuit as a terminal would, taking
   CR for the end of a line and ignoring LF, would never read a greeting
-  that ended in LF.  The component itself accepts CR, LF or both from the
+  that ended in LF.  The task itself accepts CR, LF or both from the
   far end.
 * **Each end greets the other.**  A link greets the far end as it comes
   up, and a host that is greeted answers with its own name, once.
@@ -216,7 +215,7 @@ station depends on:
   going down when a host that called us hangs up, just as when a link we
   opened ends.
 * **A link is not subject to the idle timeout.**  A link's circuit is
-  held by the component and not by a session, so it is never timed out as
+  held by `chatd` and not by a session, so it is never timed out as
   an idle caller is.  Hosts send nothing when nobody talks, so the
   timeout would drop every quiet link after five minutes.
 * **What one host sends is relayed to the others.**  This covers a

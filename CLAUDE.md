@@ -147,14 +147,14 @@ is and may depend on.
 | Crate | What it is |
 |---|---|
 | `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, config, circuits, identity, stores, the attachment to packetd; `urf-term` is the terminal line discipline |
-| `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `modem`, `weather`, `aprs` |
+| `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
-| `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, the Internet listeners and mail forwarding.  It links the eleven crates below |
+| `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, the Internet listeners and mail forwarding.  It links the ten crates below, from `internet-utils` to `relay` |
 | `internet-utils` | What the Internet's servers share: serving, TLS, what stationd gives a program it starts for a connection, RFC 822 messages, the message store as files |
 | `telnet`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `sftp` | The server for each protocol; the packages are `urf-telnet`, `urf-imap` and so on |
 | `isp`, `relay` | The gateway to an Internet mail provider and the FBB relay port; the packages are `urf-isp` and `urf-relay` |
-| `chatd` | The chat and CONVERS conferences, and the hub that publishes them |
+| `chatd` (+ `client`) | The service that has the chat and CONVERS conferences, their links, and the hub that publishes them |
 | `userd` (+ `client`) | The service that knows who is connected to the station |
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
 | `messagesd` (+ `client`) | The service that keeps the station's messages and its forwarding history |

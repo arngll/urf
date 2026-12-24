@@ -75,9 +75,10 @@ The workspace's crates, from the bottom:
   provider by SMTP and POP3, which stationd runs too.
 * `relay`: the FBB relay port, where a client forwards mail to the
   station or calls out through it.  It too runs in stationd's process.
-* `chatd`: the chat and CONVERS conferences: who is in each, their links
-  to other nodes, and the hub that publishes what is said.  stationd
-  runs them in its own process.
+* `chatd`: the service that has the chat and CONVERS conferences: who is
+  in each, their links to other nodes, and the hub that publishes what is
+  said.  stationd starts it.  `chatd/client` is the library by which the
+  other programs ask it.
 * `messagesd`: the service that keeps the station's messages and its
   forwarding history, which stationd starts.  `messagesd/client` is the
   library by which the other programs ask it, with the BBS's operations
@@ -93,9 +94,8 @@ The workspace's crates, from the bottom:
   modem with no radio, for tests).  `testkit` is what the
   live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
-  routes each session by destination, runs a program for it, and
-  hosts the bus for chat and CONVERS, their links, the forwarding
-  schedule, beacons, the web pages, the Internet mail servers and
+  routes each session by destination, runs a program for it, starts the
+  services, and hosts the forwarding schedule, beacons, the web pages, the Internet mail servers and
   the ttylink operator port.
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.

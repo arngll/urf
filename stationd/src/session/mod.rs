@@ -26,8 +26,6 @@ mod listing;
 mod relay;
 mod socket;
 
-pub(crate) use socket::Conferencing;
-
 use listing::Listing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +51,6 @@ pub(crate) struct Manager {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
-    conferencing: socket::Conferencing,
     forward: Option<urf::mail::forward::Handle>,
     grace: Duration,
 }
@@ -85,11 +82,10 @@ impl Manager {
         config: PathBuf,
         sessions: Sessions,
         directory: Directory,
-        conferencing: socket::Conferencing,
         forward: Option<urf::mail::forward::Handle>,
         grace: Duration,
     ) -> Self {
-        Self { config, sessions, directory, conferencing, forward, grace }
+        Self { config, sessions, directory, forward, grace }
     }
 
     async fn listed(
@@ -232,11 +228,6 @@ impl Manager {
         let services = socket::Services {
             discipline,
             directory: self.directory.clone(),
-            conferences: socket::Conferences {
-                conferencing: self.conferencing.clone(),
-                caller: caller.id,
-                seats: tokio::sync::Mutex::default(),
-            },
             forward: self.forward.clone().map(|handle| forward::Forward { handle }),
         };
         if let Err(e) = socket::serve(station, services, over.clone()) {

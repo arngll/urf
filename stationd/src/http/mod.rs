@@ -60,7 +60,7 @@ pub(crate) struct HttpState {
     pub(crate) messagesd: messagesd_client::Client,
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
-    pub(crate) chat: Option<chatd::chat::Handle>,
+    pub(crate) chat: Option<chatd_client::conference::Conferences>,
     pub(crate) forward: Option<urf::mail::forward::Handle>,
     pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
     pub(crate) auth: urf::auth::AuthService,
@@ -90,6 +90,11 @@ impl HttpState {
     pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
         self.forward.clone().zip(self.bbs.clone())
     }
+}
+
+pub(crate) fn no_chatd(e: chatd_client::Error) -> axum::http::StatusCode {
+    log::error!("asking for the chat conference: {e}");
+    axum::http::StatusCode::SERVICE_UNAVAILABLE
 }
 
 pub(crate) async fn start(

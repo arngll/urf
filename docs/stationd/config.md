@@ -181,7 +181,7 @@ packet radio, and stationd logs a warning each time it fails.
 | --- | --- | --- | --- |
 | `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
-| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd hands a call to the `ubbnode` that will answer it on this socket.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
+| `tnc.descriptors` | `unix "/path"` | required by stationd if a call over the air can reach `ubbnode` | The socket on which packetd passes file descriptors, the one that `sessions` names as `descriptors` in packetd's own configuration.  stationd takes a call on this socket to give it to the `ubbnode` that will answer it, or to `chatd` when another node calls a conference to link to it.  A station needs none if every callsign it answers at belongs to a `spawn` service or to `ttylink`, and it has no `rose` section, because the node answers at every address no service claims. |
 
 ## `netrom` (both)
 
@@ -333,8 +333,8 @@ refused, with a note that it belongs under `services`.
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys.  stationd starts the program `finger`, which must be beside its own, for each connection. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
-| `services.chat` | block | The chat server. |
-| `services.convers` | block | The CONVERS conference. |
+| `services.chat` | block | The chat conference, which `chatd` runs. |
+| `services.convers` | block | The CONVERS conference, which `chatd` runs. |
 | `services.aprs` | block | The APRS daemon, aprsd, that the node's APRS pages and commands read. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
@@ -378,6 +378,11 @@ Every listening service takes `address`.  Only telnet and SSH take
 | `services.http.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 
 ### `services.chat`
+
+stationd starts `chatd`, the service that has the conferences, if this
+block or `services.convers` is present.  It gives `chatd` both blocks,
+the station's address and the node's alias.  `chatd` publishes what is
+said at `conferences.sock`, a socket beside this file.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

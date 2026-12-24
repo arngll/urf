@@ -290,13 +290,14 @@ ubbnode serves such a call is in
 while it rings, as a `urf::session::Ringing`, which it can answer, hand
 over, or drop.  A dropped call is rejected.  The router first works out
 who serves the call, which needs only who is calling and what they
-called.  The answer is a value, `Serving`, and the code that answers or
-hands over the call acts on it:
+called.  A link partner's call goes to `chatd`.  For any other call the
+answer is a value, `Serving`, and the code that answers or hands over the
+call acts on it:
 
 | Who calls, and what | Served by | The call is |
 |---|---|---|
 | a barred caller | stationd, which tells them so and disconnects | answered |
-| a configured chat or CONVERS link partner, at that service's address | the component, in stationd's process | answered |
+| a chat or CONVERS link partner, at that service's address | `chatd` | handed over, to `chatd` |
 | anyone else, at the node, BBS, chat, CONVERS, ABTP or a gateway | ubbnode | handed over |
 | anyone else, at the ttylink address | the operator's port (4.8) | answered |
 | anyone else, at a `spawn` service | its program, on a socket pair or PTY | answered |
@@ -305,6 +306,10 @@ A caller whose callsign nobody has given, such as a ROSE caller known
 only by number, cannot be served, and the call is rejected.  Sessions
 that arrive over the Internet are decided by the same function, but have
 no ring to hand over and are never taken for a link.
+
+How stationd knows a link partner, and how the call reaches `chatd`, is
+in [conferences](../../chatd/design/conferences.md), "The links".  If
+`chatd` is not running the call is rejected.
 
 The alternative was to answer every call first, as stationd must for the
 others, and to pass on the connected circuit.  packetd hands over only
@@ -342,9 +347,10 @@ session, and when it exits it leaves the process running.  (A service
 manager may still end it.  systemd by default stops every process of a
 unit, which `KillMode=process` changes.)  A session
 whose stationd has gone continues at the node and the BBS, which need
-only packetd and the stores.  It cannot take part in the conferences or
-reach the forwarding schedule, both of which are in stationd, and it is
-no longer in `userd`'s list, because stationd held its entry.  A new
+only packetd and the stores.  It cannot reach the forwarding schedule,
+which is in stationd, or the conferences, because `chatd` stops with
+stationd, and it is no longer in `userd`'s list, because stationd held
+its entry.  A new
 stationd does not take the old sessions over.
 
 ### 4.2 ubbnode, the per-session program
@@ -361,8 +367,9 @@ output (4.1.1).  It:
 - runs one `Session` over its terminal, whose line discipline is its
   own for a call it was handed and stationd's otherwise;
 - places outgoing calls with its own packetd client (4.5);
-- takes part in chat and CONVERS through `Conferences` (4.4.1), and
-  reaches forwarding through the station socket;
+- finds `chatd` through `Lookup` (4.4) when the station has a
+  conference, and takes part in chat and CONVERS through it;
+- reaches forwarding through the station socket;
 - finds `userd` and packetd through `Lookup` (4.4), and calls `userd` to
   list the sessions
   for USERS, INFO, STATS, DUMP and LINKED, to tell a session something
@@ -377,20 +384,15 @@ It listens for nothing and serves nothing.
 
 ### 4.3 Where shared state and station services live
 
-Chat and CONVERS talk to remote systems, so stationd handles their
-links.  The users taking part interactively are each served by a
-separate process, ubbnode in its chat or CONVERS mode.  stationd's chat
-and CONVERS components reach those processes by publish/subscribe
-(4.4.1), not by a per-session call.  `userd` knows who is connected,
-and `messagesd` keeps the messages.
-All other shared state and station services are in stationd too.
+`userd` knows who is connected, `messagesd` keeps the messages, and
+`chatd` has the chat and CONVERS conferences with their links to other
+nodes.  All other shared state and station services are in stationd.
 
 | What | Where | Reached by a session through |
 |---|---|---|
 | who is connected | `userd` | `userd-client`, at the address `Lookup` gives |
-| the chat rooms and CONVERS channels | stationd | station socket, `Conferences`, and the `PUB` socket |
-| chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component | — |
-| CONVERS host links | stationd's CONVERS component | — |
+| the chat rooms and CONVERS channels | `chatd` | `chatd-client`, at the address `Lookup` gives, and the `PUB` socket |
+| chat links to other nodes, and CONVERS host links | `chatd` | — |
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
@@ -401,27 +403,19 @@ All other shared state and station services are in stationd too.
 | identities, profiles, White Pages, the heard list | SQLite files | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
 
-One address carries two kinds of caller.  A configured link partner
-calling the chat or CONVERS address is a node-to-node link, and a person
-calling it is a user.  stationd's `Router` tells them apart by caller: a
-link goes to the component in-process, and a user gets a spawned ubbnode
-in chat or CONVERS mode.  Outbound links are the components' own
-packet.v1 circuits.
-
-The code is divided the same way.  The link protocols, the gossip relay
-and duplicate suppression are in stationd's components.  The user's
-side, reading slash commands and formatting what is heard, is in
-ubbnode's chat and CONVERS modes.  The component keeps track of who is
-in which room or channel (4.4.1).
+One address carries two kinds of caller.  Another node calling the chat
+or CONVERS address is a link, and a person calling it is a user.  The
+link goes to `chatd`, and the user gets a ubbnode in chat or CONVERS mode
+([conferences](../../chatd/design/conferences.md)).  Reading slash
+commands and formatting what is heard is in those modes.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
 stores that both open (`urf::store::{profile, wp, mheard}`), and the
 types of a message and its parts (`urf::types`); mail filters and
 delivery, the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions
-that answer them (`urf::mail`); and the chat and CONVERS wire formats
-and the conference events.  What only stationd uses is in stationd: the
-components, the forwarding schedule (`stationd::mail::forwarding`), mail
+that answer them (`urf::mail`).  What only stationd uses is in stationd:
+the forwarding schedule (`stationd::mail::forwarding`), mail
 routing, R: lines, RFC 822 mail, White Pages, connect scripts, the
 outbound forward sessions (`stationd::forward::{session, abtp}`) and
 every server.  The BBS's operations and rules, which the web mail uses as
@@ -440,7 +434,6 @@ act only for its own session's caller.  stationd closes it when the
 session ends.  The services:
 
 - **`Tty`**: the line discipline's control (4.1.1).
-- **`Conferences`**: chat and CONVERS (4.4.1).
 - **`Forward`**: the requests that need the schedule: `ReceiveMessage`,
   `Dispositions`, `Reached`, `SessionEnded`, `ForwardNow`,
   `RoutePending`, `RunHousekeeping`, `Partners`, `Partner`, `TxQueue`,
@@ -449,128 +442,6 @@ session ends.  The services:
   asks through `Forward` for whatever the schedule decides.
 - **`Lookup`**: the address of a service that the station runs
   ([supervision](supervision.md), "Finding a service").
-
-#### 4.4.1 Conferences
-
-Chat and CONVERS use publish/subscribe, over ZeroMQ.  A participant
-subscribes to its conference's events and makes its requests by RPC to
-stationd.  stationd's chat or CONVERS component owns the rooms or
-channels, their members, the links and the history.  It publishes the
-events that result from each request, and each participant filters what
-it receives.  A private line goes only to its addressee, and everything
-else is published.  Peer nodes are not participants: a component speaks
-to them directly on its links.
-
-**Topics.**  A topic is a name: `chat/<room>` for a chat room and
-`convers/<channel>` for a CONVERS channel, its number in decimal.  A
-topic exists while anyone is joined to it.  A station has one more,
-`to/<CALLSIGN>/`, which carries the private lines and the invitations
-meant only for that callsign.
-
-**A member** is a callsign, where it is, and its attributes: the name
-and QTH from the profile store for chat, and the personal text for
-CONVERS.  A member at another node is there under the name of the node a
-link reported it from.  A member here is a session, and is known by its
-seat, a number that the component gives a session when it first asks
-for something and does not give again while stationd runs.  Two sessions
-of one address have the same callsign and different seats.  Someone who
-posts from the web without being in the conference is here with no seat.
-
-**Events.**  stationd binds one ZeroMQ `PUB` socket, an `ipc://`
-endpoint in the station's data directory.  Each event is two frames:
-the topic, then a `station.v1.Down`.  A participant subscribes, with
-`chatd_client::conference::Subscription`, to its conference's prefix
-(`chat/` or `convers/`) and to its own `to/<CALLSIGN>/`, and keeps
-what concerns the topic it is on.
-
-| Event | Meaning |
-|---|---|
-| `Arrived{topic, member}` | someone joined |
-| `Departed{topic, member}` | someone left, or their session or link ended |
-| `Said{topic, from, kind, text, to}` | a line, to the topic, or to one member under `to/` |
-| `Changed{topic, member}` | someone's attributes or name changed |
-| `Invited{topic, from, to}` | CONVERS: an invitation, under `to/` |
-| `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
-
-Every event also carries:
-
-- `at`: when stationd heard it, or the time a link reported for it;
-- `origin`: said here, or heard over a link, naming that link's node;
-- `sequence`: its position in the order of the topic's events.
-
-`kind` distinguishes a line said, a line acted (an action), and a notice
-the component itself publishes.
-
-**Requests.**  `Conferences` on the station socket:
-
-| RPC | Meaning |
-|---|---|
-| `Endpoint` | the `PUB` socket's endpoint, to subscribe to |
-| `Join{topic, attributes}` → `JoinReply` | join the topic as this session's caller; the reply is the session's seat and who is on the topic.  A join while on another topic of the conference is a move |
-| `Leave{topic}` | leave it |
-| `Say{topic, kind, text, to}` | say a line to the topic, or to one member of the conference when `to` is set |
-| `Update{topic, attributes}` | change one's attributes |
-| `Rename{name}` | CONVERS: take another name (`/name`) |
-| `Invite{to, topic}` | CONVERS: invite a member to a channel |
-| `SetTopic{topic, text}` | CONVERS: set a channel's topic |
-| `Members{topic}` → `Joined` | who is on the topic now |
-| `History{topic}` → `HistoryReply` | the room's or channel's past lines |
-| `Topics{conference}` → `TopicList` | every topic of the conference and who is on each (chat's `/T` alone) |
-| `Nodes` → `NodeList` | chat: this node and every node known over the links (`/K`, BPQ's `show_nodes`) |
-| `Links` → `LinkList` | chat: each configured link and its state (`/P`, BPQ's `show_circuits`) |
-| `Relink` | chat: wake every link waiting to dial again (`/F`, BPQ's `makelinks`) |
-
-`to`, in `Say` and `Said`, names a member of the conference (chat or
-CONVERS), not of one topic, as CONVERS `UMSG` and BPQ's private
-messages reach a user wherever they are.
-
-stationd stamps `from` and the member in `Join` with the session's
-caller, so a participant cannot speak as anyone else.  When a
-session's station socket closes, the component publishes `Departed`
-for each topic its caller was on.
-
-What is published carries what was said and who said it, not how it is
-shown.  Each UI is a ubbnode mode (`ubbnode chat`, `ubbnode convers`),
-which formats what it hears as its conference does: BPQ's `KZ2X:` style,
-CONVERS's `<kz2x>:`, bells and join notices.  A mode keeps only its
-display state (verbose, sounds).  The component holds whatever other
-stations can see of a member.
-
-**A subscriber that falls behind** loses events.  Each subscriber has a
-queue of 1000 messages, and when it is full the `PUB` socket drops what
-does not fit without telling anyone.  A subscriber also misses whatever
-is published before its connection is up, which is a moment after it
-subscribes.  `Join` returns the members for that reason.
-
-**History.**  The chat component keeps each room's recent lines, both
-those said here and those heard over its links, and the CONVERS
-component does the same for each channel.  `History` returns them with
-their original `at`, `origin` and `sequence`.  Private lines are not
-kept.  Each component keeps the last 1440 lines of each room or channel.
-
-**Two conferences.**  Chat and CONVERS are two components with two
-topic spaces and no bridge, so a chat member and a CONVERS member never
-see each other.
-
-**The components.**  Each component's task owns a `chatd::hub::Hub`,
-which holds its members, rooms or channels, sequences and history.  It
-is a pure state machine that answers each request and returns what to
-publish.  `hub::Publisher` owns the `PUB` socket on a thread of its own.
-A private `Said` is published under the `to/` topic of every member of
-the conference whose callsign or name is `to`, and under the speaker's,
-once under each.  Every session of an address hears what is published
-there, so a mode shows a private line only when `to` is its caller's
-callsign or name and the line is not its own.
-`Rename` changes the member's name on every CONVERS channel it is on.
-
-On its links, a component sends a member's move from one topic to
-another as a single move (BPQ's topic frame, CONVERS's channel change).
-It does not relay a `Notice`, and it sends an action as an ordinary
-line.  If the callsign of a caller at the chat or CONVERS address is one
-of that component's configured links, the caller is a link and is handed
-to the component.  Anyone else gets `ubbnode chat` or `ubbnode convers`.
-A member at another CONVERS host is published under its conference name.
-A member here is told to the other hosts once it has a name.
 
 ### 4.5 Outgoing calls
 
@@ -644,7 +515,7 @@ to open the session in `userd`.
 | finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
-| chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |
+| chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
 | who is connected | `userd` (`userd/`); stationd's side is `stationd/src/session/listing.rs` |
 | the message store | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |

@@ -11,33 +11,7 @@ use urf::types::netrom;
 
 use urf::types::station;
 
-use chatd_client::chat::Topic;
-
-/// Unique identifier for a chat link to a remote node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LinkId(pub u32);
-
-/// A user connected to the chat system (local or remote).
-#[derive(Debug, Clone)]
-pub struct User {
-    /// Station ID.
-    pub id: station::Id,
-    /// Friendly name.
-    pub name: String,
-    /// Location (QTH).
-    pub qth: String,
-    /// Node where this user resides.
-    pub node: station::Id,
-    /// Current topic.
-    pub topic: Topic,
-    pub via: Via,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
-    Local,
-    Link(LinkId),
-}
+use chatd_client::chat::{Life, LinkId, Topic, User};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Node {
@@ -75,46 +49,6 @@ impl Node {
         let Some(n) = self.refs.remove(&link) else { return };
         if let Some(fewer) = NonZeroU32::new(n.get() - 1) {
             self.refs.insert(link, fewer);
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Life {
-    Idle,
-    Connecting,
-    Greeting,
-    Linked,
-    Answering,
-}
-
-impl Life {
-    pub fn is_linked(self) -> bool {
-        matches!(self, Self::Linked)
-    }
-
-    pub(crate) fn is_idle(self) -> bool {
-        matches!(self, Self::Idle)
-    }
-
-    pub(crate) fn is_answering(self) -> bool {
-        matches!(self, Self::Answering)
-    }
-
-    pub(crate) fn answered(self) -> Self {
-        match self {
-            Self::Connecting | Self::Greeting | Self::Answering => Self::Linked,
-            Self::Idle | Self::Linked => self,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Idle => "Idle",
-            Self::Connecting => "Connecting",
-            Self::Greeting => "Greeting",
-            Self::Linked => "Linked",
-            Self::Answering => "Answering",
         }
     }
 }
@@ -173,6 +107,3 @@ impl From<&User> for Joined {
         Self { name: user.name.clone(), qth: user.qth.clone(), topic: user.topic.clone() }
     }
 }
-
-#[cfg(test)]
-mod tests;

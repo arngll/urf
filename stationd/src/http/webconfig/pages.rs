@@ -8,7 +8,8 @@
 use maud::{Html, html};
 
 use crate::http::layout;
-use chatd::chat::types::{Life, User, Via};
+use chatd_client::chat::{User, Via};
+use chatd_client::conference::ChatLink;
 use urf::types::station;
 
 /// Module-specific CSS rules for config pages.
@@ -62,11 +63,7 @@ pub(crate) fn page_config_index(node_id: &station::Id) -> Html {
 
 // -- Chat status page --
 
-pub(crate) fn page_chat_status(
-    node_id: &station::Id,
-    users: &[User],
-    links: &[(station::Id, Life)],
-) -> Html {
+pub(crate) fn page_chat_status(node_id: &station::Id, users: &[User], links: &[ChatLink]) -> Html {
     let local = users.iter().filter(|u| u.via == Via::Local).count();
     let body = html! {
         h2 { "Chat Status" }
@@ -97,10 +94,10 @@ pub(crate) fn page_chat_status(
                 @if links.is_empty() {
                     tr { td colspan="2" { "(no links configured)" } }
                 } @else {
-                    @for (node, state) in links {
-                        @let state = if state.is_linked() { "Open" } else { state.name() };
+                    @for link in links {
+                        @let state = if link.life.is_linked() { "Open" } else { link.life.name() };
                         tr {
-                            td { (node) }
+                            td { (link.id) }
                             td { (state) }
                         }
                     }
@@ -117,8 +114,7 @@ mod tests {
     use super::*;
     use urf::test_util::test_call;
 
-    use chatd::chat::types::LinkId;
-    use chatd_client::chat::Topic;
+    use chatd_client::chat::{Life, LinkId, Topic};
     use urf::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, via: Via) -> User {
@@ -160,7 +156,8 @@ mod tests {
     #[test]
     fn a_chat_link_row_says_open_or_its_state() {
         let vk2dot = Id::parse("VK2DOT").unwrap();
-        let links = [(vk2dot, Life::Linked), (vk2dot, Life::Idle)];
+        let links =
+            [Life::Linked, Life::Idle].map(|life| ChatLink { id: vk2dot, alias: None, life });
         let html = page_chat_status(&test_call(), &[], &links).into_string();
         assert!(html.contains("<tr><td>VK2DOT</td><td>Open</td></tr>"), "{html}");
         assert!(html.contains("<tr><td>VK2DOT</td><td>Idle</td></tr>"), "{html}");

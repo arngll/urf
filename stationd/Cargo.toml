@@ -34,7 +34,6 @@ tokio-util = { workspace = true }
 tonic.workspace = true
 tokio-stream = { workspace = true, features = ["net"] }
 station-api = { workspace = true }
-chatd.workspace = true
 chatd-client.workspace = true
 internet-utils.workspace = true
 jiff = { workspace = true }
@@ -62,6 +61,7 @@ async-channel.workspace = true
 loom = "0.7.2"
 
 [dev-dependencies]
+chatd = { workspace = true, features = ["test-util"] }
 russh-sftp.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 proptest = { workspace = true }

@@ -2,7 +2,7 @@
 
 ## Problem
 
-stationd's chat component keeps a link to each configured BPQ chat node.
+`chatd` keeps a link to each configured BPQ chat node.
 It has to dial each link, carry data over it, notice when it drops, and
 dial it again.  If the chat task did all of that itself, starting links,
 scheduling retries, handling disconnects and forwarding data would be
@@ -91,12 +91,16 @@ The task owns:
   same comparison.
 
 - **Answered channel** (`mpsc::Receiver<Circuit>`), which carries
-  circuits on which this link's node called us.  The router passes each
-  call for chat to `Handle::answer`, which knows the node of each
+  circuits on which this link's node called us.  stationd passes `chatd`
+  each call for chat that comes from another chat node
+  ([conferences](conferences.md), "The links"), and `chatd` answers it
+  and gives the circuit to `Handle::answer`, which knows the node of each
   configured link.  If the caller is not one of them, but is a chat node
   that a link has told us of, it is told that no chat link to it is
   configured here, and is disconnected.  Any other caller's circuit is
-  handed back to the router and the caller becomes a chat user.
+  handed back and disconnected.  That happens only if the node was
+  forgotten between stationd's question and the answer, because stationd
+  gives a person's call to `ubbnode`.
 
   As in LinBPQ's `rtloginl`, a newer circuit replaces the one the task
   has: the server's `link_answered` drops the old link's users and nodes
@@ -105,7 +109,7 @@ The task owns:
   (`Server::may_replace`) whether to yield, and if our callsign orders
   before the caller's, it does not.  The task then tells the caller that
   the link is refused and disconnects the newer circuit
-  ([chat-link-model.md](chat-link-model.md), Where stationd does not
+  ([chat-link-model.md](chat-link-model.md), Where `chatd` does not
   follow LinBPQ).
 
   On a circuit it answers, the server first sends a line made up of
@@ -164,8 +168,8 @@ Server ──push──▸ circuit's backlog::Writer
 
 ### Force-reconnect
 
-A user's `/F` command reaches the chat component through the station
-socket as a relink request.  `Handle::relink` then notifies every link
+A user's `/F` command reaches `chatd` as a `Relink` request.
+`Handle::relink` then notifies every link
 task, and each one that is waiting in its backoff or loop wait stops
 waiting and retries immediately.
 

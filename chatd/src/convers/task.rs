@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::conference::{Conference, Id, Say};
 use super::protocol::Host;
 use crate::backlog::{self, Limits, Overrun};
-use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service};
+use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service, first_seat};
 use chatd_client::conference::{Conference as Which, Down, Event, Topic};
 use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
@@ -86,7 +86,7 @@ enum Command {
 #[derive(Clone)]
 pub struct Handle {
     answered: mpsc::Sender<Circuit>,
-    partners: Arc<Vec<station::Id>>,
+    config: Arc<ConversConfig>,
     service: Service,
 }
 
@@ -95,7 +95,7 @@ impl Handle {
         &self.service
     }
     pub fn answers(&self, caller: &station::Id) -> bool {
-        self.partners.contains(caller)
+        self.config.links_to(caller)
     }
 
     pub async fn answer(&self, caller: &station::Id, circuit: Circuit) -> Result<(), Circuit> {
@@ -132,7 +132,7 @@ pub fn spawn(
     }
     let task = Convers {
         conference,
-        hub: Hub::new(Which::Convers, clock.clone(), HISTORY),
+        hub: Hub::new(Which::Convers, clock.clone(), HISTORY).numbered_from(first_seat()),
         publisher,
         clock,
         reach: BTreeMap::new(),
@@ -141,7 +141,7 @@ pub fn spawn(
     };
     let (answered, calls) = mpsc::channel(1);
     tokio::spawn(task.run(cmd_rx, calls, asked, cancel));
-    Handle { answered, partners: Arc::new(config.links.clone()), service: Service::new(requests) }
+    Handle { answered, config: Arc::new(config.clone()), service: Service::new(requests) }
 }
 
 enum Reach {

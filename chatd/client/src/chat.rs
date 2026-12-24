@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::types::station;
+
 /// An opaque chat topic.
 ///
 /// Topics partition the chat namespace: users subscribe to a topic and see
@@ -76,6 +78,72 @@ impl PartialEq<&str> for Topic {
     }
 }
 
+/// Unique identifier for a chat link to a remote node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LinkId(pub u32);
+
+/// A user connected to the chat system (local or remote).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    /// Station ID.
+    pub id: station::Id,
+    /// Friendly name.
+    pub name: String,
+    /// Location (QTH).
+    pub qth: String,
+    /// Node where this user resides.
+    pub node: station::Id,
+    /// Current topic.
+    pub topic: Topic,
+    pub via: Via,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Local,
+    Link(LinkId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Idle,
+    Connecting,
+    Greeting,
+    Linked,
+    Answering,
+}
+
+impl Life {
+    pub fn is_linked(self) -> bool {
+        matches!(self, Self::Linked)
+    }
+
+    pub fn is_idle(self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
+    pub fn is_answering(self) -> bool {
+        matches!(self, Self::Answering)
+    }
+
+    pub fn answered(self) -> Self {
+        match self {
+            Self::Connecting | Self::Greeting | Self::Answering => Self::Linked,
+            Self::Idle | Self::Linked => self,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Connecting => "Connecting",
+            Self::Greeting => "Greeting",
+            Self::Linked => "Linked",
+            Self::Answering => "Answering",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +173,18 @@ mod tests {
         let t = Topic::new("General");
         assert_eq!(t, "General");
         assert_ne!(t, "Other");
+    }
+
+    #[test]
+    fn a_link_dialing_greeting_or_answering_is_linked_when_answered() {
+        assert_eq!(Life::Connecting.answered(), Life::Linked);
+        assert_eq!(Life::Greeting.answered(), Life::Linked);
+        assert_eq!(Life::Answering.answered(), Life::Linked);
+    }
+
+    #[test]
+    fn an_idle_or_linked_link_is_left_as_it_is_when_answered() {
+        assert_eq!(Life::Idle.answered(), Life::Idle);
+        assert_eq!(Life::Linked.answered(), Life::Linked);
     }
 }

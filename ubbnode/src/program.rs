@@ -9,6 +9,7 @@ use crate::calls::{Calls, Transmit};
 use crate::session::Proven;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use crate::terminal::{self, Terminal};
+use chatd_client::conference::Conferences;
 use urf::config::services::{GatewayCall, Name};
 use urf::station::lookup::Service;
 use urf::transport::Endpoint;
@@ -143,6 +144,23 @@ async fn sessions(socket: &urf::station::Socket) -> Option<Sessions> {
     }
 }
 
+async fn conferences(
+    config: &urf::config::Config,
+    socket: &urf::station::Socket,
+) -> Option<Conferences> {
+    let services = config.services.as_ref()?;
+    if services.chat.is_none() && services.convers.is_none() {
+        return None;
+    }
+    match socket.lookup().find(Service::Chatd).await {
+        Ok(chatd) => Some(Conferences::at(&chatd)),
+        Err(e) => {
+            log::warn!("cannot find chatd, so this session has no chat and no CONVERS: {e}");
+            None
+        }
+    }
+}
+
 pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let invocation = urf::config::Invocation {
         command: urf::config::Command::Run,
@@ -206,7 +224,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
         bbs_config: urf::mail::BbsConfig::from_station_config(&config),
-        conferences: Some(chatd_client::conference::Conferences::over(socket.channel())),
+        conferences: conferences(&config, &socket).await,
     };
     let maker = Maker::with_mail(
         handles.clone(),

@@ -34,6 +34,7 @@ winnow.workspace = true
 loom = "0.7.2"
 
 [dev-dependencies]
+chatd = { workspace = true, features = ["test-util"] }
 chatd-client = { workspace = true, features = ["test-util"] }
 aprs-api = { workspace = true }
 station-api = { workspace = true }

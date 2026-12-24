@@ -534,6 +534,12 @@ pub struct ChatConfig {
     pub links: Vec<ChatLinkConfig>,
 }
 
+impl ChatConfig {
+    pub fn links_to(&self, station: &station::Id) -> bool {
+        self.links.iter().any(|link| link.remote == *station)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // CONVERS
 // ---------------------------------------------------------------------------
@@ -555,6 +561,12 @@ pub struct ConversConfig {
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
     pub links: Vec<station::Id>,
+}
+
+impl ConversConfig {
+    pub fn links_to(&self, station: &station::Id) -> bool {
+        self.links.contains(station)
+    }
 }
 
 // ---------------------------------------------------------------------------

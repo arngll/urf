@@ -313,6 +313,18 @@ pub struct Info {
     pub service: Option<config::services::Name>,
 }
 
+impl Info {
+    pub fn caller(&self) -> Option<station::Id> {
+        if let Some(user) = &self.user {
+            return Some(*user);
+        }
+        match &self.remote {
+            Address::Station(id) => Some(*id),
+            Address::X121(_) | Address::Socket(_) => None,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait Ringing: Send {
     fn info(&self) -> &Info;

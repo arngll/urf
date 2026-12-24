@@ -8,6 +8,7 @@
 
 use axum::Router;
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::routing::get;
 
 use maud::Html;
@@ -37,11 +38,16 @@ async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -
 }
 
 /// Chat status page.
-async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
+async fn handle_chat_status(
+    _auth: SysopAuth,
+    State(state): State<HttpState>,
+) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
     let Some(ref chat) = state.chat else {
-        return pages::page_chat_status(call, &[], &[]);
+        return Ok(pages::page_chat_status(call, &[], &[]));
     };
 
-    pages::page_chat_status(call, &chat.users().await, &chat.links().await)
+    let users = chat.users().await.map_err(crate::http::no_chatd)?;
+    let links = chat.links().await.map_err(crate::http::no_chatd)?;
+    Ok(pages::page_chat_status(call, &users, &links))
 }
