@@ -133,6 +133,7 @@ port "vhf" {
     netrom {
         quality 192
         normalize #true
+        broadcast "own"
     }
     arngll {
         ack-timeout "500ms"
@@ -693,7 +694,12 @@ fn assert_full_netrom(netrom: &NetromConfig) {
 fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
     assert_eq!(
         vhf.netrom,
-        PortNetrom { enabled: true, quality: Quality::new(192), normalize: true }
+        PortNetrom {
+            enabled: true,
+            quality: Quality::new(192),
+            normalize: true,
+            broadcast: Broadcast::Own
+        }
     );
     assert_eq!(uhf.netrom, PortNetrom::default());
     assert_eq!(
@@ -1744,6 +1750,21 @@ fn a_bad_n_n_alias_is_refused() {
 fn a_port_sets_its_xid_retries() {
     let cfg = Config::parse(&config_with_ax25("xid-retries 4")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.xid_retries, 4);
+}
+
+#[test]
+fn a_port_broadcasts_every_node_or_the_stations_own() {
+    let broadcast = |line: &str| {
+        let cfg = Config::parse(&config_with_ax25(&format!("netrom {{ {line}; }}"))).unwrap();
+        cfg.ports["vhf"].netrom.broadcast
+    };
+    assert_eq!(broadcast("enabled #true"), Broadcast::All);
+    assert_eq!(broadcast("broadcast \"all\""), Broadcast::All);
+    assert_eq!(broadcast("broadcast \"own\""), Broadcast::Own);
+    assert_eq!(
+        refusal(&config_with_ax25("netrom { broadcast \"none\"; }")),
+        "port \"vhf\" netrom broadcast = \"none\": expected \"all\" or \"own\""
+    );
 }
 
 #[test]

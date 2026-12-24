@@ -821,6 +821,30 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
 }
 
 #[test]
+fn a_nodes_broadcast_of_our_own_has_our_applications_and_nothing_learned() {
+    let mut t = table();
+    t.own_are([id("NJ7P-2")].into());
+    t.advertise(id("NJ7P-2"), alias("BBS"), q(200));
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+    let learned: Vec<_> = t.destinations().map(|d| d.id).collect();
+    assert_eq!(learned, [id("VK2RZA"), id("W1AW")]);
+
+    let own = b"\xffNJ7P  \
+        \x9c\x94\x6e\xa0\x40\x40\x64\
+        BBS   \
+        \x9c\x94\x6e\xa0\x40\x40\x60\
+        \xc8";
+    assert_eq!(t.own_nodes(236), [own.to_vec()]);
+}
+
+#[test]
+fn a_nodes_broadcast_of_our_own_with_no_application_says_the_node_is_alive() {
+    let mut t = table();
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![]));
+    assert_eq!(t.own_nodes(236), [b"\xffNJ7P  ".to_vec()]);
+}
+
+#[test]
 fn a_frame_from_a_node_teaches_the_way_it_came() {
     let mut t = table();
     let from = via("VK2RZA", 1);
@@ -1339,6 +1363,32 @@ fn an_address_an_application_is_advertised_at_is_told_as_ours_alone() {
     let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
     assert_eq!(told(&t.rifs_for(b, Telling::Everything, 236)), ours);
     assert_eq!(told(&t.rifs_for(b, GONE, 236)), []);
+}
+
+#[test]
+fn a_rif_of_our_own_has_the_node_and_its_applications_and_nothing_learned() {
+    let mut t = table();
+    let (a, b) = (via("N0X", 1), via("N1X", 1));
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.own_are([id("NJ7P-2")].into());
+    t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
+    assert_eq!(told(&t.own_rifs_for(b, Telling::Everything, 236)), ours);
+    assert_eq!(told(&t.own_rifs_for(b, Telling::New, 236)), ours);
+    assert_eq!(told(&t.own_rifs_for(b, Telling::Positive, 236)), []);
+    assert_eq!(told(&t.own_rifs_for(via("N9X", 1), Telling::Everything, 236)), []);
+}
+
+#[test]
+fn a_rif_of_our_own_says_an_application_is_gone_and_not_that_a_learned_node_is() {
+    let (mut t, b) = told_of_nj7p_2(100);
+    t.own_are([id("NJ7P-3")].into());
+    t.advertise(id("NJ7P-3"), alias("BBS"), Quality::MAX);
+    t.withdraw(id("NJ7P-3"), alias("BBS"));
+    assert!(t.forget(id("NJ7P-2")));
+    assert_eq!(told(&t.own_rifs_for(b, GONE, 236)), [(id("NJ7P-3"), 31, 60_000)]);
 }
 
 #[test]

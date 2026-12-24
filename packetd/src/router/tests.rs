@@ -491,6 +491,55 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     }
 }
 
+fn announces_its_own(router: &mut Router, port: port::Num) {
+    router.ports.insert(port, PortNetrom { broadcast: Broadcast::Own, ..PortNetrom::default() });
+    router.table.advertise(id("NJ7P-6"), Alias::new("BBS").expect("an alias"), quality(200));
+}
+
+#[test]
+fn a_port_that_broadcasts_its_own_names_no_neighbor_in_its_nodes() {
+    let (mut router, small, _large, frames) = test_router();
+    announces_its_own(&mut router, small);
+    let (_listener, _calls) = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    router.broadcast();
+    let sent: Vec<Nodes> = frames
+        .try_iter()
+        .map(|bytes| urf::codec::ax25::Frame::parse(&bytes).expect("a frame"))
+        .map(|frame| Nodes::parse(frame.info()).expect("a NODES broadcast"))
+        .collect();
+    let bbs = urf::codec::netrom::nodes::NodesEntry {
+        destination: id("NJ7P-6"),
+        alias: Alias::new("BBS").expect("an alias"),
+        best_neighbor: id("NJ7P-1"),
+        quality: Some(quality(200)),
+    };
+    assert_eq!(sent, [Nodes { alias: Alias::BLANK, entries: vec![bbs] }]);
+}
+
+#[test]
+fn a_neighbor_heard_on_a_port_that_broadcasts_its_own_is_learned() {
+    let (mut router, small, _large, _frames) = test_router();
+    announces_its_own(&mut router, small);
+    let nodes = Nodes { alias: Alias::new("RAZOR").expect("an alias"), entries: vec![] };
+    router.on_datagram(&Datagram {
+        port: small,
+        addressing: Addressing::Ax25 {
+            src: id("VK2EEE"),
+            dst: id("NODES"),
+            via: vec![],
+            pid: Pid::NetRom,
+        },
+        payload: Bytes::from(nodes.encode()),
+        at_unix_ms: 0,
+    });
+    let via = Via { id: id("VK2EEE"), port: small };
+    assert_eq!(qualities(&router, via, "VK2EEE"), (quality(192), quality(192)));
+}
+
 /// What a neighbor's link had no room for goes down it on a later
 /// turn, once the link has taken what it held, with nothing more
 /// sent to that neighbor meanwhile.
@@ -819,6 +868,39 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     let (address, alias) = (id("NJ7P-3"), Alias::new("BBS").expect("an alias"));
     router.on_command(Command::Addresses(Addresses::Withdraw { address, alias }));
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-3"));
+}
+
+#[test]
+fn an_inp3_neighbor_on_a_port_that_broadcasts_its_own_is_told_no_learned_route() {
+    use protocol::netrom::inp3::{Rip, RipOption};
+    let (mut router, small, _large, _frames) = test_router_with(|config, _| {
+        config.inp3 = Some(Inp3Config::default());
+    });
+    announces_its_own(&mut router, small);
+    let (_listener, _calls) = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
+    let (to_b, link) = session::attach();
+    router.links.adopt(link_to(b), link, || None);
+    let policy = PortPolicy { quality: quality(200), normalize: false };
+    for via in [a, b] {
+        router.table.interlink(via, Peer::new(Duration::from_millis(100), None, None), policy);
+    }
+    let w1aw =
+        Rip { node: id("W1AW"), metric: Metric::new(Duration::from_secs(1), 1), options: vec![] };
+    router.table.heard_rif(a, &Rif { rips: vec![w1aw] });
+
+    router.tell_rifs(b, Telling::Everything);
+    let node = Rip { node: id("NJ7P-1"), metric: Metric::OWN, options: vec![] };
+    let bbs = Rip {
+        node: id("NJ7P-6"),
+        metric: Metric::OWN,
+        options: vec![RipOption::Alias(Alias::new("BBS").expect("an alias"))],
+    };
+    assert_eq!(rifs_in(&netrom_frames(&to_b)), [Rif { rips: vec![node, bbs] }]);
 }
 
 #[test]
