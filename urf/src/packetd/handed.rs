@@ -2,10 +2,10 @@
 
 use std::os::fd::OwnedFd;
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::{NotConnected, Protocol, listening};
+use super::{NotConnected, Protocol, circuit::Adapted, listening};
 use crate::circuit::Circuit;
 use crate::packet::{self, Handed, Handle};
 use crate::session::Info;
@@ -23,6 +23,7 @@ pub struct Call {
     pub info: Info,
     pub circuit: Circuit,
     pub over: CancellationToken,
+    pub paclen: oneshot::Receiver<u32>,
     pub protocol: Protocol,
 }
 
@@ -37,9 +38,10 @@ impl Call {
             Handed::Netrom(rung) => (listening::calling(rung), listening::answered(rung).await),
             Handed::Rose(rung) => (listening::calling(rung), listening::answered(rung).await),
         };
-        let listening::Answered { id, circuit, over } = answered?;
+        let listening::Answered { id, adapted } = answered?;
+        let Adapted { circuit, over, paclen } = adapted;
         let info = Info { circuit: id, ..calling };
         let protocol = Protocol::over(client, monitor).await;
-        Ok(Self { info, circuit, over, protocol })
+        Ok(Self { info, circuit, over, paclen, protocol })
     }
 }

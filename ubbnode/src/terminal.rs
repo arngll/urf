@@ -44,7 +44,7 @@ pub(crate) async fn handed(
     monitor: broadcast::Sender<Event>,
 ) -> anyhow::Result<Terminal> {
     let connection = urf::station::handed_connection()?;
-    let handed::Call { info, circuit, over, protocol } =
+    let handed::Call { info, circuit, over, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let tty::Attachment { reader, writer, sender, hung_up, hearing } =
         tty::attach(circuit, tty::Terminal::radio(hold));

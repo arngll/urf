@@ -353,7 +353,7 @@ fn established<P: Carries>(
 ) -> Result<session::Established, ProtocolError> {
     let placed = placed.map_err(calls::not_connected)?;
     let info = P::info(placed.established(), CircuitId(placed.number()));
-    let (circuit, _) = circuit::adapt(placed);
+    let circuit = circuit::adapt(placed).circuit;
     Ok(session::Established { id: info.circuit, protocol: info.protocol, port: info.port, circuit })
 }
 

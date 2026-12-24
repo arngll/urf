@@ -9,12 +9,10 @@ use std::time::Duration;
 use packet_api::v1::ErrorReason;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use tokio_util::sync::CancellationToken;
 
 use super::calls::Carries;
 use super::descriptors::Descriptors;
 use super::{LONGEST_RETRY, NotConnected, circuit, retrying};
-use crate::circuit::Circuit;
 use crate::config::services::Ports;
 use crate::packet::identity::Identity;
 use crate::packet::{Arrival, Error, Gone, Handle, Rung};
@@ -219,16 +217,14 @@ pub(super) fn calling<P: Carries>(rung: &Rung<P>) -> Info {
 
 pub(super) struct Answered {
     pub(super) id: CircuitId,
-    pub(super) circuit: Circuit,
-    pub(super) over: CancellationToken,
+    pub(super) adapted: circuit::Adapted,
 }
 
 pub(super) async fn answered<P: Carries>(rung: &mut Rung<P>) -> Result<Answered, NotConnected> {
     match rung.answer(Settings::default()).await {
         Ok(answered) => {
             let id = CircuitId(answered.number());
-            let (circuit, over) = circuit::adapt(answered);
-            Ok(Answered { id, circuit, over })
+            Ok(Answered { id, adapted: circuit::adapt(answered) })
         }
         Err(why) => {
             let why = super::calls::not_connected(why);
@@ -251,7 +247,8 @@ impl<P: Carries> Ringing for Call<P> {
     }
 
     async fn answer(mut self: Box<Self>) -> Result<Established, NotConnected> {
-        let Answered { id, circuit, over: _ } = answered(&mut self.rung).await?;
+        let Answered { id, adapted } = answered(&mut self.rung).await?;
+        let circuit = adapted.circuit;
         Ok(Established { id, protocol: self.info.protocol, port: self.info.port, circuit })
     }
 

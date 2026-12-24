@@ -4,7 +4,7 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::lookup::Directory;
+use urf::child::terminate;
 use urf::dial::Address;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};
@@ -273,19 +274,6 @@ impl Supervised {
         }
         process.since.elapsed()
     }
-}
-
-pub async fn terminate(child: &mut Child, grace: Duration) -> std::io::Result<ExitStatus> {
-    if let Some(pid) =
-        child.id().and_then(|pid| rustix::process::Pid::from_raw(i32::try_from(pid).ok()?))
-    {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-    }
-    if let Ok(ended) = tokio::time::timeout(grace, child.wait()).await {
-        return ended;
-    }
-    child.start_kill()?;
-    child.wait().await
 }
 
 #[cfg(test)]

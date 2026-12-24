@@ -6,13 +6,14 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
 use stationd::lookup::Directory;
-use urf::circuit::Circuit;
+use urf::circuit::program::{Attached, Attachment, End};
+use urf::circuit::pty;
 use urf::circuit::tty::Terminal;
+use urf::circuit::{Circuit, Pumped};
 use urf::config::services::Attach;
 use urf::session::Ringing;
 use urf::transport::Address;
@@ -23,7 +24,6 @@ use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 mod discipline;
 mod forward;
 mod listing;
-mod relay;
 mod socket;
 
 use listing::Listing;
@@ -55,26 +55,11 @@ pub(crate) struct Manager {
     grace: Duration,
 }
 
-enum Attached {
-    Socket(std::os::unix::net::UnixStream),
-    Pty(OwnedFd),
-}
-
-fn attachment(attach: Attach) -> std::io::Result<(Attached, OwnedFd)> {
+fn attachment(attach: Attach) -> std::io::Result<Attachment> {
     match attach {
-        Attach::Tty | Attach::Socket => {
-            let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
-            Ok((Attached::Socket(ours), theirs.into()))
-        }
-        Attach::Pty { signals } => {
-            let (master, slave) = relay::pty(signals)?;
-            Ok((Attached::Pty(master), slave))
-        }
+        Attach::Tty | Attach::Socket => Attachment::socket(),
+        Attach::Pty { signals } => Attachment::terminal(pty::Settings { signals, echo: true }),
     }
-}
-
-fn stdio(fd: &OwnedFd) -> std::io::Result<Stdio> {
-    Ok(Stdio::from(fd.try_clone()?))
 }
 
 impl Manager {
@@ -139,21 +124,12 @@ impl Manager {
         program: &Program,
         caller: &Caller,
         number: Option<Number>,
-        child_end: &OwnedFd,
+        end: End,
         station: OwnedFd,
     ) -> std::io::Result<Child> {
         let mut command = self.command(program, caller, number);
-        command.stdin(stdio(child_end)?).stdout(stdio(child_end)?).stderr(stdio(child_end)?);
+        end.attach(&mut command)?;
         urf::station::pass(station, command.as_std_mut())?;
-        if matches!(program.attach, Attach::Pty { .. }) {
-            // SAFETY: `take_terminal` runs in the child between `fork` and
-            // `exec`, so it may make only calls that are safe in a signal
-            // handler. It makes system calls through rustix and allocates
-            // nothing.
-            unsafe {
-                command.pre_exec(take_terminal);
-            }
-        }
         command.spawn()
     }
 
@@ -249,9 +225,9 @@ impl Manager {
         };
         let listing = self.listed(&program, &caller, shown).await;
         let number = listing.as_ref().map(Listing::number);
-        let started = attachment(program.attach).and_then(|(ours, theirs)| {
+        let started = attachment(program.attach).and_then(|Attachment { ours, program: end }| {
             let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
-            let child = self.spawn(&program, &caller, number, &theirs, station_child.into())?;
+            let child = self.spawn(&program, &caller, number, end, station_child.into())?;
             Ok((ours, station, child))
         });
         let (ours, station, mut child) = match started {
@@ -263,16 +239,7 @@ impl Manager {
                 return;
             }
         };
-        let bridged = match bridge(ours, program.attach, terminal, circuit) {
-            Ok(bridged) => bridged,
-            Err(e) => {
-                log::warn!("{}: cannot attach to {}: {e}", program.service, program.path.display());
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                abandon(listing).await;
-                return;
-            }
-        };
+        let bridged = bridge(ours, program.attach, terminal, circuit);
         let running =
             self.running(&program, &caller, &child, listing, bridged.discipline, station).await;
         self.supervise(&mut child, bridged.hung_up, bridged.done).await;
@@ -287,18 +254,13 @@ impl Manager {
     ) {
         tokio::select! {
             _ = child.wait() => {}
-            () = hung_up.cancelled() => self.end(child).await,
+            () = hung_up.cancelled() => {
+                let _ = urf::child::wait_then_terminate(child, self.grace).await;
+            }
         }
         if tokio::time::timeout(self.grace, &mut done).await.is_err() {
             done.abort();
         }
-    }
-
-    async fn end(&self, child: &mut Child) {
-        if tokio::time::timeout(self.grace, child.wait()).await.is_ok() {
-            return;
-        }
-        let _ = stationd::supervisor::terminate(child, self.grace).await;
     }
 }
 
@@ -328,47 +290,25 @@ async fn abandon(listing: Option<Listing>) {
     }
 }
 
-fn take_terminal() -> std::io::Result<()> {
-    rustix::process::setsid()?;
-    // SAFETY: Descriptor 0 is open. `spawn` gives the command a standard
-    // input, and that is in place before `take_terminal` runs. The borrow ends
-    // with this statement.
-    rustix::process::ioctl_tiocsctty(unsafe { rustix::fd::BorrowedFd::borrow_raw(0) })?;
-    Ok(())
-}
-
 struct Bridged {
     discipline: Option<discipline::Discipline>,
     hung_up: CancellationToken,
     done: tokio::task::JoinHandle<()>,
 }
 
-fn bridge(
-    ours: Attached,
-    attach: Attach,
-    terminal: Terminal,
-    circuit: Circuit,
-) -> std::io::Result<Bridged> {
+fn bridge(ours: Attached, attach: Attach, terminal: Terminal, circuit: Circuit) -> Bridged {
     match (ours, attach) {
         (Attached::Socket(socket), Attach::Tty) => {
-            socket.set_nonblocking(true)?;
-            let bridged = discipline::start(circuit, UnixStream::from_std(socket)?, terminal);
-            Ok(Bridged {
+            let bridged = discipline::start(circuit, socket, terminal);
+            Bridged {
                 discipline: Some(bridged.discipline),
                 hung_up: bridged.hung_up,
                 done: bridged.done,
-            })
+            }
         }
-        (Attached::Socket(socket), _) => {
-            socket.set_nonblocking(true)?;
-            let urf::circuit::Pumped { hung_up, done } =
-                urf::circuit::pump(circuit, UnixStream::from_std(socket)?);
-            Ok(Bridged { discipline: None, hung_up, done })
-        }
-        (Attached::Pty(master), _) => {
-            let urf::circuit::Pumped { hung_up, done } =
-                urf::circuit::pump(circuit, relay::Master::new(master)?);
-            Ok(Bridged { discipline: None, hung_up, done })
+        (ours, _) => {
+            let Pumped { hung_up, done, .. } = ours.pump(circuit);
+            Bridged { discipline: None, hung_up, done }
         }
     }
 }

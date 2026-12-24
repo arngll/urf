@@ -5,10 +5,17 @@ use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
+use rustix::termios::{InputModes, LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-pub(super) fn pty(signals: bool) -> io::Result<(OwnedFd, OwnedFd)> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub signals: bool,
+    pub echo: bool,
+}
+
+pub fn open(settings: Settings) -> io::Result<(Master, OwnedFd)> {
     use rustix::fs::{Mode, OFlags};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
@@ -20,18 +27,23 @@ pub(super) fn pty(signals: bool) -> io::Result<(OwnedFd, OwnedFd)> {
         OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    if !signals {
-        let mut termios = rustix::termios::tcgetattr(&slave)?;
-        termios.local_modes.remove(rustix::termios::LocalModes::ISIG);
-        rustix::termios::tcsetattr(&slave, rustix::termios::OptionalActions::Now, &termios)?;
-    }
-    Ok((master, slave))
+    set(&slave, settings)?;
+    Ok((Master::new(master)?, slave))
 }
 
-pub(super) struct Master(AsyncFd<OwnedFd>);
+fn set(slave: &OwnedFd, settings: Settings) -> io::Result<()> {
+    let mut termios = tcgetattr(slave)?;
+    termios.input_modes.insert(InputModes::ICRNL);
+    termios.local_modes.set(LocalModes::ISIG, settings.signals);
+    termios.local_modes.set(LocalModes::ECHO, settings.echo);
+    tcsetattr(slave, OptionalActions::Now, &termios)?;
+    Ok(())
+}
+
+pub struct Master(AsyncFd<OwnedFd>);
 
 impl Master {
-    pub(super) fn new(fd: OwnedFd) -> io::Result<Self> {
+    fn new(fd: OwnedFd) -> io::Result<Self> {
         let flags = rustix::fs::fcntl_getfl(&fd)?;
         rustix::fs::fcntl_setfl(&fd, flags | rustix::fs::OFlags::NONBLOCK)?;
         // SAFETY: `fd` is an open `OwnedFd` that we give to the `AsyncFd`, so
@@ -87,3 +99,6 @@ impl AsyncWrite for Master {
         Poll::Ready(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod tests;

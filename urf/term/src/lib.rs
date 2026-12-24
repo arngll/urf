@@ -18,6 +18,7 @@
 //! Line editing is the TTY's cooked-mode behavior, implemented directly in
 //! the task.
 
+pub mod far_end;
 pub mod remote;
 
 use std::borrow::Cow;

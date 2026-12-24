@@ -28,7 +28,7 @@ pub async fn answer(conferences: Conferences, mut passed: Passed) {
 
 async fn link(conferences: Conferences, conference: Conference, connection: OwnedFd) {
     let (monitor, _) = broadcast::channel(MONITOR);
-    let Call { info, circuit, over, protocol: _protocol } =
+    let Call { info, circuit, over, protocol: _protocol, paclen: _ } =
         match Call::answer(connection, monitor).await {
             Ok(call) => call,
             Err(e) => {

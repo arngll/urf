@@ -18,9 +18,14 @@
 //! direction).
 
 #[cfg(feature = "full")]
+pub mod program;
+#[cfg(feature = "full")]
+pub mod pty;
+#[cfg(feature = "full")]
 pub mod tty;
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -138,9 +143,20 @@ impl Circuit {
     }
 }
 
+const QUIET: Duration = Duration::from_secs(5);
+
 pub struct Pumped {
-    pub hung_up: tokio_util::sync::CancellationToken,
+    pub hung_up: CancellationToken,
+    pub exited: CancellationToken,
     pub done: tokio::task::JoinHandle<()>,
+    outbound: tokio::task::AbortHandle,
+}
+
+impl Pumped {
+    pub fn hang_up(&self) {
+        self.outbound.abort();
+        self.hung_up.cancel();
+    }
 }
 
 pub fn pump<IO>(circuit: Circuit, io: IO) -> Pumped
@@ -149,16 +165,23 @@ where
 {
     let (from_io, to_io) = tokio::io::split(io);
     let (sender, reader) = circuit.split();
-    let hung_up = tokio_util::sync::CancellationToken::new();
-    tokio::spawn(pump_outbound(reader, to_io, sender.clone(), hung_up.clone()));
-    let done = tokio::spawn(pump_inbound(from_io, sender, hung_up.clone()));
-    Pumped { hung_up, done }
+    let hung_up = CancellationToken::new();
+    let exited = CancellationToken::new();
+    let outbound = tokio::spawn(pump_outbound(reader, to_io, hung_up.clone())).abort_handle();
+    let done = tokio::spawn(pump_inbound(from_io, sender, hung_up.clone(), exited.clone()));
+    Pumped { hung_up, exited, done, outbound }
+}
+
+async fn quiet_after(exited: &CancellationToken) {
+    exited.cancelled().await;
+    tokio::time::sleep(QUIET).await;
 }
 
 async fn pump_inbound(
     mut from_io: impl tokio::io::AsyncRead + Unpin,
     inbound: Sender,
-    hung_up: tokio_util::sync::CancellationToken,
+    hung_up: CancellationToken,
+    exited: CancellationToken,
 ) {
     use tokio::io::AsyncReadExt;
     let mut chunk = vec![0u8; 16 * 1024];
@@ -166,6 +189,7 @@ async fn pump_inbound(
         let read = tokio::select! {
             read = from_io.read(&mut chunk) => read,
             () = hung_up.cancelled() => return,
+            () = quiet_after(&exited) => break,
         };
         match read {
             Ok(0) => break,
@@ -186,17 +210,14 @@ async fn pump_inbound(
 async fn pump_outbound(
     mut reader: Box<dyn Reader>,
     mut to_io: impl tokio::io::AsyncWrite + Unpin,
-    sender: Sender,
-    hung_up: tokio_util::sync::CancellationToken,
+    hung_up: CancellationToken,
 ) {
     use tokio::io::AsyncWriteExt;
+    let mut taking = true;
     loop {
         match reader.recv().await {
             Ok(Received::Data(data)) => {
-                if to_io.write_all(&data).await.is_err() {
-                    sender.disconnect();
-                    break;
-                }
+                taking = taking && to_io.write_all(&data).await.is_ok();
             }
             Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
             Ok(Received::Closed(_)) | Err(_) => break,

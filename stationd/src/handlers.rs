@@ -13,6 +13,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use internet_utils::handler::{Given, Protocol, Tls};
 use internet_utils::serve;
+use urf::child::terminate;
 use urf::config::Config;
 use urf::config::services::{self, TcpBinding, TlsConfig};
 use urf::port_file::Listeners;
@@ -21,7 +22,7 @@ use urf::types::station;
 
 use crate::lookup::Directory;
 use crate::servers::Error;
-use crate::supervisor::{self, STOP, terminate};
+use crate::supervisor::{self, STOP};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listener {
