@@ -2,8 +2,8 @@
 
 timberwolf's daemon and its deterministic channel measurements use the
 same modem composition, `twmodem::channel`.  Device access, audio/IQ
-conversion, PTT, clocks, telemetry, deduplication and gRPC delivery are
-left to the daemon, whose modules stay private.
+conversion, PTT, clocks, telemetry and gRPC delivery are left to the
+daemon, whose modules stay private.
 
 The transmitter does the framing, the serialization of lead and tail,
 the line encoding of each modulation, FEC, pulse shaping and DSSS
@@ -91,18 +91,85 @@ to the next, so the carrier loop may lock at any rotation of the
 constellation, and no hypotheses are needed.  The receiver runs two
 paths over the same samples, each with its own demodulator and frame
 state.  They differ only in the bandwidth of the timing loop, which is
-wider in the second.  Both may decode the same frame, and then both
-return it.  The decode check uses this receiver for its IL2P recordings.
-The daemon's configuration does not offer these modulations, and the
-channel matrix below has no profile for them.
+wider in the second.  Both may decode the same transmission, which
+`Receiver` then reports once (see below).  The decode check uses this
+receiver for its IL2P recordings.  The daemon's configuration does not
+offer these modulations, and the channel matrix below has no profile for
+them.
 
 Processing a slice of samples returns events for the frames that were
 decoded or rejected, without reading clocks or updating the daemon's
-telemetry.  A decoded event carries the framing, the validated payload
-and the RS correction count.  A rejected event carries the framing that
-failed, which the daemon needs for its failure metrics.  When the daemon
-delivers a decoded frame, it adds the reception metadata and suppresses
-duplicates.
+telemetry.  A decoded event carries the framing, the validated payload,
+the RS correction count and the stretch of samples that the frame was
+decoded from.  A rejected event carries the framing that failed, which
+the daemon needs for its failure metrics.  When the daemon delivers a
+decoded frame, it adds the reception metadata.
+
+### One report for each reception
+
+A receiver often decodes one transmission several times.  Each path of
+the AFSK receiver, each hypothesis of the PSK receiver and each timing
+loop of the differential receiver may decode it, and so may more than
+one framing, because an FX.25 block contains a whole HDLC frame that the
+HDLC decoder also finds.  The receiver's clients should be given the
+frame once.
+
+The octets alone do not show which decodes are copies, because AX.25
+sends the same octets again as a matter of course.  The UA that answers
+a DISC is the UA that answered the SABM, a second call begins with the
+same SABM, and an I frame or RR is sent again when T1 expires.  If these
+were taken for copies, a station would miss the answer to its disconnect
+and could not be called twice, and a lost frame could not be recovered.
+
+The time between two decodes does not show it either.  The FX.25 decode
+of a frame ends after the padding and check symbols of its block, which
+at 1200 bits a second can be most of a second after the HDLC decode of
+the same transmission.  In an exchange of SABM, UA, DISC and UA at that
+rate, the two UAs can also be less than a second apart.  No single limit
+on the time separates the two cases.
+
+What does tell them apart is where in the audio each decode lies.  Two
+decodes of the same octets are one reception if the stretches of samples
+they came from overlap, and two receptions if they do not.  `Receiver`
+keeps the receptions it reported most recently and drops a decode that
+is a copy of one of them.  It then widens that reception's stretch to
+include the copy's, so that a third copy is compared with everything
+already heard.  The first decode to arrive is the one reported.  For a
+clean FX.25 transmission that is the HDLC decode, which has no
+correction count.
+
+`Afsk`, `G3ruh`, `Psk` and `Differential`, which `Receiver` is built on,
+return every decode.  The decode check depends on this to count the
+frames of each AFSK path.
+
+Each receiver counts the samples it has processed.  The symbols that a
+path recovers from a slice of samples are taken to end one symbol period
+apart, the last of them at the end of the slice.  `Receiver` divides its
+input into slices of at most 1024 samples, so that this stays accurate
+however long a recording it is given at once.  With FEC, a path finds
+the end of each data bit from the symbol that completed it.  An LDPC
+block's 256 data bits all appear with the block's last symbol, and are
+spread back over the time that the block took to send.
+
+The stretch is the length of the frame in bits, counted back from the
+bit that completed it.  For HDLC it is the bits between the two flags,
+for FX.25 the block after the correlation tag, for IL2P everything after
+the sync word, and for 802.15.4 everything after the start-of-frame
+delimiter.  The marks that delimit a frame are left out because the
+paths do not all decide a bit at the same sample.  Their filters differ
+in delay by up to about a bit and a half on AFSK.  If one flag separates
+two identical HDLC frames, the end of the first on one path and the
+start of the second on another are still several bits apart.
+
+An old reception cannot match a new transmission, so nothing has to
+expire.  The number kept is limited to 512, only to bound the memory.
+The longest frame that the HDLC decoder assembles is 4096 octets, which
+bit stuffing can lengthen by a fifth, and the shortest that it accepts
+takes 16 octets with one flag, so just over 300 frames at most fit
+beside the longest.
+
+Each modulation of a channel has a receiver of its own, and decodes by
+two receivers are not compared.
 
 The framing codecs are in the twl2 crate, and twmodem depends on twl2 to
 combine them with the signal processing.  twmodem does not depend on

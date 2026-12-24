@@ -9,14 +9,26 @@ mod receptions;
 pub use differential::Differential;
 pub use psk::Psk;
 
+use std::ops::Range;
+
+use crate::afsk::BAUD_RATE;
 use crate::channel::{Modulation, Samples};
 use crate::framing::Framing;
 use crate::nrzi::NrziDecoder;
 use crate::pipeline::{PathSpec, Pipeline, afsk_diversity_specs};
+use clock::SampleClock;
 use frames::Frames;
+use receptions::Receptions;
+
+const LONGEST_SLICE: usize = 1024;
 
 pub enum Event {
-    Decoded { framing: Framing, payload: bytes::Bytes, corrections: Option<usize> },
+    Decoded {
+        framing: Framing,
+        payload: bytes::Bytes,
+        corrections: Option<usize>,
+        samples: Range<u64>,
+    },
     Rejected(Framing),
 }
 
@@ -31,7 +43,12 @@ impl Event {
 }
 
 /// A receiver for one modulation.
-pub enum Receiver {
+pub struct Receiver {
+    demodulator: Demodulator,
+    receptions: Receptions,
+}
+
+enum Demodulator {
     Afsk(Afsk),
     G3ruh(Box<G3ruh>),
     Psk(Box<Psk>),
@@ -40,9 +57,30 @@ pub enum Receiver {
 
 impl Receiver {
     pub fn new(modulation: Modulation, sample_rate: f32, framings: &[Framing]) -> Self {
+        Self::reporting(Demodulator::new(modulation, sample_rate, framings))
+    }
+
+    pub fn afsk(specs: &[PathSpec], sample_rate: f32, framings: &[Framing]) -> Self {
+        Self::reporting(Demodulator::Afsk(Afsk::new(specs, sample_rate, framings)))
+    }
+
+    fn reporting(demodulator: Demodulator) -> Self {
+        Self { demodulator, receptions: Receptions::default() }
+    }
+
+    pub fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
+        samples
+            .chunks(LONGEST_SLICE)
+            .flat_map(|slice| self.receptions.report(self.demodulator.process(slice)))
+            .collect()
+    }
+}
+
+impl Demodulator {
+    fn new(modulation: Modulation, sample_rate: f32, framings: &[Framing]) -> Self {
         match modulation {
             Modulation::Afsk1200 => {
-                Self::afsk(&afsk_diversity_specs(sample_rate), sample_rate, framings)
+                Self::Afsk(Afsk::new(&afsk_diversity_specs(sample_rate), sample_rate, framings))
             }
             Modulation::G3ruh9600 => Self::G3ruh(Box::new(G3ruh::new(sample_rate, framings))),
             Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
@@ -54,11 +92,7 @@ impl Receiver {
         }
     }
 
-    pub fn afsk(specs: &[PathSpec], sample_rate: f32, framings: &[Framing]) -> Self {
-        Self::Afsk(Afsk::new(specs, sample_rate, framings))
-    }
-
-    pub fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
+    fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
         match (self, samples) {
             (Self::Afsk(rx), Samples::Real(samples)) => rx.process(samples),
             (Self::G3ruh(rx), Samples::Real(samples)) => rx.process(samples),
@@ -72,15 +106,17 @@ impl Receiver {
 pub struct Afsk {
     pipeline: Pipeline,
     paths: Vec<(NrziDecoder, Frames)>,
+    clock: SampleClock,
 }
 
 impl Afsk {
     pub fn new(specs: &[PathSpec], sample_rate: f32, framings: &[Framing]) -> Self {
         let pipeline = Pipeline::from_specs(specs, sample_rate);
+        let clock = SampleClock::new(sample_rate / BAUD_RATE);
         let paths = (0..pipeline.num_paths())
-            .map(|_| (NrziDecoder::new(), Frames::new(framings)))
+            .map(|_| (NrziDecoder::new(), Frames::new(framings, clock.samples_per_symbol())))
             .collect();
-        Self { pipeline, paths }
+        Self { pipeline, paths, clock }
     }
 
     pub fn process(&mut self, samples: &[f32]) -> Vec<Event> {
@@ -88,14 +124,15 @@ impl Afsk {
     }
 
     pub fn paths(&mut self, samples: &[f32]) -> Vec<Vec<Event>> {
+        self.clock.advance(samples.len());
         self.pipeline
             .process(samples)
             .iter()
             .zip(&mut self.paths)
             .map(|(symbols, (nrzi, frames))| {
                 let mut events = Vec::new();
-                for &symbol in symbols {
-                    frames.push(nrzi.decode(symbol), symbol, &mut events);
+                for (&symbol, ended) in symbols.iter().zip(self.clock.symbol_ends(symbols.len())) {
+                    frames.push(nrzi.decode(symbol), symbol, ended, &mut events);
                 }
                 events
             })
@@ -108,6 +145,7 @@ pub struct G3ruh {
     descrambler: crate::g3ruh::descrambler::G3ruhDescrambler,
     nrzi: NrziDecoder,
     frames: Frames,
+    clock: SampleClock,
 }
 
 impl G3ruh {
@@ -116,19 +154,24 @@ impl G3ruh {
     }
 
     pub fn from_demod(demod: crate::g3ruh::G3ruh9600Demod, framings: &[Framing]) -> Self {
+        let clock = SampleClock::new(demod.samples_per_symbol());
         Self {
             demod,
             descrambler: crate::g3ruh::descrambler::G3ruhDescrambler::new(),
             nrzi: NrziDecoder::new(),
-            frames: Frames::new(framings),
+            frames: Frames::new(framings, clock.samples_per_symbol()),
+            clock,
         }
     }
 
     pub fn process(&mut self, samples: &[f32]) -> Vec<Event> {
+        self.clock.advance(samples.len());
+        let symbols = self.demod.process(samples);
+        let ends = self.clock.symbol_ends(symbols.len());
         let mut events = Vec::new();
-        for raw in self.demod.process(samples) {
+        for (raw, ended) in symbols.into_iter().zip(ends) {
             let symbol = self.descrambler.descramble_bit(raw);
-            self.frames.push(self.nrzi.decode(symbol), raw, &mut events);
+            self.frames.push(self.nrzi.decode(symbol), raw, ended, &mut events);
         }
         events
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use super::{Event, Frames};
+use super::clock::{ends, stretch};
+use super::{Event, Frames, SampleClock};
 use crate::framing::Framing;
 use crate::iq::Iq;
 use crate::psk::{
@@ -28,13 +29,16 @@ impl Psk {
         framings: &[Framing],
     ) -> Self {
         let demod = demodulator(mode, symbol_rate, sample_rate, rrc_alpha, coding, framings);
-        let hypotheses = Hypotheses::new(&coding, mode, framings, demod.hypotheses());
+        let samples_per_symbol = sample_rate / symbol_rate;
+        let hypotheses =
+            Hypotheses::new(&coding, mode, framings, samples_per_symbol, demod.hypotheses());
         Self { demod, hypotheses }
     }
 
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
         let hypotheses = &mut self.hypotheses;
+        hypotheses.clock.advance(samples.len());
         self.demod.process(samples, |hypothesis, soft| {
             hypotheses.hear(hypothesis, soft, &mut events);
         });
@@ -63,6 +67,7 @@ struct Hypotheses {
     /// each way of splitting its bits into code symbols.
     paths: Vec<Path>,
     each: usize,
+    clock: SampleClock,
     hold: Hold,
     heard: Vec<Frame>,
     held: Vec<Frame>,
@@ -129,12 +134,23 @@ impl Hold {
 }
 
 impl Hypotheses {
-    fn new(coding: &coding::Code, mode: Mode, framings: &[Framing], count: usize) -> Self {
-        let paths: Vec<Path> =
-            (0..count).flat_map(|_| Path::each(coding, mode, framings)).collect();
+    fn new(
+        coding: &coding::Code,
+        mode: Mode,
+        framings: &[Framing],
+        samples_per_symbol: f32,
+        count: usize,
+    ) -> Self {
+        let clock = SampleClock::new(samples_per_symbol);
+        let samples_per_channel_bit =
+            clock.samples_per_symbol() / f64::from(mode.constellation().bits_per_symbol());
+        let paths: Vec<Path> = (0..count)
+            .flat_map(|_| Path::each(coding, mode, framings, samples_per_channel_bit))
+            .collect();
         Self {
             each: paths.len() / count,
             paths,
+            clock,
             hold: Hold::of(coding),
             heard: Vec::new(),
             held: Vec::new(),
@@ -145,7 +161,7 @@ impl Hypotheses {
     fn hear(&mut self, hypothesis: usize, soft: &[SoftSymbol], events: &mut Vec<Event>) {
         let first = hypothesis * self.each;
         for (index, path) in (first..).zip(&mut self.paths[first..first + self.each]) {
-            path.process(soft, index, events, &mut self.heard);
+            path.process(soft, index, &self.clock, events, &mut self.heard);
         }
     }
 
@@ -191,20 +207,32 @@ struct Path {
 }
 
 impl Path {
-    fn each(coding: &coding::Code, mode: Mode, framings: &[Framing]) -> Vec<Self> {
+    fn each(
+        coding: &coding::Code,
+        mode: Mode,
+        framings: &[Framing],
+        samples_per_channel_bit: f64,
+    ) -> Vec<Self> {
         coding
             .decoders(mode.constellation())
             .into_iter()
-            .map(|fec| Self::new(fec, framings))
+            .map(|fec| Self::new(fec, framings, samples_per_channel_bit))
             .collect()
     }
 
-    fn new(fec: coding::Decoder, framings: &[Framing]) -> Self {
+    fn new(fec: coding::Decoder, framings: &[Framing], samples_per_channel_bit: f64) -> Self {
         let in_step = fec.in_step();
+        let samples_per_bit = samples_per_channel_bit * fec.channel_bits_per_data_bit();
         Self {
             fec,
-            deframer: Deframer { frames: Frames::new(framings), clock: 0, in_step },
-            ieee: framings.contains(&Framing::Ieee802154).then(Ieee::new),
+            deframer: Deframer {
+                frames: Frames::new(framings, samples_per_bit),
+                clock: 0,
+                in_step,
+            },
+            ieee: framings
+                .contains(&Framing::Ieee802154)
+                .then(|| Ieee::new(samples_per_channel_bit)),
         }
     }
 
@@ -212,12 +240,13 @@ impl Path {
         &mut self,
         soft: &[SoftSymbol],
         index: usize,
+        clock: &SampleClock,
         events: &mut Vec<Event>,
         heard: &mut Vec<Frame>,
     ) {
-        self.deframe(soft, index, events, heard);
+        self.deframe(soft, clock, &mut Hearing { index, events, heard });
         if let Some(ieee) = &mut self.ieee {
-            ieee.process(soft, events);
+            ieee.process(soft, clock, events);
         }
     }
 
@@ -225,17 +254,15 @@ impl Path {
         self.deframer.open_in_step(index)
     }
 
-    fn deframe(
-        &mut self,
-        soft: &[SoftSymbol],
-        index: usize,
-        events: &mut Vec<Event>,
-        heard: &mut Vec<Frame>,
-    ) {
-        let hearing = &mut Hearing { index, events, heard };
-        match &mut self.fec {
-            coding::Decoder::None => self.deframer.push_soft(soft, hearing),
-            fec => self.deframer.push_decided(&fec.decide(soft), hearing),
+    fn deframe(&mut self, soft: &[SoftSymbol], clock: &SampleClock, hearing: &mut Hearing) {
+        for (symbol, ended) in soft.iter().zip(clock.symbol_ends(soft.len())) {
+            match &mut self.fec {
+                coding::Decoder::None => self.deframer.push_soft(symbol, ended, hearing),
+                fec => {
+                    let decided = fec.decide(std::slice::from_ref(symbol));
+                    self.deframer.push_decided(&decided, ended, hearing);
+                }
+            }
         }
     }
 }
@@ -253,17 +280,18 @@ struct Hearing<'a> {
 }
 
 impl Deframer {
-    fn push_soft(&mut self, soft: &[SoftSymbol], hearing: &mut Hearing) {
-        for bit in soft.iter().flat_map(SoftSymbol::decisions) {
-            self.push(bit, hearing);
+    fn push_soft(&mut self, symbol: &SoftSymbol, ended: f64, hearing: &mut Hearing) {
+        for bit in symbol.decisions() {
+            self.push(bit, ended, hearing);
         }
     }
 
-    fn push_decided(&mut self, decided: &[coding::Decided], hearing: &mut Hearing) {
-        for decided in decided {
+    fn push_decided(&mut self, decided: &[coding::Decided], last: f64, hearing: &mut Hearing) {
+        let ends = ends(last, decided.len(), self.frames.samples_per_bit());
+        for (decided, ended) in decided.iter().zip(ends) {
             let open = self.open_in_step(hearing.index);
             let from = hearing.events.len();
-            self.frames.push(decided.value, decided.value, hearing.events);
+            self.frames.push(decided.value, decided.value, ended, hearing.events);
             self.take(open, from, decided.fit, hearing);
         }
     }
@@ -281,10 +309,10 @@ impl Deframer {
         })
     }
 
-    fn push(&mut self, bit: Bit, hearing: &mut Hearing) {
+    fn push(&mut self, bit: Bit, ended: f64, hearing: &mut Hearing) {
         let open = self.open_in_step(hearing.index);
         let from = hearing.events.len();
-        self.frames.push_soft(bit.value, bit.reliability, hearing.events);
+        self.frames.push_soft(bit.value, bit.reliability, ended, hearing.events);
         self.take(open, from, Fit::Agrees, hearing);
     }
 
@@ -328,39 +356,46 @@ fn refuse_decoded(events: &mut Vec<Event>, from: usize) {
 struct Ieee {
     decoder: Ieee802154Decoder,
     dsss: dsss::receiver::Receiver,
+    chips_since_start: usize,
+    samples_per_chip: f64,
     buffer: [u8; 256],
 }
 
 impl Ieee {
-    fn new() -> Self {
+    fn new(samples_per_chip: f64) -> Self {
         Self {
             decoder: Ieee802154Decoder::new(),
             dsss: dsss::receiver::Receiver::default(),
+            chips_since_start: 0,
+            samples_per_chip,
             buffer: [0; 256],
         }
     }
 
-    fn process(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
-        for chip in soft
-            .iter()
-            .flat_map(|symbol| symbol.llr[..usize::from(symbol.num_bits)].iter().map(|llr| -llr))
-        {
-            let Some(event) = self.dsss.push(chip) else {
-                continue;
-            };
-            let byte = match event {
-                dsss::receiver::Event::Start => {
-                    self.decoder = Ieee802154Decoder::new();
-                    let _ = self.decoder.push_byte(0, &mut self.buffer);
-                    0xa7
-                }
-                dsss::receiver::Event::Byte(byte) => byte,
-            };
-            self.push(byte, events);
+    fn process(&mut self, soft: &[SoftSymbol], clock: &SampleClock, events: &mut Vec<Event>) {
+        for (symbol, ended) in soft.iter().zip(clock.symbol_ends(soft.len())) {
+            for llr in &symbol.llr[..usize::from(symbol.num_bits)] {
+                self.push_chip(-llr, ended, events);
+            }
         }
     }
 
-    fn push(&mut self, byte: u8, events: &mut Vec<Event>) {
+    fn push_chip(&mut self, chip: f32, ended: f64, events: &mut Vec<Event>) {
+        self.chips_since_start += 1;
+        let byte = match self.dsss.push(chip) {
+            None => return,
+            Some(dsss::receiver::Event::Start) => {
+                self.chips_since_start = 0;
+                self.decoder = Ieee802154Decoder::new();
+                let _ = self.decoder.push_byte(0, &mut self.buffer);
+                0xa7
+            }
+            Some(dsss::receiver::Event::Byte(byte)) => byte,
+        };
+        self.push(byte, ended, events);
+    }
+
+    fn push(&mut self, byte: u8, ended: f64, events: &mut Vec<Event>) {
         match self.decoder.push_byte(byte, &mut self.buffer) {
             Ok(Some(payload)) => {
                 self.dsss.reset();
@@ -368,6 +403,7 @@ impl Ieee {
                     framing: Framing::Ieee802154,
                     payload,
                     corrections: None,
+                    samples: stretch(ended, self.chips_since_start, self.samples_per_chip),
                 });
             }
             Ok(None) => {}

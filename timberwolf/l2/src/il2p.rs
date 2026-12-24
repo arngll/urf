@@ -113,6 +113,7 @@ pub struct Il2pFrame {
     pub data: Bytes,
     /// Total RS symbol corrections across header and payload blocks.
     pub rs_corrections: usize,
+    pub octets_after_sync: usize,
 }
 
 /// IL2P transmit scrambler.
@@ -367,7 +368,11 @@ fn reassemble(
         rs_corrections += correct_payload(&rs, encoded, &mut packet[start..], crc)
             .ok_or(Il2pError::PayloadRsFailed { block })?;
     }
-    Ok(Il2pFrame { data: Bytes::from(packet), rs_corrections })
+    Ok(Il2pFrame {
+        data: Bytes::from(packet),
+        rs_corrections,
+        octets_after_sync: HEADER_WIRE_BYTES + wire.len(),
+    })
 }
 
 /// Returns the frame if its trailing CRC confirms it. A frame that needed
@@ -383,7 +388,8 @@ fn confirm(frame: Il2pFrame, received: &Received) -> Result<Option<Il2pFrame>, I
             hamming::differing(wire, crc).all(|position| weak.contains(&position))
         })
     {
-        Ok(Some(frame))
+        let octets_after_sync = frame.octets_after_sync + wire.len();
+        Ok(Some(Il2pFrame { octets_after_sync, ..frame }))
     } else {
         Err(Il2pError::CrcMismatch)
     }
@@ -511,6 +517,7 @@ fn process_header(
                 Il2pFrame {
                     data: Bytes::from(header.prefix()),
                     rs_corrections: header_rs_corrections,
+                    octets_after_sync: HEADER_WIRE_BYTES,
                 },
                 crc,
                 next,

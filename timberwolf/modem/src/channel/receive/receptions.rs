@@ -1,5 +1,59 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::VecDeque;
+use std::ops::Range;
+
+use bytes::Bytes;
+
+use super::Event;
+
+const REMEMBERED: usize = 512;
+
+struct Reception {
+    payload: Bytes,
+    samples: Range<u64>,
+}
+
+impl Reception {
+    fn includes(&self, payload: &Bytes, samples: &Range<u64>) -> bool {
+        self.samples.start < samples.end
+            && samples.start < self.samples.end
+            && self.payload == *payload
+    }
+
+    fn widen(&mut self, samples: &Range<u64>) {
+        self.samples = self.samples.start.min(samples.start)..self.samples.end.max(samples.end);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Receptions {
+    recent: VecDeque<Reception>,
+}
+
+impl Receptions {
+    pub(super) fn report(&mut self, mut events: Vec<Event>) -> Vec<Event> {
+        events.retain(|event| match event {
+            Event::Decoded { payload, samples, .. } => self.is_new(payload, samples),
+            Event::Rejected(_) => true,
+        });
+        events
+    }
+
+    fn is_new(&mut self, payload: &Bytes, samples: &Range<u64>) -> bool {
+        let known = self.recent.iter_mut().find(|reception| reception.includes(payload, samples));
+        if let Some(reception) = known {
+            reception.widen(samples);
+            return false;
+        }
+        if self.recent.len() == REMEMBERED {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(Reception { payload: payload.clone(), samples: samples.clone() });
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

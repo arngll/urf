@@ -56,7 +56,7 @@ impl CollisionDetector {
 }
 
 /// Simple non-cryptographic hash for frame identity comparison.
-pub(crate) fn simple_hash(data: &[u8]) -> u64 {
+fn simple_hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325; // FNV offset basis
     for &b in data {
         h ^= u64::from(b);

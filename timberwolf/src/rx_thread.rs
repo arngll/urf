@@ -6,51 +6,11 @@
 //! sends the decoded frames to the broadcast channel.
 //!
 //! AFSK is demodulated by several paths at once, which share their
-//! conditioning stages.  Decoded frames are deduplicated across all paths.
+//! conditioning stages.  Decoded frames are deduplicated across all paths
+//! by the receiver.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-
-/// A bounded set of recently seen frames, for deduplication.
-///
-/// A circular buffer and a hash set give O(1) lookup with bounded memory.
-/// When the set is full, the oldest entry is evicted.
-struct RecentFrames {
-    hashes: Vec<u64>,
-    set: HashSet<u64>,
-    capacity: usize,
-    next: usize,
-}
-
-impl RecentFrames {
-    fn new(capacity: usize) -> Self {
-        Self {
-            hashes: Vec::with_capacity(capacity),
-            set: HashSet::with_capacity(capacity),
-            capacity,
-            next: 0,
-        }
-    }
-
-    /// Returns true if this is a new (not recently seen) frame.
-    fn insert(&mut self, hash: u64) -> bool {
-        if self.set.contains(&hash) {
-            return false;
-        }
-        // Evict oldest if at capacity.
-        if self.hashes.len() >= self.capacity {
-            let old = self.hashes[self.next];
-            self.set.remove(&old);
-            self.hashes[self.next] = hash;
-        } else {
-            self.hashes.push(hash);
-        }
-        self.set.insert(hash);
-        self.next = (self.next + 1) % self.capacity;
-        true
-    }
-}
 
 use bytes::Bytes;
 use tokio::sync::broadcast;
@@ -105,7 +65,7 @@ fn emit_events(
     emitter.pending_failures.clear();
     for event in events {
         match event {
-            Event::Decoded { framing, payload, corrections } => {
+            Event::Decoded { framing, payload, corrections, .. } => {
                 emitter.emit(framing, payload, corrections, heard);
             }
             Event::Rejected(framing) => {
@@ -285,12 +245,10 @@ struct Heard {
 }
 
 /// The state that a demodulator thread needs to emit frames, for
-/// deduplication, collision detection, metrics, telemetry batching and
-/// broadcast.
+/// collision detection, metrics, telemetry batching and broadcast.
 struct FrameEmitter {
     channel_id: String,
     frame_tx: broadcast::Sender<modem_api::Frame>,
-    recent: RecentFrames,
     last_frame_ns: i64,
     collision_det: crate::collision::CollisionDetector,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
@@ -307,7 +265,6 @@ impl FrameEmitter {
         Self {
             channel_id,
             frame_tx,
-            recent: RecentFrames::new(1000),
             last_frame_ns: 0,
             collision_det: crate::collision::CollisionDetector::new(50),
             shared_telemetry,
@@ -316,7 +273,7 @@ impl FrameEmitter {
         }
     }
 
-    /// Emit a decoded frame, deduplicating by content hash.
+    /// Emit a decoded frame.
     fn emit(
         &mut self,
         framing: config::Framing,
@@ -325,10 +282,6 @@ impl FrameEmitter {
         heard: Heard,
     ) {
         let Heard { modulation, sig_rms, noise_rms, timestamp_ns } = heard;
-        let hash = crate::collision::simple_hash(&data);
-        if !self.recent.insert(hash) {
-            return;
-        }
         let corrected = rs_corrections.unwrap_or(0);
         self.pending_frames.push((framing, modulation, corrected));
 

@@ -142,7 +142,12 @@ impl G3ruh9600DemodBuilder {
             None
         };
 
-        G3ruh9600Demod { dc_block: DcBlocker::new(0.998), matched_rrc, timing }
+        G3ruh9600Demod {
+            dc_block: DcBlocker::new(0.998),
+            matched_rrc,
+            timing,
+            samples_per_symbol: self.sample_rate / BAUD_RATE_9600,
+        }
     }
 }
 
@@ -154,12 +159,17 @@ pub struct G3ruh9600Demod {
     dc_block: DcBlocker,
     matched_rrc: Option<Fir>,
     timing: ZeroCrossing,
+    samples_per_symbol: f32,
 }
 
 impl G3ruh9600Demod {
     /// Create a new G3RUH 9600 demodulator with default settings.
     pub fn new(sample_rate: f32) -> Self {
         G3ruh9600DemodBuilder::new(sample_rate).build()
+    }
+
+    pub(crate) fn samples_per_symbol(&self) -> f32 {
+        self.samples_per_symbol
     }
 
     /// Process a buffer of audio samples and return raw symbols.

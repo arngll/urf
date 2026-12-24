@@ -4,6 +4,10 @@ use super::{LDPCCode, decode, encode};
 
 const MARKER: u64 = 0x0347_76c7_2728_95b0;
 
+pub const BLOCK_DATA_BITS: usize = 256;
+
+pub const BLOCK_CHANNEL_BITS: usize = (8 + 64) * 8;
+
 /// Returns the number of bits that `encode_bits` produces for `bits` data
 /// bits.  Each block of 256 bits, including a partial one at the end,
 /// becomes a marker and a codeword.  Eight zero octets follow the last
@@ -12,12 +16,12 @@ pub fn coded_len(bits: usize) -> usize {
     if bits == 0 {
         return 0;
     }
-    bits.div_ceil(256) * (8 + 64) * 8 + 64
+    bits.div_ceil(BLOCK_DATA_BITS) * BLOCK_CHANNEL_BITS + 64
 }
 
 pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
     let mut wire = Vec::new();
-    for chunk in bits.chunks(256) {
+    for chunk in bits.chunks(BLOCK_DATA_BITS) {
         let mut data = [0u8; 32];
         for (index, bit) in chunk.iter().enumerate() {
             data[index / 8] |= u8::from(*bit) << (7 - index % 8);

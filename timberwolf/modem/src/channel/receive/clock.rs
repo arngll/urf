@@ -1,5 +1,39 @@
 // SPDX-License-Identifier: ISC
 
+use std::ops::Range;
+
+pub(super) struct SampleClock {
+    processed: u64,
+    samples_per_symbol: f64,
+}
+
+impl SampleClock {
+    pub(super) fn new(samples_per_symbol: f32) -> Self {
+        Self { processed: 0, samples_per_symbol: f64::from(samples_per_symbol) }
+    }
+
+    pub(super) fn samples_per_symbol(&self) -> f64 {
+        self.samples_per_symbol
+    }
+
+    pub(super) fn advance(&mut self, samples: usize) {
+        self.processed += samples as u64;
+    }
+
+    pub(super) fn symbol_ends(&self, count: usize) -> impl Iterator<Item = f64> + use<> {
+        ends(self.processed as f64, count, self.samples_per_symbol)
+    }
+}
+
+pub(super) fn ends(last: f64, count: usize, apart: f64) -> impl Iterator<Item = f64> + use<> {
+    (0..count).rev().map(move |after| last - after as f64 * apart)
+}
+
+pub(super) fn stretch(ended: f64, bits: usize, samples_per_bit: f64) -> Range<u64> {
+    let began = ended - bits as f64 * samples_per_bit;
+    began as u64..ended.ceil() as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

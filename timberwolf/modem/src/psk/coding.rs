@@ -157,6 +157,14 @@ impl Decoder {
         }
     }
 
+    pub fn channel_bits_per_data_bit(&self) -> f64 {
+        match self {
+            Self::None => 1.0,
+            Self::Viterbi(_) => 2.0,
+            Self::Ldpc(_) => stream::BLOCK_CHANNEL_BITS as f64 / stream::BLOCK_DATA_BITS as f64,
+        }
+    }
+
     pub fn decode(&mut self, symbols: &[SoftSymbol]) -> Vec<bool> {
         self.decide(symbols).into_iter().map(|decided| decided.value).collect()
     }

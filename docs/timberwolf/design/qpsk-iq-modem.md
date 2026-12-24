@@ -1160,11 +1160,12 @@ frames in every case, 935356 and 933388, and no wrong HDLC frame.  The
 affect.  The present loops do not produce seed 179's frame, so its
 recorded keyings are kept as a unit test.
 
-The daemon's frame emitter suppresses duplicate valid payloads.
-Rejected hypotheses still count toward the per-path failure statistics,
-as AFSK diversity paths do.  Each configured PSK receive path needs four
-PSK demodulators, and for O-QPSK eight FEC and framing paths.  The
-real-time check (`tools/bench.sh`) measures the cost.
+If several hypotheses decode one transmission, the receiver reports it
+once ([modem-composition.md](modem-composition.md)).  Rejected
+hypotheses still count toward the per-path failure statistics, as AFSK
+diversity paths do.  Each configured PSK receive path needs four PSK
+demodulators, and for O-QPSK eight FEC and framing paths.  The real-time
+check (`tools/bench.sh`) measures the cost.
 
 Exact tests of the configured receiver cover QPSK and O-QPSK at 1600 and
 16000 symbols/s, all four rotations, and input chunks of 1024 floats and
@@ -1327,10 +1328,11 @@ with the trailing CRC flips the least reliable bits of a damaged header
 or CRC (Soft decisions in [il2p-wire.md](il2p-wire.md)).
 
 The receiver runs two such paths over the same samples, each with its
-own demodulator, decoder and IL2P state, and reports the frames of both.
-The daemon suppresses the duplicates, as it does for AFSK's paths.  The
-paths differ only in the bandwidth of the timing loop, which is
-Gardner's usual 0.01 in one and 0.03 in the other.
+own demodulator, decoder and IL2P state, and returns the frames of both.
+`channel::receive::Receiver` reports a transmission that both decode
+once, as it does for AFSK's paths.  The paths differ only in the
+bandwidth of the timing loop, which is Gardner's usual 0.01 in one and
+0.03 in the other.
 
 Neither bandwidth is enough alone.  At 0.01 the loop takes some 100
 symbols to pull in, which is longer than a keying's preamble, and below

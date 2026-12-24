@@ -10,28 +10,42 @@ pub enum Signal {
     Iq(Vec<Iq>),
 }
 
+#[derive(Clone, Copy)]
 pub enum Samples<'a> {
     Real(&'a [f32]),
     Iq(&'a [Iq]),
 }
 
-impl Signal {
-    fn len(&self) -> usize {
+impl<'a> Samples<'a> {
+    fn len(self) -> usize {
         match self {
             Self::Real(samples) => samples.len(),
             Self::Iq(samples) => samples.len(),
         }
     }
 
-    fn samples(&self, start: usize, len: usize) -> Samples<'_> {
+    fn slice(self, start: usize, len: usize) -> Self {
         match self {
-            Self::Real(samples) => Samples::Real(&samples[start..(start + len).min(samples.len())]),
-            Self::Iq(samples) => Samples::Iq(&samples[start..(start + len).min(samples.len())]),
+            Self::Real(samples) => Self::Real(&samples[start..(start + len).min(samples.len())]),
+            Self::Iq(samples) => Self::Iq(&samples[start..(start + len).min(samples.len())]),
+        }
+    }
+
+    pub fn chunks(self, len: usize) -> impl Iterator<Item = Samples<'a>> {
+        (0..self.len()).step_by(len).map(move |start| self.slice(start, len))
+    }
+}
+
+impl Signal {
+    fn samples(&self) -> Samples<'_> {
+        match self {
+            Self::Real(samples) => Samples::Real(samples),
+            Self::Iq(samples) => Samples::Iq(samples),
         }
     }
 
     pub fn chunks(&self, len: usize) -> impl Iterator<Item = Samples<'_>> {
-        (0..self.len()).step_by(len).map(move |start| self.samples(start, len))
+        self.samples().chunks(len)
     }
 }
 

@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: ISC
 
+use std::ops::Range;
+
 use super::Event;
+use super::clock::stretch;
 use crate::framing::Framing;
 use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::{HdlcDecoder, Opening};
 use twl2::il2p::{Il2pDecoder, Il2pError, Il2pFrame, TrailingCrc};
+
+const FLAG_BITS: usize = 8;
 
 pub(super) struct Frames {
     hdlc: Option<HdlcDecoder>,
     fx25: Option<Fx25Decoder>,
     il2p: Option<Il2pDecoder>,
     buffer: [u8; 4096],
+    samples_per_bit: f64,
 }
 
 impl Frames {
-    pub(super) fn new(framings: &[Framing]) -> Self {
+    pub(super) fn new(framings: &[Framing], samples_per_bit: f64) -> Self {
         Self {
             hdlc: framings.contains(&Framing::Hdlc).then(HdlcDecoder::new),
             fx25: framings.contains(&Framing::Fx25).then(Fx25Decoder::new),
@@ -24,36 +30,49 @@ impl Frames {
                 .find_map(Framing::il2p_trailing_crc)
                 .map(Il2pDecoder::new),
             buffer: [0; 4096],
+            samples_per_bit,
         }
+    }
+
+    pub(super) fn samples_per_bit(&self) -> f64 {
+        self.samples_per_bit
     }
 
     pub(super) fn hdlc_opening(&self) -> Option<Opening> {
         self.hdlc.as_ref().and_then(HdlcDecoder::opening)
     }
 
-    pub(super) fn push(&mut self, decoded: bool, raw: bool, events: &mut Vec<Event>) {
-        self.push_framed(decoded, events);
+    pub(super) fn push(&mut self, decoded: bool, raw: bool, ended: f64, events: &mut Vec<Event>) {
+        self.push_framed(decoded, ended, events);
         if let Some(il2p) = &mut self.il2p {
             let outcome = il2p.push_bit(raw);
-            il2p_event(il2p.crc(), outcome, events);
+            il2p_event(il2p.crc(), outcome, ended, self.samples_per_bit, events);
         }
     }
 
-    pub(super) fn push_soft(&mut self, bit: bool, reliability: f32, events: &mut Vec<Event>) {
-        self.push_framed(bit, events);
+    pub(super) fn push_soft(
+        &mut self,
+        bit: bool,
+        reliability: f32,
+        ended: f64,
+        events: &mut Vec<Event>,
+    ) {
+        self.push_framed(bit, ended, events);
         if let Some(il2p) = &mut self.il2p {
             let outcome = il2p.push_soft(bit, reliability);
-            il2p_event(il2p.crc(), outcome, events);
+            il2p_event(il2p.crc(), outcome, ended, self.samples_per_bit, events);
         }
     }
 
-    fn push_framed(&mut self, decoded: bool, events: &mut Vec<Event>) {
+    fn push_framed(&mut self, decoded: bool, ended: f64, events: &mut Vec<Event>) {
         if let Some(hdlc) = &mut self.hdlc {
+            let bits_since_opening = hdlc.opening().map_or(0, |opening| opening.age as usize + 1);
             match hdlc.push_bit(decoded, &mut self.buffer) {
                 Ok(Some(payload)) => events.push(Event::Decoded {
                     framing: Framing::Hdlc,
                     payload,
                     corrections: None,
+                    samples: between_flags(ended, bits_since_opening, self.samples_per_bit),
                 }),
                 Ok(None) => {}
                 Err(_) => events.push(Event::Rejected(Framing::Hdlc)),
@@ -65,6 +84,7 @@ impl Frames {
                     framing: Framing::Fx25,
                     payload: frame.data,
                     corrections: Some(frame.rs_corrections),
+                    samples: stretch(ended, frame.block_octets * 8, self.samples_per_bit),
                 }),
                 Ok(None) => {}
                 Err(_) => events.push(Event::Rejected(Framing::Fx25)),
@@ -73,9 +93,16 @@ impl Frames {
     }
 }
 
+fn between_flags(ended: f64, bits_since_opening: usize, samples_per_bit: f64) -> Range<u64> {
+    let closing_flag_began = ended - FLAG_BITS as f64 * samples_per_bit;
+    stretch(closing_flag_began, bits_since_opening.saturating_sub(FLAG_BITS), samples_per_bit)
+}
+
 fn il2p_event(
     crc: TrailingCrc,
     outcome: Result<Option<Il2pFrame>, Il2pError>,
+    ended: f64,
+    samples_per_bit: f64,
     events: &mut Vec<Event>,
 ) {
     match outcome {
@@ -83,6 +110,7 @@ fn il2p_event(
             framing: Framing::Il2p(crc),
             payload: frame.data,
             corrections: Some(frame.rs_corrections),
+            samples: stretch(ended, frame.octets_after_sync * 8, samples_per_bit),
         }),
         Ok(None) => {}
         Err(_) => events.push(Event::Rejected(Framing::Il2p(crc))),

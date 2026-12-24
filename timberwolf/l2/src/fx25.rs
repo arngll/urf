@@ -148,6 +148,7 @@ pub struct Fx25Frame {
     pub data: Bytes,
     /// Number of RS symbol errors corrected.
     pub rs_corrections: usize,
+    pub block_octets: usize,
 }
 
 /// Errors from FX.25 decoding.
@@ -248,7 +249,11 @@ impl Fx25Decoder {
             for bit in 0..8 {
                 match hdlc.push_bit(byte & (1 << bit) != 0, &mut payload) {
                     Ok(Some(data)) => {
-                        return Ok(Some(Fx25Frame { data, rs_corrections: corrections }));
+                        return Ok(Some(Fx25Frame {
+                            data,
+                            rs_corrections: corrections,
+                            block_octets: tag.n_radio,
+                        }));
                     }
                     Ok(None) => {}
                     Err(_) => return Err(Fx25Error::NoFrameFound),
