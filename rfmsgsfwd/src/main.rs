@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: ISC
+
+use std::sync::Arc;
+
+use anyhow::Context as _;
+
+use rfmsgsfwd::Forward;
+use rfmsgsfwd::given::Given;
+use urf::packetd::Protocol;
+use urf::station::Socket;
+use urf::station::lookup::Service;
+use urf::telemetry::TelemetryConfig;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let given = Given::read(std::env::args().skip(1), |name| std::env::var(name).ok())
+        .context("rfmsgsfwd forwards to one partner, as stationd starts it")?;
+    let _telemetry = urf::telemetry::init_to_stderr("rfmsgsfwd", &TelemetryConfig::default())?;
+    let Given { station, client, partner } = given;
+    let lookup = Socket::inherited().await.context("cannot reach stationd")?.lookup();
+    let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
+    let messages =
+        messagesd_client::Client::at(&messagesd)?.forward(std::slice::from_ref(&partner));
+    let packet = if let Some(client) = client {
+        let packetd = lookup.find(Service::Packetd).await.context("cannot find packetd")?;
+        Protocol::acting_for(&packetd, client).await
+    } else {
+        log::warn!("the station is not registered with packetd");
+        Protocol::none()
+    };
+    let forward = Forward {
+        station,
+        partner: Arc::new(partner),
+        packet: Arc::new(packet),
+        messages,
+        now: jiff::Timestamp::now(),
+        rng: rand::make_rng(),
+    };
+    Ok(forward.run().await?)
+}

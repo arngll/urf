@@ -5276,6 +5276,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfmsgsfwd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.2",
+ "bytes",
+ "hex",
+ "jiff",
+ "log",
+ "messagesd",
+ "messagesd-client",
+ "packet-api",
+ "rand 0.10.5",
+ "station-api",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tonic",
+ "urf",
+ "urf-forward",
+ "winnow 1.0.5",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

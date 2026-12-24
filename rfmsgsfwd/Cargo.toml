@@ -1,0 +1,36 @@
+[package]
+name = "rfmsgsfwd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The program that calls one forwarding partner and forwards the station's messages to it"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bitflags.workspace = true
+bytes.workspace = true
+hex.workspace = true
+jiff.workspace = true
+log.workspace = true
+messagesd-client.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+urf.workspace = true
+urf-forward.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+messagesd = { workspace = true, features = ["test-util"] }
+messagesd-client = { workspace = true, features = ["test-util"] }
+packet-api.workspace = true
+station-api.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tonic.workspace = true
+urf = { workspace = true, features = ["test-util"] }
+urf-forward = { workspace = true, features = ["test-util"] }

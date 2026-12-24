@@ -156,6 +156,16 @@ impl config::Config {
     }
 }
 
+impl MailConfig {
+    pub fn rfmsgsfwd_stanza(&self, partner: &ForwardRemoteConfig) -> String {
+        document(vec![block("rfmsgsfwd", vec![continents(self), forward_remote(partner)])])
+    }
+}
+
+fn continents(mail: &MailConfig) -> KdlNode {
+    value("four_char_continents", mail.continents == ha::Continents::FourLetter)
+}
+
 fn rules(bbs: &MailConfig) -> MailConfig {
     MailConfig {
         otp_keyphrase: None,
@@ -343,7 +353,7 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     c.extend(lifetimes("lifetime_to", &lifetimes_of.to));
     c.extend(lifetimes("lifetime_at", &lifetimes_of.at));
     c.extend(mail.hierarchical_address.as_ref().map(|a| value("hierarchical_address", route(a))));
-    c.push(value("four_char_continents", mail.continents == ha::Continents::FourLetter));
+    c.push(continents(mail));
     c.push(value("forward_personal_to_many", mail.forward_personal_to_many));
     c.push(value("sys_messages_to_sysop", mail.sys_messages_to_sysop));
     c.extend(mail.forward_remotes.iter().map(forward_remote));

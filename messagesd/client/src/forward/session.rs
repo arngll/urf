@@ -44,6 +44,10 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(tx_queue: &[TxEntry]) -> Self {
+        Self::since(tokio::time::Instant::now(), tx_queue)
+    }
+
+    pub fn since(started: tokio::time::Instant, tx_queue: &[TxEntry]) -> Self {
         let mut destinations: Vec<message::At> = tx_queue
             .iter()
             .map(|entry| {
@@ -55,7 +59,7 @@ impl Ledger {
         destinations.sort();
         destinations.dedup();
         Self {
-            started: tokio::time::Instant::now(),
+            started,
             destinations,
             sizes: tx_queue
                 .iter()

@@ -38,6 +38,7 @@ members = [
   "nntp",
   "pop3",
   "relay",
+  "rfmsgsfwd",
   "sftp",
   "smtp",
   "stationd",
