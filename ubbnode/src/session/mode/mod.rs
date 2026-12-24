@@ -302,7 +302,7 @@ pub struct StationView {
 pub struct Handles {
     /// The interface to packetd.
     pub packet: Arc<urf::packetd::Protocol>,
-    pub sessions: Option<userd_client::sessions::Sessions>,
+    pub sessions: userd_client::sessions::Sessions,
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<urf::wire::monitor::Event>,
     pub capture: urf::monitor::Capture,

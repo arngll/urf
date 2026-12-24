@@ -43,7 +43,7 @@ parsed_once! {
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
-    pub sessions: Option<userd_client::sessions::Sessions>,
+    pub sessions: userd_client::sessions::Sessions,
     pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
     pub forward: Option<messagesd_client::forward::Handle>,
@@ -142,20 +142,16 @@ impl Commands for SysopCommands {
                 format!("{}\n", crate::command::error::MailDisabled)
             })),
             Self::Say { which, text: said } => {
-                let no_session = || format!("*** SEND: there is no session {which}\n");
-                let Some(sessions) = &context.sessions else {
-                    return Ok(Evaluated::text(no_session()));
-                };
-                let listed = sessions.list().await.unwrap_or_default();
+                let listed = context.sessions.list().await.unwrap_or_default();
                 let Some(session) = which.checked_sub(1).and_then(|at| listed.get(at)) else {
-                    return Ok(Evaluated::text(no_session()));
+                    return Ok(Evaluated::text(format!("*** SEND: there is no session {which}\n")));
                 };
                 let user = session.caller;
                 // The notice is on a line of its own, so that it does not
                 // land in the middle of what the user is typing, and names
                 // the station, so that they know who is talking to them.
                 let notice = format!("\n*** {}: {said}\n", context.config.station.id);
-                Ok(Evaluated::text(match sessions.tell(session.number, &notice).await {
+                Ok(Evaluated::text(match context.sessions.tell(session.number, &notice).await {
                     Ok(()) => format!("Told {user}.\n"),
                     Err(e) => format!("*** SEND: {user}: {e}\n"),
                 }))

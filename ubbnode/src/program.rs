@@ -194,8 +194,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         line.hears(seat.clone(), tty.writer(), ended.clone());
     }
     let calls = Calls::new(caller.id, source, packet.clone(), seat.clone());
-    let state = crate::session::State::new(caller.id, caller.proven(&users.auth), my_id)
-        .seated(Some(sessions.clone()), seat);
+    let state =
+        crate::session::State::new(caller.id, caller.proven(&users.auth), my_id, sessions.clone())
+            .seated(seat);
 
     let station = StationView {
         my_id,
@@ -204,13 +205,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let handles = Handles {
-        packet,
-        sessions: Some(sessions),
-        monitor_tx,
-        capture: urf::monitor::Capture::default(),
-        calls,
-    };
+    let handles =
+        Handles { packet, sessions, monitor_tx, capture: urf::monitor::Capture::default(), calls };
     let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),

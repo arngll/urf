@@ -196,7 +196,7 @@ pub(crate) struct State {
     pub last_activity: Instant,
     /// The address this session reached.
     node_id: station::Id,
-    sessions: Option<Sessions>,
+    sessions: Sessions,
     doing: Option<doing::Doing>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
@@ -207,13 +207,18 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(crate) fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
+    pub(crate) fn new(
+        id: station::Id,
+        proven: Proven,
+        node_id: station::Id,
+        sessions: Sessions,
+    ) -> Self {
         Self {
             id,
             proven,
             last_activity: Instant::now(),
             node_id,
-            sessions: None,
+            sessions,
             doing: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
@@ -221,12 +226,12 @@ impl State {
         }
     }
 
-    pub(crate) fn seated(self, sessions: Option<Sessions>, seat: Option<Seat>) -> Self {
-        Self { sessions, doing: seat.map(doing::Doing::reported_to), ..self }
+    pub(crate) fn seated(self, seat: Option<Seat>) -> Self {
+        Self { doing: seat.map(doing::Doing::reported_to), ..self }
     }
 
-    pub(crate) fn sessions(&self) -> Option<&Sessions> {
-        self.sessions.as_ref()
+    pub(crate) fn sessions(&self) -> &Sessions {
+        &self.sessions
     }
 
     pub(crate) fn doing(&self, doing: &'static str) {

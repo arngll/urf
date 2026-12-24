@@ -245,7 +245,7 @@ struct State {
     proven: Proven,         // nothing, the callsign, or a sysop
     last_activity: Instant,
     node_id: station::Id,   // the station's own ID
-    sessions: Option<Sessions>,
+    sessions: Sessions,
     doing: Option<Doing>,
     listen: PortSet,
     paclen: Paclen,

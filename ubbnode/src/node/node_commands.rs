@@ -33,7 +33,7 @@ use async_trait::async_trait;
 use urf::transport::Endpoint;
 use urf::types::port;
 use urf::types::station;
-use userd_client::sessions::{Session, Sessions};
+use userd_client::sessions::Sessions;
 
 /// The definitions of the node's own commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
@@ -52,7 +52,7 @@ pub(crate) struct NodeHandles {
     pub config: std::sync::Arc<urf::config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
-    pub sessions: Option<Sessions>,
+    pub sessions: Sessions,
     pub mheard: urf::store::mheard::Handle,
 }
 
@@ -153,13 +153,6 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
         .transpose()
 }
 
-async fn sessions(handles: &NodeHandles) -> Result<Vec<Session>, userd_client::sessions::Error> {
-    match &handles.sessions {
-        Some(sessions) => sessions.list().await,
-        None => Ok(Vec::new()),
-    }
-}
-
 /// Whether this station answers calls to `dst`, which may be the address of
 /// one of its services or of the node itself.
 ///
@@ -223,7 +216,7 @@ impl NodeCommands {
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
             }
-            Self::Users => match sessions(handles).await {
+            Self::Users => match handles.sessions.list().await {
                 Ok(listed) => Ok(shown(&commands::users(&listed, handles.clock.now()))),
                 Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
             },
@@ -231,7 +224,7 @@ impl NodeCommands {
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.config.station.info,
-                &sessions(handles).await.unwrap_or_default(),
+                &handles.sessions.list().await.unwrap_or_default(),
             ))),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
@@ -239,7 +232,7 @@ impl NodeCommands {
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 Ok(shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
-                    &sessions(handles).await.unwrap_or_default(),
+                    &handles.sessions.list().await.unwrap_or_default(),
                     packetd,
                 )))
             }
@@ -247,11 +240,11 @@ impl NodeCommands {
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.monitor_log,
-                &sessions(handles).await.unwrap_or_default(),
+                &handles.sessions.list().await.unwrap_or_default(),
                 &handles.mheard,
                 urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
             ))),
-            Self::Linked => match sessions(handles).await {
+            Self::Linked => match handles.sessions.list().await {
                 Ok(listed) => Ok(shown(&commands::cmd_linked(&listed))),
                 Err(e) => Ok(Evaluated::text(format!("*** LINKED: {e}\n"))),
             },

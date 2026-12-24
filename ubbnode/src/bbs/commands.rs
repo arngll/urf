@@ -739,12 +739,9 @@ impl Commands for BbsCommands {
             })?;
         }
         let listed = match &self {
-            Self::Users => match state.sessions() {
-                Some(sessions) => match sessions.list().await {
-                    Ok(listed) => listed,
-                    Err(e) => return Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
-                },
-                None => return Ok(Evaluated::text("No sessions.\n".to_owned())),
+            Self::Users => match state.sessions().list().await {
+                Ok(listed) => listed,
+                Err(e) => return Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
             },
             _ => Vec::new(),
         };
