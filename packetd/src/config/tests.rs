@@ -2030,8 +2030,8 @@ fn an_identity_or_a_route_in_the_file_is_refused() {
     assert_eq!(rose("address \"2080931214\""), unknown(22, "address", "rose"));
     assert_eq!(rose("route \"2080\" via=\"VK2RZA\" port=\"vhf\""), unknown(22, "route", "rose"));
     assert_eq!(rose("coverage \"2080931215\""), unknown(22, "coverage", "rose"));
-    assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(51, "callsign", "netrom"));
-    assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(51, "route", "netrom"));
+    assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(52, "callsign", "netrom"));
+    assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(52, "route", "netrom"));
 }
 
 #[test]
