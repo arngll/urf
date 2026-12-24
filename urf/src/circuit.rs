@@ -17,6 +17,7 @@
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
 
+mod gathering;
 #[cfg(feature = "full")]
 pub mod program;
 #[cfg(feature = "full")]
@@ -613,6 +614,26 @@ mod channel_adapter_tests {
     async fn a_pumped_stream_that_fails_ends_its_circuit_as_a_link_failure() {
         let (ours, mut theirs) = pair(4);
         pump(ours, Failing);
+        assert_eq!(
+            theirs.recv().await,
+            Ok(Received::Closed(Close {
+                reason: Reason::LinkFailure,
+                detail: "connection reset".to_owned()
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn output_gathered_before_the_stream_fails_is_sent_before_the_circuit_ends() {
+        use tokio::io::AsyncReadExt;
+        let (ours, mut theirs) = pair(4);
+        let output = tokio::io::join((&b"73"[..]).chain(Failing), tokio::io::sink());
+        let gathering = Gathering {
+            limit: std::num::NonZeroUsize::new(256).unwrap(),
+            delay: Duration::from_millis(250),
+        };
+        pump_resized(ours, output, Some(gathering), |_| {});
+        assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"73"))));
         assert_eq!(
             theirs.recv().await,
             Ok(Received::Closed(Close {

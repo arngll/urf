@@ -132,6 +132,28 @@ fn a_program_on_a_socket_is_sent_the_callers_bytes_and_its_own_reach_the_caller_
 }
 
 #[test]
+fn a_program_that_prints_a_line_at_a_time_is_sent_as_one_write() {
+    for attach in [TERMINAL, SOCKET] {
+        let script = "stty -onlcr 2>/dev/null; for n in 1 2 3; do echo line $n; done; read line";
+        let term = Term::running(attach, script);
+        term.sends(b"line 1\nline 2\nline 3\n");
+        assert_eq!(term.packetd.written(0), [&b"line 1\nline 2\nline 3\n"[..]]);
+        term.hears(b"\r\n");
+        term.succeeds();
+    }
+}
+
+#[test]
+fn a_program_that_writes_more_than_a_packet_is_sent_whole_packets() {
+    let term = Term::running(SOCKET, "head -c 200 /dev/zero; head -c 500 /dev/zero; read line");
+    term.sends(&[0; 700]);
+    let sizes: Vec<usize> = term.packetd.written(0).iter().map(|sent| sent.len()).collect();
+    assert_eq!(sizes, [300, 300, 100]);
+    term.hears(b"\n");
+    term.succeeds();
+}
+
+#[test]
 fn an_interrupt_from_the_caller_stops_a_program_unless_its_terminal_makes_no_signals() {
     let script = "printf ready; read line; printf '%s' \"$line\" | od -An -tx1";
     let term = Term::running(TERMINAL, script);
