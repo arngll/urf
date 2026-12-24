@@ -324,11 +324,20 @@ pub(crate) struct PortNetrom {
     /// Whether routes heard on this port are rescaled by what the far
     /// end thinks of its link to us.  Default false.
     pub(crate) normalize: bool,
+    pub(crate) broadcast: Broadcast,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub(crate) enum Broadcast {
+    #[default]
+    All,
+    Own,
 }
 
 impl Default for PortNetrom {
     fn default() -> Self {
-        Self { enabled: true, quality: None, normalize: false }
+        Self { enabled: true, quality: None, normalize: false, broadcast: Broadcast::default() }
     }
 }
 
@@ -935,6 +944,11 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<PortNetrom, Error> {
         policy.quality = quality(children, "quality")?;
         if let Some(normalize) = kdl_bool(children, "normalize")? {
             policy.normalize = normalize;
+        }
+        if let Some(word) = kdl_str(children, "broadcast")? {
+            policy.broadcast = word
+                .parse()
+                .map_err(|_| invalid("broadcast", &word, "expected \"all\" or \"own\""))?;
         }
         Ok(policy)
     };

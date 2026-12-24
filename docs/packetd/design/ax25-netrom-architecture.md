@@ -2394,7 +2394,9 @@ no routes unless it is active.  `link_lost(via)` derates the neighbor and
 every unlocked route through it to two thirds, never below 1, so another
 way is preferred until NODES restores this one.  `nodes_for(port,
 paclen)` advertises each destination's best route at or above the
-minimum quality, a route on the same port at 230/256 of itself.
+minimum quality, a route on the same port at 230/256 of itself, after the
+node's own applications.  `own_nodes(paclen)` advertises the applications
+alone.
 `route(frame)` is `Local`, `Forward { via, frame }` one hop older,
 `Expired`, or `NoRoute`; the frame's origin becomes a destination with
 no routes so what it says later has a home.  `lock(via, quality)` is a
@@ -2491,6 +2493,8 @@ of what that neighbor was last told), never a route back the way it
 came (split horizon, which the spec allows in place of poison reverse),
 never the neighbor itself, and never a route past the neighbor's own
 limits, a negative route going at the horizon with 31 hops.
+`own_rifs_for` takes the same arguments and leaves out every address that
+is not the station's own.
 `forget_negative` drops what was told as negative; `interlink_lost`
 keeps each lost best route at the horizon until then.  The table also
 drops an address that its neighbors were told of when a destination is
@@ -3852,6 +3856,20 @@ all, a broadcast being the frame most likely to be lost there.  NODES
 heard on such a port teach the table at the port's quality, its own
 or the node's, normalized where the port says so.
 
+The whole table can take many frames, which is a lot of air time on a
+1200 bps channel.  A port whose `netrom` block says `broadcast "own"`
+therefore announces only the station itself.  Its broadcast is
+`Table::own_nodes`, which is headed by the node's alias as any other is
+and lists the aliases that the station's endpoints advertise, but no
+destination learned from a neighbor.  The stations heard on that port can
+then reach this node and its services, and they learn of no other node
+from it.  The port still learns neighbors and routes from what it hears.
+Linux's `nrbroadcast` has the same choice in its per-port `verbose` flag.
+A RIF goes to one neighbor on one port, so it follows the setting of that
+port: with `"own"` it is `Table::own_rifs_for`, which has this node and
+its applications, and says that an address is unreachable only if the
+address is the station's own.
+
 **INP3.**  With an `inp3` block the node does INP3 with the
 static routes whose `inp3` is set.  Each has its interlink
 measured once its link is up: an RTT request (`inp3::RttMessage`, an
@@ -3964,8 +3982,9 @@ seconds or a string with units as jiff reads them (urf::kdl's one
 duration grammar):
 `kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
 `broadcast-interval "1h30m"`.  A
-port block's `netrom { enabled; quality; normalize }` is the port's
-policy.
+port block's `netrom { enabled; quality; normalize; broadcast }` is the
+port's policy.  `broadcast` is `"all"`, the default, or `"own"`, and says
+what the port announces, as described under "NODES" above.
 
 **The station's own addresses.**  The identity's further addresses come
 with the router's `Setup`.  When all that `Configure` changes is to add

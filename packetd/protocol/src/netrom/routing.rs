@@ -850,12 +850,6 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// minimum quality, a route on the same port worth 230/256 of
     /// itself so the far side prefers another way round.
     pub fn nodes_for(&self, port: P, paclen: usize) -> Vec<Vec<u8>> {
-        let applications = self.names().map(|(destination, alias, quality)| NodesEntry {
-            destination,
-            alias,
-            best_neighbor: self.params.node,
-            quality: Some(quality),
-        });
         let learned = self.destinations.values().filter(|d| !self.is_our_own(d.id));
         let ways =
             learned.filter_map(|d| self.way_told(d, port).map(|(via, worth)| (d, via, worth)));
@@ -867,8 +861,21 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 quality: Some(quality),
             })
         });
-        Nodes { alias: self.alias(), entries: applications.chain(learned).collect() }
+        Nodes { alias: self.alias(), entries: self.own_entries().chain(learned).collect() }
             .fragments(paclen)
+    }
+
+    pub fn own_nodes(&self, paclen: usize) -> Vec<Vec<u8>> {
+        Nodes { alias: self.alias(), entries: self.own_entries().collect() }.fragments(paclen)
+    }
+
+    fn own_entries(&self) -> impl Iterator<Item = NodesEntry> + '_ {
+        self.names().map(|(destination, alias, quality)| NodesEntry {
+            destination,
+            alias,
+            best_neighbor: self.params.node,
+            quality: Some(quality),
+        })
     }
 
     fn way_told(&self, d: &Destination<P>, port: P) -> Option<(Via<P>, Quality)> {
@@ -1057,6 +1064,14 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             rips.extend(rips_for(d, telling, metric));
         }
         Rif::framed(rips, paclen)
+    }
+
+    pub fn own_rifs_for(&self, to: Via<P>, telling: Telling, paclen: usize) -> Vec<Rif> {
+        if self.neighbors.get(&to).is_none_or(|n| n.inp3.is_none()) {
+            return Vec::new();
+        }
+        let rips = self.rips_beside_routes(to.id, telling);
+        Rif::framed(rips.into_iter().filter(|rip| self.is_our_own(rip.node)), paclen)
     }
 
     fn rips_beside_routes(&self, to: station::Id, telling: Telling) -> Vec<Rip> {

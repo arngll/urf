@@ -64,7 +64,7 @@ use urf::wire::{Bounded, Settings};
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 
-use crate::config::{Inp3Config, NetromConfig, PortNetrom};
+use crate::config::{Broadcast, Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
@@ -948,7 +948,12 @@ impl Router {
         let Some(telling) = self.telling_now(via, telling) else {
             return;
         };
-        let rifs = self.table.rifs_for(via, telling, self.broadcast_paclen(via.port));
+        let paclen = self.broadcast_paclen(via.port);
+        let broadcast = self.ports.get(&via.port).map(|p| p.broadcast).unwrap_or_default();
+        let rifs = match broadcast {
+            Broadcast::All => self.table.rifs_for(via, telling, paclen),
+            Broadcast::Own => self.table.own_rifs_for(via, telling, paclen),
+        };
         for rif in rifs {
             debug!(neighbor = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
             self.send_via(via, Bytes::from(rif.encode()));
@@ -1638,10 +1643,13 @@ impl Router {
             debug!(node = %self.node, "nothing answers at the node; no NODES");
             return;
         }
-        let ports: Vec<port::Num> =
-            self.ports.iter().filter(|(_, p)| p.enabled).map(|(id, _)| *id).collect();
-        for port in ports {
-            for body in self.table.nodes_for(port, self.broadcast_paclen(port)) {
+        for (&port, policy) in self.ports.iter().filter(|(_, p)| p.enabled) {
+            let paclen = self.broadcast_paclen(port);
+            let bodies = match policy.broadcast {
+                Broadcast::All => self.table.nodes_for(port, paclen),
+                Broadcast::Own => self.table.own_nodes(paclen),
+            };
+            for body in bodies {
                 let frame = urf::codec::ax25::Frame::ui(
                     self.nodes_call,
                     self.node,
