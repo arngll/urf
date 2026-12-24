@@ -156,18 +156,29 @@ impl TextUi {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
-        let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        if bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_sysop() {
-            let sysop = DefinitionsParser::new(sysop::definitions().clone(), bbs.clone());
-            stack.push_front(Box::new(sysop));
-        }
-        Self {
+        let mut ui = Self {
             bbs,
             own: own_definitions().clone(),
-            stack,
+            stack: CommandStack::new(vec![Box::new(parser)]),
             collect: None,
             caller,
             stage: Stage::Greeting,
+        };
+        if ui.bbs().is_sysop() {
+            ui.push_sysop_commands();
+        }
+        ui
+    }
+
+    fn push_sysop_commands(&mut self) {
+        let sysop = DefinitionsParser::new(sysop::definitions().clone(), self.bbs.clone());
+        self.stack.push_front(Box::new(sysop));
+    }
+
+    fn admit_sysop_once_proved(&mut self, session: &crate::session::State) {
+        if session.proven.sysop() && !self.bbs().is_sysop() {
+            self.bbs().admit_sysop();
+            self.push_sysop_commands();
         }
     }
 
@@ -212,6 +223,7 @@ impl TextUi {
         line: &str,
         session: &mut crate::session::State,
     ) -> Vec<Response> {
+        self.admit_sysop_once_proved(session);
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
         }

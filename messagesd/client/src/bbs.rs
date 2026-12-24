@@ -188,6 +188,10 @@ impl Bbs {
         self.is_sysop
     }
 
+    pub fn admit_sysop(&mut self) {
+        self.is_sysop = true;
+    }
+
     /// The messages that `which` selects from those the user may see, in
     /// id order.  Each call queries the store, so the result includes
     /// changes made since the last command.
