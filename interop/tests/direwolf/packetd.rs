@@ -5,6 +5,7 @@ mod frames;
 mod lossy;
 mod station;
 
+mod audio;
 mod calls;
 mod long;
 mod loss;

@@ -160,6 +160,14 @@ EOF
 } >"$f/interop/tests/jnos2.rs"
 cat >"$f/interop/tests/direwolf.rs" <<'EOF'
 mod packetd {
+    mod audio {
+        #[test]
+        fn stands_the_linux_vm_up() {
+            let dir = std::env::var("LINUX_VM").unwrap();
+            assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
+        }
+    }
+
     #[test]
     fn stands_direwolf_up() {
         assert!(std::path::Path::new(&std::env::var("DIREWOLF_BIN").unwrap()).is_file());
@@ -514,14 +522,14 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
               "sbin/kissparms", "sbin/mheardd", "sbin/netrom_call", "sbin/netromd",
               "sbin/nrattach", "sbin/nrparms", "sbin/rose_call", "sbin/rsattach",
               "sbin/rsdwnlnk", "sbin/rsparms", "sbin/rxecho", "sbin/ttylinkd"];
-  def direwolf_runs($bin): {status: 0, passed: 40, failed: 0, direwolf: $bin, missing: null,
+  def direwolf_runs($bin): {status: 0, passed: 41, failed: 0, direwolf: $bin, missing: null,
                             missing_dependency: []};
-  def direwolf_waits($why): {status: 2, passed: 39, failed: 0, direwolf: null, missing: $why,
+  def direwolf_waits($why): {status: 2, passed: 40, failed: 0, direwolf: null, missing: $why,
                              missing_dependency: [needs("interop::direwolf"; "packetd::stands_direwolf_up"; "direwolf")]};
   [
     {name: "every test of interop and every ignored test runs serially but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
-     want: {status: 0, blocked: false, passed: 40, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 41, failed: 0, nextest: 0,
             skipped: skipped}},
     {name: "of the ignored tests, those that ran are not counted as ignored",
      got: ($cached | {ignored: .report.tests.ignored, not_run: .report.tests.not_run}),
@@ -543,29 +551,29 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: {source: $corrected, sudo: false}},
     {name: "a LinBPQ cached without the correction is built again with it",
      got: {source: $stale_source, linbpq: $stale.report.linbpq, passed: $stale.report.tests.passed},
-     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 40}},
+     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 41}},
     {name: "LinBPQ is built from LINBPQ_SRC into the cache",
      got: ($built | counts + found),
-     want: {status: 0, blocked: false, passed: 40, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 41, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug",
             linbpq: "\($f)/tmp-built/linbpq-interop-build",
             jnos2: "\($f)/stubs/jnos", missing: {}, missing_dependency: []}},
     {name: "no LinBPQ source blocks its tests as a missing dependency, and the rest run",
      got: ($no_linbpq | counts + found),
-     want: {status: 2, blocked: true, passed: 36, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 37, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: "\($f)/stubs/jnos",
             missing: {linbpq: "no LinBPQ source at \($f)/nonexistent (set LINBPQ_SRC or LINBPQ_BIN)"},
             missing_dependency: linbpq_tests}},
     {name: "a LINBPQ_BIN with nothing built and no JNOS2 source block both",
      got: ($neither | counts + found),
-     want: {status: 2, blocked: true, passed: 33, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 34, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: null,
             missing: {linbpq: "LINBPQ_BIN=\($f)/stubs/empty holds no built linbpq",
                       jnos2: "no JNOS2 source at \($f)/nonexistent (set JNOS2_SRC or JNOS2_BIN)"},
             missing_dependency: (linbpq_tests + jnos2_tests)}},
     {name: "a nextest killed partway blocks with its status",
      got: ($killed | counts),
-     want: {status: 2, blocked: true, passed: 39, failed: 0, nextest: 137}},
+     want: {status: 2, blocked: true, passed: 40, failed: 0, nextest: 137}},
     {name: "a nextest config nextest rejects blocks and says why",
      got: ($rejected | counts
            + {why: (.report.nextest.stderr // "" | split("\n")
@@ -576,15 +584,16 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      got: ($vm_absent | vm),
      want: {status: 2, passed: 39, failed: 0, linux_vm: null,
             missing: "no Linux VM at \($f)/no-vm (set LINUX_VM)",
-            missing_dependency: [needs("interop::linux"; "packetd::stands_the_linux_vm_up"; "linux_vm")],
+            missing_dependency: [needs("interop::direwolf"; "packetd::audio::stands_the_linux_vm_up"; "linux_vm"),
+                                 needs("interop::linux"; "packetd::stands_the_linux_vm_up"; "linux_vm")],
             calls: ["start"]}},
     {name: "a Linux VM interop.sh starts is named to its tests and stopped at the end",
      got: ($vm_cold | vm),
-     want: {status: 0, passed: 40, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 41, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start", "stop"]}},
     {name: "a Linux VM that was already running is named to its tests and left running",
      got: ($vm_warm | vm),
-     want: {status: 0, passed: 40, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 41, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start"]}},
     {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
      got: ($ax_stale | ax25),
@@ -632,19 +641,19 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
     {name: "the tests of ax25-apps, ax25-tools and FPAC run twice, built with libax25 and built with librax25, and each run is reported apart",
      got: ($both_builds | two_passes),
-     want: {status: 0, blocked: false, missing: {}, passed: 40, failed: 0,
+     want: {status: 0, blocked: false, missing: {}, passed: 41, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 25, failed: 0, failures: [], nextest: 0}}},
     {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
      got: ($librax25_fails | two_passes),
-     want: {status: 2, blocked: true, missing: {}, passed: 40, failed: 0,
+     want: {status: 2, blocked: true, missing: {}, passed: 41, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 24, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
     {name: "with one of the packages not built with librax25, the second pass does not run",
      got: ($no_librax25_fpac | two_passes),
      want: {status: 2, blocked: true,
             missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
-            passed: 40, failed: 0,
+            passed: 41, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: null}},
     {name: "the peers named are the only ones whose tests run, and with none of the programs among them there is no second pass",
