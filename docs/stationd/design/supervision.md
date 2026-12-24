@@ -132,6 +132,19 @@ written there too, before any service starts.  A socket file that an
 earlier run left is replaced.  The databases' directory was not used,
 because `station.storage` may be `":memory:"`, which names no directory.
 
+Two configuration files in one directory have the same default, and a
+second stationd that replaced the first's socket files would leave both
+stations using one set of services.  stationd therefore locks the
+directory before it replaces any file there or starts any program, and
+holds the lock for as long as it runs.  A stationd that finds the
+directory locked changes nothing in it and exits, saying that another
+stationd is serving that directory.  The lock is an advisory lock on the
+file `stationd.lock` in the directory.  The kernel releases it when
+stationd ends, even if stationd is killed, so the file that stays behind
+means nothing and need not be removed.  The programs that stationd starts
+do not inherit the lock.  `stationd --check` starts nothing and does not
+take it.
+
 ## Passing a connection to a running service
 
 stationd listens for the station, so some connections reach stationd

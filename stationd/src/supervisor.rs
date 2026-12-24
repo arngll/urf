@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::fd::{BorrowedFd, OwnedFd};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -15,6 +14,7 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+use crate::sockets::Locked;
 use crate::station_socket::{self, Station};
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
@@ -148,17 +148,15 @@ pub struct Services {
 
 impl Services {
     pub fn bind(
-        sockets: &Path,
+        sockets: &Locked,
         programs: Vec<ServiceProgram>,
         elsewhere: impl IntoIterator<Item = (Service, Address)>,
         telemetry: &TelemetryConfig,
         station: Station,
     ) -> std::io::Result<Self> {
-        let sockets = std::path::absolute(sockets)?;
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&sockets)?;
         let listening = programs
             .into_iter()
-            .map(|program| Listening::bind(&sockets, program))
+            .map(|program| Listening::bind(sockets.path(), program))
             .collect::<std::io::Result<Vec<_>>>()?;
         let directory: Directory = listening
             .iter()

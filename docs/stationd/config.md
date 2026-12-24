@@ -174,7 +174,7 @@ so.
 | --- | --- | --- | --- |
 | `station.id` | station ID | required | The station ID, at which the node answers and from which it calls. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing, and the station then has a new host key each time it starts.  `messagesd.storage` can put the messages somewhere else. |
-| `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts (stationd). |
+| `station.sockets` | path | `sockets` beside this file | The directory of the Unix-domain sockets on which the station's services answer.  stationd makes it, open to its own user alone, and makes each service's socket in it when it starts.  Two stationds cannot share one: the second does not start (stationd). |
 | `station.ctext` | string | `""` | The connect text sent to a caller (ubbnode). |
 | `station.info` | string | `""` | What the `INFO` command shows (ubbnode). |
 | `station.locator` | string | `""` | The Maidenhead locator, which the web interface reports (webd). |

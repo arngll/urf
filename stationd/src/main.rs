@@ -23,6 +23,7 @@ use internet_utils::station_socket::Directory;
 use stationd::handlers::Handlers;
 use stationd::listening::Listening;
 use stationd::shutdown::{self, Shutdown};
+use stationd::sockets::Locked;
 use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
 use urf::config::programs::CommandLine;
@@ -66,6 +67,7 @@ fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
 
 fn services(
     sc: &urf::config::Config,
+    socket_dir: &Locked,
     config_path: &Path,
     ttylink: Option<Address>,
     station: Station,
@@ -86,7 +88,6 @@ fn services(
         config: None,
         takes_descriptors: false,
     };
-    let sockets = sc.storage.socket_dir();
     let chatd = sc
         .chatd_stanza()
         .map(|stanza| {
@@ -114,8 +115,9 @@ fn services(
         .transpose()?;
     let programs = [userd, messagesd].into_iter().chain(chatd).chain(webd).collect();
     let elsewhere = packetd.into_iter().chain(ttylink);
-    Services::bind(&sockets, programs, elsewhere, &sc.telemetry, station)
-        .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
+    Services::bind(socket_dir, programs, elsewhere, &sc.telemetry, station).with_context(|| {
+        format!("cannot make the services' sockets in {}", socket_dir.path().display())
+    })
 }
 
 fn lsockemud(
@@ -126,10 +128,6 @@ fn lsockemud(
     let Some((lsockemud, packetd)) = sc.lsockemud.as_ref().zip(packetd) else { return Ok(None) };
     let stanza = lsockemud.stanza(&packetd.control);
     Ok(Some(services.client("lsockemud", beside("lsockemud")?, stanza)))
-}
-
-fn ttylink_socket(sc: &urf::config::Config) -> std::io::Result<PathBuf> {
-    std::path::absolute(sc.storage.socket_dir().join("ttylink.sock"))
 }
 
 fn named(programs: Vec<(&'static str, &CommandLine)>) -> anyhow::Result<Vec<Program>> {
@@ -260,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
     let sc = invocation.load()?;
     let sc: &urf::config::Config = &sc;
     let config_path = std::path::absolute(&invocation.config_path)?;
+    let socket_dir = Locked::open(&sc.storage.socket_dir())?;
 
     let _telemetry = urf::telemetry::init("stationd", &sc.telemetry)?;
 
@@ -275,22 +274,18 @@ async fn main() -> anyhow::Result<()> {
     let sockets = packetd_sockets(sc, &destinations)?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
     let mut clients_of_packetd = named(sc.programs.clients_of_packetd())?;
-    let ttylink = destinations.ttylink().map(|port| anyhow::Ok((port, ttylink_socket(sc)?)));
-    let ttylink = ttylink.transpose()?;
+    let ttylink = destinations.ttylink().map(|port| (port, socket_dir.path().join("ttylink.sock")));
     let station = Station { started: jiff::Timestamp::now() };
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
-    let services = services(sc, &config_path, ttylink_at, station)?;
+    let services = services(sc, &socket_dir, &config_path, ttylink_at, station)?;
     clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())
             .with_context(|| format!("cannot serve TTY-Link on {}", path.display()))?;
     }
-    let certificate = internet_utils::tls::certificate(
-        sc.tls.as_ref(),
-        &my_id.to_string(),
-        &sc.storage.socket_dir(),
-    )
-    .context("TLS configuration error")?;
+    let certificate =
+        internet_utils::tls::certificate(sc.tls.as_ref(), &my_id.to_string(), socket_dir.path())
+            .context("TLS configuration error")?;
     stationd::host_key::prepare(sc)?;
     let chatd = chatd(&services);
     let webd = services.passer(Service::Webd);
