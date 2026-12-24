@@ -67,6 +67,8 @@ The workspace's crates, from the bottom:
   process.
 * `ftp`, `sftp`: the servers that give a client the message store as
   read-only files.  stationd runs both, `sftp` over its SSH.
+* `isp`: the gateway that exchanges the station's mail with an Internet
+  provider by SMTP and POP3, which stationd runs too.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio

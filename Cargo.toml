@@ -20,6 +20,7 @@ members = [
   "imap",
   "internet-utils",
   "ipgated",
+  "isp",
   "kissemud",
   "librax25",
   "librax25/testkit",
@@ -161,6 +162,7 @@ unicode-width = "0.2"
 urf = { path = "urf" }
 urf-ftp = { path = "ftp" }
 urf-imap = { path = "imap" }
+urf-isp = { path = "isp" }
 urf-nntp = { path = "nntp" }
 urf-pop3 = { path = "pop3" }
 urf-protocol = { path = "urf/protocol" }

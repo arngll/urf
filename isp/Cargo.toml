@@ -1,0 +1,37 @@
+[package]
+name = "urf-isp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The gateway that exchanges the station's mail with an Internet provider by SMTP and POP3"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+internet-utils.workspace = true
+jiff.workspace = true
+log.workspace = true
+mail-builder.workspace = true
+mail-parser.workspace = true
+rustls.workspace = true
+rustls-pki-types = { workspace = true, features = ["std"] }
+smtp-proto.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+webpki-roots.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+urf = { workspace = true, features = ["test-util"] }

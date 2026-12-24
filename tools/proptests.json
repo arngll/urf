@@ -786,9 +786,9 @@
   "ubbnode/src/program.rs::Mode": {
     "not_a_codec": "parse reads the command line stationd started the program with, not bytes from a station or a client"
   },
-  "stationd/src/isp/pop3_client.rs::ReceivedEmail": {
+  "isp/src/pop3_client.rs::ReceivedEmail": {
     "decode_only": "parse reads mail fetched from the ISP's POP3 server, which nothing here writes back",
-    "never_panics": "stationd::bin/stationd isp::pop3_client::tests::properties::any_text_is_a_received_email"
+    "never_panics": "urf-isp pop3_client::tests::properties::any_text_is_a_received_email"
   },
   "telnet/src/codec.rs::Decode": {
     "round_trip": "urf-telnet codec::tests::properties::data_with_its_iacs_doubled_decodes_to_itself",

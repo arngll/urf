@@ -18,11 +18,7 @@ form_urlencoded.workspace = true
 bitflags.workspace = true
 http.workspace = true
 winnow.workspace = true
-smtp-proto.workspace = true
-mail-parser.workspace = true
-base64.workspace = true
 tokio-rustls.workspace = true
-rustls.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 strum = { workspace = true, features = ["derive"] }
@@ -47,15 +43,13 @@ rustix = { workspace = true }
 urf.workspace = true
 urf-ftp.workspace = true
 urf-imap.workspace = true
+urf-isp.workspace = true
 urf-nntp.workspace = true
 urf-pop3.workspace = true
 urf-sftp.workspace = true
 urf-smtp.workspace = true
 urf-telnet.workspace = true
 urf-term.workspace = true
-webpki-roots.workspace = true
-rustls-pki-types = { workspace = true, features = ["std"] }
-mail-builder.workspace = true
 
 anyhow = { workspace = true }
 async-channel.workspace = true
@@ -66,8 +60,8 @@ loom = "0.7.2"
 
 [dev-dependencies]
 russh-sftp.workspace = true
+rustls-pki-types = { workspace = true, features = ["std"] }
 proptest = { workspace = true }
-rusqlite = { workspace = true }
 rcgen.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
