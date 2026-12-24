@@ -4,9 +4,10 @@
 //!
 //! ax25ipd's job: packetd speaks to a modem over `modem.proto`, and a
 //! station whose "radio" is the Internet needs one that moves frames
-//! in UDP datagrams instead of audio.  Each channel here is one peer,
-//! a host and port; a frame transmitted on the channel goes to the
-//! peer, and a datagram from the peer is a frame received on it.
+//! in UDP datagrams instead of audio.  Each channel here has one peer
+//! or several, each a host and port; a frame transmitted on the channel
+//! goes to the peer its next station is at, or to all of them, and a
+//! datagram from a peer is a frame received on it.
 //!
 //! The wire form is LinBPQ's and ax25ipd's: the frame's bytes, then a
 //! two-byte CRC-16/X.25 trailer, low byte first.  The trailer is
@@ -45,8 +46,8 @@ use std::fmt::Display;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use clap::Parser;
@@ -71,6 +72,7 @@ use urf::retry::Backoff;
 
 use modem::modem_server::{Modem, ModemServer};
 use peer::{NameLookup, SystemResolver};
+use routes::{Routes, Station};
 
 #[path = "axinetd/peer.rs"]
 mod peer;
@@ -186,7 +188,7 @@ struct Args {
     #[arg(long, default_value = "0.0.0.0:10093")]
     bind: SocketAddr,
 
-    /// A channel and its UDP peer, as `name=host:port`.  Every frame
+    /// A channel and a UDP peer on it, as `name=host:port`.  A frame
     /// transmitted on the channel goes to the peer, and every datagram
     /// from the peer is a frame received on the channel.
     #[arg(long = "peer", value_parser = parse_channel::<peer::Address>)]
@@ -216,7 +218,7 @@ struct Args {
 }
 
 impl Args {
-    /// Every channel the arguments name, and how its peer is reached.
+    /// Every channel the arguments name, and how a peer is reached.
     fn channels(&self) -> Vec<(String, Reach)> {
         fn reached<T: Clone>(
             named: &[(String, T)],
@@ -241,7 +243,7 @@ where
     named(text, "name=host:port", "host:port")
 }
 
-/// Where a channel's peer is reached.
+/// Where a peer is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reach {
     /// Datagrams to and from this address.
@@ -274,7 +276,7 @@ impl Side {
     }
 }
 
-/// How a channel sends to its peer.
+/// How a channel sends to a peer.
 enum Peer {
     Udp(watch::Receiver<Option<SocketAddr>>),
     /// The stream task writes what is put here while it holds a
@@ -302,10 +304,29 @@ impl Peer {
     }
 }
 
-/// A channel: the peer it is, and what has been received on it.
+/// A channel: the peers on it, and what has been received on it.
 struct Channel {
-    peer: Peer,
+    peers: Vec<Peer>,
+    reception: Arc<Reception>,
+}
+
+struct Reception {
+    channel: String,
+    routes: Mutex<Routes<usize>>,
     received: broadcast::Sender<modem::Frame>,
+}
+
+impl Reception {
+    fn routes(&self) -> MutexGuard<'_, Routes<usize>> {
+        self.routes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn heard(&self, frame: &[u8], from: usize) {
+        self.routes().heard(frame, from);
+        // No listeners is not an error: a peer may talk before
+        // packetd is up.
+        let _ = self.received.send(heard(&self.channel, frame));
+    }
 }
 
 /// A frame heard on `channel`.
@@ -320,8 +341,53 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
     }
 }
 
+impl Channel {
+    async fn start(
+        name: &str,
+        reaches: &[&Reach],
+        socket: Option<&Arc<UdpSocket>>,
+        listeners: &mut Listeners,
+        names: &Arc<dyn NameLookup>,
+    ) -> std::io::Result<Self> {
+        let routes = Routes::new((0..reaches.len()).map(|peer| (Station::Any, peer)));
+        let (received, _) = broadcast::channel(CHANNEL_DEPTH);
+        let reception =
+            Arc::new(Reception { channel: name.to_owned(), routes: Mutex::new(routes), received });
+        let mut peers = Vec::with_capacity(reaches.len());
+        for reach in reaches {
+            let peer = match reach {
+                Reach::Udp(peer) => {
+                    let socket =
+                        socket.ok_or_else(|| std::io::Error::other("no UDP socket is bound"))?;
+                    Peer::Udp(peer::follow(name, peer, socket.local_addr()?, names))
+                }
+                Reach::Tcp(side, framing) => {
+                    let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
+                    let connected = Arc::new(AtomicBool::new(false));
+                    tokio::spawn(stream(
+                        side.connecting(name, listeners, names).await?,
+                        *framing,
+                        pending,
+                        Arc::clone(&connected),
+                        Arc::clone(&reception),
+                        peers.len(),
+                    ));
+                    Peer::Tcp { outbox, connected, framing: *framing }
+                }
+            };
+            peers.push(peer);
+        }
+        Ok(Self { peers, reception })
+    }
+
+    fn udp_addresses(&self) -> impl Iterator<Item = (usize, SocketAddr)> + Clone {
+        let addresses = self.peers.iter().map(Peer::udp_address).enumerate();
+        addresses.filter_map(|(peer, address)| Some((peer, address?)))
+    }
+}
+
 struct Axinetd {
-    /// Bound when any channel's peer is reached by UDP.
+    /// Bound when any peer is reached by UDP.
     socket: Option<Arc<UdpSocket>>,
     channels: BTreeMap<String, Channel>,
     listeners: Listeners,
@@ -380,31 +446,18 @@ impl Axinetd {
             listeners.add("udp", socket.local_addr()?);
         }
         let socket = socket.map(Arc::new);
-        let mut built = BTreeMap::new();
+        let mut by_channel: BTreeMap<&String, Vec<&Reach>> = BTreeMap::new();
         for (name, reach) in channels {
-            let (received, _) = broadcast::channel(CHANNEL_DEPTH);
-            let peer = match reach {
-                Reach::Udp(peer) => {
-                    let socket = socket
-                        .as_ref()
-                        .ok_or_else(|| std::io::Error::other("no UDP socket is bound"))?;
-                    Peer::Udp(peer::follow(name, peer, socket.local_addr()?, &names))
-                }
-                Reach::Tcp(side, framing) => {
-                    let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
-                    let connected = Arc::new(AtomicBool::new(false));
-                    tokio::spawn(stream(
-                        name.clone(),
-                        side.connecting(name, &mut listeners, &names).await?,
-                        *framing,
-                        pending,
-                        Arc::clone(&connected),
-                        received.clone(),
-                    ));
-                    Peer::Tcp { outbox, connected, framing: *framing }
-                }
-            };
-            built.insert(name.clone(), Channel { peer, received });
+            let reaches = by_channel.entry(name).or_default();
+            if !reaches.contains(&reach) {
+                reaches.push(reach);
+            }
+        }
+        let mut built = BTreeMap::new();
+        for (name, reaches) in by_channel {
+            let channel =
+                Channel::start(name, &reaches, socket.as_ref(), &mut listeners, &names).await?;
+            built.insert(name.clone(), channel);
         }
         let this = Arc::new(Self { socket, channels: built, listeners, mtu });
         if let Some(socket) = &this.socket {
@@ -433,21 +486,75 @@ impl Axinetd {
                     return;
                 }
             };
-            let peers = self
-                .channels
-                .iter()
-                .filter_map(|(name, channel)| Some(((name, channel), channel.peer.udp_address()?)));
-            let Some((name, channel)) = peer::sender_of(from, peers) else {
+            let peers = self.channels.values().flat_map(|channel| {
+                channel.udp_addresses().map(move |(peer, address)| ((channel, peer), address))
+            });
+            let Some((channel, peer)) = peer::sender_of(from, peers) else {
                 tracing::debug!(%from, "a datagram from nobody peered");
                 continue;
             };
             let Some(frame) = frame_in(&buf[..len]) else {
-                tracing::trace!(channel = %name, %from, len, "not a frame");
+                let channel = &channel.reception.channel;
+                tracing::trace!(%channel, %from, len, "not a frame");
                 continue;
             };
-            // No listeners is not an error: a peer may talk before
-            // packetd is up.
-            let _ = channel.received.send(heard(name, frame));
+            channel.reception.heard(frame, peer);
+        }
+    }
+
+    async fn send(&self, peer: &Peer, frame: &[u8]) -> Result<(), String> {
+        let framing = peer.framing();
+        let framed = framing.body(frame);
+        if framed.len() > self.mtu {
+            return Err(format!(
+                "{} bytes with {}, and the peer reads {}",
+                framed.len(),
+                framing.adds(),
+                self.mtu
+            ));
+        }
+        match peer {
+            Peer::Udp(address) => {
+                let socket = self.socket.as_ref().ok_or("no UDP socket is bound")?;
+                let address = (*address.borrow()).ok_or("the peer's address is not known")?;
+                socket.send_to(&framed, address).await.map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Peer::Tcp { outbox, connected, .. } => {
+                if !connected.load(Ordering::SeqCst) {
+                    return Err("the TCP peer is not connected".into());
+                }
+                outbox
+                    .try_send(fended(&framed))
+                    .map_err(|_| "the TCP peer is not keeping up".to_owned())
+            }
+        }
+    }
+
+    async fn send_on(&self, channel: &Channel, frame: &[u8]) -> Result<(), String> {
+        let peers = channel.reception.routes().addresses_for(frame);
+        let mut addresses = Vec::new();
+        let mut taken = false;
+        let mut refusal = None;
+        for peer in peers.into_iter().map(|peer| &channel.peers[peer]) {
+            if let Some(address) = peer.udp_address() {
+                if addresses.contains(&address) {
+                    continue;
+                }
+                addresses.push(address);
+            }
+            match self.send(peer, frame).await {
+                Ok(()) => taken = true,
+                Err(error) => {
+                    let channel = &channel.reception.channel;
+                    tracing::debug!(%channel, %error, "a peer was not sent a frame");
+                    refusal.get_or_insert(error);
+                }
+            }
+        }
+        match refusal {
+            Some(error) if !taken => Err(error),
+            _ => Ok(()),
         }
     }
 }
@@ -457,13 +564,14 @@ impl Axinetd {
 /// while there was none is dropped when one is made: those frames were
 /// refused, and anything left was for a connection that has gone.
 async fn stream(
-    name: String,
     connecting: Connecting,
     framing: Framing,
     mut outbox: mpsc::Receiver<Vec<u8>>,
     connected: Arc<AtomicBool>,
-    received: broadcast::Sender<modem::Frame>,
+    reception: Arc<Reception>,
+    peer: usize,
 ) {
+    let name = &reception.channel;
     let mut backoff = Backoff::spread(FIRST_RECONNECT, RECONNECT);
     loop {
         let stream = match connecting.next().await {
@@ -483,9 +591,7 @@ async fn stream(
         loop {
             tokio::select! {
                 frame = frames.next() => match frame {
-                    Some(Ok(frame)) => {
-                        let _ = received.send(heard(&name, &frame));
-                    }
+                    Some(Ok(frame)) => reception.heard(&frame, peer),
                     Some(Err(_)) | None => break,
                 },
                 out = outbox.recv() => match out {
@@ -511,7 +617,7 @@ impl Modem for Axinetd {
         &self,
         _: Request<modem::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        let mut subscriptions = self.channels.values().map(|c| c.received.subscribe());
+        let mut subscriptions = self.channels.values().map(|c| c.reception.received.subscribe());
         // At least one channel, by construction: a peer is required.
         let first = subscriptions.next().expect("a peer is required");
         let stream = every_channel(first, subscriptions).map(Ok);
@@ -526,38 +632,9 @@ impl Modem for Axinetd {
         let Some(channel) = self.channels.get(&request.channel) else {
             return Ok(refused(unknown_channel(&request.channel)));
         };
-        let framing = channel.peer.framing();
-        let framed = framing.body(&request.payload);
-        if framed.len() > self.mtu {
-            return Ok(refused(format!(
-                "{} bytes with {}, and the peer reads {}",
-                framed.len(),
-                framing.adds(),
-                self.mtu
-            )));
-        }
-        match &channel.peer {
-            Peer::Udp(address) => {
-                let Some(socket) = &self.socket else {
-                    return Ok(refused("no UDP socket is bound".into()));
-                };
-                let Some(addr) = *address.borrow() else {
-                    return Ok(refused("the peer's address is not known".into()));
-                };
-                match socket.send_to(&framed, addr).await {
-                    Ok(_) => Ok(accepted()),
-                    Err(e) => Ok(refused(e.to_string())),
-                }
-            }
-            Peer::Tcp { outbox, connected, .. } => {
-                if !connected.load(Ordering::SeqCst) {
-                    return Ok(refused("the TCP peer is not connected".into()));
-                }
-                match outbox.try_send(fended(&framed)) {
-                    Ok(()) => Ok(accepted()),
-                    Err(_) => Ok(refused("the TCP peer is not keeping up".into())),
-                }
-            }
+        match self.send_on(channel, &request.payload).await {
+            Ok(()) => Ok(accepted()),
+            Err(error) => Ok(refused(error)),
         }
     }
 

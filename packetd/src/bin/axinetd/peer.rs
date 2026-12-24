@@ -178,6 +178,6 @@ pub(crate) fn sender_of<T>(
         return Some(peer);
     }
     let mut at_its_address = peers.filter(|(_, addr)| addr.ip() == src.ip());
-    let (peer, _) = at_its_address.next()?;
-    if at_its_address.next().is_some() { None } else { Some(peer) }
+    let (peer, address) = at_its_address.next()?;
+    if at_its_address.any(|(_, other)| other != address) { None } else { Some(peer) }
 }

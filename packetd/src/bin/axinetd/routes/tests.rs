@@ -186,8 +186,7 @@ mod properties {
 
     fn heard() -> impl Strategy<Value = Vec<Heard>> {
         let via = prop::collection::vec((station(), any::<bool>()), 0..3);
-        let one =
-            (station(), via, address()).prop_map(|(src, via, from)| Heard { src, via, from });
+        let one = (station(), via, address()).prop_map(|(src, via, from)| Heard { src, via, from });
         prop::collection::vec(one, 0..12)
     }
 

@@ -1,5 +1,79 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use urf::codec::ax25::Addressed;
+use urf::types::station::{self, Callsign, Id, Pattern};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Station {
+    Any,
+    Named(Pattern),
+}
+
+impl FromStr for Station {
+    type Err = station::Error;
+
+    fn from_str(text: &str) -> Result<Self, station::Error> {
+        if text == "*" {
+            return Ok(Self::Any);
+        }
+        if text.contains('-') {
+            return Ok(Self::Named(Id::parse(text)?.into()));
+        }
+        Ok(Self::Named(Pattern { callsign: Callsign::new(text)?, ssid: None }))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Routes<A> {
+    named: HashMap<Pattern, A>,
+    learned: HashMap<Id, A>,
+    addresses: Vec<A>,
+}
+
+impl<A: Copy + Eq> Routes<A> {
+    pub(crate) fn new(routes: impl IntoIterator<Item = (Station, A)>) -> Self {
+        let mut named = HashMap::new();
+        let mut addresses = Vec::new();
+        for (station, address) in routes {
+            if let Station::Named(pattern) = station {
+                named.insert(pattern, address);
+            }
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        Self { named, learned: HashMap::new(), addresses }
+    }
+
+    pub(crate) fn heard(&mut self, frame: &[u8], from: A) {
+        let Ok(frame) = Addressed::parse(frame) else { return };
+        let path = frame.path();
+        let repeaters = path.hops().filter(|&(_, repeated)| repeated).map(|(id, _)| id);
+        for id in std::iter::once(*path.src_id()).chain(repeaters) {
+            if self.named(id).is_none() {
+                self.learned.insert(id, from);
+            }
+        }
+    }
+
+    pub(crate) fn addresses_for(&self, frame: &[u8]) -> Vec<A> {
+        let next = Addressed::parse(frame).ok().map(|frame| frame.path().next_hop());
+        let known = next.and_then(|id| self.named(id).or_else(|| self.learned.get(&id).copied()));
+        match known {
+            Some(address) => vec![address],
+            None => self.addresses.clone(),
+        }
+    }
+
+    fn named(&self, id: Id) -> Option<A> {
+        let every_ssid = Pattern { callsign: id.callsign(), ssid: None };
+        self.named.get(&id.into()).or_else(|| self.named.get(&every_ssid)).copied()
+    }
+}
+
 #[cfg(test)]
 #[path = "routes/tests.rs"]
 mod tests;
