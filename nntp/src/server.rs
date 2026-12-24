@@ -2,6 +2,8 @@
 
 //! NNTP TCP server — async wiring for the NNTP state machine.
 
+use std::ops::ControlFlow;
+
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use internet_utils::wire;
@@ -45,10 +47,9 @@ where
     while let Some(result) = conn.lines.next().await {
         let line = result?;
         for action in conn.session.process_line(&line, conn.clock.now()) {
-            if action == Response::Close {
+            if conn.respond(action).await?.is_break() {
                 return Ok(conn.lines.flush().await?);
             }
-            conn.respond(action).await?;
         }
     }
     Ok(())
@@ -83,35 +84,46 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         }
     }
 
-    async fn respond(&mut self, response: Response) -> Result<(), Error> {
+    async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
         match response {
-            Response::Reply(text) => Ok(self.line(&text).await?),
-            Response::VerifyAuth { call, password } => self.verify_auth(&call, &password).await,
-            Response::FetchGroup(group) => self.fetch_group(&group).await,
+            Response::Reply(text) => self.line(&text).await?,
+            Response::VerifyAuth { call, password } => {
+                return self.verify_auth(&call, &password).await;
+            }
+            Response::FetchGroup(group) => self.fetch_group(&group).await?,
             Response::FetchArticle { msg_id, parts, article_num } => {
-                self.fetch_article(msg_id, parts, article_num).await
+                self.fetch_article(msg_id, parts, article_num).await?;
             }
             Response::FetchRange { category, low, high, listing } => {
-                self.fetch_range(&category, low..=high, &listing).await
+                self.fetch_range(&category, low..=high, &listing).await?;
             }
             Response::FetchListing { msg_id, listing } => {
-                self.fetch_listing(msg_id, &listing).await
+                self.fetch_listing(msg_id, &listing).await?;
             }
-            Response::PostMessage(posting) => self.post(*posting).await,
-            Response::ListGroups { list, wildmat } => self.list_groups(list, &wildmat).await,
-            Response::FetchNewNews { wildmat, since } => self.new_news(&wildmat, since).await,
-            Response::Close => Ok(()),
+            Response::PostMessage(posting) => self.post(*posting).await?,
+            Response::ListGroups { list, wildmat } => self.list_groups(list, &wildmat).await?,
+            Response::FetchNewNews { wildmat, since } => self.new_news(&wildmat, since).await?,
+            Response::Close => return Ok(ControlFlow::Break(())),
         }
+        Ok(ControlFlow::Continue(()))
     }
 
     async fn verify_auth(
         &mut self,
         operator: &station::Callsign,
         password: &str,
-    ) -> Result<(), Error> {
-        let accepted = self.auth.log_in("NNTP", operator, password).await.is_ok();
-        let confirmed = self.session.confirm_auth(accepted.then_some(operator));
-        Ok(send_nntp_replies(&mut self.lines, &confirmed).await?)
+    ) -> Result<ControlFlow<()>, Error> {
+        let proved = match self.auth.log_in("NNTP", operator, password).await {
+            Ok(_) => Some(operator),
+            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => None,
+            Err(auth::Refused::Unavailable) => {
+                self.line(UNAVAILABLE).await?;
+                return Ok(ControlFlow::Break(()));
+            }
+        };
+        let confirmed = self.session.confirm_auth(proved);
+        send_nntp_replies(&mut self.lines, &confirmed).await?;
+        Ok(ControlFlow::Continue(()))
     }
 
     async fn fetch_group(&mut self, category: &message::Recipient) -> Result<(), Error> {

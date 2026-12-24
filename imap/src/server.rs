@@ -5,6 +5,7 @@
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::body::{BasicFields, Body, BodyStructure, SpecificFields};
@@ -88,12 +89,17 @@ pub async fn serve(
                         conn.server
                             .enqueue_status(Status::bye(None, "Server logging out").unwrap());
                         let completed = Status::ok(Some(tag), None, "LOGOUT completed").unwrap();
-                        let last = conn.server.enqueue_status(completed.into_static());
-                        send_through(&mut stream, &mut conn.server, last).await;
+                        let last = conn.server.enqueue_status(completed);
+                        send_through(last, &mut stream, &mut conn.server).await;
                         return Ok(());
                     }
                     CommandBody::Login { username, password } => {
-                        conn.login(tag, username.as_ref(), password.declassify().as_ref()).await;
+                        let password = password.declassify();
+                        let answered = conn.login(tag, username.as_ref(), password.as_ref()).await;
+                        if let ControlFlow::Break(last) = answered {
+                            send_through(last, &mut stream, &mut conn.server).await;
+                            return Ok(());
+                        }
                     }
                     body => conn.mailbox_command(tag, body),
                 }
@@ -222,24 +228,37 @@ impl Connection<'_> {
         writable
     }
 
-    async fn login(&mut self, tag: Tag, username: &[u8], password: &[u8]) {
+    async fn login(
+        &mut self,
+        tag: Tag,
+        username: &[u8],
+        password: &[u8],
+    ) -> ControlFlow<ResponseHandle> {
         if self.session.is_authenticated() {
             enqueue_bad(&mut self.server, tag, "Already authenticated");
-            return;
+            return ControlFlow::Continue(());
         }
         let user = std::str::from_utf8(username).unwrap_or("");
         let pass = std::str::from_utf8(password).unwrap_or("");
         let Ok(operator) = station::Callsign::new(user) else {
             log::info!("IMAP: auth failed for {user}");
             enqueue_no(&mut self.server, tag, "LOGIN failed");
-            return;
+            return ControlFlow::Continue(());
         };
-        if let Ok(login) = self.auth.log_in("IMAP", &operator, pass).await {
-            self.session.authenticate(operator, login);
-            enqueue_ok(&mut self.server, tag, "LOGIN completed");
-        } else {
-            enqueue_no(&mut self.server, tag, "LOGIN failed");
+        match self.auth.log_in("IMAP", &operator, pass).await {
+            Ok(login) => {
+                self.session.authenticate(operator, login);
+                enqueue_ok(&mut self.server, tag, "LOGIN completed");
+            }
+            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+                enqueue_no(&mut self.server, tag, "LOGIN failed");
+            }
+            Err(auth::Refused::Unavailable) => {
+                let bye = Status::bye(None, "Service not available").unwrap();
+                return ControlFlow::Break(self.server.enqueue_status(bye));
+            }
         }
+        ControlFlow::Continue(())
     }
 
     fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
@@ -608,12 +627,15 @@ fn enqueue_bad(
     server.enqueue_status(Status::bad(Some(tag), None, text).unwrap().into_static());
 }
 
-async fn send_through(stream: &mut Stream, server: &mut Server, last: ResponseHandle) {
-    while let Ok(event) = stream.next(&mut *server).await {
-        if matches!(event, Event::ResponseSent { handle, .. } if handle == last) {
-            return;
+async fn send_through(last: ResponseHandle, stream: &mut Stream, server: &mut Server) {
+    loop {
+        match stream.next(&mut *server).await {
+            Ok(Event::ResponseSent { handle, .. }) if handle == last => break,
+            Ok(_) => {}
+            Err(_) => return,
         }
     }
+    let _ = stream.flush().await;
 }
 
 // ── Mailbox helpers ─────────────────────────────────────────────

@@ -165,6 +165,10 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 framed.get_mut().write_all(b"Invalid password\r\n").await?;
                 return Ok(());
             }
+            Err(userd_client::auth::Refused::Unavailable) => {
+                framed.get_mut().write_all(b"Service not available\r\n").await?;
+                return Ok(());
+            }
         }
     }
 

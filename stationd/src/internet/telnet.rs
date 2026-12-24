@@ -175,6 +175,10 @@ where
             Err(Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
+            Err(Refused::Unavailable) => {
+                telnet.write_raw(b"The station cannot log anyone in now.\r\n").await?;
+                return Err(std::io::Error::other("userd did not answer the login").into());
+            }
         }
         telnet.write_raw(LOGIN_PROMPT).await?;
     }

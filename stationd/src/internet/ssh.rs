@@ -12,7 +12,7 @@ use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use internet_utils::serve;
 use urf::circuit::{Circuit, pair, pump};
 use urf::types::station;
-use userd_client::auth::{AuthService, Flags};
+use userd_client::auth::{AuthService, Flags, Refused};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HostKeyError {
@@ -151,7 +151,10 @@ impl russh::server::Handler for Caller {
         }
         match self.listener.auth.log_in("SSH", &operator, password).await {
             Ok(_) => Ok(self.accepted(operator)),
-            Err(_) => Ok(Auth::Reject { partial_success: false, proceed_with_methods: None }),
+            Err(Refused::WrongPassword | Refused::Disabled) => {
+                Ok(Auth::Reject { partial_success: false, proceed_with_methods: None })
+            }
+            Err(Refused::Unavailable) => Err(russh::Error::Disconnect),
         }
     }
 

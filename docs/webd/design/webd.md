@@ -150,9 +150,10 @@ When a service does not answer, only the pages that need it fail.  They
 answer 503, and the log says which service was asked and what went
 wrong.  The home, users, streams and statistics pages say how many are
 connected or who they are, so they need `userd`; what packetd is doing is
-text in a page, which says that packetd is out of reach.  A login that
-`userd` does not answer is refused as if the password were wrong,
-because the client library does not tell the two apart.  The clients
+text in a page, which says that packetd is out of reach.  A login needs
+`userd` too.  While it does not answer, the pages that ask for a login
+answer 503 instead of asking the browser for the password again, and
+webmail's login page says that nobody can log in now.  The clients
 connect again by themselves, so the pages work again when the service
 does.
 

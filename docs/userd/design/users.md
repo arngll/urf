@@ -168,14 +168,26 @@ while `userd` restarts waits until the new one takes it.  The client
 waits 30 seconds for a reply.  After that, or if there is nothing at the
 socket, the request has failed.
 
-A login fails if `userd` cannot be asked: the user is told that the
-password is wrong, and the log gives the real reason.  The questions
-that decide whether to ask for a proof are answered so that nobody gets
-in unproved.  A user is taken to have a password, and to be disabled,
-and not to be sysop.  A caller who arrives while `userd` cannot answer
-is therefore turned away.  A program that asked for a profile, the
-flags, the keys or the White Pages gets an error, reported in the same
-way as an error in a store.
+A login fails if `userd` cannot be asked, and the client library reports
+that separately from a wrong password (`auth::Refused`).  Nothing is
+wrong with the user's password, and a user who was told otherwise would
+try others or ask for a new one.  Each program answers in the way its
+protocol has.  The sysop's web pages and webmail answer 503.  The mail
+protocols and FTP send the reply for a service that is not available and
+close the connection
+([handlers](../../stationd/design/handlers.md)).  Telnet says that the
+station cannot log anyone in now, and hangs up.  SSH hangs up without a
+word if `userd` stops answering during the login.  If it did not answer
+before that, when the SSH server asks whether the user is `KEY_ONLY`,
+the password is refused as a wrong one is.  The log gives the reason in
+every case.
+
+The questions that decide whether to ask for a proof are answered so
+that nobody gets in unproved.  A user is taken to have a password, and
+to be disabled, and not to be sysop.  A caller who arrives while `userd`
+cannot answer is therefore turned away.  A program that asked for a
+profile, the flags, the keys or the White Pages gets an error, reported
+in the same way as an error in a store.
 
 Everything but the SRP exchanges is in the files, so a `userd` that
 restarts loses nothing else.  A user whose challenge was issued by the

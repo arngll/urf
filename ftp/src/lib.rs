@@ -19,6 +19,7 @@ use std::fmt::{self, Debug, Display, Formatter};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::RangeInclusive;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -27,7 +28,9 @@ use async_trait::async_trait;
 use libunftp::options::{Binder, FtpsRequired};
 use libunftp::{Server, ServerBuilder};
 use rand::seq::IteratorRandom;
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpSocket, TcpStream};
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use unftp_core::auth::{
@@ -37,6 +40,7 @@ use unftp_core::auth::{
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
 use internet_utils::files;
+use internet_utils::services;
 use messagesd_client::message;
 
 use urf::types::station;
@@ -73,6 +77,7 @@ impl UserDetail for User {}
 /// Authenticates FTP users against the station's auth service.
 pub(crate) struct Auth {
     auth: auth::AuthService,
+    away: CancellationToken,
 }
 
 impl Debug for Auth {
@@ -94,7 +99,13 @@ impl Authenticator for Auth {
         };
         match self.auth.log_in("FTP", &operator, password).await {
             Ok(_) => Ok(Principal { username: username.to_ascii_uppercase() }),
-            Err(_) => Err(AuthenticationError::BadPassword),
+            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+                Err(AuthenticationError::BadPassword)
+            }
+            Err(auth::Refused::Unavailable) => {
+                self.away.cancel();
+                std::future::pending().await
+            }
         }
     }
 }
@@ -352,17 +363,36 @@ pub async fn serve(
     messages: message::Handle,
 ) -> Result<(), io::Error> {
     let transfers = TaskTracker::new();
+    let away = CancellationToken::new();
+    let client = duplicate(&stream)?;
+    let auth = Auth { auth, away: away.clone() };
     let server = server(messages, node_id, auth, passive_ports, tls, transfers.clone())?;
-    let served = server.service(stream).await.map_err(|e| io::Error::other(e.to_string()));
+    let served = tokio::select! {
+        served = server.service(stream) => served.map_err(|e| io::Error::other(e.to_string())),
+        () = away.cancelled() => return hang_up(client, tls).await,
+    };
+    drop(client);
     transfers.close();
     transfers.wait().await;
     served
 }
 
+fn duplicate(stream: &TcpStream) -> io::Result<TcpStream> {
+    let duplicate = stream.as_fd().try_clone_to_owned()?;
+    TcpStream::from_std(duplicate.into())
+}
+
+async fn hang_up(mut client: TcpStream, tls: Option<&TlsState>) -> io::Result<()> {
+    match tls {
+        Some(_) => client.shutdown().await,
+        None => services::turn_away(client, UNAVAILABLE).await,
+    }
+}
+
 fn server(
     messages: message::Handle,
     node_id: station::Id,
-    auth: auth::AuthService,
+    auth: Auth,
     passive_ports: (u16, u16),
     tls: Option<&TlsState>,
     transfers: TaskTracker,
@@ -373,7 +403,7 @@ fn server(
         }),
         Arc::new(UserProvider),
     )
-    .authenticator(Arc::new(Auth { auth }))
+    .authenticator(Arc::new(auth))
     .passive_ports(passive_ports.0..=passive_ports.1)
     .binder(PassivePorts)
     .greeting("ubb BBS FTP server ready");

@@ -410,8 +410,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
-                    let accepted = self.auth.log_in("SMTP", operator, password).await.is_ok();
-                    let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
+                    let proved = match self.auth.log_in("SMTP", operator, password).await {
+                        Ok(_) => Some(operator),
+                        Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => None,
+                        Err(auth::Refused::Unavailable) => {
+                            self.lines.line(&unavailable(self.node_id)).await?;
+                            return Ok(ControlFlow::Break(()));
+                        }
+                    };
+                    let confirm_actions = self.session.confirm_auth(proved);
                     send_smtp_responses(&mut self.lines, &confirm_actions).await?;
                 }
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {

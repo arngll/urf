@@ -277,6 +277,8 @@ impl Session {
 
 // --- Server wiring ---
 
+use std::ops::ControlFlow;
+
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use urf::types::station;
@@ -318,7 +320,9 @@ where
                     }
                 }
                 Response::FetchMailbox { call, password } => {
-                    conn.login(call, &password).await?;
+                    if conn.login(call, &password).await?.is_break() {
+                        return Ok(conn.lines.flush().await?);
+                    }
                 }
                 Response::RetrieveMessage(id) => conn.retrieve(id, None).await?,
                 Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
@@ -345,20 +349,32 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         self.lines.line(text).await
     }
 
-    async fn login(&mut self, operator: station::Callsign, password: &str) -> Result<(), Error> {
-        if self.auth.log_in("POP3", &operator, password).await.is_err() {
-            let refused = self.session.confirm_auth(None);
-            return Ok(self.line(&refused).await?);
+    async fn login(
+        &mut self,
+        operator: station::Callsign,
+        password: &str,
+    ) -> Result<ControlFlow<()>, Error> {
+        match self.auth.log_in("POP3", &operator, password).await {
+            Ok(_) => {}
+            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+                let refused = self.session.confirm_auth(None);
+                self.line(&refused).await?;
+                return Ok(ControlFlow::Continue(()));
+            }
+            Err(auth::Refused::Unavailable) => {
+                self.line(UNAVAILABLE).await?;
+                return Ok(ControlFlow::Break(()));
+            }
         }
-        let entries = match self.entries(&operator) {
-            Ok(entries) => entries,
+        let answer = match self.entries(&operator) {
+            Ok(entries) => self.session.confirm_auth(Some((operator, entries))),
             Err(e) => {
                 log::error!("POP3 store error: {e}");
-                return Ok(self.line("-ERR [SYS/TEMP] Server error").await?);
+                "-ERR [SYS/TEMP] Server error".to_owned()
             }
         };
-        let answer = self.session.confirm_auth(Some((operator, entries)));
-        Ok(self.line(&answer).await?)
+        self.line(&answer).await?;
+        Ok(ControlFlow::Continue(()))
     }
 
     fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {

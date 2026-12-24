@@ -12,7 +12,7 @@ use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
 use urf::types::station;
-use userd_client::auth::{AuthService, Login};
+use userd_client::auth::{AuthService, Login, Refused};
 
 pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
@@ -80,9 +80,10 @@ where
         };
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
             Ok(Login { sysop: true }) => Ok(Self { node_id, operator }),
-            Ok(Login { sysop: false }) | Err(_) => {
+            Ok(Login { sysop: false }) | Err(Refused::WrongPassword | Refused::Disabled) => {
                 Err(unauthorized_response("stationd config", &node_id))
             }
+            Err(Refused::Unavailable) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         }
     }
 }
@@ -108,7 +109,8 @@ where
             urf::types::station::Callsign::new(basic.username()).map_err(|_| refused())?;
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
             Ok(_) => Ok(Self { operator }),
-            Err(_) => Err(refused()),
+            Err(Refused::WrongPassword | Refused::Disabled) => Err(refused()),
+            Err(Refused::Unavailable) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         }
     }
 }

@@ -272,6 +272,10 @@ async fn handle_login_submit(
         Err(userd_client::auth::Refused::WrongPassword) => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
+        Err(userd_client::auth::Refused::Unavailable) => {
+            let page = pages::page_login(node_id, Some("Nobody can log in now; try again later"));
+            (StatusCode::SERVICE_UNAVAILABLE, page).into_response()
+        }
     }
 }
 
