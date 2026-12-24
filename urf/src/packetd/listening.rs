@@ -13,12 +13,14 @@ use tokio::task::JoinSet;
 use super::calls::Carries;
 use super::descriptors::Descriptors;
 use super::{LONGEST_RETRY, NotConnected, circuit, retrying};
+use crate::config::Config;
 use crate::config::services::Ports;
 use crate::packet::identity::Identity;
 use crate::packet::{Arrival, Error, Gone, Handle, Rung};
 use crate::session::{Destinations, Established, Info, Ringing, Router};
 use crate::transport::{self, CircuitId};
 use crate::types::netrom::{Alias, routing::Quality};
+use crate::types::rose::Address;
 use crate::types::{port, station};
 use crate::wire::calls::{Ax25, Bind, Netrom, Protocol, Rose};
 use crate::wire::{Settings, ax25, netrom, rose};
@@ -30,23 +32,22 @@ pub struct Listeners {
     node: station::Id,
     ax25: BTreeMap<station::Id, Ports>,
     netrom: BTreeMap<station::Id, Vec<(Alias, Quality)>>,
+    not_at: BTreeSet<Address>,
 }
 
 impl Listeners {
-    pub fn new<T: Clone>(
-        node: &station::Id,
-        netrom_id: Option<&station::Id>,
-        destinations: &Destinations<T>,
-    ) -> Self {
+    pub fn new<T: Clone>(config: &Config, destinations: &Destinations<T>) -> Self {
+        let node = config.station.id;
+        let netrom_id = config.netrom.as_ref().map_or(node, |netrom| netrom.id);
         let mut ax25: BTreeMap<station::Id, Ports> =
             destinations.ids().map(|(id, ports)| (*id, ports.clone())).collect();
-        ax25.entry(*node).or_default();
+        ax25.entry(node).or_default();
         let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
-        netrom.entry(*netrom_id.unwrap_or(node)).or_default();
+        netrom.entry(netrom_id).or_default();
         for (reaching, alias, quality) in destinations.advertised() {
             netrom.entry(*reaching).or_default().push((*alias, quality));
         }
-        Self { node: *node, ax25, netrom }
+        Self { node, ax25, netrom, not_at: config.reserve.rose.clone() }
     }
 
     pub(super) fn give_their_addresses_to(&self, node: &mut netrom::Node) {
@@ -79,6 +80,7 @@ impl Listeners {
         let stations = BTreeSet::from([self.node, node.ax25]);
         std::iter::once(&node.address)
             .chain(&node.coverage)
+            .filter(|address| !self.not_at.contains(address))
             .flat_map(|&address| stations.iter().map(move |&ax25| rose::Station { address, ax25 }))
             .map(rose::Name::new)
             .collect()

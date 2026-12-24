@@ -1264,6 +1264,10 @@ pub(crate) fn parse_station_config(
         rose: kdl_children(doc, "rose").map(identity::parse::rose).transpose()?,
         arngll: kdl_children(doc, "arngll").map(identity::parse::arngll).transpose()?,
         ports: nodes_named(doc, "port").map(identity::parse::port).collect::<Result<_, _>>()?,
+        reserve: kdl_children(doc, "reserve")
+            .map(identity::parse::reserve)
+            .transpose()?
+            .unwrap_or_default(),
         tls,
         services,
         telemetry: kdl_children(doc, "telemetry")
@@ -1281,6 +1285,7 @@ pub(crate) fn parse_station_config(
             .transpose()?
             .unwrap_or_default(),
     };
+    cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
     }

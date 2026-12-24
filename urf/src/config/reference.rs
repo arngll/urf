@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn every_example_in_the_reference_is_accepted() {
         let examples = tagged(REFERENCE);
-        assert_eq!(examples.len(), 6);
+        assert_eq!(examples.len(), 7);
         for (_, example) in examples {
             if let Err(e) = parse_kdl_station_config(&whole(&example)) {
                 panic!("{e}\n{example}");

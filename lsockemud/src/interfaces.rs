@@ -135,14 +135,14 @@ impl fmt::Display for Elsewhere<'_> {
             Self::Netrom(name, address) => write!(
                 f,
                 "interface {name} has the NET/ROM address {address}, which is not one of the \
-                 station's; add `own_address \"{address}\"` to the `netrom` block of the \
+                 station's; add `address netrom \"{address}\"` to the `reserve` stanza of the \
                  station's configuration"
             ),
             Self::Rose(name, address) => write!(
                 f,
                 "interface {name} has the ROSE address {address}, which is not one of the \
-                 station's; add `address \"{address}\"` to the `rose` block of the station's \
-                 configuration"
+                 station's; add `address rose \"{address}\"` to the `reserve` stanza of the \
+                 station's configuration"
             ),
         }
     }

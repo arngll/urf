@@ -4,9 +4,12 @@ use std::collections::BTreeSet;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
+use super::{
+    File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Reserve, Rose,
+};
 use crate::kdl::schema::{
-    Args, Key, Positional, SOCKET_ADDRESS, Section, Type, key, some_values, values, with,
+    Args, Key, Kind, Positional, SOCKET_ADDRESS, Section, Type, key, kind, refused, some_values,
+    values, with,
 };
 use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
 use crate::types::netrom::Alias;
@@ -59,16 +62,16 @@ pub(crate) static PORT: Section = Section {
 
 static NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
-pub(crate) static NETROM: Section = Section {
-    keys: &[
-        key("id", Type::Value),
-        key("alias", Type::Value),
-        key("own_address", Type::Values),
-        NETROM_ROUTE,
-    ],
-};
+pub(crate) static NETROM: Section =
+    Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
 
 pub(crate) static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
+
+static RESERVED: [Kind; 3] =
+    [kind("netrom", 1), kind("rose", 1), refused("ax25", "an AX.25 address needs no reservation")];
+
+pub(crate) static RESERVE: Section =
+    Section { keys: &[key("address", Type::Addresses(&RESERVED))] };
 
 static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
 
@@ -78,6 +81,7 @@ static FILE: Section = Section {
         key("netrom", Type::Block(&NETROM)),
         key("rose", Type::Block(&ROSE)),
         key("arngll", Type::Block(&ARNGLL)),
+        key("reserve", Type::Block(&RESERVE)),
         with("port", Type::Blocks(&PORT), values(1)),
     ],
 };
@@ -90,7 +94,9 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     let rose = kdl_children(&doc, "rose").map(rose).transpose()?;
     let arngll = kdl_children(&doc, "arngll").map(arngll).transpose()?;
     let ports = nodes_named(&doc, "port").map(port).collect::<Result<Vec<_>, _>>()?;
-    let identity = Identity::new(netrom.as_ref(), rose.as_ref(), arngll, &ports);
+    let reserve = kdl_children(&doc, "reserve").map(reserve).transpose()?.unwrap_or_default();
+    reserve.beside(netrom.as_ref(), rose.as_ref())?;
+    let identity = Identity::new(netrom.as_ref(), rose.as_ref(), arngll, &ports, &reserve);
     let packetd = kdl_children(&doc, "packetd").map(packetd).transpose()?;
     Ok(File { packetd, identity })
 }
@@ -106,8 +112,7 @@ pub(crate) fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {
     let id = kdl_str(doc, "id")?.ok_or_else(|| Refused::Missing(ID.into()))?;
     let alias = netrom_alias(doc)?;
     let routes = nodes_named(doc, "route").map(netrom_route).collect::<Result<Vec<_>, _>>()?;
-    let addresses = nodes_named(doc, "own_address").map(own_address).collect::<Result<_, _>>()?;
-    Ok(Netrom { id: station_id_of(ID, &id)?, alias, addresses, routes })
+    Ok(Netrom { id: station_id_of(ID, &id)?, alias, routes })
 }
 
 fn netrom_alias(doc: &KdlDocument) -> Result<Option<Alias>, Refused> {
@@ -116,9 +121,27 @@ fn netrom_alias(doc: &KdlDocument) -> Result<Option<Alias>, Refused> {
         .transpose()
 }
 
-fn own_address(node: &KdlNode) -> Result<station::Id, Refused> {
-    const KEY: &str = "netrom own_address";
-    station_id_of(KEY, positional(node, KEY)?)
+pub(crate) fn reserve(doc: &KdlDocument) -> Result<Reserve, Refused> {
+    let mut reserve = Reserve::default();
+    for node in nodes_named(doc, "address") {
+        let key = format!("reserve address {}", positional(node, "reserve address")?);
+        let text = node
+            .get(1)
+            .and_then(KdlValue::as_string)
+            .ok_or_else(|| Refused::Missing(key.clone()))?;
+        let (address, first) = if node.get(0).and_then(KdlValue::as_string) == Some("rose") {
+            let address = x121(&key, text)?;
+            (address.to_string(), reserve.rose.insert(address))
+        } else {
+            let address =
+                station::Id::parse(text).map_err(|e| invalid(&key, text, e.to_string()))?;
+            (address.to_string(), reserve.netrom.insert(address))
+        };
+        if !first {
+            return Err(invalid(&key, address, "listed twice"));
+        }
+    }
+    Ok(reserve)
 }
 
 pub(crate) fn arngll(doc: &KdlDocument) -> Result<arngll::Address, Refused> {

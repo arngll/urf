@@ -125,12 +125,11 @@ created.  It has the name that programs and the operator's `axports`,
 kernel reported as its hardware address.  An `ax25` interface is one of
 packetd's ports, with the station's address on that port.  A `netrom`
 interface is an address that NET/ROM sockets may bind, with the alias
-that is advertised for it while a program listens there.  The address
-must be the station's NET/ROM node address or one of the `own_address`
-entries in the `netrom` block of the configuration that gives packetd
-the station's addresses.  A `rose` interface is one of the station's
-X.121 addresses, which are the `address` entries in the `rose` block of
-the same configuration.  lsockemud asks packetd for the station's
+that is advertised for it while a program listens there.  A `rose`
+interface is one of the station's X.121 addresses.  The configuration
+that gives packetd the station's addresses has to reserve the address of
+each `netrom` and `rose` interface, with a line such as `address netrom
+"KZ2X-2"` in its `reserve` block.  lsockemud asks packetd for the station's
 addresses when it starts and refuses to run if an interface's address is
 not among them, so packetd has to be configured first.  If the kernel
 already has an interface with one of the configured names, lsockemud

@@ -21,6 +21,9 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.netrom.as_ref().map(netrom));
     nodes.extend(cfg.rose.as_ref().map(rose));
     nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
+    if cfg.reserve != identity::Reserve::default() {
+        nodes.push(reserve(&cfg.reserve));
+    }
     nodes.extend(cfg.ports.iter().map(port));
     nodes.extend(cfg.tls.as_ref().map(tls));
     nodes.extend(cfg.tnc.as_ref().map(tnc));
@@ -56,9 +59,15 @@ fn command_line(name: &str, CommandLine { program, args }: &CommandLine) -> KdlN
 fn netrom(netrom: &identity::Netrom) -> KdlNode {
     let mut c = vec![value("id", netrom.id.to_string())];
     c.extend(netrom.alias.map(|alias| value("alias", alias.to_string())));
-    c.extend(netrom.addresses.iter().map(|id| value("own_address", id.to_string())));
     c.extend(netrom.routes.iter().map(netrom_route));
     block("netrom", c)
+}
+
+fn reserve(reserve: &identity::Reserve) -> KdlNode {
+    let held = |kind, address: String| node("address", [entry(kind), entry(address)]);
+    let netrom = reserve.netrom.iter().map(|address| held("netrom", address.to_string()));
+    let rose = reserve.rose.iter().map(|address| held("rose", address.to_string()));
+    block("reserve", netrom.chain(rose).collect())
 }
 
 fn netrom_route(r: &identity::NetromRoute) -> KdlNode {

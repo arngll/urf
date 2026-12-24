@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use crate::packet::{Control, Error};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
-use crate::types::rose::MaxCalls;
+use crate::types::rose::{Address, MaxCalls};
 use crate::types::station::Id;
 use crate::types::{arngll, port};
 use crate::wire::ax25::Path;
@@ -31,7 +31,6 @@ pub struct NetromRoute {
 pub struct Netrom {
     pub id: Id,
     pub alias: Option<Alias>,
-    pub addresses: BTreeSet<Id>,
     pub routes: Vec<NetromRoute>,
 }
 
@@ -56,12 +55,80 @@ pub struct Port {
     pub neighbors: Vec<PortNeighbor>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reserve {
+    pub netrom: BTreeSet<Id>,
+    pub rose: BTreeSet<Address>,
+}
+
+impl Reserve {
+    pub(crate) const PLACE: &str = "the reserve stanza";
+
+    pub(crate) fn beside(
+        &self,
+        netrom: Option<&Netrom>,
+        rose: Option<&Rose>,
+    ) -> Result<(), Refused> {
+        for address in &self.netrom {
+            netrom_beside(*address, Self::PLACE, netrom)?;
+        }
+        for address in &self.rose {
+            rose_beside(*address, Self::PLACE, rose)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn netrom_beside(
+    address: Id,
+    holder: &str,
+    netrom: Option<&Netrom>,
+) -> Result<(), Refused> {
+    let node = netrom.ok_or_else(|| needed("netrom", holder, address))?;
+    if node.id == address {
+        return Err(NamedTwice::new(address, "the netrom block", holder).into());
+    }
+    Ok(())
+}
+
+pub(crate) fn rose_beside(
+    address: Address,
+    holder: &str,
+    rose: Option<&Rose>,
+) -> Result<(), Refused> {
+    let rose = rose.ok_or_else(|| needed("rose", holder, address))?;
+    if rose.node.is_at(address) {
+        return Err(NamedTwice::new(address, "the rose block", holder).into());
+    }
+    Ok(())
+}
+
+fn needed(block: &str, holder: &str, address: impl std::fmt::Display) -> Refused {
+    Refused::Missing(format!("{block}, which {holder} needs for {address}"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{first} and {second} are both configured at {address}")]
+pub struct NamedTwice {
+    address: String,
+    first: String,
+    second: String,
+}
+
+impl NamedTwice {
+    pub(crate) fn new(address: impl std::fmt::Display, first: &str, second: &str) -> Self {
+        Self { address: address.to_string(), first: first.to_owned(), second: second.to_owned() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
     #[error("missing required parameter: {0}")]
     Missing(String),
     #[error("invalid value for {}: '{}' ({})", .0.key, .0.value, .0.reason)]
     Invalid(crate::kdl::Invalid),
+    #[error(transparent)]
+    NamedTwice(#[from] NamedTwice),
 }
 
 impl From<crate::kdl::Invalid> for Refused {
@@ -105,6 +172,7 @@ impl Identity {
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
         ports: &[Port],
+        reserve: &Reserve,
     ) -> Self {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
@@ -112,9 +180,13 @@ impl Identity {
                 netrom: netrom.map(|n| netrom::Node {
                     id: n.id,
                     alias: n.alias,
-                    addresses: n.addresses.clone(),
+                    addresses: reserve.netrom.clone(),
                 }),
-                rose: rose.map(|rose| rose.node.clone()),
+                rose: rose.map(|rose| {
+                    let mut node = rose.node.clone();
+                    node.coverage.extend(&reserve.rose);
+                    node
+                }),
                 arngll,
                 ports: ports.iter().map(|port| port.identity.clone()).collect(),
             },

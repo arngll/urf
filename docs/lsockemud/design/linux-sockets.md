@@ -936,9 +936,8 @@ interface, lsockemud therefore reads the station's configuration from
 packetd before it opens the service socket.  If the address of an
 interface is not among the station's, lsockemud refuses to run.  The
 error names the interface, its address, and the line to add to the
-station's configuration: an `own_address` in the `netrom` block, or an
-`address` in the `rose` block.  lsockemud adds no address itself and
-never sends `Configure`.
+`reserve` block of the station's configuration.  lsockemud adds no
+address itself and never sends `Configure`.
 
 Whatever configures packetd has to do so before lsockemud starts.  While
 packetd cannot be reached lsockemud waits for it, but it refuses to run

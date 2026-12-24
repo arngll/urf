@@ -47,6 +47,8 @@ pub enum ConfigError {
     InvalidValue { key: String, value: String, reason: String },
     #[error(transparent)]
     Schema(#[from] crate::kdl::schema::Mismatches),
+    #[error(transparent)]
+    NamedTwice(#[from] identity::NamedTwice),
 }
 
 impl From<identity::Refused> for ConfigError {
@@ -54,6 +56,7 @@ impl From<identity::Refused> for ConfigError {
         match refused {
             identity::Refused::Missing(key) => Self::Missing(key),
             identity::Refused::Invalid(invalid) => invalid.into(),
+            identity::Refused::NamedTwice(twice) => twice.into(),
         }
     }
 }
@@ -1002,6 +1005,7 @@ pub struct Config {
     pub rose: Option<identity::Rose>,
     pub arngll: Option<crate::types::arngll::Address>,
     pub ports: Vec<crate::packet::identity::Port>,
+    pub reserve: identity::Reserve,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
@@ -1031,6 +1035,7 @@ impl Config {
             rose: None,
             arngll: None,
             ports: Vec::new(),
+            reserve: identity::Reserve::default(),
             tls: None,
             tnc: None,
             services: None,

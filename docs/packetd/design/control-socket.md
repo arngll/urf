@@ -307,19 +307,47 @@ For NET/ROM they are the node's address and any further addresses the
 identity lists.  The node's address is the one used on the node's links,
 in its NODES broadcasts and as the origin of its own traffic, as now.
 The further addresses are a list added to the NET/ROM part of the
-identity; each is an address and nothing more.  In the configuration
-files they are `own_address` lines in the `netrom` stanza:
-
-```kdl
-netrom {
-    id "KZ2X-3"
-    alias "KZNODE"
-    own_address "KZ2X-5"
-}
-```
+identity; each is an address and nothing more.
 
 For ROSE they are the X.121 addresses the identity gives its node, as
 now.
+
+packetd has the mechanism here and none of the policy.  It treats every
+address on the list alike, does not know which program an address is for,
+and never adds one because a program binds it.  Which addresses go on the
+list is decided by whoever configures the node.  A station run by stationd
+is configured by stationd, which works the list out from its own
+configuration.  A node that runs packetd without stationd is configured by
+its operator with `packetctl`, and the operator has to reserve each
+address a program will use.
+
+An address is reserved in the `reserve` stanza, which `station.kdl` and
+`packetctl.kdl` share:
+
+```kdl
+reserve {
+    address netrom "KZ2X-6"
+    address rose "3100617002"
+}
+```
+
+Each line makes one address the station's and says nothing else about it.
+The stanza is for a program that the configuration does not describe: any
+client of the packet API with an address of its own.  It is separate from
+the `netrom` and `rose` stanzas so that those describe the node alone.  A
+ROSE address may also be written as an `address` line of the `rose`
+stanza, and the two add to the same list.  AX.25 has no line here.  An
+AX.25 address is not routed, so nothing has to be known about it before a
+program binds it.
+
+The list has to hold an address whether or not a program is listening
+there at the moment.  If it did not, an address would stop being the
+station's whenever its program restarted, and packetd would take a
+neighbor's route to it and relay its calls away.
+
+Two programs cannot both answer at one address, so a configuration that
+names an address in two places is refused when it is read, with both
+places named.
 
 Whether a frame is for this station, and whether a route offered by a
 neighbor leads back here, are questions about the identity alone.
@@ -423,8 +451,9 @@ then sends `StartPorts`.
 The NET/ROM addresses at which stationd's services listen are part of
 the identity it sends.  stationd adds each service's NET/ROM address to
 the identity's further addresses itself, so the operator does not list
-them twice.  The operator adds an `own_address` line only for an address
+them twice.  The operator writes a `reserve` line only for an address
 that another program uses, such as one of lsockemud's interfaces.
+stationd's services do not listen at a reserved address.
 
 If packetd restarts, stationd loses both connections.  It connects to
 the control socket again when it can and goes through the same steps.
@@ -571,7 +600,7 @@ Each of these is my reading or my choice.  Strike or change any of them.
    Unix-domain only, like the control socket.
 4. **The names**: the service `Control`; the requests `ServeClients` and
    `StartPorts`; the reason `ADDRESS_NOT_AVAILABLE`; the stanza
-   `control`; the key `own_address`; the command `packetctl up`.
+   `control`; the stanza `reserve`; the command `packetctl up`.
 5. **No way back.**  Nothing stops the ports or the client socket except
    stopping packetd, and nothing makes it take calls again after
    `Quiesce`.

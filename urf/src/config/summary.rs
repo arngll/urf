@@ -3,7 +3,7 @@
 use crate::config::programs::CommandLine;
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
-use crate::packet::identity::Netrom;
+use crate::packet::identity::{Netrom, Reserve};
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -32,6 +32,7 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
 fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     out.extend(sc.netrom.as_ref().map(netrom_line));
+    out.extend(reserve_line(&sc.reserve));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     out.extend(sc.programs.in_order().into_iter().map(started));
     match &sc.tls {
@@ -68,13 +69,14 @@ fn netrom_line(netrom: &Netrom) -> String {
     if let Some(alias) = netrom.alias {
         line.push_str(&format!(" alias {alias}"));
     }
-    if !netrom.addresses.is_empty() {
-        line.push_str(" addresses");
-    }
-    for address in &netrom.addresses {
-        line.push_str(&format!(" {address}"));
-    }
     line
+}
+
+fn reserve_line(reserve: &Reserve) -> Option<String> {
+    let netrom = reserve.netrom.iter().map(|address| format!("netrom {address}"));
+    let rose = reserve.rose.iter().map(|address| format!("rose {address}"));
+    let held: Vec<String> = netrom.chain(rose).collect();
+    (!held.is_empty()).then(|| format!("reserve: {}", held.join(", ")))
 }
 
 fn password_hash(params: &argon2::Params) -> Option<String> {

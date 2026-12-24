@@ -9,7 +9,7 @@ given to it once it runs.  packetctl reads them from a KDL file of its
 own, which is `/etc/urf/packetctl.kdl` unless `--config` names another.
 
 `urf::packet::identity` reads the file and applies it (`File`,
-`Identity`).  The `netrom`, `rose`, `arngll`, `port` and `route`
+`Identity`).  The `netrom`, `rose`, `arngll`, `reserve` and `port`
 statements are the same as those in the station configuration
 (`docs/stationd/config.md`), and the same parser,
 `urf::packet::identity::parse`, reads both.  In both files, the node's
@@ -67,7 +67,6 @@ packetd {
 netrom {
     id "KZ2X"
     alias "KZNODE"
-    own_address "KZ2X-5"
     route "KA5D-7" port="ka5d" quality=200 inp3=#true
 }
 
@@ -87,6 +86,11 @@ arngll {
     address "KZ2X"
 }
 
+reserve {
+    address netrom "KZ2X-5"
+    address rose "2403110101"
+}
+
 port "vhf1" {
     address "KZ2X-1"
     digipeat "RELAY" "WIDE1-1"
@@ -97,15 +101,23 @@ port "vhf1" {
 |---|---|
 | `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
-| `netrom { own_address ADDRESS }` | A further NET/ROM address that is the station's own, with one `own_address` for each.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says.  An address where a program receives NET/ROM calls, such as that of a NET/ROM interface of lsockemud's, has to be listed here unless it is the node's `id`, because packetd refuses a program that binds any other.  Adding an address does not restart NET/ROM.  Taking one away does, which ends every NET/ROM circuit, and packetd closes the endpoints bound there. |
 | `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3. |
-| `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  A program can bind a ROSE endpoint only at one of these.  Without this block packetd runs no ROSE. |
+| `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses that begin with the prefix, 1 to 10 digits, go to the neighbor `via` on the port.  `mask` is the number of digits that must match, and defaults to the length of the prefix.  Routes for the same prefix are tried in the order the file gives them. |
 | `rose { prefix PREFIX mask= { options { NAME ... } } }` | A prefix block: the options for calls whose far end has an address that begins with the prefix, one name to a line.  Each is a workaround for an erratum in the ROSE implementation there: `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as they are for a route, and a prefix may be given only once.  packetctl refuses an option that only a neighbor can have, a name packetd does not know, a prefix block without options, and an `options` block under a `route`. |
 | `arngll { address }` | The station's ARNGLL address. |
+| `reserve { address netrom ADDRESS }` | A further NET/ROM address of the station's, with one line for each.  Every address where a program receives NET/ROM calls has to be listed here unless it is the node's `id`, because packetd refuses a program that binds any other.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says, and refuses a call to it while no program has it bound.  Adding an address does not restart NET/ROM.  Taking one away does, which ends every NET/ROM circuit, and packetd closes the endpoints bound there. |
+| `reserve { address rose ADDRESS }` | A further X.121 address of the station's, held for a program other than the node.  packetd adds it to those of the `rose` block, and a program can bind a ROSE endpoint only at one of them all. |
 | `port NAME { address; digipeat ... }` | The port's own address, and the aliases it repeats frames for.  A port without `address` uses the NET/ROM node's address or, if there is no NET/ROM node, the ROSE node's. |
 | `port NAME { neighbor ADDRESS via= mode= max-calls= }` | How a neighbor on the port is reached: the digipeaters on the way, as in `via="RELAY,W1XX"`, and the modulation and framing of its links, as in `mode="G3RUH9600 IL2PC"`.  A neighbor that a route names, but that has no such line, is reached directly and in the port's default mode.  `max-calls=254` sets the highest channel, 1 to 4095, that packetd takes for a ROSE call to the neighbor.  Without it packetd takes any channel up to 4095.  A RATS ROSE switch accepts channels only up to 254. |
 | `port NAME { neighbor ADDRESS { options { NAME ... } } }` | The neighbor's options, one name to a line.  Each is a workaround for an erratum in the neighbor's implementation: `long-info-fields`, `segment-unnegotiated`, `long-data-packets`, `message-per-packet`, `nointerrupts` or `resend-after-reset` (linux-ax25-errata.md, "Options").  A name packetd does not know is refused. |
+
+A node that runs packetd without stationd has only this file to say which
+addresses are the station's, so the operator reserves each one that a
+program will use.  AX.25 addresses are not routed and need no
+reservation, so `reserve` has no line for them.  packetctl refuses a file
+that reserves an address the `netrom` or `rose` block already gives, and
+one that reserves an address of a protocol for which it has no block.
 
 Every block is optional.  A station that only repeats needs just one
 `port` block (`docs/packetd/stations/n7lem-1`).

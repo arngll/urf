@@ -209,24 +209,23 @@ nothing answers it over NET/ROM.
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
-| `netrom.own_address` | station ID, repeats | none | A further NET/ROM address that is the station's own, besides `netrom.id`, for a program other than stationd, such as a NET/ROM interface of lsockemud's.  packetd lets programs bind only the station's addresses, and takes no route to one from a neighbor.  stationd adds the addresses of its own services itself. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`. |
 
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the
 `Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
-Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and every
-`netrom.own_address`, together with the address of each service that has
-an `address netrom` line, and the static routes named here replace any
-that packetd had.  If the configuration names some of these blocks but
-not `netrom`, the station has no NET/ROM node and stationd answers no
-NET/ROM calls.
+Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and, as the
+station's further addresses, the address of each service that has an
+`address netrom` line and those of [`reserve`](#reserve-stationd).  The
+static routes named here replace any that packetd had.  If the
+configuration names some of these blocks but not `netrom`, the station
+has no NET/ROM node and stationd answers no NET/ROM calls.
 
 If it names none of them, packetd's identity is left to `packetctl`.
 The operator then lists the address of each service that has an `address
-netrom` line as an `own_address` in packetctl's file, and stationd keeps
-trying to bind an address until packetd has it.
+netrom` line in the `reserve` block of packetctl's file, and stationd
+keeps trying to bind an address until packetd has it.
 
 ## `rose` (stationd)
 
@@ -235,7 +234,7 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
-| `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
+| `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`.  The station's services answer calls to each of them. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
 | `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
 | `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
@@ -246,6 +245,47 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `arngll.address` | HAM-64 address | required in the block | The station's ARNGLL address. |
+
+## `reserve` (stationd)
+
+The addresses the station holds for other programs, in the same grammar
+as `packetctl.kdl`:
+
+```kdl
+netrom {
+    id "KZ2X-3"
+    alias "KZNODE"
+}
+rose {
+    ax25 "KZ2X"
+    address "3100617001"
+}
+reserve {
+    address netrom "KZ2X-6"
+    address rose "3100617002"
+}
+```
+
+packetd takes a NET/ROM or ROSE call for this station only if it is to
+one of the station's addresses, and lets a program bind no other.  The
+addresses of the node and of the station's own services are in the blocks
+that describe them.  `reserve` is for a program that this file has no
+block for: any other client of packetd that has an address of its own.
+Each line makes one address the station's and says nothing else about
+it.  packetd takes no route to the address from a neighbor, a program may
+bind it, and a call to it while no program has it bound is refused.
+stationd's own services do not answer there.
+
+A reserved address needs the `netrom` or `rose` block of its protocol,
+because packetd runs neither protocol without a node.  stationd refuses a
+configuration that reserves an address the node or a service already has,
+and names both, because two programs cannot answer at one address.  An
+AX.25 address is not routed, so it needs no reservation, and `address
+ax25` is refused here.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `reserve.address` | `netrom "CALL-N"` or `rose "DIGITS"`, repeats | none | An address held for another program: a station ID for NET/ROM, or a ten-digit X.121 address for ROSE. |
 
 ## `port` (stationd)
 

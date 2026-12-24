@@ -54,19 +54,19 @@ static MAINT: Section = Section {
 
 static TCP_BLOCK: Section = Section { keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 
-const TCP: Kind = Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) };
+const TCP: Kind = Kind { block: Some(&TCP_BLOCK), ..kind("tcp", 2) };
 
-const AX25: Kind = Kind { name: "ax25", values: 1, properties: &["ports"], block: None };
+const AX25: Kind = Kind { properties: &["ports"], ..kind("ax25", 1) };
 
 static LISTENER_ADDRESS: [Kind; 1] = [TCP];
 
 static GATEWAY_CALL: [Kind; 2] = [
-    Kind { name: "ax25", values: 1, properties: &["port", "via"], block: None },
+    Kind { properties: &["port", "via"], ..kind("ax25", 1) },
     kind("netrom", 1),
 ];
 
 static RADIO_ADDRESS: [Kind; 3] =
-    [AX25, Kind { name: "netrom", values: 1, properties: &["quality"], block: None }, TCP];
+    [AX25, Kind { properties: &["quality"], ..kind("netrom", 1) }, TCP];
 
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
@@ -404,6 +404,7 @@ pub(crate) static STATION: Section = Section {
         key("netrom", Type::Block(&identity::NETROM)),
         key("rose", Type::Block(&identity::ROSE)),
         key("arngll", Type::Block(&identity::ARNGLL)),
+        key("reserve", Type::Block(&identity::RESERVE)),
         with("port", Type::Blocks(&identity::PORT), values(1)),
         key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),

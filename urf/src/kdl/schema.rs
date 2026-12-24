@@ -37,10 +37,15 @@ pub struct Kind {
     pub values: usize,
     pub properties: &'static [&'static str],
     pub block: Option<&'static Section>,
+    pub refused: Option<&'static str>,
 }
 
 pub const fn kind(name: &'static str, values: usize) -> Kind {
-    Kind { name, values, properties: &[], block: None }
+    Kind { name, values, properties: &[], block: None, refused: None }
+}
+
+pub const fn refused(name: &'static str, why: &'static str) -> Kind {
+    Kind { refused: Some(why), ..kind(name, 0) }
 }
 
 pub static SERVICE_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
@@ -323,7 +328,8 @@ impl<'s> Audit<'s> {
         place: &str,
         kinds: &'static [Kind],
     ) {
-        let names: Vec<&str> = kinds.iter().map(|k| k.name).collect();
+        let names: Vec<&str> =
+            kinds.iter().filter(|k| k.refused.is_none()).map(|k| k.name).collect();
         let listed = match names.as_slice() {
             [one] => one.to_string(),
             [head @ .., last] => format!("{} or {last}", head.join(", ")),
@@ -362,6 +368,10 @@ impl<'s> Audit<'s> {
         kind: &'static Kind,
     ) {
         let what = format!("\"{name} {}\"", kind.name);
+        if let Some(why) = kind.refused {
+            self.errors.push(format!("line {line}: {what} {place}: {why}"));
+            return;
+        }
         let positional = node.entries().iter().filter(|e| e.name().is_none()).count() - 1;
         if positional != kind.values {
             let takes = match kind.values {

@@ -19,6 +19,7 @@ use thiserror::Error;
 
 use crate::circuit::Circuit;
 use crate::config;
+use crate::packet::identity::Reserve;
 use crate::packetd::NotConnected;
 use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::{netrom, port, station};
@@ -115,6 +116,26 @@ impl Destinations {
 
 impl<T: Clone> Destinations<T> {
     pub fn with_ttylink(
+        config: &crate::config::Config,
+        ttylink: impl FnOnce(&config::ttylink::TtyLink) -> T,
+    ) -> Result<Self, Error> {
+        let table = Self::of_services(config, ttylink)?;
+        table.beside_the_reserved(&config.reserve)?;
+        Ok(table)
+    }
+
+    fn beside_the_reserved(&self, reserve: &Reserve) -> Result<(), Error> {
+        match self.advertised.iter().find(|a| reserve.netrom.contains(&a.reaching)) {
+            None => Ok(()),
+            Some(taken) => Err(Error::Conflict {
+                id: taken.reaching,
+                first: Reserve::PLACE.to_owned(),
+                second: taken.service.name().to_string(),
+            }),
+        }
+    }
+
+    fn of_services(
         config: &crate::config::Config,
         ttylink: impl FnOnce(&config::ttylink::TtyLink) -> T,
     ) -> Result<Self, Error> {

@@ -156,11 +156,7 @@ fn packetd(
     destinations: &Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 ) -> urf::packetd::Protocol {
-    let listeners = urf::packetd::Listeners::new(
-        &sc.station.id,
-        sc.netrom.as_ref().map(|netrom| &netrom.id),
-        destinations,
-    );
+    let listeners = urf::packetd::Listeners::new(sc, destinations);
     let identity = urf::packetd::identity(sc, &listeners);
     urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone())
 }

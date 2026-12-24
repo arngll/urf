@@ -329,8 +329,13 @@ pub fn identity(config: &config::Config, listeners: &Listeners) -> Option<Identi
     if !named {
         return None;
     }
-    let mut identity =
-        Identity::new(config.netrom.as_ref(), config.rose.as_ref(), config.arngll, &config.ports);
+    let mut identity = Identity::new(
+        config.netrom.as_ref(),
+        config.rose.as_ref(),
+        config.arngll,
+        &config.ports,
+        &config.reserve,
+    );
     if let Some(node) = &mut identity.station.netrom {
         listeners.give_their_addresses_to(node);
     }

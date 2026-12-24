@@ -112,8 +112,7 @@ commands and their file.
 The identity is also where the station's NET/ROM and ROSE addresses come
 from.  A program can bind a NET/ROM or ROSE endpoint only at one of
 them, so an address that a program other than stationd uses is listed in
-the station's configuration, as an `own_address` in the `netrom` block or
-an `address` in the `rose` block.
+the `reserve` block of the station's configuration.
 
 Whoever may connect to the control socket may reconfigure the station.
 packetd creates its sockets with the permissions its umask gives, so put
