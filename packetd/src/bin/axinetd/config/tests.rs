@@ -162,6 +162,24 @@ fn two_routes_of_a_channel_with_one_name_are_refused_whatever_their_case() {
 }
 
 #[test]
+fn a_second_route_of_a_channel_that_names_no_station_is_refused() {
+    assert_eq!(
+        refused_route(
+            "route \"*\" udp \"udp0\" \"n7lem.net\" 93\n\
+             route \"*\" udp \"udp0\" \"vk2dot.net\" 93"
+        ),
+        "channel \"b\" route = \"*\": duplicate route name"
+    );
+    assert_eq!(
+        refused_route(
+            "route \"*\" udp \"udp0\" \"n7lem.net\" 93\n\
+             route \"*\" udp \"udp0\" \"*\""
+        ),
+        "channel \"b\" route = \"*\": duplicate route name"
+    );
+}
+
+#[test]
 fn a_route_whose_name_is_no_station_is_refused() {
     assert_eq!(
         refused_route("route \"n7lem-16\" udp \"udp0\" \"n7lem.net\" 93"),

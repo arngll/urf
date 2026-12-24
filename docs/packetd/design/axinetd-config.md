@@ -129,6 +129,10 @@ The rest of the line is how frames for that station travel.
 
 A file needs at least one channel, and a channel at least one route.
 Two channels may not have one name, nor two routes of one channel.
+This includes the name `"*"`, which the section on strangers and the one
+on choosing a route describe: a channel has at most one route that names
+no station.  A second host whose station is not known is given a name
+once the station is, or a channel of its own until then.
 Several routes of a channel may have the same socket, host and port
 number under different names, which is how a host with several stations
 is written.  Routes of two channels may not, since axinetd could not
