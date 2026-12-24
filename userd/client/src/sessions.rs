@@ -20,6 +20,15 @@ pub enum Error {
     Status(#[from] tonic::Status),
     #[error("a malformed {0}")]
     Malformed(&'static str),
+    #[error("the station is shutting down")]
+    ShuttingDown,
+}
+
+fn not_opened(status: tonic::Status) -> Error {
+    match status.code() {
+        tonic::Code::FailedPrecondition => Error::ShuttingDown,
+        _ => Error::Status(status),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -133,8 +142,8 @@ impl Sessions {
     }
 
     pub async fn open(&self, opening: &Opening) -> Result<Opened, Error> {
-        let mut events =
-            self.client.clone().open(v1::OpenRequest::from(opening)).await?.into_inner();
+        let opened = self.client.clone().open(v1::OpenRequest::from(opening)).await;
+        let mut events = opened.map_err(not_opened)?.into_inner();
         let first = events.message().await?.and_then(|first| first.event);
         let Some(v1::session_event::Event::Opened(opened)) = first else {
             return Err(Error::Malformed("answer to a session opened"));
@@ -156,6 +165,35 @@ impl Sessions {
         let request = v1::TellRequest { number: number.get(), text: text.to_owned() };
         self.client.clone().tell(request).await?;
         Ok(())
+    }
+
+    pub async fn tell_all(&self, text: &str) -> Result<u64, Error> {
+        let request = v1::TellAllRequest { text: text.to_owned() };
+        Ok(self.client.clone().tell_all(request).await?.into_inner().told)
+    }
+
+    pub async fn drain(&self) -> Result<Draining, Error> {
+        let mut events = self.client.clone().drain(v1::DrainRequest {}).await?.into_inner();
+        match events.message().await?.and_then(|first| first.event) {
+            Some(v1::drain_event::Event::Draining(v1::Draining { sessions })) => {
+                Ok(Draining { sessions, events })
+            }
+            _ => Err(Error::Malformed("answer to a drain")),
+        }
+    }
+}
+
+pub struct Draining {
+    pub sessions: u64,
+    events: tonic::Streaming<v1::DrainEvent>,
+}
+
+impl Draining {
+    pub async fn drained(mut self) -> Result<(), Error> {
+        match self.events.message().await?.and_then(|last| last.event) {
+            Some(v1::drain_event::Event::Drained(v1::Drained {})) => Ok(()),
+            _ => Err(Error::Malformed("end of a drain")),
+        }
     }
 }
 

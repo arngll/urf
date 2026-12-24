@@ -6,9 +6,10 @@ use futures_util::{Stream, StreamExt};
 use tokio::sync::mpsc;
 use tonic::{Request, Response, Status};
 use user_api::v1;
+use user_api::v1::drain_event::Event as DrainEvent;
 use user_api::v1::session_event::Event;
 
-use crate::table::{Refused, Seat, Table, Token};
+use crate::table::{Draining, Refused, Seat, Table, Token};
 use userd_client::sessions::{Number, Opening, Placed};
 
 pub(crate) struct Sessions {
@@ -21,7 +22,9 @@ impl From<Refused> for Status {
         match refused {
             Refused::NoSession(_) => Status::not_found(why),
             Refused::Taken(_) => Status::already_exists(why),
-            Refused::NoTerminal | Refused::HeldElsewhere => Status::failed_precondition(why),
+            Refused::NoTerminal | Refused::HeldElsewhere | Refused::ShuttingDown => {
+                Status::failed_precondition(why)
+            }
             Refused::Behind => Status::resource_exhausted(why),
             Refused::Gone => Status::unavailable(why),
             Refused::Stopped => Status::internal(why),
@@ -49,12 +52,18 @@ async fn heard(
     Some((event(Event::Told(v1::Told { text })), lines))
 }
 
-type Events = Pin<Box<dyn Stream<Item = Result<v1::SessionEvent, Status>> + Send>>;
+type Streamed<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
+type Events = Streamed<v1::SessionEvent>;
+
+fn drain_event(event: DrainEvent) -> v1::DrainEvent {
+    v1::DrainEvent { event: Some(event) }
+}
 
 #[tonic::async_trait]
 impl v1::sessions_server::Sessions for Sessions {
     type OpenStream = Events;
     type HearStream = Events;
+    type DrainStream = Streamed<v1::DrainEvent>;
 
     async fn open(
         &self,
@@ -141,6 +150,29 @@ impl v1::sessions_server::Sessions for Sessions {
         let request = request.into_inner();
         self.table.call_ended(number(request.number)?, Token(request.call)).await?;
         Ok(Response::new(v1::CallEndedReply {}))
+    }
+
+    async fn tell_all(
+        &self,
+        request: Request<v1::TellAllRequest>,
+    ) -> Result<Response<v1::TellAllReply>, Status> {
+        let told = self.table.tell_all(request.into_inner().text).await?;
+        Ok(Response::new(v1::TellAllReply { told: told as u64 }))
+    }
+
+    async fn drain(
+        &self,
+        _: Request<v1::DrainRequest>,
+    ) -> Result<Response<Self::DrainStream>, Status> {
+        let Draining { sessions, drained } = self.table.drain().await?;
+        let begun = drain_event(DrainEvent::Draining(v1::Draining { sessions: sessions as u64 }));
+        let ended = async move {
+            drained.await.map_err(|_| Status::from(Refused::Stopped))?;
+            Ok(drain_event(DrainEvent::Drained(v1::Drained {})))
+        };
+        let events = futures_util::stream::once(std::future::ready(Ok(begun)))
+            .chain(futures_util::stream::once(ended));
+        Ok(Response::new(Box::pin(events)))
     }
 }
 

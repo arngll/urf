@@ -17,6 +17,8 @@ service Sessions {
   rpc Hear(HearRequest) returns (stream SessionEvent);
   rpc CallPlaced(CallPlacedRequest) returns (CallPlacedReply);
   rpc CallEnded(CallEndedRequest) returns (CallEndedReply);
+  rpc TellAll(TellAllRequest) returns (TellAllReply);
+  rpc Drain(DrainRequest) returns (stream DrainEvent);
 }
 
 service Accounts {
@@ -167,6 +169,29 @@ message CallEndedRequest {
 }
 
 message CallEndedReply {}
+
+message TellAllRequest {
+  string text = 1;
+}
+
+message TellAllReply {
+  uint64 told = 1;
+}
+
+message DrainRequest {}
+
+message DrainEvent {
+  oneof event {
+    Draining draining = 1;
+    Drained drained = 2;
+  }
+}
+
+message Draining {
+  uint64 sessions = 1;
+}
+
+message Drained {}
 
 enum Role {
   ROLE_UNSPECIFIED = 0;

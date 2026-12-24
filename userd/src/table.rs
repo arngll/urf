@@ -29,6 +29,8 @@ pub(crate) enum Refused {
     Gone,
     #[error("the session table has stopped")]
     Stopped,
+    #[error("the station is shutting down")]
+    ShuttingDown,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, Refused>>;
@@ -44,6 +46,14 @@ enum Command {
     CallEnded(Number, Token, Reply<()>),
     Tell(Number, String, Reply<()>),
     Hear(Number, Reply<mpsc::Receiver<String>>),
+    TellAll(String, Reply<usize>),
+    Drain(Reply<Draining>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Draining {
+    pub(crate) sessions: usize,
+    pub(crate) drained: oneshot::Receiver<()>,
 }
 
 #[derive(Clone)]
@@ -127,6 +137,14 @@ impl Table {
     pub(crate) async fn hear(&self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {
         self.ask(|reply| Command::Hear(number, reply)).await
     }
+
+    pub(crate) async fn tell_all(&self, text: String) -> Result<usize, Refused> {
+        self.ask(|reply| Command::TellAll(text, reply)).await
+    }
+
+    pub(crate) async fn drain(&self) -> Result<Draining, Refused> {
+        self.ask(Command::Drain).await
+    }
 }
 
 async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -163,7 +181,14 @@ async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
             Command::Hear(number, reply) => {
                 let _ = reply.send(entries.hear(number));
             }
+            Command::TellAll(text, reply) => {
+                let _ = reply.send(Ok(entries.tell_all(&text)));
+            }
+            Command::Drain(reply) => {
+                let _ = reply.send(Ok(entries.drain()));
+            }
         }
+        entries.report_if_drained();
     }
 }
 
@@ -217,10 +242,14 @@ struct Entries {
     highest: Option<Number>,
     entered: u64,
     calls: u64,
+    draining: Option<Vec<oneshot::Sender<()>>>,
 }
 
 impl Entries {
     fn enter(&mut self, opening: Opening) -> Result<(Occupancy, mpsc::Receiver<String>), Refused> {
+        if self.draining.is_some() {
+            return Err(Refused::ShuttingDown);
+        }
         let number = opening.number.unwrap_or_else(|| self.unused());
         if self.sessions.contains_key(&number) {
             return Err(Refused::Taken(number));
@@ -313,6 +342,32 @@ impl Entries {
             TrySendError::Full(_) => Refused::Behind,
             TrySendError::Closed(_) => Refused::Gone,
         })
+    }
+
+    fn tell_all(&mut self, text: &str) -> usize {
+        let numbers: Vec<Number> = self.sessions.keys().copied().collect();
+        let told = numbers.into_iter().filter(|&number| {
+            self.tell(number, text.to_owned())
+                .inspect_err(|why| log::debug!("session {number} is not told: {why}"))
+                .is_ok()
+        });
+        told.count()
+    }
+
+    fn drain(&mut self) -> Draining {
+        let (report, drained) = oneshot::channel();
+        self.draining.get_or_insert_default().push(report);
+        Draining { sessions: self.sessions.len(), drained }
+    }
+
+    fn report_if_drained(&mut self) {
+        if let Some(waiting) = &mut self.draining
+            && self.sessions.is_empty()
+        {
+            for report in waiting.drain(..) {
+                let _ = report.send(());
+            }
+        }
     }
 
     fn hear(&mut self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {

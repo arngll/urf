@@ -79,10 +79,37 @@ refuses when the program that was to show the lines has gone.  Each
 refusal has its own status and a text that says which it is, so that
 the sender learns that the line was not delivered.
 
+`TellAll` tells every session one line.  `userd` passes over the sessions
+that cannot be told, for any of the reasons above, and the reply says
+how many were told.  The sender does not list the sessions and tell them
+one by one, because the list would be out of date by the time it was
+read.
+
 `userd` does not decide who may tell a session something.  A client is
 any program that can open `userd`'s socket, and the directory of that
 socket is open to the station's own user alone.  The node offers `SEND`
 only to a sysop who has proved who they are.
+
+## When the station shuts down
+
+stationd asks `userd` to `Drain` when the station is shutting down
+([supervision](../../stationd/design/supervision.md)).  From then on
+`userd` opens no session, and refuses with a text that says the station
+is shutting down.  The program that asked tells its caller so and ends.
+The sessions that exist go on as before, and can be told things and say
+what they are doing.
+
+The reply is a stream.  Its first message says how many sessions there
+are, and its second and last is sent when there are none, so that
+stationd does not have to ask again and again whether the last caller
+has left.  A station without sessions gets both at once.  A drain is not
+undone: it lasts until `userd` ends, whether or not the stream does, and
+one that is asked for again is reported again.
+
+A `userd` that dies and is started again in the meantime knows nothing
+of the drain.  It lets the programs that hold sessions open them again,
+and stationd, whose stream has ended, waits for the whole of the period
+it gives the sessions.
 
 ## When userd restarts
 
@@ -112,8 +139,8 @@ still exist.
 ## The client
 
 `userd-client` (`userd/client`) is the library that other programs use.
-`sessions::Sessions` opens, lists and tells sessions, and a `Seat` is
-one session of a known number.  It is a crate of its own so that a program such as
+`sessions::Sessions` opens, lists, tells and drains sessions, and a
+`Seat` is one session of a known number.  It is a crate of its own so that a program such as
 `ubbnode` does not compile the server.  Its types are parsed when a
 reply arrives, so a caller of the library never sees a malformed one.
 `userd` uses the same types for its table, and the same conversions, so
