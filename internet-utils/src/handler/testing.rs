@@ -161,6 +161,12 @@ impl Program {
         heard
     }
 
+    pub fn is_told_to_stop(&self) {
+        let pid = self.child.id().and_then(|pid| i32::try_from(pid).ok());
+        let pid = pid.and_then(rustix::process::Pid::from_raw).expect("the program runs");
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("a signal");
+    }
+
     pub async fn ended(mut self) -> ExitStatus {
         let ended = tokio::time::timeout(WITHIN, self.child.wait()).await;
         ended.expect("the program ends").expect("the program's status")

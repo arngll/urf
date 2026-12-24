@@ -23,6 +23,8 @@ use urf::station::lookup::Service;
 const CHILD: &str = "HANDLER_CHILD";
 const TEST: &str =
     "handler::tests::a_handler_serves_the_connection_on_descriptor_0_until_it_is_told_to_stop";
+const FINISHES: &str =
+    "handler::tests::a_handler_that_is_told_to_stop_may_finish_its_conversation_first";
 const WITHIN: Duration = Duration::from_secs(20);
 
 fn given() -> Given {
@@ -317,14 +319,32 @@ async fn as_handler() {
         .await;
 }
 
+async fn as_handler_that_finishes() {
+    let handler = Handler::started().await.unwrap();
+    let stop = handler.stop.clone();
+    handler
+        .serve_until_stopped(|opened| async move {
+            let mut connection = opened.into_connection();
+            connection.write_all(b"N7LEM-1 QRP\r\n").await?;
+            stop.cancelled().await;
+            connection.write_all(b"73\r\n").await?;
+            connection.shutdown().await
+        })
+        .await;
+}
+
 async fn start() -> (Child, BufReader<TcpStream>) {
+    start_as(TEST).await
+}
+
+async fn start_as(test: &str) -> (Child, BufReader<TcpStream>) {
     let (client, server) = connected().await;
     let server = server.into_std().unwrap();
     server.set_nonblocking(false).unwrap();
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([TEST, "--exact", "--nocapture", "--test-threads", "1"])
+        .args([test, "--exact", "--nocapture", "--test-threads", "1"])
         .env(CHILD, "1")
         .envs(given().variables())
         .stdin(OwnedFd::from(server))
@@ -376,4 +396,19 @@ async fn a_handler_serves_the_connection_on_descriptor_0_until_it_is_told_to_sto
     client.read_to_string(&mut heard).await.unwrap();
     assert_eq!(heard, "");
     assert!(ended(child).await.success(), "a handler told to stop");
+}
+
+#[tokio::test]
+async fn a_handler_that_is_told_to_stop_may_finish_its_conversation_first() {
+    if std::env::var_os(CHILD).is_some() {
+        return as_handler_that_finishes().await;
+    }
+
+    let (child, mut client) = start_as(FINISHES).await;
+    let pid = rustix::process::Pid::from_child(&child);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    let mut heard = String::new();
+    client.read_to_string(&mut heard).await.unwrap();
+    assert_eq!(heard, "73\r\n");
+    assert!(ended(child).await.success(), "a handler that finished");
 }

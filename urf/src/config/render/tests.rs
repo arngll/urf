@@ -18,7 +18,7 @@ use crate::config::services::{
 };
 use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
-    Security, TimeBand, Transmit, ttylink,
+    Security, TimeBand, Transmit, listener, ttylink,
 };
 use crate::packet::identity;
 use crate::types::netrom::routing::Quality;
@@ -1129,6 +1129,59 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
     );
 }
 
+#[test]
+fn a_telnet_listeners_stanza_says_its_service_srp_and_who_may_transmit() {
+    let telnet = listener::Telnet {
+        service: services::Name::given("WX"),
+        srp: true,
+        unproved_may_transmit: false,
+    };
+    assert_eq!(
+        telnet.stanza(),
+        "telnet {\n    service \"WX\"\n    srp #true\n    unproved_may_transmit #false\n}\n"
+    );
+}
+
+#[test]
+fn an_ssh_listeners_stanza_says_its_host_key_and_its_service_or_its_operator() {
+    let host_key = PathBuf::from("/var/lib/urf/ssh_host_key");
+    let service = listener::Serves::Service(services::Name::given("ssh"));
+    let operator = listener::Serves::Operator(station::Callsign::new("KZ2X").unwrap());
+    let stanza = |serves| listener::Ssh { host_key: host_key.clone(), serves }.stanza();
+    assert_eq!(
+        stanza(service),
+        "ssh {\n    host_key \"/var/lib/urf/ssh_host_key\"\n    service \"ssh\"\n}\n"
+    );
+    assert_eq!(
+        stanza(operator),
+        "ssh {\n    host_key \"/var/lib/urf/ssh_host_key\"\n    operator \"KZ2X\"\n}\n"
+    );
+}
+
+#[test]
+fn a_listeners_stanza_that_leaves_something_out_is_refused_with_what_is_wrong() {
+    let telnet = |text: &str| {
+        let settings = crate::service::stanza("telnet", text).unwrap();
+        listener::Telnet::parse(&settings).unwrap_err().to_string()
+    };
+    let ssh = |text: &str| {
+        let settings = crate::service::stanza("ssh", text).unwrap();
+        listener::Ssh::parse(&settings).unwrap_err().to_string()
+    };
+    assert_eq!(telnet("telnet {\n}\n"), "missing required parameter: service");
+    assert_eq!(
+        telnet("telnet {\n    service \"\"\n}\n"),
+        "invalid value for service: '' (a service name must not be empty)"
+    );
+    assert_eq!(telnet("telnet {\n    service \"WX\"\n}\n"), "missing required parameter: srp");
+    assert_eq!(ssh("ssh {\n    service \"ssh\"\n}\n"), "missing required parameter: host_key");
+    assert_eq!(ssh("ssh {\n    host_key \"/k\"\n}\n"), "missing required parameter: service");
+    assert_eq!(
+        ssh("ssh {\n    host_key \"/k\"\n    service \"ssh\"\n    operator \"KZ2X\"\n}\n"),
+        "invalid value for operator: 'KZ2X' (the port is for a service or for the operator)"
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -1158,6 +1211,47 @@ proptest! {
         let relay = cfg::RelayConfig { tcp, fallback_to_relay, authenticate };
         let settings = crate::service::stanza("relay", &relay.stanza()).unwrap();
         prop_assert_eq!(cfg::RelayConfig::parse(&settings).unwrap(), Some(relay));
+    }
+
+    #[test]
+    fn a_telnet_listeners_stanza_is_read_back_as_the_settings_it_was_written_from(
+        service in service_name(),
+        srp in any::<bool>(),
+        unproved_may_transmit in any::<bool>(),
+    ) {
+        let telnet = listener::Telnet { service, srp, unproved_may_transmit };
+        let settings = crate::service::stanza("telnet", &telnet.stanza()).unwrap();
+        prop_assert_eq!(listener::Telnet::parse(&settings).unwrap(), telnet);
+    }
+
+    #[test]
+    fn an_ssh_listeners_stanza_is_read_back_as_the_settings_it_was_written_from(
+        host_key in path(),
+        serves in prop_oneof![
+            service_name().prop_map(listener::Serves::Service),
+            "[A-Z]{1,2}[0-9][A-Z]{1,3}".prop_map(|callsign| {
+                listener::Serves::Operator(station::Callsign::new(&callsign).unwrap())
+            }),
+        ],
+    ) {
+        let ssh = listener::Ssh { host_key, serves };
+        let settings = crate::service::stanza("ssh", &ssh.stanza()).unwrap();
+        prop_assert_eq!(listener::Ssh::parse(&settings).unwrap(), ssh);
+    }
+
+    #[test]
+    fn any_values_are_a_telnet_and_an_ssh_listeners_settings_or_are_refused(
+        texts in vec(".{0,16}", 3),
+        flags in vec(any::<bool>(), 2),
+    ) {
+        let text = format!(
+            "service {:?}\noperator {:?}\nhost_key {:?}\nsrp #{}\nunproved_may_transmit #{}\n",
+            texts[0], texts[1], texts[2], flags[0], flags[1],
+        );
+        if let Ok(settings) = text.parse::<kdl::KdlDocument>() {
+            let _ = listener::Telnet::parse(&settings);
+            let _ = listener::Ssh::parse(&settings);
+        }
     }
 
     #[test]
