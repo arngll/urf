@@ -68,17 +68,20 @@ impl Station {
         station.configured("")
     }
 
+    #[must_use]
     pub fn configured(self, settings: &str) -> Self {
         let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", test_call());
         std::fs::write(&self.config, text).expect("the station's configuration");
         self
     }
 
+    #[must_use]
     pub fn with(mut self, service: Service, address: Address) -> Self {
         self.running.insert(service, address);
         self
     }
 
+    #[must_use]
     pub fn away(self, service: Service) -> Self {
         let nobody = Address::Unix(self.dir.path().join("nobody.sock"));
         self.with(service, nobody)
