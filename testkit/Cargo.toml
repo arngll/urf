@@ -15,6 +15,7 @@ tempfile.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
+tonic-health.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }

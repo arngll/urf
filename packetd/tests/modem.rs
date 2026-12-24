@@ -73,7 +73,7 @@ fn health_says_serving_only_while_the_modem_is_there() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         assert_eq!(
-            health_becomes(&a_sessions, ServingStatus::Serving, Duration::from_secs(5)).await,
+            health(&a_sessions).await,
             ServingStatus::Serving,
             "A:\n{}",
             tail(&dir.join("a.log"))
@@ -100,7 +100,8 @@ fn a_modem_not_there_yet_is_waited_for() {
     let dir = log_dir();
     let bins = bins();
     let modem = Address::Unix(socket_at(&dir, "ether.sock"));
-    let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let a = Packetd::serving(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    a.start_ports();
     let a_sessions = a.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();

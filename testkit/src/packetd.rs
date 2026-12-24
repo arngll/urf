@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use tonic_health::pb::HealthCheckRequest;
+use tonic_health::pb::health_check_response::ServingStatus;
+use tonic_health::pb::health_client::HealthClient;
 use urf::dial::SocketPath;
 use urf::packet::Control;
 use urf::wire::station::Step;
@@ -480,6 +483,7 @@ impl Packetd {
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
         let packetd = Self::serving(bins, dir, name, station);
         packetd.start_ports();
+        packetd.hearing();
         packetd
     }
 
@@ -499,6 +503,16 @@ impl Packetd {
         self.controlled("StartPorts", async |control| control.start_ports().await);
     }
 
+    pub fn hearing(&self) {
+        let sessions = self.sessions.url();
+        let heard = blocking(async || {
+            crate::wait::tried_async(TO_BIND, async || serving(&sessions).await).await
+        });
+        if let Err(why) = heard {
+            panic!("packetd at {sessions} does not hear its modem: {why}\n{}", self.child.tail());
+        }
+    }
+
     pub fn tnc(&self) -> String {
         tnc(&self.control, &self.sessions)
     }
@@ -509,15 +523,7 @@ impl Packetd {
         ask: impl AsyncFnOnce(Control) -> Result<Step, urf::packet::Error> + Send,
     ) {
         let at = SocketPath::new(&self.control).expect("a socket's path");
-        let asked = std::thread::scope(|threads| {
-            let asking = threads.spawn(|| {
-                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
-                runtime
-                    .expect("a runtime")
-                    .block_on(async { ask(Control::over(urf::dial::dial_lazy(&at.into()))).await })
-            });
-            asking.join().expect("the request ends")
-        });
+        let asked = blocking(async || ask(Control::over(urf::dial::dial_lazy(&at.into()))).await);
         asked.unwrap_or_else(|why| panic!("{what} at {}: {why}", self.control.display()));
     }
 
@@ -558,6 +564,27 @@ impl Packetd {
         );
         crate::wait::wait_for_socket(&format!("packetd {name}"), &control, TO_BIND);
         Self { child, control, sessions: Address::Unix(sessions) }
+    }
+}
+
+fn blocking<T: Send>(asking: impl AsyncFnOnce() -> T + Send) -> T {
+    std::thread::scope(|threads| {
+        let asked = threads.spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            runtime.expect("a runtime").block_on(asking())
+        });
+        asked.join().expect("the request ends")
+    })
+}
+
+async fn serving(sessions: &str) -> Result<(), String> {
+    let address: urf::dial::Address = sessions.parse().map_err(|e| format!("{e}"))?;
+    let mut health = HealthClient::new(urf::dial::dial_lazy(&address));
+    let asked = health.check(HealthCheckRequest { service: String::new() }).await;
+    let status = asked.map_err(|e| e.to_string())?.into_inner().status;
+    match ServingStatus::try_from(status) {
+        Ok(ServingStatus::Serving) => Ok(()),
+        other => Err(format!("its health is {other:?}")),
     }
 }
 
