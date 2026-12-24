@@ -18,16 +18,16 @@ fn sanitized(s: &str) -> String {
 /// Build a virtual filename from a message header.
 pub fn name(hdr: &crate::types::message::Header) -> String {
     let subj = sanitized(&hdr.subject);
-    format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
+    format!("{}_{}.txt", hdr.number, if subj.is_empty() { "untitled" } else { &subj })
 }
 
-/// Parse a message ID from a virtual filename like "42_subject.txt".
-pub fn id(filename: &str) -> Option<crate::types::message::Id> {
+/// Parse a message number from a virtual filename like "42_subject.txt".
+pub fn number(filename: &str) -> Option<crate::types::message::Number> {
     let mut input = filename;
     terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
         .parse_next(&mut input)
         .ok()
-        .map(crate::types::message::Id)
+        .and_then(crate::types::message::Number::new)
 }
 
 #[cfg(test)]

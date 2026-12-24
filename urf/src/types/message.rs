@@ -21,6 +21,10 @@ use winnow::prelude::*;
 use crate::types::email;
 use crate::types::station;
 
+mod area;
+
+pub use area::{Area, Name, Number, Numbered, Numbers, Span, names_a_sent_area, numbers_of};
+
 /// Unique identifier for a message in the store.
 ///
 /// An opaque, ordered identifier assigned sequentially by the message
@@ -578,6 +582,7 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub id: Id,
+    pub number: Number,
     pub msg_type: Type,
     pub from: Originator,
     pub dst: Destination,
@@ -668,7 +673,8 @@ pub enum Selection {
     /// Addressed to the user.
     Mine,
     /// By number: `1`, `1-5`, `1,3,7-9`.
-    Ids(Vec<Id>),
+    Numbered(Vec<Numbered>),
+    Area(Area),
     From(Sender),
     To(Recipient),
     At(At),
@@ -704,7 +710,8 @@ impl Selection {
             | Self::New
             | Self::Sequence(_)
             | Self::Mine
-            | Self::Ids(_)
+            | Self::Numbered(_)
+            | Self::Area(_)
             | Self::From(_)
             | Self::To(_)
             | Self::At(_)
@@ -723,30 +730,6 @@ impl Selection {
 #[error("{0} is not a message list")]
 pub struct NotAList(pub String);
 
-impl std::str::FromStr for Selection {
-    type Err = NotAList;
-
-    /// Numbers and ranges, separated by commas: `1`, `1-5`, `1,3,7-9`.
-    fn from_str(text: &str) -> Result<Self, NotAList> {
-        let bad = || NotAList(text.to_owned());
-        let mut ids = Vec::new();
-        for piece in text.split(',') {
-            let piece = piece.trim();
-            let (lo, hi) = match piece.split_once('-') {
-                Some((lo, hi)) => (lo, hi),
-                None => (piece, piece),
-            };
-            let lo: u32 = lo.trim().parse().map_err(|_| bad())?;
-            let hi: u32 = hi.trim().parse().map_err(|_| bad())?;
-            if lo == 0 || hi < lo {
-                return Err(bad());
-            }
-            ids.extend((lo..=hi).map(Id));
-        }
-        Ok(Self::Ids(ids))
-    }
-}
-
 impl fmt::Display for Selection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -754,7 +737,8 @@ impl fmt::Display for Selection {
             Self::New => f.write_str("[new]"),
             Self::Sequence(name) => write!(f, "[sequence {name}]"),
             Self::Mine => f.write_str("[mine]"),
-            Self::Ids(ids) => f.write_str(&ranges(ids)),
+            Self::Numbered(areas) => area::write_numbered(f, areas),
+            Self::Area(area) => write!(f, "[area {area}]"),
             Self::From(call) => write!(f, "[from {call}]"),
             Self::To(call) => write!(f, "[to {call}]"),
             Self::At(bbs) => write!(f, "[at {bbs}]"),
@@ -769,31 +753,9 @@ impl fmt::Display for Selection {
             Self::Or(a, b) => write!(f, "[or {a} {b}]"),
             Self::Not(a) => write!(f, "[not {a}]"),
             Self::Reversed(a) => write!(f, "[reverse {a}]"),
-            Self::Listed(headers) => {
-                f.write_str(&ranges(&headers.iter().map(|h| h.id).collect::<Vec<_>>()))
-            }
+            Self::Listed(headers) => area::write_numbered(f, &numbers_of(headers)),
         }
     }
-}
-
-/// Ids as ranges: `1-3, 7`.
-fn ranges(ids: &[Id]) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut run: Option<(u32, u32)> = None;
-    for id in ids {
-        run = match run {
-            Some((lo, hi)) if id.0 == hi + 1 => Some((lo, id.0)),
-            Some((lo, hi)) => {
-                out.push(if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") });
-                Some((id.0, id.0))
-            }
-            None => Some((id.0, id.0)),
-        };
-    }
-    if let Some((lo, hi)) = run {
-        out.push(if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") });
-    }
-    out.join(", ")
 }
 
 #[cfg(test)]

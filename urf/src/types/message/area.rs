@@ -1,12 +1,318 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
+use std::num::{NonZeroU32, ParseIntError};
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Destination, Header, New, NotAList, Originator, Recipient, Sender};
+use crate::types::station::Callsign;
+
+const SENT: &str = "SENT";
+const SENT_SUFFIX: &str = ".SENT";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Number(NonZeroU32);
+
+impl Number {
+    pub const FIRST: Self = Self(NonZeroU32::MIN);
+
+    pub fn new(number: u32) -> Option<Self> {
+        NonZeroU32::new(number).map(Self)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl From<Number> for NonZeroU32 {
+    fn from(number: Number) -> Self {
+        number.0
+    }
+}
+
+impl FromStr for Number {
+    type Err = ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, ParseIntError> {
+        text.parse().map(Self)
+    }
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    first: Number,
+    last: Number,
+}
+
+impl Span {
+    pub fn new(first: Number, last: Number) -> Option<Self> {
+        (first <= last).then_some(Self { first, last })
+    }
+
+    pub const fn first(self) -> Number {
+        self.first
+    }
+
+    pub const fn last(self) -> Number {
+        self.last
+    }
+
+    pub fn contains(self, number: Number) -> bool {
+        (self.first..=self.last).contains(&number)
+    }
+
+    fn follows(self, number: Number) -> bool {
+        self.last.0.checked_add(1) == Some(number.0)
+    }
+}
+
+impl From<Number> for Span {
+    fn from(number: Number) -> Self {
+        Self { first: number, last: number }
+    }
+}
+
+impl FromStr for Span {
+    type Err = NotAList;
+
+    fn from_str(text: &str) -> Result<Self, NotAList> {
+        let (first, last) = text.split_once('-').unwrap_or((text, text));
+        let number = |text: &str| text.trim().parse::<Number>().ok();
+        number(first)
+            .zip(number(last))
+            .and_then(|(first, last)| Self::new(first, last))
+            .ok_or_else(|| NotAList(text.to_owned()))
+    }
+}
+
+impl fmt::Display for Span {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.first == self.last {
+            write!(f, "{}", self.first)
+        } else {
+            write!(f, "{}-{}", self.first, self.last)
+        }
+    }
+}
+
+fn write_spans(f: &mut fmt::Formatter<'_>, spans: &[Span]) -> fmt::Result {
+    for (i, span) in spans.iter().enumerate() {
+        if i > 0 {
+            f.write_str(",")?;
+        }
+        write!(f, "{span}")?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Area {
+    To(Recipient),
+    Sent(Sender),
+}
+
+impl Area {
+    pub fn of_user(user: &Callsign) -> Self {
+        Self::To(user.as_str().into())
+    }
+
+    pub fn typed(text: &str, user: &Callsign) -> Self {
+        if text.trim().eq_ignore_ascii_case(SENT) {
+            Self::Sent(user.as_str().into())
+        } else {
+            text.into()
+        }
+    }
+
+    pub fn shown_to(&self, viewer: &Callsign) -> String {
+        match self {
+            Self::Sent(sender) if sender.is(viewer.as_str()) => SENT.to_owned(),
+            _ => self.to_string(),
+        }
+    }
+
+    pub fn holding(from: &Originator, dst: &Destination) -> Self {
+        match dst {
+            Destination::Station { to, .. } => Self::To(to.clone()),
+            Destination::Email(_) => Self::Sent(from.to_string().into()),
+        }
+    }
+}
+
+impl From<&str> for Area {
+    fn from(text: &str) -> Self {
+        let name = Recipient::from(text);
+        match name.strip_suffix(SENT_SUFFIX) {
+            Some(sender) if !sender.is_empty() => Self::Sent(sender.into()),
+            _ => Self::To(name),
+        }
+    }
+}
+
+impl fmt::Display for Area {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::To(to) => fmt::Display::fmt(to, f),
+            Self::Sent(sender) => f.pad(&format!("{sender}{SENT_SUFFIX}")),
+        }
+    }
+}
+
+pub fn names_a_sent_area(dst: &Destination) -> bool {
+    match dst {
+        Destination::Station { to, .. } => to.is(SENT) || to.ends_with(SENT_SUFFIX),
+        Destination::Email(_) => false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Name {
+    pub area: Area,
+    pub number: Number,
+}
+
+impl Name {
+    pub fn shown_to(&self, viewer: &Callsign) -> String {
+        format!("{}/{}", self.area.shown_to(viewer), self.number)
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.area, self.number)
+    }
+}
+
+impl Header {
+    pub fn area(&self) -> Area {
+        Area::holding(&self.from, &self.dst)
+    }
+
+    pub fn name(&self) -> Name {
+        Name { area: self.area(), number: self.number }
+    }
+}
+
+impl New {
+    pub fn area(&self) -> Area {
+        Area::holding(&self.from, &self.dst)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Numbered {
+    pub area: Area,
+    pub spans: Vec<Span>,
+}
+
+impl From<Name> for Numbered {
+    fn from(Name { area, number }: Name) -> Self {
+        Self { area, spans: vec![number.into()] }
+    }
+}
+
+impl fmt::Display for Numbered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/", self.area)?;
+        write_spans(f, &self.spans)
+    }
+}
+
+pub fn numbers_of(headers: &[Header]) -> Vec<Numbered> {
+    let mut areas: Vec<Numbered> = Vec::new();
+    for Name { area, number } in headers.iter().map(Header::name) {
+        let Some(numbered) = areas.iter_mut().find(|numbered| numbered.area == area) else {
+            areas.push(Name { area, number }.into());
+            continue;
+        };
+        match numbered.spans.last_mut() {
+            Some(span) if span.follows(number) => span.last = number,
+            _ => numbered.spans.push(number.into()),
+        }
+    }
+    areas
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Numbers {
+    area: Option<Recipient>,
+    spans: Vec<Span>,
+}
+
+impl Numbers {
+    pub fn placed(&self, current: &Area, user: &Callsign) -> Numbered {
+        let area = match &self.area {
+            Some(area) => Area::typed(area, user),
+            None => current.clone(),
+        };
+        Numbered { area, spans: self.spans.clone() }
+    }
+}
+
+impl From<Number> for Numbers {
+    fn from(number: Number) -> Self {
+        Self { area: None, spans: vec![number.into()] }
+    }
+}
+
+impl FromStr for Numbers {
+    type Err = NotAList;
+
+    fn from_str(text: &str) -> Result<Self, NotAList> {
+        let bad = || NotAList(text.to_owned());
+        let (area, spans) = match text.rsplit_once('/') {
+            Some((area, spans)) => (Some(area.trim()), spans),
+            None => (None, text),
+        };
+        let not_a_word = |c: char| c.is_whitespace() || c == ',';
+        if area.is_some_and(|area| area.is_empty() || area.contains(not_a_word)) {
+            return Err(bad());
+        }
+        let spans = spans
+            .split(',')
+            .map(str::parse::<Span>)
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad())?;
+        Ok(Self { area: area.map(Recipient::from), spans })
+    }
+}
+
+impl fmt::Display for Numbers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(area) = &self.area {
+            write!(f, "{area}/")?;
+        }
+        write_spans(f, &self.spans)
+    }
+}
+
+pub(super) fn write_numbered(f: &mut fmt::Formatter<'_>, areas: &[Numbered]) -> fmt::Result {
+    for (i, numbered) in areas.iter().enumerate() {
+        if i > 0 {
+            f.write_str(" ")?;
+        }
+        write!(f, "{numbered}")?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
     use crate::types::message::testing::{NOW, header, station};
-    use crate::types::message::{Destination, Header, New, Type};
+    use crate::types::message::{Destination, Header, New, Selection, Type};
     use crate::types::station::testing::who;
 
     fn number(n: u32) -> Number {
