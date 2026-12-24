@@ -155,6 +155,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_who_proves_to_be_the_sysop_after_entering_the_bbs_has_the_sysops_commands_on_return()
+     {
+        let (ts, _cancel) = crate::test_util::spawn_station();
+        let kz2x = urf::types::station::testing::who("KZ2X");
+        ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
+        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let mut state =
+            State::new(id("KZ2X"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut mode = make(&state).await.expect("a BBS");
+
+        let mut io = MockIo::with_input(vec!["UH ALL", "/B"]);
+        mode.run(io.tty(), &mut state).await;
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, KZ2X.\n0 messages, 0 new for you.\n",
+                "KZ2X BBS> ",
+                "*** Unknown command: UH\n",
+                "KZ2X BBS> "
+            ]
+        );
+
+        state.proven = Proven::Sysop;
+        let mut io = MockIo::with_input(vec!["UH ALL", "/B"]);
+        mode.run(io.tty(), &mut state).await;
+        assert_eq!(io.take_output().await, ["KZ2X BBS> ", "No messages.\n", "KZ2X BBS> "]);
+    }
+
+    #[tokio::test]
     async fn first_run_sends_welcome_and_prompt() {
         let mut mode = make_bbs_mode();
         // User types /B to go back immediately.
