@@ -409,16 +409,16 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Objects | Full typestate: `Endpoint`, `Dialed`, `Ringing`, `Circuit`, each typed by protocol (DS1; 2026-10-19). |
 | Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, and `Connect` (2026-12-16); `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
-| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address of the station's is already this station's (BN1; 2026-12-21). |
+| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address of the station's is already this station's (BN1; 2026-12-21); an AX.25 or ROSE endpoint that only places calls holds no address, as a NET/ROM one holds none, so that a program can call from the station's address with a client of its own, and all it has ends with it (2026-12-27). |
 | Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
 | Unconnected packets | Sent explicitly by `SendPkt`, from an endpoint or an address no other client holds; always one frame; never looped back; link-local (BN4, BN5; 2026-10-19). |
 | Raw transmit | From an endpoint whose address is the source or a repeated digipeater (BN3). |
-| Sources | A call or packet comes from an endpoint the client holds or an address no other client holds; AX.25 allows one link per pair of addresses on a port (BN2, HO2; 2026-10-19). |
+| Sources | A call or packet comes from an endpoint the client holds, an endpoint that only places calls, or an address no other client holds; AX.25 allows one link per pair of addresses on a port (BN2, HO2; 2026-10-19). |
 | Routing | Every call is routed: the request's route, a configured neighbor or route, a learned route, the port's default; a bound name is a loopback route (RG1, RG2; 2026-10-19). |
 | NET/ROM aliases | A call may name an alias, resolved to the best route, ties by node callsign; a route the request gives outranks it (RG3; 2026-10-19). |
 | Link modes | Per frame: the frame's own, then the configured neighbor's for the next hop, then the port's default; never what was learned; fixed for a circuit's life (LM1 to LM4; 2026-10-19). |
 | Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19).  A neighbor carries a set of options, each a workaround for another implementation's erratum that the station names for that neighbor alone; none is on by default, because each departs from a standard (NB1; 2026-12-21).  The options that describe the neighbor's AX.25 are the neighbor's alone; those that describe the ROSE implementation at the far end of a call may be set on a neighbor or, in the ROSE node's configuration, on a prefix of the far end's address (NB1, SI1; 2026-12-22). |
-| Port description | A port reports its medium, bit rate, largest frame, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
+| Port description | A port reports its medium, bit rate, largest frame, paclen, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
 | Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data (LC3; 2026-12-16). |
 | Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
@@ -568,3 +568,57 @@ carried a layer 3 frame were enough, the link would stay up forever.
 
 **Labels.**  One letter and a number read as AX.25's T1 and N2, or as
 layer 2, or as a page of the SDL, so every label has two letters.
+
+## 8. A circuit that carries every PID
+
+*Proposed 2026-12-24 (urf-ln5.19.37); not yet decided.*
+
+A circuit had one PID (TY7), and a frame on its link under a PID that
+nothing took was acknowledged and dropped.  Two kinds of client need
+those frames.  A switch's user access passes a user's link into a call
+and must keep each frame's PID, since Moulton and Beattie's 1992 status
+update has ROSE carry it across the network so that NET/ROM nodes and IP
+stations can link through a call.  A program written for Linux's sockets
+may set `AX25_PIDINCL`, and then reads and writes the PID with every
+frame of its link.  Unconnected packets already worked this way: an
+endpoint that lists no PIDs receives a UI frame under any PID that
+nobody lists, and is told which.  Circuits did not.
+
+The proposal is an option given when the call is placed or answered
+(PK4).  Three other shapes were considered.
+
+*A circuit for each PID.*  A frame under an unlisted PID could ring the
+endpoint, as a frame under a listed PID rings the endpoint that lists
+it, and the client would hold one circuit for each PID it had seen.
+AX.25 numbers the I frames of a link in one sequence whatever their
+PIDs, and separate streams lose the order between them.  Such circuits
+also share the link's window, so each would have to drop packets when
+its client fell behind where one circuit can hold the far end off.
+
+*Every circuit of an endpoint that lists no PIDs.*  This needs no
+option, and matches unconnected packets exactly.  But every program that
+talks text to a user would then have to look at each packet's PID to
+keep another protocol's frames off the user's screen, where today the
+provider drops them.  A program that forgets is wrong in a way that
+shows only when such a frame arrives.
+
+*An option that can change on a live circuit.*  `AX25_PIDINCL` can be
+set at any time.  A frame that arrived before the change has already
+been acknowledged and dropped, so a client that might want every PID
+later has to ask from the start in any case.  Asking costs no other
+client anything, because a PID that another endpoint lists still goes to
+that endpoint, and the client can discard what it does not want.
+
+The circuit of a digipeater endpoint carries NET/ROM's and ROSE's PIDs
+too.  Its link is between two other stations, and those frames are their
+traffic and not this station's; the paper's own examples are two NOS
+users and two G8BPQ nodes connecting through a ROSE network.
+Segmentation's PID stays the
+provider's on every link, because the pieces are the link's business and
+the client reads whole packets.
+
+One number still gives the largest packet.  A text packet and a packet
+under another PID can have different limits on a modulo-8 link that
+segments, where text goes in plain frames.  The circuit reports the
+smaller of the two, which is the text circuit's, and a client need not
+know which PID it will write under to know what fits.

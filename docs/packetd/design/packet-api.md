@@ -385,8 +385,12 @@ for NET/ROM.  A circuit or an unconnected packet may not use one of
 these, and an endpoint may not list one, although a raw frame, described
 under "Unconnected Packets", may use any PID.  A circuit's PID is given
 when the call is placed or answered, and does not change while the
-circuit lasts.  It must be one for which the client holds the address.
-(TY7)
+circuit lasts.  It must be one for which the client holds the address,
+except that a call from an endpoint that only places calls is always
+under 0xF0 and the client holds nothing for it.
+A call may instead ask for a circuit that carries every PID, described
+under "Every PID", and that too is settled when the call is placed or
+answered and does not change.  (TY7)
 
 A **port** is a channel on which the provider sends and receives
 frames: a radio channel served by a modem, or a wire such as an IP
@@ -517,6 +521,13 @@ has nothing at which a call or a datagram could arrive, so `Listen` on it
 is refused with `MALFORMED`, and it may not name aliases or list
 families.
 
+An AX.25 endpoint may likewise be bound only to place calls.  It names a
+whole address, from which its calls come, and the ports it is bound on,
+and it lists no PIDs and no peers.  It does not hold the address, so any
+number of clients may each have one or more such endpoints for it,
+whether or not another client answers calls there.  `Listen` on it is
+refused with `MALFORMED`, and so is a call from it that names a PID.
+
 A ROSE endpoint names an X.121 address and an AX.25 address, which is
 the callsign called there.  It may list identifiers, each only once.  An
 identifier is the first octet of a call's call user data, and the
@@ -530,6 +541,14 @@ and each call that rings on it says which callsign was called, so that
 the client learns which service was asked for.  Such an endpoint can
 answer calls but not place them: `Connect` on it is refused with
 `MALFORMED`.
+
+A ROSE endpoint may also be bound only to place calls.  It names an X.121
+address of the station's and the AX.25 address its calls come from, and
+lists no identifiers.  Such an endpoint holds no name, so any number of
+clients may have one for the same addresses, whether or not another
+endpoint answers there, and binding one is never refused with `IN_USE`.
+`Listen` on it is refused with `MALFORMED`.  It is closed if the station no
+longer has the X.121 address.
 
 An ARNGLL endpoint names an address on a port, and any multicast groups
 whose packets it wants.  It may list protocol numbers, each only once
@@ -546,7 +565,8 @@ A name belongs to one client at a time, and a second client that tries
 to bind a name already held is refused with `IN_USE`.  A client may bind
 one name more than once.  What arrives for the name then goes to the
 endpoint on which the client is listening, or to the oldest of them if
-there are several.
+there are several.  An endpoint that only places calls holds no name,
+and binding one is never refused with `IN_USE`.
 
 An alias can be advertised for only one address at a time
 (`ALIAS_IN_USE`), so a client cannot advertise the alias that the
@@ -663,9 +683,11 @@ CONNECT ACK, and a ROSE CALL REQUEST without a CALL ACCEPTED.  The
 caller's own retransmissions of the call while it rings are the same
 call, not new ones.  (AN2)
 
-A ringing ROSE call shows the caller's call user data, the neighbor it
-came through, and the logical channel it holds on the link to that
-neighbor.
+A ringing NET/ROM or ROSE call shows the link it came through: its
+port, the neighbor's address, and the station's own address on that
+link, which need not be the address that was called.  A ringing ROSE
+call also shows the caller's call user data and the logical channel it
+holds on the link.
 
 The client then decides.  `Answer` completes the call by sending the
 protocol's acknowledgment, and returns `Connected` with the new
@@ -870,14 +892,26 @@ at most once.  (LC1, BN2)
 An AX.25 call from an endpoint that lists PIDs must name one of them
 with the circuit's `pid` option, and the circuit is then under that PID.
 If there is already a link to the station, the call joins it and nothing
-is sent; otherwise the call sets up a link.  A call from such an
+is sent; otherwise the call sets up a link.  The options of a joining
+call that can change on a live circuit are set on the link once the call
+has connected, and hold for every circuit on it.  A call that would join
+a link may not give an option that can be settled only when a link is
+set up.  Such a call is refused with `INVALID_ARGUMENT` and the reason
+`NOT_LIVE`, as an `Answer` on such a link is.  A call from such an
 endpoint that names no PID, or one the endpoint does not list, is
 malformed.
+
+A call from an endpoint that lists no PIDs is a text call unless its
+options say otherwise.  The `pid` option puts the circuit under another
+PID that the endpoint holds, and the `every_pid` option asks for a
+circuit that carries every PID.  A call may give one of the two but not
+both.
 
 A call from a digipeater endpoint is placed for another station.  The
 request names that station as `source`, and may give, in `behind`,
 digipeaters that the call is to appear to have passed already.  It names
-no SSID and no PID.  A request on a digipeater endpoint that names no
+no SSID and no PID, though it may ask for every PID.  A request on a
+digipeater endpoint that names no
 source is malformed, and so is a request on any other endpoint that
 names one or gives `behind`.
 
@@ -958,14 +992,19 @@ size; the largest packet the circuit accepts as one write; and the link
 it runs over.  The link is described by its port, whether that port is a
 radio or a wire, the modulation and framing in use, the bit rate, and
 the largest frame.  For NET/ROM and ROSE, it is the link to the first
-neighbor.
+neighbor, and the neighbor's address and the station's own address on
+that link are given with it.
 
 The port and the modulation and framing do not change while the circuit
 lasts.  An answered call keeps the mode its caller used, and a dialed
 call keeps the mode it was placed in.  The negotiated values can change,
 through options set on the circuit, and the first neighbor of a NET/ROM
-or ROSE circuit can change when its route does.  `CircuitStat` always
-gives the current values.  (LM4)
+or ROSE circuit can change when its route does.  The link and the
+station's address on it then change too, and a NET/ROM circuit's stream
+gives each new link in a `Through` event.  What a `Ring` said of the link
+is how the call arrived, and a NET/ROM circuit's own packets may leave
+by another link from the start.  `CircuitStat` always gives the current
+values.  (LM4)
 
 ### Attaching
 
@@ -982,7 +1021,8 @@ else is refused with `NOT_ATTACHED_FIRST`.  (ST1)
 
 From then on, the client writes data and `Control` messages, and reads
 data, events and `ControlResponse` messages.  The kinds of data are the
-protocol's own.  AX.25 and NET/ROM have a `Data` message.  ROSE has
+protocol's own.  AX.25 and NET/ROM have a `Data` message, and an AX.25
+one may say which PID its packet is under.  ROSE has
 `Data` and `Qualified`, the latter being data sent with the X.25 Q bit
 set.
 
@@ -991,14 +1031,19 @@ and carries on, and `Loss` that data has been lost.  `Dropped` appears
 only on an AX.25 circuit under a PID that an endpoint lists, and says
 how many packets have been dropped for want of room since the last one
 the client read.  `Interrupt`, on a ROSE circuit, carries the data of an
-X.25 interrupt from the far end.  `Closed` is always the last thing the
-stream carries.
+X.25 interrupt from the far end.  `Through`, on a NET/ROM circuit, gives
+the link that the circuit now runs over, each time it changes, and
+describes it as `Connected` does.  A client that has not been reading is
+given only the latest, ahead of the data that is waiting for it.
+`Closed` is always the last thing the stream carries.
 
 A circuit is attached once, and lasts as long as the stream.  If the
 client ends the stream before the circuit has closed, or loses the
 connection that carries it, the provider disconnects the circuit as if
 the client had asked for an orderly disconnect: every packet it had
-accepted is sent and acknowledged first.  What the far end sends in the
+accepted is sent first, and the provider waits for the far end to
+acknowledge it for as long as "Ending a Circuit" allows.  What the far
+end sends in the
 meantime is discarded, because there is nobody to read it.  (ST2)
 
 A circuit that has connected but has not been attached waits for its
@@ -1042,6 +1087,55 @@ There are no stream and datagram modes, as there are with sockets.  A
 client that wants a byte stream, or lines of text, builds them from the
 packets itself.  (PK3)
 
+### Every PID
+
+An AX.25 circuit ordinarily carries the packets of one PID.  A frame
+that arrives on its link under another PID goes to the provider's own
+protocol if the PID is one of its three, and otherwise to the circuit
+under that PID, or as a ring to the endpoint that lists it.  A frame
+that none of these takes is acknowledged and dropped.  A client that
+passes a link's
+traffic on without regard to what it is needs those frames too, and asks
+for a circuit that **carries every PID** by giving the `every_pid`
+option in `Connect` or `Answer`.  The option cannot be given together
+with `pid`.  From an endpoint that lists PIDs it is malformed, because
+each of that endpoint's circuits is under one of the PIDs it lists.
+Like a circuit's PID, the choice lasts as long as the circuit: on a live
+circuit the option can be read, and an attempt to set it is refused with
+`NOT_LIVE`.
+
+On such a circuit each packet the client reads says which PID it arrived
+under, and each packet the client writes may name the PID to send it
+under.  A packet that names none is text.  Packets of every PID arrive
+in one sequence, in the order in which the link delivered them.
+
+The PIDs a circuit carries are those for which its endpoint holds the
+address ("Addresses in Use").  The circuit of a station's endpoint
+carries every PID that no other endpoint lists at that address, except
+the three that the provider uses for its own protocols.  A frame under a
+PID that another endpoint lists goes to that endpoint's circuit, or
+rings it, as it does on any link.  The circuit of a digipeater endpoint
+is different, because its link runs between two other stations.  Neither
+the provider's NET/ROM and ROSE nor any other client's endpoint has a
+claim on what those two stations send each other, so the circuit carries
+every PID but 0x08, under which the provider still segments on that
+link.
+
+A packet written under a PID the circuit does not carry ends the stream.
+The status is `INVALID_ARGUMENT` if the PID is one the provider uses,
+and `IN_USE` if another client holds the address for it.  The circuit is
+then disconnected, as it is whenever its stream ends.
+
+In every other respect the circuit takes the place of its link's text
+circuit.  It holds the link as a text circuit does, a link has one or
+the other and never both, and when the client stops reading, flow
+control holds the far end off, so that nothing is dropped for want of
+room.  Its largest packet is that of a text circuit on the same link,
+and applies to a packet under any PID.  A packet under a PID other than
+text is a unit of that PID's protocol.  The provider sends it in one
+frame or segments it, and never cuts it into plain frames as it may cut
+text.  (PK4)
+
 ### Data and Flow Control
 
 Flow control on a circuit belongs to the reader, in both directions.
@@ -1074,9 +1168,9 @@ can see it.  (ST7)
 A client controls its circuit in band, by writing `Control` messages on
 the `Attach` stream among its data, so that each request takes effect at
 its place in the stream.  A `Control` may set one option, read one
-option, or begin an orderly disconnect.  The provider answers every
-`Control` with exactly one `ControlResponse`, in the order the requests
-were written.
+option, ask for a reset, or begin an orderly disconnect.  The provider
+answers every `Control` with exactly one `ControlResponse`, in the order
+the requests were written.
 
 The response to setting an option is either the option's value as now in
 effect, which may differ from what was asked for, or a refusal.  An
@@ -1098,12 +1192,34 @@ options to apply as the circuit is set up, and `Control` changes one
 at a time once it is running.  `Info` says which options can change on
 a live circuit.
 
+A client may ask for a **reset** of its circuit, for example because it
+joins two circuits and the other one was reset.  A reset leaves the
+circuit up and starts its data afresh in both directions: what either
+side sent and the other had not acknowledged may be lost.  The provider
+answers `Resetting` when it takes the request, without waiting for the
+far end.  What the client writes after the request is sent after the
+reset.  The far end learns of the reset as its protocol tells it.  The
+client that asked is not sent a `Reset` event for it.
+
+The provider answers `ResetRefused` if it cannot reset the circuit.  The
+reason is `NO_RESET` if the circuit has no reset that leaves it up, and
+`NOT_READY` if the circuit is not up or is being ended.  A request while
+the circuit is already being reset is part of that reset and is answered
+`Resetting`.  The circuit carries on after a refusal.
+
 ### Ending a Circuit
 
 There are two ways to end a circuit.  An orderly **disconnect** is a
 `Control` message, and has its place in the stream among the client's
 data.  The provider first sends everything the client wrote before it,
 waits for the far end to acknowledge it, and only then disconnects.
+The wait has a limit.  If the far end acknowledges nothing new for as
+long as the protocol's retries last, the provider gives the circuit up,
+even if the far end still answers that it is busy.  `Closed` then gives
+the cause the protocol has for a far end that stopped answering, and
+some of what the client wrote may not have arrived.  Where other
+circuits use the same link, only the circuit that is ending is given up,
+and the link stays up for the others.
 Meanwhile the client goes on receiving whatever the far end still sends,
 until the protocol's disconnect completes and `Closed` arrives.  None of
 the protocols has a half-close, so a disconnect is not a one-way
@@ -1111,8 +1227,8 @@ shutdown; it ends the circuit once the data has drained.
 
 A disconnect is the last thing a client may write on the stream, except
 that it may ask for the disconnect again.  If it writes data after it,
-or a request to set or read an option, the stream ends with
-`INVALID_ARGUMENT`, while the disconnect carries on.  A client that
+or a request to set or read an option or to reset the circuit, the
+stream ends with `INVALID_ARGUMENT`, while the disconnect carries on.  A client that
 finishes its side of the stream without asking for a disconnect is
 treated as having asked for one, and may go on reading until `Closed`.
 (LC2)
@@ -1134,6 +1250,15 @@ diagnostic that its CLEAR REQUEST carries.  (LC3)
 `Closed` is always the last event on the stream.  Any data that the far
 end sent before disconnecting, and that the provider acknowledged, comes
 before it, and so does every reset and every loss.  (LC8, LC9)
+
+A client that has stopped reading therefore does not reach `Closed`,
+however long ago the circuit ended, because the data before it is never
+dropped to make way.  Such a client learns of the end from
+`CircuitStat`, which says that the circuit has ended and why from the
+moment it does, and is refused with `ENDED` once the provider has
+written the last of the stream.  The stream is unchanged by this: the
+data is still there for a client that reads again, and `Closed` still
+follows it.
 
 `Reject`, `Abort` and `Close` succeed on any descriptor the client was
 given, whatever has become of the object, and report what the provider
@@ -1176,7 +1301,8 @@ it came from.  (BN4)
 
 An unconnected packet is always sent as exactly one frame, and never
 fragmented, whatever the provider might do with circuit traffic.  A
-packet too large for the port's largest frame is refused as malformed.
+packet too long to go as one frame is refused as too long, and the
+refusal says how long a packet may be.
 This matters to receivers that read such frames directly: a TNC that
 learns its neighbors from ID frames cannot reassemble one sent in
 pieces.  AX.25 and ARNGLL unconnected packets are link-local.  Each goes
@@ -1272,7 +1398,8 @@ SSID is open, it holds every SSID of the callsign that no other endpoint
 names.  It holds them for each PID it lists or, if it lists none, for
 every PID that no other endpoint there lists.  An endpoint bound as a
 digipeater holds its address as a digipeater on each port it is bound
-on, and that is not the name of a station.
+on, and that is not the name of a station.  One bound only to place
+calls holds nothing and conflicts with nothing.
 
 A NET/ROM endpoint holds its address, or likewise every such SSID, and
 its aliases, across all ports.  One that lists families holds its
@@ -1280,7 +1407,8 @@ address for each family it lists, and so does not conflict with an
 endpoint that receives calls there.  One that names no address holds
 nothing and conflicts with nothing.  A ROSE endpoint holds its X.121
 address and AX.25 address, or the X.121 address alone, for each
-identifier it lists.  An ARNGLL endpoint holds its address on its port,
+identifier it lists, and one bound only to place calls holds nothing.
+An ARNGLL endpoint holds its address on its port,
 for each protocol number it lists.  It does not hold the groups it
 names, which any number of endpoints may share.
 
@@ -1299,8 +1427,9 @@ A circuit under a PID that an endpoint lists holds its link only for
 that PID, and joins a link that is already there.  It fails with
 `ALREADY_LINKED` only if the link already has a circuit under the same
 PID, or if the station called has a call of its own to this one still
-ringing.  A text call likewise joins a link that only such circuits use,
-and sends nothing; the far end learns of it from its first packet.
+ringing.  A text call, or a call for a circuit that carries every PID,
+likewise joins a link that only such circuits use, and sends nothing;
+the far end learns of it from its first packet.
 
 NET/ROM and ROSE circuits hold nothing.  The station's own identity,
 described below, belongs to no client and conflicts with nothing.  (HO1
@@ -1326,7 +1455,8 @@ has changed.
 
 NET/ROM and ROSE circuits run over a link to a neighbor.  They may share
 the link with one another and with AX.25 circuits, of which there can be
-one for text and one for each PID that an endpoint lists.  Ending one of
+one for text or for every PID, and one for each PID that an endpoint
+lists.  Ending one of
 these circuits does not disconnect a link that others still use, but a
 disconnect from the far end ends every circuit on the link.  When the
 link itself ends, a NET/ROM circuit carries on over another route if
@@ -1563,12 +1693,15 @@ through digipeaters.  The station configures the neighbors it knows with
 `NeighborAdd`, which gives the port and address, the digipeater path if
 any, and the modulation and framing to use with the neighbor.  If
 NET/ROM runs to the neighbor, it also gives a fixed route quality, and
-says whether to measure the route with INP3.  If ROSE runs to the
+says whether to measure the route with INP3.  If the route is measured,
+the station may set how long the link has to accept negative routing
+news before the provider makes the link again, or say that there is no
+limit.  Unless it does, the limit is 10 seconds.  If ROSE runs to the
 neighbor, it may give `max_calls`, from 1 to 4095, which is the highest
-channel the provider takes for a call that it sends to the neighbor.
-Without it the provider takes any channel up to 4095.  A change to the
-limit applies only to later calls, and the neighbor may itself call on
-any channel.
+channel a call with the neighbor may be on, whichever end places it.
+Without it a call may be on any channel up to 4095.  A change to the
+limit applies only to later calls.  It may also set `no_diagnostics`,
+and the provider then sends that neighbor no DIAGNOSTIC packet.
 
 A neighbor may also carry options, each of which is a departure from a
 standard that errata in another implementation make necessary.  A
@@ -1584,8 +1717,9 @@ them to the calls that go through that neighbor.
 With the link option `long-info-fields`, the provider accepts I fields
 of up to 260 octets on the neighbor's links, whatever their N1.  The
 other link option, `segment-unnegotiated`, and the call options
-`long-data-packets`, `message-per-packet`, `nointerrupts` and
-`resend-after-reset` work around errata described in
+`long-data-packets`, `message-per-packet`, `nointerrupts`,
+`resend-after-reset` and `confirms-collisions`, and the ROSE neighbor's
+`no_diagnostics`, work around errata described in
 [linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
 "Options" section says what each does and which entry it is for.
 
@@ -1666,8 +1800,11 @@ been started, and the longest time that `Quiesce` takes.  For each protocol it s
 offered, the largest packet it ever accepts, and which options can be
 changed on a live circuit.  `Ports` describes each port: its name,
 whether it is a radio or a wire, its bit rate, its largest frame, its
-default modulation and framing, the modes it offers, and the ARNGLL
-protocol number its network carries, which is 1 for a network of many.
+paclen, its default modulation and framing, the modes it offers, and the
+ARNGLL protocol number its network carries, which is 1 for a network of
+many.  A port's paclen is the length within which the provider keeps the
+station's own traffic there, and a client that chooses the length of its
+own unconnected packets should keep them within it as well.
 
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
 bytes and frames sent and received, retransmissions, the rejects this
@@ -1676,6 +1813,25 @@ smoothed round-trip time, the window in use, what is outstanding, how
 long it has been since the far end was last heard, and the link the
 circuit runs over.  A client that wants to watch its send queue drain
 polls `CircuitStat`.
+
+The figures also count the resets that the circuit has been through.  A
+reset empties the window, so afterwards nothing is outstanding, although
+the far end may never have had what was.  The count rises in the same
+report that first shows the window empty.  A client that finds nothing
+unsent and nothing unacknowledged therefore knows that the far end has
+everything it wrote only if the count is what it was before it wrote.
+The `Reset` event cannot tell it so in time, because the event waits its
+turn on the stream behind data that the client has not read, and the
+figures do not.  An AX.25 circuit under a PID that an endpoint lists
+counts no resets and is told of none, because the new link sends again
+what the old one had not delivered for it.
+
+Once a circuit has ended, the figures say so, with the reason that
+`Closed` carries, until the provider has written `Closed` to the
+circuit's stream.  After that the provider keeps nothing of the circuit,
+and `CircuitStat` is refused with `ENDED`.  Either answer tells a client
+that has stopped reading that the circuit has ended, as described under
+"Ending a Circuit".
 
 It also gives the circuit's three sequence numbers, which the protocols
 call V(S), V(R) and V(A): the number of the next packet to be sent, the
@@ -1693,6 +1849,16 @@ time left on the timer the state is running, if any, and the time left
 before the call is cleared for being idle, if it has an idle timeout.  A
 circuit between two stations at the provider itself has no call
 underneath and gives none of these.
+
+For an AX.25 circuit it gives the time left on each of the link's timers
+that is running: T1, which waits for an acknowledgment; T2, which delays
+one; T3, which probes a quiet link; and the idle timer.  With them it
+gives the number of times that the frame now awaiting an answer has been
+tried.  For a NET/ROM circuit it gives the same for the transport
+timeout, the acknowledgment delay, the wait after a choke and the idle
+timer, with the tries made.  A timer that is not running is left out.  A
+circuit between two stations at the provider itself runs no timers and
+gives none.
 
 `Objects` is the station's netstat.  It lists every endpoint, call and
 circuit of every client by number, with each circuit's figures, and
@@ -1738,10 +1904,11 @@ is `packet.v1`, are these:
 | Status | Reason | The request |
 |---|---|---|
 | `INVALID_ARGUMENT` | `MALFORMED` | Breaks a rule of this document or a range in the proto files; a `google.rpc.BadRequest` names the field |
+| | `TOO_LONG` | Sends an unconnected packet or a raw frame longer than goes as one frame; the `ErrorInfo`'s metadata gives the longest that goes, as `largest_packet` |
 | | `NO_SUCH_PORT` | Names a port the provider does not have |
 | | `SOURCE_NOT_BOUND` | Sends a raw frame that the endpoint is neither the source of nor marked as having repeated, or a NET/ROM datagram from an address where the client has no endpoint that lists its family |
 | | `MODE_NOT_OFFERED` | Names a link mode its port does not offer |
-| | `NOT_LIVE` | Answers a call on a link that is already up with an option that can be settled only when a link is set up |
+| | `NOT_LIVE` | Answers a call on a link that is already up, or places a call that would join one, with an option that can be settled only when a link is set up |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
 | | `ALREADY_OPEN` | Opens a stream on an object that has had one, or registers again on a connection that a call was handed over on |
@@ -1755,7 +1922,7 @@ is `packet.v1`, are these:
 | | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor or route that is not there, or sends a NET/ROM datagram to a node there is no route to |
 | `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
-| `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have |
+| `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have, or does not have on the port it names |
 | `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for, or hands a call over when no more file descriptors can be passed |
 | `UNAVAILABLE` | `STOPPING` | Arrives while the provider is stopping |
 | `ABORTED` | `CONFIGURATION_CHANGED` | Expected to replace another generation of the identity |
@@ -1812,8 +1979,10 @@ may be as long as a day.
 
 A link's data can be compressed if both ends offer compression when the
 link is set up, so `compression` is an option that cannot change on a
-live circuit.  Data that cannot be decompressed is reported as a `Loss`,
-as is a segmented packet that cannot be put back together.
+live circuit.  Only text is compressed: a packet under any other PID
+goes as it was written, on a circuit under that PID and on one that
+carries every PID alike.  Data that cannot be decompressed is reported
+as a `Loss`, as is a segmented packet that cannot be put back together.
 
 On a monitored frame, the modulus is absent when the provider has no
 link from which to know it.  On a raw frame it must be given for I and S
@@ -1827,12 +1996,25 @@ its DISC was lost.  If it had not, the reason is
 `RESET`, and some of what the client wrote may not have arrived.  The
 reason `DISCONNECTED` says that the far end sent DISC.
 
+A reset starts the link over with SABM or SABME if the far end has
+acknowledged data on it.  If it has not, the far end might take the SABM
+for a copy of the first, so the provider sends DISC and calls again once
+the far end has let the link go.  The client's circuit stays up in both
+cases.  In the second, the far end sees its circuit end and a new call
+arrive, and what the link's other circuits had not had acknowledged is
+lost, of which they are told by `Reset`.  If the far end does not take
+the new call, the client's circuit closes.  A circuit under a PID that
+an endpoint lists cannot be reset on its own, and the request is refused
+with `NO_RESET`.
+
 **NET/ROM.**  INP3 is a way of learning NET/ROM routes, not a
 separate protocol.  A NET/ROM address names a node and a user, and a
 call is addressed to the node.  Rejecting a call sends a CONNECT ACK
 with the choke flag.  A NET/ROM reset ends the circuit, where a ROSE
-reset leaves the call up.  The transport timeout and the wait after a choke are
-from one second to one hour, and the idle timeout at most a day.
+reset leaves the call up.  A client's request for a reset is therefore
+refused with `NO_RESET`.  The transport timeout and the wait after a
+choke are from one second to one hour, and the idle timeout at most a
+day.
 
 **ROSE.**  A ROSE station is an X.121 address together with an AX.25
 address, as a CALL REQUEST's facilities carry them.  For the calling
@@ -1864,7 +2046,9 @@ sends no CALL REQUEST.
 A clear reports its cause and diagnostic, whether the provider cleared
 the call itself, and, when the clear names them, the AX.25 and X.121
 addresses of the node where the call failed.  A reset reports its cause
-and diagnostic too.  Causes and diagnostics are numbers from ISO 8208,
+and diagnostic too.  A client that asks for a reset may give the cause
+and diagnostic that its RESET REQUEST carries; both are 0 if it does
+not.  Causes and diagnostics are numbers from ISO 8208,
 not enums, and a client shows or acts on them as that standard defines
 them.  If the far end breaks the procedure, the provider clears or
 resets the call with the cause local procedure error, and reports this
@@ -1889,7 +2073,9 @@ that as its largest packet.
 On a circuit whose neighbor or far end has the `message-per-packet`
 option, each packet goes in one DATA packet without the M bit, whatever
 paclen is.  The circuit's largest packet is then the most that one DATA
-packet carries on the link to the neighbor.
+packet carries on the link to the neighbor.  If the link comes to carry
+less while the circuit is up, a packet too long for it goes in several
+DATA packets, all but the last marked M, like any other.
 
 Paclen is also the packet size in force for what is received.  A DATA
 packet longer than paclen is not delivered, and resets the call with
@@ -1962,6 +2148,13 @@ VE7APU as `source`, and 617385 and 3020 as `behind`.  The SABM goes from
 VE7APU to W1AW through `617385*, 3020*, N2DSY-3*`.  W1AW's answers come
 back through N2DSY-3, 3020 and 617385, and reach the call.
 
+Both stations may be NET/ROM nodes that keep a link to each other across
+the ROSE network, so the client asks for every PID in the `Answer` and
+in the `Connect`.  When W1AW sends an I frame under PID 0xCF, the client
+reads one packet that says 0xCF, and passes it on with its PID.  What it
+writes for W1AW with 0xCF goes out under that PID, and what it writes
+with no PID goes out as text.
+
 ### Answering NET/ROM Calls
 
 A node is to answer NET/ROM calls to GB7XYZ, alias XYZBBS.  The
@@ -2011,10 +2204,10 @@ about every call.  No incoming call is completed before a client answers
 it, and each is answered or rejected exactly once.  A ringing call that
 is handed to another program has one owner at every moment: it belongs to
 the first client until the provider has passed the connection on, and to
-the new client from then on.  If a circuit was
-closed in an orderly way, by the client or by the provider on the
-client's behalf, the far end has acknowledged everything the client
-wrote.  A client that reads `Closed` has read everything the far end
+the new client from then on.  If an orderly disconnect, asked for by the
+client or made by the provider on its behalf, ran to its end, the far
+end has acknowledged everything the client wrote; if it was given up,
+the cause says so.  A client that reads `Closed` has read everything the far end
 sent, or has been told of any loss.  Nothing follows `Closed` on a
 stream, and a circuit's cause does not change once it has closed.  A
 client that abandons a call never sees it connect.  And no link is ever

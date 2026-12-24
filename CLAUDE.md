@@ -148,12 +148,12 @@ is and may depend on.
 |---|---|
 | `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, each protocol's types and codec, circuits, the client of the packet interface, the attachment to packetd; `urf-term` is the terminal line discipline |
 | `config` | The station's configuration: its types, its KDL parser and schema, and what it gives packetd; the package is `urf-config` |
-| `mail` | Mail's types: a message and its header, e-mail addresses, hierarchical addresses, a delivery and its attachments; the package is `urf-mail` |
+| `mail` | Mail's types: a message and its header, its character set, e-mail addresses, hierarchical addresses, a delivery and its attachments; the package is `urf-mail` |
 | `store` | What the services that keep a SQLite database share: the actor that owns the connection, the check of a schema's version, and the error a store returns; the package is `urf-store` |
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
-| `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
+| `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `ipmodemd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
-| `stationd` (+ `session`) | The station daemon: calls over the air, talk, the heard list, the Internet listeners and the forwarding partners' timers.  It links `internet-utils` and `isp` below, and starts the programs `telnet`, `ssh`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger`, `term` and `rfmsgsfwd`; `stationd-session` is the library that runs the program of a session, which `telnet`, `ssh`, `webd`, `term` and `ubbnode` use too |
+| `stationd` (+ `session`) | The station daemon: calls over the air, talk, the heard list, the Internet listeners and the forwarding partners' timers.  It links `internet-utils` and `isp` below, and starts the programs `telnet`, `ssh`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger` and `term`; `stationd-session` is the library that runs the program of a session, which `telnet`, `ssh`, `webd`, `term` and `ubbnode` use too |
 | `internet-utils` | What the Internet's servers share: serving, TLS, what stationd gives a program it starts for a connection, RFC 822 messages, the message store as files |
 | `telnet`, `ssh` | The program that serves one connection of each protocol, which stationd starts: it logs the caller in and runs the service's program.  The packages are `urf-telnet` and `urf-ssh` |
 | `sftp` | The program that serves one SFTP channel, which `ssh` starts; the package is `urf-sftp` |
@@ -164,7 +164,7 @@ is and may depend on.
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |
 | `term` | The program that answers one call over the air for a program that knows nothing of packetd, which stationd starts; the package is `urf-rf-term` |
 | `forward` | The FBB, DIDADIT and ABTP forwarding protocols, without I/O, shared by the programs that call a partner and those that answer one; the package is `urf-forward` |
-| `rfmsgsfwd` | The program that calls one forwarding partner over the air and exchanges messages with it, which stationd starts |
+| `rfmsgsfwd` | The program that calls one forwarding partner over the air and exchanges messages with it, which messagesd starts |
 | `messagesd` (+ `client`) | The service that keeps the station's messages, filters and routes them, and has the forwarding queue and its history |
 | `webd` | The web server: the status and administration pages, webmail and the terminal over a WebSocket.  A service to which stationd passes each HTTP connection |
 | `ubbnode` | The node and BBS application, one process per session |
