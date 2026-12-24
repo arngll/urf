@@ -6,7 +6,8 @@ use crate::config::lsockemud;
 use crate::config::programs::CommandLine;
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
-use crate::packet::identity::{Netrom, NetromRoute, Reserve};
+use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use crate::types::port;
 use crate::wire::rose;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
@@ -44,6 +45,7 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
         out.extend(rose.routes.iter().map(rose_route));
     }
     out.extend(reserve_line(&sc.reserve));
+    out.extend(sc.ports.iter().flat_map(neighbor_lines));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     out.extend(sc.programs.in_order().into_iter().map(started));
     out.extend(sc.lsockemud.iter().flat_map(lsockemud_lines));
@@ -126,6 +128,30 @@ fn reserve_line(reserve: &Reserve) -> Option<String> {
     let rose = reserve.rose.iter().map(|address| format!("rose {address}"));
     let held: Vec<String> = netrom.chain(rose).collect();
     (!held.is_empty()).then(|| format!("reserve: {}", held.join(", ")))
+}
+
+fn neighbor_lines(port: &Port) -> impl Iterator<Item = String> {
+    port.neighbors.iter().map(|neighbor| neighbor_line(&port.identity.port, neighbor))
+}
+
+fn neighbor_line(port: &port::Name, neighbor: &PortNeighbor) -> String {
+    let PortNeighbor { address, via, mode, max_calls, options } = neighbor;
+    let mut line = format!("neighbor {address}: on port {port}");
+    if !via.is_empty() {
+        let hops: Vec<String> = via.iter().map(ToString::to_string).collect();
+        line.push_str(&format!(", via {}", hops.join(",")));
+    }
+    if let Some(mode) = mode {
+        line.push_str(&format!(", mode {mode}"));
+    }
+    if let Some(max_calls) = max_calls {
+        line.push_str(&format!(", max-calls {}", max_calls.get()));
+    }
+    let options = options.names();
+    if !options.is_empty() {
+        line.push_str(&format!(", options {}", options.join(" ")));
+    }
+    line
 }
 
 fn password_hash(params: &argon2::Params) -> Option<String> {

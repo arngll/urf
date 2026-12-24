@@ -19,8 +19,12 @@ covers, which are the rest of the `rose` block's, those that `reserve`
 holds and those of lsockemud's interfaces.  Each static ROSE route
 follows, with its neighbor, its port and the digits that an address must
 begin with to take it.  The reserved addresses have a line of their own.
-The rest says where packetd is, which programs stationd starts and with
-what arguments, what lsockemud serves, where each listener and service
+Then comes each neighbor that a `port` block names, with its port and
+whichever of its digipeaters, mode, `max-calls` and options the block
+gives.  The options are always in the same order, the one in which
+`packetctl` prints them, whatever their order in the file.  The rest
+says where packetd is, which programs stationd starts and with what
+arguments, what lsockemud serves, where each listener and service
 answers, and how each forwarding partner is reached.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
