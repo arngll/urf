@@ -349,6 +349,7 @@ pub(crate) struct Attachment {
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
     figures: tokio::sync::watch::Sender<Figures>,
+    reads_every_pid: bool,
     _taking: Taking,
 }
 
@@ -450,13 +451,29 @@ pub(crate) fn attach() -> (Attachment, Session) {
         read: reading,
         figures: reported_figures,
     };
-    (
-        Attachment { up, last, down, put_back, aborts, read, figures, _taking: Taking(room) },
-        Session { reader, writer },
-    )
+    let attachment = Attachment {
+        up,
+        last,
+        down,
+        put_back,
+        aborts,
+        read,
+        figures,
+        reads_every_pid: false,
+        _taking: Taking(room),
+    };
+    (attachment, Session { reader, writer })
 }
 
 impl Attachment {
+    pub(crate) fn reading_every_pid(self) -> Self {
+        Self { reads_every_pid: true, ..self }
+    }
+
+    pub(crate) fn reads_every_pid(&self) -> bool {
+        self.reads_every_pid
+    }
+
     /// A slot for the next message to the session, if it has one.
     ///
     /// The link thread asks before it takes anything from the receive
@@ -624,17 +641,24 @@ impl Writer {
     /// once when the link is not ready for it.  For a writer that
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
+        let request = Request::Data { pid, data: data.clone() };
+        self.try_ask(request).map_err(|not_taken| match not_taken {
+            NotTaken::Full(_) => NotTaken::Full(data),
+            NotTaken::Gone => NotTaken::Gone,
+        })
+    }
+
+    pub(crate) fn try_ask(&self, request: Request) -> Result<(), NotTaken<Request>> {
         use crossbeam_channel::TrySendError;
         use tokio::sync::TryAcquireError;
         let slot = match Arc::clone(&self.room).try_acquire_owned() {
             Ok(permit) => Slot { _permit: permit },
-            Err(TryAcquireError::NoPermits) => return Err(NotTaken::Full(data)),
+            Err(TryAcquireError::NoPermits) => return Err(NotTaken::Full(request)),
             Err(TryAcquireError::Closed) => return Err(NotTaken::Gone),
         };
-        let request = Request::Data { pid, data: data.clone() };
         match self.down.try_send(Asked { request, slot: Some(slot) }) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(NotTaken::Full(data)),
+            Err(TrySendError::Full(asked)) => Err(NotTaken::Full(asked.into())),
             Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
         }
     }
@@ -673,9 +697,9 @@ impl Room {
 
 /// Why a write was not taken without waiting.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum NotTaken {
+pub(crate) enum NotTaken<T = Bytes> {
     /// The link has all it can hold; here is the data back.
-    Full(Bytes),
+    Full(T),
     /// The link is gone.
     Gone,
 }

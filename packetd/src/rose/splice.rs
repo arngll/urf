@@ -16,13 +16,15 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use bytes::Bytes;
+use protocol::rose::qualified::{Carried, Qualified};
+use tracing::debug;
 use urf::codec::rose::packet::Cause;
 use urf::types::station;
 use urf_protocol::ax25::Pid;
 
 use super::{CallKey, Setting};
 use crate::served::Held;
-use crate::session::{self, NotTaken, Received};
+use crate::session::{self, NotTaken, Received, Request};
 
 /// One side of a splice: its session, what it said that the other side
 /// has not yet taken, whether it has said it is up, and why it ended,
@@ -30,7 +32,7 @@ use crate::session::{self, NotTaken, Received};
 struct End {
     reader: session::Reader,
     writer: session::Writer,
-    held: Option<Bytes>,
+    held: Option<Request>,
     up: bool,
     placed_to: Option<station::Id>,
     ended: Option<session::Closed>,
@@ -44,16 +46,17 @@ impl End {
     }
 
     fn hands_on(&mut self, to: &Self) -> bool {
-        let Some(data) = self.held.take() else { return true };
-        if let Err(NotTaken::Full(data)) = to.writer.try_send(Pid::NoLayer3, data) {
-            self.held = Some(data);
+        let Some(request) = self.held.take() else { return true };
+        if let Err(NotTaken::Full(request)) = to.writer.try_ask(request) {
+            self.held = Some(request);
         }
         self.held.is_none()
     }
 
     fn hears(&mut self, said: Received) {
         match said {
-            Received::Data { data, .. } | Received::Qualified(data) => self.held = Some(data),
+            Received::Data { pid, data } => self.held = Some(across(pid, data)),
+            Received::Qualified(data) => self.held = carried(data),
             Received::Connected(_) => self.up = true,
             Received::Progress(_)
             | Received::Interrupt(_)
@@ -134,6 +137,26 @@ impl Splice {
     }
 }
 
+fn across(pid: Pid, data: Bytes) -> Request {
+    match pid {
+        Pid::NoLayer3 => Request::Data { pid, data },
+        _ => Request::Qualified(Carried { pid, data }.encode()),
+    }
+}
+
+fn carried(data: Bytes) -> Option<Request> {
+    match Qualified::parse(data) {
+        Qualified::Carried(Carried { pid, data }) => Some(Request::Data { pid, data }),
+        Qualified::Other(data) => {
+            debug!(
+                len = data.len(),
+                "ROSE: Qualified data for a user that carries no PID; dropped"
+            );
+            None
+        }
+    }
+}
+
 /// What `from` says goes to `to` while `to` takes it, and once `from`
 /// ends and everything it said has gone, `to` is asked to end.
 fn pass(from: &mut End, to: &End) {
@@ -177,6 +200,7 @@ fn reason(why: session::Closed) -> Option<String> {
 /// is told before its link comes down, naming the station it called
 /// and why, as a node tells a connect that failed (LinBPQ's "*** Failure
 /// with").
-fn failure(called: station::Id, why: impl std::fmt::Display) -> Bytes {
-    Bytes::from(format!("*** Failure with {called}: {why}\r"))
+fn failure(called: station::Id, why: impl std::fmt::Display) -> Request {
+    let line = Bytes::from(format!("*** Failure with {called}: {why}\r"));
+    Request::Data { pid: Pid::NoLayer3, data: line }
 }

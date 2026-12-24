@@ -4216,6 +4216,54 @@ all, first tells the user one line naming the station called and why,
 `*** Failure with VE7APU: number busy`, as LinBPQ tells a connect that
 failed (`*** Failure with`), and then the link is let go.
 
+A call between two users is transparent to the PID of their frames, so
+that two NET/ROM nodes or two IP stations can use one as they would a
+link (W2VY and N2DSY, 1992, Transparent PID Support,
+`docs/packetd/specs/rose-cnc1992-w2vy-n2dsy.pdf`).  A frame from the user
+with PID 0xF0 crosses the call as ordinary DATA.  A frame with any other
+PID crosses as Qualified data that holds an identifier octet, the PID and
+then the frame's data, and the switch at the far end sends its user a
+frame with that PID.  The paper does not give the identifier's value;
+FPAC sends and expects 0x7F, and so does this node.  In the other
+direction ordinary DATA reaches the user with PID 0xF0, and Qualified data
+of this form reaches it with the PID it carries.  `rose::qualified` in the
+protocol crate reads and encodes the form (`Qualified`, `Carried`), and
+the splice only matches on what it read.  The same holds for the downlink
+described below.
+
+Qualified data that does not begin with 0x7F, or that ends before the PID,
+is dropped, and the call goes on.  The Q bit marks data for the switch or
+program at the end of the call and not for its user (X.29 uses it so for
+the messages that control a PAD), and the paper defines only one use of it
+here.  Sent to the user as text, it would put octets on the screen that
+the far user never sent.
+
+A message longer than one packet crosses as a sequence marked with the M
+bit, every packet of it Qualified, and only the first packet holds the
+identifier and the PID.  The call's session puts a sequence together before
+the splice reads it (`served::assembly`), so the PID applies to the whole
+frame.  The two octets matter for a full frame: 256 octets from a user
+become 258, which is two packets at the default paclen of 253.  A far end
+that takes each packet as a message by itself, as a program on Linux's ROSE
+sockets does, reads the second one as Qualified data with no PID, and needs
+the `message-per-packet` option (linux-ax25-errata.md, R4).
+
+A link gives its text session only the frames with PID 0xF0, and hands
+NET/ROM, ROSE and the PIDs that clients listen for to others.  A user's link
+is different.  Its session reads every PID
+(`Attachment::reading_every_pid`, which `Handle::open_user_link` and
+`Handle::place_for_user` ask for), except a PID that a client's circuit or
+the router already has on that link (`LinkThread::taker`), so a user's
+NET/ROM frames go into the call and not to this node's router.  Text too
+long for the link is cut into several frames, but a frame with another PID
+is a unit of its protocol.  If the link does not segment, one that is
+longer than N1 is dropped with a warning.
+
+This applies to users' links only.  A switched call's packets cross with
+the Q bit they came with, and a client of packetd's own interface reads and
+writes Qualified data as it is, identifier and PID included, even when the
+far end of its call is a user on this node.
+
 The downlink is the same splice the other way.  A CALL REQUEST for this
 node's address or one it covers is offered to the listeners first, W2VY's
 applications; one that none takes, with a user port set, is held

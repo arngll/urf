@@ -1476,7 +1476,7 @@ impl Handle {
             return;
         }
         let origin = Origin::Access { route: route.clone() };
-        let served = Served::Session(attachment);
+        let served = Served::Session(attachment.reading_every_pid());
         if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
             self.refuse_along(heard, route);
         }
@@ -2069,7 +2069,9 @@ impl Handle {
         route: Route,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port, remote, local };
-        self.place_on(key, route, None, |params| params, Served::Session, IfLinked::Ride)
+        let serve =
+            |attachment: session::Attachment| Served::Session(attachment.reading_every_pid());
+        self.place_on(key, route, None, |params| params, serve, IfLinked::Ride)
     }
 
     pub(crate) fn dial(

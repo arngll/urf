@@ -2132,13 +2132,10 @@ fn the_rest_of_a_write_the_old_link_took_the_start_of_is_gone_with_it() {
 #[test]
 fn a_netrom_write_on_a_compressing_link_goes_out_uncompressed_under_its_pid() {
     let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, true);
-    let data = Bytes::from(vec![b'a'; 300]);
+    let data = Bytes::from(vec![b'a'; 200]);
     session.send(Pid::NetRom, data.clone()).unwrap();
     lt.process_requests();
-    assert_eq!(
-        i_frames(&port_rx, Modulus::Mod8),
-        vec![(Pid::NetRom, data.slice(..256)), (Pid::NetRom, data.slice(256..)),]
-    );
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![(Pid::NetRom, data)]);
 }
 
 #[test]

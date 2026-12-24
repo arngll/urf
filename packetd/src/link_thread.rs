@@ -226,6 +226,13 @@ impl Writer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taker {
+    Session,
+    Owner(Owner),
+    Circuit,
+}
+
 struct Written {
     by: Writer,
     pid: Pid,
@@ -1157,7 +1164,7 @@ impl LinkThread {
         // or under a client's PID or for layer 3, plain pieces of text
         // otherwise.
         let longest = self.longest_piece(written);
-        if self.cuts_plainly(written.by) {
+        if pid == Pid::NoLayer3 && self.cuts_plainly(written.by) {
             return Ok(data
                 .chunks(usize::from(longest))
                 .map(|piece| (pid, data.slice_ref(piece)))
@@ -1488,6 +1495,23 @@ impl LinkThread {
         true
     }
 
+    fn taker(&self, pid: Pid) -> Taker {
+        let owner = Owner::of(pid);
+        let claimed = match owner {
+            Some(owner) => self.owner(owner).is_some(),
+            None => self.circuits.keys().any(|&listed| Pid::from(listed) == pid),
+        };
+        if pid == Pid::NoLayer3 || self.session_reads_every_pid() && !claimed {
+            Taker::Session
+        } else {
+            owner.map_or(Taker::Circuit, Taker::Owner)
+        }
+    }
+
+    fn session_reads_every_pid(&self) -> bool {
+        self.session.as_ref().is_some_and(session::Attachment::reads_every_pid)
+    }
+
     /// Take the next frame out of the receive window and hand it to
     /// whoever consumes its PID.  False when the window is empty or
     /// its head must wait for room.
@@ -1500,14 +1524,14 @@ impl LinkThread {
         // Text is taken only when the session has room for it.
         // On a link the router uses, text nobody serves is taken
         // and dropped, so what follows it is not held up.
-        let mut slot = match head {
-            pid if Owner::of(pid).is_some_and(|owner| self.tap_is_full(owner)) => return false,
-            Pid::NoLayer3 => match self.text_room() {
+        let mut slot = match self.taker(head) {
+            Taker::Owner(owner) if self.tap_is_full(owner) => return false,
+            Taker::Session => match self.text_room() {
                 Room::Slot(slot) => Some(slot),
                 Room::Gone if self.text_is_dropped() => None,
                 Room::None | Room::Gone => return false,
             },
-            _ => None,
+            Taker::Owner(_) | Taker::Circuit => None,
         };
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
@@ -1521,20 +1545,16 @@ impl LinkThread {
         let Some((pid, data)) = self.readable(pid, data, &mut slot) else {
             return true;
         };
-        match pid {
-            Pid::NoLayer3 => self.deliver_text(slot, session::Received::Data { pid, data }),
-            Pid::NetRom => {
-                self.tap(Owner::Netrom, data);
+        match self.taker(pid) {
+            Taker::Session => self.deliver_text(slot, session::Received::Data { pid, data }),
+            Taker::Owner(owner) => {
+                self.tap(owner, data);
                 true
             }
-            Pid::X25Plp => {
-                self.tap(Owner::Rose, data);
-                true
-            }
-            other => {
+            Taker::Circuit => {
                 self.heard_for_a_peer();
-                self.ring_if_new(other);
-                self.pass_to_circuit(other, data);
+                self.ring_if_new(pid);
+                self.pass_to_circuit(pid, data);
                 true
             }
         }
@@ -1698,7 +1718,7 @@ impl LinkThread {
         slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
     ) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
-            if pid == Pid::SegmentationFragment {
+            if pid == Pid::SegmentationFragment && self.taker(pid) != Taker::Session {
                 warn!(
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     len = data.len(), option = %ax25::Workaround::SegmentUnnegotiated,
@@ -1783,13 +1803,12 @@ impl LinkThread {
         let Some((pid, data)) = self.readable(pid, data, &mut None) else {
             return;
         };
-        match pid {
-            Pid::NoLayer3 => {
+        match self.taker(pid) {
+            Taker::Session => {
                 self.deliver_text(None, session::Received::Data { pid, data });
             }
-            Pid::NetRom => self.tap(Owner::Netrom, data),
-            Pid::X25Plp => self.tap(Owner::Rose, data),
-            other => self.pass_to_circuit(other, data),
+            Taker::Owner(owner) => self.tap(owner, data),
+            Taker::Circuit => self.pass_to_circuit(pid, data),
         }
     }
 
@@ -1799,10 +1818,13 @@ impl LinkThread {
     }
 
     fn cut_text_short(&mut self) {
-        if self.segments.pid_under_way().is_some_and(carries_text) {
+        let is_the_sessions = |pid| carries_text(pid) || self.taker(pid) == Taker::Session;
+        let segments = self.segments.pid_under_way().is_some_and(is_the_sessions);
+        let batch = self.compression.pid_under_way().is_none_or(is_the_sessions);
+        if segments {
             self.cut_segments_short();
         }
-        if self.compression.pid_under_way().is_none_or(carries_text) {
+        if batch {
             self.cut_batch_short();
         }
     }
