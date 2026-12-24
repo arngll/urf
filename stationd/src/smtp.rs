@@ -180,8 +180,8 @@ impl Session {
         let Some(login) = &self.authenticated_call else {
             return vec![Response::Reply("530 Authentication required".into())];
         };
-        if crate::rfc822::operator(address).as_ref() != Ok(login) {
-            let call = crate::rfc822::local_part(address).to_ascii_uppercase();
+        if internet_utils::rfc822::operator(address).as_ref() != Ok(login) {
+            let call = internet_utils::rfc822::local_part(address).to_ascii_uppercase();
             return vec![Response::Reply(format!("553 {call} is not your callsign"))];
         }
         self.state = State::MailFrom(*login);
@@ -280,11 +280,11 @@ impl Session {
     ) -> Vec<Response> {
         if line == b"." {
             // End of data — extract the message
-            let crate::rfc822::Content { message_id, subject, body, attachments } =
-                crate::rfc822::Content::parse(&lines.join(&b"\r\n"[..]));
+            let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
+                internet_utils::rfc822::Content::parse(&lines.join(&b"\r\n"[..]));
             vec![Response::StoreMessage { from, to, message_id, subject, body, attachments }]
         } else {
-            lines.push(crate::wire::unstuffed(line).to_owned());
+            lines.push(internet_utils::wire::unstuffed(line).to_owned());
             self.state = State::Data { from, to, lines };
             Vec::new()
         }
@@ -334,10 +334,10 @@ use winnow::prelude::*;
 use urf::types::message;
 use urf::types::station;
 
+use internet_utils::serve;
+use internet_utils::serve::Error;
+use internet_utils::serve::Lines;
 use urf::auth;
-use urf::serve;
-use urf::serve::Error;
-use urf::serve::Lines;
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
@@ -346,7 +346,7 @@ pub async fn start_smtp_server(
     node_id: station::Id,
     forward: Option<urf::mail::forward::Handle>,
     isp_gateway: bool,
-) -> Result<urf::serve::Serving, std::io::Error> {
+) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "SMTP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
@@ -472,7 +472,7 @@ async fn all_stored(
     let mut all = true;
     for delivery in deliveries {
         let recipient = delivery.dst.to_string();
-        if let Err(e) = crate::bid::stored(forward, delivery).await {
+        if let Err(e) = internet_utils::bid::stored(forward, delivery).await {
             log::error!("SMTP: failed to forward message to {recipient}: {e}");
             all = false;
         }

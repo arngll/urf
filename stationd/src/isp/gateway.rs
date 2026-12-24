@@ -99,7 +99,7 @@ pub fn start_isp_gateway(
 
 fn client_connector() -> TlsConnector {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let config = urf::tls::client().with_root_certificates(roots).with_no_client_auth();
+    let config = internet_utils::tls::client().with_root_certificates(roots).with_no_client_auth();
     TlsConnector::from(Arc::new(config))
 }
 
@@ -113,7 +113,7 @@ fn lines(io: Box<dyn Wire>) -> Lines {
     let codec = AnyDelimiterCodec::new_with_max_length(
         b"\n".to_vec(),
         b"\r\n".to_vec(),
-        urf::serve::MAX_LINE_LEN,
+        internet_utils::serve::MAX_LINE_LEN,
     );
     Framed::new(io, codec)
 }
@@ -247,7 +247,7 @@ async fn deliver_inbound(
 ) -> ServerCopy {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
-    let from_call = message::Sender::from(stationd::rfc822::local_part(&email.from));
+    let from_call = message::Sender::from(internet_utils::rfc822::local_part(&email.from));
 
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
@@ -522,7 +522,7 @@ pub(crate) struct EmailRouting {
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
 pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
-    let local = stationd::rfc822::local_part(to);
+    let local = internet_utils::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
         let (to, at) = message::parse_to_at(dst);
         EmailRouting { to, at, msg_type }
@@ -673,7 +673,8 @@ mod tests {
     async fn server(script: Vec<Step>) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let acceptor = urf::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
+        let acceptor =
+            internet_utils::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
         (port, tokio::spawn(play(acceptor, listener, script)))
     }
 
@@ -726,7 +727,7 @@ mod tests {
     ) -> (Result<(), String>, Vec<urf::mail::Delivery>) {
         let (port, served) = server(script).await;
         let (forward, recorder) = urf::test_util::recording_forward(None, move |_| answer());
-        let tls = urf::tls::testing::trust_anything();
+        let tls = internet_utils::tls::testing::trust_anything();
 
         let polled = poll_pop3(&pop3(port, security), &tls, &forward, false).await;
 
@@ -1008,7 +1009,7 @@ mod tests {
             },
         };
 
-        send_smtp(&smtp, &outbound, &urf::tls::testing::trust_anything()).await.unwrap();
+        send_smtp(&smtp, &outbound, &internet_utils::tls::testing::trust_anything()).await.unwrap();
 
         served.await.unwrap();
     }

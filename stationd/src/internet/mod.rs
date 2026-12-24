@@ -194,7 +194,7 @@ pub(crate) async fn start(
     for listen in listens {
         let binding = servers.binding(&listen.binding())?;
         let address = binding.addr;
-        let bound = urf::serve::bind(binding, &listen.to_string())
+        let bound = internet_utils::serve::bind(binding, &listen.to_string())
             .await
             .map_err(|source| Error::Bind { address, source })?;
         listeners.add(listen.service(), bound.local);

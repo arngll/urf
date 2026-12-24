@@ -16,6 +16,7 @@ members = [
   "testkit",
   "testkit/cargo",
   "aprsd",
+  "internet-utils",
   "ipgated",
   "kissemud",
   "librax25",
@@ -82,6 +83,7 @@ http = "1"
 humantime = "2"
 hyper-util = { version = "0.1", features = ["tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
+internet-utils = { path = "internet-utils" }
 jiff = { version = "1", features = ["serde"] }
 kdl = "6"
 keshvar = "0.7.0"

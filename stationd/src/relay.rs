@@ -33,9 +33,9 @@ use urf::types::station;
 
 use urf::mail::forward::session as forward;
 
+use internet_utils::serve;
 use urf::circuit;
 use urf::mail::forward::session::Link;
-use urf::serve;
 use urf::types::circuit::Close;
 use urf::types::circuit::Reason;
 use urf::types::circuit::Received;
@@ -94,7 +94,7 @@ pub async fn start_relay_server(
     login: Login,
     packet: std::sync::Arc<urf::packetd::Protocol>,
     forward: Option<urf::mail::forward::Handle>,
-) -> Result<urf::serve::Serving, io::Error> {
+) -> Result<internet_utils::serve::Serving, io::Error> {
     let bound = serve::bind(binding, "Relay").await?;
 
     let fallback_msg = if fallback_to_relay {

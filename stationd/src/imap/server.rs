@@ -6,7 +6,6 @@
 
 use std::num::NonZeroU32;
 
-use crate::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::body::{BasicFields, Body, BodyStructure, SpecificFields};
 use imap_next::imap_types::command::CommandBody;
@@ -28,11 +27,12 @@ use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
+use internet_utils::rfc822;
 use urf::types::message;
 use urf::types::station;
 
+use internet_utils::serve;
 use urf::auth;
-use urf::serve;
 use urf::store::StoreError;
 
 use super::search;
@@ -44,7 +44,7 @@ pub async fn start_imap_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: urf::store::message::Handle,
-) -> Result<urf::serve::Serving, std::io::Error> {
+) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "IMAP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
@@ -402,7 +402,7 @@ impl Connection<'_> {
     }
 
     fn body(&self, id: message::Id) -> Result<String, StoreError> {
-        self.messages.read_body(id).map(|body| crate::wire::crlf(&body))
+        self.messages.read_body(id).map(|body| internet_utils::wire::crlf(&body))
     }
 
     fn search(

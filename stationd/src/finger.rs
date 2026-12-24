@@ -26,7 +26,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use urf::types::station;
 use urf::types::user;
 
-use urf::serve;
+use internet_utils::serve;
 
 /// Maximum query line length to accept (bytes).
 const MAX_QUERY_LEN: usize = 256;
@@ -122,7 +122,7 @@ pub struct FingerState {
 pub async fn start_finger_server(
     binding: serve::Binding,
     state: FingerState,
-) -> Result<urf::serve::Serving, io::Error> {
+) -> Result<internet_utils::serve::Serving, io::Error> {
     Ok(serve::bind(binding, "Finger").await?.connections(move |stream, addr| {
         let state = state.clone();
         async move { handle_connection(stream, addr, &state).await }

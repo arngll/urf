@@ -9,9 +9,9 @@ use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId};
 
 use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
+use internet_utils::serve;
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair, pump};
-use urf::serve;
 use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]

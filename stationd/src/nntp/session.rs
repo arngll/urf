@@ -226,13 +226,13 @@ impl Session {
             if line == b"." {
                 return Self::finish_post(&operator, &lines);
             }
-            lines.push(crate::wire::unstuffed(line).to_owned());
+            lines.push(internet_utils::wire::unstuffed(line).to_owned());
             self.post = Some((operator, lines));
             return Vec::new();
         }
 
         let line = String::from_utf8_lossy(line);
-        let (cmd, rest) = urf::serve::command_and_args(&line);
+        let (cmd, rest) = internet_utils::serve::command_and_args(&line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         self.session_command(&cmd, arg1, arg2, now)
@@ -388,7 +388,7 @@ impl Session {
     }
 
     fn by_message_id(&self, arg: &str) -> Result<message::Id, Response> {
-        crate::rfc822::parse_message_id(arg, &self.node_id)
+        internet_utils::rfc822::parse_message_id(arg, &self.node_id)
             .ok_or_else(|| Response::Reply("430 No such article".into()))
     }
 
@@ -419,7 +419,7 @@ impl Session {
     fn exists(&self, id: message::Id) -> Response {
         Response::Reply(format!(
             "223 {id} {} article exists",
-            crate::rfc822::message_id(id, &self.node_id),
+            internet_utils::rfc822::message_id(id, &self.node_id),
         ))
     }
 
@@ -541,9 +541,11 @@ impl Session {
                 "441 Posting failed - no newsgroup of this BBS is named".into(),
             )];
         }
-        let crate::rfc822::Content { message_id, subject, body, attachments } = article
-            .as_ref()
-            .map_or_else(|| crate::rfc822::Content::unparsed(&raw), crate::rfc822::Content::of);
+        let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
+            article.as_ref().map_or_else(
+                || internet_utils::rfc822::Content::unparsed(&raw),
+                internet_utils::rfc822::Content::of,
+            );
 
         vec![Response::PostMessage(Box::new(Posting {
             categories,

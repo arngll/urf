@@ -250,7 +250,8 @@ fn an_ssh_shell_reaches_the_node_prompt_and_ends_with_end_of_file_then_close_on_
 async fn certificate(port: u16) -> Vec<u8> {
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
-    let secured = urf::tls::testing::trust_anything().connect(name, stream).await.unwrap();
+    let secured =
+        internet_utils::tls::testing::trust_anything().connect(name, stream).await.unwrap();
     let (_, session) = secured.get_ref();
     session.peer_certificates().unwrap()[0].to_vec()
 }
@@ -357,7 +358,7 @@ async fn an_ftp_binding_with_tls_lists_only_over_tls_by_pasv_and_by_epsv() {
     use tokio::io::{AsyncReadExt, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let (_child, at) = ftp_over_tls(dir.path());
-    let connector = urf::tls::testing::trust_anything();
+    let connector = internet_utils::tls::testing::trust_anything();
     let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
     let stream = tokio::net::TcpStream::connect(at).await.unwrap();
     let mut plain = Ftp { stream: BufReader::new(stream) };

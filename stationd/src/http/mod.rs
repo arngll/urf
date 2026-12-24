@@ -29,8 +29,8 @@ use tokio::net::TcpListener;
 use tokio::time::Duration;
 use tokio_rustls::server::TlsStream;
 
-use urf::tls;
-use urf::tls::TlsState;
+use internet_utils::tls;
+use internet_utils::tls::TlsState;
 use urf::types::station;
 
 pub(crate) const SOFTWARE: &str = concat!("stationd ", env!("CARGO_PKG_VERSION"));
@@ -101,14 +101,14 @@ pub(crate) async fn start(
 ///
 /// Binds the configured address and serves status pages via axum.
 /// When TLS is configured, connections are wrapped in TLS transparently
-/// via `TlsListener`. Returns the server [`Serving`](urf::serve::Serving) whose task
+/// via `TlsListener`. Returns the server [`Serving`](internet_utils::serve::Serving) whose task
 /// completes on cancellation.
 pub(crate) async fn start_http_server(
-    binding: urf::serve::Binding,
+    binding: internet_utils::serve::Binding,
     state: &impl Fn(Listening) -> HttpState,
     metrics: Arc<metrics::Metrics>,
-) -> Result<urf::serve::Serving, std::io::Error> {
-    let bound = urf::serve::bind(binding, "HTTP").await?;
+) -> Result<internet_utils::serve::Serving, std::io::Error> {
+    let bound = internet_utils::serve::bind(binding, "HTTP").await?;
     let local = bound.local;
     let (listener, cancel, tls) = bound.into_listener();
     let state = state(Listening { local, secure: tls.is_some() });
@@ -137,7 +137,7 @@ pub(crate) async fn start_http_server(
         })
     };
 
-    Ok(urf::serve::Serving { local, task })
+    Ok(internet_utils::serve::Serving { local, task })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

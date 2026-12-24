@@ -31,13 +31,13 @@ use unftp_core::auth::{
 };
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
-use crate::files;
+use internet_utils::files;
 use urf::store::message;
 
 use urf::types::station;
 
+use internet_utils::tls::TlsState;
 use urf::auth;
-use urf::tls::TlsState;
 
 // ── User ─────────────────────────────────────────────────────────
 
@@ -330,21 +330,21 @@ impl StorageBackend<User> for Storage {
 
 /// Start the FTP server, returning a handle to the spawned task.
 pub async fn start_ftp_server(
-    binding: urf::serve::Binding,
+    binding: internet_utils::serve::Binding,
     passive_ports: (u16, u16),
     auth: auth::AuthService,
     node_id: station::Id,
     messages: message::Handle,
-) -> Result<urf::serve::Serving, io::Error> {
+) -> Result<internet_utils::serve::Serving, io::Error> {
     let server = server(messages, node_id, auth, passive_ports, binding.tls.as_ref())?;
-    serve(urf::serve::Binding { tls: None, ..binding }, Arc::new(server)).await
+    serve(internet_utils::serve::Binding { tls: None, ..binding }, Arc::new(server)).await
 }
 
 async fn serve(
-    binding: urf::serve::Binding,
+    binding: internet_utils::serve::Binding,
     server: Arc<Server<Storage, User>>,
-) -> Result<urf::serve::Serving, io::Error> {
-    let bound = urf::serve::bind(binding, "FTP").await?;
+) -> Result<internet_utils::serve::Serving, io::Error> {
+    let bound = internet_utils::serve::bind(binding, "FTP").await?;
     Ok(bound.connections(move |stream, _addr| session(server.clone(), stream)))
 }
 
@@ -373,7 +373,7 @@ fn server(
 
 async fn session(
     server: Arc<Server<Storage, User>>,
-    stream: urf::serve::Connection,
+    stream: internet_utils::serve::Connection,
 ) -> Result<(), io::Error> {
     let Either::Left(stream) = stream else {
         return Err(io::Error::other("no FTP over TLS"));

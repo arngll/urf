@@ -9,7 +9,7 @@ use urf::types::station;
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum NotServed {
+pub enum NotServed {
     #[error("no such message")]
     NoSuchFile,
     #[error("not yours to read")]
@@ -46,7 +46,7 @@ pub(crate) fn header_at(
 
 /// A virtual path, broken into its logical parts.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum VPath<'a> {
+pub enum VPath<'a> {
     Root,
     Bulletins,
     BulletinCategory(&'a str),
@@ -56,7 +56,7 @@ pub(crate) enum VPath<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Filed<'a> {
+pub enum Filed<'a> {
     Bulletin { category: &'a str, file: &'a str },
     Personal { file: &'a str },
 }
@@ -69,7 +69,7 @@ impl<'a> Filed<'a> {
     }
 }
 
-pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
+pub fn classify_path(path: &Path) -> VPath<'_> {
     let mut components: Vec<&str> = path
         .components()
         .filter_map(|c| match c {
@@ -96,15 +96,15 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Dir,
     File { size: u64, created: jiff::Timestamp },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Entry {
-    pub(crate) name: String,
-    pub(crate) kind: Kind,
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
 }
 
 impl Entry {
@@ -123,7 +123,7 @@ impl Kind {
     }
 }
 
-pub(crate) fn stat(
+pub fn stat(
     messages: &message::Handle,
     path: &Path,
     operator: Option<&station::Callsign>,
@@ -137,7 +137,7 @@ pub(crate) fn stat(
     }
 }
 
-pub(crate) fn list(
+pub fn list(
     messages: &message::Handle,
     path: &Path,
     operator: Option<&station::Callsign>,
@@ -163,7 +163,7 @@ pub(crate) fn list(
     Ok(headers.iter().map(Entry::file).collect())
 }
 
-pub(crate) fn contents(
+pub fn contents(
     messages: &message::Handle,
     path: &Path,
     operator: Option<&station::Callsign>,
@@ -177,8 +177,8 @@ pub(crate) fn contents(
     Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing {
     use urf::types::message::{New, Type};
 
     use super::*;
@@ -195,7 +195,7 @@ pub(crate) mod testing {
         store.create_message(new, body).unwrap()
     }
 
-    pub(crate) fn filed() -> (message::Handle, Id, Id) {
+    pub fn filed() -> (message::Handle, Id, Id) {
         let store =
             message::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
         let theirs = stored(&store, Type::Personal, "K1ABC", "their secret");

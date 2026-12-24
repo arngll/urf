@@ -2,7 +2,7 @@
 
 use urf::mail::forward::{self, Rejection};
 
-pub(crate) async fn stored(
+pub async fn stored(
     forward: &forward::Handle,
     delivery: urf::mail::Delivery,
 ) -> Result<(), forward::Error> {

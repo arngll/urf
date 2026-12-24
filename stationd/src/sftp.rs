@@ -25,7 +25,7 @@ use russh_sftp::protocol::{
 use urf::store::message;
 use urf::types::station;
 
-use crate::files;
+use internet_utils::files;
 
 /// State for an open SFTP handle.
 enum OpenHandle {
@@ -47,15 +47,11 @@ pub struct SftpSession {
     next_handle: u64,
 }
 
-impl From<files::NotServed> for StatusCode {
-    fn from(e: files::NotServed) -> Self {
-        match e {
-            files::NotServed::NoSuchFile | files::NotServed::NotADirectory => {
-                StatusCode::NoSuchFile
-            }
-            files::NotServed::NotYours => StatusCode::PermissionDenied,
-            files::NotServed::Store(_) => StatusCode::Failure,
-        }
+fn refused(e: files::NotServed) -> StatusCode {
+    match e {
+        files::NotServed::NoSuchFile | files::NotServed::NotADirectory => StatusCode::NoSuchFile,
+        files::NotServed::NotYours => StatusCode::PermissionDenied,
+        files::NotServed::Store(_) => StatusCode::Failure,
     }
 }
 
@@ -115,8 +111,7 @@ impl SftpSession {
     }
 
     fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed =
-            files::list(&self.messages, path, Some(&self.operator)).map_err(StatusCode::from)?;
+        let listed = files::list(&self.messages, path, Some(&self.operator)).map_err(refused)?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -125,9 +120,7 @@ impl SftpSession {
     }
 
     fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, Some(&self.operator))
-            .map(Self::attrs)
-            .map_err(StatusCode::from)
+        files::stat(&self.messages, path, Some(&self.operator)).map(Self::attrs).map_err(refused)
     }
 }
 
@@ -252,7 +245,7 @@ impl russh_sftp::server::Handler for SftpSession {
             Some(&self.operator),
             &self.node_id,
         )
-        .map_err(StatusCode::from)?;
+        .map_err(refused)?;
 
         let handle = self.alloc_handle();
         self.handles.insert(handle.clone(), OpenHandle::File { data });

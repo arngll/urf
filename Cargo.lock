@@ -2657,6 +2657,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "internet-utils"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "jiff",
+ "log",
+ "mail-builder",
+ "mail-parser",
+ "mime_guess",
+ "proptest",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "urf",
+ "winnow 1.0.5",
+]
+
+[[package]]
 name = "io-kit-sys"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6089,6 +6113,7 @@ dependencies = [
  "http",
  "http-body-util",
  "imap-next",
+ "internet-utils",
  "jiff",
  "libunftp",
  "log",
@@ -6097,7 +6122,6 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "maud",
- "mime_guess",
  "nectar",
  "percent-encoding",
  "prometheus-client",
@@ -7169,12 +7193,9 @@ dependencies = [
  "prost",
  "prost-types",
  "rand 0.10.5",
- "rcgen",
  "retrocompressor",
  "rusqlite",
  "rustix 1.1.6",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7186,7 +7207,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-stream",
  "tokio-util",
  "tonic",

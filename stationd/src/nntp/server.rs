@@ -4,15 +4,15 @@
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-use crate::wire;
+use internet_utils::wire;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
 
+use internet_utils::serve;
+use internet_utils::serve::Error;
+use internet_utils::serve::Lines;
 use urf::auth;
-use urf::serve;
-use urf::serve::Error;
-use urf::serve::Lines;
 
 use super::article;
 use super::groups;
@@ -26,7 +26,7 @@ pub async fn start_nntp_server(
     node_id: station::Id,
     messages: urf::store::message::Handle,
     forward: Option<urf::mail::forward::Handle>,
-) -> Result<urf::serve::Serving, std::io::Error> {
+) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(
         serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
             let auth = auth.clone();
@@ -182,14 +182,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             None => return Ok(()),
         };
         let mut hdrs = article::format_headers(&hdr, &group, self.node_id);
-        hdrs.push_str(crate::rfc822::content_fields(&body));
+        hdrs.push_str(internet_utils::rfc822::content_fields(&body));
         let (status_code, text) = match parts {
             ArticleParts::Full => (220, "article"),
             ArticleParts::Head => (221, "article"),
             ArticleParts::Body => (222, "article"),
             ArticleParts::Status => (223, "article exists"),
         };
-        let msg_id_str = crate::rfc822::message_id(id, self.node_id);
+        let msg_id_str = internet_utils::rfc822::message_id(id, self.node_id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} {text}")).await?;
         match parts {
             ArticleParts::Full => {
@@ -213,7 +213,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             return Ok(self.line("430 No such article").await?);
         };
         let number = match listing {
-            Listing::Xhdr(_) => crate::rfc822::message_id(id, self.node_id),
+            Listing::Xhdr(_) => internet_utils::rfc822::message_id(id, self.node_id),
             _ => "0".to_owned(),
         };
         let line = article::format_listing_line(&number, &header, &group, self.node_id, listing);
@@ -291,7 +291,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 body: body.clone(),
                 attachments: attachments.clone(),
             };
-            if let Err(e) = crate::bid::stored(fwd, delivery).await {
+            if let Err(e) = internet_utils::bid::stored(fwd, delivery).await {
                 log::error!("NNTP: failed to forward posted article: {e}");
                 answer = "441 Posting failed - local error";
             }
@@ -329,7 +329,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let Some(category) = groups::category(&hdr) else { continue };
             let group = groups::category_to_group(category);
             if wildmat.matches(&group) {
-                self.line(&crate::rfc822::message_id(hdr.id, self.node_id)).await?;
+                self.line(&internet_utils::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
         Ok(self.dot().await?)

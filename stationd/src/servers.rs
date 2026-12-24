@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
+use internet_utils::serve::Serving;
+use internet_utils::tls::TlsState;
 use urf::config::services::{Bindings, ServicesConfig, TcpBinding, Tls};
 use urf::port_file::Listeners;
-use urf::serve::Serving;
-use urf::tls::TlsState;
 use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
@@ -36,7 +36,7 @@ impl Servers {
     pub fn presented(&self, binding: &TcpBinding) -> Result<Option<TlsState>, Error> {
         match &binding.tls {
             None => Ok(None),
-            Some(Tls::Own(own)) => urf::tls::load_from_pem(&own.cert, &own.key)
+            Some(Tls::Own(own)) => internet_utils::tls::load_from_pem(&own.cert, &own.key)
                 .map(Some)
                 .map_err(|e| Error::Tls { addr: binding.addr, why: e.to_string() }),
             Some(Tls::Station) => {
@@ -45,9 +45,9 @@ impl Servers {
         }
     }
 
-    pub fn binding(&self, binding: &TcpBinding) -> Result<urf::serve::Binding, Error> {
+    pub fn binding(&self, binding: &TcpBinding) -> Result<internet_utils::serve::Binding, Error> {
         let tls = self.presented(binding)?;
-        Ok(urf::serve::Binding { addr: binding.addr, cancel: self.cancel.clone(), tls })
+        Ok(internet_utils::serve::Binding { addr: binding.addr, cancel: self.cancel.clone(), tls })
     }
 
     pub async fn serve<F, Fut>(
@@ -58,7 +58,7 @@ impl Servers {
         start: F,
     ) -> Result<(), Error>
     where
-        F: Fn(urf::serve::Binding) -> Fut,
+        F: Fn(internet_utils::serve::Binding) -> Fut,
         Fut: Future<Output = Result<Serving, std::io::Error>>,
     {
         for binding in bindings.iter() {

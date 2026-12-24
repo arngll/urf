@@ -3,7 +3,7 @@
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
 use super::session::Listing;
-use crate::rfc822;
+use internet_utils::rfc822;
 use urf::types::message;
 use urf::types::station;
 

@@ -26,7 +26,7 @@ pub fn dot_stuffed(text: &str) -> String {
     out
 }
 
-pub(crate) fn crlf(text: &str) -> String {
+pub fn crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 

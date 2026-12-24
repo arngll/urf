@@ -12,10 +12,10 @@ use nectar::event::TelnetEvent;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{CIRCUIT_QUEUE, Login, Offer};
+use internet_utils::serve;
 use stationd::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair};
-use urf::serve;
 use urf::types::circuit::{Close, Reason, Received, Terminal};
 use urf::types::station;
 

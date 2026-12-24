@@ -10,7 +10,7 @@ use urf::types::station;
 
 use super::server::sequence_set_to_ranges;
 use super::session::MailboxMessage;
-use crate::rfc822;
+use internet_utils::rfc822;
 
 pub(super) fn knows(charset: &Charset<'_>) -> bool {
     let name: &str = match charset {

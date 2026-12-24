@@ -203,7 +203,7 @@ async fn main() -> anyhow::Result<()> {
         table,
         packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         forward: Some(forward),
-        tls: urf::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
+        tls: internet_utils::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
             .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?,
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),

@@ -13,9 +13,9 @@
 //!   packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
 //! - [`config`]: the station configuration and its KDL parser.
-//! - [`store`], [`identity`], [`auth`], [`tls`], [`serve`]: the SQLite
+//! - [`store`], [`identity`], [`auth`]: the SQLite
 //!   actor with the message, profile, WP, HADR and MHEARD stores; who a
-//!   caller is, and logging them in; TLS and the TCP accept loop.
+//!   caller is, and logging them in.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
@@ -65,11 +65,7 @@ pub mod auth;
 #[cfg(feature = "full")]
 pub mod identity;
 #[cfg(feature = "full")]
-pub mod serve;
-#[cfg(feature = "full")]
 pub mod store;
-#[cfg(feature = "full")]
-pub mod tls;
 
 #[cfg(feature = "circuit")]
 pub mod circuit;

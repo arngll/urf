@@ -82,7 +82,7 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
-        let (cmd, arg) = urf::serve::command_and_args(line);
+        let (cmd, arg) = internet_utils::serve::command_and_args(line);
 
         match &self.state {
             State::Authorization => match cmd.as_str() {
@@ -278,10 +278,10 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use urf::types::station;
 
+use internet_utils::serve;
+use internet_utils::serve::Error;
+use internet_utils::serve::Lines;
 use urf::auth;
-use urf::serve;
-use urf::serve::Error;
-use urf::serve::Lines;
 use urf::store::StoreError;
 
 /// Start the POP3 server as a background tokio task.
@@ -290,7 +290,7 @@ pub async fn start_pop3_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: urf::store::message::Handle,
-) -> Result<urf::serve::Serving, std::io::Error> {
+) -> Result<internet_utils::serve::Serving, std::io::Error> {
     Ok(serve::bind(binding, "POP3").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
@@ -419,12 +419,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             }
             Some(lines) => {
                 stream.write_all(b"+OK\r\n").await?;
-                let headers = crate::rfc822::headers(&header, &body, self.node_id);
+                let headers = internet_utils::rfc822::headers(&header, &body, self.node_id);
                 let top: Vec<&str> = body.lines().take(lines).collect();
                 format!("{headers}\r\n{}", top.join("\r\n"))
             }
         };
-        crate::wire::write_dot_stuffed(stream, &text).await
+        internet_utils::wire::write_dot_stuffed(stream, &text).await
     }
 
     fn update(&self) {
@@ -438,7 +438,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
 fn full_text(header: &message::Header, body: &str, node_id: &station::Id) -> String {
     let body: String = body.lines().flat_map(|line| [line, "\r\n"]).collect();
-    crate::rfc822::render(header, &body, node_id)
+    internet_utils::rfc822::render(header, &body, node_id)
 }
 
 #[cfg(test)]

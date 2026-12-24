@@ -58,8 +58,8 @@ fn first_address(addresses: Option<AddressList<'_>>) -> String {
 impl ReceivedEmail {
     fn parse(raw: &[u8]) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
-            let stationd::rfc822::Content { subject, body, attachments, .. } =
-                stationd::rfc822::Content::unparsed(raw);
+            let internet_utils::rfc822::Content { subject, body, attachments, .. } =
+                internet_utils::rfc822::Content::unparsed(raw);
             return Self {
                 message_id: None,
                 date: None,
@@ -70,8 +70,8 @@ impl ReceivedEmail {
                 attachments,
             };
         };
-        let stationd::rfc822::Content { message_id, subject, body, attachments } =
-            stationd::rfc822::Content::of(&message);
+        let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
+            internet_utils::rfc822::Content::of(&message);
         Self {
             message_id,
             date: message.date().map(|date| date.to_rfc3339()),

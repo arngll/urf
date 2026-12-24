@@ -1,0 +1,37 @@
+[package]
+name = "internet-utils"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What the programs that speak the Internet's protocols share: serving, TLS, message headers and lines"
+
+[features]
+test-util = ["urf/test-util"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+log.workspace = true
+mail-builder.workspace = true
+mail-parser.workspace = true
+mime_guess.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+urf = { workspace = true, features = ["test-util"] }

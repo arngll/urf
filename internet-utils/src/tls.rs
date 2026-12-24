@@ -18,7 +18,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
-use crate::config;
+use urf::config;
 
 /// Errors arising from TLS configuration.
 #[derive(Debug, thiserror::Error)]
