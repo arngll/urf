@@ -15,11 +15,11 @@ use urf::types::time::Clock;
 use super::{Call, Port};
 use urf::circuit::tty::Terminal;
 
-fn id(text: &str) -> station::Id {
+pub(super) fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
 }
 
-fn port(slots: usize) -> Port {
+pub(super) fn port(slots: usize) -> Port {
     let config = TtyLink {
         addresses: vec![Address::Ax25 { id: id("KZ2X-4"), ports: Ports::Every }],
         operator: Operator {
@@ -38,13 +38,13 @@ fn radio() -> Terminal {
     Terminal::radio(Duration::from_millis(20))
 }
 
-struct End {
-    circuit: Circuit,
-    heard: Vec<u8>,
+pub(super) struct End {
+    pub(super) circuit: Circuit,
+    pub(super) heard: Vec<u8>,
 }
 
 impl End {
-    async fn hears(&mut self, expected: &[u8]) {
+    pub(super) async fn hears(&mut self, expected: &[u8]) {
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             while self.heard.len() < expected.len() {
                 match self.circuit.recv().await {
@@ -60,7 +60,7 @@ impl End {
         assert_eq!(String::from_utf8_lossy(&heard), String::from_utf8_lossy(expected));
     }
 
-    async fn is_hung_up(&mut self) {
+    pub(super) async fn is_hung_up(&mut self) {
         let closed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match self.circuit.recv().await {
@@ -75,7 +75,7 @@ impl End {
         assert_eq!(String::from_utf8_lossy(&self.heard), "");
     }
 
-    async fn types(&self, text: &str) {
+    pub(super) async fn types(&self, text: &str) {
         self.circuit.send(Bytes::copy_from_slice(text.as_bytes())).await.unwrap();
     }
 }

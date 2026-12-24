@@ -47,8 +47,25 @@ fn the_station_says_when_it_started() {
 }
 
 #[test]
+fn a_party_attached_to_ttylink_says_who_it_is_before_what_it_types() {
+    use v1::attach_request::Said;
+    let caller = v1::Caller { id: "W1AW".into(), protocol: "ssh".into(), local_echo: true };
+    let party = v1::Party { party: Some(v1::party::Party::Caller(caller)) };
+    round_trip(&v1::AttachRequest { said: Some(Said::Party(party)) });
+    let operator = v1::Operator { callsign: "KZ2X".into() };
+    let party = v1::Party { party: Some(v1::party::Party::Operator(operator)) };
+    round_trip(&v1::AttachRequest { said: Some(Said::Party(party)) });
+    let data = v1::AttachRequest { said: Some(Said::Data(b"73\r".to_vec())) };
+    assert_eq!(data.encode_to_vec(), [0x12, 3, b'7', b'3', b'\r']);
+    round_trip(&data);
+    round_trip(&v1::AttachRequest { said: Some(Said::LocalEcho(false)) });
+    round_trip(&v1::AttachReply { data: b"73\r\n".to_vec() });
+}
+
+#[test]
 fn the_services_are_named_in_their_package() {
     assert_eq!(v1::station_server::SERVICE_NAME, "station.v1.Station");
     assert_eq!(v1::lookup_server::SERVICE_NAME, "station.v1.Lookup");
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
+    assert_eq!(v1::tty_link_server::SERVICE_NAME, "station.v1.TtyLink");
 }

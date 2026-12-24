@@ -39,6 +39,7 @@ proptest! {
             Service::Chatd,
             Service::Packetd,
             Service::Webd,
+            Service::TtyLink,
         ]),
     ) {
         prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
