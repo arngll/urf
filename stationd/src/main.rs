@@ -16,14 +16,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use tokio_util::sync::CancellationToken;
 
 use chatd_client::conference::Conferences;
+use internet_utils::session::Manager;
+use internet_utils::station_socket::Directory;
 use stationd::handlers::Handlers;
 use stationd::listening::Listening;
+use stationd::shutdown::{self, Shutdown};
 use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
 use urf::config::programs::CommandLine;
-use urf::config::services::Bindings;
+use urf::config::services::{Bindings, TlsConfig};
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
 use urf::port_file::Listeners;
@@ -179,11 +183,67 @@ async fn serve_http(
     Ok(())
 }
 
+fn stops(
+    sc: &urf::config::Config,
+    packetd: Option<&Arc<urf::packetd::Protocol>>,
+) -> Option<shutdown::Packetd> {
+    let started_here = sc.programs.packetd.is_some();
+    packetd.map(|protocol| shutdown::Packetd { protocol: protocol.clone(), started_here })
+}
+
+#[derive(Clone, Default)]
+struct Until {
+    arriving: CancellationToken,
+    closing: CancellationToken,
+    cancel: CancellationToken,
+}
+
+struct Callers {
+    manager: Manager,
+    handlers: Handlers,
+    running: Vec<tokio::task::JoinHandle<()>>,
+    until: Until,
+}
+
+impl Callers {
+    async fn end(self) {
+        self.until.cancel.cancel();
+        let sessions = async {
+            self.manager.end_callers().await;
+            self.until.closing.cancel();
+        };
+        let running = futures_util::future::join_all(self.running);
+        tokio::join!(sessions, running, self.handlers.stop());
+    }
+}
+
+struct Up {
+    shutdown: Shutdown,
+    callers: Callers,
+}
+
+struct Starting<'a> {
+    invocation: &'a Invocation,
+    sc: &'a urf::config::Config,
+    config_path: PathBuf,
+    mheard: urf::store::mheard::Handle,
+    destinations: Destinations<ttylink::Port>,
+    monitor: &'a tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
+    packetd: Option<Arc<urf::packetd::Protocol>>,
+    clients_of_packetd: Vec<Program>,
+    certificate: Option<TlsConfig>,
+    chatd: Option<router::Chatd>,
+    webd: Option<Passer>,
+    directory: Directory,
+    services: Vec<Program>,
+    until: Until,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
 
-    let signals = match invocation.command {
+    let mut signals = match invocation.command {
         Command::Run => {
             urf::shutdown::Signals::register().context("Failed to install signal handlers")?
         }
@@ -217,10 +277,78 @@ async fn main() -> anyhow::Result<()> {
     let chatd = chatd(&services);
     let webd = services.passer(Service::Webd);
     let Services { directory, programs: services, .. } = services;
-    let cancel = tokio_util::sync::CancellationToken::new();
     let mut supervisor = Supervisor::default();
     supervisor.start(packetd_and_its_modems);
     let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
+    let until = Until::default();
+    let starting = Starting {
+        invocation: &invocation,
+        sc,
+        config_path,
+        mheard,
+        destinations,
+        monitor: &monitor,
+        packetd: packetd.clone(),
+        clients_of_packetd,
+        certificate,
+        chatd,
+        webd,
+        directory,
+        services,
+        until: until.clone(),
+    };
+    let up = tokio::select! {
+        biased;
+        _ = signals.next() => None,
+        up = start(starting, &mut supervisor) => Some(up),
+    };
+    let Up { shutdown, callers } = match up {
+        Some(Ok(up)) => up,
+        Some(Err(e)) => {
+            shutdown::before_it_was_up(stops(sc, packetd.as_ref()), supervisor).await;
+            return Err(e);
+        }
+        None => {
+            log::info!("Shutdown signal received");
+            until.arriving.cancel();
+            until.closing.cancel();
+            until.cancel.cancel();
+            shutdown::before_it_was_up(stops(sc, packetd.as_ref()), supervisor).await;
+            log::info!("Shutdown complete.");
+            return Ok(());
+        }
+    };
+    log::info!("stationd daemon up: {my_id} — {}", packetd_state(sc));
+    signals.next().await;
+    log::info!("Shutdown signal received");
+    let again = async {
+        signals.next().await;
+    };
+    shutdown.run(callers.end(), supervisor, again).await;
+
+    log::info!("Shutdown complete.");
+    Ok(())
+}
+
+async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::Result<Up> {
+    let Starting {
+        invocation,
+        sc,
+        config_path,
+        mheard,
+        destinations,
+        monitor,
+        packetd,
+        clients_of_packetd,
+        certificate,
+        chatd,
+        webd,
+        directory,
+        services,
+        until,
+    } = starting;
+    let my_id = sc.station.id;
+    let Until { arriving, closing, cancel } = &until;
     if let Some(packetd) = packetd.as_ref().filter(|_| sc.programs.packetd.is_some()) {
         until_packetd_answers(packetd).await;
     }
@@ -239,25 +367,34 @@ async fn main() -> anyhow::Result<()> {
         users: &users,
         mheard: &mheard,
         messagesd: &messagesd,
-        monitor: &monitor,
+        monitor,
         directory: &directory,
         rfmsgsfwd: beside("rfmsgsfwd")?,
     };
-    let running = services::start(&station, &cancel);
+    let running = services::start(&station, arriving, cancel);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
         directory.clone(),
         &sc.telemetry,
-        cancel.child_token(),
+        arriving.child_token(),
     );
-    let manager =
-        internet_utils::session::Manager::new(config_path, sessions, directory.clone(), GRACE);
+    let manager = Manager::new(config_path, sessions.clone(), directory.clone(), GRACE);
+    let shutdown = Shutdown {
+        station: my_id,
+        grace: sc.station.shutdown_grace,
+        within: shutdown::Within::default(),
+        sessions,
+        forward: messagesd.forward(&[]),
+        messagesd: messagesd.clone(),
+        packetd: stops(sc, packetd.as_ref()),
+        arriving: arriving.clone(),
+    };
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         users.auth.clone(),
         mheard.clone(),
         messagesd,
-        manager,
+        manager.clone(),
         router::Settings {
             ubbnode: beside("ubbnode")?,
             term: beside("term")?,
@@ -275,7 +412,7 @@ async fn main() -> anyhow::Result<()> {
         .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
         .transpose()
         .context("TLS configuration error")?;
-    let listening = Listening { users, tls, cancel: cancel.clone() };
+    let listening = Listening { users, tls, cancel: arriving.clone(), closing: closing.clone() };
     let mut listeners = Listeners::default();
     let listens = internet::listens(sc, destinations.ttylink());
     internet::start(&listens, &listening, &offers, &mut listeners).await?;
@@ -290,16 +427,5 @@ async fn main() -> anyhow::Result<()> {
     }
 
     listeners.publish(invocation.port_file.as_deref())?;
-    log::info!("stationd daemon up: {my_id} — {}", packetd_state(sc));
-    signals.received().await;
-    log::info!("Shutdown signal received");
-    cancel.cancel();
-    for task in running {
-        let _ = task.await;
-    }
-    handlers.stop().await;
-    supervisor.stop().await;
-
-    log::info!("Shutdown complete.");
-    Ok(())
+    Ok(Up { shutdown, callers: Callers { manager, handlers, running, until } })
 }

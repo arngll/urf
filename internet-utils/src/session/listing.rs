@@ -67,7 +67,15 @@ async fn hold(
     loop {
         show(&mut told, terminal.as_ref()).await;
         let mut backoff = Backoff::doubling(FIRST_WAIT, LONGEST_WAIT);
-        told = backoff.until_ok(&what, || sessions.open(&opening)).await.told;
+        let again = backoff.until_ok(&what, || async {
+            match sessions.open(&opening).await {
+                Ok(opened) => Ok(Some(opened)),
+                Err(Error::ShuttingDown) => Ok(None),
+                Err(e) => Err(e),
+            }
+        });
+        let Some(opened) = again.await else { return };
+        told = opened.told;
     }
 }
 

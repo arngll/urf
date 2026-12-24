@@ -20,6 +20,7 @@ pub struct Listening {
     pub users: userd_client::Client,
     pub tls: Option<TlsState>,
     pub cancel: CancellationToken,
+    pub closing: CancellationToken,
 }
 
 impl Listening {
@@ -37,6 +38,11 @@ impl Listening {
 
     pub fn binding(&self, binding: &TcpBinding) -> Result<Binding, Error> {
         let tls = self.presented(binding)?;
-        Ok(Binding { addr: binding.addr, cancel: self.cancel.clone(), tls })
+        Ok(Binding {
+            addr: binding.addr,
+            cancel: self.cancel.clone(),
+            closing: self.closing.clone(),
+            tls,
+        })
     }
 }

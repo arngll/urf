@@ -54,6 +54,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
             program: Arc::new(program),
         },
         cancel.clone(),
+        cancel.clone(),
     );
     schedule::spawn(
         schedule::Setup {

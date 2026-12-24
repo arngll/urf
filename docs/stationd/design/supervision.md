@@ -213,11 +213,89 @@ other program that ended.
 
 ## Stopping
 
-When stationd has stopped everything else it stops the programs it
-started, in the reverse of the order they started in, so that a program
-outlives those that depend on it: the clients of packetd, the services,
-packetd, `axinetd` and the modem.  It sends SIGTERM to one, waits up to five seconds for it
-to exit, kills it if it has not, and then goes on to the one before.
+People are connected to a station when it is stopped, some of them by
+radio, where a far end that is not told goes on calling a station that
+has gone.  SIGTERM and an interrupt therefore begin a shutdown in which
+the callers are told, are given time to finish, and are then
+disconnected, before any program is stopped.
+
+First stationd asks `userd` to tell every session one line, which says
+that the station is shutting down and how long there is.  This is a
+single request, and `userd` skips the sessions that have no terminal to
+write to ([sessions](../../userd/design/sessions.md)).
+
+Then the station takes nobody new.  stationd closes its Internet
+listeners, among them the one whose connections it passes to `webd`, and
+stops listening on packetd, so a call over the air is
+refused as it is at an address where nobody listens.  It asks `userd` to
+open no more sessions.  A caller who was already on the way in is told
+`The station is shutting down.` and disconnected, and no program is
+started for them.  It asks `messagesd` to name no more partners to call
+([messages](../../messagesd/design/messages.md)), and stops its own
+timers for forwarding and beacons.  It starts `rfmsgsfwd` for no more
+partners.  The sessions that are open go on as before, and so do an
+`rfmsgsfwd` that is running and the connections that `webd` already has.
+
+stationd then waits until the last session has ended, but no longer than
+the station's `shutdown_grace` ([config](../config.md)), which is a
+minute unless the configuration says otherwise and is counted from the
+moment of the signal.  `userd` says when the last session has gone, so
+stationd does not ask repeatedly.  With a `shutdown_grace` of zero, or
+with no session open, there is no wait.
+
+Last, stationd ends what is left, from the callers inward:
+
+1. It sends SIGTERM to the programs it started for callers, to the
+   handlers ([handlers](handlers.md)) and to every `rfmsgsfwd`
+   ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), kills those that
+   are still there after five seconds, and closes the Internet
+   connections it relays or serves itself.  It stops `webd` at the same
+   time, ahead of the other services, because the web terminals are
+   callers too and the programs they run belong to `webd`.
+2. It has `messagesd` finish the requests it is serving and take no
+   more, so that the message store is at rest before its process is
+   told to stop.
+3. It has packetd disconnect every circuit and link in the ordinary way
+   ([control-socket](../../packetd/design/control-socket.md)), so that
+   each far end hears that the connection is over.  How long that may
+   take is packetd's own configuration, and packetd tells stationd.
+   stationd stops bringing packetd up first, so it does not take the end
+   of its registration for a packetd that has restarted.  A packetd that
+   something else runs is not asked to do this, because it would take no
+   more calls until it was restarted, and it may have other clients.
+   stationd's own circuits on it end with stationd's registration.
+4. It stops the programs it started, in the reverse of the order they
+   started in, so that a program outlives those that depend on it: the
+   clients of packetd, the services that are left, packetd, `axinetd`
+   and the modem.
+   It sends SIGTERM to one, waits up to five seconds for it to exit,
+   kills it if it has not, and then goes on to the one before.  packetd
+   has disconnected its links by now, so the five seconds do not cut
+   that short.
+
+No step can keep the station from stopping.  Each request has a limit on
+how long its answer may take, and a program that is not running, or does
+not answer in time, is passed over with a line in the log.  If `userd`
+does not answer there is no way to learn when the sessions end, so
+stationd does not wait for them.  A second signal, before the grace
+period is over, ends it at once: stationd goes on to end what is left,
+and that is done in full.
+
+A signal that arrives while stationd is still starting is acted on at
+once.  There are no callers yet, so stationd only has the packetd that it
+started disconnect its links and then stops the programs that it has
+started.  It does the same if starting fails.
+
+`stationd::shutdown` does all of this.  `Step::after` decides which step
+comes next from the last one, what came of it, and the time that is left.
+It reads no clock and makes no request.  `Shutdown::run` makes the
+requests, and is told how to end the callers' programs by the part of
+stationd that runs them.
+
+An outgoing forwarding session, a TTY-Link conversation, and a
+connection to one of the mail or file protocols are not sessions in
+`userd`.  They are not told of the shutdown, and the station does not
+wait for them, though they go on for as long as it waits for others.
 
 A stationd that is killed cannot do this.  The services see their
 connection to stationd close and stop by themselves.  The other programs

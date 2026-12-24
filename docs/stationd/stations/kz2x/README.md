@@ -37,7 +37,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 RuntimeDirectory=stationd timberwolf axinetd packetd packetd-control aprsd
 StateDirectory=stationd
 KillMode=mixed
-TimeoutStopSec=2min
+TimeoutStopSec=3min
 Restart=on-failure
 
 [Install]
@@ -49,6 +49,7 @@ systemd sends SIGTERM to stationd alone, and stationd stops the programs
 it started in the reverse of the order it started them in
 ([supervision](../../design/supervision.md)).  If stationd dies, systemd
 kills whatever is left before it starts stationd again, so that there are
-never two packetds.  Stopping a program can take five seconds before
-stationd kills it, and the limit of two minutes leaves time for all of
-them.
+never two packetds.  A station that is stopped waits a minute for its
+callers to finish, packetd may take half a minute to disconnect its
+links, and stopping a program can take five seconds before stationd
+kills it.  The limit of three minutes leaves time for all of it.

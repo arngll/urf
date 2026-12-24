@@ -99,12 +99,17 @@ async fn main() -> anyhow::Result<()> {
     let certificates = Certificates::load(&config)?;
     let stopping = CancellationToken::new();
     let state = state(&service, config_path, config, &stopping).await?;
+    let manager = state.node.manager.clone();
     let connections = Connections::new(service.passed()?, certificates, MOST);
     let mut serving = tokio::spawn(webd::serve(state, connections, stopping.clone()));
     log::info!("webd is up");
     service.serve(Server::builder().add_routes(tonic::service::Routes::default())).await?;
     stopping.cancel();
-    if let Ok(served) = tokio::time::timeout(FINISH, &mut serving).await {
+    let finished = async {
+        manager.end_callers().await;
+        (&mut serving).await
+    };
+    if let Ok(served) = tokio::time::timeout(FINISH, finished).await {
         served??;
     }
     Ok(())

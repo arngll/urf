@@ -117,5 +117,14 @@ empty, as it does in `ubbnode`.
 ## Stopping
 
 `webd` stops when stationd asks it to or is gone, as every service does.
-The requests in progress have a second to finish.  Terminals end with
-`webd`.
+It ends the programs that its terminals run and finishes the requests in
+progress, and has a second for both.
+
+When the station shuts down, stationd passes `webd` no more connections.
+The ones it has go on while the station waits for its sessions to end,
+so a page still loads over a connection that the browser has kept open.
+A terminal is a session in `userd` like any other: it is told of the
+shutdown, the station waits for it, and a new one is refused.  stationd
+then stops `webd` along with the other callers, before it stops the
+services that `webd` uses
+([supervision](../../stationd/design/supervision.md)).

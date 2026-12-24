@@ -438,6 +438,7 @@ async fn station(
             program: Arc::new(program),
         },
         cancel.child_token(),
+        cancel.child_token(),
     );
     crate::forward::schedule::spawn(
         crate::forward::schedule::Setup {

@@ -221,8 +221,10 @@ A handler exits when its conversation is over.  An exit status other than
 0 is logged as a warning, so a client that hangs up or sends nonsense is
 not a reason for one.
 
-When stationd stops, it first stops accepting.  It then sends SIGTERM to
-each handler that is still running, waits up to five seconds for it to
+When stationd stops, it first stops accepting.  The handlers that are
+running go on while the station waits for its sessions to end
+([supervision](supervision.md)).  After that wait stationd sends SIGTERM
+to each handler that is still there, waits up to five seconds for it to
 exit, and kills it if it has not.  It does this for all of them at once,
 and before it stops the services, so a handler can still reach the
 services while it finishes.  A handler is in a process group of its own,

@@ -161,7 +161,10 @@ configuration names, and keeps them and its services running
    tell the session to the user's terminal.  If `userd` restarts,
    stationd opens the session there again under the same number.  If
    `userd` does not answer within five seconds the session runs all the
-   same and is not listed.
+   same and is not listed.  If `userd` refuses the session because the
+   station is shutting down ([supervision](supervision.md)), stationd,
+   or `webd` for a web terminal, says so to the caller and disconnects, and starts no program.  A call
+   over the air is then not taken from packetd, which refuses it.
 5. **Passes the caller in the environment** (4.6).
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
@@ -372,14 +375,16 @@ started.  If the program cannot be started, that closes the only copy,
 and packetd rejects the call.
 
 **Afterwards** stationd keeps the session listed in `userd`, serves its
-station socket, and waits for the process.  It never ends a handed
-session, and when it exits it leaves the process running.  (A service
+station socket, and waits for the process.  It ends a handed session
+only when the station shuts down and the session has not ended in the
+time it was given ([supervision](supervision.md)).  A stationd that dies
+leaves the process running.  (A service
 manager may still end it.  systemd by default stops every process of a
 unit, which `KillMode=process` changes.  That setting is for a station
 whose packetd has a unit of its own.  When stationd starts packetd, the
 whole unit has to stop with stationd, because the next stationd starts
 another packetd.)  A session
-whose stationd has gone continues at the node and the BBS, which need
+whose stationd has gone in that way continues at the node and the BBS, which need
 only packetd and the stores, and in a program that `term` runs, which
 needs only packetd.  It cannot reach forwarding or the conferences,
 because `messagesd` and `chatd` stop with stationd,

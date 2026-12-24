@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::station_socket::Directory;
 use urf::circuit::program::{Attached, Attachment, End};
@@ -51,7 +52,13 @@ pub struct Manager {
     sessions: Sessions,
     directory: Directory,
     grace: Duration,
+    ending: CancellationToken,
+    running: TaskTracker,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("The station is shutting down.")]
+struct ShuttingDown;
 
 fn attachment(attach: Attach) -> std::io::Result<Attachment> {
     match attach {
@@ -62,7 +69,14 @@ fn attachment(attach: Attach) -> std::io::Result<Attachment> {
 
 impl Manager {
     pub fn new(config: PathBuf, sessions: Sessions, directory: Directory, grace: Duration) -> Self {
-        Self { config, sessions, directory, grace }
+        let (ending, running) = (CancellationToken::new(), TaskTracker::new());
+        Self { config, sessions, directory, grace, ending, running }
+    }
+
+    pub async fn end_callers(&self) {
+        self.ending.cancel();
+        self.running.close();
+        self.running.wait().await;
     }
 
     async fn listed(
@@ -70,7 +84,10 @@ impl Manager {
         program: &Program,
         caller: &Caller,
         terminal: sessions::Terminal,
-    ) -> Option<Listing> {
+    ) -> Result<Option<Listing>, ShuttingDown> {
+        if self.ending.is_cancelled() {
+            return Err(ShuttingDown);
+        }
         let opening = Opening {
             number: None,
             caller: caller.id,
@@ -82,10 +99,17 @@ impl Manager {
             port: caller.port.clone(),
             terminal,
         };
-        Listing::open(&self.sessions, opening)
-            .await
-            .inspect_err(|e| log::warn!("{} for {}: not listed: {e}", program.service, caller.id))
-            .ok()
+        match Listing::open(&self.sessions, opening).await {
+            Ok(listing) => Ok(Some(listing)),
+            Err(sessions::Error::ShuttingDown) => {
+                log::info!("{} for {}: refused; shutting down", program.service, caller.id);
+                Err(ShuttingDown)
+            }
+            Err(e) => {
+                log::warn!("{} for {}: not listed: {e}", program.service, caller.id);
+                Ok(None)
+            }
+        }
     }
 
     fn command(&self, program: &Program, caller: &Caller, number: Option<Number>) -> Command {
@@ -140,18 +164,20 @@ impl Manager {
     }
 
     pub async fn hand(&self, program: Program, caller: Caller, call: Box<dyn Ringing>) {
-        let connection = match call.hand().await {
-            Ok(connection) => connection,
-            Err(e) => {
-                log::warn!("{} for {}: packetd kept the call: {e}", program.service, caller.id);
-                return;
-            }
-        };
+        let _running = self.running.token();
         let terminal = match program.attach {
             Attach::Tty => sessions::Terminal::Program,
             Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
         };
-        let listing = self.listed(&program, &caller, terminal).await;
+        let Ok(listing) = self.listed(&program, &caller, terminal).await else { return };
+        let connection = match call.hand().await {
+            Ok(connection) => connection,
+            Err(e) => {
+                log::warn!("{} for {}: packetd kept the call: {e}", program.service, caller.id);
+                abandon(listing).await;
+                return;
+            }
+        };
         let number = listing.as_ref().map(Listing::number);
         let started =
             std::os::unix::net::UnixStream::pair().and_then(|(station, station_child)| {
@@ -169,7 +195,11 @@ impl Manager {
             }
         };
         let running = self.running(&program, &caller, &child, listing, None, station).await;
-        if let Err(e) = child.wait().await {
+        let ended = tokio::select! {
+            ended = child.wait() => ended,
+            () = self.ending.cancelled() => urf::child::terminate(&mut child, self.grace).await,
+        };
+        if let Err(e) = ended {
             log::warn!("{}: waiting for pid {}: {e}", program.service, running.pid);
         }
         running.ended(&program, &caller).await;
@@ -211,11 +241,21 @@ impl Manager {
         terminal: Terminal,
         circuit: Circuit,
     ) {
+        let _running = self.running.token();
         let shown = match program.attach {
             Attach::Tty => sessions::Terminal::Holder,
             Attach::Socket | Attach::Pty { .. } => sessions::Terminal::Absent,
         };
-        let listing = self.listed(&program, &caller, shown).await;
+        let listing = match self.listed(&program, &caller, shown).await {
+            Ok(listing) => listing,
+            Err(why) => {
+                let mut line = why.to_string().into_bytes();
+                line.extend_from_slice(terminal.config.line_ending.as_bytes());
+                let _ = circuit.send(line.into()).await;
+                circuit.disconnect();
+                return;
+            }
+        };
         let number = listing.as_ref().map(Listing::number);
         let started = attachment(program.attach).and_then(|Attachment { ours, program: end }| {
             let (station, station_child) = std::os::unix::net::UnixStream::pair()?;
@@ -248,6 +288,9 @@ impl Manager {
             _ = child.wait() => {}
             () = hung_up.cancelled() => {
                 let _ = urf::child::wait_then_terminate(child, self.grace).await;
+            }
+            () = self.ending.cancelled() => {
+                let _ = urf::child::terminate(child, self.grace).await;
             }
         }
         if tokio::time::timeout(self.grace, &mut done).await.is_err() {

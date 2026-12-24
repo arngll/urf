@@ -42,6 +42,7 @@ pub type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 pub struct Binding {
     pub addr: SocketAddr,
     pub cancel: CancellationToken,
+    pub closing: CancellationToken,
     pub tls: Option<tls::TlsState>,
 }
 
@@ -50,11 +51,12 @@ pub struct Bound {
     pub local: SocketAddr,
     name: String,
     cancel: CancellationToken,
+    closing: CancellationToken,
     tls: Option<tls::TlsState>,
 }
 
 pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
-    let Binding { addr, cancel, tls } = binding;
+    let Binding { addr, cancel, closing, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     let scheme = match tls {
@@ -63,7 +65,7 @@ pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
     };
     log::info!("{scheme} server listening on {local}");
     let name = format!("{scheme} on {local}");
-    Ok(Bound { listener, local, name, cancel, tls })
+    Ok(Bound { listener, local, name, cancel, closing, tls })
 }
 
 pub struct Serving {
@@ -82,8 +84,8 @@ impl Bound {
         Fut: Future<Output = Result<(), E>> + Send + 'static,
         E: Display,
     {
-        let task = connections(self.listener, self.name, self.cancel, self.tls, handler);
-        Serving { local: self.local, task }
+        let local = self.local;
+        Serving { local, task: connections(self, handler) }
     }
 }
 
@@ -99,18 +101,13 @@ impl Bound {
 ///
 /// The returned [`JoinHandle`] completes when the `cancel` token is
 /// triggered, allowing the caller to await graceful shutdown.
-fn connections<F, Fut, E>(
-    listener: TcpListener,
-    name: String,
-    cancel: CancellationToken,
-    tls: Option<tls::TlsState>,
-    handler: F,
-) -> JoinHandle<()>
+fn connections<F, Fut, E>(bound: Bound, handler: F) -> JoinHandle<()>
 where
     F: Fn(Connection, SocketAddr) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), E>> + Send + 'static,
     E: Display,
 {
+    let Bound { listener, name, cancel, closing, tls, .. } = bound;
     let handler = Arc::new(handler);
     let name: Arc<str> = Arc::from(name);
 
@@ -119,7 +116,8 @@ where
             let tls = tls.clone();
             let handler = Arc::clone(&handler);
             let name = Arc::clone(&name);
-            async move {
+            let closing = closing.clone();
+            let serving = async move {
                 let connection = match tls {
                     Some(tls) => {
                         let acceptor = tls.acceptor();
@@ -138,6 +136,9 @@ where
                     log::debug!("{name} {addr}: {e}");
                 }
                 log::info!("{name}: {addr} disconnected");
+            };
+            async move {
+                closing.run_until_cancelled(serving).await;
             }
         })
         .await;

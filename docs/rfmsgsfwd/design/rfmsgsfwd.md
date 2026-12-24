@@ -117,8 +117,12 @@ normally ends by itself.  In case one does not, stationd ends it after six
 hours: it sends SIGTERM, waits up to five seconds, and then sends SIGKILL.
 At 300 bit/s six hours carry at most about 800 kB, which is more than a
 station on such a channel queues for one partner, and a program that hangs
-does not keep the partner from being called for a whole day.  stationd ends the programs in the same way
-when it stops, and records no failure for them, since the station's
+does not keep the partner from being called for a whole day.  When the
+station shuts down, stationd starts no more of these programs, and one
+that is running goes on while the station waits for its sessions to end
+([supervision](../../stationd/design/supervision.md)).  stationd ends
+those that are left in the same way
+as at the bound, and records no failure for them, since the station's
 stopping says nothing about the partner.
 
 ## Tests

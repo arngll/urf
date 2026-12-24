@@ -31,6 +31,7 @@ pub(crate) struct Station<'a> {
 
 fn forward(
     station: &Station<'_>,
+    arriving: &CancellationToken,
     cancel: &CancellationToken,
 ) -> (messagesd_client::forward::Handle, Option<tokio::task::JoinHandle<()>>) {
     let sc = station.config;
@@ -54,6 +55,7 @@ fn forward(
                 partners: partners.iter().map(|partner| partner.id).collect(),
                 program: Arc::new(program),
             },
+            arriving.child_token(),
             cancel.child_token(),
         )
     });
@@ -66,7 +68,7 @@ fn forward(
             packet: station.packet.clone(),
             clock,
         },
-        cancel,
+        arriving,
     );
     (forward, running)
 }
@@ -96,13 +98,14 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
 
 pub(crate) fn start(
     station: &Station<'_>,
+    arriving: &CancellationToken,
     cancel: &CancellationToken,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let sc = station.config;
     let my_id = sc.station.id;
     mheard::spawn_mheard_updater(station.monitor, station.mheard.clone(), cancel.child_token());
-    let (forward, forwarding) = forward(station, cancel);
-    beacons(station, &my_id, cancel);
+    let (forward, forwarding) = forward(station, arriving, cancel);
+    beacons(station, &my_id, arriving);
     if sc.mail().is_some() {
         tokio::spawn(mail_timer::run_mail_timer(
             station.users.wp.clone(),

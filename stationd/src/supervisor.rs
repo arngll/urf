@@ -174,6 +174,7 @@ impl Services {
             .map(|Listening { program, listener, .. }| {
                 let ServiceProgram { service, path, stanza, config, .. } = program;
                 let given = Given::Service(BoundService {
+                    service,
                     stanza,
                     config,
                     passer: passers.get(&service).cloned(),
@@ -199,6 +200,7 @@ pub struct Supervisor {
 }
 
 struct Running {
+    service: Option<Service>,
     stopping: CancellationToken,
     supervised: tokio::task::JoinHandle<()>,
 }
@@ -224,11 +226,22 @@ impl Supervisor {
             stopped.cancelled().await;
             started.stop().await;
         });
-        self.running.push(Running { stopping, supervised });
+        self.running.push(Running { service: None, stopping, supervised });
+    }
+
+    pub async fn stop_service(&mut self, service: Service) {
+        let Some(at) = self.running.iter().position(|running| running.service == Some(service))
+        else {
+            return;
+        };
+        let running = &mut self.running[at];
+        running.stopping.cancel();
+        let _ = (&mut running.supervised).await;
+        self.running.remove(at);
     }
 
     pub async fn stop(self) {
-        for Running { stopping, supervised } in self.running.into_iter().rev() {
+        for Running { stopping, supervised, .. } in self.running.into_iter().rev() {
             stopping.cancel();
             let _ = supervised.await;
         }
@@ -249,6 +262,7 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
 }
 
 struct BoundService {
+    service: Service,
     stanza: String,
     config: Option<PathBuf>,
     passer: Option<Passer>,
@@ -295,10 +309,14 @@ struct Process {
 
 impl Program {
     fn start(self) -> Running {
+        let service = match &self.given {
+            Given::Arguments(_) => None,
+            Given::Service(bound) => Some(bound.service),
+        };
         let stopping = CancellationToken::new();
         let first = self.launch();
         let supervised = tokio::spawn(self.supervise(first, stopping.clone()));
-        Running { stopping, supervised }
+        Running { service, stopping, supervised }
     }
 
     async fn supervise(self, first: std::io::Result<Process>, stopping: CancellationToken) {

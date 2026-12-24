@@ -139,6 +139,7 @@ fn unmapped(address: SocketAddr) -> SocketAddr {
 
 pub struct Handlers {
     launcher: Arc<Launcher>,
+    arriving: CancellationToken,
     stopping: CancellationToken,
     accepting: Vec<JoinHandle<()>>,
 }
@@ -148,12 +149,12 @@ impl Handlers {
         station: Station,
         directory: Directory,
         telemetry: &TelemetryConfig,
-        stopping: CancellationToken,
+        arriving: CancellationToken,
     ) -> Self {
         let environment =
             supervisor::environment(telemetry, |name| std::env::var_os(name).is_some());
         let launcher = Arc::new(Launcher { station, directory, environment });
-        Self { launcher, stopping, accepting: Vec::new() }
+        Self { launcher, arriving, stopping: CancellationToken::new(), accepting: Vec::new() }
     }
 
     pub async fn start(
@@ -174,16 +175,21 @@ impl Handlers {
     }
 
     async fn accept(&mut self, listener: Listener) -> std::io::Result<SocketAddr> {
-        let binding =
-            serve::Binding { addr: listener.addr, cancel: self.stopping.clone(), tls: None };
+        let binding = serve::Binding {
+            addr: listener.addr,
+            cancel: self.arriving.clone(),
+            closing: self.stopping.clone(),
+            tls: None,
+        };
         let bound = serve::bind(binding, &listener.protocol.to_string()).await?;
         let local = bound.local;
-        let (socket, stopping, _) = bound.into_listener();
+        let (socket, arriving, _) = bound.into_listener();
+        let stopping = self.stopping.clone();
         let launcher = self.launcher.clone();
         let listener = Arc::new(listener);
         self.accepting.push(tokio::spawn(async move {
             let name = format!("{} on {local}", listener.protocol);
-            let running = serve::accept(socket, &name, &stopping, |stream, remote| {
+            let running = serve::accept(socket, &name, &arriving, |stream, remote| {
                 run(launcher.clone(), listener.clone(), stopping.clone(), stream, remote)
             })
             .await;
@@ -194,6 +200,7 @@ impl Handlers {
     }
 
     pub async fn stop(self) {
+        self.arriving.cancel();
         self.stopping.cancel();
         for accepting in self.accepting {
             let _ = accepting.await;

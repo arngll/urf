@@ -36,17 +36,15 @@ pub struct Setup {
     pub program: Arc<dyn Program>,
 }
 
-pub fn spawn(setup: Setup, stopping: CancellationToken) -> JoinHandle<()> {
+pub fn spawn(
+    setup: Setup,
+    arriving: CancellationToken,
+    stopping: CancellationToken,
+) -> JoinHandle<()> {
     let Setup { forward, partners, program } = setup;
-    let mut forwards = Forwards {
-        forward,
-        partners,
-        program,
-        stopping: stopping.clone(),
-        running: HashMap::new(),
-    };
+    let mut forwards = Forwards { forward, partners, program, stopping, running: HashMap::new() };
     tokio::spawn(async move {
-        stopping.run_until_cancelled(forwards.run()).await;
+        arriving.run_until_cancelled(forwards.run()).await;
         for running in forwards.running.into_values() {
             let _ = running.await;
         }
