@@ -61,6 +61,7 @@ struct Recorded {
     identity: Option<v1::Identity>,
     configures: Vec<v1::ConfigureRequest>,
     steps: Vec<&'static str>,
+    serve_clients_refused: Option<v1::ErrorReason>,
     route_stat_refused_once: Option<v1::ErrorReason>,
     netrom_circuits_as: Option<netrom::Established>,
     netrom_connects: Vec<v1::netrom::ConnectRequest>,
@@ -799,6 +800,10 @@ impl Recorder {
         self.recorded().steps.clone()
     }
 
+    pub fn serves_no_clients(&self) {
+        self.recorded().serve_clients_refused = Some(v1::ErrorReason::NotConfigured);
+    }
+
     pub fn restarts_before_routes(&self) {
         self.recorded().route_stat_refused_once = Some(v1::ErrorReason::Stopping);
     }
@@ -1469,6 +1474,12 @@ impl Control for Double {
         _: Request<v1::ServeClientsRequest>,
     ) -> Result<Response<v1::ServeClientsReply>, Status> {
         self.step("serve_clients");
+        let refused =
+            self.recording.as_ref().and_then(|recorder| recorder.recorded().serve_clients_refused);
+        if let Some(reason) = refused {
+            let why = "the configuration names no socket for clients";
+            return Err(crate::wire::status::refused(reason, why));
+        }
         Ok(Response::new(v1::ServeClientsReply { already_served: false }))
     }
 

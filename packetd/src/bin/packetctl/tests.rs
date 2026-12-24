@@ -24,6 +24,7 @@ use urf::wire::station::{
 };
 use urf::wire::{ax25, netrom, rose};
 
+use super::plan::Clients;
 use super::{Args, Asked, Change, packetd, plan, up};
 
 fn check(text: &str) -> String {
@@ -145,14 +146,29 @@ async fn up_serves_clients_and_then_starts_the_ports() {
     assert_eq!(recorder.steps(), ["serve_clients", "start_ports"]);
 }
 
+#[tokio::test]
+async fn up_starts_the_ports_of_a_station_whose_packetd_serves_no_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = SocketPath::new(dir.path().join("control.sock")).unwrap();
+    let (double, recorder) = Double::recording();
+    recorder.serves_no_clients();
+    serve_control(double, &at).await;
+    let control = Control::over(urf::dial::dial(&at.into()).await.unwrap());
+    assert_eq!(
+        up(&control).await.unwrap(),
+        "clients not served: packetd's configuration has no sessions stanza\nports started\n"
+    );
+    assert_eq!(recorder.steps(), ["serve_clients", "start_ports"]);
+}
+
 #[test]
 fn up_says_what_was_already_done() {
     assert_eq!(
-        plan::brought_up(Step::TakenBefore, Step::Taken),
+        plan::brought_up(Clients::Served(Step::TakenBefore), Step::Taken),
         "clients already served\nports started\n"
     );
     assert_eq!(
-        plan::brought_up(Step::Taken, Step::TakenBefore),
+        plan::brought_up(Clients::Served(Step::Taken), Step::TakenBefore),
         "clients served\nports already started\n"
     );
 }
