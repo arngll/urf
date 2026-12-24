@@ -99,9 +99,27 @@ The kernel's line discipline is between the program and the caller, and
 The rest is the kernel's default, and the program may change any of it.
 A program that turns the echo on gets an echo.
 
-`term` does not gather output or cut it up.  It sends what one read of
-the program's output returned, and `urf::packetd` divides that into
-packets no longer than the circuit's packet length.
+## Gathering the output
+
+Many programs write a line at a time.  If each line were sent as it came,
+each would be a packet of its own, and every packet, however short, costs
+the channel a header and an acknowledgment.  `term` therefore gathers
+what the program writes, on either attachment.  From the first bytes it
+reads, it waits until it holds as many as the circuit's packet length or
+until 250 ms have passed, and then sends what it holds.  When it holds
+more than one packet's worth, it sends the full packets at once and keeps
+the rest as the start of the next, which has 250 ms of its own.
+
+What is held when the program exits or closes its output is sent before
+the call is disconnected.  If the packet length is not known, `term`
+gathers by time alone, except that it holds no more than 16 KiB, and
+`urf::packetd` divides what it sends into packets.
+
+The delay is a constant and not a setting: a quarter of a second is hard
+to notice over the air, and it is long enough for a program that is
+printing a screen to finish it.  Only `term` gathers.  The other programs
+that use `urf::circuit` for a session relay it over the Internet, where a
+short packet costs little and a delayed echo is noticed.
 
 ## How a session ends
 
@@ -152,6 +170,7 @@ On a socket there is no terminal, and the variable is not set.
 | the pseudo-terminal and its settings | `urf::circuit::pty` |
 | attaching a program to a terminal or socket | `urf::circuit::program` |
 | carrying bytes between a circuit and a program | `urf::circuit::pump` |
+| gathering a program's output into packets | `urf::circuit::Gathering` |
 | ending a process that outlasts its caller | `urf::child` |
 | answering a call that was handed over | `urf::packetd::handed` |
 

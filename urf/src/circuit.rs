@@ -34,7 +34,10 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use gathering::Gathering;
+
 use crate::types::circuit::{Close, Reason, Received, Sent, Size, Terminal};
+use gathering::Held;
 
 /// Why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -173,12 +176,13 @@ pub fn pump<IO>(circuit: Circuit, io: IO) -> Pumped
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
-    pump_resized(circuit, io, |_| {})
+    pump_resized(circuit, io, None, |_| {})
 }
 
 pub(crate) fn pump_resized<IO>(
     circuit: Circuit,
     io: IO,
+    gathering: Option<Gathering>,
     resize: impl Fn(Size) + Send + 'static,
 ) -> Pumped
 where
@@ -190,7 +194,8 @@ where
     let exited = CancellationToken::new();
     let outbound =
         tokio::spawn(pump_outbound(reader, to_io, resize, hung_up.clone())).abort_handle();
-    let done = tokio::spawn(pump_inbound(from_io, sender, hung_up.clone(), exited.clone()));
+    let held = Held::new(gathering);
+    let done = tokio::spawn(pump_inbound(from_io, sender, held, hung_up.clone(), exited.clone()));
     Pumped { hung_up, exited, done, outbound }
 }
 
@@ -202,31 +207,44 @@ async fn quiet_after(exited: &CancellationToken) {
 async fn pump_inbound(
     mut from_io: impl tokio::io::AsyncRead + Unpin,
     inbound: Sender,
+    mut held: Held,
     hung_up: CancellationToken,
     exited: CancellationToken,
 ) {
     use tokio::io::AsyncReadExt;
     let mut chunk = vec![0u8; 16 * 1024];
-    loop {
+    let close = loop {
         let read = tokio::select! {
-            read = from_io.read(&mut chunk) => read,
+            biased;
             () = hung_up.cancelled() => return,
-            () = quiet_after(&exited) => break,
-        };
-        match read {
-            Ok(0) => break,
-            Err(e) => {
-                inbound.close(Close { reason: Reason::LinkFailure, detail: e.to_string() });
-                return;
-            }
-            Ok(n) => {
-                if inbound.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
+            read = from_io.read(&mut chunk) => read,
+            () = held.delay_over() => {
+                if send_all(&inbound, held.rest()).await.is_err() {
                     return;
                 }
+                continue;
             }
+            () = quiet_after(&exited) => break Close::normal(),
+        };
+        match read {
+            Ok(0) => break Close::normal(),
+            Err(e) => break Close { reason: Reason::LinkFailure, detail: e.to_string() },
+            Ok(n) => held.push(&chunk[..n]),
         }
+        if send_all(&inbound, std::iter::from_fn(|| held.ready())).await.is_err() {
+            return;
+        }
+    };
+    if send_all(&inbound, held.rest()).await.is_ok() {
+        inbound.close(close);
     }
-    inbound.disconnect();
+}
+
+async fn send_all(inbound: &Sender, packets: impl IntoIterator<Item = Bytes>) -> Result<(), Error> {
+    for packet in packets {
+        inbound.send(packet).await?;
+    }
+    Ok(())
 }
 
 async fn pump_outbound(

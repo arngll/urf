@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use urf::circuit::program::{Attached, Attachment};
-use urf::circuit::{Pumped, pty};
+use urf::circuit::{Gathering, Pumped, pty};
 use urf::packetd::handed::Call;
 use urf_term::far_end::{FarEnd, Input};
 
@@ -19,6 +19,8 @@ use arguments::{Arguments, Attach};
 
 const GRACE: Duration = Duration::from_secs(5);
 const PACLEN_WITHIN: Duration = Duration::from_secs(2);
+const GATHER_WITHIN: Duration = Duration::from_millis(250);
+const MOST_GATHERED: NonZeroUsize = NonZeroUsize::new(16 * 1024).unwrap();
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -36,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
             anyhow::bail!("cannot run {}: {why}", arguments.program.display());
         }
     };
-    let ended = carry(child, ours.pump(circuit), &over).await;
+    let ended = carry(child, ours.pump_gathered(circuit, gathering(paclen)), &over).await;
     over.cancelled().await;
     ended.context("cannot learn how the program ended")
 }
@@ -44,6 +46,11 @@ async fn main() -> anyhow::Result<()> {
 async fn known(paclen: oneshot::Receiver<u32>) -> Option<NonZeroU32> {
     let paclen = tokio::time::timeout(PACLEN_WITHIN, paclen).await.ok()?.ok()?;
     NonZeroU32::new(paclen)
+}
+
+fn gathering(paclen: Option<NonZeroU32>) -> Gathering {
+    let limit = paclen.and_then(|paclen| paclen.try_into().ok()).unwrap_or(MOST_GATHERED);
+    Gathering { limit, delay: GATHER_WITHIN }
 }
 
 fn start(arguments: &Arguments, paclen: Option<NonZeroU32>) -> std::io::Result<(Attached, Child)> {

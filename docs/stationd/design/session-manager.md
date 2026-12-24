@@ -333,7 +333,10 @@ it restarts.  A call that ubbnode holds itself does neither.  How
 ubbnode serves such a call is in
 [rf-calls](../../ubbnode/design/rf-calls.md).  A program that knows
 nothing of packetd cannot hold a call, so `term` holds it for the
-program ([term](../../term/design/term.md)).
+program ([term](../../term/design/term.md)).  `term` also gathers what
+the program writes into packets of the circuit's length, waiting up to
+250 ms for a packet to fill, so that a program that prints a line at a
+time does not send a packet for each line.
 
 **The decision.**  The router (`stationd/src/router.rs`) sees a call
 while it rings, as a `urf::session::Ringing`, which it can answer, hand

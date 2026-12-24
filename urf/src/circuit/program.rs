@@ -8,7 +8,7 @@ use tokio::net::UnixStream;
 use tokio::process::Command;
 
 use super::pty::{self, Master, Window};
-use super::{Circuit, Pumped, pump, pump_resized};
+use super::{Circuit, Gathering, Pumped, pump_resized};
 use crate::types::circuit::Size;
 
 pub struct Attachment {
@@ -52,13 +52,23 @@ impl Attached {
     }
 
     pub fn pump(self, circuit: Circuit) -> Pumped {
+        self.pump_with(circuit, None)
+    }
+
+    pub fn pump_gathered(self, circuit: Circuit, gathering: Gathering) -> Pumped {
+        self.pump_with(circuit, Some(gathering))
+    }
+
+    fn pump_with(self, circuit: Circuit, gathering: Option<Gathering>) -> Pumped {
         match self {
-            Self::Socket(socket) => pump(circuit, socket),
-            Self::Terminal { master, window } => pump_resized(circuit, master, move |size| {
-                if let Err(e) = window.resize(size) {
-                    log::debug!("a terminal keeps its size: {e}");
-                }
-            }),
+            Self::Socket(socket) => pump_resized(circuit, socket, gathering, |_| {}),
+            Self::Terminal { master, window } => {
+                pump_resized(circuit, master, gathering, move |size| {
+                    if let Err(e) = window.resize(size) {
+                        log::debug!("a terminal keeps its size: {e}");
+                    }
+                })
+            }
         }
     }
 }
