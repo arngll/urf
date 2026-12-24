@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, TcpStream, UdpSocket};
+use std::path::Path;
 use std::process::{Command, Output};
+use std::time::Duration;
+
+use testkit::process::spawn_publishing;
 
 fn check(config: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_axinetd")).args(["--check", config]).output().unwrap()
@@ -8,7 +14,7 @@ fn check(config: &str) -> Output {
 
 #[test]
 fn check_says_what_the_file_holds_and_exits_without_binding_or_looking_up_a_name() {
-    let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let taken = UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("axinetd.kdl");
@@ -83,4 +89,34 @@ fn check_names_what_it_refuses_and_fails() {
             format!("Error: parsing {}\n\nCaused by:\n    missing channel\n", config.display())
         )
     );
+}
+
+#[test]
+fn the_port_file_names_each_socket_of_the_file_and_the_port_it_was_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("axinetd.kdl");
+    let modem = dir.path().join("axinetd.sock");
+    std::fs::write(
+        &config,
+        format!(
+            "listen unix \"{}\"\n\
+             socket \"udp0\" bind udp \"127.0.0.1\" 0\n\
+             socket \"tcp0\" bind tcp \"127.0.0.1\" 0\n\
+             channel \"inet\" {{\n    \
+             route \"kw1u\" udp \"udp0\" \"192.0.2.1\" 10093\n    \
+             route \"*\" tcp listen \"tcp0\" \"*\"\n}}\n",
+            modem.display()
+        ),
+    )
+    .unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_axinetd"));
+    let log = dir.path().join("axinetd.log");
+    let mut axinetd = spawn_publishing(program, &[config.to_str().unwrap()], &log, &[]);
+
+    let udp0 = axinetd.bound("udp0", Duration::from_secs(10));
+    assert_eq!(udp0.ip(), Ipv4Addr::LOCALHOST);
+    assert_eq!(UdpSocket::bind(udp0).unwrap_err().kind(), ErrorKind::AddrInUse);
+    let tcp0 = axinetd.bound("tcp0", Duration::from_secs(10));
+    assert_eq!(tcp0.ip(), Ipv4Addr::LOCALHOST);
+    TcpStream::connect(tcp0).unwrap();
 }

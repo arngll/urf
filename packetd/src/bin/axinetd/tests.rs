@@ -493,11 +493,17 @@ fn a_file_and_an_option_together_are_refused() {
         "--tcp-listen=link=127.0.0.1:10093",
         "--kiss-listen=link=127.0.0.1:10093",
         "--mtu=330",
-        "--port-file=/run/axinetd.json",
     ] {
         let refused = parsed(&["/etc/urf/axinetd.kdl", option]).err().map(|e| e.kind());
         assert_eq!(refused, Some(clap::error::ErrorKind::ArgumentConflict), "{option}");
     }
+}
+
+#[test]
+fn a_file_and_a_port_file_are_taken_together() {
+    let args = parsed(&["/etc/urf/axinetd.kdl", "--port-file=/run/axinetd.ports"]).unwrap();
+    assert_eq!(args.file.as_deref(), Some(std::path::Path::new("/etc/urf/axinetd.kdl")));
+    assert_eq!(args.port_file.as_deref(), Some(camino::Utf8Path::new("/run/axinetd.ports")));
 }
 
 #[test]
