@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{self, Circuit};
+use urf::circuit::Circuit;
+use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::station::tty::{self as station_tty, Delivered, Written};
-use urf::types::circuit::Received;
-use urf_term::{Change, EchoPolicy, Read, TtyReader, TtyWriter};
-
-use super::network::Network;
+use urf_term::{Change, Read, TtyReader, TtyWriter};
 
 const CHUNK: usize = 4096;
 const REQUESTS: usize = 4;
@@ -75,31 +71,10 @@ impl Discipline {
     }
 }
 
-pub(crate) struct Terminal {
-    pub(crate) config: urf_term::Config,
-    pub(crate) hold: Duration,
-}
-
 pub(super) struct Bridged {
     pub(super) discipline: Discipline,
     pub(super) hung_up: CancellationToken,
     pub(super) done: tokio::task::JoinHandle<()>,
-}
-
-pub(crate) struct Attachment {
-    pub(crate) reader: TtyReader,
-    pub(crate) writer: TtyWriter,
-    pub(crate) sender: circuit::Sender,
-    pub(crate) hung_up: CancellationToken,
-}
-
-pub(crate) fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
-    let (sender, reader) = circuit.split();
-    let (tty_reader, writer, feed) =
-        urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
-    let hung_up = CancellationToken::new();
-    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
-    Attachment { reader: tty_reader, writer, sender, hung_up }
 }
 
 pub(super) fn start<C>(circuit: Circuit, child: C, terminal: Terminal) -> Bridged
@@ -118,30 +93,6 @@ where
         sender.disconnect();
     });
     Bridged { discipline, hung_up, done }
-}
-
-async fn heard(
-    mut reader: Box<dyn circuit::Reader>,
-    feed: mpsc::Sender<Bytes>,
-    writer: TtyWriter,
-    hung_up: CancellationToken,
-) {
-    loop {
-        match reader.recv().await {
-            Ok(Received::Data(data)) => {
-                if feed.send(data).await.is_err() {
-                    break;
-                }
-            }
-            Ok(Received::Terminal(urf::types::circuit::Terminal::LocalEcho(local))) => {
-                let echo = (!local).then_some(EchoPolicy::Character);
-                let _ = writer.set_echo(echo).await;
-            }
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => break,
-        }
-    }
-    hung_up.cancel();
 }
 
 async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
@@ -233,7 +184,10 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use urf::types::circuit::Received;
     use urf_term::{Charset, LineEnding, Mode};
 
     #[tokio::test]
@@ -262,78 +216,5 @@ mod tests {
             }
             assert_eq!(String::from_utf8(heard).unwrap(), expected, "{line_ending:?}");
         }
-    }
-
-    const HOLD: Duration = Duration::from_millis(20);
-
-    fn attached(hold: Duration) -> (Attachment, Circuit) {
-        let (near, far) = urf::circuit::pair(16);
-        let config = urf_term::Config {
-            echo: None,
-            line_ending: LineEnding::Cr,
-            mode: Mode::Cooked,
-            charset: Charset::Ascii,
-        };
-        (attach(near, Terminal { config, hold }), far)
-    }
-
-    async fn hear(far: &mut Circuit) -> Received {
-        tokio::time::timeout(Duration::from_secs(3600), far.recv())
-            .await
-            .expect("the circuit hears something within the hour")
-            .expect("the circuit is up")
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn writes_within_the_hold_go_out_together_when_it_ends() {
-        let (attachment, mut far) = attached(HOLD);
-        let began = tokio::time::Instant::now();
-        attachment.writer.write_str("one\n").await.unwrap();
-        attachment.writer.write_str("two\n").await.unwrap();
-        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\rtwo\r")));
-        assert_eq!(began.elapsed(), HOLD);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_flush_sends_what_is_held_at_once() {
-        let (attachment, mut far) = attached(HOLD);
-        let began = tokio::time::Instant::now();
-        attachment.writer.write_str("prompt> ").await.unwrap();
-        attachment.writer.flush().await.unwrap();
-        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"prompt> ")));
-        assert_eq!(began.elapsed(), Duration::ZERO);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
-        let (attachment, mut far) = attached(HOLD);
-        let began = tokio::time::Instant::now();
-        attachment.writer.write_str("go ahead\n").await.unwrap();
-        attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
-        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"go ahead\r")));
-        let binary = urf::types::circuit::Terminal::Binary(true);
-        assert_eq!(hear(&mut far).await, Received::Terminal(binary));
-        assert_eq!(began.elapsed(), Duration::ZERO);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn as_much_output_as_can_be_held_goes_at_once() {
-        let (attachment, mut far) = attached(HOLD);
-        let began = tokio::time::Instant::now();
-        let output = Bytes::from(vec![b'x'; 4096]);
-        attachment.writer.write_text(output.clone()).await.unwrap();
-        assert_eq!(hear(&mut far).await, Received::Data(output));
-        assert_eq!(began.elapsed(), Duration::ZERO);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn output_with_no_hold_goes_out_as_it_is_written() {
-        let (attachment, mut far) = attached(Duration::ZERO);
-        let began = tokio::time::Instant::now();
-        attachment.writer.write_str("one\n").await.unwrap();
-        attachment.writer.write_str("two\n").await.unwrap();
-        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"one\r")));
-        assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"two\r")));
-        assert_eq!(began.elapsed(), Duration::ZERO);
     }
 }

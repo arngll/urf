@@ -11,10 +11,9 @@ use urf::transport::Protocol;
 use urf::types::circuit::Received;
 use urf::types::station;
 use urf::types::time::Clock;
-use urf_term::{Charset, LineEnding, Mode};
 
 use super::{Call, Port};
-use crate::session::Terminal;
+use urf::circuit::tty::Terminal;
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -36,13 +35,7 @@ fn port(slots: usize) -> Port {
 }
 
 fn radio() -> Terminal {
-    let config = urf_term::Config {
-        echo: None,
-        line_ending: LineEnding::Cr,
-        mode: Mode::Cooked,
-        charset: Charset::Ascii,
-    };
-    Terminal { config, hold: Duration::from_millis(20) }
+    Terminal::radio(Duration::from_millis(20))
 }
 
 struct End {

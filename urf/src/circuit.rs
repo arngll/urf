@@ -17,6 +17,9 @@
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
 
+#[cfg(feature = "full")]
+pub mod tty;
+
 use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;

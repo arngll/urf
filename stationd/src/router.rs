@@ -8,8 +8,9 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::internet::{Channel, Login, Offer};
-use crate::session::{Caller, Manager, Program, Terminal};
+use crate::session::{Caller, Manager, Program};
 use urf::circuit::Circuit;
+use urf::circuit::tty::Terminal;
 use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
 use urf::transport::{Address, Protocol};
@@ -25,16 +26,18 @@ enum Origin {
 }
 
 impl Origin {
-    fn terminal(self) -> urf_term::Config {
+    fn terminal(self, max_data_wait: Duration) -> Terminal {
         let (echo, line_ending) = match self {
-            Self::Radio => (None, LineEnding::Cr),
+            Self::Radio => return Terminal::radio(max_data_wait),
             Self::Telnet { local_echo: true } => (None, LineEnding::CrLf),
             Self::Telnet { local_echo: false } | Self::Ssh => {
                 (Some(EchoPolicy::Character), LineEnding::CrLf)
             }
             Self::Web => (Some(EchoPolicy::Character), LineEnding::Lf),
         };
-        urf_term::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
+        let config =
+            urf_term::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii };
+        Terminal { config, hold: Duration::ZERO }
     }
 }
 
@@ -83,15 +86,6 @@ pub(crate) struct Settings {
     pub(crate) ubbnode: PathBuf,
     pub(crate) transmit: urf::config::services::ServicesConfig,
     pub(crate) max_data_wait: Duration,
-}
-
-impl Settings {
-    fn hold(&self, origin: Origin) -> Duration {
-        match origin {
-            Origin::Radio => self.max_data_wait,
-            Origin::Telnet { .. } | Origin::Ssh | Origin::Web => Duration::ZERO,
-        }
-    }
 }
 
 pub(crate) struct Router {
@@ -181,8 +175,9 @@ impl Router {
             arrival.called
         );
         if matches!(arrival.wanted, Wanted::Session) {
+            let terminal = arrival.origin.terminal(self.settings.max_data_wait);
             let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
-            line.extend_from_slice(arrival.origin.terminal().line_ending.as_bytes());
+            line.extend_from_slice(terminal.config.line_ending.as_bytes());
             let _ = circuit.send(Bytes::from(line)).await;
         }
         circuit.disconnect();
@@ -231,11 +226,10 @@ impl Router {
             }
             Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
         };
-        let mut config = arrival.origin.terminal();
+        let mut terminal = arrival.origin.terminal(self.settings.max_data_wait);
         if matches!(service, Service::Abtp) {
-            config.mode = Mode::Raw;
+            terminal.config.mode = Mode::Raw;
         }
-        let terminal = Terminal { config, hold: self.settings.hold(arrival.origin) };
         let program = match self.answerer(service) {
             Answerer::Program(program) => program,
             Answerer::TtyLink(port) => return Self::talk(port, &arrival, terminal, circuit),

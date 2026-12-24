@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use stationd::lookup::Directory;
 use urf::circuit::Circuit;
+use urf::circuit::tty::Terminal;
 use urf::config::services::Attach;
 use urf::transport::Address;
 use urf::transport::Protocol;
@@ -22,13 +23,11 @@ pub(crate) mod call;
 mod discipline;
 mod forward;
 mod listing;
-mod network;
 mod relay;
 mod socket;
 
 pub(crate) use socket::Conferencing;
 
-pub(crate) use discipline::{Attachment, Terminal, attach};
 use listing::Listing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

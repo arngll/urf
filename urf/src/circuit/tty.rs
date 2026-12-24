@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::{Circuit, Reader, Sender};
+use crate::types::circuit::{self, Received};
+use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode, TtyReader, TtyWriter};
+
+mod network;
+
+use network::Network;
+
+pub struct Terminal {
+    pub config: Config,
+    pub hold: Duration,
+}
+
+impl Terminal {
+    pub fn radio(hold: Duration) -> Self {
+        let config = Config {
+            echo: None,
+            line_ending: LineEnding::Cr,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        Self { config, hold }
+    }
+}
+
+pub struct Attachment {
+    pub reader: TtyReader,
+    pub writer: TtyWriter,
+    pub sender: Sender,
+    pub hung_up: CancellationToken,
+}
+
+pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
+    let (sender, reader) = circuit.split();
+    let (tty_reader, writer, feed) =
+        urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
+    let hung_up = CancellationToken::new();
+    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
+    Attachment { reader: tty_reader, writer, sender, hung_up }
+}
+
+async fn heard(
+    mut reader: Box<dyn Reader>,
+    feed: mpsc::Sender<Bytes>,
+    writer: TtyWriter,
+    hung_up: CancellationToken,
+) {
+    loop {
+        match reader.recv().await {
+            Ok(Received::Data(data)) => {
+                if feed.send(data).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Received::Terminal(circuit::Terminal::LocalEcho(local))) => {
+                let echo = (!local).then_some(EchoPolicy::Character);
+                let _ = writer.set_echo(echo).await;
+            }
+            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
+            Ok(Received::Closed(_)) | Err(_) => break,
+        }
+    }
+    hung_up.cancel();
+}
+
+#[cfg(test)]
+mod tests;

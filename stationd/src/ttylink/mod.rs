@@ -5,12 +5,11 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use urf::circuit::Circuit;
+use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::transport::Protocol;
 use urf::types::station;
 use urf::types::time::Clock;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
-
-use crate::session::{Attachment, Terminal, attach};
 
 mod slots;
 
