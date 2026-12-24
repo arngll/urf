@@ -8,6 +8,10 @@ mod support;
 use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, write_file};
+use urf::packet::{Circuit, Handle, Received};
+use urf::types::station;
+use urf::wire::calls::Ax25;
+use urf::wire::{Settings, ax25};
 
 fn rose_node(
     address: &'static str,
@@ -254,6 +258,81 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
+}
+
+async fn hears_until(circuit: &mut Circuit<Ax25>, end: &str) -> Result<String, String> {
+    let mut heard = String::new();
+    while !heard.ends_with(end) {
+        match tokio::time::timeout(Duration::from_secs(10), circuit.recv()).await {
+            Ok(Received::Packet(data)) => heard.push_str(&String::from_utf8_lossy(&data)),
+            other => return Err(format!("{other:?} before {end:?}, after {heard:?}")),
+        }
+    }
+    Ok(heard)
+}
+
+async fn at_the_node_prompt(client: &Handle) -> Result<Circuit<Ax25>, String> {
+    let id = |call| station::Id::parse(call).unwrap();
+    let dial = ax25::Dial {
+        destination: id("N7LEM"),
+        ssid: None,
+        via: ax25::Path::DIRECT,
+        port: None,
+        mode: None,
+        options: Settings::default(),
+        behalf: None,
+    };
+    let from = ax25::Name::new(id("VK2DOT").into(), vec![]);
+    let placed = tokio::time::timeout(Duration::from_secs(10), client.call::<Ax25>(from, dial));
+    let mut circuit = placed
+        .await
+        .map_err(|_| "the call was not answered in time".to_owned())?
+        .map_err(|why| why.to_string())?;
+    let greeting = hears_until(&mut circuit, "N7LEM > ").await?;
+    assert_eq!(greeting, "N7LEM > ");
+    Ok(circuit)
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_caller_at_the_node_prompt_is_still_answered_after_stationd_is_killed() {
+    let mut stations = pair(Bins::from_env(), |s| s, |s| s);
+    let sessions = stations.sessions(1);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let channel = urf::dial::dial(&sessions.parse().unwrap()).await.unwrap();
+        let client = Handle::register(channel).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut circuit = loop {
+            match at_the_node_prompt(&client).await {
+                Ok(circuit) => break circuit,
+                Err(why) => assert!(
+                    Instant::now() < deadline,
+                    "{why}\nstationd said:\n{}\n{}",
+                    stations.stationd_log(),
+                    stations.packetd_logs()
+                ),
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+
+        for mut stationd in stations.stationds.drain(..) {
+            assert_eq!(stationd.try_wait(), None, "{}", stationd.output_so_far());
+            drop(stationd);
+        }
+
+        circuit.send("VERSION\r".into()).await.unwrap();
+        assert_eq!(
+            hears_until(&mut circuit, "N7LEM > ").await,
+            Ok(format!("unode {}\rN7LEM > ", env!("CARGO_PKG_VERSION"))),
+            "{}",
+            stations.packetd_logs()
+        );
+        circuit.send("BYE\r".into()).await.unwrap();
+        assert_eq!(hears_until(&mut circuit, "\r").await, Ok("73 de unode\r".to_owned()));
+        let ended = tokio::time::timeout(Duration::from_secs(10), circuit.recv()).await;
+        assert!(matches!(ended, Ok(Received::Closed(_))), "{ended:?}");
+    });
 }
 
 /// stationd reaches packetd over a Unix domain socket: attached that
