@@ -490,7 +490,7 @@ impl BbsCommands {
         self,
         bbs: &mut Bbs,
         state: &State,
-        listed: &[urf::station::sessions::Session],
+        listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),

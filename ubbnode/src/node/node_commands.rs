@@ -30,10 +30,10 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
-use urf::station::sessions::{Session, Sessions};
 use urf::transport::Endpoint;
 use urf::types::port;
 use urf::types::station;
+use userd_client::sessions::{Session, Sessions};
 
 /// The definitions of the node's own commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
@@ -153,7 +153,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
         .transpose()
 }
 
-async fn sessions(handles: &NodeHandles) -> Result<Vec<Session>, urf::station::Error> {
+async fn sessions(handles: &NodeHandles) -> Result<Vec<Session>, userd_client::sessions::Error> {
     match &handles.sessions {
         Some(sessions) => sessions.list().await,
         None => Ok(Vec::new()),
@@ -319,7 +319,7 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
-    use crate::test_util::test_state;
+    use crate::test_util::{opening, test_state};
     use urf::types::port;
 
     fn handles_with(config: urf::config::Config) -> NodeHandles {
@@ -476,6 +476,40 @@ mod tests {
             vec![Response::Output(
                 "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
             )]
+        );
+    }
+
+    #[tokio::test]
+    async fn users_and_linked_show_the_sessions_userd_has_and_what_each_says_it_is_doing() {
+        let sessions = userd::test_util::sessions();
+        let kz2x = sessions.open(&opening("KZ2X", None)).await.unwrap();
+        let w1aw = sessions.open(&opening("W1AW", None)).await.unwrap();
+        let placed = userd_client::sessions::Placed {
+            protocol: urf::transport::Protocol::Ax25,
+            called: urf::transport::Address::Station(urf::types::station::testing::id("VK2DOT")),
+            port: None,
+        };
+        w1aw.seat.call_placed(&placed).await.unwrap();
+        let mut handles = handles_with(urf::test_util::test_config());
+        handles.sessions = Some(sessions.clone());
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        let mut state = test_state().seated(Some(sessions), Some(kz2x.seat.clone()));
+        state.doing("BBS").await;
+
+        assert_eq!(
+            say(&mut stack, &mut state, "users").await,
+            vec![Response::Output(
+                "Sessions: 2\n\
+                 \x20 KZ2X (Telnet)                      BBS      00:00:00\n\
+                 \x20 W1AW (Telnet)                      <--> VK2DOT (AX.25)                    00:00:00\n"
+                    .into()
+            )]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "linked").await,
+            vec![Response::Output("Linked Sessions:\n  W1AW -> VK2DOT\n".into())]
         );
     }
 

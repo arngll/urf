@@ -7083,6 +7083,8 @@ dependencies = [
  "urf",
  "urf-protocol",
  "urf-term",
+ "userd",
+ "userd-client",
  "winnow 1.0.5",
 ]
 

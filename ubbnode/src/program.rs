@@ -8,9 +8,11 @@ use anyhow::Context as _;
 use crate::session::Proven;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use urf::config::services::{GatewayCall, Name};
+use urf::station::lookup::Service;
 use urf::transport::Endpoint;
 use urf::transport::Protocol;
 use urf::types::station;
+use userd_client::sessions::{Number, Sessions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -46,6 +48,7 @@ pub struct Caller {
     pub protocol: Protocol,
     pub authenticated: bool,
     pub config: PathBuf,
+    pub session: Option<Number>,
 }
 
 impl Caller {
@@ -53,6 +56,7 @@ impl Caller {
         let named = |name: &str| std::env::var(name).with_context(|| format!("{name} is unset"));
         let user = named("URF_REMOTE_USER")?;
         let protocol = named("URF_PROTOCOL")?;
+        let session = std::env::var("URF_SESSION").ok();
         Ok(Self {
             id: station::Id::parse(&user).map_err(|e| anyhow::anyhow!("URF_REMOTE_USER: {e}"))?,
             protocol: protocol
@@ -60,6 +64,9 @@ impl Caller {
                 .map_err(|_| anyhow::anyhow!("URF_PROTOCOL {protocol:?} names no protocol"))?,
             authenticated: std::env::var("URF_AUTHENTICATED").is_ok_and(|v| v == "true"),
             config: PathBuf::from(named("URF_CONFIG")?),
+            session: session
+                .map(|number| number.parse().with_context(|| format!("URF_SESSION {number:?}")))
+                .transpose()?,
         })
     }
 
@@ -120,6 +127,16 @@ fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Clien
     config.aprs().map(|aprs| urf::aprs::client::Client::connect(&aprs.address))
 }
 
+async fn sessions(socket: &urf::station::Socket) -> Option<Sessions> {
+    match socket.lookup().find(Service::Userd).await {
+        Ok(userd) => Some(Sessions::at(&userd)),
+        Err(e) => {
+            log::warn!("cannot find userd, so this session lists nobody: {e}");
+            None
+        }
+    }
+}
+
 pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let invocation = urf::config::Invocation {
         command: urf::config::Command::Run,
@@ -149,9 +166,11 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
 
     let my_id = config.station.id;
-    let sessions = socket.sessions();
-    let state =
-        crate::session::State::new(caller.id, caller.proven(&auth), my_id).seated(sessions.clone());
+    let sessions = sessions(&socket).await;
+    let seat =
+        sessions.as_ref().zip(caller.session).map(|(sessions, number)| sessions.seat(number));
+    let state = crate::session::State::new(caller.id, caller.proven(&auth), my_id)
+        .seated(sessions.clone(), seat);
 
     let station = StationView {
         my_id,
@@ -162,7 +181,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     };
     let handles = Handles {
         packet,
-        sessions: Some(sessions),
+        sessions,
         monitor_tx,
         capture: urf::monitor::Capture::default(),
         calls: Some(socket.calls()),

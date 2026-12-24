@@ -24,6 +24,7 @@ strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 urf.workspace = true
 urf-term.workspace = true
+userd-client.workspace = true
 unicode-width.workspace = true
 winnow.workspace = true
 
@@ -43,6 +44,7 @@ testkit = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 proptest.workspace = true
+userd = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

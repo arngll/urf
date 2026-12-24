@@ -37,7 +37,7 @@ use crate::command::SystemStats;
 use crate::command::WpRecord;
 
 use crate::command::WpResult;
-use urf::station::sessions::Session;
+use userd_client::sessions::Session;
 
 use urf::store::mheard as mheard_store;
 
@@ -253,11 +253,11 @@ mod tests {
 
     fn session(number: u64, caller: &str, protocol: urf::transport::Protocol) -> Session {
         Session {
-            number,
+            number: userd_client::sessions::Number::new(number).unwrap(),
             caller: station::Id::parse(caller).unwrap(),
             protocol,
             service: "NODE".to_owned(),
-            pid: 4000 + u32::try_from(number).unwrap(),
+            pid: None,
             since: jiff::Timestamp::constant(1_760_000_000, 0),
             remote: None,
             port: None,
@@ -268,9 +268,9 @@ mod tests {
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use urf::station::sessions::Placed;
         use urf::transport::Address;
         use urf::transport::Protocol;
+        use userd_client::sessions::Placed;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let now = jiff::Timestamp::constant(1_760_000_065, 0);
         let listed = [

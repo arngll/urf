@@ -43,7 +43,7 @@ parsed_once! {
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
-    pub sessions: Option<urf::station::sessions::Sessions>,
+    pub sessions: Option<userd_client::sessions::Sessions>,
     pub hadr: urf::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
     pub forward: Option<urf::mail::forward::Handle>,
@@ -171,8 +171,8 @@ mod tests {
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
+    use crate::test_util::opening;
     use crate::test_util::test_state;
-    use urf::types::station;
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         sysop_stack_over(None)
@@ -181,7 +181,7 @@ mod tests {
     /// The sysop's stack with the given session table, so that a test can
     /// see what reaches a session.
     fn sysop_stack_over(
-        sessions: Option<urf::station::sessions::Sessions>,
+        sessions: Option<userd_client::sessions::Sessions>,
     ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
@@ -213,20 +213,8 @@ mod tests {
             vec![Response::Output("*** SEND: there is no session 1\n".into())]
         );
 
-        let who = station::Id::parse("W1AW").unwrap();
-        let listed = urf::station::sessions::Session {
-            number: 7,
-            caller: who,
-            protocol: urf::transport::Protocol::Ax25,
-            service: "NODE".to_owned(),
-            pid: 4242,
-            since: jiff::Timestamp::constant(1_760_000_000, 0),
-            remote: None,
-            port: None,
-            doing: None,
-            placed: None,
-        };
-        let (sessions, mut station) = urf::test_util::fake_sessions(vec![listed]).await;
+        let sessions = userd::test_util::sessions();
+        let mut w1aw = sessions.open(&opening("W1AW", Some(7))).await.unwrap();
         let (mut stack, _config) = sysop_stack_over(Some(sessions));
 
         assert_eq!(
@@ -234,8 +222,8 @@ mod tests {
             vec![Response::Output("Told W1AW.\n".into())]
         );
         assert_eq!(
-            station.told.recv().await,
-            Some((7, "\n*** N7LEM: call from VK2DOT?\n".to_owned())),
+            w1aw.told.next().await.unwrap().as_deref(),
+            Some("\n*** N7LEM: call from VK2DOT?\n"),
             "a line of its own, naming the station that said it"
         );
         assert_eq!(

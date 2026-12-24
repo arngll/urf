@@ -20,9 +20,9 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use urf::station::sessions::Sessions;
 use urf::types::port;
 use urf::types::station;
+use userd_client::sessions::{Seat, Sessions};
 
 use urf_term::Tty;
 
@@ -196,6 +196,7 @@ pub(crate) struct State {
     /// The address this session reached.
     node_id: station::Id,
     sessions: Option<Sessions>,
+    seat: Option<Seat>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -212,14 +213,15 @@ impl State {
             last_activity: Instant::now(),
             node_id,
             sessions: None,
+            seat: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
         }
     }
 
-    pub(crate) fn seated(self, sessions: Sessions) -> Self {
-        Self { sessions: Some(sessions), ..self }
+    pub(crate) fn seated(self, sessions: Option<Sessions>, seat: Option<Seat>) -> Self {
+        Self { sessions, seat, ..self }
     }
 
     pub(crate) fn sessions(&self) -> Option<&Sessions> {
@@ -227,10 +229,10 @@ impl State {
     }
 
     pub(crate) async fn doing(&self, doing: &str) {
-        if let Some(sessions) = &self.sessions
-            && let Err(e) = sessions.doing(doing).await
+        if let Some(seat) = &self.seat
+            && let Err(e) = seat.doing(doing).await
         {
-            log::debug!("stationd was not told this session is doing {doing}: {e}");
+            log::debug!("userd was not told this session is doing {doing}: {e}");
         }
     }
 
