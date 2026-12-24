@@ -79,8 +79,10 @@ fn serve(stores: Stores, station: Station) -> UnixStream {
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
-    let stores = opened(storage, &test_call());
-    let station = station(&test_call());
+    listening_as(listener, opened(storage, &test_call()), station(&test_call()))
+}
+
+pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) -> Listening {
     Listening::on("messagesd", listener, || crate::router(stores, station).expect("a router"))
 }
 

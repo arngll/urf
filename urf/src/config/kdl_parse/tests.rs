@@ -1771,16 +1771,28 @@ fn the_beacon_block_is_parsed_on_its_own() {
 #[test]
 fn the_ftp_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021".parse().unwrap();
-    let ftp = parse_ftp(&doc).unwrap().unwrap();
+    let ftp = config::FtpConfig::parse(&doc).unwrap().unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
     assert_eq!(ftp.passive_ports, (49152, 65535));
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021\npassive_ports 60000".parse().unwrap();
     assert_eq!(
-        parse_ftp(&doc).unwrap_err().to_string(),
+        config::FtpConfig::parse(&doc).unwrap_err().to_string(),
         "invalid value for passive_ports: '' (expected a low and a high port)"
     );
     let doc: KdlDocument = "passive_ports 60000 60100".parse().unwrap();
-    assert_eq!(parse_ftp(&doc).unwrap(), None);
+    assert_eq!(config::FtpConfig::parse(&doc).unwrap(), None);
+}
+
+#[test]
+fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
+    let relay = |text: &str| config::RelayConfig::parse(&text.parse().unwrap()).unwrap();
+    let plain = relay("address tcp \"127.0.0.1\" 8772").unwrap();
+    assert_eq!(plain.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
+    assert_eq!((plain.fallback_to_relay, plain.authenticate), (false, false));
+    let set = "address tcp \"127.0.0.1\" 8772\nfallback_to_relay #true\nauthenticate #true";
+    let set = relay(set).unwrap();
+    assert_eq!((set.fallback_to_relay, set.authenticate), (true, true));
+    assert_eq!(relay("authenticate #true"), None);
 }
 
 #[test]

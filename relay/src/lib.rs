@@ -374,38 +374,37 @@ mod tests {
     use super::*;
     use urf::test_util::who;
 
+    use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
-    use tokio_util::sync::CancellationToken;
     use urf::mail::fbb::transfer;
+    use urf::packetd::Protocol;
     use urf::types::message;
 
     fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
         messagesd_client::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
     }
 
-    #[tokio::test]
-    async fn the_relay_listens_on_the_configured_interface() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let cancel = CancellationToken::new();
-        let server = start_relay_server(
-            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
-            false,
-            Login::Open,
-            std::sync::Arc::new(urf::packetd::Protocol::none()),
-            None,
-        )
-        .await
-        .unwrap();
+    async fn connected(
+        login: Login,
+        packet: Arc<Protocol>,
+        forward: Option<messagesd_client::forward::Handle>,
+    ) -> (TcpStream, tokio::task::JoinHandle<io::Result<()>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (stream, remote) = listener.accept().await.unwrap();
+        let serving = tokio::spawn(async move {
+            serve(stream, remote, false, &login, &packet, forward.as_ref()).await
+        });
+        (client, serving)
+    }
 
-        let mut client = TcpStream::connect(free).await.unwrap();
+    #[tokio::test]
+    async fn a_caller_that_gives_a_callsign_is_asked_for_a_password() {
+        let (mut client, _serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
         client.write_all(b"N7LEM\r\n").await.unwrap();
         let mut buf = [0u8; 64];
         let n = client.read(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"Password :\r\n");
-
-        cancel.cancel();
-        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -413,21 +412,9 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let auth = userd::test_util::served().client.auth;
         auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let cancel = CancellationToken::new();
-        let login = Login::Checked(auth.clone());
-        let server = start_relay_server(
-            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
-            false,
-            login,
-            std::sync::Arc::new(urf::packetd::Protocol::none()),
-            None,
-        )
-        .await
-        .unwrap();
-
-        let answer = |password: &'static str| async move {
-            let mut client = TcpStream::connect(free).await.unwrap();
+        let answer = async |password: &str| {
+            let login = Login::Checked(auth.clone());
+            let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
             client.write_all(format!("K1ABC\r\n{password}\r\n").as_bytes()).await.unwrap();
             let mut heard = Vec::new();
             let mut buf = [0u8; 256];
@@ -446,9 +433,6 @@ mod tests {
         assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("hunter2").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
-
-        cancel.cancel();
-        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -458,18 +442,7 @@ mod tests {
         use urf::types::circuit::Received;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        let packet = std::sync::Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let cancel = CancellationToken::new();
-        let server = start_relay_server(
-            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
-            false,
-            Login::Open,
-            packet,
-            None,
-        )
-        .await
-        .unwrap();
+        let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
         async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
             let mut heard = Vec::new();
             let mut buf = [0u8; 256];
@@ -485,7 +458,7 @@ mod tests {
             String::from_utf8_lossy(&heard).into_owned()
         }
 
-        let mut client = TcpStream::connect(free).await.unwrap();
+        let (mut client, _serving) = connected(Login::Open, packet.clone(), None).await;
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let (endpoint, mut far) =
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
@@ -520,7 +493,7 @@ mod tests {
             .unwrap();
         assert_eq!(rest, b"");
 
-        let mut client = TcpStream::connect(free).await.unwrap();
+        let (mut client, _serving) = connected(Login::Open, packet, None).await;
         client.write_all(b"K1ABC\r\nsecret$0$DOTNOD\r\n").await.unwrap();
         let (endpoint, _far) =
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
@@ -528,9 +501,6 @@ mod tests {
                 .expect("the call is placed")
                 .expect("the packet");
         assert_eq!(endpoint, Endpoint::Netrom { dst: id("DOTNOD"), user: id("K1ABC") });
-
-        cancel.cancel();
-        let _ = server.task.await;
     }
 
     #[tokio::test]
@@ -541,19 +511,8 @@ mod tests {
             messagesd_client::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| {
                 Ok(message::Id(2))
             });
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let cancel = CancellationToken::new();
-        let server = start_relay_server(
-            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
-            false,
-            Login::Open,
-            std::sync::Arc::new(urf::packetd::Protocol::none()),
-            Some(forward),
-        )
-        .await
-        .unwrap();
-
-        let mut client = TcpStream::connect(free).await.unwrap();
+        let (mut client, serving) =
+            connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
         client
             .write_all(
                 b"K1ABC\r\nsecret\r\n[BPQ-6.0.24.1-B1FHM$]\r\nFB P K1ABC N7LEM N7LEM 5_K1ABC 4\rF>\r",
@@ -579,8 +538,7 @@ mod tests {
                 .await;
         drop(client);
 
-        cancel.cancel();
-        let _ = server.task.await;
+        serving.await.unwrap().unwrap();
         let recorded = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
             .await
             .expect("the relay lets the forward handle go")

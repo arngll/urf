@@ -649,12 +649,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_pop3_connection(
-            near,
-            &station.users.auth,
-            &station.my_id,
-            &station.messagesd.messages,
-        );
+        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -680,14 +675,9 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_pop3_connection(
-            near,
-            &station.users.auth,
-            &station.my_id,
-            &station.messagesd.messages,
-        )
-        .await
-        .unwrap();
+        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
+            .await
+            .unwrap();
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "+OK N7LEM ubb POP3 server ready\r\n+OK Goodbye\r\n");
@@ -698,12 +688,7 @@ mod tests {
         let (station, _id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_pop3_connection(
-            near,
-            &station.users.auth,
-            &station.my_id,
-            &station.messagesd.messages,
-        );
+        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nLIST 1\r\nRETR 1\r\nQUIT\r\n")
                 .await
@@ -741,12 +726,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_pop3_connection(
-            near,
-            &station.users.auth,
-            &station.my_id,
-            &station.messagesd.messages,
-        );
+        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
             let mut heard = Vec::new();

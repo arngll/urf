@@ -388,7 +388,12 @@ mod tests {
     fn seeded() -> (Storage, urf::types::message::Id, urf::types::message::Id) {
         let (store, theirs, bulletin) = files::testing::filed();
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        let mut storage = Storage::new(store, station::Id::parse("N7LEM").unwrap(), opened);
+        let mut storage = Storage::new(
+            store,
+            station::Id::parse("N7LEM").unwrap(),
+            opened,
+            TaskTracker::new().token(),
+        );
         StorageBackend::<User>::enter(
             &mut storage,
             &User { call: station::Callsign::new("N7LEM").unwrap() },
@@ -406,6 +411,38 @@ mod tests {
         let mut text = String::new();
         reader.read_to_string(&mut text).await.unwrap();
         Ok(text)
+    }
+
+    const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    fn two_adjacent_free_ports() -> (u16, u16) {
+        loop {
+            let first = std::net::TcpListener::bind((LOCALHOST, 0)).unwrap();
+            let low = first.local_addr().unwrap().port();
+            let Some(high) = low.checked_add(1) else { continue };
+            if std::net::TcpListener::bind((LOCALHOST, high)).is_ok() {
+                return (low, high);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_passive_port_that_is_taken_is_passed_over_for_the_next_until_none_is_left() {
+        let (low, high) = two_adjacent_free_ports();
+        let claimed = || first_free(LOCALHOST, low..=high, high);
+        let first = claimed().unwrap();
+        let second = claimed().unwrap();
+        assert_eq!(first.local_addr().unwrap().port(), high);
+        assert_eq!(second.local_addr().unwrap().port(), low);
+        assert_eq!(claimed().unwrap_err().kind(), io::ErrorKind::AddrInUse);
+        drop(first);
+        assert_eq!(claimed().unwrap().local_addr().unwrap().port(), high);
+    }
+
+    #[tokio::test]
+    async fn a_range_of_no_passive_ports_has_none_free() {
+        let refused = PassivePorts.bind(LOCALHOST, RangeInclusive::new(2, 1)).await;
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AddrNotAvailable);
     }
 
     #[tokio::test]

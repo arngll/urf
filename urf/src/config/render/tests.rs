@@ -977,6 +977,40 @@ fn fingers_stanza_is_its_block_with_each_address_and_its_certificate() {
     );
 }
 
+fn on_port(port: u16) -> Bindings {
+    let binding = TcpBinding { addr: ([127, 0, 0, 1], port).into(), tls: None };
+    Bindings::new(vec![binding]).unwrap()
+}
+
+#[test]
+fn a_mail_protocols_stanza_is_its_own_block_and_not_the_bbss() {
+    let block = |name, port| format!("{name} {{\n    address \"tcp\" \"127.0.0.1\" {port}\n}}\n");
+    assert_eq!(cfg::SmtpConfig { tcp: on_port(25) }.stanza(), block("smtp", 25));
+    assert_eq!(cfg::Pop3Config { tcp: on_port(110) }.stanza(), block("pop3", 110));
+    assert_eq!(cfg::NntpConfig { tcp: on_port(119) }.stanza(), block("nntp", 119));
+    assert_eq!(cfg::ImapConfig { tcp: on_port(143) }.stanza(), block("imap", 143));
+}
+
+#[test]
+fn ftps_stanza_has_the_passive_ports() {
+    let ftp = cfg::FtpConfig { tcp: on_port(21), passive_ports: (60000, 60100) };
+    assert_eq!(
+        ftp.stanza(),
+        "ftp {\n    address \"tcp\" \"127.0.0.1\" 21\n    passive_ports 60000 60100\n}\n"
+    );
+}
+
+#[test]
+fn the_relays_stanza_has_both_of_its_settings_whatever_they_are() {
+    let relay =
+        cfg::RelayConfig { tcp: on_port(8772), fallback_to_relay: true, authenticate: false };
+    assert_eq!(
+        relay.stanza(),
+        "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    fallback_to_relay #true\n    \
+         authenticate #false\n}\n"
+    );
+}
+
 #[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
     let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
@@ -1068,6 +1102,27 @@ proptest! {
         let text = super::station_config(&config);
         let parsed = parse_kdl_station_config(&text).map(|p| p.into_config());
         prop_assert_eq!(parsed.map_err(|e| format!("{e}\n{text}")), Ok(config));
+    }
+
+    #[test]
+    fn an_ftp_stanza_is_read_back_as_the_settings_it_was_written_from(
+        tcp in bindings(),
+        passive_ports in any::<(u16, u16)>(),
+    ) {
+        let ftp = cfg::FtpConfig { tcp, passive_ports };
+        let settings = crate::service::stanza("ftp", &ftp.stanza()).unwrap();
+        prop_assert_eq!(cfg::FtpConfig::parse(&settings).unwrap(), Some(ftp));
+    }
+
+    #[test]
+    fn a_relay_stanza_is_read_back_as_the_settings_it_was_written_from(
+        tcp in bindings(),
+        fallback_to_relay in any::<bool>(),
+        authenticate in any::<bool>(),
+    ) {
+        let relay = cfg::RelayConfig { tcp, fallback_to_relay, authenticate };
+        let settings = crate::service::stanza("relay", &relay.stanza()).unwrap();
+        prop_assert_eq!(cfg::RelayConfig::parse(&settings).unwrap(), Some(relay));
     }
 
     #[test]

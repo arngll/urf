@@ -428,6 +428,15 @@ mod channel_adapter_tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn hanging_up_an_in_memory_circuit_ends_it_for_the_far_end_after_what_was_sent() {
+        let (near, mut far) = pair(4);
+        near.send(Bytes::from_static(b"73")).await.unwrap();
+        near.hang_up().await;
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"73"))));
+        assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
     mod properties {
         use super::*;
         use proptest::collection::vec;

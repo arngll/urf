@@ -528,7 +528,7 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
-            handle_smtp_connection(server, &ts.users.auth, &node_id, None, false).await.is_ok()
+            serve(server, &ts.users.auth, &node_id, None, false).await.is_ok()
         });
         client.write_all(b"QUIT\r\n").await.unwrap();
         let mut said = String::new();
@@ -547,7 +547,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_smtp_connection(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
@@ -571,7 +571,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let server = handle_smtp_connection(near, &ts.users.auth, &ts.my_id, Some(&forward), false);
+        let server = serve(near, &ts.users.auth, &ts.my_id, Some(&forward), false);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();

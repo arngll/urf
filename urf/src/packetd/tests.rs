@@ -467,6 +467,34 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
 }
 
 #[tokio::test]
+async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_circuit() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    for _ in 0..12 {
+        packetd.send_on(0, Bytes::from_static(b"unread"));
+    }
+    taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    soon(taken.circuit.hang_up()).await;
+    assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
+}
+
+#[tokio::test]
+async fn a_client_that_has_just_attached_waits_until_packetds_ports_are_known() {
+    let address = serve_at(Double::default()).await;
+    let protocol = Protocol::attach(&address, broadcast::channel(4).0);
+    soon(protocol.until_attached()).await;
+    let names: Vec<_> = protocol.ports().into_values().map(|port| port.name).collect();
+    assert_eq!(names, [vhf(), port::Name::local()]);
+}
+
+#[tokio::test]
+async fn a_station_with_no_packetd_is_not_waited_for() {
+    let none = Protocol::none();
+    let waited = tokio::time::timeout(Duration::from_millis(50), none.until_attached());
+    assert_eq!(waited.await, Ok(()));
+}
+
+#[tokio::test]
 async fn a_handed_call_says_the_longest_packet_its_circuit_sends() {
     for (call, longest) in [
         (handed_ax25(ax25_caller()), 300),

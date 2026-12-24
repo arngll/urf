@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use station_api::v1::lookup_server::LookupServer;
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::process::{Child, Command};
+use tokio_util::sync::{CancellationToken, DropGuard};
+
+use super::{Given, Protocol};
+use crate::station_socket;
+use urf::config::MailConfig;
+use urf::dial::Address;
+use urf::station::lookup::Service;
+use urf::test_util::serving::Listening;
+use urf::test_util::test_call;
+use urf::types::time::Clock;
+
+const WITHIN: Duration = Duration::from_secs(20);
+
+pub struct Station {
+    pub users: userd_client::Client,
+    pub messagesd: messagesd_client::Client,
+    running: BTreeMap<Service, Address>,
+    config: PathBuf,
+    _services: [Listening; 2],
+    dir: TempDir,
+}
+
+fn bound(path: &Path) -> UnixListener {
+    UnixListener::bind(path).expect("a socket for the service")
+}
+
+impl Station {
+    pub fn running() -> Self {
+        let dir = tempfile::tempdir().expect("a directory for the station");
+        let (users_at, messages_at) =
+            (dir.path().join("userd.sock"), dir.path().join("messagesd.sock"));
+        let userd = userd::test_util::listening(bound(&users_at), Path::new(":memory:"));
+        let users_at = Address::Unix(users_at);
+        let users = userd_client::Client::at(&users_at).expect("a client of userd");
+        let messagesd = messagesd::test_util::listening_as(
+            bound(&messages_at),
+            messagesd::test_util::stores(),
+            messagesd::Station {
+                mail: Some(MailConfig::default()),
+                users: users.clone(),
+                clock: Clock::system(),
+                ..messagesd::test_util::station(&test_call())
+            },
+        );
+        let messages_at = Address::Unix(messages_at);
+        let station = Self {
+            users,
+            messagesd: messagesd_client::Client::at(&messages_at).expect("a client of messagesd"),
+            running: [(Service::Userd, users_at), (Service::Messagesd, messages_at)].into(),
+            config: dir.path().join("station.kdl"),
+            _services: [userd, messagesd],
+            dir,
+        };
+        station.configured("")
+    }
+
+    pub fn configured(self, settings: &str) -> Self {
+        let text = format!("station {{\n    id \"{}\"\n}}\n{settings}", test_call());
+        std::fs::write(&self.config, text).expect("the station's configuration");
+        self
+    }
+
+    pub fn with(mut self, service: Service, address: Address) -> Self {
+        self.running.insert(service, address);
+        self
+    }
+
+    pub fn away(self, service: Service) -> Self {
+        let nobody = Address::Unix(self.dir.path().join("nobody.sock"));
+        self.with(service, nobody)
+    }
+
+    pub async fn starts(&self, program: &str, protocol: Protocol, stanza: &str) -> Program {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
+        let local = listener.local_addr().expect("the listener's address");
+        let client = TcpStream::connect(local).await.expect("a connection");
+        let (connection, remote) = listener.accept().await.expect("the connection");
+        let given = Given {
+            protocol,
+            station: test_call(),
+            remote,
+            local,
+            config: self.config.clone(),
+            stanza: stanza.to_owned(),
+            tls: None,
+        };
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let ended = CancellationToken::new();
+        let directory: station_socket::Directory = self.running.clone().into_iter().collect();
+        let router = tonic::transport::Server::builder().add_service(LookupServer::new(directory));
+        station_socket::serve(router, ours, ended.clone()).expect("the station socket");
+        let mut command = Command::new(program);
+        let connection = blocking(connection);
+        command
+            .stdin(Stdio::from(connection.try_clone().expect("a second descriptor")))
+            .stdout(Stdio::from(connection))
+            .envs(given.variables())
+            .kill_on_drop(true);
+        urf::station::pass(theirs.into(), command.as_std_mut()).expect("descriptor 3");
+        let child = command.spawn().expect("the program");
+        Program { client, child, _station: ended.drop_guard() }
+    }
+}
+
+fn blocking(connection: TcpStream) -> OwnedFd {
+    let connection = connection.into_std().expect("a standard socket");
+    connection.set_nonblocking(false).expect("a blocking socket");
+    connection.into()
+}
+
+pub struct Program {
+    pub client: TcpStream,
+    child: Child,
+    _station: DropGuard,
+}
+
+impl Program {
+    pub async fn is_told(&mut self, text: &str) {
+        self.client.write_all(text.as_bytes()).await.expect("the program reads");
+    }
+
+    pub async fn says(&mut self, until: &str) -> String {
+        let mut heard = Vec::new();
+        let hearing = async {
+            while !heard.ends_with(until.as_bytes()) {
+                match self.client.read_u8().await {
+                    Ok(byte) => heard.push(byte),
+                    Err(_) => break,
+                }
+            }
+        };
+        let in_time = tokio::time::timeout(WITHIN, hearing).await.is_ok();
+        let heard = String::from_utf8_lossy(&heard).into_owned();
+        assert!(in_time && heard.ends_with(until), "no {until:?} in {heard:?}");
+        heard
+    }
+
+    pub async fn rest(&mut self) -> String {
+        let mut heard = Vec::new();
+        let hearing = self.client.read_to_end(&mut heard);
+        let hung_up = tokio::time::timeout(WITHIN, hearing).await;
+        let heard = String::from_utf8_lossy(&heard).into_owned();
+        hung_up.expect("the program hangs up").expect(&heard);
+        heard
+    }
+
+    pub async fn ended(mut self) -> ExitStatus {
+        let ended = tokio::time::timeout(WITHIN, self.child.wait()).await;
+        ended.expect("the program ends").expect("the program's status")
+    }
+}

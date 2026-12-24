@@ -486,9 +486,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None)
-            .await
-            .unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
@@ -512,8 +510,7 @@ mod tests {
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
         let messages = &ts.messagesd.messages;
-        let server =
-            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, messages, Some(&forward));
+        let server = serve(near, &ts.users.auth, &ts.my_id, messages, Some(&forward));
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -556,8 +553,7 @@ mod tests {
 
     async fn converse(ts: &messagesd::test_util::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
-        let server =
-            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             far.write_all(commands.as_bytes()).await.unwrap();
             let mut heard = String::new();
@@ -852,8 +848,7 @@ mod tests {
         );
         ts.messagesd.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server =
-            handle_nntp_connection(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";
