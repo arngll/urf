@@ -74,17 +74,41 @@ fn direwolf_calls_packetd_each_sends_a_line_and_direwolf_hangs_up() {
     assert_eq!(pair.agw.notice(), ('d', format!("*** DISCONNECTED From Station {PACKETD}")));
 }
 
+fn packetd_sends_direwolf_a_ui_frame(mode: Mode) -> String {
+    let pair = Setup::default().over_audio(mode).start();
+    pair.packetd_sends_ui(b"hello from packetd");
+    pair.direwolf_prints("K1URF>DW1LNK:")
+}
+
+fn direwolf_sends_packetd_a_ui_frame(mode: Mode) -> Vec<String> {
+    let mut pair = Setup::default().over_audio(mode).start();
+    pair.agw.send_ui(DIREWOLF, PACKETD, b"hello from Direwolf");
+    let frames = pair.await_frames("Direwolf's UI frame", |frames| !ui(frames).is_empty());
+    ui(&frames)
+}
+
 #[test]
 fn a_ui_frame_from_packetd_reaches_direwolf_with_its_text() {
-    let pair = Setup::default().over_audio(AFSK1200_HDLC).start();
-    pair.packetd_sends_ui(b"hello from packetd");
-    assert_eq!(pair.direwolf_prints("K1URF>DW1LNK:"), "hello from packetd");
+    assert_eq!(packetd_sends_direwolf_a_ui_frame(AFSK1200_HDLC), "hello from packetd");
 }
 
 #[test]
 fn a_ui_frame_from_direwolf_reaches_packetd_with_its_text() {
-    let mut pair = Setup::default().over_audio(AFSK1200_HDLC).start();
-    pair.agw.send_ui(DIREWOLF, PACKETD, b"hello from Direwolf");
-    let frames = pair.await_frames("Direwolf's UI frame", |frames| !ui(frames).is_empty());
-    assert_eq!(ui(&frames), ["DW1LNK>K1URF pid f0 hello from Direwolf"]);
+    assert_eq!(
+        direwolf_sends_packetd_a_ui_frame(AFSK1200_HDLC),
+        ["DW1LNK>K1URF pid f0 hello from Direwolf"]
+    );
+}
+
+#[test]
+fn a_ui_frame_from_packetd_reaches_direwolf_in_il2p() {
+    assert_eq!(packetd_sends_direwolf_a_ui_frame(AFSK1200_IL2P), "hello from packetd");
+}
+
+#[test]
+fn a_ui_frame_from_direwolf_reaches_packetd_in_il2p() {
+    assert_eq!(
+        direwolf_sends_packetd_a_ui_frame(AFSK1200_IL2P),
+        ["DW1LNK>K1URF pid f0 hello from Direwolf"]
+    );
 }
