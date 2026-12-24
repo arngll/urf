@@ -4,4 +4,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| stationd::fuzz::smtp(data));
+fuzz_target!(|data: &[u8]| urf_smtp::fuzz::smtp(data));

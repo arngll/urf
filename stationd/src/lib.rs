@@ -5,8 +5,4 @@ pub mod ftp;
 pub mod relay;
 pub mod servers;
 pub mod sftp;
-pub mod smtp;
 pub mod table;
-
-#[cfg(feature = "fuzz")]
-pub mod fuzz;

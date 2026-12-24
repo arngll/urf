@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[features]
-fuzz = []
-
 [dependencies]
 zmq.workspace = true
 axum = { workspace = true, features = ["ws", "multipart"] }
@@ -54,6 +51,7 @@ urf.workspace = true
 urf-imap.workspace = true
 urf-nntp.workspace = true
 urf-pop3.workspace = true
+urf-smtp.workspace = true
 urf-telnet.workspace = true
 urf-term.workspace = true
 webpki-roots.workspace = true

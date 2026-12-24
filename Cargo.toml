@@ -26,6 +26,7 @@ members = [
   "lsockemud",
   "nntp",
   "pop3",
+  "smtp",
   "stationd",
   "telnet",
   "timberwolf",
@@ -160,6 +161,7 @@ urf-imap = { path = "imap" }
 urf-nntp = { path = "nntp" }
 urf-pop3 = { path = "pop3" }
 urf-protocol = { path = "urf/protocol" }
+urf-smtp = { path = "smtp" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
 weather-api = { path = "api/weather" }

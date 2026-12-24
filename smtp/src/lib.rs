@@ -323,6 +323,9 @@ fn here(at: &message::At, node_id: &station::Id) -> bool {
 
 // --- Server wiring ---
 
+#[cfg(feature = "fuzz")]
+pub mod fuzz;
+
 use std::borrow::Cow;
 use std::ops::ControlFlow;
 

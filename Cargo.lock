@@ -6155,6 +6155,7 @@ dependencies = [
  "urf-imap",
  "urf-nntp",
  "urf-pop3",
+ "urf-smtp",
  "urf-telnet",
  "urf-term",
  "webpki-roots",
@@ -7276,6 +7277,23 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-smtp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "internet-utils",
+ "jiff",
+ "log",
+ "proptest",
+ "smtp-proto",
+ "strum",
+ "tokio",
+ "urf",
+ "winnow 1.0.5",
 ]
 
 [[package]]

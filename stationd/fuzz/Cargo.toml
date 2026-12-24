@@ -9,11 +9,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-stationd = { path = "..", features = ["fuzz"] }
-urf-telnet = { path = "../../telnet", features = ["fuzz"] }
 urf-imap = { path = "../../imap", features = ["fuzz"] }
 urf-nntp = { path = "../../nntp", features = ["fuzz"] }
 urf-pop3 = { path = "../../pop3", features = ["fuzz"] }
+urf-smtp = { path = "../../smtp", features = ["fuzz"] }
+urf-telnet = { path = "../../telnet", features = ["fuzz"] }
 
 [workspace]
 members = ["."]

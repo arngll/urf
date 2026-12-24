@@ -12,7 +12,7 @@ fn lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 pub fn smtp(data: &[u8]) {
     for gateway in [false, true] {
-        let mut session = crate::smtp::Session::new(node(), gateway);
+        let mut session = crate::Session::new(node(), gateway);
         let _ = session.on_connect();
         for line in lines(data) {
             let _ = session.process_line(line);

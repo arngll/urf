@@ -78,7 +78,7 @@ impl Servers {
         let mail = services.bbs.as_ref();
         if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
             self.serve("smtp", &cfg.tcp, listeners, |binding| {
-                crate::smtp::start_smtp_server(
+                urf_smtp::start_smtp_server(
                     binding,
                     self.auth.clone(),
                     self.my_id,
