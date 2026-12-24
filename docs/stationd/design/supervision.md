@@ -4,8 +4,45 @@
 of a station among programs.  Some of them keep running for as long as
 the station does and are called services.  Others are started for one
 call or one connection.  This document describes what stationd does to
-make those programs into one station: how a program that stationd
-started finds the services it needs.
+make those programs into one station: what it gives a service that it
+starts, and how a program that it started finds the services it needs.
+
+## What a service is given
+
+A service begins with everything it needs to serve, so that nothing
+depends on which program happened to start first.
+
+- **Descriptor 3 is a connection to stationd**, the same station socket
+  that a program serving a caller has
+  ([session-manager](session-manager.md) 4.4).
+- **Descriptor 4 is the service's listening socket.**  The service
+  accepts connections on it and never binds an address of its own.
+- **Standard input is the service's own block of the station's
+  configuration**, as KDL text, and then end of file.  There is one
+  configuration file and stationd is the only program that opens it for
+  a service, so a service cannot read a different version of it than
+  stationd did.
+- **Standard output and standard error are stationd's**, so a service
+  logs where stationd does.  Logging is set up before a service has any
+  configuration, so its settings are in the environment, in the variables
+  that `urf::telemetry` reads.
+
+Every service does the same things with these, and `urf::service` does
+them.  `Service::started` takes both descriptors, reads the block and
+sets up logging and the signal handlers.  `Service::serve` serves a
+tonic router on the listening socket until the service is told to stop.
+A service's `main` is those two calls and whatever is particular to the
+service in between.  The module is in `urf` and not in a crate of its
+own because it consists of parts of `urf` (the station socket, KDL,
+telemetry, signals and listening) and knows nothing of any service.
+
+A service stops for either of two reasons.  The first is SIGTERM, which
+is how stationd asks.  The second is that its connection to stationd has
+closed, which happens when stationd dies without asking.  Without the
+second a service would outlive the stationd that started it, and the
+next stationd would start another beside it.  In both cases the requests
+in progress have one second to finish.  A request that lasts as long as
+a session, as `userd`'s do, is cut off when that second is over.
 
 ## Finding a service
 

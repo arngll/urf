@@ -2,25 +2,21 @@
 
 pub mod call;
 pub mod conference;
+pub(crate) mod descriptors;
 pub mod forward;
 pub mod lookup;
 pub mod sessions;
 pub mod tty;
 
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
-use hyper_util::rt::TokioIo;
 use station_api::v1;
 use tokio::net::UnixStream;
-use tonic::transport::{Channel, Endpoint, Uri};
+use tonic::transport::{Channel, Endpoint};
 
 use crate::transport::Protocol;
-
-const DESCRIPTOR: i32 = 3;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
@@ -28,7 +24,7 @@ static TAKEN: AtomicBool = AtomicBool::new(false);
 pub enum Error {
     #[error("the station socket was taken already")]
     Taken,
-    #[error("descriptor {DESCRIPTOR} is not a socket: {0}")]
+    #[error("descriptor {station} is not a socket: {0}", station = descriptors::STATION)]
     NotASocket(std::io::Error),
     #[error("the station socket: {0}")]
     Transport(#[from] tonic::transport::Error),
@@ -76,15 +72,7 @@ pub struct Socket {
 
 impl Socket {
     pub async fn inherited() -> Result<Self, Error> {
-        if TAKEN.swap(true, Ordering::SeqCst) {
-            return Err(Error::Taken);
-        }
-        // SAFETY: We rely on the program having been started with the station
-        // socket as descriptor 3, which is how stationd starts one. Nothing
-        // here establishes that 3 is open, or that nothing else in the program
-        // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
-        let fd = unsafe { OwnedFd::from_raw_fd(DESCRIPTOR) };
-        Self::over(fd).await
+        Self::over(inherited_descriptor()?).await
     }
 
     pub async fn over(fd: OwnedFd) -> Result<Self, Error> {
@@ -92,17 +80,8 @@ impl Socket {
         stream.peer_addr().map_err(Error::NotASocket)?;
         stream.set_nonblocking(true).map_err(Error::NotASocket)?;
         let stream = UnixStream::from_std(stream).map_err(Error::NotASocket)?;
-        let once = Arc::new(Mutex::new(Some(stream)));
-        let connector = tower::service_fn(move |_: Uri| {
-            let stream = once.lock().ok().and_then(|mut slot| slot.take());
-            async move {
-                stream
-                    .map(TokioIo::new)
-                    .ok_or_else(|| std::io::Error::other("the station socket connects once"))
-            }
-        });
         let channel = Endpoint::from_static("http://station.socket")
-            .connect_with_connector(connector)
+            .connect_with_connector(crate::dial::once(stream))
             .await?;
         Ok(Self { channel })
     }
@@ -132,38 +111,19 @@ impl Socket {
     }
 }
 
-pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {
-    let socket = if socket.as_raw_fd() == DESCRIPTOR {
-        socket
-    } else {
-        rustix::io::fcntl_dupfd_cloexec(&socket, DESCRIPTOR)?
-    };
-    // SAFETY: The closure runs in the child between `fork` and `exec`, so it
-    // may make only calls that are safe in a signal handler. `inherit` makes
-    // system calls through rustix and allocates nothing.
-    unsafe {
-        command.pre_exec(move || inherit(&socket));
+pub(crate) fn inherited_descriptor() -> Result<OwnedFd, Error> {
+    if TAKEN.swap(true, Ordering::SeqCst) {
+        return Err(Error::Taken);
     }
-    Ok(())
+    // SAFETY: We rely on the program having been started with the station
+    // socket as descriptor 3, which is how stationd starts one. Nothing
+    // here establishes that 3 is open, or that nothing else in the program
+    // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
+    Ok(unsafe { OwnedFd::from_raw_fd(descriptors::STATION) })
 }
 
-fn inherit(socket: &OwnedFd) -> std::io::Result<()> {
-    if socket.as_raw_fd() == DESCRIPTOR {
-        return Ok(rustix::io::fcntl_setfd(socket, rustix::io::FdFlags::empty())?);
-    }
-    let mut inherited = rustix::io::fcntl_dupfd_cloexec(socket, DESCRIPTOR)?;
-    if inherited.as_raw_fd() != DESCRIPTOR {
-        // SAFETY: Descriptor 3 is open, because `fcntl_dupfd_cloexec` returns
-        // the lowest free descriptor from 3 up and it returned a higher one. We
-        // are in the child, between `fork` and `exec`, so the code that owns 3
-        // in the parent does not run here, and this `OwnedFd` is the only one
-        // in use for the child's copy of it.
-        inherited = unsafe { OwnedFd::from_raw_fd(DESCRIPTOR) };
-        rustix::io::dup2(socket, &mut inherited)?;
-    }
-    rustix::io::fcntl_setfd(&inherited, rustix::io::FdFlags::empty())?;
-    std::mem::forget(inherited);
-    Ok(())
+pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {
+    descriptors::pass([(descriptors::STATION, socket)], command)
 }
 
 #[cfg(test)]

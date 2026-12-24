@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: ISC
+
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::net::UnixListener;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use kdl::KdlDocument;
+use tokio::io::Interest;
+use tokio::io::unix::AsyncFd;
+use tokio_util::sync::CancellationToken;
+use tonic::transport::server::Router;
+
+use crate::listen::Bound;
+use crate::shutdown::Signals;
+use crate::station::{self, descriptors};
+use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
+
+const FINISH: Duration = Duration::from_secs(1);
+
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("cannot install the signal handlers")]
+    Signals(#[source] std::io::Error),
+    #[error("cannot start logging")]
+    Telemetry(#[from] TelemetryError),
+    #[error("cannot read the configuration from standard input")]
+    Stanza(#[source] std::io::Error),
+    #[error("the configuration on standard input is not KDL")]
+    NotKdl(#[source] crate::kdl::Error),
+    #[error("the listening socket was taken already")]
+    Taken,
+    #[error("descriptor {listener} is not a listening socket", listener = descriptors::LISTENER)]
+    NotAListener(#[source] std::io::Error),
+    #[error("cannot reach stationd")]
+    Station(#[from] station::Error),
+    #[error("cannot watch the connection to stationd")]
+    Watch(#[source] std::io::Error),
+    #[error("cannot serve")]
+    Serve(#[from] tonic::transport::Error),
+}
+
+pub struct Service {
+    pub stanza: KdlDocument,
+    pub station: station::Socket,
+    listener: Bound,
+    signals: Signals,
+    stationd: AsyncFd<OwnedFd>,
+    _telemetry: TelemetryGuard,
+}
+
+impl Service {
+    pub async fn started(name: &str) -> Result<Self, Error> {
+        let signals = Signals::register().map_err(Error::Signals)?;
+        let telemetry = crate::telemetry::init(name, &TelemetryConfig::default())?;
+        let listener = inherited_listener()?;
+        let station = station::inherited_descriptor()?;
+        let watched = station.try_clone().map_err(Error::Watch)?;
+        let station = station::Socket::over(station).await?;
+        // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
+        // so it stays open as long as the `AsyncFd` does and always names the
+        // same socket.
+        let stationd = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }
+            .map_err(|e| Error::Watch(e.into()))?;
+        let text = std::io::read_to_string(std::io::stdin()).map_err(Error::Stanza)?;
+        let stanza = stanza(name, &text).map_err(Error::NotKdl)?;
+        Ok(Self { stanza, station, listener, signals, stationd, _telemetry: telemetry })
+    }
+
+    pub async fn serve(self, router: Router) -> Result<(), Error> {
+        let finish = CancellationToken::new();
+        let serving = router.serve_with_incoming_shutdown(
+            self.listener.incoming(),
+            finish.clone().cancelled_owned(),
+        );
+        tokio::pin!(serving);
+        tokio::select! {
+            served = &mut serving => return Ok(served?),
+            () = self.signals.received() => log::info!("asked to stop"),
+            () = closed(&self.stationd) => log::warn!("stationd has gone; stopping"),
+        }
+        finish.cancel();
+        match tokio::time::timeout(FINISH, serving).await {
+            Ok(served) => Ok(served?),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+pub fn pass(station: OwnedFd, listener: OwnedFd, command: &mut Command) -> std::io::Result<()> {
+    descriptors::pass([(descriptors::STATION, station), (descriptors::LISTENER, listener)], command)
+}
+
+fn inherited_listener() -> Result<Bound, Error> {
+    if TAKEN.swap(true, Ordering::SeqCst) {
+        return Err(Error::Taken);
+    }
+    // SAFETY: We rely on the program having been started with its listening
+    // socket as descriptor 4, which is how stationd starts a service. Nothing
+    // here establishes that 4 is open, or that nothing else in the program
+    // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
+    let listener = UnixListener::from(unsafe { OwnedFd::from_raw_fd(descriptors::LISTENER) });
+    let address = listener.local_addr().map_err(Error::NotAListener)?;
+    let path = address.as_pathname().unwrap_or(std::path::Path::new("")).to_owned();
+    listener.set_nonblocking(true).map_err(Error::NotAListener)?;
+    let listener = tokio::net::UnixListener::from_std(listener).map_err(Error::NotAListener)?;
+    Ok(Bound::Unix(listener, path))
+}
+
+fn stanza(name: &str, text: &str) -> Result<KdlDocument, crate::kdl::Error> {
+    let document = crate::kdl::parsed(text)?;
+    Ok(crate::kdl::kdl_children(&document, name).cloned().unwrap_or_default())
+}
+
+async fn closed(stationd: &AsyncFd<OwnedFd>) {
+    while let Ok(mut ready) = stationd.readable().await {
+        if ready.ready().is_read_closed() {
+            return;
+        }
+        ready.clear_ready();
+    }
+}
+
+#[cfg(test)]
+mod tests;

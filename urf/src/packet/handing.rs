@@ -45,7 +45,7 @@ impl Handle {
 
     pub async fn handed(connection: OwnedFd) -> Result<(Self, Handed), Error> {
         let stream = handover::stream(connection).map_err(out_of_reach)?;
-        let channel = dial::over(stream).await.map_err(out_of_reach)?;
+        let channel = dial::over(stream);
         let (registration, handed) = Registration::open(&channel, 0).await?;
         let client = Self::new(channel, registration, Renewal::Never);
         let handed = handed.ok_or_else(|| Malformed::absent("handed"))?;

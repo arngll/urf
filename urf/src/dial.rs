@@ -5,9 +5,9 @@
 //! scheme and a host, so attaching cannot fail for lack of one.
 
 use std::fmt;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
@@ -150,6 +150,27 @@ fn packet(
     })
 }
 
+pub(crate) fn once(
+    stream: UnixStream,
+) -> impl tower::Service<Uri, Response = TokioIo<UnixStream>, Error = std::io::Error, Future: Send>
++ Clone
++ Send
++ 'static {
+    let unused = Arc::new(Mutex::new(Some(stream)));
+    tower::service_fn(move |_: Uri| {
+        let stream = unused.lock().ok().and_then(|mut unused| unused.take());
+        async move {
+            stream
+                .map(TokioIo::new)
+                .ok_or_else(|| std::io::Error::other("the connection has ended"))
+        }
+    })
+}
+
+pub fn over(stream: UnixStream) -> Channel {
+    Endpoint::from_static(UNIX_URI).connect_with_connector_lazy(once(stream))
+}
+
 /// A channel to the service at `address`.
 pub async fn dial(address: &Address) -> Result<Channel, Error> {
     let endpoint = address.endpoint();
@@ -157,15 +178,6 @@ pub async fn dial(address: &Address) -> Result<Channel, Error> {
         Address::Tcp { .. } => endpoint.connect().await,
         Address::Unix(path) => endpoint.connect_with_connector(packet(path.clone())).await,
     }
-}
-
-pub async fn over(stream: UnixStream) -> Result<Channel, Error> {
-    let mut stream = Some(TokioIo::new(stream));
-    let connector = tower::service_fn(move |_: Uri| {
-        let taken = stream.take().ok_or_else(|| io::Error::from(io::ErrorKind::NotConnected));
-        std::future::ready(taken)
-    });
-    Endpoint::from_static(UNIX_URI).connect_with_connector(connector).await
 }
 
 pub fn dial_lazy(address: &Address) -> Channel {

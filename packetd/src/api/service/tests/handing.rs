@@ -78,8 +78,8 @@ async fn taken(connection: OwnedFd) -> (Handle, Rung<Ax25>) {
     (client, rung)
 }
 
-async fn channel(connection: OwnedFd) -> Channel {
-    urf::dial::over(handover::stream(connection).unwrap()).await.unwrap()
+fn channel(connection: OwnedFd) -> Channel {
+    urf::dial::over(handover::stream(connection).unwrap())
 }
 
 type Registering = tonic::Streaming<v1::RegisterReply>;
@@ -135,7 +135,7 @@ async fn a_call_handed_over_leaves_its_place_in_the_backlog() {
 async fn register_on_the_connection_passed_gives_the_client_that_holds_the_call_and_only_once() {
     let station = station();
     let handed = station.handed_over().await;
-    let channel = channel(handed.connection).await;
+    let channel = channel(handed.connection);
     let (_registration, registered) = registered(&channel).await;
     assert_eq!(registered.instance, station.service.0.clients.instance());
     assert_ne!(registered.client, handed.first);
@@ -183,7 +183,7 @@ async fn a_call_handed_over_is_answered_and_carries_packets_without_its_first_cl
 async fn a_circuit_is_disconnected_when_the_connection_its_call_was_handed_over_on_closes() {
     let station = station();
     let handed = station.handed_over().await;
-    let channel = channel(handed.connection).await;
+    let channel = channel(handed.connection);
     let (registration, registered) = registered(&channel).await;
     let Some(HandedCall::Ax25(ring)) = registered.handed else { panic!("an AX.25 call") };
     connected(station.answer_ax25(&registered.client, &ring.ringing).await.unwrap());

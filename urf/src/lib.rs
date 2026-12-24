@@ -25,6 +25,7 @@
 //!   and the station's attachment to packetd.
 //! - [`station`]: the client of the station socket that stationd gives
 //!   each program it spawns.
+//! - [`service`]: what every service that stationd runs does the same way.
 //! - `test_util`: fixtures for tests in any crate (feature
 //!   `test-util`), and above it `fuzz`, the fuzz targets' entry points
 //!   (feature `fuzz`).
@@ -89,6 +90,9 @@ pub mod packetd;
 
 #[cfg(feature = "full")]
 pub mod station;
+
+#[cfg(feature = "full")]
+pub mod service;
 
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;

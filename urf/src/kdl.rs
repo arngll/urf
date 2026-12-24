@@ -85,7 +85,7 @@ pub fn audited_noting(
     Ok(doc)
 }
 
-fn parsed(input: &str) -> Result<KdlDocument, Error> {
+pub(crate) fn parsed(input: &str) -> Result<KdlDocument, Error> {
     input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))
 }
 

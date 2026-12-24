@@ -203,7 +203,7 @@ fn ring() -> HandedCall {
 async fn a_connection_carrying_a_call_registers_one_client() {
     let (double, _) = Double::recording();
     let connection = double::connection(double, Some(ring()));
-    let channel = crate::dial::over(crate::handover::stream(connection).unwrap()).await.unwrap();
+    let channel = crate::dial::over(crate::handover::stream(connection).unwrap());
     let mut client = PacketClient::new(channel);
     let mut registration = client.register(v1::RegisterRequest {}).await.unwrap().into_inner();
     let registered = registration.message().await.unwrap().unwrap();
