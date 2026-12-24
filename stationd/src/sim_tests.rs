@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -422,14 +423,19 @@ async fn station(
         },
         stores,
     ));
-    crate::forward::calls::spawn(
-        crate::forward::calls::Setup {
+    let program = crate::forward::in_process::InProcess {
+        station: me,
+        partners: partners.clone(),
+        packet: packet.clone(),
+        messages: forward.clone(),
+        clock: clock.clone(),
+        rng: Mutex::new(draws(air.seed, CONNECTS, n + 100)),
+    };
+    stationd::forwards::spawn(
+        stationd::forwards::Setup {
             forward: forward.clone(),
-            partners: partners.clone(),
-            packet: packet.clone(),
-            my_id: me,
-            clock: clock.clone(),
-            rng: draws(air.seed, CONNECTS, n + 100),
+            partners: HashSet::from([peer]),
+            program: Arc::new(program),
         },
         cancel.child_token(),
     );

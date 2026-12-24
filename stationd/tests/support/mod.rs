@@ -40,6 +40,11 @@ fn messagesd() {
     BUILT.get_or_init(|| cargo_build(&["--package", "messagesd", "--bin", "messagesd"]));
 }
 
+fn rfmsgsfwd() {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| cargo_build(&["--package", "rfmsgsfwd", "--bin", "rfmsgsfwd"]));
+}
+
 fn chatd() {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| cargo_build(&["--package", "chatd", "--bin", "chatd"]));
@@ -85,6 +90,7 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
     handlers();
     term();
     messagesd();
+    rfmsgsfwd();
     chatd();
     webd();
     let mut args = flags.to_vec();

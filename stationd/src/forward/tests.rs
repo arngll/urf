@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use rand::SeedableRng;
@@ -9,13 +9,15 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
+use stationd::forwards;
 use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::transport::Endpoint;
 use urf::types::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::types::time::Clock;
 use urf::types::{message, station};
 
-use super::{calls, schedule};
+use super::in_process::InProcess;
+use super::schedule;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -37,14 +39,19 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
     let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
     let cancel = CancellationToken::new();
     let packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
-    calls::spawn(
-        calls::Setup {
+    let program = InProcess {
+        station: id("N7LEM"),
+        partners: partners.clone(),
+        packet: packet.clone(),
+        messages: forward.clone(),
+        clock: Clock::fixed(NOW),
+        rng: Mutex::new(SeedableRng::seed_from_u64(0)),
+    };
+    forwards::spawn(
+        forwards::Setup {
             forward: forward.clone(),
-            partners: partners.clone(),
-            packet: packet.clone(),
-            my_id: id("N7LEM"),
-            clock: Clock::fixed(NOW),
-            rng: SeedableRng::seed_from_u64(0),
+            partners: partners.iter().map(|partner| partner.id).collect(),
+            program: Arc::new(program),
         },
         cancel.clone(),
     );
@@ -104,31 +111,6 @@ async fn a_reverse_partner_is_called_with_nothing_to_send() {
 #[tokio::test(start_paused = true)]
 async fn a_partner_with_nothing_to_send_and_no_reverse_flag_is_not_called() {
     assert_eq!(calls_on_the_first_tick(None).await, None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn whoever_places_calls_asks_again_after_messagesd_has_restarted() {
-    let (commands, mut received) = tokio::sync::mpsc::channel(4);
-    let cancel = CancellationToken::new();
-    calls::spawn(
-        calls::Setup {
-            forward: Handle::new(commands),
-            partners: vec![],
-            packet: Arc::new(urf::test_util::Double::offering().protocol()),
-            my_id: id("N7LEM"),
-            clock: Clock::fixed(NOW),
-            rng: SeedableRng::seed_from_u64(0),
-        },
-        cancel.clone(),
-    );
-    for _ in 0..2 {
-        let asked = tokio::time::timeout(Duration::from_secs(60), received.recv()).await.unwrap();
-        assert!(
-            matches!(asked, Some(messagesd_client::forward::Command::PlaceCalls { .. })),
-            "{asked:?}"
-        );
-    }
-    cancel.cancel();
 }
 
 #[tokio::test(start_paused = true)]
