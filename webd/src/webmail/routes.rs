@@ -138,7 +138,7 @@ fn routes(state: WebMailState) -> Router {
         .route("/forward/{id}", get(handle_forward))
         .route("/display-text/{id}", get(handle_display_text))
         .route("/delete/{id}", axum::routing::post(handle_delete))
-        .route("/logout", axum::routing::post(handle_logout).get(handle_logout))
+        .route("/logout", axum::routing::post(handle_logout))
         .route("/attachment/{id}/{idx}", get(handle_attachment))
         .route("/webscript.js", get(handle_webscript_js))
         .nest("/WMFile", templates)

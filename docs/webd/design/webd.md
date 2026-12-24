@@ -111,12 +111,16 @@ own choosing.
 `webd` refuses such a request with 403 before any page sees it
 (`webd::origin`).  The check is made on the whole site, so a page that
 is added later has it too.  It applies to every method but `GET`, `HEAD`
-and `OPTIONS`, with which the forms change nothing.  It also applies to
-a `GET` that opens a WebSocket, which is how the web terminal starts: a
-browser does not keep one site's page from opening a WebSocket to
-another, and may send the credentials it has stored for the station
-with it, so without the check a page elsewhere could open a terminal as
-the user who is logged in.
+and `OPTIONS`, with which the forms change nothing.  For this reason
+webmail's pages log out with a form that is posted.  With a link, an
+image on another site that named the same address could log the user
+out.  A `GET` of the logout path is answered with 405.
+
+The check also applies to a `GET` that opens a WebSocket, which is how
+the web terminal starts: a browser does not keep one site's page from
+opening a WebSocket to another, and may send the credentials it has
+stored for the station with it, so without the check a page elsewhere
+could open a terminal as the user who is logged in.
 
 Current browsers say in `Sec-Fetch-Site` where a request came from, and
 `webd` admits `same-origin`, which is one of the station's own pages, and

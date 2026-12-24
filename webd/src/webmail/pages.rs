@@ -111,7 +111,9 @@ fn webmail_nav(node_id: &station::Id) -> Html {
             a href="/webmail/list" { "Inbox" }
             a href="/webmail/compose" { "Compose" }
             a href="/" { "Back to Node" }
-            a href="/webmail/logout" { "Logout" }
+            form method="POST" action="/webmail/logout" style="display:inline" {
+                input type="submit" value="Logout";
+            }
         }
     }
 }
