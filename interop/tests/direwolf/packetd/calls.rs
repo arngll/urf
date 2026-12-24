@@ -3,25 +3,9 @@
 use crate::packetd::frames::{information, moduli, unnumbered, xids};
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
 
-const PACKETD_COMMAND: [&str; 6] = [
-    "classes 2100",
-    "functions REJ, SREJ, modulo 128, SREJ multiframe",
-    "receives 256 octets",
-    "window 7",
-    "T1 3000 ms",
-    "10 retries",
-];
 const PACKETD_ANSWER: [&str; 6] = [
     "classes 2100",
     "functions SREJ, modulo 128, SREJ multiframe",
-    "receives 256 octets",
-    "window 7",
-    "T1 3000 ms",
-    "10 retries",
-];
-const DIREWOLF_ANSWER: [&str; 6] = [
-    "classes 2100",
-    "functions modulo 128, SREJ multiframe",
     "receives 256 octets",
     "window 7",
     "T1 3000 ms",
@@ -35,6 +19,28 @@ const DIREWOLF_XID: [&str; 6] = [
     "T1 3000 ms",
     "10 retries",
 ];
+
+fn packetd_command(t1: &'static str) -> [&'static str; 6] {
+    [
+        "classes 2100",
+        "functions REJ, SREJ, modulo 128, SREJ multiframe",
+        "receives 256 octets",
+        "window 7",
+        t1,
+        "10 retries",
+    ]
+}
+
+fn direwolf_answer(t1: &'static str) -> [&'static str; 6] {
+    [
+        "classes 2100",
+        "functions modulo 128, SREJ multiframe",
+        "receives 256 octets",
+        "window 7",
+        t1,
+        "10 retries",
+    ]
+}
 
 #[test]
 fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link() {
@@ -65,8 +71,8 @@ fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link
         "{}",
         pair.log()
     );
-    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND; 3]);
-    assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_ANSWER]);
+    assert_eq!(xids(&frames, PACKETD), [packetd_command("T1 3000 ms"); 3]);
+    assert_eq!(xids(&frames, DIREWOLF), [direwolf_answer("T1 3000 ms")]);
     assert_eq!(moduli(&frames), [128]);
     assert_eq!(information(&frames, PACKETD), ["I s0 r0 pid f0 19 octets"]);
     assert_eq!(information(&frames, DIREWOLF), ["I s0 r1 pid f0 20 octets"]);
@@ -74,7 +80,7 @@ fn packetd_calls_direwolf_which_answers_no_xid_until_the_sabme_has_made_the_link
 
 #[test]
 fn packetd_told_direwolf_answers_an_xid_on_a_link_calls_with_sabme_and_asks_one_there() {
-    let mut pair = Setup::default().direwolf_is("v22-").start();
+    let mut pair = Setup::default().direwolf_is("v22-").with_long_timers().start();
     let call = pair.packetd_calls();
     pair.within("packetd's line", call.say("hello from packetd"));
     assert_eq!(pair.agw.hear(19), b"hello from packetd\r");
@@ -94,15 +100,15 @@ fn packetd_told_direwolf_answers_an_xid_on_a_link_calls_with_sabme_and_asks_one_
         "{}",
         pair.log()
     );
-    assert_eq!(xids(&frames, PACKETD), [PACKETD_COMMAND]);
-    assert_eq!(xids(&frames, DIREWOLF), [DIREWOLF_ANSWER]);
+    assert_eq!(xids(&frames, PACKETD), [packetd_command("T1 60000 ms")]);
+    assert_eq!(xids(&frames, DIREWOLF), [direwolf_answer("T1 60000 ms")]);
     assert_eq!(moduli(&frames), [128]);
     assert_eq!(information(&frames, PACKETD), ["I s0 r0 pid f0 19 octets"]);
 }
 
 #[test]
 fn packetd_told_direwolf_takes_sabme_and_answers_no_xid_calls_it_at_modulo_128() {
-    let mut pair = Setup::default().direwolf_is("v20+").start();
+    let mut pair = Setup::default().direwolf_is("v20+").with_long_timers().start();
     let call = pair.packetd_calls();
     pair.within("packetd's line", call.say("hello from packetd"));
     assert_eq!(pair.agw.hear(19), b"hello from packetd\r");

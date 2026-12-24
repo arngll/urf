@@ -27,8 +27,8 @@ use urf::wire::calls::Ax25;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Axinetd, Netrom, Packetd, SerialLine, Station, bins, drain, listening, log_dir, netrom_listen,
-    spawn, station, tail, until, until_async, watch, write_file,
+    Axinetd, LONG_TIMERS, Netrom, Packetd, SerialLine, Station, bins, drain, listening, log_dir,
+    netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
@@ -67,12 +67,12 @@ impl Net {
 
 /// JNOS2 and one packetd, N7LEM.
 fn pair(netrom: bool) -> Net {
-    net(&["N7LEM"], netrom)
+    net(&["N7LEM"], netrom, "")
 }
 
 /// JNOS2 and a packetd for each of `callsigns`, on its ports in order,
 /// each told JNOS2's node as its NET/ROM neighbor when `netrom` says.
-fn net(callsigns: &[&str], netrom: bool) -> Net {
+fn net(callsigns: &[&str], netrom: bool, port: &str) -> Net {
     let bin = jnos2_bin();
     let dir = log_dir();
     let bins = bins();
@@ -108,7 +108,7 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 
     let mut sessions = Vec::new();
     for (call, modem) in callsigns.iter().zip(modems) {
-        let station = Station::new(call, &modem).port("kiss", "link");
+        let station = Station::new(call, &modem).port_with("kiss", "link", port);
         let station = if netrom {
             station
                 .block(&Netrom::every(1).kdl())
@@ -244,7 +244,7 @@ const JNOS2_XID: [u8; 34] = [
 /// 128 (ukza-831.105), where it answers the XID (urf-73c.8).
 #[test]
 fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_link() {
-    let pair = pair(false);
+    let pair = net(&["N7LEM"], false, LONG_TIMERS);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions[0]));
 
@@ -465,7 +465,7 @@ async fn routed(sessions: &str, node: &str) {
 /// caller's line reaches the listener.
 #[test]
 fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
-    let net = net(&["N7LEM", "VK2DOT"], true);
+    let net = net(&["N7LEM", "VK2DOT"], true, "");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _named = runtime.block_on(listening(&net.sessions[0], netrom_listen("N7LEM", "NODEA")));
     let listener = runtime.block_on(listening(&net.sessions[1], netrom_listen("VK2DOT", "NODEB")));

@@ -23,14 +23,14 @@ fn a_station_with_two_ports_is_numbered_in_order() {
 }
 
 #[test]
-fn a_port_given_a_mode_is_configured_with_its_modulation_and_framing() {
+fn a_port_given_a_mode_is_configured_with_its_modulation_framing_and_extra_lines() {
     let modem = Address::Unix(PathBuf::from("/tmp/timberwolf.sock"));
     let mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
-    let station = Station::new("N7LEM", &modem).port_in("uhf", "70cm", mode);
+    let station = Station::new("N7LEM", &modem).port_in("uhf", "70cm", mode, "t1 \"1s\"");
     assert_eq!(
         station.ports,
         [
-            "port \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"G3RUH9600\"\n    framing \"FX25\"\n}\n"
+            "port \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"G3RUH9600\"\n    framing \"FX25\"\n    t1 \"1s\"\n}\n"
         ]
     );
 }

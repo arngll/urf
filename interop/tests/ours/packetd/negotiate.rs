@@ -18,12 +18,11 @@ use urf::wire::monitor::Observed;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Address, Ether, Packetd, Station, ax25_frames, bins, listening, log_dir, serve_circuit, tail,
-    unnumbered, watch,
+    Address, Ether, LONG_TIMERS, Packetd, Station, ax25_frames, bins, listening, log_dir,
+    serve_circuit, tail, unnumbered, watch,
 };
 
 const CALLED_TIMERS: &str = "t1 \"60s\"";
-const CALLER_TIMERS: &str = "t1 \"60s\"\nt2 \"30s\"";
 
 /// A packetd station on the ether's 2m channel that does AX.25 alone,
 /// with whatever else the test has to say about it.
@@ -58,7 +57,7 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let a = station_with("N7LEM", &ether.at, CALLED_TIMERS, a_extra);
-    let b = station_with("VK2DOT", &ether.at, CALLER_TIMERS, b_extra);
+    let b = station_with("VK2DOT", &ether.at, LONG_TIMERS, b_extra);
     let a = Packetd::start(&bins, &dir, "a", &a);
     let b = Packetd::start(&bins, &dir, "b", &b);
     let a_sessions = a.sessions.url();

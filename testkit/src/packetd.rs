@@ -331,15 +331,11 @@ impl Station {
     #[must_use]
     pub fn port_with(self, name: &str, channel: &str, extra: &str) -> Self {
         let mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
-        self.port_configured(name, channel, mode, extra)
+        self.port_in(name, channel, mode, extra)
     }
 
     #[must_use]
-    pub fn port_in(self, name: &str, channel: &str, mode: Mode) -> Self {
-        self.port_configured(name, channel, mode, "")
-    }
-
-    fn port_configured(mut self, name: &str, channel: &str, mode: Mode, extra: &str) -> Self {
+    pub fn port_in(mut self, name: &str, channel: &str, mode: Mode, extra: &str) -> Self {
         let Mode { modulation, framing } = mode;
         self.identities.push((name.to_owned(), Vec::new()));
         let extra: String = extra.lines().map(|line| format!("    {line}\n")).collect();

@@ -37,9 +37,9 @@ mod digipeat;
 use interop::packetd as support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Ether, Inp3, Netrom, Node, Packetd, Station, Taken, ax25_dial, bins,
-    bpq_config, client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin, listening,
-    log_dir, log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up,
+    Address, Axinetd, Ether, Inp3, LONG_TIMERS, Netrom, Node, Packetd, Station, Taken, ax25_dial,
+    bins, bpq_config, client_at, connected, drain, free_ports, greet_and_wait, linbpq_bin,
+    listening, log_dir, log_says, netrom_dial, netrom_listen, plain, port_named, say_and_hang_up,
     serve_netrom, station, tail, unnumbered, until, until_async, watch,
 };
 use testkit::linbpq;
@@ -362,7 +362,8 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     // way, which it answers: a v2.2 link at modulo 8, made with SABM,
     // and no SABME ever goes out to be refused (ukza-831.96.44).
     let bin = linbpq_bin();
-    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
+    let setup = Setup { port: LONG_TIMERS, ..Setup::default() };
+    let pair = pair_over(&bin, "N7LEM", "G8BPQ-1", setup);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
 

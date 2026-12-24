@@ -16,8 +16,8 @@ use crate::packetd::frames::{modes, xids};
 use crate::packetd::lossy::Lost;
 use crate::packetd::media::{Joined, Medium, Programs};
 use interop::packetd::{
-    LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen, ax25_ui, bins, client_at,
-    connected, listening, log_dir, watch,
+    LONG_TIMERS, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen, ax25_ui,
+    bins, client_at, connected, listening, log_dir, watch,
 };
 
 pub const PACKETD: &str = "K1URF";
@@ -43,9 +43,15 @@ pub struct Setup {
     peers: String,
     neighbor: Option<String>,
     medium: Medium,
+    timers: &'static str,
 }
 
 impl Setup {
+    pub fn with_long_timers(mut self) -> Self {
+        self.timers = LONG_TIMERS;
+        self
+    }
+
     pub fn direwolf_is(mut self, version: &str) -> Self {
         self.peers = format!("peers {{\n    \"{DIREWOLF}\" \"{version}\"\n}}");
         self
@@ -74,7 +80,7 @@ impl Setup {
         let Joined { modem, agw, patience, programs } = self.medium.join(&bins, &dir);
 
         let config = Station::new(PACKETD, &modem)
-            .port_in(PORT, PORT, self.medium.mode())
+            .port_in(PORT, PORT, self.medium.mode(), self.timers)
             .block(&self.peers);
         let packetd = Packetd::start(&bins, &dir, "packetd", &config);
         let sessions = packetd.sessions.url();

@@ -27,6 +27,8 @@ pub use testkit::{
     tail, tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
 };
 
+pub const LONG_TIMERS: &str = "t1 \"60s\"\nt2 \"30s\"";
+
 /// A client of the session interface at `sessions`.
 pub async fn client_at(sessions: &str) -> Handle {
     let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
