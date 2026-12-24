@@ -199,6 +199,15 @@ impl Handle {
         Ok(Self::new(channel, current, renewal))
     }
 
+    pub fn acting_for(channel: Channel, client: Client) -> Self {
+        let registration = Registration { client, generation: 0, over: CancellationToken::new() };
+        Self::new(channel, registration, Renewal::Never)
+    }
+
+    pub fn client(&self) -> Client {
+        self.0.current.borrow().client.clone()
+    }
+
     fn new(channel: Channel, current: Registration, renewal: Renewal) -> Self {
         Self(Arc::new(Inner { channel, current: watch::Sender::new(current), renewal }))
     }
