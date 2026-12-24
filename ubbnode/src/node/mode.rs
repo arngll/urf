@@ -257,7 +257,7 @@ mod tests {
             &services,
         );
         let id = station::Id::parse("N7LEM").unwrap();
-        let mut state = State::new(id, Proven::Sysop, id);
+        let mut state = State::new(id, Proven::Sysop, id, userd::test_util::sessions());
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec!["maint", "b"]);
 

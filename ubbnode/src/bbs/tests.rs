@@ -30,7 +30,12 @@ fn make_sysop_ui() -> TextUi {
 
 async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
     let id = urf::types::station::Id::parse("N7LEM").unwrap();
-    let mut session = crate::session::State::new(id, crate::session::Proven::Nothing, id);
+    let mut session = crate::session::State::new(
+        id,
+        crate::session::Proven::Nothing,
+        id,
+        userd::test_util::sessions(),
+    );
     ui.process_line(line, &mut session).await.into_iter().collect()
 }
 
@@ -160,6 +165,12 @@ async fn slash_b_goes_back() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "/B").await, vec![Response::Back]);
     assert_eq!(say(&mut ui, "/bye").await, vec![Response::Back]);
+}
+
+#[tokio::test]
+async fn users_counts_the_sessions_userd_has() {
+    let mut ui = make_text_ui();
+    assert_eq!(say(&mut ui, "USERS").await, said("Sessions: 0\n"));
 }
 
 #[tokio::test]

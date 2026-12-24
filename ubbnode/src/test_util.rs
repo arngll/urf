@@ -22,6 +22,7 @@ pub(crate) struct TestStation {
     /// The interface to packetd, which is a test double.
     pub packet: Arc<urf::packetd::Protocol>,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
+    pub sessions: userd_client::sessions::Sessions,
 }
 
 impl std::ops::Deref for TestStation {
@@ -53,6 +54,7 @@ pub(crate) fn spawn_station_with_config(
         started_at: Timestamp::now(),
         packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
         monitor_tx,
+        sessions: userd::test_util::sessions(),
     };
 
     (bundle, cancel)
@@ -74,7 +76,12 @@ pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessio
 
 pub(crate) fn test_state() -> crate::session::State {
     let id = urf::types::station::testing::id("N7LEM");
-    crate::session::State::new(id, crate::session::Proven::Nothing, id)
+    crate::session::State::new(
+        id,
+        crate::session::Proven::Nothing,
+        id,
+        userd::test_util::sessions(),
+    )
 }
 
 impl TestStation {
@@ -95,7 +102,7 @@ impl TestStation {
     pub(crate) fn handles(&self) -> crate::session::mode::Handles {
         crate::session::mode::Handles {
             packet: self.packet.clone(),
-            sessions: None,
+            sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
             calls: crate::calls::Calls::new(self.my_id, Ok(self.my_id), self.packet.clone(), None),

@@ -43,7 +43,8 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode)
     });
@@ -137,7 +138,8 @@ async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode, state)
     });
@@ -171,7 +173,8 @@ async fn a_caller_in_chat_when_chatd_goes_is_told_so_and_is_joined_again_when_th
     assert_eq!(asked(&mut fake).await, Asked::Join { topic: general(), attributes: hiram() });
     let mut io = MockIo::new();
     let _feed = io.feed();
-    let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+    let mut state =
+        State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     fake.close();
     assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
     assert_eq!(
@@ -207,7 +210,8 @@ async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode)
     });
@@ -238,7 +242,8 @@ async fn slash_h_replays_the_lines_said_within_the_minutes_asked() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode)
     });
@@ -278,7 +283,8 @@ async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
     let written = io.output_handle();
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
-        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let left = mode.run(&mut tty, &mut state).await;
         (left, mode)
     });

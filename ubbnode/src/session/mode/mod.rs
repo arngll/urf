@@ -821,12 +821,14 @@ mod tests {
                 auth: ts.users.auth.clone(),
             },
         );
-        let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
+        let state =
+            State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode: Box<dyn Mode> = maker.abtp(&state).await;
         drop(maker);
 
         let mut io = MockIo::new();
-        let mut state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
+        let mut state =
+            State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(asked.await.unwrap(), vec!["VK2DOT".to_owned()]);
     }

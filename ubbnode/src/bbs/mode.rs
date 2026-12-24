@@ -117,7 +117,8 @@ mod tests {
         let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
-            let mut state = State::new(id(caller), Proven::Nothing, id("N7LEM"));
+            let mut state =
+                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
             mode.run(io.tty(), &mut state).await;

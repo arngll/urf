@@ -180,7 +180,8 @@ mod tests {
             &services,
         );
         let mut cache = Cache::new();
-        let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let state =
+            State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Chat, &ts.maker(), &modes, &state, io.tty()).await;
         assert_eq!(

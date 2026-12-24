@@ -195,7 +195,8 @@ mod tests {
             },
             Transfer::Upload,
         );
-        let state = State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"));
+        let state =
+            State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         assert_eq!(
             mode.uploaded(&state, "notes.txt".into(), b"notes".to_vec()),
             Delivery {
@@ -245,7 +246,8 @@ mod tests {
             Wire(wire_tx),
         );
         let mut tty = urf_term::Tty::new(reader, writer);
-        let mut state = State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"));
+        let mut state =
+            State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions());
         let name = format!("{stored}_Notes.txt");
         let mut mode =
             DidaditMode::new(mail, Transfer::Download { id: stored, name: name.clone() });

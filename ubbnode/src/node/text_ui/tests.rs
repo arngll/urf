@@ -45,7 +45,7 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
             config: std::sync::Arc::clone(&shared.config),
             monitor_log: shared.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: None,
+            sessions: shared.sessions.clone(),
             mheard: mheard.clone(),
         },
     );
@@ -75,7 +75,7 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
         super::super::sysop_commands::SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
-            sessions: None,
+            sessions: shared.sessions.clone(),
             hadr: shared.messagesd.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,

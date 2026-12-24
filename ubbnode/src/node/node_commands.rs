@@ -333,7 +333,7 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: None,
+            sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
         }
     }
@@ -491,12 +491,12 @@ mod tests {
         };
         w1aw.seat.call_placed(&placed).await.unwrap();
         let mut handles = handles_with(urf::config::testing::config());
-        handles.sessions = Some(sessions.clone());
+        handles.sessions = sessions;
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         kz2x.seat.doing("BBS").await.unwrap();
-        let mut state = test_state().seated(Some(sessions), None);
+        let mut state = test_state();
 
         assert_eq!(
             say(&mut stack, &mut state, "users").await,
@@ -641,13 +641,18 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: None,
+            sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        let mut state = State::new(id("N7LEM"), crate::session::Proven::Sysop, id("N7LEM"));
+        let mut state = State::new(
+            id("N7LEM"),
+            crate::session::Proven::Sysop,
+            id("N7LEM"),
+            userd::test_util::sessions(),
+        );
 
         let responses = stack.dispatch("c N7LEM-4", &mut state).await;
         let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
@@ -678,6 +683,7 @@ mod tests {
             station::Id::parse("K1ABC").unwrap(),
             Proven::Callsign,
             station::Id::parse("N7LEM").unwrap(),
+            userd::test_util::sessions(),
         );
         assert_eq!(
             say(&mut stack, &mut state, "connect VK2DOT").await,

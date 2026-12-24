@@ -175,13 +175,13 @@ mod tests {
     use crate::test_util::test_state;
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
-        sysop_stack_over(None)
+        sysop_stack_over(userd::test_util::sessions())
     }
 
     /// The sysop's stack with the given session table, so that a test can
     /// see what reaches a session.
     fn sysop_stack_over(
-        sessions: Option<userd_client::sessions::Sessions>,
+        sessions: userd_client::sessions::Sessions,
     ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         let config = urf::config::testing::config();
         let config = std::sync::Arc::new(config);
@@ -215,7 +215,7 @@ mod tests {
 
         let sessions = userd::test_util::sessions();
         let mut w1aw = sessions.open(&opening("W1AW", Some(7))).await.unwrap();
-        let (mut stack, _config) = sysop_stack_over(Some(sessions));
+        let (mut stack, _config) = sysop_stack_over(sessions);
 
         assert_eq!(
             stack.dispatch("SEND 1 call from VK2DOT?", &mut state).await,
