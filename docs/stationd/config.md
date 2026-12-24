@@ -18,14 +18,18 @@ node's AX.25 address, its X.121 address and the other addresses it
 covers, which are the rest of the `rose` block's, those that `reserve`
 holds and those of lsockemud's interfaces.  Each static ROSE route
 follows, with its neighbor, its port and the digits that an address must
-begin with to take it.  The reserved addresses have a line of their own.
-Then comes each neighbor that a `port` block names, with its port and
-whichever of its digipeaters, mode, `max-calls` and options the block
-gives.  The options are always in the same order, the one in which
-`packetctl` prints them, whatever their order in the file.  The rest
-says where packetd is, which programs stationd starts and with what
-arguments, what lsockemud serves, where each listener and service
-answers, and how each forwarding partner is reached.
+begin with to take it, and then each `prefix` block with its options,
+in the order of the prefixes' digits.  The station's ARNGLL address and
+the reserved addresses have a line each.  Then come the `port` blocks.
+A port that has an address of its own, or addresses that it digipeats
+for, has a line that gives them.  After it comes each neighbor that the
+block names, with its port and whichever of its digipeaters, mode,
+`max-calls` and options the block gives.  The options of a prefix or a
+neighbor are always in the same order, the one in which `packetctl`
+prints them, whatever their order in the file.  The rest says where
+packetd is, which programs stationd starts and with what arguments, what
+lsockemud serves, where each listener and service answers, and how each
+forwarding partner is reached.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON

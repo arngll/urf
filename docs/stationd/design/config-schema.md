@@ -78,13 +78,14 @@ propagate with `?`.
 **`--check`.**  `stationd --check station.kdl` and `ubbnode --check
 station.kdl` read the file and run the schema audit and the value
 parsing.  If both pass, they print one line per thing that would run
-(the identity, each static NET/ROM and ROSE route, each port's
-neighbors, packetd, each program that stationd would start with its
-arguments, each listener with its bindings, each service with the
-addresses it answers at, each forwarding partner with its protocol and
-route, APRS, ISP) and exit 0.  Otherwise they print the errors and exit
-1.  Nothing is bound, spawned or attached.  The flag and the path may
-come in either order, and the path defaults as it does when booting.
+(the identity, each static NET/ROM and ROSE route, each ROSE prefix
+with its options, each port's addresses and neighbors, packetd, each
+program that stationd would start with its arguments, each listener with
+its bindings, each service with the addresses it answers at, each
+forwarding partner with its protocol and route, APRS, ISP) and exit 0.
+Otherwise they print the errors and exit 1.  Nothing is bound, spawned
+or attached.  The flag and the path may come in either order, and the
+path defaults as it does when booting.
 `urf::config::summary::summary` renders the lines from the finalized
 `config::Config`, so what `--check` prints is what the binary would
 read, not a second reading of the file.

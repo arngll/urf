@@ -8,7 +8,9 @@ use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
 use crate::types::port;
+use crate::types::rose::Prefix;
 use crate::wire::rose;
+use crate::wire::station::PortIdentity;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -43,9 +45,11 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     if let Some(rose) = &sc.rose {
         out.push(rose_line(&rose.node, &sc.held().rose));
         out.extend(rose.routes.iter().map(rose_route));
+        out.extend(rose.node.far_ends.iter().map(rose_prefix));
     }
+    out.extend(sc.arngll.map(|address| format!("arngll: {address}")));
     out.extend(reserve_line(&sc.reserve));
-    out.extend(sc.ports.iter().flat_map(neighbor_lines));
+    out.extend(sc.ports.iter().flat_map(port_lines));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     out.extend(sc.programs.in_order().into_iter().map(started));
     out.extend(sc.lsockemud.iter().flat_map(lsockemud_lines));
@@ -116,11 +120,17 @@ fn rose_line(node: &rose::Node, held: &BTreeSet<crate::types::rose::Address>) ->
 }
 
 fn rose_route(route: &rose::Route) -> String {
-    let prefix = match route.digits.get() {
-        0 => "0 mask 0".to_owned(),
-        digits => route.prefix.prefix(digits).to_string(),
-    };
+    let prefix = digits_and_mask(&route.prefix.prefix(route.digits.get()));
     format!("rose route {prefix}: via {} on port {}", route.neighbor, route.port)
+}
+
+fn rose_prefix((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
+    let options: Vec<String> = options.iter().map(ToString::to_string).collect();
+    format!("rose prefix {}: options {}", digits_and_mask(prefix), options.join(" "))
+}
+
+fn digits_and_mask(prefix: &Prefix) -> String {
+    if prefix.digits() == 0 { "0 mask 0".to_owned() } else { prefix.to_string() }
 }
 
 fn reserve_line(reserve: &Reserve) -> Option<String> {
@@ -130,8 +140,23 @@ fn reserve_line(reserve: &Reserve) -> Option<String> {
     (!held.is_empty()).then(|| format!("reserve: {}", held.join(", ")))
 }
 
-fn neighbor_lines(port: &Port) -> impl Iterator<Item = String> {
-    port.neighbors.iter().map(|neighbor| neighbor_line(&port.identity.port, neighbor))
+fn port_lines(port: &Port) -> impl Iterator<Item = String> {
+    let name = &port.identity.port;
+    let neighbors = port.neighbors.iter().map(|neighbor| neighbor_line(name, neighbor));
+    port_line(&port.identity).into_iter().chain(neighbors)
+}
+
+fn port_line(identity: &PortIdentity) -> Option<String> {
+    let PortIdentity { port, digipeat, address } = identity;
+    let mut settings = Vec::new();
+    if let Some(address) = address {
+        settings.push(format!("address {address}"));
+    }
+    if !digipeat.is_empty() {
+        let aliases: Vec<String> = digipeat.iter().map(ToString::to_string).collect();
+        settings.push(format!("digipeats for {}", aliases.join(", ")));
+    }
+    (!settings.is_empty()).then(|| format!("port {port}: {}", settings.join(", ")))
 }
 
 fn neighbor_line(port: &port::Name, neighbor: &PortNeighbor) -> String {
