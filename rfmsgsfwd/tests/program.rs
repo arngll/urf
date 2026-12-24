@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: ISC
+
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::ExitStatusExt;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use packet_api::v1::ax25::Address as Callsign;
+use packet_api::v1::netrom::dial::Destination as Called;
+use station_api::v1;
+
+use urf::config::{AtCall, ForwardRemoteConfig, MailConfig};
+use urf::dial::Address;
+use urf::packet::double::example::{netrom_established, node_identity};
+use urf::packet::double::{self, Double, Recorder};
+use urf::test_util::serving::Listening;
+use urf::test_util::{NOW, new_message, test_call};
+use urf::types::{message, station};
+
+const WITHIN: Duration = Duration::from_secs(20);
+const GREETING: &[u8] = b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r";
+
+struct Directory {
+    messagesd: Address,
+    packetd: Address,
+}
+
+#[tonic::async_trait]
+impl v1::lookup_server::Lookup for Directory {
+    async fn find(
+        &self,
+        request: tonic::Request<v1::FindRequest>,
+    ) -> Result<tonic::Response<v1::FindReply>, tonic::Status> {
+        let service = request.into_inner().service();
+        let address = match service {
+            v1::Service::Messagesd => self.messagesd.to_string(),
+            v1::Service::Packetd => self.packetd.to_string(),
+            _ => return Err(tonic::Status::not_found(service.as_str_name())),
+        };
+        Ok(tonic::Response::new(v1::FindReply { address }))
+    }
+}
+
+fn id(text: &str) -> station::Id {
+    station::Id::parse(text).unwrap()
+}
+
+fn mail() -> MailConfig {
+    let at = message::At::new("VK2DOT").unwrap();
+    let partner = ForwardRemoteConfig {
+        at_calls: vec![AtCall::Named(at)],
+        ..ForwardRemoteConfig::new(id("W1AW"))
+    };
+    MailConfig { forward_remotes: vec![partner], ..MailConfig::default() }
+}
+
+struct Running {
+    child: Child,
+    packetd: Recorder,
+    messagesd: messagesd_client::Client,
+    queued: message::Id,
+    _serving: Listening,
+    _sockets: tempfile::TempDir,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn queue(client: &messagesd_client::Client, runtime: &tokio::runtime::Runtime) -> message::Id {
+    let new = message::New {
+        dst: urf::test_util::station("KZ2X", "VK2DOT"),
+        bid: message::Bid::new("BID1"),
+        ..new_message(message::Type::Personal, "N7LEM", "KZ2X", "Lunch", NOW)
+    };
+    let queued = client.messages.create_message(new, "At noon?\n").unwrap();
+    let forward = {
+        let _entered = runtime.enter();
+        client.forward(&mail().forward_remotes)
+    };
+    runtime.block_on(forward.route_pending()).unwrap();
+    assert_eq!(client.messages.pending_for_remote(&id("W1AW")).unwrap(), [queued]);
+    queued
+}
+
+fn started(answers: bool) -> Running {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sockets = tempfile::tempdir().unwrap();
+    let path = sockets.path().join("messagesd.sock");
+    let serving = Listening::on("messagesd", UnixListener::bind(&path).unwrap(), || {
+        let station = messagesd::Station {
+            mail: Some(mail()),
+            ..messagesd::test_util::station(&test_call())
+        };
+        messagesd::router(messagesd::test_util::stores(), station).unwrap()
+    });
+    let at = Address::Unix(path);
+    let messagesd = messagesd_client::Client::at(&at).unwrap();
+    let queued = queue(&messagesd, &runtime);
+
+    let (double, packetd) = Double::recording();
+    packetd.identity_as(node_identity());
+    packetd.netrom_circuits_as(answers.then(netrom_established));
+    let packetd_at = runtime.block_on(double::serve_at(double));
+
+    let mail = mail();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rfmsgsfwd"));
+    command
+        .arg("W1AW")
+        .env("URF_STATION", "N7LEM")
+        .env("URF_PACKETD_CLIENT", "01")
+        .env("URF_STANZA", mail.rfmsgsfwd_stanza(&mail.forward_remotes[0]))
+        .stdin(Stdio::null());
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    urf::station::pass(theirs.into(), &mut command).unwrap();
+    let child = command.spawn().unwrap();
+    let directory = Directory { messagesd: at, packetd: packetd_at };
+    let station = tonic::transport::Server::builder()
+        .add_service(v1::lookup_server::LookupServer::new(directory));
+    runtime.spawn(async move { urf::test_util::serve_station(station, ours).await });
+    Running {
+        child,
+        packetd,
+        messagesd,
+        queued,
+        _serving: serving,
+        _sockets: sockets,
+        _runtime: runtime,
+    }
+}
+
+fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+impl Running {
+    fn ended(&mut self) -> ExitStatus {
+        until("the program's end", || self.child.try_wait().unwrap())
+    }
+
+    fn written(&self) -> Vec<u8> {
+        self.packetd.written(0).concat()
+    }
+
+    fn says(&self, needle: &str) -> String {
+        until(needle, || {
+            let written = String::from_utf8_lossy(&self.written()).into_owned();
+            written.contains(needle).then_some(written)
+        })
+    }
+
+    fn hears(&self, data: &'static [u8]) {
+        self.packetd.send_on(0, Bytes::from_static(data));
+    }
+
+    fn is_called(&self) {
+        until("the call", || (self.packetd.netrom_connects().len() == 1).then_some(()));
+    }
+
+    fn proposes(&self) -> Vec<String> {
+        let written = self.says("F> ");
+        let proposal = written.split('\r').find(|line| line.starts_with("FB ")).unwrap();
+        proposal.split(' ').take(6).map(str::to_owned).collect()
+    }
+
+    fn still_queued(&self) -> bool {
+        let header = self.messagesd.messages.get_header(self.queued).unwrap().unwrap();
+        let pending = self.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap();
+        header.forwarded_at.is_none() && pending == [self.queued]
+    }
+
+    fn outcomes(&self) -> Vec<(String, station::Id, u32, u32)> {
+        let told = |history: urf::types::fwd_history::DestinationHistory| {
+            let dst = history.dst;
+            history
+                .partners
+                .into_iter()
+                .map(move |p| (dst.clone(), p.id, p.success_count, p.fail_count))
+        };
+        self.messagesd.hadr.destinations().unwrap().into_iter().flat_map(told).collect()
+    }
+}
+
+#[test]
+fn the_partner_named_is_called_from_the_station_and_offered_what_is_queued() {
+    let running = started(true);
+    running.is_called();
+    let dial = running.packetd.netrom_connects().remove(0).dial.unwrap();
+    let address = |callsign: &str| Callsign { callsign: callsign.to_owned(), ssid: 0 };
+    assert_eq!(dial.user, Some(address("N7LEM")));
+    assert_eq!(dial.destination, Some(Called::Node(address("W1AW"))));
+    running.hears(GREETING);
+    assert_eq!(running.proposes(), ["FB", "P", "N7LEM", "VK2DOT", "KZ2X", "BID1"]);
+}
+
+#[test]
+fn a_message_the_partner_takes_is_marked_sent_and_messagesd_learns_of_the_delivery() {
+    let mut running = started(true);
+    running.is_called();
+    running.hears(GREETING);
+    running.says("F> ");
+    running.hears(b"FS +\r");
+    running.says("Lunch\0");
+    assert!(running.still_queued());
+    running.hears(b"FF\r");
+    running.says("FQ\r");
+    running.packetd.close(0);
+    assert!(running.ended().success());
+    let header = running.messagesd.messages.get_header(running.queued).unwrap().unwrap();
+    assert_eq!(header.forwarded_at, Some(NOW));
+    assert_eq!(running.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap(), []);
+    assert_eq!(running.outcomes(), [("VK2DOT".to_owned(), id("W1AW"), 1, 0)]);
+}
+
+#[test]
+fn a_partner_that_does_not_answer_is_a_failed_call_and_the_message_stays_queued() {
+    let mut running = started(false);
+    assert!(running.ended().success());
+    assert_eq!(running.packetd.netrom_connects().len(), 1);
+    assert!(running.still_queued());
+    assert_eq!(running.outcomes(), [("VK2DOT".to_owned(), id("W1AW"), 0, 1)]);
+}
+
+#[test]
+fn a_program_killed_during_a_forward_leaves_the_message_queued() {
+    let mut running = started(true);
+    running.is_called();
+    running.hears(GREETING);
+    running.says("F> ");
+    running.hears(b"FS +\r");
+    running.says("Lunch\0");
+    running.child.kill().unwrap();
+    assert_eq!(running.ended().signal(), Some(9));
+    assert!(running.still_queued());
+    assert_eq!(running.outcomes(), []);
+}

@@ -1012,6 +1012,18 @@ fn the_relays_stanza_has_both_of_its_settings_whatever_they_are() {
 }
 
 #[test]
+fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
+    let mut w1aw = cfg::ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap());
+    w1aw.connect_script = vec!["C W1AW".to_owned()];
+    let vk2dot = cfg::ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
+    let mail =
+        cfg::MailConfig { forward_remotes: vec![w1aw.clone(), vk2dot], ..Default::default() };
+    let stanza = crate::service::stanza("rfmsgsfwd", &mail.rfmsgsfwd_stanza(&w1aw)).unwrap();
+    let read = cfg::MailConfig::parse(&stanza).unwrap();
+    assert_eq!(read, cfg::MailConfig { forward_remotes: vec![w1aw], ..Default::default() });
+}
+
+#[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
     let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {
