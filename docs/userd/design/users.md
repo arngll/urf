@@ -178,11 +178,17 @@ protocol has.  The sysop's web pages and webmail answer 503.  The mail
 protocols and FTP send the reply for a service that is not available and
 close the connection
 ([handlers](../../stationd/design/handlers.md)).  Telnet says that the
-station cannot log anyone in now, and hangs up.  SSH hangs up without a
-word if `userd` stops answering during the login.  If it did not answer
-before that, when the SSH server asks whether the user is `KEY_ONLY`,
-the password is refused as a wrong one is.  The log gives the reason in
-every case.
+station cannot log anyone in now, and hangs up.  The log gives the reason
+in every case.
+
+SSH is the exception: it refuses the password, or the key, as it refuses
+a wrong one.  SSH answers a proof only with success or failure.  A
+disconnect that gives a reason can follow the answer but cannot take its
+place, because the SSH library (russh) writes the answer before it sends
+anything the server asks it to, and a client such as OpenSSH has shown
+"Permission denied" by then.  A refusal that the user can try again a
+moment later was judged better than a connection that closes without a
+word.
 
 The questions that decide whether to ask for a proof are answered so
 that nobody gets in unproved.  A user is taken to have a password, and

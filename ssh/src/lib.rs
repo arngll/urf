@@ -168,8 +168,9 @@ impl russh::server::Handler for Caller {
         }
         match self.answering.auth().log_in("SSH", &operator, password).await {
             Ok(_) => Ok(self.accepted(operator)),
-            Err(Refused::WrongPassword | Refused::Disabled) => Ok(rejected()),
-            Err(Refused::Unavailable) => Err(russh::Error::Disconnect),
+            Err(Refused::WrongPassword | Refused::Disabled | Refused::Unavailable) => {
+                Ok(rejected())
+            }
         }
     }
 
