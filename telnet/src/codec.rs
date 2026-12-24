@@ -4,7 +4,7 @@
 //!
 //! [`TelnetStream`] wraps an `AsyncRead + AsyncWrite` stream and splits
 //! it into independent read and write halves.  [`Decode`] produces a
-//! [`TelnetEvent::Character`] for each byte read, and
+//! [`TelnetEvent::Character`] for each character read, and
 //! `nectar::TelnetCodec` encodes what is written.  Line assembly, echo,
 //! and backspace are handled locally.
 //!
@@ -40,7 +40,21 @@ const LONGEST_KEPT: usize = 6;
 #[derive(Debug, Default)]
 pub struct Decode {
     window: bool,
+    binary_asked: bool,
+    reading: Reading,
     subnegotiation: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Text { after_cr: bool },
+    Binary,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self::Text { after_cr: false }
+    }
 }
 
 impl tokio_util::codec::Decoder for Decode {
@@ -63,6 +77,9 @@ impl tokio_util::codec::Decoder for Decode {
             };
             if first != IAC {
                 buf.advance(1);
+                if self.ends_a_pair(first) {
+                    continue;
+                }
                 return Ok(Some(TelnetEvent::Character(first)));
             }
             let Some(&command) = buf.get(1) else {
@@ -76,14 +93,42 @@ impl tokio_util::codec::Decoder for Decode {
 }
 
 impl Decode {
+    fn ends_a_pair(&mut self, octet: u8) -> bool {
+        let Reading::Text { after_cr } = &mut self.reading else {
+            return false;
+        };
+        let ends = *after_cr && matches!(octet, b'\n' | b'\0');
+        *after_cr = octet == b'\r';
+        ends
+    }
+
+    fn reads_binary(&mut self, binary: bool) {
+        self.reading = if binary { Reading::Binary } else { Reading::default() };
+    }
+
     fn command(&mut self, command: u8, buf: &mut BytesMut) -> ControlFlow<Option<TelnetEvent>> {
         match command {
             IAC => {
                 buf.advance(2);
+                if self.reading != Reading::Binary {
+                    self.reading = Reading::default();
+                }
                 ControlFlow::Break(Some(TelnetEvent::Character(IAC)))
             }
-            WILL => ControlFlow::Break(negotiation(buf, TelnetEvent::Will)),
-            WONT => ControlFlow::Break(negotiation(buf, TelnetEvent::Wont)),
+            WILL => {
+                let will = negotiation(buf, TelnetEvent::Will);
+                if will == Some(TelnetEvent::Will(TelnetOption::Binary)) && self.binary_asked {
+                    self.reads_binary(true);
+                }
+                ControlFlow::Break(will)
+            }
+            WONT => {
+                let wont = negotiation(buf, TelnetEvent::Wont);
+                if wont == Some(TelnetEvent::Wont(TelnetOption::Binary)) {
+                    self.reads_binary(false);
+                }
+                ControlFlow::Break(wont)
+            }
             DO => ControlFlow::Break(negotiation(buf, TelnetEvent::Do)),
             DONT => ControlFlow::Break(negotiation(buf, TelnetEvent::Dont)),
             SB => {
@@ -148,7 +193,6 @@ pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
     /// Whether the server is responsible for echoing input back.
     pub echo: bool,
-    pub binary: bool,
     /// Accumulates characters until a CR completes the line.
     pub line_buf: Vec<u8>,
 }
@@ -156,7 +200,7 @@ pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
 impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// Wrap a stream, splitting it into independent read/write halves.
     ///
-    /// The reader uses [`Decode`], so each byte arrives as a separate
+    /// The reader uses [`Decode`], so each character arrives as a separate
     /// [`TelnetEvent::Character`].  The writer uses `nectar::TelnetCodec`
     /// in character mode (`message_mode = false`).
     pub fn new(stream: S) -> Self {
@@ -169,7 +213,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             reader: FramedRead::new(read_half, Decode::default()),
             writer: FramedWrite::new(write_half, write_codec),
             echo: true,
-            binary: false,
             line_buf: Vec::with_capacity(256),
         }
     }
@@ -212,7 +255,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             }
             TelnetEvent::Do(TelnetOption::SuppressGoAhead) => None,
             TelnetEvent::Do(TelnetOption::Binary) | TelnetEvent::Will(TelnetOption::Binary)
-                if self.binary =>
+                if self.reader.decoder().binary_asked =>
             {
                 None
             }
@@ -224,10 +267,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     }
 
     pub async fn set_binary(&mut self, binary: bool) -> Result<(), Error> {
-        if binary == self.binary {
+        let decoder = self.reader.decoder_mut();
+        if binary == decoder.binary_asked {
             return Ok(());
         }
-        self.binary = binary;
+        decoder.binary_asked = binary;
         if binary {
             self.writer.send(TelnetEvent::Will(TelnetOption::Binary)).await?;
             self.writer.send(TelnetEvent::Do(TelnetOption::Binary)).await?;
@@ -783,7 +827,7 @@ mod tests {
                     .iter()
                     .flat_map(|&b| std::iter::repeat_n(b, if b == IAC { 2 } else { 1 }))
                     .collect();
-                let agreed = Decode { binary: true, ..Decode::default() };
+                let agreed = Decode { reading: Reading::Binary, ..Decode::default() };
                 prop_assert_eq!(events_from(agreed, &[&sent]), characters(data));
             }
 

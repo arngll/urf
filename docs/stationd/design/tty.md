@@ -481,6 +481,21 @@ to the TTY channel.  The telnet protocol handles binary
 transparency natively (IAC IAC escapes literal 0xFF), so IAC
 processing remains active regardless of TTY mode.
 
+A telnet client ends a line with CR LF and sends a bare carriage return
+as CR NUL (RFC 854).  `telnet` gives whatever it serves a single CR for
+either pair, which is what a line ends with from a radio caller too.  A
+program on a pseudo-terminal therefore reads one line for each that the
+caller ends, because the terminal turns the CR into a newline, and a
+program on a socket reads the CR.  The LF or NUL is dropped even if it
+arrives in a later read than its CR, or after the login that the CR
+completed.  An LF or NUL that follows no CR is passed on.
+
+When a program puts its TTY in raw mode, `telnet` asks the client to send
+binary (RFC 856).  From the client's `WILL BINARY` to its `WONT BINARY`
+every octet is passed on as it came, CR LF and CR NUL included.  A client
+that does not agree still ends its lines as RFC 854 says, so what it
+sends is read that way.
+
 The transport handles telnet option negotiation (WILL/DO ECHO, SGA) and
 translates it into `set_echo` calls on the `TtyWriter`.  If a caller
 refuses or requests ECHO after its circuit is up, the transport reports
