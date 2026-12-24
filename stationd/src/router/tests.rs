@@ -101,6 +101,7 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
         address ax25 "N7LEM-8"
+        address tcp "127.0.0.1" 8011
         attach "pty"
     }
     spawn "TIP" {
@@ -111,6 +112,7 @@ services {
     spawn "FBB" {
         command "/usr/local/bin/xfbbd" "-s"
         address ax25 "N7LEM-12"
+        address tcp "127.0.0.1" 8012
         attach "socket"
     }
     spawn "DXC" {
