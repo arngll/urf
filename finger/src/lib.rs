@@ -2,9 +2,8 @@
 
 //! Finger protocol server (RFC 1288).
 //!
-//! Listens on a configurable TCP port. A client sends an optional username
-//! followed by `\r\n`, and the server responds with station/user information
-//! and closes the connection.
+//! A client sends an optional username followed by `\r\n`, and the server
+//! responds with station/user information and closes the connection.
 //!
 //! - An **empty query** lists all currently connected users.
 //! - A **callsign query** returns the profile for that user (name, QTH,
@@ -27,14 +26,12 @@ use urf::types::station;
 use urf::types::user;
 use userd_client::sessions::Sessions;
 
-use internet_utils::serve;
-
 /// Maximum query line length to accept (bytes).
 const MAX_QUERY_LEN: usize = 256;
 
 /// A parsed Finger query.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Query {
+enum Query {
     /// Empty query — list online users.
     ListUsers,
     /// Specific callsign query.
@@ -42,7 +39,7 @@ pub(crate) enum Query {
 }
 
 /// Parse a Finger query line (the part before `\r\n`).
-pub(crate) fn parse_query(line: &str) -> Result<Query, station::Error> {
+fn parse_query(line: &str) -> Result<Query, station::Error> {
     let mut input = line.trim();
     let call = preceded(opt(("/W", space1)), rest::<_, ContextError>)
         .parse_next(&mut input)
@@ -56,16 +53,13 @@ pub(crate) fn parse_query(line: &str) -> Result<Query, station::Error> {
 
 /// An online user, as listed in the answer to an empty query.
 #[derive(Debug, Clone)]
-pub(crate) struct OnlineUser {
+struct OnlineUser {
     pub description: String,
 }
 
 /// Format the Finger response for a user: their profile and whether they
 /// are online, or a line that says there is no such user.
-pub(crate) fn format_user_response(
-    node_id: &station::Id,
-    found: Option<(&user::Profile, bool)>,
-) -> String {
+fn format_user_response(node_id: &station::Id, found: Option<(&user::Profile, bool)>) -> String {
     let Some((profile, online)) = found else {
         return "User not found.\r\n".to_string();
     };
@@ -96,7 +90,7 @@ pub(crate) fn format_user_response(
 }
 
 /// Format a Finger response listing all online users.
-pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser]) -> String {
+fn format_users_response(node_id: &station::Id, users: &[OnlineUser]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Online users at {node_id}:");
 
@@ -112,25 +106,13 @@ pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser])
 }
 
 /// The handles that the Finger server needs.
-#[derive(Clone)]
-pub struct FingerState {
+pub struct State {
     pub node_id: station::Id,
     pub sessions: Sessions,
     pub profiles: urf::store::profile::Handle,
 }
 
-/// Start the Finger server as a background tokio task.
-pub async fn start_finger_server(
-    binding: serve::Binding,
-    state: FingerState,
-) -> Result<internet_utils::serve::Serving, io::Error> {
-    Ok(serve::bind(binding, "Finger").await?.connections(move |stream, addr| {
-        let state = state.clone();
-        async move { handle_connection(stream, addr, &state).await }
-    }))
-}
-
-async fn answer(query: &Query, addr: SocketAddr, state: &FingerState) -> Option<String> {
+async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<String> {
     let sessions =
         state.sessions.list().await.inspect_err(|e| log::error!("Finger {addr}: {e}")).ok()?;
     match query {
@@ -160,10 +142,10 @@ async fn answer(query: &Query, addr: SocketAddr, state: &FingerState) -> Option<
 }
 
 /// Handle a single Finger connection.
-async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     addr: SocketAddr,
-    state: &FingerState,
+    state: &State,
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_QUERY_LEN));
 
@@ -207,14 +189,14 @@ mod tests {
 
     async fn asked(sessions: Sessions, query: &str) -> String {
         let (station, _cancel) = urf::test_util::spawn_station();
-        let state = FingerState {
+        let state = State {
             node_id: station::Id::parse("W1AW").unwrap(),
             sessions,
             profiles: station.stores.profiles.clone(),
         };
         let (mut client, server) = tokio::io::duplex(1024);
         client.write_all(query.as_bytes()).await.unwrap();
-        handle_connection(server, SocketAddr::from(([127, 0, 0, 1], 79)), &state).await.unwrap();
+        serve(server, SocketAddr::from(([127, 0, 0, 1], 79)), &state).await.unwrap();
         let mut answer = String::new();
         client.read_to_string(&mut answer).await.unwrap();
         answer

@@ -134,19 +134,6 @@ impl Servers {
             })
             .await?;
         }
-        if let Some(cfg) = &services.finger {
-            self.serve("finger", &cfg.tcp, listeners, |binding| {
-                crate::finger::start_finger_server(
-                    binding,
-                    crate::finger::FingerState {
-                        node_id: self.my_id,
-                        sessions: self.sessions.clone(),
-                        profiles: self.stores.profiles.clone(),
-                    },
-                )
-            })
-            .await?;
-        }
         if let Some(cfg) = &services.relay {
             self.serve("relay", &cfg.tcp, listeners, |binding| {
                 urf_relay::start_relay_server(

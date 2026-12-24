@@ -1,0 +1,30 @@
+[package]
+name = "urf-finger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The finger server, which tells a client who is connected to the station and who a user is"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "finger"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+futures-util.workspace = true
+internet-utils.workspace = true
+log.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+userd-client.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }

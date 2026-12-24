@@ -1,0 +1,207 @@
+# Handlers: a program for each Internet connection
+
+[code-organization](../../design/code-organization.md) gives each
+Internet protocol a program of its own.  stationd listens, and when a
+connection arrives it starts the program for that listener, which serves
+that one connection and exits.  Such a program is called a handler.
+This is what `inetd` did for a host and `ax25d` for the Linux AX.25
+tools.
+
+This document says what stationd gives a handler and what each side
+does.  It is written so that a handler can be written from it alone, in
+any language.  A handler in Rust can use `internet_utils::handler`,
+which does the common part.  `finger` is the example to read.
+
+## The problem
+
+A protocol served inside stationd shares stationd's fate.  A fault in
+one server can end every session of the station, a change to one means
+restarting them all, and nobody can add a protocol without changing
+stationd.  A program for each connection has none of these problems, and
+the kernel cleans up after it.
+
+What the separate program lacks is what stationd knows: who is calling,
+on which address, how the station is configured, which certificate to
+present, and where the station's services are.  All of it has to be given
+to the handler when it starts, in a form that any program can read.
+
+## What a handler is given
+
+### Descriptors
+
+Descriptor 0 is the connection, and descriptor 1 is the same connection.
+It is a connected TCP socket in blocking mode, so a program that reads
+its standard input and writes its standard output already speaks to the
+client.  stationd has read nothing from it and written nothing to it.
+It keeps no copy, so the connection closes when the handler closes it or
+exits.
+
+Descriptor 2 is stationd's standard error, and is where a handler writes
+its log.  A log line on standard output would be sent to the client.
+
+Descriptor 3 is a connection to stationd, as every program that stationd
+starts has.  It is one end of a Unix-domain socket pair that speaks gRPC,
+and its service `Lookup` gives the address of each of the station's
+services ([supervision](supervision.md), "Finding a service").  A handler
+that needs no service can ignore it.
+
+### The environment
+
+| Variable | Value | Set |
+|---|---|---|
+| `URF_PROTOCOL` | The protocol to speak, by the name its listener has in the configuration: `finger`, `ftp`, `imap`, `nntp`, `pop3`, `relay`, `smtp`, `ssh`, `telnet` or `ttylink` | always |
+| `URF_STATION` | The station's identifier, `station.id` in the configuration: `N7LEM`, `N7LEM-1` | always |
+| `URF_REMOTE_ADDRESS` | The client's IP address and TCP port: `192.0.2.7:4711`, `[2001:db8::7]:4711` | always |
+| `URF_LOCAL_ADDRESS` | The IP address and TCP port that the client connected to, in the same form | always |
+| `URF_CONFIG` | The absolute path of the station configuration that stationd read | always |
+| `URF_STANZA` | The handler's own block of the configuration, as KDL text | always |
+| `URF_TLS` | When the handler starts TLS: `immediately` or `on-request` | when the listener has TLS |
+| `URF_TLS_CERT` | The path of the certificate chain to present, in PEM | with `URF_TLS` |
+| `URF_TLS_KEY` | The path of its private key, in PEM | with `URF_TLS` |
+
+`URF_PROTOCOL` and `URF_CONFIG` mean what they mean to a program that
+serves a session ([session-manager](session-manager.md) 4.6).  The
+other variables there describe a caller who has been identified and a
+session that has been opened, so they are not set for a handler.
+stationd removes every other variable whose name begins with `URF_`, so
+what a handler finds is always about its own connection.  The rest of
+stationd's environment is passed on, with `RUST_LOG` and
+`OTEL_EXPORTER_OTLP_ENDPOINT` set from the station's `telemetry` block
+unless stationd's environment has them already.
+
+An address and its port are one variable because neither is of use
+without the other, and because one text form then serves both IPv4 and
+IPv6.  A client that reaches an IPv6 socket over IPv4 is given by its
+IPv4 address and not by the IPv6 form that the kernel uses for it.
+
+A path that the configuration writes as a relative one is given as it is
+written.  It is relative to the handler's working directory, which is
+stationd's.
+
+### The stanza
+
+stationd is the program that reads the configuration, and a handler's
+settings are the block of its own protocol.  A service reads its block on
+standard input, but a handler's standard input is the connection, so the
+block is in `URF_STANZA`:
+
+```
+finger {
+    address "tcp" "127.0.0.1" 79
+}
+```
+
+The text is written from the configuration that stationd parsed.  It has
+been checked, and a setting with a default is there even if the file
+leaves it out.
+
+A few protocols need something from another part of the configuration.
+`finger` reads users' profiles from the station's database, and learns
+where that is from the file that `URF_CONFIG` names, as `ubbnode` does.
+
+## TLS
+
+The handler does the TLS handshake.  If stationd did it, the encryption
+would have to stay in stationd for as long as the connection lasts,
+because the keys and counters of a TLS session are in the memory of the
+process that made it.  stationd would then copy every byte of the
+connection, and a handler could not offer STARTTLS, which begins a
+handshake in the middle of a conversation that only the handler follows.
+
+A listener whose address has a `tls` block gives its handler the three
+`URF_TLS` variables.  `immediately` means that the client begins the
+handshake as soon as it has connected, and the handler does the same
+before it says anything.  `on-request` means that the conversation begins
+in the clear, and the handler starts TLS when the client asks with the
+protocol's own command.  FTP does the second, with `AUTH TLS`, and every
+other protocol the first.  Without `URF_TLS` the handler has no
+certificate and offers no TLS.
+
+The certificate is the listener's own if its `tls` block names one, and
+otherwise the station's.  When the station's certificate is a self-signed
+one that stationd generates (`tls.auto_cert`), stationd writes it and its
+key to `tls-cert.pem` and `tls-key.pem` in the directory of the services'
+sockets, readable by the station's user alone, and replaces them each
+time it starts.  Every listener then presents the same certificate,
+whichever process serves it.  stationd loads each certificate once before
+it listens, so a missing or damaged one is reported when the station
+starts and not when the first client connects.
+
+## Starting
+
+stationd looks for a handler's program beside its own, under the name of
+the protocol.  `stationd::handlers::listeners` makes the list of
+listeners from the configuration: for each, its address, program, stanza
+and certificate.  It is a pure function, and so is the step from a
+listener and the two addresses of a connection to the environment.
+
+If the program cannot be started, stationd logs the reason and the
+connection closes.  The listener stays, so a program that is installed
+later is found by the next connection.
+
+A listener has at most 1024 handlers running.  A connection beyond that
+is closed at once and logged.  This is the bound that
+`internet_utils::serve` puts on every listener.
+
+## Stopping
+
+A handler exits when its conversation is over.  An exit status other than
+0 is logged as a warning, so a client that hangs up or sends nonsense is
+not a reason for one.
+
+When stationd stops, it first stops accepting.  It then sends SIGTERM to
+each handler that is still running, waits up to five seconds for it to
+exit, and kills it if it has not.  It does this for all of them at once,
+and before it stops the services, so a handler can still reach the
+services while it finishes.  A handler is in a process group of its own,
+so an interrupt typed at stationd's terminal reaches stationd alone and
+the order holds.
+
+A handler whose stationd has died goes on until its conversation is over.
+It is bound to its connection and not to stationd, and unlike a service
+it leaves nothing behind that the next stationd would run into.
+
+## The library
+
+`internet_utils::handler` is the handler's side.  `Handler::started`
+takes the connection from descriptor 0, reads the environment into typed
+values (`Given`) and the stanza into its settings, loads the certificate,
+connects to stationd, and sets up logging on standard error.  A variable
+that is missing or malformed is an error that names it.  It points
+descriptors 0 and 1 at `/dev/null` once it has the connection, so that
+closing the connection closes it and nothing printed by accident reaches
+the client.
+
+`Handler::serve` runs the conversation until it ends or SIGTERM arrives.
+The conversation receives the connection as `Opened`: either `Secured`,
+with the handshake done, or `Plain`, with the certificate to upgrade with
+if TLS is on request.  A protocol without a command to start TLS turns
+either into one stream with `Opened::into_connection`.
+
+The names of the variables are written in this one module.  stationd
+makes the environment from the same `Given` that the handler reads back.
+
+The module is in `internet-utils` and not beside `urf::service`, because
+it needs the TLS that is there and `urf` depends on none of its users.
+
+## What was not done
+
+**The settings in a file, or on a descriptor of their own.**  A file
+would have to be removed when the handler has read it.  A descriptor
+would have to be written by stationd while the handler reads.  The
+environment needs neither, a shell script can read it, and the block of a
+protocol is far smaller than the 128 KiB that Linux allows one variable.
+
+**The peer's addresses from the socket alone.**  A handler can ask the
+kernel with `getpeername` and `getsockname`, and gets the same answer
+apart from the form of an IPv4 address on an IPv6 socket.  A shell script
+cannot, and a script is a fair way to write a small handler.
+
+**The certificate and key as text in the environment.**  Other programs
+of the same user can read a process's environment, and it is copied to
+every program the handler starts.  A path gives away nothing.
+
+**A process that serves many connections.**  It would save starting a
+program for each, which matters for a protocol like HTTP whose clients
+open many connections.  The protocols served by handlers have few, long
+conversations or, like finger, are seldom used.

@@ -316,7 +316,7 @@ refused, with a note that it belongs under `services`.
 | `services.telnet` | block | Telnet bindings, which stationd serves; the listener keys below. |
 | `services.ssh` | block | SSH bindings, which stationd serves. |
 | `services.http` | block | The web interface. |
-| `services.finger` | block | A finger listener; the listener keys. |
+| `services.finger` | block | A finger listener; the listener keys.  stationd starts the program `finger`, which must be beside its own, for each connection. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat server. |
 | `services.convers` | block | The CONVERS conference. |

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-pub mod finger;
+pub mod handlers;
 pub mod lookup;
 pub mod servers;
 pub mod station_socket;

@@ -7248,6 +7248,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "urf-finger"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "internet-utils",
+ "jiff",
+ "log",
+ "tokio",
+ "tokio-util",
+ "urf",
+ "userd",
+ "userd-client",
+ "winnow 1.0.5",
+]
+
+[[package]]
 name = "urf-ftp"
 version = "0.1.0"
 dependencies = [

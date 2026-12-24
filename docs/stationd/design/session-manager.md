@@ -11,9 +11,11 @@ Callers reach a station over packet radio and over the Internet, and
 each wants one of several services.  The work of answering them is
 divided as follows:
 
-- stationd manages sessions and serves every Internet protocol listener:
+- stationd manages sessions and has every Internet protocol listener:
   telnet, SSH and SFTP, HTTP and the web terminal, SMTP, POP3, IMAP,
-  NNTP, FTP, finger and the rest.  Its configuration is the station's.
+  NNTP, FTP, finger and the rest.  It serves them itself, except for
+  finger, for which it starts a program for each connection
+  ([handlers](handlers.md)).  Its configuration is the station's.
 - stationd treats packetd and the host's IP stack as two parallel
   implementations of protocols.  packet.v1 is to packetd what BSD
   sockets are to the kernel.  stationd listens and accepts on each the
@@ -308,7 +310,8 @@ All other shared state and station services are in stationd too.
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
 | outgoing calls for a session | stationd | station socket, `Call` |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
-| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, finger, relay, SFTP | stationd | — |
+| HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal), SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
+| finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
 | the ttylink operator port | stationd (4.8) | — |
 | the stores | SQLite files | opened directly by every process |
 | monitor and routing tables | packetd | packet.v1, read directly |
@@ -555,6 +558,7 @@ because it holds the circuit, places the calls and opens the session in
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
 | the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
+| finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
 | chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |

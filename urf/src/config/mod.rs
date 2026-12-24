@@ -16,6 +16,7 @@ pub mod reference;
 mod render;
 pub mod schema;
 pub mod services;
+mod stanza;
 pub mod summary;
 pub mod ttylink;
 
@@ -107,13 +108,16 @@ impl Invocation {
     }
 
     pub fn load(&self) -> anyhow::Result<Box<Config>> {
-        let content = std::fs::read_to_string(&self.config_path).map_err(|e| {
-            anyhow::anyhow!("Failed to read config file '{}': {e}", self.config_path)
-        })?;
-        Ok(parse_kdl_station_config(&content)
-            .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
-            .finalize(std::path::Path::new(&self.config_path)))
+        load(std::path::Path::new(&self.config_path))
     }
+}
+
+pub fn load(path: &std::path::Path) -> anyhow::Result<Box<Config>> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("Failed to read config file '{}': {e}", path.display()))?;
+    Ok(parse_kdl_station_config(&content)
+        .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
+        .finalize(path))
 }
 
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {

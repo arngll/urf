@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
+use stationd::handlers::Handlers;
 use stationd::supervisor::{Program, Supervisor};
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
@@ -46,9 +47,14 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn beside(program: &str) -> anyhow::Result<PathBuf> {
+fn programs() -> anyhow::Result<PathBuf> {
     let me = std::env::current_exe().context("cannot find stationd's own program")?;
-    Ok(me.with_file_name(program))
+    let directory = me.parent().context("stationd's own program is in no directory")?;
+    Ok(directory.to_owned())
+}
+
+fn beside(program: &str) -> anyhow::Result<PathBuf> {
+    Ok(programs()?.join(program))
 }
 
 fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
@@ -189,6 +195,12 @@ async fn main() -> anyhow::Result<()> {
     let supervisor = supervisor(sc)?;
     let userd = supervisor.directory().get(Service::Userd).context("stationd runs no userd")?;
     let sessions = userd_client::sessions::Sessions::at(userd);
+    let mut handlers = Handlers::new(
+        stationd::handlers::Station { id: my_id, config: config_path.clone() },
+        supervisor.directory().clone(),
+        &sc.telemetry,
+        cancel.child_token(),
+    );
     let manager = session::Manager::new(
         config_path,
         sessions.clone(),
@@ -245,6 +257,8 @@ async fn main() -> anyhow::Result<()> {
     }
     let offered = sc.services.clone().unwrap_or_default();
     servers.start(&offered, &mut listeners).await?;
+    let handled = stationd::handlers::listeners(sc, &programs()?, certificate.as_ref())?;
+    handlers.start(handled, &mut listeners).await?;
     if let Some(cfg) = &offered.http {
         let station = http::Station {
             my_id,
@@ -280,6 +294,7 @@ async fn main() -> anyhow::Result<()> {
     for task in running {
         let _ = task.await;
     }
+    handlers.stop().await;
     supervisor.stop().await;
 
     log::info!("Shutdown complete.");

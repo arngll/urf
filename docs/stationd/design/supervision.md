@@ -3,10 +3,11 @@
 [code-organization](../../design/code-organization.md) divides the work
 of a station among programs.  Some of them keep running for as long as
 the station does and are called services.  Others are started for one
-call or one connection.  This document describes what stationd does to
-make those programs into one station: how it starts its services, keeps
-them running and stops them, what it gives each one, and how a program
-that it started finds the services it needs.  `userd`
+call or one connection; those that serve an Internet connection are
+described in [handlers](handlers.md).  This document describes what
+stationd does to make those programs into one station: how it starts its
+services, keeps them running and stops them, what it gives each one, and
+how a program that it started finds the services it needs.  `userd`
 ([sessions](../../userd/design/sessions.md)) is the service it runs.
 
 ## What a service is given

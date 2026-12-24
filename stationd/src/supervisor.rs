@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use station_api::v1::lookup_server::LookupServer;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
@@ -21,7 +20,7 @@ use urf::telemetry::TelemetryConfig;
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(60);
-const STOP: Duration = Duration::from_secs(5);
+pub(crate) const STOP: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 struct Restarts(Backoff);
@@ -125,9 +124,9 @@ impl Supervisor {
     }
 }
 
-type Environment = Vec<(&'static str, String)>;
+pub(crate) type Environment = Vec<(&'static str, String)>;
 
-fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> Environment {
+pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> Environment {
     [
         ("RUST_LOG", Some(&telemetry.log_filter)),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.otlp_endpoint.as_ref()),
@@ -182,7 +181,7 @@ impl Supervised {
     }
 
     fn launch(&self) -> std::io::Result<Process> {
-        let (station, theirs) = UnixStream::pair()?;
+        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
         let mut command = Command::new(&self.program.path);
         command
             .stdin(Stdio::piped())
@@ -191,7 +190,7 @@ impl Supervised {
             .process_group(0)
             .kill_on_drop(true);
         let listener = self.listener.try_clone()?;
-        urf::service::pass(theirs.into(), listener.into(), command.as_std_mut())?;
+        urf::service::pass(station.into(), listener.into(), command.as_std_mut())?;
         let mut child = command.spawn()?;
         let pid = child.id().unwrap_or_default();
         log::info!("{} ({}): pid {pid}", self.program.service, self.program.path.display());
@@ -199,11 +198,7 @@ impl Supervised {
             let stanza = self.program.stanza.clone();
             tokio::spawn(async move { stdin.write_all(stanza.as_bytes()).await });
         }
-        let ended = CancellationToken::new();
-        let router = tonic::transport::Server::builder()
-            .add_service(LookupServer::new(self.directory.clone()));
-        crate::station_socket::serve(router, station, ended.clone())?;
-        Ok(Process { child, since: Instant::now(), _station: ended.drop_guard() })
+        Ok(Process { child, since: Instant::now(), _station: ended })
     }
 
     async fn until_ended(&self, mut process: Process, stopping: &CancellationToken) -> Duration {

@@ -3,9 +3,13 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
+use kdl::{KdlEntry, KdlNode, KdlValue};
 
-use crate::config::services::{Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding};
+use crate::config::services::{Address, GatewayCall, Ports, ServicesConfig};
+use crate::config::stanza::{
+    binding, bindings, block, document, entry, finger, node, path, quoted, tcp_address, value,
+    with_children,
+};
 use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
     LifetimeOverride, MailConfig, Security, Transmit, ttylink,
@@ -134,30 +138,6 @@ fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
     block("ttylink", c)
 }
 
-fn document(nodes: Vec<KdlNode>) -> String {
-    let mut doc = KdlDocument::new();
-    doc.nodes_mut().extend(nodes);
-    doc.autoformat();
-    doc.to_string()
-}
-
-fn node(name: &str, entries: impl IntoIterator<Item = KdlEntry>) -> KdlNode {
-    let mut node = KdlNode::new(name);
-    for entry in entries {
-        node.push(entry);
-    }
-    node
-}
-
-fn entry(v: impl Into<KdlValue>) -> KdlEntry {
-    let v = v.into();
-    let mut e = KdlEntry::new(v.clone());
-    if let KdlValue::String(text) = &v {
-        e.set_format(quoted(text));
-    }
-    e
-}
-
 fn prop(name: &str, v: impl Into<KdlValue>) -> KdlEntry {
     let v = v.into();
     let mut e = KdlEntry::new_prop(name, v.clone());
@@ -167,49 +147,8 @@ fn prop(name: &str, v: impl Into<KdlValue>) -> KdlEntry {
     e
 }
 
-fn quoted(text: &str) -> KdlEntryFormat {
-    let mut repr = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '\\' | '"' => {
-                repr.push('\\');
-                repr.push(c);
-            }
-            ' '..='~' => repr.push(c),
-            _ => repr.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
-        }
-    }
-    repr.push('"');
-    KdlEntryFormat {
-        value_repr: repr,
-        leading: " ".to_owned(),
-        trailing: " ".to_owned(),
-        autoformat_keep: true,
-        ..KdlEntryFormat::default()
-    }
-}
-
-fn value(name: &str, v: impl Into<KdlValue>) -> KdlNode {
-    node(name, [entry(v)])
-}
-
 fn integer(name: &str, n: impl Into<i128>) -> KdlNode {
     value(name, KdlValue::Integer(n.into()))
-}
-
-fn block(name: &str, children: Vec<KdlNode>) -> KdlNode {
-    with_children(KdlNode::new(name), children)
-}
-
-fn with_children(mut node: KdlNode, children: Vec<KdlNode>) -> KdlNode {
-    let mut doc = KdlDocument::new();
-    doc.nodes_mut().extend(children);
-    node.set_children(doc);
-    node
-}
-
-fn path(p: &std::path::Path) -> String {
-    p.to_str().expect("a configured path is text").to_owned()
 }
 
 fn items(name: &str, texts: impl IntoIterator<Item = String>) -> Option<KdlNode> {
@@ -289,34 +228,6 @@ fn daemon_address(address: &crate::dial::Address) -> KdlNode {
         crate::dial::Address::Unix(p) => ("unix", path(p)),
     };
     node("address", [entry(kind), entry(text)])
-}
-
-fn tcp_address(addr: &std::net::SocketAddr) -> KdlNode {
-    node(
-        "address",
-        [entry("tcp"), entry(addr.ip().to_string()), entry(KdlValue::Integer(addr.port().into()))],
-    )
-}
-
-fn binding(binding: &TcpBinding) -> KdlNode {
-    let address = tcp_address(&binding.addr);
-    match &binding.tls {
-        None => address,
-        Some(tls) => with_children(address, vec![binding_tls(tls)]),
-    }
-}
-
-fn binding_tls(tls: &config::services::Tls) -> KdlNode {
-    match tls {
-        config::services::Tls::Station => block("tls", Vec::new()),
-        config::services::Tls::Own(own) => {
-            block("tls", vec![value("cert", path(&own.cert)), value("key", path(&own.key))])
-        }
-    }
-}
-
-fn bindings(tcp: &Bindings) -> Vec<KdlNode> {
-    tcp.iter().map(binding).collect()
 }
 
 fn addresses(list: &[Address]) -> Vec<KdlNode> {
@@ -408,7 +319,7 @@ fn services(svc: &ServicesConfig) -> KdlNode {
     children.extend(svc.ssh.as_ref().map(ssh));
     children.extend(svc.http.as_ref().map(http));
     children.extend(svc.bbs.as_ref().map(mail));
-    children.extend(svc.finger.as_ref().map(|f| block("finger", bindings(&f.tcp))));
+    children.extend(svc.finger.as_ref().map(finger));
     children.extend(svc.relay.as_ref().map(relay));
     children.extend(svc.spawn.iter().map(spawn));
     children.extend(svc.gateway.iter().map(gateway));
