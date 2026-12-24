@@ -199,7 +199,7 @@ station { id "N7LEM" }
     let cfg = parse_station_config(&doc).unwrap();
     let ftp = cfg.services.unwrap().bbs.unwrap().listeners.ftp.unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
-    assert_eq!(Some(ftp.passive_ports), config::PortRange::new(60000, 60100));
+    assert_eq!(first_and_last(ftp.passive_ports), (60000, 60100));
 }
 
 /// `host_key` under `ssh` names the persistent host key file.
@@ -1795,12 +1795,16 @@ fn the_beacon_block_is_parsed_on_its_own() {
     );
 }
 
+fn first_and_last(ports: config::PortRange) -> (u16, u16) {
+    (ports.first().get(), ports.last().get())
+}
+
 #[test]
 fn the_ftp_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021".parse().unwrap();
     let ftp = config::FtpConfig::parse(&doc).unwrap().unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
-    assert_eq!(Some(ftp.passive_ports), config::PortRange::new(49152, 65535));
+    assert_eq!(first_and_last(ftp.passive_ports), (49152, 65535));
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021\npassive_ports 60000".parse().unwrap();
     assert_eq!(
         config::FtpConfig::parse(&doc).unwrap_err().to_string(),
@@ -1825,7 +1829,35 @@ fn a_passive_port_range_may_be_a_single_port() {
     let doc: KdlDocument =
         "address tcp \"127.0.0.1\" 8021\npassive_ports 60000 60000".parse().unwrap();
     let ports = config::FtpConfig::parse(&doc).unwrap().unwrap().passive_ports;
-    assert_eq!((ports.first(), ports.last()), (60000, 60000));
+    assert_eq!(first_and_last(ports), (60000, 60000));
+}
+
+fn passive_ports(range: &str) -> Result<(u16, u16), String> {
+    let doc: KdlDocument =
+        format!("address tcp \"127.0.0.1\" 8021\npassive_ports {range}").parse().unwrap();
+    match config::FtpConfig::parse(&doc) {
+        Ok(ftp) => Ok(first_and_last(ftp.unwrap().passive_ports)),
+        Err(why) => Err(why.to_string()),
+    }
+}
+
+#[test]
+fn port_0_is_refused_at_either_end_of_a_passive_port_range() {
+    let refused =
+        "invalid value for passive_ports: '0' (expected an integer from 1 to 65535)".to_owned();
+    assert_eq!(passive_ports("0 100"), Err(refused.clone()));
+    assert_eq!(passive_ports("0 0"), Err(refused.clone()));
+    assert_eq!(passive_ports("100 0"), Err(refused));
+}
+
+#[test]
+fn a_passive_port_range_may_have_every_port_from_1_to_65535_and_none_above() {
+    assert_eq!(passive_ports("1 65535"), Ok((1, 65535)));
+    assert_eq!(
+        passive_ports("1 65536"),
+        Err("invalid value for passive_ports: '65536' (expected an integer from 1 to 65535)"
+            .to_owned())
+    );
 }
 
 #[test]

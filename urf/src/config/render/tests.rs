@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -388,7 +388,7 @@ fn lifetimes() -> BoxedStrategy<cfg::Lifetimes> {
 }
 
 fn port_range() -> impl Strategy<Value = cfg::PortRange> {
-    any::<(u16, u16)>()
+    any::<(NonZeroU16, NonZeroU16)>()
         .prop_map(|(a, b)| cfg::PortRange::new(a.min(b), a.max(b)).expect("in order"))
 }
 
@@ -1034,7 +1034,8 @@ fn a_mail_protocols_stanza_is_its_own_block_and_not_the_bbss() {
 
 #[test]
 fn ftps_stanza_has_the_passive_ports() {
-    let passive_ports = cfg::PortRange::new(60000, 60100).unwrap();
+    let port = |n| NonZeroU16::new(n).unwrap();
+    let passive_ports = cfg::PortRange::new(port(60000), port(60100)).unwrap();
     let ftp = cfg::FtpConfig { tcp: on_port(21), passive_ports };
     assert_eq!(
         ftp.stanza(),

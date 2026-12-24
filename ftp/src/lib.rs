@@ -454,6 +454,7 @@ fn claimed(address: SocketAddr) -> io::Result<TcpSocket> {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::num::NonZeroU16;
 
     use super::*;
 
@@ -528,7 +529,7 @@ mod tests {
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\n").await.unwrap();
         let node_id = station::Id::parse("N7LEM").unwrap();
-        let ports = PortRange::new(49152, 65535).unwrap();
+        let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
         let served = serve(near, None, ports, away, node_id, messages);
         tokio::time::timeout(std::time::Duration::from_secs(10), served)
             .await

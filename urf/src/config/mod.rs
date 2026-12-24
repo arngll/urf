@@ -1244,8 +1244,8 @@ mod config_tests {
     #[test]
     fn ftp_default_passive_ports() {
         let ports = FtpConfig::default_passive_ports();
-        assert_eq!(ports.first(), 49152);
-        assert_eq!(ports.last(), 65535);
+        assert_eq!(ports.first().get(), 49152);
+        assert_eq!(ports.last().get(), 65535);
     }
 
     #[test]
