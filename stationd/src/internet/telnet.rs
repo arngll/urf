@@ -265,9 +265,11 @@ where
         Ok(Received::Terminal(Terminal::Binary(binary))) => {
             telnet.set_binary(binary).await.map_err(|_| Ended::Broken)
         }
-        Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(Terminal::LocalEcho(_))) => {
-            Ok(())
-        }
+        Ok(
+            Received::Reset(_)
+            | Received::Lost(_)
+            | Received::Terminal(Terminal::LocalEcho(_) | Terminal::Size(_)),
+        ) => Ok(()),
         Ok(Received::Closed(_)) | Err(_) => Err(Ended::Closed),
     }
 }

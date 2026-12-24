@@ -5,9 +5,13 @@ use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
-use rustix::termios::{InputModes, LocalModes, OptionalActions, tcgetattr, tcsetattr};
+use rustix::termios::{
+    InputModes, LocalModes, OptionalActions, Winsize, tcgetattr, tcsetattr, tcsetwinsize,
+};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use crate::types::circuit::Size;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -50,6 +54,19 @@ impl Master {
         // it stays open as long as the `AsyncFd` does and always names the same
         // terminal.
         Ok(Self(unsafe { AsyncFd::register(fd) }?))
+    }
+
+    pub fn window(&self) -> io::Result<Window> {
+        self.0.get_ref().try_clone().map(Window)
+    }
+}
+
+pub struct Window(OwnedFd);
+
+impl Window {
+    pub fn resize(&self, Size { columns, rows }: Size) -> io::Result<()> {
+        let size = Winsize { ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 };
+        Ok(tcsetwinsize(&self.0, size)?)
     }
 }
 

@@ -15,9 +15,10 @@ use std::ops::ControlFlow;
 use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
 use futures_util::sink::SinkExt;
-use nectar::constants::{DO, DONT, IAC, SB, SE, WILL, WONT};
+use nectar::constants::{DO, DONT, IAC, NAWS, SB, SE, WILL, WONT};
 use nectar::event::TelnetEvent;
 use nectar::option::TelnetOption;
+use nectar::subnegotiation::SubnegotiationType;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
@@ -34,9 +35,12 @@ pub enum Error {
 /// Maximum line length accepted from a telnet client.
 const MAX_LINE_LENGTH: usize = 4096;
 
+const LONGEST_KEPT: usize = 6;
+
 #[derive(Debug, Default)]
 pub struct Decode {
-    skipping: bool,
+    window: bool,
+    subnegotiation: Option<Vec<u8>>,
 }
 
 impl tokio_util::codec::Decoder for Decode {
@@ -45,10 +49,13 @@ impl tokio_util::codec::Decoder for Decode {
 
     fn decode(&mut self, buf: &mut BytesMut) -> Result<Option<TelnetEvent>, Self::Error> {
         loop {
-            if self.skipping {
-                self.skipping = !passed_subnegotiation(buf);
-                if self.skipping {
+            if let Some(mut said) = self.subnegotiation.take() {
+                if !ended(&mut said, buf) {
+                    self.subnegotiation = Some(said);
                     return Ok(None);
+                }
+                if let Some(window) = window(&said).filter(|_| self.window) {
+                    return Ok(Some(TelnetEvent::Subnegotiate(window)));
                 }
             }
             let Some(&first) = buf.first() else {
@@ -81,7 +88,7 @@ impl Decode {
             DONT => ControlFlow::Break(negotiation(buf, TelnetEvent::Dont)),
             SB => {
                 buf.advance(2);
-                self.skipping = true;
+                self.subnegotiation = Some(Vec::new());
                 ControlFlow::Continue(())
             }
             _ => {
@@ -92,15 +99,36 @@ impl Decode {
     }
 }
 
-fn passed_subnegotiation(buf: &mut BytesMut) -> bool {
-    if let Some(end) = buf.windows(2).position(|pair| pair == [IAC, SE]) {
-        buf.advance(end + 2);
-        true
-    } else {
-        let keep = usize::from(buf.last() == Some(&IAC));
-        buf.advance(buf.len() - keep);
-        false
+fn ended(said: &mut Vec<u8>, buf: &mut BytesMut) -> bool {
+    loop {
+        let byte = match buf[..] {
+            [IAC, SE, ..] => {
+                buf.advance(2);
+                return true;
+            }
+            [IAC, command, ..] => {
+                buf.advance(2);
+                if command != IAC {
+                    continue;
+                }
+                IAC
+            }
+            [] | [IAC] => return false,
+            [byte, ..] => {
+                buf.advance(1);
+                byte
+            }
+        };
+        if said.len() < LONGEST_KEPT {
+            said.push(byte);
+        }
     }
+}
+
+fn window(said: &[u8]) -> Option<SubnegotiationType> {
+    let &[NAWS, c1, c0, r1, r0] = said else { return None };
+    let (columns, rows) = (u16::from_be_bytes([c1, c0]), u16::from_be_bytes([r1, r0]));
+    Some(SubnegotiationType::WindowSize(columns, rows))
 }
 
 fn negotiation(buf: &mut BytesMut, event: fn(TelnetOption) -> TelnetEvent) -> Option<TelnetEvent> {
@@ -153,6 +181,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         Ok(())
     }
 
+    pub async fn ask_for_window(&mut self) -> Result<(), Error> {
+        self.reader.decoder_mut().window = true;
+        self.writer.send(TelnetEvent::Do(TelnetOption::NAWS)).await?;
+        Ok(())
+    }
+
     /// Handle a telnet negotiation event.
     ///
     /// Accepts `DO ECHO` and `DO SGA` (options the server offered via
@@ -182,6 +216,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             {
                 None
             }
+            TelnetEvent::Will(TelnetOption::NAWS) if self.reader.decoder().window => None,
             TelnetEvent::Do(opt) => Some(TelnetEvent::Wont(*opt)),
             TelnetEvent::Will(opt) => Some(TelnetEvent::Dont(*opt)),
             _ => None,

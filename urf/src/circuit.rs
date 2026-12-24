@@ -31,7 +31,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::types::circuit::{Close, Reason, Received, Sent, Terminal};
+use crate::types::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 
 /// Why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -170,11 +170,23 @@ pub fn pump<IO>(circuit: Circuit, io: IO) -> Pumped
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
+    pump_resized(circuit, io, |_| {})
+}
+
+pub(crate) fn pump_resized<IO>(
+    circuit: Circuit,
+    io: IO,
+    resize: impl Fn(Size) + Send + 'static,
+) -> Pumped
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
+{
     let (from_io, to_io) = tokio::io::split(io);
     let (sender, reader) = circuit.split();
     let hung_up = CancellationToken::new();
     let exited = CancellationToken::new();
-    let outbound = tokio::spawn(pump_outbound(reader, to_io, hung_up.clone())).abort_handle();
+    let outbound =
+        tokio::spawn(pump_outbound(reader, to_io, resize, hung_up.clone())).abort_handle();
     let done = tokio::spawn(pump_inbound(from_io, sender, hung_up.clone(), exited.clone()));
     Pumped { hung_up, exited, done, outbound }
 }
@@ -217,6 +229,7 @@ async fn pump_inbound(
 async fn pump_outbound(
     mut reader: Box<dyn Reader>,
     mut to_io: impl tokio::io::AsyncWrite + Unpin,
+    resize: impl Fn(Size),
     hung_up: CancellationToken,
 ) {
     use tokio::io::AsyncWriteExt;
@@ -226,6 +239,7 @@ async fn pump_outbound(
             Ok(Received::Data(data)) => {
                 taking = taking && to_io.write_all(&data).await.is_ok();
             }
+            Ok(Received::Terminal(Terminal::Size(size))) => resize(size),
             Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
             Ok(Received::Closed(_)) | Err(_) => break,
         }

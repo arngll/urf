@@ -15,6 +15,13 @@ pub enum Received {
 pub enum Terminal {
     Binary(bool),
     LocalEcho(bool),
+    Size(Size),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

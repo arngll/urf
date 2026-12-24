@@ -7,8 +7,9 @@ use std::process::Stdio;
 use tokio::net::UnixStream;
 use tokio::process::Command;
 
-use super::pty::{self, Master};
-use super::{Circuit, Pumped, pump};
+use super::pty::{self, Master, Window};
+use super::{Circuit, Pumped, pump, pump_resized};
+use crate::types::circuit::Size;
 
 pub struct Attachment {
     pub ours: Attached,
@@ -17,7 +18,7 @@ pub struct Attachment {
 
 pub enum Attached {
     Socket(UnixStream),
-    Terminal(Master),
+    Terminal { master: Master, window: Window },
 }
 
 pub enum End {
@@ -37,15 +38,27 @@ impl Attachment {
 
     pub fn terminal(settings: pty::Settings) -> io::Result<Self> {
         let (master, slave) = pty::open(settings)?;
-        Ok(Self { ours: Attached::Terminal(master), program: End::Terminal(slave) })
+        let window = master.window()?;
+        Ok(Self { ours: Attached::Terminal { master, window }, program: End::Terminal(slave) })
     }
 }
 
 impl Attached {
+    pub fn resize(&self, size: Size) -> io::Result<()> {
+        match self {
+            Self::Socket(_) => Ok(()),
+            Self::Terminal { window, .. } => window.resize(size),
+        }
+    }
+
     pub fn pump(self, circuit: Circuit) -> Pumped {
         match self {
             Self::Socket(socket) => pump(circuit, socket),
-            Self::Terminal(master) => pump(circuit, master),
+            Self::Terminal { master, window } => pump_resized(circuit, master, move |size| {
+                if let Err(e) = window.resize(size) {
+                    log::debug!("a terminal keeps its size: {e}");
+                }
+            }),
         }
     }
 }
