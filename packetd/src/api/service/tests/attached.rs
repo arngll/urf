@@ -4,8 +4,8 @@ use tokio::sync::broadcast;
 use urf::circuit::Circuit;
 use urf::dial::SocketPath;
 use urf::packet::{Arrival, Dialing, Handle, Received};
-use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError};
-use urf::session::{Answered, Destinations, Established, Info, Router};
+use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError, Sockets};
+use urf::session::{Destinations, Established, Info, Ringing, Router};
 use urf::transport::{Address, Endpoint, Protocol as Over};
 use urf::types::circuit::{Close, Received as Got};
 use urf::wire::monitor::{self, Event, Seen};
@@ -41,9 +41,11 @@ struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
 
 #[async_trait::async_trait]
 impl Router for Recorder {
-    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
-        let _ = self.0.send((info, circuit));
-        Answered::Transfer
+    async fn route(&self, call: Box<dyn Ringing>) {
+        let info = call.info().clone();
+        if let Ok(circuit) = call.answer().await {
+            let _ = self.0.send((info, circuit));
+        }
     }
 }
 
@@ -66,7 +68,9 @@ impl Attachment {
         let listeners = Listeners::new(&config.station.id, netrom, &destinations);
         let (events, monitor) = broadcast::channel(64);
         let identity = urf::packetd::identity(&config, &listeners);
-        let protocol = Attached::bring_up(control, &at.clone().into(), listeners, identity, events);
+        let sockets =
+            Sockets { control: control.clone(), clients: at.clone().into(), descriptors: None };
+        let protocol = Attached::bring_up(sockets, listeners, identity, events);
         let (arrived, calls) = mpsc::unbounded_channel();
         protocol.listen(Arc::new(Recorder(arrived)));
         until(async || protocol.status().await.is_ok()).await;

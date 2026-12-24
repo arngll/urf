@@ -187,12 +187,12 @@ mod calling {
     use packet_api::v1;
     use tonic::Code;
 
+    use crate::packet::double::example::{ax25_caller as caller, ax25_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received, Unsent};
     use crate::types::port;
     use crate::types::station::testing::id;
     use crate::wire::calls::{Ax25, Bind, Cause, Figures, SequenceNumbers};
-    use crate::wire::link::{Link, Medium};
     use crate::wire::{Settings, State, Via, ax25};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -208,20 +208,6 @@ mod calling {
 
     fn ip() -> Settings<ax25::Setting> {
         Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::IP)]).unwrap()
-    }
-
-    pub(super) fn established() -> ax25::Established {
-        ax25::Established {
-            remote: id("W1AW-5"),
-            local: id("KZ2X-7"),
-            via: Via::DIRECT,
-            effective: ax25::Effective {
-                pid: 0xCC,
-                ..ax25::testing::effective(ax25::Version::V2_0)
-            },
-            largest_packet: 300,
-            link: Link { port: vhf(), medium: Medium::Wire, bit_rate: 1200, largest_frame: 256 },
-        }
     }
 
     fn name() -> ax25::Name {
@@ -424,19 +410,6 @@ mod calling {
         ));
     }
 
-    pub(super) fn caller() -> ax25::Caller {
-        ax25::Caller {
-            remote: id("W1AW-5"),
-            local: id("KZ2X-7"),
-            via: Via::DIRECT,
-            link: established().link,
-            version: Some(ax25::Version::V2_0),
-            rides_link: true,
-            pid: ax25::ClientPid::IP,
-            behind: Via::DIRECT,
-        }
-    }
-
     async fn rung(
         recorder: &Recorder,
         client: &Handle,
@@ -594,13 +567,13 @@ mod netrom_calls {
     use bytes::Bytes;
     use packet_api::v1;
 
+    use crate::packet::double::example::{
+        netrom_caller as caller, netrom_established as established,
+    };
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
-    use crate::types::port;
     use crate::types::station::testing::id;
-    use crate::wire::ax25::NeighborLinked;
     use crate::wire::calls::{Bind, Cause, Netrom};
-    use crate::wire::link::{Link, Medium};
     use crate::wire::station::Identity;
     use crate::wire::{Bounded, Local, Settings, netrom};
 
@@ -631,26 +604,6 @@ mod netrom_calls {
             user: id("G4KLX-5"),
             through: None,
             options: Settings::new(vec![n2(5)]).unwrap(),
-        }
-    }
-
-    fn through() -> NeighborLinked {
-        let link = Link {
-            port: port::Name::parse("vhf").unwrap(),
-            medium: Medium::Wire,
-            bit_rate: 1200,
-            largest_frame: 256,
-        };
-        NeighborLinked { neighbor: id("N0CALL"), link }
-    }
-
-    pub(super) fn established() -> netrom::Established {
-        netrom::Established {
-            remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
-            local: netrom::Address { node: id("KZ2X"), user: id("KZ2X-3") },
-            window: 4,
-            largest_packet: 32_639,
-            through: through(),
         }
     }
 
@@ -769,15 +722,6 @@ mod netrom_calls {
         ));
     }
 
-    pub(super) fn caller() -> netrom::Caller {
-        netrom::Caller {
-            remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
-            local: id("KZ2X-3"),
-            window: 4,
-            through: through(),
-        }
-    }
-
     #[tokio::test]
     async fn a_netrom_ring_answered_is_recorded_and_its_circuit_carries() {
         let (double, recorder) = Double::recording();
@@ -813,15 +757,13 @@ mod rose_calls {
     use packet_api::v1::ErrorReason;
 
     use crate::codec::rose::packet::InterruptData;
+    use crate::packet::double::example::{rose_caller, rose_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
-    use crate::types::port;
     use crate::types::rose::Address;
     use crate::types::station::testing::id;
-    use crate::wire::ax25::NeighborLinked;
     use crate::wire::calls::{Bind, Cause, Figures, Rose};
-    use crate::wire::link::{Link, Medium};
-    use crate::wire::rose::{self, Digipeaters, Identifiers, Path, Station, UserData};
+    use crate::wire::rose::{self, Digipeaters, Identifiers, Station, UserData};
     use crate::wire::station::Identity;
     use crate::wire::{Settings, rose::Node};
 
@@ -850,26 +792,6 @@ mod rose_calls {
     fn name() -> rose::Name {
         let Station { address, ax25 } = at("2403110100");
         rose::Name { address, ax25: Some(ax25), identifiers: Identifiers::new([0xCC]) }
-    }
-
-    fn through() -> NeighborLinked {
-        let link = Link {
-            port: port::Name::parse("vhf").unwrap(),
-            medium: Medium::Wire,
-            bit_rate: 1200,
-            largest_frame: 256,
-        };
-        NeighborLinked { neighbor: id("W1AW"), link }
-    }
-
-    pub(super) fn established() -> rose::Established {
-        rose::Established {
-            remote: at("2403110200").into(),
-            local: at("2403110100").into(),
-            lci: 1,
-            largest_packet: 32_639,
-            through: through(),
-        }
     }
 
     fn user_data() -> UserData {
@@ -929,16 +851,7 @@ mod rose_calls {
         recorder.identity_as(identity());
         let client = client(double).await;
         let mut endpoint = bound(&recorder, &client).await;
-        let caller = rose::Caller {
-            remote: at("2403110200").into(),
-            local: at("2403110100").into(),
-            via: Path::DIRECT,
-            called_via: Path::DIRECT,
-            through: through(),
-            lci: crate::codec::rose::packet::Lci::try_from(9).unwrap(),
-            random_number: Some(0x01A5),
-            user_data: user_data(),
-        };
+        let caller = rose_caller();
         recorder.rose_rings(0, caller.clone());
         let arrival = tokio::time::timeout(WAIT, endpoint.next()).await.unwrap();
         let Some(Arrival::Ring(mut rung)) = arrival else { panic!("a ring") };

@@ -17,7 +17,7 @@ use urf::circuit::{self, Circuit, Sender};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::packetd::ProtocolError;
-use urf::session::{Answered, Established, Info, Router};
+use urf::session::{Established, Info, Ringing, Router};
 use urf::transport::{Address, CircuitId, Endpoint, Protocol};
 use urf::types::circuit::{Close, Received, Sent};
 use urf::types::message;
@@ -287,6 +287,26 @@ struct Line {
     rng: Mutex<StdRng>,
 }
 
+struct Call {
+    info: Info,
+    far_end: Circuit,
+}
+
+#[async_trait::async_trait]
+impl Ringing for Call {
+    fn info(&self) -> &Info {
+        &self.info
+    }
+
+    async fn answer(self: Box<Self>) -> Result<Circuit, urf::packetd::NotConnected> {
+        Ok(self.far_end)
+    }
+
+    async fn hand(self: Box<Self>) -> Result<std::os::fd::OwnedFd, urf::packet::Error> {
+        Err(urf::packet::Gone::Ended.into())
+    }
+}
+
 impl Line {
     async fn dial(self: Arc<Self>, endpoint: Endpoint) -> Result<Established, ProtocolError> {
         let (dst, protocol) = match &endpoint {
@@ -322,9 +342,7 @@ impl Line {
             service: None,
         };
         let far = far.clone();
-        tokio::spawn(async move {
-            let _: Answered = far.route(info, far_end).await;
-        });
+        tokio::spawn(async move { far.route(Box::new(Call { info, far_end })).await });
         Ok(Established { id: CircuitId(call), protocol, port: None, circuit: near })
     }
 
@@ -509,12 +527,11 @@ async fn their_sid(circuit: &mut Circuit) -> Option<urf::mail::fbb::sid::SidFlag
 
 #[async_trait::async_trait]
 impl Router for Answerer {
-    async fn route(&self, info: Info, mut circuit: Circuit) -> Answered {
-        let Some(caller) = info.user else {
-            circuit.disconnect();
-            return Answered::Refused;
-        };
-        if info.local == Address::Station(self.abtp) {
+    async fn route(&self, call: Box<dyn Ringing>) {
+        let Some(caller) = call.info().user else { return };
+        let at_abtp = call.info().local == Address::Station(self.abtp);
+        let mut circuit = call.answer().await.unwrap();
+        if at_abtp {
             let answering = urf::mail::forward::abtp::Answering {
                 forward: &self.forward,
                 identity: &self.identity,
@@ -526,7 +543,6 @@ impl Router for Answerer {
         } else {
             self.bbs(caller, circuit).await;
         }
-        Answered::Transfer
     }
 }
 

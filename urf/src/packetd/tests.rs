@@ -7,9 +7,17 @@ use packet_api::v1::bind_request;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
-use crate::packet::double::{Double, Recorder, serve_at, serve_control};
-use crate::transport::{Endpoint, Port};
-use crate::types::circuit::Received;
+use crate::packet::double::example::{
+    ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
+    netrom_established, rose_caller, rose_established,
+};
+use crate::packet::double::{
+    Double, Recorder, connection, serve_at, serve_control, serve_descriptors,
+};
+use crate::packet::{Handed, Rung};
+use crate::session::Ringing;
+use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
+use crate::types::circuit::{Close, Received};
 use crate::types::rose::Address;
 use crate::wire::rose;
 use crate::wire::station::{Identity as StationIdentity, Routes};
@@ -43,11 +51,18 @@ fn listeners() -> Listeners {
     Listeners::new(&id("N7LEM"), None, &destinations)
 }
 
-async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
+async fn serving(double: Double) -> (tempfile::TempDir, Sockets) {
     let dir = tempfile::tempdir().unwrap();
-    let control = crate::dial::SocketPath::new(dir.path().join("control.sock")).unwrap();
+    let socket = |name| crate::dial::SocketPath::new(dir.path().join(name)).unwrap();
+    let (control, descriptors) = (socket("control.sock"), socket("descriptors.sock"));
     serve_control(double.clone(), &control).await;
-    let address = serve_at(double).await;
+    serve_descriptors(double.clone(), &descriptors);
+    let clients = serve_at(double).await;
+    (dir, Sockets { control, clients, descriptors: Some(descriptors) })
+}
+
+async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
+    let (dir, sockets) = serving(double).await;
     let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
     let destinations = crate::session::Destinations::from_config(&config).unwrap();
@@ -55,7 +70,7 @@ async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
     let listeners = Listeners::new(&config.station.id, node, &destinations);
     let identity = identity(&config, &listeners);
     let monitor = broadcast::channel(4).0;
-    let protocol = Protocol::bring_up(&control, &address, listeners, identity, monitor);
+    let protocol = Protocol::bring_up(sockets, listeners, identity, monitor);
     (dir, protocol)
 }
 
@@ -88,15 +103,12 @@ async fn a_station_whose_own_identity_names_no_netrom_node_listens_at_no_netrom_
     let (double, packetd) = Double::recording();
     packetd.neighbors_as(Vec::new());
     packetd.routes_as(Routes::default());
-    let dir = tempfile::tempdir().unwrap();
-    let control = crate::dial::SocketPath::new(dir.path().join("control.sock")).unwrap();
-    serve_control(double.clone(), &control).await;
-    let address = serve_at(double).await;
+    let (_dir, sockets) = serving(double).await;
     let kdl = "station { id \"N7LEM\" }\nport \"vhf\" { address \"N7LEM-1\" }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
     let identity = identity(&config, &listeners());
     let monitor = broadcast::channel(4).0;
-    let protocol = Protocol::bring_up(&control, &address, listeners(), identity, monitor);
+    let protocol = Protocol::bring_up(sockets, listeners(), identity, monitor);
     protocol.listen(Arc::new(NobodyHome));
     let steps = stepped(&packetd, "start_ports", 1).await;
     assert_eq!(steps, ["configure", "serve_clients", "register", "bind", "start_ports"]);
@@ -190,10 +202,199 @@ struct NobodyHome;
 
 #[async_trait::async_trait]
 impl session::Router for NobodyHome {
-    async fn route(&self, _: session::Info, circuit: crate::circuit::Circuit) -> session::Answered {
-        circuit.disconnect();
-        session::Answered::Refused
+    async fn route(&self, _: Box<dyn Ringing>) {}
+}
+
+struct Asked(mpsc::UnboundedSender<Box<dyn Ringing>>);
+
+#[async_trait::async_trait]
+impl session::Router for Asked {
+    async fn route(&self, call: Box<dyn Ringing>) {
+        let _ = self.0.send(call);
     }
+}
+
+struct Answering {
+    _dir: tempfile::TempDir,
+    packetd: Recorder,
+    calls: mpsc::UnboundedReceiver<Box<dyn Ringing>>,
+    protocol: Protocol,
+}
+
+impl Answering {
+    async fn new() -> Self {
+        let (double, packetd) = Double::recording();
+        packetd.neighbors_as(Vec::new());
+        packetd.routes_as(Routes::default());
+        let (_dir, protocol) = brought_up(double).await;
+        let (asked, calls) = mpsc::unbounded_channel();
+        protocol.listen(Arc::new(Asked(asked)));
+        stepped(&packetd, "start_ports", 1).await;
+        Self { _dir, packetd, calls, protocol }
+    }
+
+    async fn ringing(&mut self) -> Box<dyn Ringing> {
+        soon(self.calls.recv()).await.expect("the router is asked")
+    }
+}
+
+async fn soon<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(WAIT, what).await.expect("in time")
+}
+
+async fn until(holds: impl Fn() -> bool) {
+    soon(async {
+        while !holds() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+fn w1aw_5(info: &session::Info) {
+    assert_eq!(
+        (&info.remote, &info.local, info.user, info.protocol, &info.port),
+        (
+            &Called::Station(id("W1AW-5")),
+            &Called::Station(id("KZ2X-7")),
+            None,
+            Over::Ax25,
+            &Some(vhf())
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_router_is_asked_about_a_call_before_it_is_answered() {
+    let mut station = Answering::new().await;
+    station.packetd.circuits_as(Some(ax25_established()));
+    station.packetd.rings(0, ax25_caller());
+    let call = station.ringing().await;
+    w1aw_5(call.info());
+    assert_eq!(station.packetd.answers(), []);
+    let mut circuit = soon(call.answer()).await.unwrap();
+    station.packetd.send_on(0, Bytes::from_static(b"in"));
+    assert_eq!(soon(circuit.recv()).await, Ok(Received::Data(Bytes::from_static(b"in"))));
+    assert_eq!(station.packetd.answers().len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_the_router_leaves_is_rejected_and_not_answered() {
+    let mut station = Answering::new().await;
+    station.packetd.rings(0, ax25_caller());
+    drop(station.ringing().await);
+    until(|| station.packetd.rejects().len() == 1).await;
+    assert_eq!(station.packetd.answers(), []);
+}
+
+async fn handed_over(call: Box<dyn Ringing>) -> (Handle, Rung<crate::wire::calls::Ax25>) {
+    let connection = soon(call.hand()).await.unwrap();
+    let (client, handed) = soon(Handle::handed(connection)).await.unwrap();
+    let Handed::Ax25(rung) = handed else { panic!("{handed:?} is not an AX.25 call") };
+    (client, rung)
+}
+
+#[tokio::test]
+async fn a_call_is_handed_over_and_answered_by_whoever_has_its_connection() {
+    let mut station = Answering::new().await;
+    station.packetd.circuits_as(Some(ax25_established()));
+    station.packetd.rings(0, ax25_caller());
+    let (_client, mut rung) = handed_over(station.ringing().await).await;
+    assert_eq!(rung.caller(), &ax25_caller());
+    assert_eq!((station.packetd.answers(), station.packetd.rejects()), (vec![], vec![]));
+    soon(rung.answer(crate::wire::Settings::default())).await.unwrap();
+}
+
+#[tokio::test]
+async fn calls_are_handed_over_after_packetd_restarts() {
+    let mut station = Answering::new().await;
+    station.packetd.end_registration();
+    stepped(&station.packetd, "start_ports", 2).await;
+    station.packetd.rings(1, ax25_caller());
+    let (_client, rung) = handed_over(station.ringing().await).await;
+    assert_eq!(rung.caller(), &ax25_caller());
+}
+
+#[tokio::test]
+async fn a_refused_hand_over_says_why_and_rejects_the_call() {
+    let mut station = Answering::new().await;
+    station.packetd.refuse_hands(Some(packet_api::v1::ErrorReason::NoRoom));
+    station.packetd.rings(0, ax25_caller());
+    let refused = soon(station.ringing().await.hand()).await.unwrap_err();
+    assert_eq!(refused.reason(), Some(packet_api::v1::ErrorReason::NoRoom));
+    until(|| station.packetd.rejects().len() == 1).await;
+    assert_eq!(station.packetd.answers(), []);
+    assert_eq!(station.protocol.ports().len(), 2);
+}
+
+async fn took(handed: crate::wire::calls::HandedCall, packetd: &Recorder, double: Double) -> Taken {
+    packetd.circuits_as(Some(ax25_established()));
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    packetd.rose_circuits_as(Some(rose_established()));
+    let monitor = broadcast::channel(4).0;
+    soon(Taken::answer(connection(double, Some(handed)), monitor)).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double.clone()).await;
+    w1aw_5(&taken.info);
+    let info = took(handed_netrom(netrom_caller()), &packetd, double.clone()).await.info;
+    assert_eq!(
+        (info.remote, info.local, info.user, info.protocol, info.port),
+        (
+            Called::Station(id("N0CALL")),
+            Called::Station(id("KZ2X-3")),
+            Some(id("G4KLX")),
+            Over::Netrom,
+            None
+        )
+    );
+    let info = took(handed_rose(rose_caller()), &packetd, double).await.info;
+    let number = |digits| Called::X121(Address::parse(digits).unwrap());
+    assert_eq!(
+        (info.remote, info.local, info.user, info.protocol, info.port),
+        (number("2403110200"), number("2403110100"), Some(id("IP")), Over::Rose, None)
+    );
+    assert_eq!(packetd.answers().len(), 3);
+}
+
+#[tokio::test]
+async fn the_client_a_call_came_on_places_calls_and_lists_packetds_ports() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    assert_eq!(
+        taken.protocol.ports().values().map(|port| port.name.clone()).collect::<Vec<_>>(),
+        [vhf(), port::Name::local()]
+    );
+    let endpoint = Endpoint::Netrom { dst: id("N0CALL"), user: id("W1AW-10") };
+    let placed = soon(taken.protocol.connect(endpoint)).await.unwrap();
+    assert_eq!(placed.protocol, Over::Netrom);
+    assert_eq!(packetd.netrom_connects().len(), 1);
+}
+
+#[tokio::test]
+async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
+    let (double, packetd) = Double::recording();
+    let mut taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    assert!(!taken.over.is_cancelled());
+    taken.circuit.disconnect();
+    soon(taken.over.cancelled()).await;
+    assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
+    assert_eq!(soon(taken.circuit.recv()).await, Ok(Received::Closed(Close::normal())));
+}
+
+#[tokio::test]
+async fn a_connection_that_carries_no_call_is_not_answered() {
+    let (double, packetd) = Double::recording();
+    let refused = Taken::answer(connection(double, None), broadcast::channel(4).0).await;
+    assert_eq!(
+        refused.err().map(|why| why.to_string()),
+        Some("packetd's answer does not parse: handed: is absent".to_owned())
+    );
+    assert_eq!(packetd.answers(), []);
 }
 
 fn rose_node(address: &str, far_ends: rose::FarEnds) -> StationIdentity {
@@ -223,7 +424,7 @@ async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     let address = serve_at(Double { called: Some(called), ..double }).await;
     let handle = Handle::register(dial(&address)).await.unwrap();
     let every = Duration::from_millis(10);
-    let at = listening::At { handle, router: Arc::new(NobodyHome) };
+    let at = listening::At { handle, router: Arc::new(NobodyHome), descriptors: None };
     let (opening, _opened) = listening::opening();
     let following = tokio::spawn(listening::follow_rose(at, listeners(), every, opening));
     let bound = async |names: usize| {

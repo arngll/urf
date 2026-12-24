@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+pub mod example;
+
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;

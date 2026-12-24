@@ -9,17 +9,19 @@ use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::packet_client::PacketClient;
 
-use super::{calling, netrom_calls, rose_calls};
-use crate::codec::rose::packet::Lci;
+use super::{netrom_calls, rose_calls};
 use crate::dial::SocketPath;
+use crate::packet::double::example::{
+    ax25_caller, ax25_established, handed_ax25, netrom_caller, rose_caller, rose_established,
+};
 use crate::packet::double::{self, Double, Recorder};
 use crate::packet::{
     Arrival, Calls, DescriptorSocket, Endpoint, Error, Gone, Handed, Handle, NotConnected,
     Received, Rung,
 };
 use crate::types::station::testing::id;
-use crate::wire::calls::{Ax25, Bind, HandedCall, Netrom, Ring, Ringing, Rose};
-use crate::wire::{Settings, Via, ax25, netrom, rose, status};
+use crate::wire::calls::{Ax25, Bind, Netrom, Rose};
+use crate::wire::{Settings, ax25, netrom, rose, status};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -65,21 +67,7 @@ async fn rung<P: Calls>(endpoint: &mut Endpoint<P>) -> Rung<P> {
 }
 
 fn calling_from(remote: &str) -> ax25::Caller {
-    ax25::Caller { remote: id(remote), ..calling::caller() }
-}
-
-fn rose_caller() -> rose::Caller {
-    let established = rose_calls::established();
-    rose::Caller {
-        remote: established.remote,
-        local: established.local,
-        via: Via::DIRECT,
-        called_via: Via::DIRECT,
-        through: established.through,
-        lci: Lci::try_from(9).unwrap(),
-        random_number: Some(0x01A5),
-        user_data: rose::UserData::new(Bytes::from_static(&[0xCC, 1, 2])).unwrap(),
-    }
+    ax25::Caller { remote: id(remote), ..ax25_caller() }
 }
 
 async fn taken(connection: OwnedFd) -> (Handle, Handed) {
@@ -95,9 +83,9 @@ async fn taken_ax25(connection: OwnedFd) -> (Handle, Rung<Ax25>) {
 #[tokio::test]
 async fn a_call_handed_over_is_answered_on_the_connection_passed_and_carries() {
     let served = Served::new().await;
-    served.recorder.circuits_as(Some(calling::established()));
+    served.recorder.circuits_as(Some(ax25_established()));
     let mut endpoint = served.bound_ax25().await;
-    served.recorder.rings(0, calling::caller());
+    served.recorder.rings(0, ax25_caller());
     let mut ringing = rung(&mut endpoint).await;
     let descriptors = served.descriptor_socket().await;
     let connection = soon(descriptors.hand(&mut ringing)).await.unwrap();
@@ -113,7 +101,7 @@ async fn a_call_handed_over_is_answered_on_the_connection_passed_and_carries() {
     drop(ringing);
 
     let (_client, mut rung) = taken_ax25(connection).await;
-    assert_eq!(rung.caller(), &calling::caller());
+    assert_eq!(rung.caller(), &ax25_caller());
     let mut circuit = soon(rung.answer(Settings::default())).await.unwrap();
     served.recorder.send_on(0, Bytes::from_static(b"in"));
     assert_eq!(soon(circuit.recv()).await, Received::Packet(Bytes::from_static(b"in")));
@@ -127,19 +115,19 @@ async fn a_netrom_call_is_handed_over_as_a_netrom_call() {
     served.recorder.identity_as(netrom_calls::kz2x());
     let name = netrom::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() };
     let mut endpoint = served.bound::<Netrom>(name).await;
-    served.recorder.netrom_rings(0, netrom_calls::caller());
+    served.recorder.netrom_rings(0, netrom_caller());
     let mut ringing = rung(&mut endpoint).await;
     let descriptors = served.descriptor_socket().await;
     let (_client, handed) = taken(soon(descriptors.hand(&mut ringing)).await.unwrap()).await;
     let Handed::Netrom(rung) = handed else { panic!("{handed:?} is not a NET/ROM call") };
-    assert_eq!(rung.caller(), &netrom_calls::caller());
+    assert_eq!(rung.caller(), &netrom_caller());
 }
 
 #[tokio::test]
 async fn a_rose_call_is_handed_over_as_a_rose_call_with_its_user_data() {
     let served = Served::new().await;
     served.recorder.identity_as(rose_calls::identity());
-    let local = rose_calls::established().local;
+    let local = rose_established().local;
     let name = rose::Name::new(rose::Station { address: local.address, ax25: local.ax25.unwrap() });
     let mut endpoint = served.bound::<Rose>(name).await;
     served.recorder.rose_rings(0, rose_caller());
@@ -170,23 +158,23 @@ async fn two_calls_handed_over_at_once_are_each_matched_to_their_connection() {
 #[tokio::test]
 async fn a_call_whose_hand_over_is_refused_can_still_be_answered() {
     let served = Served::new().await;
-    served.recorder.circuits_as(Some(calling::established()));
+    served.recorder.circuits_as(Some(ax25_established()));
     served.recorder.refuse_hands(Some(ErrorReason::NoRoom));
     let mut endpoint = served.bound_ax25().await;
-    served.recorder.rings(0, calling::caller());
+    served.recorder.rings(0, ax25_caller());
     let mut ringing = rung(&mut endpoint).await;
     let descriptors = served.descriptor_socket().await;
     let refused = soon(descriptors.hand(&mut ringing)).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::NoRoom));
     let circuit = soon(ringing.answer(Settings::default())).await.unwrap();
-    assert_eq!(circuit.established(), &calling::established());
+    assert_eq!(circuit.established(), &ax25_established());
 }
 
 #[tokio::test]
 async fn a_descriptor_socket_ends_with_the_registration_it_was_connected_for() {
     let served = Served::new().await;
     let mut endpoint = served.bound_ax25().await;
-    served.recorder.rings(0, calling::caller());
+    served.recorder.rings(0, ax25_caller());
     let mut ringing = rung(&mut endpoint).await;
     let descriptors = served.descriptor_socket().await;
     served.recorder.end_registration();
@@ -194,20 +182,15 @@ async fn a_descriptor_socket_ends_with_the_registration_it_was_connected_for() {
     assert!(matches!(ended, Error::Gone(Gone::Ended)), "{ended:?}");
 }
 
-fn ring() -> HandedCall {
-    let ringing = Ringing::new(Bytes::from_static(b"ringing"));
-    HandedCall::Ax25(Ring { ringing, number: 7, caller: calling::caller() })
-}
-
 #[tokio::test]
 async fn a_connection_carrying_a_call_registers_one_client() {
     let (double, _) = Double::recording();
-    let connection = double::connection(double, Some(ring()));
+    let connection = double::connection(double, Some(handed_ax25(ax25_caller())));
     let channel = crate::dial::over(crate::handover::stream(connection).unwrap());
     let mut client = PacketClient::new(channel);
     let mut registration = client.register(v1::RegisterRequest {}).await.unwrap().into_inner();
     let registered = registration.message().await.unwrap().unwrap();
-    assert_eq!(registered.handed, Some(ring().into()));
+    assert_eq!(registered.handed, Some(handed_ax25(ax25_caller()).into()));
     let refused = client.register(v1::RegisterRequest {}).await.unwrap_err();
     assert_eq!(status::reason(&refused), Some(ErrorReason::AlreadyOpen));
 }
