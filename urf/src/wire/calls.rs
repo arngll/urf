@@ -193,6 +193,39 @@ pub enum ListenEvent<P: Protocol> {
     Unanswered(Ringing<P>),
     Abandoned(Ringing<P>, Cause<P::Ended>),
     Refused(P::Caller),
+    Handed(Ringing<P>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HandedCall {
+    Ax25(Ring<Ax25>),
+    Netrom(Ring<Netrom>),
+    Rose(Ring<Rose>),
+}
+
+impl TryFrom<v1::HandedCall> for HandedCall {
+    type Error = Malformed;
+
+    fn try_from(handed: v1::HandedCall) -> Result<Self, Malformed> {
+        use v1::handed_call::Ring as R;
+        Ok(match handed.ring.ok_or_else(|| Malformed::absent("ring"))? {
+            R::Ax25(ring) => Self::Ax25(required(Some(ring), "ax25")?),
+            R::Netrom(ring) => Self::Netrom(required(Some(ring), "netrom")?),
+            R::Rose(ring) => Self::Rose(required(Some(ring), "rose")?),
+        })
+    }
+}
+
+impl From<HandedCall> for v1::HandedCall {
+    fn from(handed: HandedCall) -> Self {
+        use v1::handed_call::Ring as R;
+        let ring = match handed {
+            HandedCall::Ax25(ring) => R::Ax25(ring.into()),
+            HandedCall::Netrom(ring) => R::Netrom(ring.into()),
+            HandedCall::Rose(ring) => R::Rose(ring.into()),
+        };
+        Self { ring: Some(ring) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -581,6 +614,7 @@ macro_rules! calls {
                         required(call.cause, "abandoned.cause")?,
                     ),
                     E::Refused(call) => Self::Refused(required(call.caller, "refused.caller")?),
+                    E::Handed(call) => Self::Handed(required(call.ringing, "handed.ringing")?),
                 })
             },
             |event| {
@@ -599,6 +633,9 @@ macro_rules! calls {
                     }),
                     ListenEvent::Refused(caller) => {
                         E::Refused(v1::$wire::Refused { caller: Some(caller.into()) })
+                    }
+                    ListenEvent::Handed(ringing) => {
+                        E::Handed(v1::$wire::Handed { ringing: Some(ringing.into()) })
                     }
                 };
                 Self { event: Some(event) }

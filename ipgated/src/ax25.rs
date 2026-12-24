@@ -193,7 +193,10 @@ impl Side {
                 self.ring(rung);
                 None
             }
-            Arrival::Unanswered(_) | Arrival::Abandoned(..) | Arrival::Refused(_) => None,
+            Arrival::Unanswered(_)
+            | Arrival::Abandoned(..)
+            | Arrival::Refused(_)
+            | Arrival::Handed(_) => None,
         }
     }
 

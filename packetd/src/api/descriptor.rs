@@ -90,7 +90,7 @@ descriptors!(Endpoint, Dialed, Ringing, Circuit);
 const INSTANCE: usize = 16;
 const BODY: usize = INSTANCE + 1 + 1 + 8 + 8;
 const TAG: usize = 16;
-const LENGTH: usize = BODY + TAG;
+pub(super) const LENGTH: usize = BODY + TAG;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Names {

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::metadata::MetadataMap;
@@ -13,10 +14,16 @@ use super::descriptor::{Descriptor, Minter, Names};
 use super::{Number, Refused};
 use crate::sync::{Mutex, MutexGuard};
 
+#[derive(Default)]
+struct Live {
+    ended: CancellationToken,
+    descriptors: Option<Arc<UnixStream>>,
+}
+
 struct Table {
     minter: Minter,
     last: Number,
-    clients: BTreeMap<Number, CancellationToken>,
+    clients: BTreeMap<Number, Live>,
 }
 
 impl Table {
@@ -54,10 +61,17 @@ pub(crate) struct Handle(Arc<Shared>);
 pub(crate) struct Registration {
     number: Number,
     client: Client,
+    ended: CancellationToken,
     clients: Handle,
 }
 
 pub(crate) struct Contact {
+    client: Number,
+    ended: CancellationToken,
+    clients: Handle,
+}
+
+pub(crate) struct DescriptorSocket {
     client: Number,
     ended: CancellationToken,
     clients: Handle,
@@ -82,16 +96,33 @@ impl Handle {
     pub(crate) fn register(&self) -> Registration {
         let mut table = self.table();
         let number = table.next_number();
-        table.clients.insert(number, CancellationToken::new());
-        Registration { number, client: table.minter.client(number), clients: self.clone() }
+        let live = Live::default();
+        let ended = live.ended.clone();
+        table.clients.insert(number, live);
+        Registration { number, client: table.minter.client(number), ended, clients: self.clone() }
     }
 
     pub(crate) fn contact(&self, metadata: &MetadataMap) -> Result<Contact, Refused> {
         let client = client_in(metadata)?;
         let table = self.table();
         let client = table.minter.client_named(&client)?;
-        let ended = table.clients.get(&client).ok_or(Refused::NotRegistered)?.clone();
+        let ended = table.clients.get(&client).ok_or(Refused::NotRegistered)?.ended.clone();
         Ok(Contact { client, ended, clients: self.clone() })
+    }
+
+    pub(crate) fn passes_descriptors(
+        &self,
+        client: &Client,
+        socket: Arc<UnixStream>,
+    ) -> Result<DescriptorSocket, Refused> {
+        let mut table = self.table();
+        let client = table.minter.client_named(client)?;
+        let live = table.clients.get_mut(&client).ok_or(Refused::NotRegistered)?;
+        if live.descriptors.is_some() {
+            return Err(Refused::AlreadyOpen);
+        }
+        live.descriptors = Some(socket);
+        Ok(DescriptorSocket { client, ended: live.ended.clone(), clients: self.clone() })
     }
 
     pub(crate) fn issue(&self, owner: Number) -> Result<Names, Refused> {
@@ -107,14 +138,35 @@ impl Registration {
     pub(crate) fn client(&self) -> &Client {
         &self.client
     }
+
+    pub(crate) fn number(&self) -> Number {
+        self.number
+    }
+
+    pub(crate) fn ended(&self) -> CancellationToken {
+        self.ended.clone()
+    }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        if let Some(ended) = self.clients.table().clients.remove(&self.number) {
-            ended.cancel();
-        }
+        drop(self.clients.table().clients.remove(&self.number));
+        self.ended.cancel();
         let _ = self.clients.0.ended.send(self.number);
+    }
+}
+
+impl DescriptorSocket {
+    pub(crate) async fn ended(&self) {
+        self.ended.cancelled().await;
+    }
+}
+
+impl Drop for DescriptorSocket {
+    fn drop(&mut self) {
+        if let Some(live) = self.clients.table().clients.get_mut(&self.client) {
+            live.descriptors = None;
+        }
     }
 }
 
@@ -129,6 +181,12 @@ impl Contact {
 
     pub(crate) fn ended(&self) -> CancellationToken {
         self.ended.clone()
+    }
+
+    pub(crate) fn descriptor_socket(&self) -> Result<Arc<UnixStream>, Refused> {
+        let table = self.clients.table();
+        let live = table.clients.get(&self.client).ok_or(Refused::NotRegistered)?;
+        live.descriptors.clone().ok_or(Refused::NoDescriptorSocket)
     }
 }
 

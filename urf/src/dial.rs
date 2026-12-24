@@ -5,12 +5,15 @@
 //! scheme and a host, so attaching cannot fail for lack of one.
 
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
+
+const UNIX_URI: &str = "http://unix.socket";
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum Malformed {
@@ -46,7 +49,7 @@ impl Address {
         match self {
             Self::Tcp { scheme, authority } => Endpoint::from(Self::tcp_uri(scheme, authority)),
             // Nothing uses this URI, but HTTP/2 requires an authority.
-            Self::Unix(_) => Endpoint::from_static("http://unix.socket"),
+            Self::Unix(_) => Endpoint::from_static(UNIX_URI),
         }
     }
 }
@@ -154,6 +157,15 @@ pub async fn dial(address: &Address) -> Result<Channel, Error> {
         Address::Tcp { .. } => endpoint.connect().await,
         Address::Unix(path) => endpoint.connect_with_connector(packet(path.clone())).await,
     }
+}
+
+pub async fn over(stream: UnixStream) -> Result<Channel, Error> {
+    let mut stream = Some(TokioIo::new(stream));
+    let connector = tower::service_fn(move |_: Uri| {
+        let taken = stream.take().ok_or_else(|| io::Error::from(io::ErrorKind::NotConnected));
+        std::future::ready(taken)
+    });
+    Endpoint::from_static(UNIX_URI).connect_with_connector(connector).await
 }
 
 pub fn dial_lazy(address: &Address) -> Channel {

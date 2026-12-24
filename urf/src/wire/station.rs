@@ -8,7 +8,8 @@ use packet_api::v1;
 
 use super::arngll::EndpointStatus as ArngllEndpoint;
 use super::calls::{
-    Ax25, CircuitStatus, DialedStatus, EndpointStatus, Netrom, Offered, RingingStatus, Rose,
+    Ax25, CircuitStatus, DialedStatus, EndpointStatus, HandedCall, Netrom, Offered, RingingStatus,
+    Rose,
 };
 use super::link::{Mode, Port};
 use super::{
@@ -77,10 +78,11 @@ fn instance(field: &str, bytes: &[u8]) -> Result<Instance, Malformed> {
         .map_err(|_| Malformed::new(field, format!("{} bytes is not {INSTANCE}", bytes.len())))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Registered {
     pub client: Client,
     pub instance: Instance,
+    pub handed: Option<HandedCall>,
 }
 
 impl TryFrom<v1::RegisterReply> for Registered {
@@ -90,6 +92,7 @@ impl TryFrom<v1::RegisterReply> for Registered {
         Ok(Self {
             client: required(reply.client, "client")?,
             instance: instance("instance", &reply.instance)?,
+            handed: optional(reply.handed, "handed")?,
         })
     }
 }
@@ -99,6 +102,7 @@ impl From<Registered> for v1::RegisterReply {
         Self {
             client: Some(registered.client.into()),
             instance: Bytes::copy_from_slice(&registered.instance.0),
+            handed: registered.handed.map(Into::into),
         }
     }
 }

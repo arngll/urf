@@ -4,6 +4,7 @@ mod circuit;
 mod control;
 mod dialing;
 mod endpoint;
+mod handing;
 #[cfg(feature = "kdl")]
 pub mod identity;
 mod monitor;
@@ -25,10 +26,12 @@ pub use circuit::{Circuit, Closed, Received, Unsent, Writer};
 pub use control::Control;
 pub use dialing::{Dialing, NotConnected, Step};
 pub use endpoint::{Arrival, Endpoint, Rung};
+pub use handing::{DescriptorSocket, Handed};
 pub use monitor::Monitor;
 pub use protocols::{Binds, Calls};
 
 use crate::retry::Backoff;
+use crate::wire::calls::HandedCall;
 use crate::wire::station::{Client, Registered};
 use crate::wire::{Malformed, status};
 use protocols::{Line, Named};
@@ -136,11 +139,11 @@ pub struct Registration {
 }
 
 impl Registration {
-    async fn open(channel: &Channel, generation: u64) -> Result<Self, Error> {
+    async fn open(channel: &Channel, generation: u64) -> Result<(Self, Option<HandedCall>), Error> {
         let mut stream =
             PacketClient::new(channel.clone()).register(v1::RegisterRequest {}).await?.into_inner();
         let reply = stream.message().await?.ok_or_else(ended)?;
-        let Registered { client, .. } = reply.try_into()?;
+        let Registered { client, handed, .. } = reply.try_into()?;
         let over = CancellationToken::new();
         let held = over.clone();
         tokio::spawn(async move {
@@ -148,7 +151,7 @@ impl Registration {
             held.run_until_cancelled(ended).await;
             held.cancel();
         });
-        Ok(Self { client, generation, over })
+        Ok((Self { client, generation, over }, handed))
     }
 
     pub fn over(&self) -> CancellationToken {
@@ -186,8 +189,12 @@ impl Handle {
     }
 
     async fn open(channel: Channel, renewal: Renewal) -> Result<Self, Error> {
-        let current = Registration::open(&channel, 0).await?;
-        Ok(Self(Arc::new(Inner { channel, current: watch::Sender::new(current), renewal })))
+        let (current, _) = Registration::open(&channel, 0).await?;
+        Ok(Self::new(channel, current, renewal))
+    }
+
+    fn new(channel: Channel, current: Registration, renewal: Renewal) -> Self {
+        Self(Arc::new(Inner { channel, current: watch::Sender::new(current), renewal }))
     }
 
     pub async fn attach(channel: Channel) -> Self {
@@ -211,7 +218,7 @@ impl Handle {
             return Ok(());
         }
         stale.over.cancel();
-        let anew = Registration::open(&self.0.channel, stale.generation + 1).await?;
+        let (anew, _) = Registration::open(&self.0.channel, stale.generation + 1).await?;
         ::log::warn!("packetd ended this client's registration; registered anew");
         self.0.current.send_replace(anew);
         Ok(())

@@ -351,9 +351,11 @@ fn errno_of_reason(reason: ErrorReason) -> Errno {
     use ErrorReason as R;
     match reason {
         R::Malformed | R::NotLive => Errno::INVAL,
-        R::Unspecified | R::NotAttachedFirst | R::AlreadyOpen | R::ConfigurationChanged => {
-            Errno::PROTO
-        }
+        R::Unspecified
+        | R::NotAttachedFirst
+        | R::AlreadyOpen
+        | R::NoDescriptorSocket
+        | R::ConfigurationChanged => Errno::PROTO,
         R::NoSuchPort | R::SourceNotBound | R::AddressNotAvailable => Errno::ADDRNOTAVAIL,
         R::InUse | R::AliasInUse => Errno::ADDRINUSE,
         R::NotRegistered | R::StaleInstance | R::NotConfigured | R::Stopping => Errno::NETDOWN,

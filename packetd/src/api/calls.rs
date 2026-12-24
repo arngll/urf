@@ -137,13 +137,16 @@ impl<P: Rings> Table<P> {
         all(&self.dialed).into_iter().map(described).collect()
     }
 
-    pub(crate) fn all_ringing(&self, client: Option<Number>) -> Vec<(Number, RingingStatus<P>)> {
+    pub(crate) fn all_ringing(
+        &self,
+        client: Option<Number>,
+    ) -> Vec<(Option<Number>, RingingStatus<P>)> {
         let described = |(names, call): (Names, ringing::Handle<P>)| {
             let status = RingingStatus {
                 number: names.number.0,
                 ringing: self.own(client, names),
-                caller: call.caller().clone(),
-                since: call.since(),
+                caller: call.rang().caller.clone(),
+                since: call.rang().since,
             };
             (call.endpoint(), status)
         };

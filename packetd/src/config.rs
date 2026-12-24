@@ -407,13 +407,19 @@ pub(crate) struct RoseConfig {
     pub(crate) user_port: Option<port::Num>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sessions {
+    /// Where the session interface is served.
+    pub(crate) address: urf::listen::Listen,
+    pub(crate) descriptors: Option<urf::dial::SocketPath>,
+}
+
 /// Top-level daemon configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
     pub(crate) control: urf::dial::SocketPath,
-    /// Where the session interface is served.
-    pub(crate) sessions: Option<urf::listen::Listen>,
+    pub(crate) sessions: Option<Sessions>,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -567,7 +573,7 @@ fn address_node<'a>(children: &'a kdl::KdlDocument, only: &str) -> Result<&'a kd
 
 /// `sessions { address tcp "host" port }` or `sessions { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<urf::listen::Listen>, Error> {
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<Sessions>, Error> {
     let Some(node) = kdl_node(doc, "sessions") else {
         return Ok(None);
     };
@@ -592,7 +598,20 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<urf::listen::Listen>,
             other => Err(invalid("address", other, "expected tcp or unix").into()),
         }
     };
-    read().map(Some).map_err(|e| e.under("sessions"))
+    let read = || Ok(Sessions { address: read()?, descriptors: parse_descriptors(children)? });
+    read().map(Some).map_err(|e: Error| e.under("sessions"))
+}
+
+fn parse_descriptors(children: &kdl::KdlDocument) -> Result<Option<urf::dial::SocketPath>, Error> {
+    let mut sockets = nodes_named(children, "descriptors");
+    let Some(node) = sockets.next() else {
+        return Ok(None);
+    };
+    if let Some(second) = sockets.next() {
+        let kind = second.get(0).map(urf::kdl::shown).unwrap_or_default();
+        return Err(invalid("descriptors", kind, "descriptors are passed on one socket").into());
+    }
+    Ok(Some(urf::kdl::socket_path(node, "descriptors")?))
 }
 
 fn parse_control(doc: &kdl::KdlDocument) -> Result<urf::dial::SocketPath, Error> {

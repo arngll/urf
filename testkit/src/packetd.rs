@@ -256,6 +256,7 @@ pub struct Station {
     /// The socket where sessions are served, or `None` for one beside
     /// the packetd's log.
     sessions: Option<PathBuf>,
+    descriptors: Option<PathBuf>,
     modem: String,
     ports: Vec<String>,
     blocks: Vec<String>,
@@ -276,6 +277,7 @@ impl Station {
             callsign: callsign.to_owned(),
             control: None,
             sessions: None,
+            descriptors: None,
             modem: format!("address {}", modem.kdl()),
             ports: Vec::new(),
             blocks: Vec::new(),
@@ -305,6 +307,12 @@ impl Station {
     #[must_use]
     pub fn sessions_at(mut self, socket: &Path) -> Self {
         self.sessions = Some(socket.to_path_buf());
+        self
+    }
+
+    #[must_use]
+    pub fn descriptors_at(mut self, socket: &Path) -> Self {
+        self.descriptors = Some(socket.to_path_buf());
         self
     }
 
@@ -441,8 +449,11 @@ impl Station {
     /// The contents of the station's configuration file, which serves
     /// sessions at `sessions`.
     fn to_kdl(&self, control: &Path, sessions: &Path) -> String {
+        let descriptors = self.descriptors.as_ref().map_or_else(String::new, |socket| {
+            format!("    descriptors unix \"{}\"\n", socket.display())
+        });
         format!(
-            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
+            "{node}control {{\n    address unix \"{control}\"\n}}\n\nsessions {{\n    address unix \"{sessions}\"\n{descriptors}}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             node = self.node,
             control = control.display(),
             sessions = sessions.display(),

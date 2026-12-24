@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
-use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ringing};
+use tokio_util::sync::CancellationToken;
+use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ring, Ringing};
 use urf::wire::{Local, Settings};
 
 use super::calls::Table;
 use super::circuit::Up;
 use super::descriptor::Names;
+use super::handed::Taker;
 use super::rings::Rings;
 use super::{Number, Refused};
+use crate::acks::Elapsing;
 use crate::listener::Answer;
 use crate::session::{self, Ask, Clear, Received, Tunes};
 use crate::switch::{self, Discarded};
@@ -105,44 +108,48 @@ type Answered<P> = Result<Outcome<P>, Refused>;
 enum Command<P: Protocol> {
     Answer(Settings<P::Setting>, oneshot::Sender<Answered<P>>),
     Reject(Option<Clear>, oneshot::Sender<()>),
+    Hand(Taker, oneshot::Sender<Result<(), Refused>>),
+}
+
+pub(crate) struct Rang<P: Protocol> {
+    pub(crate) client: Number,
+    pub(crate) name: P::Name,
+    pub(crate) caller: P::Caller,
+    pub(crate) since: Timestamp,
 }
 
 pub(crate) struct Handle<P: Protocol> {
     commands: mpsc::UnboundedSender<Command<P>>,
-    caller: Arc<P::Caller>,
-    endpoint: Number,
-    since: Timestamp,
+    rang: Arc<Rang<P>>,
+    endpoint: Option<Number>,
 }
 
 pub(crate) struct Mailbox<P: Protocol>(mpsc::UnboundedReceiver<Command<P>>);
 
-pub(crate) fn mailbox<P: Protocol>(caller: P::Caller, endpoint: Number) -> (Handle<P>, Mailbox<P>) {
+pub(crate) fn mailbox<P: Protocol>(
+    rang: Arc<Rang<P>>,
+    endpoint: Option<Number>,
+) -> (Handle<P>, Mailbox<P>) {
     let (commands, mailbox) = mpsc::unbounded_channel();
-    let since = Timestamp::now();
-    (Handle { commands, caller: Arc::new(caller), endpoint, since }, Mailbox(mailbox))
+    (Handle { commands, rang, endpoint }, Mailbox(mailbox))
 }
 
 impl<P: Protocol> Clone for Handle<P> {
     fn clone(&self) -> Self {
         Self {
             commands: self.commands.clone(),
-            caller: Arc::clone(&self.caller),
+            rang: Arc::clone(&self.rang),
             endpoint: self.endpoint,
-            since: self.since,
         }
     }
 }
 
 impl<P: Protocol> Handle<P> {
-    pub(crate) fn caller(&self) -> &P::Caller {
-        &self.caller
+    pub(crate) fn rang(&self) -> &Rang<P> {
+        &self.rang
     }
 
-    pub(crate) fn since(&self) -> Timestamp {
-        self.since
-    }
-
-    pub(crate) fn endpoint(&self) -> Number {
+    pub(crate) fn endpoint(&self) -> Option<Number> {
         self.endpoint
     }
 
@@ -162,12 +169,17 @@ impl<P: Protocol> Handle<P> {
     pub(crate) async fn reject(&self, clear: Option<Clear>) -> Option<()> {
         self.ask(|reply| Command::Reject(clear, reply)).await
     }
+
+    pub(crate) async fn hand(&self, taker: Taker) -> Result<(), Refused> {
+        self.ask(|reply| Command::Hand(taker, reply)).await.unwrap_or(Err(Refused::Ended))
+    }
 }
 
 pub(crate) enum Over<P: Protocol> {
     Answered(Connected<P>, oneshot::Sender<Answered<P>>),
     Failed(Cause<P::Ended>, oneshot::Sender<Answered<P>>),
     Rejected(oneshot::Sender<()>),
+    Handed(oneshot::Sender<Result<(), Refused>>),
     Unanswered,
     Abandoned(Cause<P::Ended>),
 }
@@ -189,6 +201,10 @@ impl<P: Rings> Over<P> {
                 let _ = reply.send(());
                 None
             }
+            Self::Handed(reply) => {
+                let _ = reply.send(Ok(()));
+                Some(ListenEvent::Handed(ringing))
+            }
             Self::Unanswered => Some(ListenEvent::Unanswered(ringing)),
             Self::Abandoned(why) => Some(ListenEvent::Abandoned(ringing, why)),
         }
@@ -204,32 +220,35 @@ fn failed<P: Rings>(why: Cause<P::Ended>) -> Cause<P::NotConnected> {
 
 pub(crate) struct Call<P: Rings> {
     pub(crate) names: Names,
-    pub(crate) caller: P::Caller,
+    pub(crate) rang: Arc<Rang<P>>,
     pub(crate) waiting: Waiting<P::Setting>,
     pub(crate) mailbox: Mailbox<P>,
     pub(crate) table: Arc<Table<P>>,
     pub(crate) switch: switch::Handle,
 }
 
+struct Taken<P: Protocol> {
+    ringing: Ringing<P>,
+    ended: CancellationToken,
+}
+
 impl<P: Rings> Call<P> {
     pub(crate) async fn ring(
         mut self,
-        answer_time: impl Future<Output = ()>,
-        mut end: oneshot::Receiver<Local>,
+        mut answer_time: Elapsing,
+        end: impl Future<Output = Local>,
     ) -> Over<P> {
-        let mut answer_time = std::pin::pin!(answer_time);
+        let mut end = std::pin::pin!(end);
         loop {
             let command = tokio::select! {
                 biased;
                 why = self.waiting.abandoned() => return Over::Abandoned(P::ended(why)),
-                why = &mut end => {
-                    return Over::Abandoned(Cause::Local(why.unwrap_or(Local::Stopping)));
-                }
+                why = &mut end => return Over::Abandoned(Cause::Local(why)),
                 Some(command) = self.mailbox.0.recv() => command,
                 () = &mut answer_time => return Over::Unanswered,
             };
             match command {
-                Command::Answer(settings, reply) => match P::takes(&self.caller, &settings) {
+                Command::Answer(settings, reply) => match P::takes(&self.rang.caller, &settings) {
                     Ok(()) => return self.answer(settings, reply).await,
                     Err(refused) => drop(reply.send(Err(refused))),
                 },
@@ -237,8 +256,44 @@ impl<P: Rings> Call<P> {
                     self.waiting.refuse(clear);
                     return Over::Rejected(reply);
                 }
+                Command::Hand(taker, reply) => match self.hand(taker) {
+                    Ok(taken) => {
+                        self.ring_apart(answer_time, taken);
+                        return Over::Handed(reply);
+                    }
+                    Err(refused) => drop(reply.send(Err(refused))),
+                },
             }
         }
+    }
+
+    fn hand(&mut self, taker: Taker) -> Result<Taken<P>, Refused> {
+        let owner = taker.client();
+        let ended = taker.ended();
+        let (handle, mailbox) = mailbox(Arc::clone(&self.rang), None);
+        let (ringing, number) = self.table.ring(owner, handle)?;
+        let caller = self.rang.caller.clone();
+        let ring = Ring { ringing: ringing.clone(), number: number.0, caller };
+        if let Err(refused) = taker.take(P::handed(ring)) {
+            self.table.forget_ringing(number);
+            return Err(refused);
+        }
+        self.names = Names { number, owner };
+        self.mailbox = mailbox;
+        Ok(Taken { ringing, ended })
+    }
+
+    fn ring_apart(self, answer_time: Elapsing, Taken { ringing, ended }: Taken<P>) {
+        let (number, table) = (self.names.number, Arc::clone(&self.table));
+        tokio::spawn(async move {
+            let owner_gone = async {
+                ended.cancelled().await;
+                Local::OwnerGone
+            };
+            let over = self.ring(answer_time, owner_gone).await;
+            table.forget_ringing(number);
+            over.told(&table, ringing);
+        });
     }
 
     async fn answer(
@@ -246,13 +301,13 @@ impl<P: Rings> Call<P> {
         settings: Settings<P::Setting>,
         reply: oneshot::Sender<Answered<P>>,
     ) -> Over<P> {
-        let Self { names, caller, waiting, table, switch, .. } = self;
+        let Self { names, rang, waiting, table, switch, .. } = self;
         let (up, held) = match waiting.accept(settings.clone()).await {
             Ok(accepted) => accepted,
             Err(why) => return Over::Failed(P::ended(why), reply),
         };
         let established =
-            P::established(&caller, &up, &settings, |beneath| switch.link_on(beneath));
+            P::established(&rang.caller, &up, &settings, |beneath| switch.link_on(beneath));
         match table.connect(names, established, held) {
             Ok(connected) => Over::Answered(connected, reply),
             Err(_) => Over::Failed(Cause::Local(Local::OwnerGone), reply),

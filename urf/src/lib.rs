@@ -36,6 +36,8 @@ pub mod types;
 pub mod codec;
 #[cfg(feature = "dial")]
 pub mod dial;
+#[cfg(feature = "packet-api")]
+pub mod handover;
 #[cfg(feature = "kdl")]
 pub mod kdl;
 #[cfg(feature = "listen")]

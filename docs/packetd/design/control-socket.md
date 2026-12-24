@@ -130,17 +130,35 @@ any other kind is an error when the file is read.  The `sessions` stanza
 keeps its name and form.  It may be left out by a station that has no
 clients, and `ServeClients` is then refused.
 
+The `sessions` stanza may name a second socket, on which packetd passes
+file descriptors to its clients:
+
+```kdl
+sessions {
+    address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+```
+
+A client that hands a ringing call to another program receives the new
+program's connection there, as [packet-api.md](packet-api.md) describes
+under "Handing a Call to Another Program".  Its address is a `unix`
+address, because only a Unix-domain socket can carry a descriptor.
+Without the `descriptors` line packetd serves its clients as before and
+refuses `Hand` with `NO_DESCRIPTOR_SOCKET`.
+
 packetd removes a socket file left by an earlier run before it binds,
 as it does for the client socket now.
 
 ### Permissions
 
-packetd creates both sockets with the permissions its umask gives, and
+packetd creates its sockets with the permissions its umask gives, and
 does not change their owner or mode.  The operator arranges who may
 reach each one by the directory each is in, which is why the example
 puts them in different directories.  The control socket's directory
 admits the account that runs stationd and the operator's; the client
-socket's directory admits the accounts that run clients.
+socket's directory admits the accounts that run clients.  The descriptor
+socket belongs beside the client socket, since the same accounts use it.
 
 ### What it serves
 
@@ -177,8 +195,10 @@ descriptor, and gives none when it does not.
 ### `ServeClients`
 
 `ServeClients` takes nothing.  packetd binds the address its `sessions`
-stanza names and serves the client services and `Station` there.  The
-reply says whether the socket was already being served.
+stanza names and serves the client services and `Station` there.  If the
+stanza names a descriptor socket, packetd binds that first, so that a
+client which can register can also connect to it.  The reply says
+whether the socket was already being served.
 
 It can be sent before or after `Configure`, and before or after
 `StartPorts`.  Sending it again has no effect.  It fails if the socket

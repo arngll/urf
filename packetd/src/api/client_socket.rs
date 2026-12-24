@@ -6,15 +6,18 @@ use camino::Utf8PathBuf;
 use tokio::sync::OnceCell;
 use tonic_health::server::HealthReporter;
 use tracing::{info, warn};
+use urf::handover::Tied;
 use urf::listen::Listen;
 use urf::port_file::Listeners;
 use urf::wire::station::Step;
 
+use super::handed::Passed;
 use super::service::Service;
-use super::serving;
+use super::{descriptor_socket, serving};
+use crate::config::Sessions;
 
 pub(crate) struct ClientSocket {
-    listen: Option<Listen>,
+    sessions: Option<Sessions>,
     health: HealthReporter,
     port_file: Option<Utf8PathBuf>,
     served: OnceCell<()>,
@@ -29,8 +32,8 @@ pub(super) enum NotServed {
 }
 
 impl ClientSocket {
-    pub(crate) fn at(listen: Option<Listen>, health: HealthReporter) -> Self {
-        Self { listen, health, port_file: None, served: OnceCell::new() }
+    pub(crate) fn at(sessions: Option<Sessions>, health: HealthReporter) -> Self {
+        Self { sessions, health, port_file: None, served: OnceCell::new() }
     }
 
     pub(crate) fn with_port_file(self, port_file: Option<Utf8PathBuf>) -> Self {
@@ -42,17 +45,41 @@ impl ClientSocket {
     }
 
     pub(super) async fn serve(&self, service: &Service) -> Result<Step, NotServed> {
-        let listen = self.listen.as_ref().ok_or(NotServed::NotConfigured)?;
+        let sessions = self.sessions.as_ref().ok_or(NotServed::NotConfigured)?;
         let mut step = Step::TakenBefore;
         let bound = self.served.get_or_try_init(async || {
             step = Step::Taken;
-            self.bind(listen, service).await
+            self.bind(sessions, service).await
         });
-        bound.await.map_err(|why| NotServed::NotBound { at: listen.clone(), why })?;
+        bound.await?;
         Ok(step)
     }
 
-    async fn bind(&self, listen: &Listen, service: &Service) -> io::Result<()> {
+    async fn bind(&self, sessions: &Sessions, service: &Service) -> Result<(), NotServed> {
+        let Sessions { address, descriptors } = sessions;
+        if let Some(at) = descriptors {
+            let listener = urf::listen::bind_unix(at.path()).map_err(|why| {
+                NotServed::NotBound { at: Listen::Unix(at.path().to_owned()), why }
+            })?;
+            info!(%at, "passing descriptors");
+            descriptor_socket::serve(listener, service.clients().clone());
+        }
+        self.bind_clients(address, service)
+            .await
+            .map_err(|why| NotServed::NotBound { at: address.clone(), why })
+    }
+
+    pub(super) fn serve_handed(&self, service: &Service, connection: Tied<Passed>) {
+        let server = serving::clients(service, self.health.clone());
+        let incoming = tokio_stream::once(Ok(connection));
+        tokio::spawn(async move {
+            if let Err(e) = urf::listen::serve(incoming, server).await {
+                warn!(error = %e, "a connection handed over stopped");
+            }
+        });
+    }
+
+    async fn bind_clients(&self, listen: &Listen, service: &Service) -> io::Result<()> {
         let bound = urf::listen::bind(listen).await?;
         let at = bound.at()?;
         let mut listeners = Listeners::default();

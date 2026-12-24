@@ -56,7 +56,8 @@ pub fn code(reason: ErrorReason) -> Code {
         | ErrorReason::StaleInstance
         | ErrorReason::NotConfigured
         | ErrorReason::AddressNotAvailable
-        | ErrorReason::NeighborInUse => Code::FailedPrecondition,
+        | ErrorReason::NeighborInUse
+        | ErrorReason::NoDescriptorSocket => Code::FailedPrecondition,
         ErrorReason::UnknownDescriptor
         | ErrorReason::Ended
         | ErrorReason::NeighborNotFound

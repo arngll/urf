@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -8,17 +10,22 @@ use packet_api::v1;
 use packet_api::v1::control_server::{Control, ControlServer};
 use packet_api::v1::packet_server::{Packet, PacketServer};
 use packet_api::v1::station_server::{Station, StationServer};
-use tokio::net::TcpListener;
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::TcpListenerStream;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::{Stream, StreamExt};
+use tonic::transport::server::Router;
 use tonic::{Request, Response, Status, Streaming};
 
+use crate::handover::{self, MATCHED, Tie, Tied};
 use crate::types::port;
 use crate::wire::State;
 use crate::wire::ax25;
-use crate::wire::calls::{Ax25, Circuit, CircuitStatus, Figures, Netrom, Protocol, Rose};
+use crate::wire::calls::{
+    Ax25, Circuit, CircuitStatus, Figures, HandedCall, Netrom, Protocol, Ring, Ringing, Rose,
+};
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
 use crate::wire::rose::{CallStatus, SwitchedCall};
@@ -82,6 +89,37 @@ struct Recorded {
     neighbors_removed: Vec<v1::NeighborRemoveRequest>,
     routes_added: Vec<v1::RouteAddRequest>,
     routes_removed: Vec<v1::RouteRemoveRequest>,
+    ringing: Vec<Rang>,
+    hands: Vec<v1::HandRequest>,
+    hands_refused: Option<v1::ErrorReason>,
+    descriptor_socket: Option<UnixStream>,
+}
+
+struct Rang {
+    endpoint: usize,
+    call: HandedCall,
+}
+
+impl Rang {
+    fn number(&self) -> u64 {
+        match &self.call {
+            HandedCall::Ax25(ring) => ring.number,
+            HandedCall::Netrom(ring) => ring.number,
+            HandedCall::Rose(ring) => ring.number,
+        }
+    }
+
+    fn is_asked(&self, asked: &v1::hand_request::Ringing) -> bool {
+        use v1::hand_request::Ringing as R;
+        match (&self.call, asked) {
+            (HandedCall::Ax25(ring), R::Ax25(asked)) => ring.ringing.as_ref() == asked.descriptor,
+            (HandedCall::Netrom(ring), R::Netrom(asked)) => {
+                ring.ringing.as_ref() == asked.descriptor
+            }
+            (HandedCall::Rose(ring), R::Rose(asked)) => ring.ringing.as_ref() == asked.descriptor,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -359,6 +397,59 @@ impl Recorded {
     fn descriptor(&mut self, kind: u8) -> Bytes {
         let number = self.number().to_be_bytes();
         Bytes::from([&[kind][..], &number[..]].concat())
+    }
+
+    fn ring<P: Protocol>(&mut self, caller: P::Caller) -> Ring<P> {
+        let ringing = Ringing::new(self.descriptor(b'r'));
+        Ring { ringing, number: self.number(), caller }
+    }
+
+    fn hand(&mut self, double: Double, asked: v1::HandRequest) -> Result<v1::HandReply, Status> {
+        let refused = |reason| crate::wire::status::refused(reason, "the call is not handed over");
+        self.hands.push(asked.clone());
+        if let Some(reason) = self.hands_refused {
+            return Err(refused(reason));
+        }
+        let ringing = asked.ringing.ok_or_else(|| Status::invalid_argument("ringing"))?;
+        let rang = self.ringing.iter().position(|rang| rang.is_asked(&ringing));
+        let rang = rang.ok_or_else(|| refused(v1::ErrorReason::UnknownDescriptor))?;
+        let no_socket = || refused(v1::ErrorReason::NoDescriptorSocket);
+        let socket = self.descriptor_socket.take().ok_or_else(no_socket)?;
+        let rang = self.ringing.remove(rang);
+        let known_as = rang.number();
+        let passed = connection(double, Some(self.handed(rang)));
+        handover::send(&socket, known_as, passed.as_fd()).map_err(|_| no_socket())?;
+        self.descriptor_socket = Some(socket);
+        Ok(v1::HandReply {})
+    }
+
+    fn handed(&mut self, Rang { endpoint, call }: Rang) -> HandedCall {
+        match call {
+            HandedCall::Ax25(ring) => {
+                if let Some(feed) = self.endpoints.get(endpoint) {
+                    let handed = v1::ax25::Handed { ringing: Some(ring.ringing.into()) };
+                    let event = Some(v1::ax25::listen_event::Event::Handed(handed));
+                    let _ = feed.events.send(Ok(v1::ax25::ListenEvent { event }));
+                }
+                HandedCall::Ax25(self.ring(ring.caller))
+            }
+            HandedCall::Netrom(ring) => {
+                if let Some(feed) = self.netrom.get(endpoint) {
+                    let handed = v1::netrom::Handed { ringing: Some(ring.ringing.into()) };
+                    let event = Some(v1::netrom::listen_event::Event::Handed(handed));
+                    let _ = feed.events.send(Ok(v1::netrom::ListenEvent { event }));
+                }
+                HandedCall::Netrom(self.ring(ring.caller))
+            }
+            HandedCall::Rose(ring) => {
+                if let Some(feed) = self.rose.get(endpoint) {
+                    let handed = v1::rose::Handed { ringing: Some(ring.ringing.into()) };
+                    let event = Some(v1::rose::listen_event::Event::Handed(handed));
+                    let _ = feed.events.send(Ok(v1::rose::ListenEvent { event }));
+                }
+                HandedCall::Rose(self.ring(ring.caller))
+            }
+        }
     }
 
     fn open(&mut self, to_client: Carriage, stream: Waiting) -> Bytes {
@@ -988,14 +1079,10 @@ impl Recorder {
 
     pub fn rose_rings(&self, endpoint: usize, caller: crate::wire::rose::Caller) {
         let mut recorded = self.recorded();
-        let (descriptor, number) = (recorded.descriptor(b'r'), recorded.number());
-        let ring = v1::rose::Ring {
-            ringing: Some(v1::rose::Ringing { descriptor }),
-            number,
-            caller: Some(caller.into()),
-        };
+        let ring = recorded.ring::<Rose>(caller);
+        recorded.ringing.push(Rang { endpoint, call: HandedCall::Rose(ring.clone()) });
         if let Some(feed) = recorded.rose.get(endpoint) {
-            let event = Some(v1::rose::listen_event::Event::Ring(ring));
+            let event = Some(v1::rose::listen_event::Event::Ring(ring.into()));
             let _ = feed.events.send(Ok(v1::rose::ListenEvent { event }));
         }
     }
@@ -1016,29 +1103,30 @@ impl Recorder {
 
     pub fn netrom_rings(&self, endpoint: usize, caller: netrom::Caller) {
         let mut recorded = self.recorded();
-        let (descriptor, number) = (recorded.descriptor(b'r'), recorded.number());
-        let ring = v1::netrom::Ring {
-            ringing: Some(v1::netrom::Ringing { descriptor }),
-            number,
-            caller: Some(caller.into()),
-        };
+        let ring = recorded.ring::<Netrom>(caller);
+        recorded.ringing.push(Rang { endpoint, call: HandedCall::Netrom(ring.clone()) });
         if let Some(feed) = recorded.netrom.get(endpoint) {
-            let event = Some(v1::netrom::listen_event::Event::Ring(ring));
+            let event = Some(v1::netrom::listen_event::Event::Ring(ring.into()));
             let _ = feed.events.send(Ok(v1::netrom::ListenEvent { event }));
         }
     }
 
     pub fn rings(&self, endpoint: usize, caller: ax25::Caller) {
-        let (descriptor, number) = {
+        let ring = {
             let mut recorded = self.recorded();
-            (recorded.descriptor(b'r'), recorded.number())
+            let ring = recorded.ring::<Ax25>(caller);
+            recorded.ringing.push(Rang { endpoint, call: HandedCall::Ax25(ring.clone()) });
+            ring
         };
-        let ring = v1::ax25::Ring {
-            ringing: Some(v1::ax25::Ringing { descriptor }),
-            number,
-            caller: Some(caller.into()),
-        };
-        self.tells(endpoint, v1::ax25::listen_event::Event::Ring(ring));
+        self.tells(endpoint, v1::ax25::listen_event::Event::Ring(ring.into()));
+    }
+
+    pub fn hands(&self) -> Vec<v1::HandRequest> {
+        self.recorded().hands.clone()
+    }
+
+    pub fn refuse_hands(&self, reason: Option<v1::ErrorReason>) {
+        self.recorded().hands_refused = reason;
     }
 
     fn carry<R: Send + 'static>(
@@ -1108,6 +1196,8 @@ impl Recorder {
         recorded.netrom.clear();
         recorded.rose.clear();
         recorded.arngll.clear();
+        recorded.ringing.clear();
+        recorded.descriptor_socket = None;
     }
 }
 
@@ -1146,15 +1236,16 @@ fn registered() -> v1::RegisterReply {
     v1::RegisterReply {
         client: Some(v1::Client { descriptor: Bytes::from_static(&[1]) }),
         instance: Bytes::from_static(&[0; 16]),
+        handed: None,
     }
 }
 
-fn registering(recording: Option<&Recorder>) -> Registering {
+fn registering(recording: Option<&Recorder>, registered: v1::RegisterReply) -> Registering {
     let Some(recorder) = recording else {
-        return Box::pin(tokio_stream::once(Ok(registered())).chain(tokio_stream::pending()));
+        return Box::pin(tokio_stream::once(Ok(registered)).chain(tokio_stream::pending()));
     };
     let (open, stream) = mpsc::unbounded_channel();
-    let _ = open.send(Ok(registered()));
+    let _ = open.send(Ok(registered));
     recorder.recorded().registrations.push(open);
     Box::pin(UnboundedReceiverStream::new(stream))
 }
@@ -1240,6 +1331,22 @@ impl Recorder {
             None => return Err(Status::invalid_argument("a circuit")),
         };
         Ok(v1::CircuitStatReply { protocol: Some(protocol) })
+    }
+}
+
+impl Recorder {
+    async fn matches(&self, mut socket: UnixStream) -> io::Result<()> {
+        let client = registered().client.unwrap_or_default().descriptor;
+        let mut named = vec![0; client.len()];
+        socket.read_exact(&mut named).await?;
+        if named != client {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "it names no client"));
+        }
+        socket.writable().await?;
+        let mut recorded = self.recorded();
+        socket.try_write(&MATCHED)?;
+        recorded.descriptor_socket = Some(socket);
+        Ok(())
     }
 }
 
@@ -1333,11 +1440,18 @@ impl Packet for Double {
 
     async fn register(
         &self,
-        _: Request<v1::RegisterRequest>,
+        request: Request<v1::RegisterRequest>,
     ) -> Result<Response<Self::RegisterStream>, Status> {
         self.called("register");
         self.step("register");
-        Ok(Response::new(registering(self.recording.as_ref())))
+        let registered = match request.extensions().get::<Tie<v1::RegisterReply>>() {
+            Some(tie) => tie.take().ok_or_else(|| {
+                let refusal = "the connection has registered its client";
+                crate::wire::status::refused(v1::ErrorReason::AlreadyOpen, refusal)
+            })?,
+            None => registered(),
+        };
+        Ok(Response::new(registering(self.recording.as_ref(), registered)))
     }
 
     async fn monitor(
@@ -1375,6 +1489,15 @@ impl Packet for Double {
         };
         recorder.recorded().rejects.push(request.into_inner());
         Ok(Response::new(v1::RejectReply { found: v1::Found::Live.into() }))
+    }
+
+    async fn hand(
+        &self,
+        request: Request<v1::HandRequest>,
+    ) -> Result<Response<v1::HandReply>, Status> {
+        let recorder = self.recorder("hand")?;
+        let handed = recorder.recorded().hand(self.clone(), request.into_inner());
+        handed.map(Response::new)
     }
 
     async fn abort(
@@ -1785,19 +1908,41 @@ pub async fn serve_at(double: Double) -> crate::dial::Address {
 }
 
 pub fn serve_on(double: Double, listener: TcpListener) -> crate::dial::Address {
-    let double = Arc::new(double);
     let address = listener.local_addr().unwrap().into();
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(PacketServer::from_arc(double.clone()))
-            .add_service(v1::ax25::ax25_server::Ax25Server::from_arc(double.clone()))
-            .add_service(v1::netrom::netrom_server::NetromServer::from_arc(double.clone()))
-            .add_service(v1::rose::rose_server::RoseServer::from_arc(double.clone()))
-            .add_service(v1::arngll::arngll_server::ArngllServer::from_arc(double.clone()))
-            .add_service(StationServer::from_arc(double))
-            .serve_with_incoming(TcpListenerStream::new(listener)),
-    );
+    tokio::spawn(clients(double).serve_with_incoming(TcpListenerStream::new(listener)));
     address
+}
+
+fn clients(double: Double) -> Router {
+    let double = Arc::new(double);
+    tonic::transport::Server::builder()
+        .add_service(PacketServer::from_arc(double.clone()))
+        .add_service(v1::ax25::ax25_server::Ax25Server::from_arc(double.clone()))
+        .add_service(v1::netrom::netrom_server::NetromServer::from_arc(double.clone()))
+        .add_service(v1::rose::rose_server::RoseServer::from_arc(double.clone()))
+        .add_service(v1::arngll::arngll_server::ArngllServer::from_arc(double.clone()))
+        .add_service(StationServer::from_arc(double))
+}
+
+pub fn connection(double: Double, handed: Option<HandedCall>) -> OwnedFd {
+    let (served, passed) = std::os::unix::net::UnixStream::pair().unwrap();
+    let registered = v1::RegisterReply { handed: handed.map(Into::into), ..registered() };
+    let served = Tied::new(handover::stream(served.into()).unwrap(), registered);
+    let incoming = tokio_stream::once(Ok::<_, io::Error>(served));
+    tokio::spawn(clients(double).serve_with_incoming(incoming));
+    passed.into()
+}
+
+pub fn serve_descriptors(double: Double, at: &crate::dial::SocketPath) {
+    let recorder = double.recording.expect("only a double that records hands calls over");
+    let listener = crate::listen::bind_unix(at.path()).unwrap();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            if let Err(why) = recorder.matches(socket).await {
+                ::log::debug!("a descriptor socket is not matched to a client: {why}");
+            }
+        }
+    });
 }
 
 pub async fn serve_control(double: Double, at: &crate::dial::SocketPath) {

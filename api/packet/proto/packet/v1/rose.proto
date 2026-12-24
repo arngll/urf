@@ -226,6 +226,7 @@ message ListenEvent {
     Unanswered unanswered = 5;             // AN4
     Abandoned abandoned = 6;
     Refused refused = 7;                   // AN5
+    Handed handed = 8;
   }
 }
 
@@ -241,6 +242,7 @@ message Ring {
 
 message Unanswered { Ringing ringing = 1; }
 message Refused { Caller caller = 1; }
+message Handed { Ringing ringing = 1; }
 
 message Abandoned {
   Ringing ringing = 1;

@@ -17,6 +17,7 @@ service Packet {
   rpc SetGroups   (SetGroupsRequest)   returns (SetGroupsReply);
   rpc Answer      (AnswerRequest)      returns (AnswerReply);
   rpc Reject      (RejectRequest)      returns (RejectReply);
+  rpc Hand        (HandRequest)        returns (HandReply);
   rpc Abort       (AbortRequest)       returns (AbortReply);
   rpc SendPkt     (SendPktRequest)     returns (SendPktReply);
   rpc CircuitStat (CircuitStatRequest) returns (CircuitStatReply);
@@ -66,6 +67,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
   ERROR_REASON_CONFIGURATION_CHANGED = 20;
   ERROR_REASON_ALREADY_OPEN = 21;
   ERROR_REASON_ADDRESS_NOT_AVAILABLE = 22;
+  ERROR_REASON_NO_DESCRIPTOR_SOCKET = 23;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -77,6 +79,15 @@ message RegisterRequest {}
 message RegisterReply {
   Client client = 1;
   bytes instance = 2;             // 16 bytes (IN1)
+  optional HandedCall handed = 3;
+}
+
+message HandedCall {
+  oneof ring {
+    ax25.Ring ax25 = 1;
+    netrom.Ring netrom = 2;
+    rose.Ring rose = 3;
+  }
 }
 
 // ---- Endpoints and calls --------------------------------------------
@@ -151,6 +162,16 @@ message RejectRequest {
 }
 
 message RejectReply { Found found = 1; }
+
+message HandRequest {
+  oneof ringing {
+    ax25.Ringing ax25 = 1;
+    netrom.Ringing netrom = 2;
+    rose.Ringing rose = 3;
+  }
+}
+
+message HandReply {}
 
 message AbortRequest {
   oneof protocol {

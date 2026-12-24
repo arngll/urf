@@ -23,7 +23,12 @@ static CONTROL: Section = Section { keys: &[key("address", Type::Addresses(&SOCK
 
 static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
-static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
+static SESSIONS: Section = Section {
+    keys: &[
+        key("address", Type::Addresses(&SESSIONS_ADDRESS)),
+        key("descriptors", Type::Addresses(&SOCKET_ADDRESS)),
+    ],
+};
 
 static MODEM: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 

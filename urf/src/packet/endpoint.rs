@@ -36,6 +36,7 @@ pub enum Arrival<P: Calls> {
     Unanswered(Ringing<P>),
     Abandoned(Ringing<P>, Cause<P::Ended>),
     Refused(P::Caller),
+    Handed(Ringing<P>),
 }
 
 impl Handle {
@@ -214,16 +215,17 @@ impl<P: Calls> Endpoint<P> {
             ListenEvent::Unanswered(ringing) => Arrival::Unanswered(ringing),
             ListenEvent::Abandoned(ringing, cause) => Arrival::Abandoned(ringing, cause),
             ListenEvent::Refused(caller) => Arrival::Refused(caller),
+            ListenEvent::Handed(ringing) => Arrival::Handed(ringing),
         })
     }
 }
 
 pub struct Rung<P: Calls> {
-    call: Option<Ringer<P>>,
+    pub(super) call: Option<Ringer<P>>,
     ring: Ring<P>,
 }
 
-struct Ringer<P: Calls> {
+pub(super) struct Ringer<P: Calls> {
     held: Held,
     ringing: Ringing<P>,
 }
@@ -241,7 +243,7 @@ impl<P: Calls> std::fmt::Debug for Rung<P> {
 }
 
 impl<P: Calls> Rung<P> {
-    fn new(held: Held, ring: Ring<P>) -> Self {
+    pub(super) fn new(held: Held, ring: Ring<P>) -> Self {
         Self { call: Some(Ringer { held, ringing: ring.ringing.clone() }), ring }
     }
 
@@ -308,6 +310,14 @@ impl<P: Calls> Ringer<P> {
             Outcome::Connected(connected) => Ok(Circuit::attach(self.held, connected)),
             Outcome::Failed(cause) => Err(NotConnected::Failed(cause)),
         })
+    }
+
+    pub(super) async fn hand(self) -> Result<(), Error> {
+        let request = v1::HandRequest { ringing: Some(P::hand(self.ringing)) };
+        self.held
+            .ask(|line| async move { PacketClient::new(line).hand(request).await })
+            .await
+            .map(drop)
     }
 
     async fn reject(self, clear: Option<P::Clear>) {

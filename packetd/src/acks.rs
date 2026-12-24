@@ -71,17 +71,19 @@ impl Awaited {
     }
 }
 
+pub(crate) type Elapsing = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// What measures a sender's acknowledgment timeout.
 pub(crate) trait Timer: Send + Sync {
     /// Returns once `after` has passed.
-    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+    fn elapse(&self, after: Duration) -> Elapsing;
 }
 
 /// Tokio's clock.
 pub(crate) struct Tokio;
 
 impl Timer for Tokio {
-    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    fn elapse(&self, after: Duration) -> Elapsing {
         Box::pin(tokio::time::sleep(after))
     }
 }

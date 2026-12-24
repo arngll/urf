@@ -81,7 +81,7 @@ impl Service {
         Endpoint<P>: Descriptor,
     {
         let calls = P::calls(&self.0);
-        let (rung_on, ringing): (Vec<Number>, Vec<_>) =
+        let (rung_on, ringing): (Vec<Option<Number>>, Vec<_>) =
             calls.all_ringing(client).into_iter().unzip();
         ProtocolObjects {
             endpoints: self.endpoints(client, &rung_on),
@@ -94,14 +94,15 @@ impl Service {
     fn endpoints<P: Rung>(
         &self,
         client: Option<Number>,
-        rung_on: &[Number],
+        rung_on: &[Option<Number>],
     ) -> Vec<EndpointStatus<P>>
     where
         Endpoint<P>: Descriptor,
     {
         let mut live = self.live();
         let described = P::endpoints(&mut live).all().map(|(names, open)| {
-            let ringing = rung_on.iter().filter(|endpoint| **endpoint == names.number).count();
+            let ringing =
+                rung_on.iter().filter(|endpoint| **endpoint == Some(names.number)).count();
             EndpointStatus {
                 number: names.number.0,
                 endpoint: (Some(names.owner) == client).then(|| open.bound.endpoint.clone()),

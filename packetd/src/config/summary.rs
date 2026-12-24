@@ -4,12 +4,15 @@ use super::{Config, Medium, NodeConfig, PortConfig};
 
 impl Config {
     pub(crate) fn summary(&self) -> Vec<String> {
-        let sessions = self.sessions.as_ref().map_or_else(|| "not served".to_owned(), listen);
+        let address = self.sessions.as_ref().map(|sessions| listen(&sessions.address));
+        let sessions = address.unwrap_or_else(|| "not served".to_owned());
         let mut out = vec![
             node(&self.node),
             format!("control: unix {}", self.control.path().display()),
             format!("sessions: {sessions}"),
         ];
+        let descriptors = self.sessions.as_ref().and_then(|sessions| sessions.descriptors.as_ref());
+        out.extend(descriptors.map(|at| format!("descriptors: unix {}", at.path().display())));
         out.extend(self.modems.values().map(|m| format!("modem {}: {}", m.name, m.address)));
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();
         ports.sort_by_key(|p| p.number);

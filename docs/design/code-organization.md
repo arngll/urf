@@ -193,9 +193,9 @@ Unix-domain socket beside the gRPC one for this, which is the same
 mechanism by which stationd passes connections to `webd`.  The handler
 then starts from a descriptor in both the Internet and the RF case, and
 the call has one owner at a time with no window between them.  The
-mechanism is written into
-[packet-api](../packetd/design/packet-api.md) when it is designed in
-detail.
+mechanism is described in
+[packet-api](../packetd/design/packet-api.md), under "Handing a Call to
+Another Program".
 
 Two other ways were looked at and not taken.  The handler could dial
 packetd itself and claim the call with a ticket that stationd's accept

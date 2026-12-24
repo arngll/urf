@@ -18,12 +18,13 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
+use urf::handover::{Tie, Tied};
 use urf::types::netrom::Alias;
 use urf::types::station::{self, Pattern};
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
-    self, Ax25, Bind, Bound, Call, ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom,
-    Outcome, Reject, Rose,
+    self, Ax25, Bind, Bound, Call, ConnectEvent, ConnectRequest, Endpoint, HandedCall, ListenEvent,
+    Netrom, Outcome, Reject, Rose,
 };
 use urf::wire::monitor::Watch;
 use urf::wire::station::{CLIENT_KEY, Configuration, Instance, Registered};
@@ -36,6 +37,7 @@ use super::clients::{self, Contact, Registration};
 use super::descriptor::{self, Descriptor, Minter};
 use super::dialing::{self, Asked, Dials, NotPlaced, Placing};
 use super::endpoint;
+use super::handed::{Passed, Taker};
 use super::identity;
 use super::names::{InUse, Lists, Name, Names};
 use super::outbox::HANDED_OVER;
@@ -241,8 +243,12 @@ fn sent<E, W: From<E>>(event: Result<E, Status>) -> Result<W, Status> {
     event.map(Into::into)
 }
 
-fn registered(registration: Registration, instance: Instance) -> Events<v1::RegisterReply> {
-    let reply = Registered { client: registration.client().clone(), instance };
+fn registered(
+    registration: Registration,
+    instance: Instance,
+    handed: Option<HandedCall>,
+) -> Events<v1::RegisterReply> {
+    let reply = Registered { client: registration.client().clone(), instance, handed };
     let open = (registration, Some(reply.into()));
     Box::pin(stream::unfold(open, |(registration, reply)| async move {
         match reply {
@@ -446,6 +452,7 @@ impl Service {
     {
         Some(endpoint::answering::<P>(endpoint::Setup {
             names,
+            name: open.name.clone(),
             arrivals: self.0.switch.listeners().listen(listener)?,
             events,
             backlog: usize::try_from(open.bound.backlog).unwrap_or(usize::MAX),
@@ -718,12 +725,38 @@ impl Service {
         call: &super::ringing::Handle<P>,
         options: &[P::Setting],
     ) -> Result<(), Status> {
-        let endpoint = P::endpoints(&mut self.live()).get(call.endpoint())?.name.clone();
+        let rang = call.rang();
         let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
-        match P::answering_as(&endpoint, call.caller(), options, port) {
-            Some(name) => self.ours(contact.client(), name),
+        match P::answering_as(&rang.name, &rang.caller, options, port) {
+            Some(name) => {
+                self.ours(contact.client(), name).or_else(|_| self.ours(rang.client, name))
+            }
             None => Ok(()),
         }
+    }
+
+    async fn hand_ringing<P: Rung>(
+        &self,
+        contact: &Contact,
+        ringing: &calls::Ringing<P>,
+    ) -> Result<(), Refused> {
+        let known_as = contact.ours(ringing)?;
+        let call = P::calls(&self.0).ringing(known_as)?;
+        let taker = Taker {
+            service: self.clone(),
+            registration: self.0.clients.register(),
+            known_as,
+            descriptors: contact.descriptor_socket()?,
+        };
+        call.hand(taker).await
+    }
+
+    pub(super) fn clients(&self) -> &clients::Handle {
+        &self.0.clients
+    }
+
+    pub(super) fn serve_handed(&self, connection: Tied<Passed>) {
+        self.0.client_socket.serve_handed(self, connection);
     }
 
     async fn reject_call<P: Rung>(
@@ -916,10 +949,17 @@ impl Packet for Service {
     type RegisterStream = Events<v1::RegisterReply>;
     async fn register(
         &self,
-        _: Request<v1::RegisterRequest>,
+        request: Request<v1::RegisterRequest>,
     ) -> Result<Response<Self::RegisterStream>, Status> {
         let clients = &self.0.clients;
-        Ok(Response::new(registered(clients.register(), clients.instance())))
+        let (registration, handed) = match request.extensions().get::<Tie<Passed>>() {
+            Some(tie) => {
+                let Passed { registration, call } = tie.take().ok_or(Refused::AlreadyOpen)?;
+                (registration, Some(call))
+            }
+            None => (clients.register(), None),
+        };
+        Ok(Response::new(registered(registration, clients.instance(), handed)))
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
@@ -1011,6 +1051,23 @@ impl Packet for Service {
             Asked::Rose(of) => self.reject_call::<Rose>(&contact, within(of, "rose")?).await,
         }?;
         Ok(Response::new(v1::RejectReply { found: found.into() }))
+    }
+
+    async fn hand(
+        &self,
+        request: Request<v1::HandRequest>,
+    ) -> Result<Response<v1::HandReply>, Status> {
+        use v1::hand_request::Ringing as Asked;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().ringing.ok_or_else(|| Malformed::absent("ringing"))?;
+        match asked {
+            Asked::Ax25(of) => self.hand_ringing::<Ax25>(&contact, &within(of, "ax25")?).await,
+            Asked::Netrom(of) => {
+                self.hand_ringing::<Netrom>(&contact, &within(of, "netrom")?).await
+            }
+            Asked::Rose(of) => self.hand_ringing::<Rose>(&contact, &within(of, "rose")?).await,
+        }?;
+        Ok(Response::new(v1::HandReply {}))
     }
 
     async fn abort(

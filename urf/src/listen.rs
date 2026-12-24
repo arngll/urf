@@ -6,12 +6,12 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::{TcpStream, UnixListener, UnixStream};
 use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tokio_stream::{Stream, StreamExt};
 
@@ -57,7 +57,7 @@ pub enum Bound {
     /// A TCP socket.
     Tcp(tokio::net::TcpListener),
     /// A unix socket, at the path it was bound to.
-    Unix(tokio::net::UnixListener, PathBuf),
+    Unix(UnixListener, PathBuf),
 }
 
 impl Bound {
@@ -218,16 +218,18 @@ impl AsyncWrite for Socket {
 pub async fn bind(listen: &Listen) -> io::Result<Bound> {
     match listen {
         Listen::Tcp(addr) => tokio::net::TcpListener::bind(addr).await.map(Bound::Tcp),
-        Listen::Unix(path) => {
-            if path.exists() {
-                std::fs::remove_file(path)?;
-            }
-            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            tokio::net::UnixListener::bind(path).map(|l| Bound::Unix(l, path.clone()))
-        }
+        Listen::Unix(path) => bind_unix(path).map(|listener| Bound::Unix(listener, path.clone())),
     }
+}
+
+pub fn bind_unix(path: &Path) -> io::Result<UnixListener> {
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    UnixListener::bind(path)
 }
 
 /// Serve `router` on the connections that `incoming` yields: either a bound

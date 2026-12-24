@@ -138,7 +138,10 @@ impl<P: Protocol> Arrivals<P> {
                 self.call_ended(&ringing, Cause::Local(Local::Unanswered));
             }
             Arrival::Abandoned(ringing, cause) => self.call_ended(&ringing, cause),
-            Arrival::Dropped(_) | Arrival::PortChanged(_) | Arrival::Refused(_) => {}
+            Arrival::Dropped(_)
+            | Arrival::PortChanged(_)
+            | Arrival::Refused(_)
+            | Arrival::Handed(_) => {}
         }
     }
 

@@ -40,5 +40,6 @@ message ListenEvent {
 [calls]    Unanswered unanswered = 5;             // AN4
 [calls]    Abandoned abandoned = 6;
 [calls]    Refused refused = 7;                   // AN5
+[calls]    Handed handed = 8;
   }
 }

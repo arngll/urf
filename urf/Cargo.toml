@@ -24,6 +24,7 @@ dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util", "dep:http"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 port-file = ["dep:camino", "dep:port-file", "dep:serde_json"]
 packet-api = [
+    "dial",
     "retry",
     "dep:packet-api",
     "dep:tokio",
@@ -33,6 +34,7 @@ packet-api = [
     "dep:prost-types",
     "dep:jiff",
     "dep:log",
+    "dep:rustix",
 ]
 kdl = ["dep:kdl", "dep:jiff", "dep:strsim"]
 retry = ["dep:backon", "dep:log", "dep:tokio", "dep:tokio-util"]
@@ -130,7 +132,7 @@ tonic-types = { workspace = true, optional = true }
 aprs-api = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true, features = ["net"] }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

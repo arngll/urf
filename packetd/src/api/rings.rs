@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use urf::codec::rose::packet::InterruptData;
 use urf::types::station;
-use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
+use urf::wire::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Bounded, Local, Setting, Via, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -36,6 +36,8 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(Self::Caller, Answer<Self::Setting>)>;
+
+    fn handed(ring: Ring<Self>) -> HandedCall;
 
     fn rides_layer3(_caller: &Self::Caller) -> bool {
         false
@@ -222,6 +224,10 @@ impl Rings for Ax25 {
 
     fn packet(packet: ax25::Received) -> Option<ax25::Received> {
         Some(packet)
+    }
+
+    fn handed(ring: Ring<Ax25>) -> HandedCall {
+        HandedCall::Ax25(ring)
     }
 
     fn caller(
@@ -426,6 +432,10 @@ impl Rings for Netrom {
         Some(datagram)
     }
 
+    fn handed(ring: Ring<Netrom>) -> HandedCall {
+        HandedCall::Netrom(ring)
+    }
+
     fn caller(
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
@@ -545,6 +555,10 @@ impl Rings for Rose {
         rose::OptionName::Paclen,
         rose::OptionName::HoldBack,
     ];
+
+    fn handed(ring: Ring<Rose>) -> HandedCall {
+        HandedCall::Rose(ring)
+    }
 
     fn caller(
         call: Incoming,

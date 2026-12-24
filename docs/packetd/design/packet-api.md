@@ -233,6 +233,7 @@ The following RPCs are defined:
 | | `Bind`, `Close` | unary | Create an endpoint and associate it with a protocol-specific address; release it | Endpoints |
 | | `SetGroups` | unary | Replace the multicast groups of an ARNGLL endpoint | Endpoints |
 | | `Answer`, `Reject` | unary | Answer a ringing call; reject a ringing call or abandon a dialed one | Answering Calls, Placing Calls |
+| | `Hand` | unary | Give a ringing call to another program, on a connection of its own | Handing a Call to Another Program |
 | | `Abort` | unary | End a circuit at once, discarding what is queued | Ending a Circuit |
 | | `SendPkt` | unary | Send one unconnected packet | Unconnected Packets |
 | | `CircuitStat` | unary | A circuit's figures | Information and Statistics |
@@ -297,10 +298,10 @@ refused with `ALREADY_OPEN`.  (OS1)
 The state of a call determines what kind of object it is, and each kind
 accepts only the operations that its state allows.  A dialed call can be
 followed or abandoned, but it cannot carry data, because it has not
-connected.  A ringing call can be answered or rejected.  Only a circuit
-carries data.  Because each kind has a type of its own, a request that
-the state of a call forbids cannot even be written, so the provider does
-not have to refuse it.
+connected.  A ringing call can be answered, rejected, or handed to
+another program.  Only a circuit carries data.  Because each kind has a
+type of its own, a request that the state of a call forbids cannot even
+be written, so the provider does not have to refuse it.
 
 The provider names each object with a **descriptor**, an opaque value
 that only it can make.  Descriptors are typed both by kind and by
@@ -422,6 +423,13 @@ library may carry one program's requests on several connections, and a
 proxy may carry the requests of several programs on one.  It follows
 that a program can be several independent clients on a single
 connection, by registering more than once.  (CL2)
+
+The one exception is a connection on which the provider hands a call to
+a program, described under "Handing a Call to Another Program".  The
+provider has already made a client for that connection, and `Register`
+returns that client, with the call it holds, once.  A second `Register`
+on the connection is refused with `ALREADY_OPEN`.  In every other way
+the client is like any other.
 
 The requests of `Control` and `Station` act for no client and hold
 nothing, so they need no client descriptor, and a program that makes
@@ -605,8 +613,10 @@ the address the call was made to, and the path it took.  If the answer
 time of a ringing call runs out before the client answers it, an
 `Unanswered` event says so.  If the call ends before that for another
 reason, because the caller gave up or the endpoint was closed, an
-`Abandoned` event says so and carries the cause.  A `Refused` event says
-that a call was turned away because too many were already ringing.
+`Abandoned` event says so and carries the cause.  A `Handed` event says
+that the client has handed the call to another program, and that the
+call has left the endpoint.  A `Refused` event says that a call was
+turned away because too many were already ringing.
 
 A `Received` event delivers an unconnected packet addressed to the
 endpoint, with its source, path, port, time of arrival and details of
@@ -734,6 +744,88 @@ call.  A DISC abandons the call, as a caller's DISC abandons a call
 ringing on any endpoint, and the provider answers it with a DM by the
 marked path.  A call that the client refuses, or that goes unanswered,
 is refused by the same path.  (DG2)
+
+### Handing a Call to Another Program
+
+The program that listens for calls is not always the one that should
+answer them.  A program may listen on behalf of several services, for
+example, and start a new process for each caller.  The first program
+could answer the call and copy everything between the caller and the
+second, but it would then be in the path of the call for as long as the
+call lasts.  `Hand` instead moves a ringing call to another program, on
+a connection of that program's own.
+
+The provider makes a new connection to itself, on which nothing has been
+sent, and a new client that holds the call and nothing else.  It gives
+the first client the other end of the connection as a file descriptor.
+The first client can leave that descriptor to a process it starts, or
+pass it to a program that is already running.  Whichever program ends up
+with it speaks this interface on it from the first byte.  Handing a call
+over in this way needs both programs to be on the provider's host.
+
+A gRPC message cannot carry a file descriptor, so the provider has a
+second socket for them, a Unix-domain stream socket beside the address
+where it serves its clients.  A client that means to hand calls over
+connects to this **descriptor socket** and writes its client descriptor
+there before anything else.  The provider answers with a single zero
+octet once it has matched the socket to the client, and the client waits
+for that octet before it asks for a call to be handed over.  The
+provider closes a connection that begins with anything other than the
+descriptor of a client it has, that says nothing for some seconds, or
+that belongs to a client which already has a descriptor socket.  The
+client writes nothing more on the socket.  It lasts until the client
+closes it or ends.
+
+`Hand` names a ringing call by its descriptor.  On success the provider
+writes a record to the client's descriptor socket and then replies, so
+that the record is there to be read when the reply arrives.  Each record
+is eight octets long and holds the call's number, as the `Ring` event
+gave it, with the most significant octet first.  The file descriptor
+travels with the record as `SCM_RIGHTS` ancillary data.  Several calls
+may be handed over at the same time, and the number says which of them a
+file descriptor belongs to.
+
+From then on the call belongs to the new client.  `Listen` reports it to
+the first client with a `Handed` event, it no longer counts toward the
+endpoint's backlog, and it goes on ringing when the endpoint is closed
+or the first client ends.  `Answer` and `Hand` from the first client are
+refused with `ENDED`, and `Reject` finds that the call has ended.  The
+caller sees none of this.
+
+A client that has no descriptor socket is refused with
+`NO_DESCRIPTOR_SOCKET`, as is every client of a provider that was given
+no place to put one.  When too many descriptors are already waiting to
+be read, or the provider can open no more, the request is refused with
+`NO_ROOM`.  A call whose hand-over is refused still belongs to the
+client that asked, and rings as before.
+
+The program that receives the file descriptor registers on it.  The
+reply gives its client descriptor and the provider's instance, as it
+always does, and also the call, with everything that a `Ring` event says
+about one.  The call has a new descriptor and a new number, because it
+is now another client's object.  The program answers or rejects it as any
+client does.  An option that needs an address, such as an AX.25 `pid`, is
+allowed if the address is free for either the new client or the client
+the call first rang for.  The new client may also bind, listen and place
+calls, and may hand the call on through a descriptor socket of its own.
+
+The answer time goes on running while the call changes hands and is not
+started again.  The new client has no `Listen` stream on which the call
+could be reported, so if the call ends before it is answered, the client
+learns of it when `Answer` is refused with `ENDED`.
+
+The new client exists from the moment of the hand-over, before any
+program has registered.  If the connection closes first, because the
+program never started or failed early, the client ends and the call is
+rejected.  The provider can see that the connection has closed only when
+every copy of the file descriptor has been closed, so a program that
+leaves one to a process it starts should then close its own.
+
+Only a ringing call can be handed over.  A circuit cannot, because part
+of its state is in the client that holds it: the `Attach` stream belongs
+to that client's connection, and some of what the far end sent may
+already have been read from it.  A program that means to hand a call to
+another therefore does so before the call is answered.  (AN9)
 
 ## Placing Calls
 
@@ -1243,12 +1335,16 @@ there is one.  A circuit that has no other route ends with the reason
 A dialed call fails when the protocol gives up, and is abandoned when
 its `Connect` stream or its client ends.  A ringing call is rejected
 when its answer time runs out or its endpoint is released, and it ends
-when the caller gives up.  An endpoint is released when its `Listen`
-stream ends, when it is closed, when a later identity takes its address
-away, or when its client ends.  A client ends when its `Register` stream
-does, or when the provider stops.  The provider acts on the end of a
-stream or of a client at once, and allows no time for the client to come
-back.
+when the caller gives up.  A call that has been handed to another
+program no longer depends on the endpoint it arrived at.  It is rejected
+when its answer time runs out or when its new client ends.  An endpoint
+is released when its `Listen` stream ends, when it is closed, when a
+later identity takes its address away, or when its client ends.  A
+client ends when its `Register` stream does, or when the provider stops.
+A client that the provider made to hold a call handed over also ends if
+its connection closes before `Register` is called on it.  A descriptor
+socket ends with its client.  The provider acts on the end of a stream
+or of a client at once, and allows no time for the client to come back.
 
 Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
@@ -1626,7 +1722,8 @@ is `packet.v1`, are these:
 | | `NOT_LIVE` | Answers a call on a link that is already up with an option that can be settled only when a link is set up |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
-| | `ALREADY_OPEN` | Opens a stream on an object that has had one |
+| | `ALREADY_OPEN` | Opens a stream on an object that has had one, or registers again on a connection that a call was handed over on |
+| | `NO_DESCRIPTOR_SOCKET` | Hands a call over for a client that has no descriptor socket |
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
 | | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not configure, or asks a provider to serve clients that has no place to serve them |
 | | `ADDRESS_NOT_AVAILABLE` | Binds or uses a NET/ROM or ROSE address that is not one of the station's; also ends the `Listen` stream of an endpoint whose address a later identity takes away |
@@ -1637,7 +1734,7 @@ is `packet.v1`, are these:
 | `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have |
-| `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for |
+| `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for, or hands a call over when no more file descriptors can be passed |
 | `UNAVAILABLE` | `STOPPING` | Arrives while the provider is stopping |
 | `ABORTED` | `CONFIGURATION_CHANGED` | Expected to replace another generation of the identity |
 
@@ -1889,7 +1986,10 @@ names the neighbor through which to reach it.
 
 Taken together, these rules give a client a small number of guarantees
 about every call.  No incoming call is completed before a client answers
-it, and each is answered or rejected exactly once.  If a circuit was
+it, and each is answered or rejected exactly once.  A ringing call that
+is handed to another program has one owner at every moment: it belongs to
+the first client until the provider has passed the connection on, and to
+the new client from then on.  If a circuit was
 closed in an orderly way, by the client or by the provider on the
 client's behalf, the far end has acknowledged everything the client
 wrote.  A client that reads `Closed` has read everything the far end

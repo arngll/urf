@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use urf::wire::calls::{ListenEvent, Ring, Ringing};
@@ -14,7 +15,7 @@ use super::Number;
 use super::calls::Table;
 use super::descriptor::Names;
 use super::outbox::Outbox;
-use super::ringing::{self, Call, Over, Waiting};
+use super::ringing::{self, Call, Over, Rang, Waiting};
 use super::rings::Rings;
 use crate::acks::Timer;
 use crate::listener::{Arrival, Arrivals, Incoming, Told};
@@ -31,6 +32,7 @@ impl Handle {
 
 pub(crate) struct Setup<P: Rings> {
     pub(crate) names: Names,
+    pub(crate) name: P::Name,
     pub(crate) arrivals: Arrivals,
     pub(crate) events: mpsc::Sender<ListenEvent<P>>,
     pub(crate) backlog: usize,
@@ -114,18 +116,21 @@ impl<P: Rings> Task<P> {
             return self.outbox.offer(ListenEvent::Refused(caller));
         }
         let (Names { number, owner }, table) = (self.setup.names, Arc::clone(&self.setup.table));
-        let (handle, mailbox) = ringing::mailbox(caller.clone(), number);
+        let (name, since) = (self.setup.name.clone(), Timestamp::now());
+        let rang = Arc::new(Rang { client: owner, name, caller: caller.clone(), since });
+        let (handle, mailbox) = ringing::mailbox(Arc::clone(&rang), Some(number));
         let Ok((ringing, number)) = table.ring(owner, handle) else {
             return;
         };
-        let ring = Ring { ringing, number: number.0, caller: caller.clone() };
+        let ring = Ring { ringing, number: number.0, caller };
         let names = Names { number, owner };
         let (calls, switch) = (Arc::clone(&table), switch.clone());
-        let call = Call { names, caller, waiting, mailbox, table: calls, switch };
-        let (end, ended) = oneshot::channel();
-        let (timer, answer_time) = (Arc::clone(&self.setup.timer), self.setup.answer_time);
+        let call = Call { names, rang, waiting, mailbox, table: calls, switch };
+        let (end, ended) = oneshot::channel::<Local>();
+        let answer_time = self.setup.timer.elapse(self.setup.answer_time);
         self.rings.spawn(async move {
-            let over = call.ring(timer.elapse(answer_time), ended).await;
+            let ended = async { ended.await.unwrap_or(Local::Stopping) };
+            let over = call.ring(answer_time, ended).await;
             table.forget_ringing(number);
             (number, over)
         });

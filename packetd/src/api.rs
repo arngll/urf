@@ -5,8 +5,10 @@ mod circuit;
 mod client_socket;
 mod clients;
 mod descriptor;
+mod descriptor_socket;
 mod dialing;
 mod endpoint;
+mod handed;
 mod identity;
 mod names;
 mod outbox;
@@ -38,6 +40,8 @@ pub(crate) enum Refused {
     Ended,
     NotLive,
     AlreadyOpen,
+    NoDescriptorSocket,
+    NoRoom,
 }
 
 impl Refused {
@@ -51,6 +55,10 @@ impl Refused {
             }
             Refused::Ended => (ErrorReason::Ended, "the object has ended"),
             Refused::AlreadyOpen => (ErrorReason::AlreadyOpen, "its stream is open already"),
+            Refused::NoDescriptorSocket => {
+                (ErrorReason::NoDescriptorSocket, "the client has no descriptor socket")
+            }
+            Refused::NoRoom => (ErrorReason::NoRoom, "no more descriptors can be passed now"),
             Refused::NotLive => {
                 (ErrorReason::NotLive, "only a link's setup can settle an option given")
             }

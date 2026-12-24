@@ -60,7 +60,10 @@ timberwolf's GPU tests, which `tools/gpu.sh` runs.
 packetd's configuration is a KDL document.  It names the control socket,
 where packetd is configured, and the address of the session interface,
 where its clients reach it.  It also says which modems packetd reaches,
-and which modem channel each port uses.
+and which modem channel each port uses.  The `descriptors` line of the
+`sessions` stanza names the Unix-domain socket on which packetd passes
+file descriptors to its clients.  It is needed only when a client hands
+ringing calls to other programs, and may be left out.
 
 ```kdl
 control {
@@ -69,6 +72,7 @@ control {
 
 sessions {
     address unix "/run/packetd/sessions.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
 }
 
 modem "tw" {
@@ -112,9 +116,9 @@ the station's configuration, as an `own_address` in the `netrom` block or
 an `address` in the `rose` block.
 
 Whoever may connect to the control socket may reconfigure the station.
-packetd creates both sockets with the permissions its umask gives, so
-put them in different directories, and let only stationd's account and
-the operator's into the control socket's.
+packetd creates its sockets with the permissions its umask gives, so put
+the control socket in a directory of its own, and let only stationd's
+account and the operator's into it.
 
 With an `mqtt` stanza, the node publishes every frame it hears or sends
 to the broker under `PACKETNODE/`, both as a JSON trace and as the raw
