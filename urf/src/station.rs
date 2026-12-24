@@ -94,5 +94,7 @@ pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod properties;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;

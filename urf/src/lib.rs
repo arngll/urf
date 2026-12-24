@@ -25,9 +25,7 @@
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
 //! - [`calls`]: a service's client's calls, made from a thread of its own.
-//! - `test_util`: fixtures for tests in any crate (feature
-//!   `test-util`), and above it `fuzz`, the fuzz targets' entry points
-//!   (feature `fuzz`).
+//! - `fuzz`: the fuzz targets' entry points (feature `fuzz`).
 
 #![allow(rustdoc::private_intra_doc_links)]
 
@@ -89,9 +87,6 @@ pub mod station;
 
 #[cfg(feature = "full")]
 pub mod service;
-
-#[cfg(all(feature = "full", any(test, feature = "test-util")))]
-pub mod test_util;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz;

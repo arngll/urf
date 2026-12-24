@@ -21,6 +21,8 @@
 pub mod program;
 #[cfg(feature = "full")]
 pub mod pty;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 #[cfg(feature = "full")]
 pub mod tty;
 

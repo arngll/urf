@@ -11,6 +11,7 @@ pub mod axinetd;
 pub mod jnos2;
 pub mod linbpq;
 pub mod logs;
+pub mod netns;
 pub mod packetd;
 pub mod ports;
 pub mod process;

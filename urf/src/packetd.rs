@@ -654,6 +654,8 @@ mod loom_models;
 
 #[cfg(test)]
 mod identity_tests;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 

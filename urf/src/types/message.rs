@@ -796,6 +796,9 @@ fn ranges(ids: &[Id]) -> String {
 #[cfg(test)]
 mod properties;
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
+
 #[cfg(test)]
 mod tests {
     use super::*;

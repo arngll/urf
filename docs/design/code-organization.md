@@ -447,19 +447,21 @@ file in the workspace names `urf::types::station`, so this is the
 largest rename of all.  It is made in batches, with one build and one
 test run for a batch and not for each row.
 
-**The helpers that tests share are split.**  This is about the modules
-that other crates' tests build on, `urf::test_util` and
-`urf::packet::double`, and not about `urf`'s own tests, which stay
-beside the code they test.  The parts of `test_util` that are specific
-to the station (a test station's configuration, a seeded identity,
-stored messages, a station socket served in the test, the fakes of the
-conference and of calls) move to stationd, or to whichever service gets
-the code they describe.  What programs really share stays in `urf`:
-`packet::double`, which four crates' tests attach to, and the `testing`
-modules beside the shared types, with their fixed values and their
-`Arbitrary` implementations.  Those implementations could not leave in
-any case, because proptest owns the trait and only the crate that owns
-`station::Id` may implement it.
+**Each helper that tests share is beside the code it stands in for.**
+This is about what other crates' tests build on, and not about `urf`'s
+own tests, which stay beside the code they test.  A shared type or
+interface in `urf` has a module `testing` beside it, behind the feature
+`test-util`: `types::station`, `types::message` and `config` have the
+values that tests start from, `circuit` has a circuit that reads what
+the test sends it, `packetd` has an attachment that answers as the test
+chooses, and `station` serves a station socket in the test.  The
+`testing` modules of the types also hold their `Arbitrary`
+implementations, which could not be in another crate, because proptest
+owns the trait and only the crate that owns `station::Id` may implement
+it.  `packet::double`, which four crates' tests attach to, stands in for
+packetd itself.  A service's own test helpers are in the service's
+crate, and what only live tests need, such as running a test in a
+network namespace of its own, is in `testkit`.
 
 **The baselines are cleared for the move.**  The check scripts name code
 by path, so every move has to be repeated in their manifests, and for
@@ -488,7 +490,7 @@ is still open.
 | Records and finished plans among the documents | `docs/Archive/` |
 | Tests that start other programs | A package of their own, kept out of the default run as Omicron does it; the tests that start our own daemons go with them |
 | The shared types' names | As they are now, moved to where they belong: `urf::station::Id`, `urf::Callsign` |
-| The helpers that tests share | `test_util` is split: the station's parts go with the station's code, and what is shared stays in `urf` |
+| The helpers that tests share | Each is in a `testing` module beside the code it stands in for; a service's own are in its crate, and what only live tests need is in `testkit` |
 | The order of the moves | Once the tree is quiet, move everything that can move in one pass; then make it compile, pass its tests, and work in the live tests |
 | Documents | Stay in `docs/` |
 | Defects by subject in the tracker | Approved |

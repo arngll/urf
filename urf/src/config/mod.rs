@@ -21,6 +21,8 @@ pub mod schema;
 pub mod services;
 mod stanza;
 pub mod summary;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 pub mod ttylink;
 
 use std::path::PathBuf;

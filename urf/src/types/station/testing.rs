@@ -8,6 +8,10 @@ pub fn id(call: &str) -> Id {
     Id::try_from(call).expect("a station")
 }
 
+pub fn who(text: &str) -> Callsign {
+    Callsign::of(text).unwrap()
+}
+
 /// One to six uppercase letters and digits.
 impl Arbitrary for Callsign {
     type Parameters = ();
