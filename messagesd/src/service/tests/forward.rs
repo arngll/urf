@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Called, Command, Handle, Rejection};
+use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
 use tonic::Request;
 use urf::config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
@@ -21,6 +24,9 @@ use urf_forward::session::TxEntry;
 use super::{Raw, raw, refused};
 use crate::service::Taking;
 use crate::test_util::{Served, served, served_with, stores};
+
+const WITHIN: Duration = Duration::from_secs(20);
+const STOPPING: &str = "forward: messagesd: the station is shutting down";
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -82,17 +88,20 @@ async fn schedule(mut commands: mpsc::Receiver<Command>, log: mpsc::UnboundedSen
     }
 }
 
-fn client_of(commands: mpsc::Sender<Command>) -> Client {
+fn messagesd_with(commands: mpsc::Sender<Command>) -> UnixStream {
     let stores = stores();
     let taking = Taking {
         store: stores.messages.clone(),
         rules: Arc::default(),
         clock: Clock::fixed(super::NOW),
     };
-    let socket = serving::over_a_pair("messagesd", || {
+    serving::over_a_pair("messagesd", || {
         crate::service::router(stores, taking, Handle::new(commands))
-    });
-    Client::over(socket).unwrap()
+    })
+}
+
+fn client_of(commands: mpsc::Sender<Command>) -> Client {
+    Client::over(messagesd_with(commands)).unwrap()
 }
 
 #[tokio::test]
@@ -287,4 +296,82 @@ async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_no
     client.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
     let error = client.forward(&[]).route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("forward: messagesd: userd: "), "{error}");
+}
+
+#[tokio::test]
+async fn once_told_to_start_no_new_forward_no_partner_is_named_and_a_session_goes_on() {
+    let (served, forward) = with_a_partner();
+    let sent = message::New { bid: None, ..super::note("VK2DOT", "Lunch") };
+    let sent = served.stores.messages.create_message(sent, "noon").unwrap();
+    assert_eq!(forward.route_pending().await.unwrap(), 1);
+    let mut calls = forward.place_calls().await.unwrap();
+
+    forward.stop_forwarding().await.unwrap();
+
+    forward.run_queue(&id("W1AW")).await.unwrap();
+    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
+    let named = tokio::time::timeout(WITHIN, calls.recv()).await.expect("the calls have ended");
+    assert!(named.is_none(), "{named:?}");
+    let mut again = forward.place_calls().await.unwrap();
+    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
+    let named = tokio::time::timeout(WITHIN, again.recv()).await.expect("there are none");
+    assert!(named.is_none(), "{named:?}");
+
+    let waiting = forward.tx_queue(&id("W1AW")).await.unwrap();
+    assert_eq!(waiting.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [sent]);
+    forward.confirm_sent(sent, id("W1AW")).await.unwrap();
+    assert_eq!(forward.tx_queue(&id("W1AW")).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_has_answered() {
+    let (commands, mut received) = mpsc::channel(4);
+    let client = client_of(commands);
+    let forward = client.forward(&[]);
+    let receiving = tokio::spawn({
+        let forward = forward.clone();
+        async move { forward.receive_message(delivery("1_VK2DOT")).await }
+    });
+    let Some(Command::ReceiveMessage { reply, .. }) = received.recv().await else {
+        panic!("not the message")
+    };
+    let quiescing = tokio::spawn({
+        let client = client.clone();
+        async move { client.quiesce().await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!quiescing.is_finished(), "the message is not stored yet");
+    let late = tokio::spawn(async move { forward.offer(&id("W1AW")).await });
+
+    reply.send(Ok(message::Id(3))).unwrap();
+    assert_eq!(receiving.await.unwrap().unwrap(), message::Id(3));
+    let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("it has nothing to do");
+    quiesced.unwrap().unwrap();
+    assert_eq!(late.await.unwrap().unwrap_err().to_string(), STOPPING);
+    let created = client.messages.next_id().unwrap_err();
+    assert_eq!(created.to_string(), "messagesd: the station is shutting down");
+    assert!(received.try_recv().is_err(), "nothing reached the schedule");
+    client.quiesce().await.unwrap();
+}
+
+#[tokio::test]
+async fn quiescing_waits_for_a_request_whose_caller_has_stopped_waiting() {
+    let (commands, mut received) = mpsc::channel(4);
+    let socket = messagesd_with(commands);
+    socket.set_nonblocking(true).unwrap();
+    let channel = urf::dial::over(tokio::net::UnixStream::from_std(socket).unwrap());
+    let mut forward = v1::forward_client::ForwardClient::new(channel.clone());
+    let mut control = v1::control_client::ControlClient::new(channel);
+    let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery("1_VK2DOT"))) };
+    let asked = tokio::spawn(async move { forward.receive(request).await });
+    let Some(Command::ReceiveMessage { reply, .. }) = received.recv().await else {
+        panic!("not the message")
+    };
+    asked.abort();
+    let quiescing = tokio::spawn(async move { control.quiesce(v1::QuiesceRequest {}).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!quiescing.is_finished(), "the message is not stored yet");
+    reply.send(Ok(message::Id(3))).unwrap();
+    let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("it has nothing to do");
+    quiesced.unwrap().unwrap();
 }
