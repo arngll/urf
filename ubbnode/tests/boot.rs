@@ -105,6 +105,12 @@ fn kz2x_passes_check() {
             "tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock",
+            "starts modem: timberwolf --config /etc/urf/timberwolf.kdl",
+            "starts axinetd: axinetd --listen /run/axinetd/udp0.sock --bind 0.0.0.0:10093 --peer peers=192.0.2.1:10093",
+            "starts axinetd: axinetd --listen /run/axinetd/udp1.sock --bind 127.0.0.1:10094 --peer loopback=127.0.0.1:10094",
+            "starts axinetd: axinetd --listen /run/axinetd/tcp.sock --tcp-connect kw1u=192.0.2.2:10093",
+            "starts packetd: packetd /etc/urf/packetd.kdl",
+            "starts aprsd: aprsd /etc/urf/aprsd.kdl",
             "tls: self-signed certificate",
             "telnet: [::]:23, [::]:992 (tls)",
             "ssh: [::]:22",
@@ -140,6 +146,12 @@ fn check_says_what_kz2x_would_run() {
              tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\
+             starts modem: timberwolf --config /etc/urf/timberwolf.kdl\n\
+             starts axinetd: axinetd --listen /run/axinetd/udp0.sock --bind 0.0.0.0:10093 --peer peers=192.0.2.1:10093\n\
+             starts axinetd: axinetd --listen /run/axinetd/udp1.sock --bind 127.0.0.1:10094 --peer loopback=127.0.0.1:10094\n\
+             starts axinetd: axinetd --listen /run/axinetd/tcp.sock --tcp-connect kw1u=192.0.2.2:10093\n\
+             starts packetd: packetd /etc/urf/packetd.kdl\n\
+             starts aprsd: aprsd /etc/urf/aprsd.kdl\n\
              tls: self-signed certificate\n\
              telnet: [::]:23, [::]:992 (tls)\n\
              ssh: [::]:22\n\

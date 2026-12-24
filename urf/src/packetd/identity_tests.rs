@@ -180,3 +180,30 @@ services {
 "#;
     assert_eq!(stated(services).unwrap().station.netrom, None);
 }
+
+#[test]
+fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
+    let kdl = include_str!("../../../docs/stationd/stations/kz2x/station.kdl");
+    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let identity = super::identity(&config, &listeners(&config)).unwrap();
+    let neighbors: Vec<_> = identity
+        .neighbors
+        .iter()
+        .map(|Neighbor { address, port, netrom, .. }| {
+            (address.to_string(), port.to_string(), netrom.unwrap().inp3)
+        })
+        .collect();
+    let expected = [
+        ("KA5D-7", "udp0", true),
+        ("HB1BBS", "udp0", false),
+        ("KY2D", "udp0", false),
+        ("N3HYM", "udp0", false),
+        ("KW1U", "kw1u", true),
+    ];
+    let expected = expected.map(|(call, port, inp3)| (call.to_owned(), port.to_owned(), inp3));
+    assert_eq!(neighbors, expected);
+    let node = identity.station.rose.unwrap();
+    assert_eq!((node.ax25, node.address), (id("KZ2X"), Address::parse("2403110100").unwrap()));
+    assert_eq!(identity.routes.len(), 1);
+    assert_eq!(identity.station.arngll, Some(arngll::Address::parse("KZ2X").unwrap()));
+}

@@ -182,9 +182,36 @@ fn the_digipeater_example_is_its_port() {
 }
 
 #[test]
-fn the_kz2x_example_is_its_node_and_routes() {
+fn a_station_with_netrom_and_rose_neighbors_is_its_node_and_routes() {
     assert_eq!(
-        check(include_str!("../../../../docs/stationd/stations/kz2x/packetctl.kdl")),
+        check(
+            r#"
+packetd {
+    address unix "/run/packetd-control/control.sock"
+}
+
+netrom {
+    id "KZ2X"
+    alias "KZNODE"
+
+    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "HB1BBS" port="udp0" quality=200
+    route "KY2D" port="udp0" quality=200
+    route "N3HYM" port="udp0" quality=200
+    route "KW1U" port="kw1u" quality=200 inp3=#true
+}
+
+rose {
+    ax25 "KZ2X"
+    address "2403110100"
+    route "2403110" via="KA5D-7" port="udp0"
+}
+
+arngll {
+    address "KZ2X"
+}
+"#
+        ),
         "netrom node KZ2X alias KZNODE\n\
          rose node KZ2X at 2403-110100\n\
          arngll KZ2X\n\
