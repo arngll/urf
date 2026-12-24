@@ -46,6 +46,7 @@ urf-imap.workspace = true
 urf-isp.workspace = true
 urf-nntp.workspace = true
 urf-pop3.workspace = true
+urf-relay.workspace = true
 urf-sftp.workspace = true
 urf-smtp.workspace = true
 urf-telnet.workspace = true

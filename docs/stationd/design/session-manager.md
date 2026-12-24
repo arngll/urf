@@ -545,7 +545,7 @@ table.
 | the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
 | `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
-| the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/` and `isp/` in its own process |
+| the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
 | chat and CONVERS | link side in stationd's components; user side in ubbnode's modes; wire formats in `urf` |

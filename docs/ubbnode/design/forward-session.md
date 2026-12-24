@@ -31,7 +31,7 @@ process, which uses stationd's forward task through station.v1
 | Forwarding       | `stationd/src/mail/forwarding.rs`         |
 | State machine    | `urf/src/mail/session.rs`                 |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs`, through `urf::station::forward` |
-| Receive over TCP | `stationd/src/relay.rs`                   |
+| Receive over TCP | `relay/src/lib.rs`                        |
 
 ## Triggering Mechanism
 

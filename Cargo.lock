@@ -6149,6 +6149,7 @@ dependencies = [
  "urf-isp",
  "urf-nntp",
  "urf-pop3",
+ "urf-relay",
  "urf-sftp",
  "urf-smtp",
  "urf-telnet",
@@ -7312,6 +7313,19 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-relay"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "internet-utils",
+ "log",
+ "tokio",
+ "tokio-util",
+ "urf",
 ]
 
 [[package]]

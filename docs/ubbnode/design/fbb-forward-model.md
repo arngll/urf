@@ -177,7 +177,7 @@ The model leaves out:
 
 | Model | Code |
 |---|---|
-| `Call` | `stationd::forward::task` spawning `stationd::forward::session::run_forward_session`; the callee in `stationd::relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `urf::mail::forward::session::answer` |
+| `Call` | `stationd::forward::task` spawning `stationd::forward::session::run_forward_session`; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `urf::mail::forward::session::answer` |
 | `ReadSid` | `urf::mail::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `urf::mail::session`'s `our_turn`, `propose`, `Queue::next_batch` |
 | `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `urf::mail::forward::session::run_phases`, stationd's `Forwarding::dispositions`, `Deciding::decide` |

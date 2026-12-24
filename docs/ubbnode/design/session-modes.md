@@ -313,7 +313,7 @@ the ones it needs, so unrelated state is not coupled.
 - **Interactive** (telnet, SSH, radio): Node → BBS → (SID received) →
   FbbRelay
 - **Relay port** (raw TCP): served by stationd itself
-  (`stationd/src/relay.rs`), with no ubbnode process and no mode
+  (`relay/src/lib.rs`), with no ubbnode process and no mode
   ([below](#relay-port-from-bpq32-telnetv6c-analysis))
 - **Outgoing forwarding**: started by a timer in stationd's forward task
   ([forward-session.md](forward-session.md))
@@ -338,7 +338,7 @@ IAC, and authenticates by callsign and password.  After that it is a
 transparent byte pipe (LoginState=2, "Data.  FBB is binary").  The relay
 never interprets commands, because it is a transport and not a mode.
 
-stationd's relay port (`stationd/src/relay.rs`) does the same:
+stationd's relay port (`relay/src/lib.rs`) does the same:
 
 - Normally, once the caller has logged in, the relay exchanges SIDs with
   it and runs the answering side of the forward session

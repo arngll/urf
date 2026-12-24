@@ -149,13 +149,13 @@ impl Servers {
         }
         if let Some(cfg) = &services.relay {
             self.serve("relay", &cfg.tcp, listeners, |binding| {
-                crate::relay::start_relay_server(
+                urf_relay::start_relay_server(
                     binding,
                     cfg.fallback_to_relay,
                     if cfg.authenticate {
-                        crate::relay::Login::Checked(self.auth.clone())
+                        urf_relay::Login::Checked(self.auth.clone())
                     } else {
-                        crate::relay::Login::Open
+                        urf_relay::Login::Open
                     },
                     self.packetd.clone(),
                     self.forward.clone(),

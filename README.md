@@ -69,6 +69,8 @@ The workspace's crates, from the bottom:
   read-only files.  stationd runs both, `sftp` over its SSH.
 * `isp`: the gateway that exchanges the station's mail with an Internet
   provider by SMTP and POP3, which stationd runs too.
+* `relay`: the FBB relay port, where a client forwards mail to the
+  station or calls out through it.  It too runs in stationd's process.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio
