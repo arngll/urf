@@ -21,9 +21,13 @@ fn userd() {
     BUILT.get_or_init(|| cargo_build(&["--package", "userd", "--bin", "userd"]));
 }
 
-fn finger() {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| cargo_build(&["--package", "urf-finger", "--bin", "finger"]));
+fn handlers() {
+    static BUILT: OnceLock<()> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        for program in ["finger", "ftp", "imap", "nntp", "pop3", "relay", "smtp"] {
+            cargo_build(&["--package", &format!("urf-{program}"), "--bin", program]);
+        }
+    });
 }
 
 fn term() {
@@ -78,7 +82,7 @@ pub const DEBUG: &[(&str, &str)] = &[("RUST_LOG", "debug")];
 pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> ChildGuard {
     ubbnode();
     userd();
-    finger();
+    handlers();
     term();
     messagesd();
     chatd();

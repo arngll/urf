@@ -27,7 +27,7 @@ fn listening(services: &str, certificate: Option<&TlsConfig>) -> Result<Vec<List
 }
 
 #[test]
-fn a_station_without_finger_has_no_listener_for_a_handler() {
+fn a_station_without_a_protocol_that_has_a_program_has_no_listener_for_one() {
     assert_eq!(listening("", None), Ok(vec![]));
     assert_eq!(listening("services { telnet { address tcp \"*\" 23 } }", None), Ok(vec![]));
 }
@@ -50,6 +50,94 @@ fn each_finger_address_is_a_listener_that_starts_the_program_named_finger() {
         tls: None,
     };
     assert_eq!(listening(services, None), Ok(vec![on("127.0.0.1:79"), on("[::1]:7979")]));
+}
+
+#[test]
+fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
+    let services = r#"services {
+    finger { address tcp "127.0.0.1" 79 }
+    relay { address tcp "127.0.0.1" 8772; authenticate #true }
+    bbs {
+        smtp { address tcp "127.0.0.1" 25 }
+        pop3 { address tcp "127.0.0.1" 995 { tls {} } }
+        nntp { address tcp "::1" 119 }
+        imap { address tcp "127.0.0.1" 993 { tls { cert "/own/cert.pem"; key "/own/key.pem" } } }
+        ftp { address tcp "127.0.0.1" 21 { tls {} }; passive_ports 60000 60100 }
+    }
+}"#;
+    let plain = |protocol, program: &str, addr: &str, stanza: &str| Listener {
+        protocol,
+        program: Path::new("/usr/lib/urf").join(program),
+        addr: addr.parse().unwrap(),
+        stanza: stanza.to_owned(),
+        tls: None,
+    };
+    let secured = |starts, files, listener: Listener| Listener {
+        tls: Some(Tls { starts, files }),
+        ..listener
+    };
+    assert_eq!(
+        listening(services, Some(&files("station"))),
+        Ok(vec![
+            plain(
+                Protocol::Smtp,
+                "smtp",
+                "127.0.0.1:25",
+                "smtp {\n    address \"tcp\" \"127.0.0.1\" 25\n}\n",
+            ),
+            secured(
+                Starts::Immediately,
+                files("station"),
+                plain(
+                    Protocol::Pop3,
+                    "pop3",
+                    "127.0.0.1:995",
+                    "pop3 {\n    address \"tcp\" \"127.0.0.1\" 995 {\n        tls {\n        }\n    }\n}\n",
+                ),
+            ),
+            plain(
+                Protocol::Nntp,
+                "nntp",
+                "[::1]:119",
+                "nntp {\n    address \"tcp\" \"::1\" 119\n}\n",
+            ),
+            secured(
+                Starts::Immediately,
+                files("own"),
+                plain(
+                    Protocol::Imap,
+                    "imap",
+                    "127.0.0.1:993",
+                    "imap {\n    address \"tcp\" \"127.0.0.1\" 993 {\n        tls {\n            \
+                     cert \"/own/cert.pem\"\n            key \"/own/key.pem\"\n        }\n    }\n}\n",
+                ),
+            ),
+            secured(
+                Starts::OnRequest,
+                files("station"),
+                plain(
+                    Protocol::Ftp,
+                    "ftp",
+                    "127.0.0.1:21",
+                    "ftp {\n    address \"tcp\" \"127.0.0.1\" 21 {\n        tls {\n        }\n    }\n    \
+                     passive_ports 60000 60100\n}\n",
+                ),
+            ),
+            plain(
+                Protocol::Relay,
+                "relay",
+                "127.0.0.1:8772",
+                "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    \
+                 fallback_to_relay #false\n    authenticate #true\n}\n",
+            ),
+            plain(
+                Protocol::Finger,
+                "finger",
+                "127.0.0.1:79",
+                "finger {\n    address \"tcp\" \"127.0.0.1\" 79\n}\n",
+            ),
+        ])
+    );
 }
 
 #[test]
