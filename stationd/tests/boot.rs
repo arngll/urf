@@ -104,6 +104,7 @@ const KZ2X: &str = "station: KZ2X\n\
                     netrom route KW1U: on port kw1u, quality 200, inp3\n\
                     rose: KZ2X at 2403110100\n\
                     rose route 2403110: via KA5D-7 on port ka5d\n\
+                    arngll: KZ2X\n\
                     tnc: unix:/run/packetd/sessions.sock, configured at \
                     unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock\n\

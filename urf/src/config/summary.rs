@@ -465,6 +465,7 @@ port "hf" {
                  options long-info-fields segment-unnegotiated nointerrupts",
                 "neighbor KZ2Z: on port vhf, via KZ2W-1,KZ2W-2, mode G3RUH9600 IL2PC, \
                  max-calls 254, options message-per-packet",
+                "port uhf: address KZ2X-1",
                 "neighbor KZ2Z: on port uhf",
                 "tnc: not attached",
             ]
@@ -493,6 +494,70 @@ rose {
                 "rose route 208: via KZ2Y-11 on port vhf",
                 "rose route 208000: via KZ2Y-11 on port vhf",
                 "rose route 0 mask 0: via KZ2Z-11 on port uhf",
+                "tnc: not attached",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_summary_lists_the_rose_prefixes_the_arngll_address_and_each_ports_own_addresses() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+rose {
+    ax25 "KZ2X-9"
+    address "3100617001"
+    prefix "3100555" {
+        options { resend-after-reset; }
+    }
+    route "2080" via="KZ2Y-11" port="vhf"
+    prefix "2080" {
+        options {
+            nointerrupts
+            message-per-packet
+            long-data-packets
+        }
+    }
+    prefix "0" mask=0 {
+        options { message-per-packet; }
+    }
+}
+arngll { address "KZ2X/1"; }
+reserve { address rose "3100617003"; }
+port "vhf" {
+    neighbor "KZ2Y-11"
+    digipeat "KZ2X-7" "RELAY"
+    address "KZ2X-1"
+}
+port "uhf" {
+    digipeat "RELAY"
+}
+port "hf" {
+    address "KZ2X-2"
+}
+port "sixm" {
+    neighbor "KZ2Z"
+}
+port "tenm" {
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "rose: KZ2X-9 at 3100617001, covers 3100617003",
+                "rose route 2080: via KZ2Y-11 on port vhf",
+                "rose prefix 0 mask 0: options message-per-packet",
+                "rose prefix 2080: options long-data-packets message-per-packet nointerrupts",
+                "rose prefix 3100555: options resend-after-reset",
+                "arngll: KZ2X/1",
+                "reserve: rose 3100617003",
+                "port vhf: address KZ2X-1, digipeats for KZ2X-7, RELAY",
+                "neighbor KZ2Y-11: on port vhf",
+                "port uhf: digipeats for RELAY",
+                "port hf: address KZ2X-2",
+                "neighbor KZ2Z: on port sixm",
                 "tnc: not attached",
             ]
         );

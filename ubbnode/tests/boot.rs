@@ -109,6 +109,7 @@ fn kz2x_passes_check() {
             "netrom route KW1U: on port kw1u, quality 200, inp3",
             "rose: KZ2X at 2403110100",
             "rose route 2403110: via KA5D-7 on port ka5d",
+            "arngll: KZ2X",
             "tnc: unix:/run/packetd/sessions.sock, configured at \
              unix:/run/packetd-control/control.sock, \
              calls handed over at unix:/run/packetd/descriptors.sock",
