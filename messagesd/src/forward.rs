@@ -112,7 +112,13 @@ struct ForwardTask {
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
     my_id: station::Id,
-    placer: Option<mpsc::Sender<Call>>,
+    placing: Placing,
+}
+
+enum Placing {
+    Nobody,
+    By(mpsc::Sender<Call>),
+    Stopped,
 }
 
 struct Learned<'a> {
@@ -150,7 +156,7 @@ impl ForwardTask {
             hadr: setup.stores.hadr,
             autofwd: setup.autofwd,
             my_id: setup.my_id,
-            placer: None,
+            placing: Placing::Nobody,
         }
     }
 
@@ -216,6 +222,10 @@ impl ForwardTask {
             }
             Command::Partners { reply } => answer(reply, self.forwarding.partners(&self.messages)),
             Command::PlaceCalls { reply } => answer(reply, Ok(self.placed_by())),
+            Command::StopForwarding { reply } => {
+                self.placing = Placing::Stopped;
+                answer(reply, Ok(()));
+            }
             Command::ConfirmSent { msg_id, remote, reply } => {
                 let remote = self.partner(remote);
                 answer(reply, self.messages.confirm_sent(msg_id, &remote, self.clock.now()));
@@ -295,15 +305,24 @@ impl ForwardTask {
 
     fn placed_by(&mut self) -> mpsc::Receiver<Call> {
         let (placer, calls) = mpsc::channel(CALLS);
-        self.placer = Some(placer);
+        if !matches!(self.placing, Placing::Stopped) {
+            self.placing = Placing::By(placer);
+        }
         calls
     }
 
     fn place(&self, call: Call) {
         let remote = call.remote;
-        let placed = match &self.placer {
-            Some(placer) => placer.try_send(call).map_err(mpsc::error::TrySendError::into_inner),
-            None => Err(call),
+        let placed = match &self.placing {
+            Placing::By(placer) => {
+                placer.try_send(call).map_err(mpsc::error::TrySendError::into_inner)
+            }
+            Placing::Nobody => Err(call),
+            Placing::Stopped => {
+                log::debug!("Forward[{remote}]: not called, the station is shutting down");
+                answer(call.reply, Ok(Called::Failed));
+                return;
+            }
         };
         if let Err(call) = placed {
             log::warn!("Forward[{remote}]: nothing is placing calls");

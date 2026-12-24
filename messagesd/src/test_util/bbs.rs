@@ -170,7 +170,8 @@ async fn scheduling(
             Command::ConfirmSent { reply, .. }
             | Command::Reached { reply, .. }
             | Command::SessionEnded { reply, .. }
-            | Command::RunQueue { reply, .. } => {
+            | Command::RunQueue { reply, .. }
+            | Command::StopForwarding { reply } => {
                 let _ = reply.send(Ok(()));
             }
             Command::PlaceCalls { .. } => {}

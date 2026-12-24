@@ -13,7 +13,9 @@ pub mod wire;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use messages_api::v1;
 use messages_api::v1::GetNextIdRequest;
+use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::messages_client::MessagesClient;
 use urf::calls::Calls;
 use urf::config::ForwardRemoteConfig;
@@ -66,5 +68,11 @@ impl Client {
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
         forward::spawn(&self.calls, partners)
+    }
+
+    pub async fn quiesce(&self) -> Result<(), StoreError> {
+        let mut client = ControlClient::new(self.calls.channel());
+        let asked = self.calls.ask(async move { client.quiesce(v1::QuiesceRequest {}).await });
+        asked.await.map(drop).map_err(|error| wire::failed(&error))
     }
 }

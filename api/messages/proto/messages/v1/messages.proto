@@ -53,6 +53,11 @@ service Forward {
   rpc PlaceCalls(stream PlacedCall) returns (stream CallToPlace);
 }
 
+service Control {
+  rpc StopForwarding(StopForwardingRequest) returns (StopForwardingReply);
+  rpc Quiesce(QuiesceRequest) returns (QuiesceReply);
+}
+
 service History {
   rpc Record(RecordRequest) returns (RecordReply);
   rpc SetHops(SetHopsRequest) returns (SetHopsReply);
@@ -728,3 +733,11 @@ message PartnerStats {
   uint64 bytes = 5;
   uint32 hops = 6;
 }
+
+message StopForwardingRequest {}
+
+message StopForwardingReply {}
+
+message QuiesceRequest {}
+
+message QuiesceReply {}

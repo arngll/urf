@@ -95,7 +95,7 @@ Pages would have learned from it is lost, and the log says so.
 
 ## What can be asked
 
-The interface is `messages.v1`, in `api/messages`.  It has four
+The interface is `messages.v1`, in `api/messages`.  It has five
 services, one for each subject.
 
 **`Messages`** is about messages themselves.  `Create` stores one, with
@@ -154,6 +154,21 @@ of a forwarding session, `SetHops` records how far away a partner is,
 `DiscardStale` forgets partners not heard of lately, and `List` answers
 with everything for the sysop's `FWDSTAT`.
 
+**`Control`** is about `messagesd` itself, and stationd uses it when the
+station shuts down ([supervision](../../stationd/design/supervision.md)).
+`StopForwarding` says that no partner is to be called any more.  The
+stream of `PlaceCalls` ends, `RunQueue` names nobody, and `ForwardNow`
+answers that the call failed.  Messages are still routed and queued, so
+that the partners are called for them when the station is next up, and a
+session with a partner that has already begun goes on.  `Quiesce` brings
+the stores to rest.  `messagesd` finishes the requests that it is
+serving, including one whose caller has stopped waiting for the answer,
+and refuses every other request with a text that says the station is
+shutting down.  It answers `Quiesce` when the last of them has finished,
+and from then on nothing reads or writes the stores.  Neither request is
+undone, except by starting `messagesd` again, and asking for either a
+second time does no harm.
+
 A request is parsed before the store sees it.  One that is malformed is
 refused with a text that names the field and says what is wrong with it.
 A refusal by the store itself, such as a BID already known or a message
@@ -180,7 +195,8 @@ programs use.  A `Client` has two handles, `messages` and `hadr`, and
 `Client::forward` makes a third for forwarding from the partners'
 configuration.  Their methods take and return the types in `urf::types`
 and `urf::mail`, and report failure as the `StoreError` that every store
-reports.
+reports.  `Client::quiesce` belongs to no handle, because it concerns the
+whole service.
 
 The methods of the forwarding handle are asynchronous, because the
 sessions that use it are.  Those of the other two are synchronous.  A

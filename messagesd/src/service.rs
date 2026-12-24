@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use messages_api::v1::control_server::ControlServer;
 use messages_api::v1::forward_server::ForwardServer;
 use messages_api::v1::history_server::HistoryServer;
 use messages_api::v1::messages_server::MessagesServer;
@@ -20,7 +21,9 @@ use urf::types::time::Clock;
 use crate::delivery::Rules;
 use crate::store::{Stores, message};
 
+mod control;
 mod forward;
+mod gate;
 mod history;
 mod messages;
 mod queue;
@@ -47,13 +50,16 @@ pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router 
     let Stores { messages, hadr } = stores;
     let served = MessagesServer::new(messages::Messages { store: messages.clone(), taking })
         .max_decoding_message_size(LARGEST_REQUEST);
+    let gate = gate::Gate::open();
+    let control = control::Control { forward: forward.clone(), gate: gate.clone() };
     let forward = ForwardServer::new(forward::Forward { handle: forward })
         .max_decoding_message_size(LARGEST_REQUEST);
     Server::builder()
-        .add_service(served)
-        .add_service(QueueServer::new(queue::Queue { store: messages }))
-        .add_service(forward)
-        .add_service(HistoryServer::new(history::History { store: hadr }))
+        .add_service(gate.guards(served))
+        .add_service(gate.guards(QueueServer::new(queue::Queue { store: messages })))
+        .add_service(gate.guards(forward))
+        .add_service(gate.guards(HistoryServer::new(history::History { store: hadr })))
+        .add_service(ControlServer::new(control))
 }
 
 async fn asked<S, T>(

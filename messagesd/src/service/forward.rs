@@ -22,7 +22,7 @@ pub(super) struct Forward {
     pub(super) handle: Handle,
 }
 
-fn refused(error: Error) -> Status {
+pub(super) fn refused(error: Error) -> Status {
     log::debug!("refused: {error}");
     match error {
         Error::Gone | Error::Rejected(_) => Status::unavailable(error.to_string()),

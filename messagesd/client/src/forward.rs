@@ -184,6 +184,9 @@ pub enum Command {
     Reroute {
         reply: Reply<usize>,
     },
+    StopForwarding {
+        reply: Reply<()>,
+    },
 }
 
 #[derive(Debug)]
@@ -343,6 +346,10 @@ impl Handle {
 
     pub async fn reroute(&self) -> Result<usize, Error> {
         Ok(self.ask(|reply| Command::Reroute { reply }).await??)
+    }
+
+    pub async fn stop_forwarding(&self) -> Result<(), Error> {
+        Ok(self.ask(|reply| Command::StopForwarding { reply }).await??)
     }
 
     pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, Error> {

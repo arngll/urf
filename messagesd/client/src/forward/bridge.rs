@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use messages_api::v1;
+use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::forward_client::ForwardClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
@@ -93,6 +94,7 @@ impl Bridge {
             Command::ForwardNow { remote, reply } => answer(reply, self.forward_now(remote)).await,
             Command::RunQueue { remote, reply } => answer(reply, self.run_queue(remote)).await,
             Command::PlaceCalls { reply } => answer(reply, self.place_calls()).await,
+            Command::StopForwarding { reply } => answer(reply, self.stop_forwarding()).await,
         }
     }
 
@@ -214,6 +216,14 @@ impl Bridge {
     async fn run_queue(&self, remote: station::Id) -> Result<(), StoreError> {
         let request = v1::RunQueueRequest { partner: remote.to_string() };
         self.ask(|mut client| async move { client.run_queue(request).await }).await.map(drop)
+    }
+
+    async fn stop_forwarding(&self) -> Result<(), StoreError> {
+        let mut client = ControlClient::new(self.calls.channel());
+        let asked = self
+            .calls
+            .ask(async move { client.stop_forwarding(v1::StopForwardingRequest {}).await });
+        asked.await.map(drop).map_err(|error| wire::failed(&error))
     }
 
     async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, StoreError> {
