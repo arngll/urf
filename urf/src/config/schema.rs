@@ -60,10 +60,8 @@ const AX25: Kind = Kind { properties: &["ports"], ..kind("ax25", 1) };
 
 static LISTENER_ADDRESS: [Kind; 1] = [TCP];
 
-static GATEWAY_CALL: [Kind; 2] = [
-    Kind { properties: &["port", "via"], ..kind("ax25", 1) },
-    kind("netrom", 1),
-];
+static GATEWAY_CALL: [Kind; 2] =
+    [Kind { properties: &["port", "via"], ..kind("ax25", 1) }, kind("netrom", 1)];
 
 static RADIO_ADDRESS: [Kind; 3] =
     [AX25, Kind { properties: &["quality"], ..kind("netrom", 1) }, TCP];
@@ -134,7 +132,6 @@ static PROGRAMS: Section = Section {
         with("packetd", Type::Value, some_values()),
         with("aprsd", Type::Value, some_values()),
         with("ipgated", Type::Value, some_values()),
-        with("lsockemud", Type::Value, some_values()),
         with("kissemud", Type::Value, some_values()),
     ],
 };
@@ -395,6 +392,33 @@ const SERVICE_KEYS: [Key; 14] = [
 
 static SERVICES: Section = Section { keys: &SERVICE_KEYS };
 
+static LSOCKEMUD_AX25: Section =
+    Section { keys: &[key("port", Type::Value), key("id", Type::Value)] };
+
+static LSOCKEMUD_NETROM: Section =
+    Section { keys: &[key("id", Type::Value), key("alias", Type::Value)] };
+
+static LSOCKEMUD_ROSE: Section = Section { keys: &[key("address", Type::Value)] };
+
+static LSOCKEMUD_INTERFACE: Section = Section {
+    keys: &[
+        key("ax25", Type::Block(&LSOCKEMUD_AX25)),
+        key("netrom", Type::Block(&LSOCKEMUD_NETROM)),
+        key("rose", Type::Block(&LSOCKEMUD_ROSE)),
+    ],
+};
+
+static LSOCKEMUD_NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
+
+pub(crate) static LSOCKEMUD: Section = Section {
+    keys: &[
+        key("socket", Type::Value),
+        with("interface", Type::Blocks(&LSOCKEMUD_INTERFACE), values(1)),
+        with("user", Type::Values, values(2)),
+        with("neighbor", Type::Entries(&LSOCKEMUD_NEIGHBOR), values(1)),
+    ],
+};
+
 /// The whole configuration file.
 pub(crate) static STATION: Section = Section {
     keys: &[
@@ -405,6 +429,7 @@ pub(crate) static STATION: Section = Section {
         key("rose", Type::Block(&identity::ROSE)),
         key("arngll", Type::Block(&identity::ARNGLL)),
         key("reserve", Type::Block(&identity::RESERVE)),
+        key("lsockemud", Type::Block(&LSOCKEMUD)),
         with("port", Type::Blocks(&identity::PORT), values(1)),
         key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),

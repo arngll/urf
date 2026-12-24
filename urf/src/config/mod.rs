@@ -13,6 +13,7 @@
 mod kdl_parse;
 pub use kdl_parse::password_hash;
 pub mod listener;
+pub mod lsockemud;
 pub mod programs;
 pub mod reference;
 #[cfg(test)]
@@ -49,6 +50,8 @@ pub enum ConfigError {
     Schema(#[from] crate::kdl::schema::Mismatches),
     #[error(transparent)]
     NamedTwice(#[from] identity::NamedTwice),
+    #[error("the lsockemud stanza: {0}")]
+    Lsockemud(crate::kdl::Error),
 }
 
 impl From<identity::Refused> for ConfigError {
@@ -1006,6 +1009,7 @@ pub struct Config {
     pub arngll: Option<crate::types::arngll::Address>,
     pub ports: Vec<crate::packet::identity::Port>,
     pub reserve: identity::Reserve,
+    pub lsockemud: Option<lsockemud::Config>,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
@@ -1036,6 +1040,7 @@ impl Config {
             arngll: None,
             ports: Vec::new(),
             reserve: identity::Reserve::default(),
+            lsockemud: None,
             tls: None,
             tnc: None,
             services: None,
@@ -1047,6 +1052,64 @@ impl Config {
             messagesd: MessagesdConfig::default(),
             programs: programs::Programs::default(),
         }
+    }
+
+    pub(crate) fn names_an_identity(&self) -> bool {
+        self.netrom.is_some()
+            || self.rose.is_some()
+            || self.arngll.is_some()
+            || !self.ports.is_empty()
+    }
+
+    fn interfaces(&self) -> impl Iterator<Item = &lsockemud::Interface> {
+        self.lsockemud.iter().flat_map(|lsockemud| &lsockemud.interfaces)
+    }
+
+    pub(crate) fn held(&self) -> identity::Reserve {
+        let mut held = self.reserve.clone();
+        for interface in self.interfaces() {
+            match interface.addressing {
+                lsockemud::Addressing::Ax25 { .. } => {}
+                lsockemud::Addressing::Netrom { id, .. } => {
+                    held.netrom.insert(id);
+                }
+                lsockemud::Addressing::Rose { address } => {
+                    held.rose.insert(address);
+                }
+            }
+        }
+        held
+    }
+
+    pub(crate) fn netrom_holder(&self, address: &station::Id) -> Option<String> {
+        if self.reserve.netrom.contains(address) {
+            return Some(identity::Reserve::PLACE.to_owned());
+        }
+        let at = lsockemud::Address::Netrom(*address);
+        self.interfaces()
+            .find(|interface| interface.addressing.address() == at)
+            .map(lsockemud::Interface::holder)
+    }
+
+    fn lsockemud_beside_the_node(&self) -> Result<(), identity::Refused> {
+        if !self.names_an_identity() {
+            return Ok(());
+        }
+        for interface in self.interfaces() {
+            let holder = interface.holder();
+            match interface.addressing {
+                lsockemud::Addressing::Ax25 { .. } => {}
+                lsockemud::Addressing::Netrom { id, .. } => {
+                    identity::netrom_beside(id, &holder, self.netrom.as_ref())?;
+                    self.reserve.netrom_free(id, &holder)?;
+                }
+                lsockemud::Addressing::Rose { address } => {
+                    identity::rose_beside(address, &holder, self.rose.as_ref())?;
+                    self.reserve.rose_free(address, &holder)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The BBS, when the station runs one.

@@ -70,6 +70,7 @@ impl Socket {
 }
 
 pub(crate) fn inherited_descriptor() -> Result<OwnedFd, Error> {
+    descriptors::check(descriptors::STATION).map_err(Error::NotASocket)?;
     if TAKEN.swap(true, Ordering::SeqCst) {
         return Err(Error::Taken);
     }

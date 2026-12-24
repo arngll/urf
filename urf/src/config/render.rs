@@ -8,8 +8,8 @@ use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{GatewayCall, ServicesConfig};
 use crate::config::stanza::{
     addresses, bindings, block, chat, comma_joined, convers, document, duration, duration_text,
-    entry, finger, integer, mail, node, password_hash, path, prop, relay, tcp_address, value,
-    with_children,
+    entry, finger, integer, lsockemud, mail, node, password_hash, path, prop, relay, tcp_address,
+    value, with_children,
 };
 use crate::config::{self, IspConfig, Security, Transmit, ttylink};
 use crate::packet::identity;
@@ -21,9 +21,10 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.netrom.as_ref().map(netrom));
     nodes.extend(cfg.rose.as_ref().map(rose));
     nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
-    if cfg.reserve != identity::Reserve::default() {
+    if !cfg.reserve.is_empty() {
         nodes.push(reserve(&cfg.reserve));
     }
+    nodes.extend(cfg.lsockemud.as_ref().map(|l| block("lsockemud", lsockemud(l))));
     nodes.extend(cfg.ports.iter().map(port));
     nodes.extend(cfg.tls.as_ref().map(tls));
     nodes.extend(cfg.tnc.as_ref().map(tnc));

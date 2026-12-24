@@ -118,6 +118,16 @@ fn services(
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
+fn lsockemud(
+    sc: &urf::config::Config,
+    packetd: Option<&urf::packetd::Sockets>,
+    services: &Services,
+) -> anyhow::Result<Option<Program>> {
+    let Some((lsockemud, packetd)) = sc.lsockemud.as_ref().zip(packetd) else { return Ok(None) };
+    let stanza = lsockemud.stanza(&packetd.control);
+    Ok(Some(services.client("lsockemud", beside("lsockemud")?, stanza)))
+}
+
 fn ttylink_socket(sc: &urf::config::Config) -> std::io::Result<PathBuf> {
     std::path::absolute(sc.storage.socket_dir().join("ttylink.sock"))
 }
@@ -264,12 +274,13 @@ async fn main() -> anyhow::Result<()> {
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let sockets = packetd_sockets(sc, &destinations)?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
-    let clients_of_packetd = named(sc.programs.clients_of_packetd())?;
+    let mut clients_of_packetd = named(sc.programs.clients_of_packetd())?;
     let ttylink = destinations.ttylink().map(|port| anyhow::Ok((port, ttylink_socket(sc)?)));
     let ttylink = ttylink.transpose()?;
     let station = Station { started: jiff::Timestamp::now() };
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
     let services = services(sc, &config_path, ttylink_at, station)?;
+    clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())
             .with_context(|| format!("cannot serve TTY-Link on {}", path.display()))?;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use crate::config::lsockemud;
 use crate::config::programs::CommandLine;
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
@@ -35,6 +36,7 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     out.extend(reserve_line(&sc.reserve));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     out.extend(sc.programs.in_order().into_iter().map(started));
+    out.extend(sc.lsockemud.iter().flat_map(lsockemud_lines));
     match &sc.tls {
         Some(crate::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
@@ -62,6 +64,17 @@ fn tnc_line(tnc: &TncConfig) -> String {
 
 fn started((name, command): (&str, &CommandLine)) -> String {
     format!("starts {name}: {command}")
+}
+
+fn lsockemud_lines(lsockemud: &lsockemud::Config) -> Vec<String> {
+    let mut out = vec![format!("starts lsockemud: serves {}", lsockemud.socket.display())];
+    out.extend(lsockemud.interfaces.iter().map(|interface| {
+        format!("lsockemud interface {}: {}", interface.name, interface.addressing)
+    }));
+    out.extend(lsockemud.users.iter().map(|user| format!("lsockemud {user}")));
+    let neighbors = lsockemud.neighbors.to_string();
+    out.extend(neighbors.lines().map(|neighbor| format!("lsockemud {neighbor}")));
+    out
 }
 
 fn netrom_line(netrom: &Netrom) -> String {

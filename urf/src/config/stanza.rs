@@ -5,13 +5,23 @@ use std::time::Duration;
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 
 use crate::config;
+use crate::config::lsockemud::{Addressing, Interface, Neighbors, User};
 use crate::config::services::{Address, Bindings, Ports, TcpBinding};
 use crate::config::{
     AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, LifetimeOverride, MailConfig,
 };
+use crate::dial::SocketPath;
 use crate::types::ha;
 
 const PUBLISHER: &str = "conferences.sock";
+
+impl config::lsockemud::Config {
+    pub fn stanza(&self, control: &SocketPath) -> String {
+        let mut settings = vec![node("control", [entry("unix"), entry(path(control.path()))])];
+        settings.extend(lsockemud(self));
+        document(vec![block("lsockemud", settings)])
+    }
+}
 
 impl config::FingerConfig {
     pub fn stanza(&self) -> String {
@@ -74,6 +84,44 @@ impl config::Config {
         settings.extend(conferences);
         Some(document(vec![block("chatd", settings)]))
     }
+}
+
+pub(super) fn lsockemud(lsockemud: &config::lsockemud::Config) -> Vec<KdlNode> {
+    let mut c = vec![value("socket", path(&lsockemud.socket))];
+    c.extend(lsockemud.interfaces.iter().map(interface));
+    c.extend(lsockemud.users.iter().map(user));
+    c.extend(neighbors(&lsockemud.neighbors));
+    c
+}
+
+fn interface(interface: &Interface) -> KdlNode {
+    let addressing = match &interface.addressing {
+        Addressing::Ax25 { port, id } => {
+            block("ax25", vec![value("port", port.to_string()), value("id", id.to_string())])
+        }
+        Addressing::Netrom { id, alias } => {
+            let mut n = vec![value("id", id.to_string())];
+            n.extend(alias.map(|alias| value("alias", alias.to_string())));
+            block("netrom", n)
+        }
+        Addressing::Rose { address } => block("rose", vec![value("address", address.to_string())]),
+    };
+    with_children(value("interface", interface.name.to_string()), vec![addressing])
+}
+
+fn user(user: &User) -> KdlNode {
+    node("user", [entry(KdlValue::Integer(user.uid.as_raw().into())), entry(user.id.to_string())])
+}
+
+fn neighbors(neighbors: &Neighbors) -> impl Iterator<Item = KdlNode> {
+    neighbors.0.iter().map(|(address, errata)| {
+        let neighbor = value("neighbor", address.to_string());
+        if errata.is_empty() {
+            return neighbor;
+        }
+        let options = errata.iter().map(|erratum| KdlNode::new(erratum.to_string())).collect();
+        with_children(neighbor, vec![block("options", options)])
+    })
 }
 
 pub(super) fn finger(finger: &config::FingerConfig) -> KdlNode {

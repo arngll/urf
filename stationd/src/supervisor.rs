@@ -58,7 +58,7 @@ pub struct Program {
 
 enum Given {
     Arguments(Vec<OsString>),
-    Service(BoundService),
+    Attached(Attached),
 }
 
 impl Program {
@@ -142,6 +142,8 @@ pub struct Services {
     pub directory: Directory,
     pub programs: Vec<Program>,
     passers: BTreeMap<Service, Passer>,
+    environment: Environment,
+    station: Station,
 }
 
 impl Services {
@@ -173,12 +175,11 @@ impl Services {
             .into_iter()
             .map(|Listening { program, listener, .. }| {
                 let ServiceProgram { service, path, stanza, config, .. } = program;
-                let given = Given::Service(BoundService {
-                    service,
+                let given = Given::Attached(Attached {
+                    answering: Some(Answering { service, listener }),
                     stanza,
                     config,
                     passer: passers.get(&service).cloned(),
-                    listener,
                     directory: directory.clone(),
                     environment: environment.clone(),
                     station,
@@ -186,7 +187,20 @@ impl Services {
                 Program { name: service.to_string(), path, given }
             })
             .collect();
-        Ok(Self { directory, programs, passers })
+        Ok(Self { directory, programs, passers, environment, station })
+    }
+
+    pub fn client(&self, name: impl Into<String>, path: PathBuf, stanza: String) -> Program {
+        let given = Given::Attached(Attached {
+            answering: None,
+            stanza,
+            config: None,
+            passer: None,
+            directory: self.directory.clone(),
+            environment: self.environment.clone(),
+            station: self.station,
+        });
+        Program { name: name.into(), path, given }
     }
 
     pub fn passer(&self, service: Service) -> Option<Passer> {
@@ -261,12 +275,16 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
     .collect()
 }
 
-struct BoundService {
+struct Answering {
     service: Service,
+    listener: UnixListener,
+}
+
+struct Attached {
+    answering: Option<Answering>,
     stanza: String,
     config: Option<PathBuf>,
     passer: Option<Passer>,
-    listener: UnixListener,
     directory: Directory,
     environment: Environment,
     station: Station,
@@ -277,15 +295,13 @@ struct Connected {
     _passing: Option<Passing>,
 }
 
-impl BoundService {
+impl Attached {
     fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Connected)> {
         let (station, ended) = station_socket::service(&self.directory, self.station)?;
         let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
-        let inherited = Inherited {
-            station: station.into(),
-            listener: self.listener.try_clone()?.into(),
-            passed,
-        };
+        let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
+        let inherited =
+            Inherited { station: station.into(), listener: listener.map(Into::into), passed };
         command
             .stdin(Stdio::piped())
             .envs(self.environment.iter().map(|(name, value)| (name, value)))
@@ -311,7 +327,7 @@ impl Program {
     fn start(self) -> Running {
         let service = match &self.given {
             Given::Arguments(_) => None,
-            Given::Service(bound) => Some(bound.service),
+            Given::Attached(attached) => attached.answering.as_ref().map(|a| a.service),
         };
         let stopping = CancellationToken::new();
         let first = self.launch();
@@ -349,8 +365,8 @@ impl Program {
             Given::Arguments(arguments) => {
                 (command.args(arguments).stdin(Stdio::null()).spawn()?, None)
             }
-            Given::Service(service) => {
-                let (child, connected) = service.spawn(&mut command)?;
+            Given::Attached(attached) => {
+                let (child, connected) = attached.spawn(&mut command)?;
                 (child, Some(connected))
             }
         };

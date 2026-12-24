@@ -74,7 +74,7 @@ make a set of programs into one station:
 In order, stationd starts the software modem (timberwolf here),
 `axinetd`, and packetd, which it configures; then `userd`, `messagesd`
 and `chatd`; then, each only if the station is configured with it,
-`webd`, `aprsd`, `ipgated`, `lsockemud` and `kissemud`.  The order among
+`webd`, `aprsd`, `ipgated`, `kissemud` and `lsockemud`.  The order among
 `userd`, `messagesd` and `chatd` does not matter.  What matters is that
 everything is running before the station serves traffic.
 
@@ -540,7 +540,7 @@ lines.
 | APRS | `aprs` 560 (the client), `types/aprs` 370 | | `node/service_commands` 490 (the command) | `aprsd` 6,400 |
 | The terminal | `tty` 2,850 | `session` 2,050, `telnet` 590, `ttylink` 570 | | |
 | The monitor | `monitor` 990 | | | `packetd/src/monitor` 400, `lsockemud/src/monitor.rs` 140 |
-| Configuration | `config` 8,600 (the station's), `kdl` 1,070 | `services` 370 | | `packetd/src/config` 3,300, and one module each in aprsd, kissemud, ipgated and lsockemud |
+| Configuration | `config` 8,600 (the station's), `kdl` 1,070 | `services` 370 | | `packetd/src/config` 3,300, and one module each in aprsd, kissemud and ipgated |
 
 Part of this spread is the design, not an accident.  stationd has what
 every session shares (the conference, the chat links, the stores), ubbnode
@@ -613,7 +613,7 @@ do, and nothing but convention keeps a station module from being used by
 packetd.
 
 `urf::config` is the plainest case.  It is "the station configuration",
-8,600 lines, and it is in the library that packetd, ipgated and lsockemud
+8,600 lines, and it is in the library that packetd, ipgated and kissemud
 also build against, each of which has a configuration of its own
 elsewhere.
 
@@ -648,8 +648,8 @@ session interface was redesigned.  Every user of `types::circuit` today
 also builds `urf::circuit`, and nothing keeps the type out of it.
 
 One of these moves meets a feature.  `urf::monitor` is built only with
-`full`, and packetd, lsockemud and kissemud, which use the monitored
-frame, build without it.  The frame type would have to be built
+`full`, and packetd and kissemud, which use the monitored frame, build
+without it.  The frame type would have to be built
 unconditionally and the rest of the module stay behind the feature, or
 the feature go.
 

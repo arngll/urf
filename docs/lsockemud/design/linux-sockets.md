@@ -304,11 +304,10 @@ The file's owner, group and mode are the access control.  A process that
 can connect can use every callsign lsockemud's configuration allows, as
 a process on a machine with the kernel's implementation could.
 lsockemud sets no mode on the socket itself.  The operator decides who
-may connect with lsockemud's umask and the owner, group and mode of the
-socket's directory, which systemd sets with `RuntimeDirectory`,
-`RuntimeDirectoryMode` and `UMask`, as the README shows.  lsockemud
-reads the peer's user id from each connection (`SO_PEERCRED`) for the
-two decisions below that depend on it.
+may connect with the umask, which lsockemud has from stationd, and the
+owner, group and mode of the socket's directory.  lsockemud reads the
+peer's user id from each connection (`SO_PEERCRED`) for the two
+decisions below that depend on it.
 
 Every connection carries one exchange: a request, then a reply.  Each is
 one message, laid out as `rax25-wire` defines, and the socket's own
@@ -874,54 +873,65 @@ linked with `-lrax25` ahead of the C library; started with
 
 ### Configuration
 
+lsockemud is configured in the `lsockemud` stanza of the station's
+configuration ([config](../../stationd/config.md)):
+
 ```kdl
-daemon {
-    address unix "/run/packetd/sessions.sock"
-    control unix "/run/packetd-control/control.sock"
-}
-socket "/run/lsockemud/lsockemud.sock"
-interface "ax0" {
-    ax25 {
-        port "vhf"
-        id "KZ2X-1"
+lsockemud {
+    socket "/run/lsockemud/lsockemud.sock"
+    interface "ax0" {
+        ax25 {
+            port "vhf"
+            id "KZ2X-1"
+        }
     }
-}
-interface "nr0" {
-    netrom {
-        id "KZ2X-2"
-        alias "KZNODE"
+    interface "nr0" {
+        netrom {
+            id "KZ2X-2"
+            alias "KZNODE"
+        }
     }
-}
-interface "rose0" {
-    rose {
-        address "3100123456"
+    interface "rose0" {
+        rose {
+            address "3100123456"
+        }
     }
-}
-user 1000 "KZ2X"
-neighbor "KZ2Y-5" {
-    options {
-        drop-first-datagram-octet
+    user 1000 "KZ2X"
+    neighbor "KZ2Y-5" {
+        options {
+            drop-first-datagram-octet
+        }
     }
 }
 ```
 
-`daemon.address` is the address of packetd's session interface, as in
-kissemud's configuration.  `daemon.control` is packetd's control socket,
-and may be left out.  A program that adds or removes a route or a
-neighbor through one of its sockets changes the station, and lsockemud
-makes the change on the control socket.  Without `daemon.control` those
-requests fail with `EPERM`, as they did for a caller without
-`CAP_NET_ADMIN`.  `socket` is the service socket's path.
+stationd starts lsockemud because the stanza is there, and gives it the
+stanza on standard input and a connection to stationd, as it does its
+services ([supervision](../../stationd/design/supervision.md)).
+lsockemud has no configuration file and does not run without stationd.
+The stanza does not say where packetd is, because stationd knows that
+from its own configuration.  lsockemud asks stationd for the socket where
+packetd serves its clients, and stationd writes the path of packetd's
+control socket into the stanza it passes on.  A program that adds or
+removes a route or a neighbor through one of its sockets changes the
+station, and lsockemud makes the change on the control socket.  `socket`
+is the service socket's path, and may be left out.
+
+The stanza is read by `urf::config::lsockemud`, in stationd when it reads
+the station's configuration and again in lsockemud.  The parser is in the
+shared library because stationd needs the interfaces' addresses and one
+program may not depend on another
+([layering](../../design/layering.md)).
 
 Each `interface` is one the kernel would have had, under the name
 programs and `axports` know it by, with the address that was its
 hardware address.  An AX.25 interface is one of packetd's ports, the
 radio channels it is configured with.  A NET/ROM interface is an address
 that NET/ROM sockets may bind, with the alias advertised for it while a
-program listens there.  The address must be one of the station's own,
-which is either the address of its NET/ROM node or one of the node's
-further addresses.  A ROSE interface is one of the X.121 addresses the
-station's identity gives it.  The operator's `axports`, `nrports` and
+program listens there.  A ROSE interface is one of the station's X.121
+addresses.  stationd adds the address of each NET/ROM and ROSE interface
+to the station's identity before it starts lsockemud, so the address is
+written only in the stanza.  The operator's `axports`, `nrports` and
 `rsports` name the same addresses, as they had to name the addresses
 `kissattach`, `nrattach` and `rsattach` were given.
 
@@ -931,21 +941,24 @@ does the same for the addresses in the station's configuration, and only
 for those, so an interface at any other address would lose its calls to
 whatever route a neighbor offered.  packetd also refuses to bind a
 NET/ROM or ROSE endpoint at any other address, so no program could use
-such an interface.  When its configuration gives it a NET/ROM or a ROSE
-interface, lsockemud therefore reads the station's configuration from
-packetd before it opens the service socket.  If the address of an
-interface is not among the station's, lsockemud refuses to run.  The
-error names the interface, its address, and the line to add to the
-`reserve` block of the station's configuration.  lsockemud adds no
-address itself and never sends `Configure`.
+such an interface.  A station's configuration may instead leave the
+identity to `packetctl`, and the operator then has to reserve each
+interface's address in packetctl's file.  When its configuration gives
+it a NET/ROM or a ROSE interface, lsockemud therefore reads the
+station's configuration from packetd before it opens the service
+socket.  If the address of an interface is not among the station's,
+lsockemud refuses to run.  The error names the interface, its address,
+and the line to add to the `reserve` block of the station's
+configuration.  lsockemud adds no address itself and never sends
+`Configure`.
 
-Whatever configures packetd has to do so before lsockemud starts.  While
-packetd cannot be reached lsockemud waits for it, but it refuses to run
-if packetd does not have the addresses yet.  It does not look at the
-station's configuration again after that.  If an address is taken from
-the station later, packetd refuses the next `bind` of it and the program
-gets `EADDRNOTAVAIL`.  `--check` does not ask packetd, and so does not
-find such an address.
+While packetd cannot be reached lsockemud waits for it, but it refuses to
+run if packetd does not have the addresses.  stationd starts it again
+after a delay, as it does any program that ends, so it comes up once
+packetctl has configured them.  It does not look at the station's
+configuration again after that.  If an address is taken from the station
+later, packetd refuses the next `bind` of it and the program gets
+`EADDRNOTAVAIL`.
 
 `user` associates a user id with an address, as `axparms --assoc` did; a
 callsign alone is the address with SSID 0.  The kernel replaced the
@@ -1508,9 +1521,9 @@ interfaces keep working in a program linked with the library.  An
 interface of the kernel's with a name that lsockemud's configuration
 also gives, such as a `rose0` the out-of-tree modules made, would
 silently hide lsockemud's.  lsockemud therefore asks the kernel for each
-configured name when it starts, `--check` included, and refuses to run
-when the kernel has one, naming the interface.  An interface the kernel
-gains later still hides lsockemud's of the same name.
+configured name when it starts, and refuses to run when the kernel has
+one, naming the interface.  An interface the kernel gains later still
+hides lsockemud's of the same name.
 
 The kernel answers an interface request without waiting, so a program
 does not expect one to fail because a signal arrived.  When librax25

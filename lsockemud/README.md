@@ -41,52 +41,44 @@ lsockemud departs from the kernel's behavior.
 
 ## Running
 
-```sh
-lsockemud lsockemud.kdl
-```
-
-`lsockemud --check lsockemud.kdl` reads the configuration, prints
-packetd's address, the service socket, the interfaces, the user
-associations and the neighbors it would serve, and exits.
-
-The configuration is a KDL document:
+stationd starts lsockemud, for a station whose configuration has an
+`lsockemud` stanza:
 
 ```kdl
-daemon {
-    address unix "/run/packetd/sessions.sock"
-    control unix "/run/packetd-control/control.sock"
-}
-socket "/run/lsockemud/lsockemud.sock"
-interface "ax0" {
-    ax25 {
-        port "vhf"
-        id "KZ2X-1"
+lsockemud {
+    socket "/run/lsockemud/lsockemud.sock"
+    interface "ax0" {
+        ax25 {
+            port "vhf"
+            id "KZ2X-1"
+        }
     }
-}
-interface "nr0" {
-    netrom {
-        id "KZ2X-2"
-        alias "KZNODE"
+    interface "nr0" {
+        netrom {
+            id "KZ2X-2"
+            alias "KZNODE"
+        }
     }
-}
-interface "rose0" {
-    rose {
-        address "3100123456"
+    interface "rose0" {
+        rose {
+            address "3100123456"
+        }
     }
+    user 1000 "KZ2X"
 }
-user 1000 "KZ2X"
 ```
 
-`daemon.address` is the address of packetd's session interface, which
-packetd's own configuration calls `sessions.address`.  kissemud's
-configuration has the same setting.
+The stanza is lsockemud's whole configuration, and it has no file of its
+own.  [The configuration reference](../docs/stationd/config.md) lists the
+keys.  `stationd --check` prints the service socket, the interfaces, the
+user associations and the neighbors that lsockemud would serve.  Run by
+hand, lsockemud says that stationd starts it, and exits.
 
-`daemon.control` is packetd's control socket, which packetd's own
-configuration calls `control.address`.  lsockemud uses it only to change
-the station's routes and neighbors when a program asks for that through
-a socket, as `axparms`, `nrparms`, `rsparms` and FPAC's `fpad` do.  It
-may be left out, and those requests then fail with `EPERM`.  The account
-that runs lsockemud needs permission to connect to it.
+stationd tells lsockemud where packetd's two sockets are, from the `tnc`
+section of the same file.  lsockemud uses the control socket only to
+change the station's routes and neighbors when a program asks for that
+through a socket, as `axparms`, `nrparms`, `rsparms` and FPAC's `fpad`
+do.
 
 `socket` is the path of the service socket, the Unix-domain socket that
 librax25 connects to.  The default is `/run/lsockemud/lsockemud.sock`.
@@ -98,26 +90,14 @@ socket or a packet socket, which `listen` and `mheardd` use to see the
 traffic on a port.  lsockemud makes one only for the superuser and for
 the user it runs as.
 
-lsockemud does not set the socket's mode.  The mode comes from the umask
-that lsockemud runs with, and the operator provides the directory, so
-whoever starts lsockemud decides who may connect: through the umask, and
-through the owner, group and mode of the directory.  Under systemd, a
-unit can create the directory, give it to a group of users allowed to
-use lsockemud, and set the umask:
-
-```ini
-[Service]
-User=lsockemud
-Group=ax25
-RuntimeDirectory=lsockemud
-RuntimeDirectoryMode=0750
-UMask=0007
-ExecStart=/usr/bin/lsockemud /etc/lsockemud.kdl
-```
-
-With this unit the socket is `/run/lsockemud/lsockemud.sock` with mode
-0770, and only members of the group `ax25` can reach it.  If lsockemud
-is started some other way, it inherits the umask of whatever starts it.
+lsockemud does not set the socket's mode.  The mode comes from the umask,
+which lsockemud has from stationd, and the operator provides the
+directory.  The operator therefore decides who may connect, through the
+umask of stationd and the owner, group and mode of the directory.  For
+example, let `/run/lsockemud` belong to stationd's user and to the group
+`ax25`, with mode 2750, and let stationd's umask be 0007.  The socket then
+belongs to the group too, because of the directory's set-group-ID bit, and
+only the group's members can connect to it.
 
 Each `interface` block describes an interface that the kernel would have
 created.  It has the name that programs and the operator's `axports`,
@@ -126,15 +106,15 @@ kernel reported as its hardware address.  An `ax25` interface is one of
 packetd's ports, with the station's address on that port.  A `netrom`
 interface is an address that NET/ROM sockets may bind, with the alias
 that is advertised for it while a program listens there.  A `rose`
-interface is one of the station's X.121 addresses.  The configuration
-that gives packetd the station's addresses has to reserve the address of
-each `netrom` and `rose` interface, with a line such as `address netrom
-"KZ2X-2"` in its `reserve` block.  lsockemud asks packetd for the station's
-addresses when it starts and refuses to run if an interface's address is
-not among them, so packetd has to be configured first.  If the kernel
-already has an interface with one of the configured names, lsockemud
-refuses to start, because programs would reach the kernel's interface
-instead.
+interface is one of the station's X.121 addresses.  stationd adds the
+address of each `netrom` and `rose` interface to the station's
+addresses, so it is written nowhere else.  Only a station whose identity
+`packetctl` configures needs a line for each in packetctl's file, such
+as `address netrom "KZ2X-2"` in its `reserve` block.  lsockemud asks
+packetd for the station's addresses when it starts and refuses to run if
+an interface's address is not among them.  If the kernel already has an
+interface with one of the configured names, lsockemud refuses to start,
+because programs would reach the kernel's interface instead.
 
 `user` associates a user id with an address, as `axparms --assoc` did.
 lsockemud applies the association when that user binds a socket, as the
@@ -171,15 +151,12 @@ answering a user's request through one of its own callsigns.  If a
 callsign is used only by FPAC, and packetd does not hold it on the port,
 nothing answers requests through it while `fpad` is down.
 
-`fpad` sets the station's ROSE routes, so `daemon.control` has to name
-packetd's control socket on a station that runs FPAC.
-
-When `fpad` starts, it clears the ROSE routing table and then adds the
-routes listed in its own configuration.  lsockemud does what it asks, so
-every ROSE route that packetd holds is removed, whoever added it,
-including routes added with packetd's control program, `packetctl`.
-When running FPAC, keep the station's ROSE routes in FPAC's
-configuration and nowhere else.
+`fpad` sets the station's ROSE routes.  When it starts, it clears the
+ROSE routing table and then adds the routes listed in its own
+configuration.  lsockemud does what it asks, so every ROSE route that
+packetd holds is removed, whoever added it, including routes added with
+packetd's control program, `packetctl`.  When running FPAC, keep the
+station's ROSE routes in FPAC's configuration and nowhere else.
 
 Options that work around the ROSE implementation at the far end of a
 call, such as `message-per-packet` for a Linux node, are not routes.

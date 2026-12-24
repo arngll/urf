@@ -2,6 +2,7 @@
 
 use std::mem::ManuallyDrop;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -14,6 +15,14 @@ struct Passed {
     number: i32,
     socket: OwnedFd,
     _reserved: OwnedFd,
+}
+
+pub(crate) fn check(number: i32) -> std::io::Result<()> {
+    if std::fs::metadata(format!("/dev/fd/{number}"))?.file_type().is_socket() {
+        Ok(())
+    } else {
+        Err(rustix::io::Errno::NOTSOCK.into())
+    }
 }
 
 pub(crate) fn keep(inherited: &impl AsFd) -> std::io::Result<()> {

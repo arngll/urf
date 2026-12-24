@@ -47,7 +47,7 @@ impl Listeners {
         for (reaching, alias, quality) in destinations.advertised() {
             netrom.entry(*reaching).or_default().push((*alias, quality));
         }
-        Self { node, ax25, netrom, not_at: config.reserve.rose.clone() }
+        Self { node, ax25, netrom, not_at: config.held().rose }
     }
 
     pub(super) fn give_their_addresses_to(&self, node: &mut netrom::Node) {

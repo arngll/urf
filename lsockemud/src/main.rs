@@ -17,30 +17,32 @@ mod socket;
 #[cfg(test)]
 mod testing;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context;
 use tokio::sync::watch;
 use urf::packet;
+use urf::service::Program;
+use urf::station::lookup::Service;
 
-use config::{Config, Daemon, Neighbors, User};
+use config::{Config, Neighbors, User};
 use interfaces::Interfaces;
 use pair::Charge;
 use socket::Host;
 
-#[derive(clap::Parser)]
-#[command(name = "lsockemud")]
-struct Args {
-    config: PathBuf,
-    #[arg(long, help = "Check the configuration, say what would run, and exit")]
-    check: bool,
+struct Packetd {
+    sessions: urf::dial::Address,
+    control: urf::dial::SocketPath,
 }
 
-fn main() -> anyhow::Result<()> {
-    let args = <Args as clap::Parser>::parse();
-    let Config { daemon, socket, interfaces, users, neighbors } =
-        urf::kdl::read(&args.config, Config::parse)?;
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let mut program = Program::started("lsockemud").await.context(
+        "lsockemud is a service that stationd starts, for a configuration with an lsockemud stanza",
+    )?;
+    let Config { socket, interfaces, users, neighbors } =
+        Config::parse(&program.stanza).context("the lsockemud stanza")?;
     let interfaces = Interfaces::new(interfaces);
     let shadowed = interfaces.shadowed().context("asking the kernel for its interfaces")?;
     if let Some(interface) = shadowed {
@@ -50,35 +52,11 @@ fn main() -> anyhow::Result<()> {
             interface.name
         );
     }
-    if args.check {
-        show(&daemon, &socket, &interfaces, &users, &neighbors);
-        return Ok(());
-    }
-
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
-        let _telemetry =
-            urf::telemetry::init("lsockemud", &urf::telemetry::TelemetryConfig::default())?;
-        run(&daemon, &socket, Arc::new(interfaces), users, neighbors).await
-    })
-}
-
-fn show(
-    daemon: &Daemon,
-    socket: &Path,
-    interfaces: &Interfaces,
-    users: &[User],
-    neighbors: &Neighbors,
-) {
-    println!("daemon: {daemon}");
-    println!("socket: {}", socket.display());
-    for interface in interfaces.iter() {
-        println!("interface {interface}");
-    }
-    for user in users {
-        println!("{user}");
-    }
-    print!("{neighbors}");
+    let control = config::control(&program.stanza).context("the lsockemud stanza")?;
+    let sessions =
+        program.station.lookup().find(Service::Packetd).await.context("cannot find packetd")?;
+    let packetd = Packetd { sessions, control };
+    run(&mut program, packetd, &socket, Arc::new(interfaces), users, neighbors).await
 }
 
 async fn at_the_stations_addresses(
@@ -97,24 +75,23 @@ async fn at_the_stations_addresses(
     Ok(())
 }
 
-fn control(at: urf::dial::SocketPath) -> packet::Control {
-    packet::Control::over(urf::dial::dial_lazy(&at.into()))
+fn control(at: &urf::dial::SocketPath) -> packet::Control {
+    packet::Control::over(urf::dial::dial_lazy(&at.clone().into()))
 }
 
 async fn run(
-    daemon: &Daemon,
+    program: &mut Program,
+    at: Packetd,
     socket: &Path,
     interfaces: Arc<Interfaces>,
     users: Vec<User>,
     neighbors: Neighbors,
 ) -> anyhow::Result<()> {
-    let mut signals =
-        urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
-    let packetd = serve::attach(&daemon.address);
+    let packetd = serve::attach(&at.sessions);
     tokio::select! {
         checked = at_the_stations_addresses(&interfaces, packetd.clone()) => checked?,
-        _ = signals.next() => return Ok(()),
+        () = program.told_to_stop() => return Ok(()),
     }
     let charge = Charge::measure(linux::ax25::FULL)
         .context("measuring what a socket pair charges for a message")?;
@@ -130,14 +107,15 @@ async fn run(
         netrom,
         rose,
         packetd: packetd.clone(),
-        control: daemon.control.clone().map(control),
+        control: Some(control(&at.control)),
         charge,
         clock: clock::monotonic,
     };
     let table = serve::start(socket, host, interfaces, packetd)
         .with_context(|| format!("serving {shown}"))?;
-    tracing::info!("lsockemud up: serving {shown} through {daemon}");
-    signals.received().await;
-    tracing::info!("shutdown signal received; {} socket(s) open", table.live().borrow().len());
+    let Packetd { sessions, control } = &at;
+    tracing::info!("lsockemud up: serving {shown} through {sessions}, routes changed at {control}");
+    program.told_to_stop().await;
+    tracing::info!("{} socket(s) open", table.live().borrow().len());
     Ok(())
 }

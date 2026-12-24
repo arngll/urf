@@ -215,17 +215,20 @@ If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the
 `Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
-Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and, as the
-station's further addresses, the address of each service that has an
-`address netrom` line and those of [`reserve`](#reserve-stationd).  The
-static routes named here replace any that packetd had.  If the
-configuration names some of these blocks but not `netrom`, the station
-has no NET/ROM node and stationd answers no NET/ROM calls.
+Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and, as
+the station's further addresses, the address of each service that has an
+`address netrom` line, that of each `netrom` interface of
+[`lsockemud`](#lsockemud-stationd) and those of
+[`reserve`](#reserve-stationd).  The static routes named here replace
+any that packetd had.  If the configuration names some of these blocks
+but not `netrom`, the station has no NET/ROM node and stationd answers
+no NET/ROM calls.
 
 If it names none of them, packetd's identity is left to `packetctl`.
 The operator then lists the address of each service that has an `address
-netrom` line in the `reserve` block of packetctl's file, and stationd
-keeps trying to bind an address until packetd has it.
+netrom` line, and of each `netrom` and `rose` interface of `lsockemud`,
+in the `reserve` block of packetctl's file.  stationd keeps trying to
+bind an address until packetd has it.
 
 ## `rose` (stationd)
 
@@ -268,24 +271,99 @@ reserve {
 
 packetd takes a NET/ROM or ROSE call for this station only if it is to
 one of the station's addresses, and lets a program bind no other.  The
-addresses of the node and of the station's own services are in the blocks
-that describe them.  `reserve` is for a program that this file has no
-block for: any other client of packetd that has an address of its own.
+addresses of the node, of the station's own services and of lsockemud's
+interfaces are in the blocks that describe them.  `reserve` is for a
+program that this file has no block for: any other client of packetd that
+has an address of its own.
 Each line makes one address the station's and says nothing else about
 it.  packetd takes no route to the address from a neighbor, a program may
 bind it, and a call to it while no program has it bound is refused.
 stationd's own services do not answer there.
 
 A reserved address needs the `netrom` or `rose` block of its protocol,
-because packetd runs neither protocol without a node.  stationd refuses a
-configuration that reserves an address the node or a service already has,
-and names both, because two programs cannot answer at one address.  An
-AX.25 address is not routed, so it needs no reservation, and `address
-ax25` is refused here.
+because packetd runs neither protocol without a node.  stationd refuses
+a configuration that reserves an address the node, a service or an
+interface of lsockemud's already has, and names both, because two
+programs cannot answer at one address.  An AX.25 address is not routed,
+so it needs no reservation, and `address ax25` is refused here.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `reserve.address` | `netrom "CALL-N"` or `rose "DIGITS"`, repeats | none | An address held for another program: a station ID for NET/ROM, or a ten-digit X.121 address for ROSE. |
+
+## `lsockemud` (stationd)
+
+lsockemud provides Linux's AX.25, NET/ROM and ROSE sockets to programs
+written for the kernel's implementation
+([linux-sockets](../lsockemud/design/linux-sockets.md)).  stationd starts
+it if this stanza is present, and the stanza is its whole configuration:
+
+```kdl
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/sessions.sock"
+}
+netrom {
+    id "KZ2X-3"
+    alias "KZNODE"
+}
+rose {
+    ax25 "KZ2X"
+    address "3100617001"
+}
+lsockemud {
+    interface "ax0" {
+        ax25 {
+            port "vhf"
+            id "KZ2X-1"
+        }
+    }
+    interface "nr0" {
+        netrom {
+            id "KZ2X-5"
+            alias "KZLNX"
+        }
+    }
+    interface "rose0" {
+        rose {
+            address "3100617002"
+        }
+    }
+    user 1000 "KZ2X"
+}
+```
+
+Each `interface` stands for a network interface that the kernel would
+have had, and gives the addresses of one protocol.  stationd adds the
+address of each `netrom` and `rose` interface to the addresses it gives
+packetd, so it is written only here.  Such an interface needs the
+`netrom` or `rose` block of its protocol, and stationd refuses a
+configuration in which its address is also the node's, a service's or a
+`reserve` line's, and names both.
+
+stationd starts lsockemud once packetd has the station's identity and
+serves its clients, and tells it where packetd's sockets are, so the
+stanza needs the `tnc` section and says nothing of them.  The program
+must be beside stationd's own.  `stationd --check` prints the service
+socket, the interfaces, the users and the neighbors.  It does not ask
+the kernel for its interfaces.  lsockemud does when it starts, and does
+not run if the kernel has one with the name of one of its own.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `lsockemud.socket` | path | `/run/lsockemud/lsockemud.sock` | The Unix-domain socket where lsockemud answers librax25. |
+| `lsockemud.interface` | blocks | none | `interface "NAME" { … }`, one for each interface, with one of the three blocks below.  The name is 1 to 15 characters, as the kernel's are. |
+| `lsockemud.interface.ax25` | block | none | An interface on one of packetd's ports. |
+| `lsockemud.interface.ax25.port` | port name | required in the block | The port. |
+| `lsockemud.interface.ax25.id` | station ID | required in the block | The interface's AX.25 address. |
+| `lsockemud.interface.netrom` | block | none | An interface to NET/ROM. |
+| `lsockemud.interface.netrom.id` | station ID | required in the block | The NET/ROM address that programs may bind there. |
+| `lsockemud.interface.netrom.alias` | NET/ROM alias | none | The alias advertised for the address while a program listens at it. |
+| `lsockemud.interface.rose` | block | none | An interface to ROSE. |
+| `lsockemud.interface.rose.address` | X.121 address | required in the block | The interface's ten-digit address. |
+| `lsockemud.user` | user id and station ID, repeats | none | `user 1000 "KZ2X"`: the address that a user's sockets are bound with, as `axparms --assoc` set it. |
+| `lsockemud.neighbor` | station ID, `options`, repeats | none | `neighbor "KZ2Y-5" { options { drop-first-datagram-octet } }`: a far station and the errata of the kernel's that lsockemud reproduces for it. |
+| `lsockemud.neighbor.options` | block | none | The options, one name to a line.  The one option is `drop-first-datagram-octet` ([errata](../design/linux-ax25-errata.md), A1). |
 
 ## `port` (stationd)
 
@@ -398,11 +476,13 @@ started in.
 
 stationd does not start a program that has no line here.  If the station
 needs one, something else has to run it, and `tnc` still says where
-packetd is.  stationd starts the programs in the order of the table,
-whatever their order in the file, with its own services after packetd
-and before aprsd.  A station that starts packetd, or any of the programs
-below it in the table, must have a `tnc` section, because stationd has
-to configure packetd before the others can use it.
+packetd is.  lsockemud has no line because the
+[`lsockemud`](#lsockemud-stationd) stanza has stationd start it, after
+the programs of the table.  stationd starts the programs in the order of
+the table, whatever their order in the file, with its own services after
+packetd and before aprsd.  A station that starts packetd, or any of the
+programs below it in the table, must have a `tnc` section, because
+stationd has to configure packetd before the others can use it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -411,7 +491,6 @@ to configure packetd before the others can use it.
 | `programs.packetd` | program and arguments | none | packetd.  The sockets that `tnc` names must be those that packetd's own configuration names. |
 | `programs.aprsd` | program and arguments | none | The APRS daemon.  `services.aprs.address` says where the node finds it. |
 | `programs.ipgated` | program and arguments | none | The gateway that carries IP over the packet protocols. |
-| `programs.lsockemud` | program and arguments | none | The daemon that serves Linux's packet sockets through packetd. |
 | `programs.kissemud` | program and arguments | none | The TNC emulator. |
 
 axinetd looks up the DNS name of a UDP peer when it starts and every five

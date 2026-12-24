@@ -80,8 +80,11 @@ From the bottom:
      for programs written for the kernel's implementation
      (docs/lsockemud/design/linux-sockets.md).  It too is a client of
      packetd through `urf::packet`, and it also depends on `rax25-wire`,
-     described below.  Its packet sockets carry the octets of an AX.25
-     frame, which it reads and writes with `urf::codec::ax25`.
+     described below.  Its configuration is a stanza of the station's,
+     which stationd reads too, for the addresses of the interfaces, so
+     the parser is in the library, as `urf::config::lsockemud`.  Its
+     packet sockets carry the octets of an AX.25 frame, which it reads
+     and writes with `urf::codec::ax25`.
 
 The codecs are split between two crates according to who needs them.
 `urf::codec` holds those that other programs need as well as packetd.
@@ -105,8 +108,8 @@ Not every crate needs all of `urf`, so its modules are behind features
 and a crate builds only the part it uses.  With no features, `urf`
 contains most of the domain types and the codecs, which is all that
 packetd's sans-IO `protocol` crate needs.  `full`, the default, contains
-everything, and stationd, ubbnode and aprsd use it. packetd, timberwolf,
-kissemud, ipgated and lsockemud select from the features in between:
+everything, and stationd, ubbnode, aprsd and lsockemud use it.  packetd,
+timberwolf, kissemud and ipgated select from the features in between:
 `telemetry`, `shutdown`, `dial` (a gRPC channel to an `http://` or
 `unix:` address), `listen`, `packet-api`, `port-file`, `kdl` (the
 configuration helpers and the duration grammar), `retry` and `circuit`.

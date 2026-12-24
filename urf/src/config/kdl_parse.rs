@@ -679,7 +679,6 @@ fn parse_programs(doc: &KdlDocument) -> Result<config::programs::Programs, Confi
         packetd: one("packetd")?,
         aprsd: one("aprsd")?,
         ipgated: one("ipgated")?,
-        lsockemud: one("lsockemud")?,
         kissemud: one("kissemud")?,
     })
 }
@@ -1268,6 +1267,10 @@ pub(crate) fn parse_station_config(
             .map(identity::parse::reserve)
             .transpose()?
             .unwrap_or_default(),
+        lsockemud: kdl_children(doc, "lsockemud")
+            .map(config::lsockemud::Config::parse)
+            .transpose()
+            .map_err(ConfigError::Lsockemud)?,
         tls,
         services,
         telemetry: kdl_children(doc, "telemetry")
@@ -1286,6 +1289,7 @@ pub(crate) fn parse_station_config(
             .unwrap_or_default(),
     };
     cfg.reserve.beside(cfg.netrom.as_ref(), cfg.rose.as_ref())?;
+    cfg.lsockemud_beside_the_node()?;
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
     }
@@ -1304,6 +1308,8 @@ pub(crate) fn parse_station_config(
         });
     } else if let Some(program) = needing_packetd(&cfg.programs) {
         return Err(ConfigError::Missing(format!("tnc, which programs.{program} needs")));
+    } else if cfg.lsockemud.is_some() {
+        return Err(ConfigError::Missing("tnc, which lsockemud needs".into()));
     }
     Ok(cfg)
 }

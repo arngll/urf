@@ -14,13 +14,15 @@ use tonic::Status;
 use tonic::transport::server::Router;
 
 use crate::listen::Bound;
-use crate::shutdown::Signals;
+use crate::shutdown::{Asked, Signals};
 use crate::station::{self, descriptors};
 use crate::store::StoreError;
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 use crate::wire::Malformed;
 
 pub mod passing;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 
 const FINISH: Duration = Duration::from_secs(1);
 
@@ -55,16 +57,43 @@ pub struct Service {
     pub stanza: KdlDocument,
     pub station: station::Socket,
     listener: Bound,
+    until: Until,
+}
+
+pub struct Program {
+    pub stanza: KdlDocument,
+    pub station: station::Socket,
+    until: Until,
+}
+
+struct Until {
     signals: Signals,
     stationd: AsyncFd<OwnedFd>,
     _telemetry: TelemetryGuard,
 }
 
-impl Service {
+impl Until {
+    async fn told_to_stop(&mut self) {
+        let asked = async { while self.signals.next().await != Asked::Stop {} };
+        tokio::select! {
+            () = asked => log::info!("asked to stop"),
+            () = closed(&self.stationd) => log::warn!("stationd has gone; stopping"),
+        }
+    }
+}
+
+impl Program {
     pub async fn started(name: &str) -> Result<Self, Error> {
         let signals = Signals::register().map_err(Error::Signals)?;
         let telemetry = crate::telemetry::init(name, &TelemetryConfig::default())?;
-        let listener = inherited_listener()?;
+        Self::attached(name, signals, telemetry).await
+    }
+
+    async fn attached(
+        name: &str,
+        signals: Signals,
+        telemetry: TelemetryGuard,
+    ) -> Result<Self, Error> {
         let station = station::inherited_descriptor()?;
         let watched = station.try_clone().map_err(Error::Watch)?;
         let station = station::Socket::over(station).await?;
@@ -75,7 +104,22 @@ impl Service {
             .map_err(|e| Error::Watch(e.into()))?;
         let text = std::io::read_to_string(std::io::stdin()).map_err(Error::Stanza)?;
         let stanza = stanza(name, &text).map_err(Error::NotKdl)?;
-        Ok(Self { stanza, station, listener, signals, stationd, _telemetry: telemetry })
+        Ok(Self { stanza, station, until: Until { signals, stationd, _telemetry: telemetry } })
+    }
+
+    pub async fn told_to_stop(&mut self) {
+        self.until.told_to_stop().await;
+    }
+}
+
+impl Service {
+    pub async fn started(name: &str) -> Result<Self, Error> {
+        let signals = Signals::register().map_err(Error::Signals)?;
+        let telemetry = crate::telemetry::init(name, &TelemetryConfig::default())?;
+        let listener = inherited_listener()?;
+        let Program { stanza, station, until } =
+            Program::attached(name, signals, telemetry).await?;
+        Ok(Self { stanza, station, listener, until })
     }
 
     pub fn passed(&self) -> Result<passing::Passed, Error> {
@@ -93,7 +137,7 @@ impl Service {
         passing::Passed::over(socket.into()).map_err(Error::NotASocket)
     }
 
-    pub async fn serve(self, router: Router) -> Result<(), Error> {
+    pub async fn serve(mut self, router: Router) -> Result<(), Error> {
         let finish = CancellationToken::new();
         let serving = router.serve_with_incoming_shutdown(
             self.listener.incoming(),
@@ -102,8 +146,7 @@ impl Service {
         tokio::pin!(serving);
         tokio::select! {
             served = &mut serving => return Ok(served?),
-            () = self.signals.received() => log::info!("asked to stop"),
-            () = closed(&self.stationd) => log::warn!("stationd has gone; stopping"),
+            () = self.until.told_to_stop() => {}
         }
         finish.cancel();
         match tokio::time::timeout(FINISH, serving).await {
@@ -115,7 +158,7 @@ impl Service {
 
 pub struct Inherited {
     pub station: OwnedFd,
-    pub listener: OwnedFd,
+    pub listener: Option<OwnedFd>,
     pub passed: Option<OwnedFd>,
 }
 
@@ -123,13 +166,14 @@ pub fn pass(inherited: Inherited, command: &mut Command) -> std::io::Result<()> 
     let Inherited { station, listener, passed } = inherited;
     let sockets = [
         Some((descriptors::STATION, station)),
-        Some((descriptors::LISTENER, listener)),
+        listener.map(|listener| (descriptors::LISTENER, listener)),
         passed.map(|passed| (descriptors::PASSED, passed)),
     ];
     descriptors::pass(sockets.into_iter().flatten(), command)
 }
 
 fn inherited_listener() -> Result<Bound, Error> {
+    descriptors::check(descriptors::LISTENER).map_err(Error::NotAListener)?;
     if TAKEN.swap(true, Ordering::SeqCst) {
         return Err(Error::Taken);
     }

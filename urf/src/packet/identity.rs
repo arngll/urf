@@ -64,6 +64,25 @@ pub struct Reserve {
 impl Reserve {
     pub(crate) const PLACE: &str = "the reserve stanza";
 
+    pub(crate) fn netrom_free(&self, address: Id, holder: &str) -> Result<(), NamedTwice> {
+        if self.netrom.contains(&address) {
+            return Err(NamedTwice::new(address, Self::PLACE, holder));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rose_free(&self, address: Address, holder: &str) -> Result<(), NamedTwice> {
+        if self.rose.contains(&address) {
+            return Err(NamedTwice::new(address, Self::PLACE, holder));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.netrom.is_empty() && self.rose.is_empty()
+    }
+
     pub(crate) fn beside(
         &self,
         netrom: Option<&Netrom>,

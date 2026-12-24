@@ -322,11 +322,7 @@ fn retrying() -> Backoff {
 }
 
 pub fn identity(config: &config::Config, listeners: &Listeners) -> Option<Identity> {
-    let named = config.netrom.is_some()
-        || config.rose.is_some()
-        || config.arngll.is_some()
-        || !config.ports.is_empty();
-    if !named {
+    if !config.names_an_identity() {
         return None;
     }
     let mut identity = Identity::new(
@@ -334,7 +330,7 @@ pub fn identity(config: &config::Config, listeners: &Listeners) -> Option<Identi
         config.rose.as_ref(),
         config.arngll,
         &config.ports,
-        &config.reserve,
+        &config.held(),
     );
     if let Some(node) = &mut identity.station.netrom {
         listeners.give_their_addresses_to(node);

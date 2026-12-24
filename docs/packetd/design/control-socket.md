@@ -450,10 +450,13 @@ then sends `StartPorts`.
 
 The NET/ROM addresses at which stationd's services listen are part of
 the identity it sends.  stationd adds each service's NET/ROM address to
-the identity's further addresses itself, so the operator does not list
-them twice.  The operator writes a `reserve` line only for an address
-that another program uses, such as one of lsockemud's interfaces.
-stationd's services do not listen at a reserved address.
+the identity's further addresses itself, and with them the address of each
+NET/ROM interface in its `lsockemud` stanza.  The X.121 address of each
+ROSE interface there joins those of the `rose` stanza.  The operator
+therefore writes each address once.  A `reserve` line is needed only for
+an address of a program that the configuration does not describe.
+stationd's services do not listen at a reserved address or at one of
+lsockemud's.
 
 If packetd restarts, stationd loses both connections.  It connects to
 the control socket again when it can and goes through the same steps.
@@ -481,33 +484,44 @@ then `packetctl up` after packetd starts.  The commands that read
 ### lsockemud
 
 lsockemud is a client.  Its sockets, and the files it serves under
-`/proc/net`, need only the client socket.
-
-A program that changes a route or a neighbor through one of lsockemud's
-sockets, with `SIOCADDRT`, `SIOCDELRT` and the like, is asking for a
-change to the station.  lsockemud makes it on the control socket.  Its
-configuration names the control socket only if the operator wants to
-allow this:
+`/proc/net`, need only the client socket.  Its configuration is the
+`lsockemud` stanza of the station's ([config](../../stationd/config.md)):
 
 ```kdl
-daemon {
-    address unix "/run/packetd/sessions.sock"
-    control unix "/run/packetd-control/control.sock"
+lsockemud {
+    interface "nr0" {
+        netrom {
+            id "KZ2X-5"
+            alias "KZLNX"
+        }
+    }
+    interface "rose0" {
+        rose {
+            address "3100617001"
+        }
+    }
+    user 1000 "KZ2X"
 }
 ```
 
-Without `control`, those requests fail with `EPERM`, which is what the
-kernel answered a caller without `CAP_NET_ADMIN`.  FPAC's `fpad` sets
-ROSE routes this way, so a station that runs FPAC gives lsockemud the
-control socket.
+stationd starts lsockemud if the stanza is there, once packetd has the
+identity, and gives it the stanza and both of packetd's sockets, which
+stationd knows from `tnc` ([supervision](../../stationd/design/supervision.md)).
+
+A program that changes a route or a neighbor through one of lsockemud's
+sockets, with `SIOCADDRT`, `SIOCDELRT` and the like, is asking for a
+change to the station.  lsockemud makes it on the control socket.  FPAC's
+`fpad` sets ROSE routes this way.
 
 The address of each of lsockemud's NET/ROM interfaces, and the X.121
-address of each ROSE interface, has to be one of the station's.  The
-operator lists them in the station's configuration.  lsockemud does not
-add them, and never sends `Configure`.  When it starts, it reads the
-identity with `Configuration` and refuses to start if an interface's
-address is not the station's, with an error that names the interface,
-the address and the line to add.
+address of each ROSE interface, has to be one of the station's.  stationd
+adds them to the identity it sends, and lsockemud never sends
+`Configure`.  A station whose configuration gives no identity leaves it to
+`packetctl`, and the operator then reserves those addresses in
+packetctl's file.  When lsockemud starts, it reads the identity with
+`Configuration` and refuses to run if an interface's address is not the
+station's, with an error that names the interface, the address and the
+line to add.
 
 ### The other clients
 
@@ -606,9 +620,8 @@ Each of these is my reading or my choice.  Strike or change any of them.
    `Quiesce`.
 6. **Aliases stay with the listener** and are not configured through the
    control socket.
-7. **lsockemud changes routes through the control socket**, when its
-   configuration names it, and gets `EPERM` otherwise.  It never adds an
-   address.
+7. **lsockemud changes routes through the control socket**, which
+   stationd gives it.  It never adds an address.
 8. **An endpoint is closed when its address is taken away** by a later
    identity, and its `Listen` ends with `ADDRESS_NOT_AVAILABLE`.
 9. **Socket permissions are the operator's**, set by directory.  packetd

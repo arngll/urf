@@ -25,7 +25,6 @@ pub struct Programs {
     pub packetd: Option<CommandLine>,
     pub aprsd: Option<CommandLine>,
     pub ipgated: Option<CommandLine>,
-    pub lsockemud: Option<CommandLine>,
     pub kissemud: Option<CommandLine>,
 }
 
@@ -38,15 +37,10 @@ impl Programs {
     }
 
     pub fn clients_of_packetd(&self) -> Vec<(&'static str, &CommandLine)> {
-        [
-            ("aprsd", &self.aprsd),
-            ("ipgated", &self.ipgated),
-            ("lsockemud", &self.lsockemud),
-            ("kissemud", &self.kissemud),
-        ]
-        .into_iter()
-        .filter_map(|(name, command)| Some((name, command.as_ref()?)))
-        .collect()
+        [("aprsd", &self.aprsd), ("ipgated", &self.ipgated), ("kissemud", &self.kissemud)]
+            .into_iter()
+            .filter_map(|(name, command)| Some((name, command.as_ref()?)))
+            .collect()
     }
 
     pub(crate) fn in_order(&self) -> Vec<(&'static str, &CommandLine)> {

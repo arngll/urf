@@ -18,17 +18,22 @@ configuration from stationd, and cannot run without it.  They are
 ([conferences](../../chatd/design/conferences.md)) and `webd`
 ([webd](../../webd/design/webd.md)), in that order.  `chatd` is run only
 if the station's configuration has a chat or CONVERS conference, and
-`webd` only if it has a `services.http` block.
+`webd` only if it has a `services.http` block.  `lsockemud`
+([linux-sockets](../../lsockemud/design/linux-sockets.md)) is run if the
+configuration has an `lsockemud` stanza.  It too takes its configuration
+from stationd and does not run without it, but it serves programs that
+know nothing of the station, on a socket that it binds itself, and it is
+a client of packetd.
 
 The other kind can run without stationd, and each has a configuration of
 its own: the modem, `axinetd`, packetd, and the programs that are
-clients of packetd, which are `aprsd`, `ipgated`, `lsockemud` and
-`kissemud`.  stationd starts those that the `programs` section of its
-configuration names ([config](../config.md)), so starting stationd starts
-the whole station.  One that the section does not name is not started,
-not watched and not stopped.  A station whose packetd is run by something
-else leaves packetd out of the section and names its sockets under `tnc`
-as every station does.
+clients of packetd, which are `aprsd`, `ipgated` and `kissemud`.
+stationd starts those that the `programs` section of its configuration
+names ([config](../config.md)), so starting stationd starts the whole
+station.  One that the section does not name is not started, not watched
+and not stopped.  A station whose packetd is run by something else
+leaves packetd out of the section and names its sockets under `tnc` as
+every station does.
 
 ## What a program with its own configuration is given
 
@@ -73,17 +78,28 @@ depends on which program happened to start first.
   `webd`.  Its `ServiceProgram` says so.  For any other service the
   variable is not set.
 
+lsockemud is given descriptor 3, its block and its logging, and no other
+descriptor.  Its service socket is of a kind that carries messages, at a
+path that programs outside the station know, so it binds that socket
+itself.  It asks `Lookup` for packetd's client socket, as `ubbnode` does.
+stationd writes the path of packetd's control socket, from `tnc`, into
+the block as `control`, as it writes the station's address into
+`chatd`'s.  `Lookup` does not give that path, because a program that
+connects there can reconfigure packetd.
+
 Every service does the same things with these, and `urf::service` does
 them.  `Service::started` takes the first two descriptors, reads the
 block and sets up logging and the signal handlers.  `Service::passed`
 takes the third.  `Service::serve` serves a tonic router on the
 listening socket until the service is told to stop.  A service's `main`
 is these calls and whatever is particular to the service in between.
-All three descriptors are closed in any program that the service
-starts, as `webd` starts `ubbnode` for a terminal.  The module is in
-`urf` and not in a crate of its own because it consists of parts of
-`urf` (the station socket, KDL, telemetry, signals and listening) and
-knows nothing of any service.
+`Program::started` and `Program::told_to_stop` are the same for
+lsockemud, which has no listening socket from stationd.  All three
+descriptors are closed in any program that the service starts, as `webd`
+starts `ubbnode` for a terminal.  The module is in `urf` and not in a
+crate of its own because it consists of parts of `urf` (the station
+socket, KDL, telemetry, signals and listening) and knows nothing of any
+service.
 
 A service stops for either of two reasons.  The first is SIGTERM, which
 is how stationd asks.  The second is that its connection to stationd has
@@ -167,7 +183,9 @@ A program starts after those it depends on.  The modem is first, then
 `axinetd`, then packetd, which connects to both.  stationd then
 configures packetd over its control socket and tells it to serve
 clients.  The services come next, and after them the clients of packetd,
-in the order listed above.
+in the order listed above and with `lsockemud` last.  packetd has the
+station's identity by then, and the address of each of lsockemud's
+interfaces is in it.
 
 stationd waits for packetd before it starts the services, but only for
 five seconds.  A station whose packetd does not answer still has its
@@ -298,11 +316,11 @@ connection to one of the mail or file protocols are not sessions in
 `userd`.  They are not told of the shutdown, and the station does not
 wait for them, though they go on for as long as it waits for others.
 
-A stationd that is killed cannot do this.  The services see their
-connection to stationd close and stop by themselves.  The other programs
-have no such connection and keep running, so whatever runs stationd has
-to stop them before it starts stationd again.  systemd does so for the
-processes of a unit.
+A stationd that is killed cannot do this.  The services and lsockemud
+see their connection to stationd close and stop by themselves.  The
+other programs have no such connection and keep running, so whatever
+runs stationd has to stop them before it starts stationd again.  systemd
+does so for the processes of a unit.
 
 ## Finding a service
 

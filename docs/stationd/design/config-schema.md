@@ -138,7 +138,7 @@ packetd does the digipeating.  A port's `digipeat-trace` and
 
 ## The other daemons' schemas
 
-packetd, aprsd, kissemud, timberwolf, ipgated and lsockemud each declare
+packetd, aprsd, kissemud, timberwolf and ipgated each declare
 their sections in a `config/schema.rs` of their own and run the same
 audit before the parser.  The audit reports every error it finds, so
 `--check` names every key the schema refuses at once, as stationd and

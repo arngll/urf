@@ -61,11 +61,16 @@ pub(crate) fn level() -> String {
 
 /// Like [`spawn`], but sets the variables in `env` instead of `RUST_LOG`.
 pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)]) -> ChildGuard {
+    let mut command = Command::new(program);
+    command.args(args).envs(env.iter().copied());
+    spawn_command(command, log)
+}
+
+pub fn spawn_command(mut command: Command, log: &Path) -> ChildGuard {
+    let program = PathBuf::from(command.get_program());
     let file =
         std::fs::File::create(log).unwrap_or_else(|e| panic!("create {}: {e}", log.display()));
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(env.iter().copied())
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
