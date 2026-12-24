@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use jiff::Timestamp;
 use urf::types::station;
 
 fn node() -> station::Id {
@@ -26,13 +25,5 @@ pub fn pop3(data: &[u8]) {
     let _ = session.on_connect();
     for line in lines(data) {
         let _ = session.process_line(&String::from_utf8_lossy(line));
-    }
-}
-
-pub fn nntp(data: &[u8]) {
-    let mut session = crate::nntp::session::Session::new(node());
-    let _ = session.on_connect();
-    for line in lines(data) {
-        let _ = session.process_line(line, Timestamp::UNIX_EPOCH);
     }
 }

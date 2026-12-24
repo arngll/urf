@@ -7,3 +7,6 @@ pub(crate) mod groups;
 pub mod server;
 pub(crate) mod session;
 mod wildmat;
+
+#[cfg(feature = "fuzz")]
+pub mod fuzz;

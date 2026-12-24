@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 stationd = { path = "..", features = ["fuzz"] }
 urf-telnet = { path = "../../telnet", features = ["fuzz"] }
 urf-imap = { path = "../../imap", features = ["fuzz"] }
+urf-nntp = { path = "../../nntp", features = ["fuzz"] }
 
 [workspace]
 members = ["."]

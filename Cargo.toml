@@ -24,6 +24,7 @@ members = [
   "librax25/testkit",
   "librax25/wire",
   "lsockemud",
+  "nntp",
   "stationd",
   "telnet",
   "timberwolf",
@@ -155,6 +156,7 @@ unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
 urf-imap = { path = "imap" }
+urf-nntp = { path = "nntp" }
 urf-protocol = { path = "urf/protocol" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }

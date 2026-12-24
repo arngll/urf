@@ -4199,10 +4199,10 @@ dependencies = [
  "unftp-core",
  "urf",
  "urf-imap",
+ "urf-nntp",
  "urf-telnet",
  "urf-term",
  "webpki-roots",
- "wildmatch",
  "winnow 1.0.5",
  "zmq",
 ]
@@ -4214,6 +4214,7 @@ dependencies = [
  "libfuzzer-sys",
  "stationd",
  "urf-imap",
+ "urf-nntp",
  "urf-telnet",
 ]
 
@@ -4994,6 +4995,20 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "urf",
+]
+
+[[package]]
+name = "urf-nntp"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "internet-utils",
+ "jiff",
+ "log",
+ "mail-parser",
+ "tokio",
+ "urf",
+ "wildmatch",
 ]
 
 [[package]]

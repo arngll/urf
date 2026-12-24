@@ -2,7 +2,6 @@
 
 pub mod finger;
 pub mod ftp;
-pub mod nntp;
 pub mod pop3;
 pub mod relay;
 pub mod servers;

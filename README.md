@@ -61,8 +61,9 @@ The workspace's crates, from the bottom:
 * `internet-utils`: what the servers of the Internet's protocols share:
   the accept loop, TLS, RFC 822 messages, dot-stuffed text, and the
   message store as a tree of files.
-* `imap`: the server that gives an Internet mail client the messages in
-  the station's store.  stationd runs it in its own process.
+* `imap`, `nntp`: the servers that give Internet mail clients and
+  newsreaders the messages in the station's store.  stationd runs them
+  in its own process.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio

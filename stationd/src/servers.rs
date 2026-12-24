@@ -101,7 +101,7 @@ impl Servers {
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
             self.serve("nntp", &cfg.tcp, listeners, |binding| {
-                crate::nntp::server::start_nntp_server(
+                urf_nntp::server::start_nntp_server(
                     binding,
                     self.auth.clone(),
                     self.my_id,

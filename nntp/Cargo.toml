@@ -1,0 +1,28 @@
+[package]
+name = "urf-nntp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The NNTP server, which gives a newsreader the station's bulletins"
+
+[features]
+fuzz = []
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+internet-utils.workspace = true
+jiff.workspace = true
+log.workspace = true
+mail-parser.workspace = true
+tokio.workspace = true
+urf.workspace = true
+wildmatch.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+strum.workspace = true
+urf = { workspace = true, features = ["test-util"] }
