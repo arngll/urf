@@ -1,0 +1,21 @@
+[package]
+name = "urf-sftp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The SFTP server, which gives an SSH client the message store as read-only files"
+
+[lints]
+workspace = true
+
+[dependencies]
+internet-utils.workspace = true
+jiff.workspace = true
+russh-sftp.workspace = true
+tokio.workspace = true
+urf.workspace = true
+
+[dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
+urf = { workspace = true, features = ["test-util"] }

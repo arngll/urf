@@ -547,7 +547,7 @@ table.
 | `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
 | the Internet servers, `http/`, `isp/` | stationd |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
-| SFTP (`sftp.rs`) | stationd's SSH, in-process over the message store |
+| SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
 | chat and CONVERS | link side in stationd's components; user side in ubbnode's modes; wire formats in `urf` |
 | the session table | stationd (`stationd/src/table.rs`) |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and children's reads of the monitor and routing tables |

@@ -6154,6 +6154,7 @@ dependencies = [
  "urf-imap",
  "urf-nntp",
  "urf-pop3",
+ "urf-sftp",
  "urf-smtp",
  "urf-telnet",
  "urf-term",
@@ -7290,6 +7291,17 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-sftp"
+version = "0.1.0"
+dependencies = [
+ "internet-utils",
+ "jiff",
+ "russh-sftp",
+ "tokio",
+ "urf",
 ]
 
 [[package]]

@@ -47,7 +47,7 @@ pub struct SftpSession {
     next_handle: u64,
 }
 
-fn refused(e: files::NotServed) -> StatusCode {
+fn refused(e: &files::NotServed) -> StatusCode {
     match e {
         files::NotServed::NoSuchFile | files::NotServed::NotADirectory => StatusCode::NoSuchFile,
         files::NotServed::NotYours => StatusCode::PermissionDenied,
@@ -111,7 +111,8 @@ impl SftpSession {
     }
 
     fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed = files::list(&self.messages, path, Some(&self.operator)).map_err(refused)?;
+        let listed =
+            files::list(&self.messages, path, Some(&self.operator)).map_err(|e| refused(&e))?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -120,7 +121,9 @@ impl SftpSession {
     }
 
     fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, Some(&self.operator)).map(Self::attrs).map_err(refused)
+        files::stat(&self.messages, path, Some(&self.operator))
+            .map(Self::attrs)
+            .map_err(|e| refused(&e))
     }
 }
 
@@ -245,7 +248,7 @@ impl russh_sftp::server::Handler for SftpSession {
             Some(&self.operator),
             &self.node_id,
         )
-        .map_err(refused)?;
+        .map_err(|e| refused(&e))?;
 
         let handle = self.alloc_handle();
         self.handles.insert(handle.clone(), OpenHandle::File { data });

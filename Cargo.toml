@@ -27,6 +27,7 @@ members = [
   "lsockemud",
   "nntp",
   "pop3",
+  "sftp",
   "smtp",
   "stationd",
   "telnet",
@@ -163,6 +164,7 @@ urf-imap = { path = "imap" }
 urf-nntp = { path = "nntp" }
 urf-pop3 = { path = "pop3" }
 urf-protocol = { path = "urf/protocol" }
+urf-sftp = { path = "sftp" }
 urf-smtp = { path = "smtp" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }

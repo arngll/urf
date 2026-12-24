@@ -200,12 +200,12 @@ impl Router {
 
     fn sftp(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
         log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
-        let sftp = stationd::sftp::SftpSession::new(
+        let sftp = urf_sftp::SftpSession::new(
             self.stores.messages.clone(),
             *self.auth.node_id(),
             *arrival.caller.id.operator(),
         );
-        tokio::spawn(stationd::sftp::serve(sftp, circuit));
+        tokio::spawn(urf_sftp::serve(sftp, circuit));
         Answered::Transfer
     }
 
