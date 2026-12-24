@@ -204,7 +204,7 @@ reserve {
 }
 tnc { address unix "/run/packetd/sessions.sock" }
 services {
-    chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" }
+    chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" quality=200 }
 }
 lsockemud {
     interface "ax0" { ax25 { port "vhf"; id "N7LEM-4" } }
