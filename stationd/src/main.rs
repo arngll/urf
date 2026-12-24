@@ -2,12 +2,8 @@
 
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 
-mod backlog;
-mod chat;
-mod convers;
 mod forward;
 mod http;
-mod hub;
 mod internet;
 mod mail;
 mod router;
@@ -85,15 +81,15 @@ fn own_callsigns(
 fn components(
     sc: &urf::config::Config,
     packetd: Option<&Arc<urf::packetd::Protocol>>,
-    publisher: &hub::Publisher,
+    publisher: &chatd::hub::Publisher,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> router::Components {
     let clock = urf::types::time::Clock::system();
-    let chat = chat::Config::from_station_config(sc).map(|config| {
-        chat::spawn(config, packetd, publisher.clone(), clock.clone(), cancel.child_token())
+    let chat = chatd::chat::Config::from_station_config(sc).map(|config| {
+        chatd::chat::spawn(config, packetd, publisher.clone(), clock.clone(), cancel.child_token())
     });
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
-        convers::spawn(
+        chatd::convers::spawn(
             config,
             &sc.station.id,
             packetd,
@@ -159,7 +155,7 @@ async fn main() -> anyhow::Result<()> {
     let (forward, running) = services::start(&station, &cancel);
     let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
     std::fs::create_dir_all(&sc.storage.data_dir)?;
-    let publisher = hub::Publisher::bind(&format!(
+    let publisher = chatd::hub::Publisher::bind(&format!(
         "ipc://{}",
         sc.storage.data_dir.join(CONFERENCES).display()
     ))?;

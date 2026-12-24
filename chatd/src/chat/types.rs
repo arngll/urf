@@ -15,11 +15,11 @@ use urf::chat::message::Topic;
 
 /// Unique identifier for a chat link to a remote node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct LinkId(pub u32);
+pub struct LinkId(pub u32);
 
 /// A user connected to the chat system (local or remote).
 #[derive(Debug, Clone)]
-pub(crate) struct User {
+pub struct User {
     /// Station ID.
     pub id: station::Id,
     /// Friendly name.
@@ -34,7 +34,7 @@ pub(crate) struct User {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Via {
+pub enum Via {
     Local,
     Link(LinkId),
 }
@@ -80,7 +80,7 @@ impl Node {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Life {
+pub enum Life {
     Idle,
     Connecting,
     Greeting,
@@ -89,7 +89,7 @@ pub(crate) enum Life {
 }
 
 impl Life {
-    pub(crate) fn is_linked(self) -> bool {
+    pub fn is_linked(self) -> bool {
         matches!(self, Self::Linked)
     }
 
@@ -108,7 +108,7 @@ impl Life {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Idle => "Idle",
             Self::Connecting => "Connecting",

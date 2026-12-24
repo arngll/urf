@@ -8,7 +8,7 @@ nodes, and the relay of what users say with duplicate suppression.
 
 The specification is written from LinBPQ's chat server, with which
 `services.chat` interoperates, and not from stationd's own
-`chat::Server` (`stationd/src/chat/`), so that the code can be checked
+`chat::Server` (`chatd/src/chat/`), so that the code can be checked
 against it.  Where stationd departs from LinBPQ, a constant turns its
 behavior on.  The specification and its configurations have only an SPDX
 line, and this document explains them.
@@ -488,7 +488,7 @@ subscriber that falls behind loses what its queue cannot hold
 | `Answer`, `Replace`, `Decline` | stationd's `Router` and the chat `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Server::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Server::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked`, which clears the link's `told` (`Link::told`, a `Told` of nodes and `Joined` users) and calls `tell_links` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, `break_loop` for a node heard of on a second link, and, when the later link is not the one the node link came on, `forget` of that link and `hear` of the node on the one it came on), `handle_node_unlink_frame`, then `tell_links` after every frame, which compares, for every linked link, `due` with the link's `told` and sends the `difference` (`node_link_frame`, `join_frames`, topics, leaves, unlinks); `cn` is `Node::refs`, a user's circuit is `User::via`, and `told[n][c]` is `Link::told` |
-| `UserJoin`, `UserLeave` | `Server::arrived` and `Server::departed_here`, each with `tell_links`, from the `Arrived` and `Departed` that `stationd::hub::Hub` returns for a member here |
+| `UserJoin`, `UserLeave` | `Server::arrived` and `Server::departed_here`, each with `tell_links`, from the `Arrived` and `Departed` that `chatd::hub::Hub` returns for a member here |
 | `ChangeTopic` | a `Join` while in another room, which the hub returns as `Here::Moved`, then `Server::moved` and `tell_links` |
 | `Say` | `Hub::say`, which publishes the line to the room's subscribers (`Show`), then `Server::said` and `send_to_links_where` with `interested`; a line from a link is published the same way by `Hub::heard` |
 | `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop` (which forgets every user and node reference heard on the lost link, clears its `told`, and calls `tell_links`); a frame from a link that is not linked is not read (`link_message_received`) |

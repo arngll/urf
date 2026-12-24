@@ -808,6 +808,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatd"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "jiff",
+ "log",
+ "lru",
+ "proptest",
+ "rand 0.10.5",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urf",
+ "zmq",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6106,6 +6123,7 @@ dependencies = [
  "axum-extra",
  "bitflags 2.13.2",
  "bytes",
+ "chatd",
  "form_urlencoded",
  "futures-util",
  "hex",
@@ -6115,7 +6133,6 @@ dependencies = [
  "jiff",
  "log",
  "loom",
- "lru",
  "maud",
  "nectar",
  "percent-encoding",
@@ -6155,7 +6172,6 @@ dependencies = [
  "urf-telnet",
  "urf-term",
  "winnow 1.0.5",
- "zmq",
 ]
 
 [[package]]

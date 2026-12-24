@@ -1,0 +1,27 @@
+[package]
+name = "chatd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The station's chat and CONVERS conferences: who is in them, their links to other nodes, and the hub that publishes them"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+jiff.workspace = true
+log.workspace = true
+lru.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+zmq.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+urf = { workspace = true, features = ["test-util"] }

@@ -75,7 +75,7 @@ enum Command {
 const REQUESTS: usize = 64;
 
 #[derive(Debug, Clone)]
-pub(crate) struct Handle {
+pub struct Handle {
     cmd_tx: mpsc::Sender<Command>,
     links: Arc<HashMap<station::Id, mpsc::Sender<Circuit>>>,
     service: Service,
@@ -83,15 +83,11 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
-    pub(crate) fn service(&self) -> &Service {
+    pub fn service(&self) -> &Service {
         &self.service
     }
 
-    pub(crate) async fn answer(
-        &self,
-        caller: &station::Id,
-        circuit: Circuit,
-    ) -> Result<(), Circuit> {
+    pub async fn answer(&self, caller: &station::Id, circuit: Circuit) -> Result<(), Circuit> {
         if let Some(link) = self.links.get(caller) {
             return link.send(circuit).await.map_err(|mpsc::error::SendError(circuit)| circuit);
         }
@@ -110,31 +106,31 @@ impl Handle {
         answer.await.ok()
     }
 
-    pub(crate) async fn users(&self) -> Vec<User> {
+    pub async fn users(&self) -> Vec<User> {
         self.ask(|reply| Command::Users { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn links(&self) -> Vec<(station::Id, Life)> {
+    pub async fn links(&self) -> Vec<(station::Id, Life)> {
         self.ask(|reply| Command::Links { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn known_nodes(&self) -> Vec<KnownNode> {
+    pub async fn known_nodes(&self) -> Vec<KnownNode> {
         self.ask(|reply| Command::KnownNodes { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn circuits(&self) -> Vec<ChatLink> {
+    pub async fn circuits(&self) -> Vec<ChatLink> {
         self.ask(|reply| Command::Circuits { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) fn relink(&self) {
+    pub fn relink(&self) {
         self.relink.notify_waiters();
     }
 
-    pub(crate) async fn topics(&self) -> Vec<(Room, usize)> {
+    pub async fn topics(&self) -> Vec<(Room, usize)> {
         self.ask(|reply| Command::Topics { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn history(&self, room: Room, limit: usize) -> Vec<Down> {
+    pub async fn history(&self, room: Room, limit: usize) -> Vec<Down> {
         self.ask(|reply| Command::History { room, limit, reply }).await.unwrap_or_default()
     }
 
@@ -145,7 +141,7 @@ impl Handle {
     }
 }
 
-pub(crate) fn spawn(
+pub fn spawn(
     config: Config,
     packet: Option<&Arc<urf::packetd::Protocol>>,
     publisher: Publisher,

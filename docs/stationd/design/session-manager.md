@@ -456,7 +456,7 @@ kept.  Each component keeps the last 1440 lines of each room or channel.
 topic spaces and no bridge, so a chat member and a CONVERS member never
 see each other.
 
-**The components.**  Each component's task owns a `stationd::hub::Hub`,
+**The components.**  Each component's task owns a `chatd::hub::Hub`,
 which holds its members, rooms or channels, sequences and history.  It
 is a pure state machine that answers each request and returns what to
 publish.  `hub::Publisher` owns the `PUB` socket on a thread of its own.
@@ -548,7 +548,7 @@ table.
 | the Internet servers, `http/`, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp/`) | stationd's SSH, in-process over the message store |
-| chat and CONVERS | link side in stationd's components; user side in ubbnode's modes; wire formats in `urf` |
+| chat and CONVERS | link side in the components in `chatd/`, which stationd runs in its own process; user side in ubbnode's modes; wire formats in `urf` |
 | the session table | stationd (`stationd/src/table.rs`) |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and children's reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |

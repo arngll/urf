@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
-use crate::hub::{ClientId, Request as Asked, Service};
+use chatd::hub::{ClientId, Request as Asked, Service};
 use stationd::table::{NotTold, Table};
 use urf::station::conference::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
@@ -118,8 +118,8 @@ impl v1::sessions_server::Sessions for Sessions {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Conferencing {
-    pub(crate) chat: Option<crate::chat::Handle>,
-    pub(crate) convers: Option<crate::hub::Service>,
+    pub(crate) chat: Option<chatd::chat::Handle>,
+    pub(crate) convers: Option<chatd::hub::Service>,
     pub(crate) endpoint: String,
 }
 
@@ -148,7 +148,7 @@ fn joined(topic: &conference::Topic, members: &[conference::Member]) -> v1::Join
 impl Conferences {
     fn service(&self, which: Which) -> Result<&Service, Status> {
         match which {
-            Which::Chat => self.conferencing.chat.as_ref().map(crate::chat::Handle::service),
+            Which::Chat => self.conferencing.chat.as_ref().map(chatd::chat::Handle::service),
             Which::Convers => self.conferencing.convers.as_ref(),
         }
         .ok_or_else(|| unavailable(which))
@@ -177,7 +177,7 @@ impl Conferences {
 }
 
 impl Conferences {
-    fn chat(&self) -> Result<&crate::chat::Handle, Status> {
+    fn chat(&self) -> Result<&chatd::chat::Handle, Status> {
         self.conferencing.chat.as_ref().ok_or_else(|| unavailable(Which::Chat))
     }
 }

@@ -115,7 +115,7 @@ across the network: a user on another host is in a room here, and what
 happens here is reported to the hosts we link to.
 
 The two therefore share the code that keeps track of the callers here
-and the rooms they are in, `stationd::hub::Hub`, but not the protocol
+and the rooms they are in, `chatd::hub::Hub`, but not the protocol
 code.  Each conference keeps its own record of the users who are
 elsewhere, chat in its `Server` and CONVERS in its `Conference`.
 
@@ -138,9 +138,9 @@ station that hosts the conference must be able to reach it too.
 
 | Piece | Where |
 | --- | --- |
-| The conference: who is on which channel, here and elsewhere | `stationd/src/convers/conference.rs`, sans-IO |
+| The conference: who is on which channel, here and elsewhere | `chatd/src/convers/conference.rs`, sans-IO |
 | The wire | `urf/src/convers/protocol.rs`, sans-IO |
-| The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, which owns a `stationd::hub::Hub` |
+| The component that owns the conference, and one task per link | `chatd/src/convers/task.rs`, which owns a `chatd::hub::Hub` |
 | A caller's mode, which subscribes and asks through `Conferences` on the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
 | `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |
 | A caller from the air | `Service::Convers` in stationd's destinations table; `convers::Handle::answer` takes the circuit if the caller is a configured link |

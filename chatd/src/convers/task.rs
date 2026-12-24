@@ -83,21 +83,17 @@ enum Command {
 }
 
 #[derive(Clone)]
-pub(crate) struct Handle {
+pub struct Handle {
     answered: mpsc::Sender<Circuit>,
     partners: Arc<Vec<station::Id>>,
     service: Service,
 }
 
 impl Handle {
-    pub(crate) fn service(&self) -> &Service {
+    pub fn service(&self) -> &Service {
         &self.service
     }
-    pub(crate) async fn answer(
-        &self,
-        caller: &station::Id,
-        circuit: Circuit,
-    ) -> Result<(), Circuit> {
+    pub async fn answer(&self, caller: &station::Id, circuit: Circuit) -> Result<(), Circuit> {
         if !self.partners.contains(caller) {
             return Err(circuit);
         }
@@ -105,7 +101,7 @@ impl Handle {
     }
 }
 
-pub(crate) fn spawn(
+pub fn spawn(
     config: &ConversConfig,
     local: &station::Id,
     packet: Option<&Arc<urf::packetd::Protocol>>,

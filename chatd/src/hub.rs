@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
-pub(crate) use urf::station::conference::Seat as ClientId;
+pub use urf::station::conference::Seat as ClientId;
 use urf::station::conference::{
     Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
 };
@@ -340,7 +340,7 @@ impl Hub {
     }
 }
 
-pub(crate) enum Request {
+pub enum Request {
     Seat {
         caller: station::Id,
         reply: oneshot::Sender<ClientId>,
@@ -450,7 +450,7 @@ impl Hub {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Service {
+pub struct Service {
     requests: mpsc::Sender<Request>,
 }
 
@@ -465,20 +465,20 @@ impl Service {
         answer.await.ok()
     }
 
-    pub(crate) async fn send(&self, request: Request) {
+    pub async fn send(&self, request: Request) {
         let _ = self.requests.send(request).await;
     }
 
-    pub(crate) fn unseat(&self, client: ClientId) {
+    pub fn unseat(&self, client: ClientId) {
         let requests = self.requests.clone();
         tokio::spawn(async move { requests.send(Request::Unseat { client }).await });
     }
 
-    pub(crate) async fn seat(&self, caller: station::Id) -> Option<ClientId> {
+    pub async fn seat(&self, caller: station::Id) -> Option<ClientId> {
         self.ask(|reply| Request::Seat { caller, reply }).await
     }
 
-    pub(crate) async fn join(
+    pub async fn join(
         &self,
         client: ClientId,
         topic: Topic,
@@ -487,25 +487,25 @@ impl Service {
         self.ask(|reply| Request::Join { client, topic, attributes, reply }).await.flatten()
     }
 
-    pub(crate) async fn members(&self, topic: Topic) -> Vec<Member> {
+    pub async fn members(&self, topic: Topic) -> Vec<Member> {
         self.ask(|reply| Request::Members { topic, reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn topics(&self) -> Vec<(Topic, Vec<Member>)> {
+    pub async fn topics(&self) -> Vec<(Topic, Vec<Member>)> {
         self.ask(|reply| Request::Topics { reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn history(&self, topic: Topic) -> Vec<Down> {
+    pub async fn history(&self, topic: Topic) -> Vec<Down> {
         self.ask(|reply| Request::History { topic, reply }).await.unwrap_or_default()
     }
 
-    pub(crate) async fn post(&self, caller: station::Id, topic: Topic, text: String) {
+    pub async fn post(&self, caller: station::Id, topic: Topic, text: String) {
         self.send(Request::Post { caller, topic, text }).await;
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct Publisher {
+pub struct Publisher {
     frames: std::sync::mpsc::Sender<[Vec<u8>; 2]>,
     endpoint: String,
 }
@@ -513,7 +513,7 @@ pub(crate) struct Publisher {
 const OUTSTANDING: i32 = 1000;
 
 impl Publisher {
-    pub(crate) fn bind(endpoint: &str) -> Result<Self, zmq::Error> {
+    pub fn bind(endpoint: &str) -> Result<Self, zmq::Error> {
         let socket = zmq::Context::new().socket(zmq::PUB)?;
         socket.set_sndhwm(OUTSTANDING)?;
         socket.bind(endpoint)?;
@@ -529,7 +529,7 @@ impl Publisher {
         Ok(Self { frames, endpoint })
     }
 
-    pub(crate) fn endpoint(&self) -> &str {
+    pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 

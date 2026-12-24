@@ -45,7 +45,7 @@ const POSTER_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Configuration for the chat system.
 #[derive(Debug, Clone)]
-pub(crate) struct Config {
+pub struct Config {
     pub node_id: station::Id,
     pub alias: Option<netrom::Alias>,
     pub links: Vec<LinkCfg>,
@@ -54,7 +54,7 @@ pub(crate) struct Config {
 impl Config {
     /// Build the chat configuration from the station's, or `None` if chat
     /// is not configured.
-    pub(crate) fn from_station_config(config: &urf::config::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
         let chat = config.services.as_ref()?.chat.as_ref()?;
         let call = chat.address.iter().find_map(|a| match a {
             Address::Ax25 { id, .. } => Some(*id),
@@ -70,7 +70,7 @@ impl Config {
 
 /// Configuration for a single chat link.
 #[derive(Debug, Clone)]
-pub(crate) struct LinkCfg {
+pub struct LinkCfg {
     pub id: station::Id,
     pub alias: Option<netrom::Alias>,
 }

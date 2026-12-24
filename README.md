@@ -71,6 +71,9 @@ The workspace's crates, from the bottom:
   provider by SMTP and POP3, which stationd runs too.
 * `relay`: the FBB relay port, where a client forwards mail to the
   station or calls out through it.  It too runs in stationd's process.
+* `chatd`: the chat and CONVERS conferences: who is in each, their links
+  to other nodes, and the hub that publishes what is said.  stationd
+  runs them in its own process.
 * `telnet`: the telnet protocol, over which stationd takes telnet
   callers.
 * `timberwolf`: the software modem, with its DSP, framing, audio

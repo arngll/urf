@@ -20,11 +20,11 @@ link's *told set* ([chat-link-told.md](chat-link-told.md)).
 ## Design
 
 Each configured chat link has its own **link task** (`LinkTask` in
-`stationd/src/chat/task.rs`), which handles the link's full lifecycle:
+`chatd/src/chat/task.rs`), which handles the link's full lifecycle:
 connect, bridge, disconnect, backoff, retry.  The chat task starts the
 link tasks at startup, dispatches commands, and communicates with the
 link tasks over channels.  The chat state itself, including the state of
-each link, is in `Server` (`stationd/src/chat/server.rs`), which the
+each link, is in `Server` (`chatd/src/chat/server.rs`), which the
 chat task owns.
 
 ### Per-link task
@@ -69,7 +69,7 @@ The task owns:
   loops).
 
 - **Circuit channel** (`backlog::Reader<Outbound>`, from
-  `stationd/src/backlog.rs`), one per circuit.  The task makes it when a
+  `chatd/src/backlog.rs`), one per circuit.  The task makes it when a
   circuit comes up and hands the writing end to the server with
   `LinkTaskUp` or `LinkAnswered`; the server drops it on
   `LinkDisconnected`.  What the server sends for a circuit goes only to

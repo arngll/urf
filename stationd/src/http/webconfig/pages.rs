@@ -7,8 +7,8 @@
 
 use maud::{Html, html};
 
-use crate::chat::types::{Life, User, Via};
 use crate::http::layout;
+use chatd::chat::types::{Life, User, Via};
 use urf::types::station;
 
 /// Module-specific CSS rules for config pages.
@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use urf::test_util::test_call;
 
-    use crate::chat::types::LinkId;
+    use chatd::chat::types::LinkId;
     use urf::chat::message::Topic;
     use urf::types::station::Id;
 

@@ -200,7 +200,7 @@ The model shows that:
 
 ## The code
 
-The code is `stationd/src/chat/server.rs` and `types.rs` beside it.
+The code is `chatd/src/chat/server.rs` and `types.rs` beside it.
 
 - **Data:**
   - `Link` holds `told: Told`, the nodes and the users with their
@@ -220,7 +220,7 @@ The code is `stationd/src/chat/server.rs` and `types.rs` beside it.
   at once, and records the node on the link it came on.  `tell_links`
   then runs once, after the frame.
 
-The tests in `stationd/src/chat/server/tests/told.rs` check the
+The tests in `chatd/src/chat/server/tests/told.rs` check the
 differences `tell_links` sends, and those in `cycle.rs` beside it check
 loop breaking on a triangle.
 
@@ -275,7 +275,7 @@ The channels are kept in `chat::roster::Roster`.  It holds the users
 and, updated in every step that adds, removes or moves one, each topic's
 subscribers: how many local users are in it, and each link with the
 number of users heard on it who are in the topic.  Which local users
-they are is known to the hub (`stationd/src/hub.rs`), which publishes to
+they are is known to the hub (`chatd/src/hub.rs`), which publishes to
 them.  A link subscribes to a topic while a user heard on it is in the
 topic, not because its told set holds one.  A line a local user says
 goes once to the topic's local subscribers and its subscribing links.  A

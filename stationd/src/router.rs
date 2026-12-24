@@ -59,8 +59,8 @@ struct Arrival {
 
 #[derive(Clone, Default)]
 pub(crate) struct Components {
-    pub(crate) chat: Option<crate::chat::Handle>,
-    pub(crate) convers: Option<crate::convers::Handle>,
+    pub(crate) chat: Option<chatd::chat::Handle>,
+    pub(crate) convers: Option<chatd::convers::Handle>,
 }
 
 impl Components {
