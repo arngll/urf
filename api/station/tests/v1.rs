@@ -12,22 +12,6 @@ fn kz2x() -> v1::Address {
     v1::Address { callsign: "KZ2X".into(), ssid: 7 }
 }
 
-fn room(name: &str) -> v1::Topic {
-    v1::Topic { conference: Some(v1::topic::Conference::Chat(name.into())) }
-}
-
-fn member() -> v1::Member {
-    v1::Member {
-        callsign: "KZ2X".into(),
-        node: Some(v1::Node { node: Some(v1::node::Node::Remote("N7LEM".into())) }),
-        attributes: Some(v1::Attributes {
-            name: "Dan".into(),
-            qth: "Westchester".into(),
-            personal: "hi".into(),
-        }),
-    }
-}
-
 #[test]
 fn a_set_names_the_output_offset_and_is_answered_with_the_input_offset() {
     let set = v1::SetModeRequest { mode: v1::Mode::Raw.into(), output: 300 };
@@ -47,100 +31,6 @@ fn a_set_names_the_output_offset_and_is_answered_with_the_input_offset() {
         input: 12,
         output: 34,
     });
-}
-
-#[test]
-fn a_chat_topic_is_a_room_and_a_convers_topic_is_a_channel_number() {
-    assert_eq!(room("hf").encode_to_vec(), [0x0a, 2, b'h', b'f']);
-    let channel = v1::Topic { conference: Some(v1::topic::Conference::Convers(32)) };
-    assert_eq!(channel.encode_to_vec(), [0x10, 32]);
-}
-
-#[test]
-fn every_conference_request_and_reply_round_trips() {
-    let attributes = member().attributes;
-    round_trip(&v1::EndpointRequest {});
-    round_trip(&v1::EndpointReply { address: "ipc:///var/lib/urf/conferences.sock".into() });
-    round_trip(&v1::JoinRequest { topic: Some(room("hf")), attributes: attributes.clone() });
-    round_trip(&v1::LeaveRequest { topic: Some(room("hf")) });
-    round_trip(&v1::SayRequest {
-        topic: Some(room("hf")),
-        kind: v1::Kind::Action.into(),
-        text: "waves".into(),
-        to: Some("N7LEM".into()),
-    });
-    round_trip(&v1::UpdateRequest { topic: Some(room("hf")), attributes });
-    round_trip(&v1::RenameRequest { name: "dan".into() });
-    round_trip(&v1::InviteRequest { to: "N7LEM".into(), topic: Some(room("hf")) });
-    round_trip(&v1::SetTopicRequest { topic: Some(room("hf")), text: "ragchew".into() });
-    round_trip(&v1::MembersRequest { topic: Some(room("hf")) });
-    round_trip(&v1::HistoryRequest { topic: Some(room("hf")) });
-    round_trip(&v1::HistoryReply { said: Vec::new() });
-    round_trip(&v1::TopicsRequest { conference: v1::Conference::Chat.into() });
-    round_trip(&v1::Done {});
-    round_trip(&v1::NodesRequest {});
-    round_trip(&v1::NodeList {
-        nodes: vec![v1::KnownNode {
-            id: "N7LEM".into(),
-            alias: "LEM".into(),
-            version: Some("unode-0.1.0".into()),
-            local: true,
-        }],
-    });
-    round_trip(&v1::LinksRequest {});
-    round_trip(&v1::LinkList {
-        links: vec![v1::ChatLink {
-            id: "VK2DOT".into(),
-            alias: "RAZOR".into(),
-            state: "Linked".into(),
-        }],
-    });
-    round_trip(&v1::RelinkRequest {});
-    let joined = v1::Joined { topic: Some(room("hf")), members: vec![member(), member()] };
-    round_trip(&joined);
-    round_trip(&v1::JoinReply { seat: 7, members: vec![member(), member()] });
-    round_trip(&v1::TopicList { conference: v1::Conference::Chat.into(), topics: vec![joined] });
-}
-
-#[test]
-fn a_member_here_is_known_by_their_seat() {
-    let node = v1::Node { node: Some(v1::node::Node::Seat(7)) };
-    assert_eq!(node.encode_to_vec(), [0x18, 7]);
-    round_trip(&node);
-}
-
-#[test]
-fn every_event_published_carries_its_time_origin_and_sequence() {
-    use v1::down::Message as M;
-    for message in [
-        M::Arrived(v1::Arrived { topic: Some(room("hf")), member: Some(member()) }),
-        M::Departed(v1::Departed { topic: Some(room("hf")), member: Some(member()) }),
-        M::Said(v1::Said {
-            topic: Some(room("hf")),
-            from: Some(member()),
-            kind: v1::Kind::Notice.into(),
-            text: "topic changed".into(),
-            to: None,
-        }),
-        M::Changed(v1::Changed { topic: Some(room("hf")), member: Some(member()) }),
-        M::Invited(v1::Invited {
-            topic: Some(room("hf")),
-            from: Some(member()),
-            to: "N7LEM".into(),
-        }),
-        M::TopicSet(v1::TopicSet {
-            topic: Some(room("hf")),
-            by: Some(member()),
-            text: "ragchew".into(),
-        }),
-    ] {
-        round_trip(&v1::Down {
-            at: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 5 }),
-            origin: Some(v1::Node { node: Some(v1::node::Node::Here(v1::Here {})) }),
-            sequence: 41,
-            message: Some(message),
-        });
-    }
 }
 
 #[test]
@@ -294,6 +184,5 @@ fn a_lookup_names_a_service_and_is_answered_with_its_address() {
 fn the_services_are_named_in_their_package() {
     assert_eq!(v1::lookup_server::SERVICE_NAME, "station.v1.Lookup");
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
-    assert_eq!(v1::conferences_server::SERVICE_NAME, "station.v1.Conferences");
     assert_eq!(v1::forward_server::SERVICE_NAME, "station.v1.Forward");
 }

@@ -183,7 +183,8 @@ async fn a_web_post_joins_its_poster_on_the_chat_link_and_the_timer_logs_them_ou
     peer.says(LinkMessage::Frame(bob)).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    chat.service().post(id("K9WEB"), general(), "hello".into()).await;
+    let post = Request::Post { caller: id("K9WEB"), topic: general(), text: "hello".into() };
+    chat.service().send(post).await;
 
     let (node, poster) = (id("N7LEM"), id("K9WEB"));
     assert_eq!(

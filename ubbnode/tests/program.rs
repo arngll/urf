@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use chatd_client::conference::{Attributes, Conference, Conferences, Event, Kind, Seated, Topic};
 use messagesd::test_util::Listening;
 use station_api::v1;
 
@@ -65,6 +66,7 @@ impl v1::tty_server::Tty for Discipline {
 struct Directory {
     userd: Option<PathBuf>,
     messagesd: Option<PathBuf>,
+    chatd: Option<PathBuf>,
     packetd: Option<urf::dial::Address>,
 }
 
@@ -78,6 +80,7 @@ impl v1::lookup_server::Lookup for Directory {
         let found = match service {
             v1::Service::Userd => self.userd.clone().map(urf::dial::Address::Unix),
             v1::Service::Messagesd => self.messagesd.clone().map(urf::dial::Address::Unix),
+            v1::Service::Chatd => self.chatd.clone().map(urf::dial::Address::Unix),
             v1::Service::Packetd => self.packetd.clone(),
             _ => None,
         };
@@ -100,11 +103,11 @@ struct Ubbnode {
     _serving: Serving,
 }
 
-fn command(dir: &Path, number: Option<Number>) -> Command {
+fn command(dir: &Path, number: Option<Number>, services: &str) -> Command {
     let config = dir.join("station.kdl");
     let storage = dir.join("data");
     let kdl = format!(
-        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    max_data_wait \"1ms\"\n}}\n",
+        "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n    max_data_wait \"1ms\"\n}}\n{services}",
         storage.display()
     );
     std::fs::write(&config, kdl).unwrap();
@@ -153,9 +156,13 @@ fn ended(child: &mut Child) -> ExitStatus {
 
 impl Ubbnode {
     fn started(dir: &Path, directory: Directory, number: Option<Number>) -> Self {
+        Self::offering("", dir, directory, number)
+    }
+
+    fn offering(services: &str, dir: &Path, directory: Directory, number: Option<Number>) -> Self {
         let (session, theirs) = UnixStream::pair().unwrap();
         let theirs = OwnedFd::from(theirs);
-        let mut command = command(dir, number);
+        let mut command = command(dir, number, services);
         command
             .stdin(Stdio::from(theirs.try_clone().unwrap()))
             .stdout(Stdio::from(theirs.try_clone().unwrap()))
@@ -249,6 +256,82 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
     assert_eq!(listed[0].doing.as_deref(), Some("node"));
 }
 
+const CHAT: &str = "services {\n    chat {\n        welcome \"Welcome to chat!\"\n    }\n}\n";
+
+async fn says_until_dropped(mut seated: Seated, topic: Topic, text: &str) {
+    loop {
+        seated.say(&topic, Kind::Line, text, None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn is_said(chatd: &Conferences, topic: &Topic, callsign: &str, line: &str) {
+    let said = async {
+        loop {
+            let history = chatd.history(topic).await.unwrap();
+            if history.iter().any(|down| {
+                matches!(&down.event, Event::Said { from, text, .. }
+                    if from.callsign == callsign && text == line)
+            }) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WITHIN, said).await.expect("the line is said in time");
+}
+
+#[test]
+fn a_session_finds_chatd_through_stationd_chats_there_and_is_told_when_it_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chatd.sock");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let config = chatd::test_util::config(dir.path(), "chat {\n}\n");
+    let served = {
+        let _runtime = runtime.enter();
+        chatd::test_util::listening(&config, &path)
+    };
+    let general = Topic::Chat(chatd_client::chat::Topic::default());
+    let w1aw = urf::types::station::Id::parse("W1AW").unwrap();
+    let mut seated = runtime.block_on(served.client.sit(&w1aw, Conference::Chat)).unwrap();
+    runtime.block_on(seated.join(&general, &Attributes::default())).unwrap();
+
+    let directory = Directory { chatd: Some(path), ..Directory::default() };
+    let mut ubbnode = Ubbnode::offering(CHAT, dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("CHAT\n");
+    let joined = ubbnode.says(b"Users:\n  KZ2X-7\n  W1AW\n");
+    assert_eq!(
+        joined,
+        "N7LEM > Welcome to chat!\nHello KZ2X-7, welcome to N7LEM chat\nType /H for help\n\
+         Users:\n  KZ2X-7\n  W1AW\n"
+    );
+    let talking = runtime.spawn(says_until_dropped(seated, general.clone(), "hi"));
+    ubbnode.says(b"W1AW: hi\n");
+    talking.abort();
+    ubbnode.is_told("hello\n");
+    runtime.block_on(is_said(&served.client, &general, "KZ2X-7", "hello"));
+
+    served.cancel.cancel();
+    ubbnode.says(b"*** Chat has closed, so you have left it.\nN7LEM > ");
+    ubbnode.is_told("BYE\n");
+    assert!(ubbnode.ended().success());
+}
+
+#[test]
+fn chat_is_refused_while_chatd_does_not_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let nowhere = Some(dir.path().join("nobody-listens.sock"));
+    let directory = Directory { chatd: nowhere, ..Directory::default() };
+    let mut ubbnode = Ubbnode::offering(CHAT, dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("CHAT\n");
+    let said = ubbnode.says(b"\nN7LEM > ");
+    ubbnode.is_told("BYE\n");
+    assert!(ubbnode.ended().success());
+    assert_eq!(said, "N7LEM > Chat is not available.\nN7LEM > ");
+}
+
 #[test]
 fn a_session_stationd_relays_places_its_calls_on_the_packetd_stationd_names() {
     let dir = tempfile::tempdir().unwrap();
@@ -294,7 +377,7 @@ impl HandedUbbnode {
             let _runtime = runtime.enter();
             double::connection(double, call)
         };
-        let mut command = command(dir.path(), number);
+        let mut command = command(dir.path(), number, "");
         command
             .env("URF_HANDED", "true")
             .stdin(Stdio::from(connection))

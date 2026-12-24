@@ -440,6 +440,71 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     assert!(stdout.contains("Welcome to chat!"), "{stdout:?}");
 }
 
+fn linked_chat(address: &str, alias: &str, partner: &str) -> String {
+    format!(
+        r#"
+chat {{
+    welcome "Welcome to chat!"
+    address ax25 "{address}"
+    address netrom "{alias}" quality=255
+    link {{
+        remote "{partner}"
+    }}
+}}
+"#
+    )
+}
+
+fn chatting(telnet: u16, caller: &str, node: &str) -> Telnet {
+    let mut telnet = support::login(telnet, caller, node).unwrap_or_else(|why| panic!("{why}"));
+    telnet.say("CHAT");
+    telnet.expect("Type /H for help", Duration::from_secs(20));
+    telnet
+}
+
+fn until_listed(stations: &Stations, telnet: &mut Telnet, user: &str) {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        telnet.say("/U");
+        match telnet.try_expect(user, Duration::from_secs(5)) {
+            Ok(_) => return,
+            Err(why) => assert!(
+                Instant::now() < deadline,
+                "{why}\n{}\n{}",
+                stations.stationd_log(),
+                stations.packetd_logs()
+            ),
+        }
+    }
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn users_of_two_stations_with_a_chat_link_between_them_hear_each_other() {
+    let mut stations = Stations::new(Bins::from_env());
+    let modem = stations.ether(&["2m"]);
+    let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("N7LEM-2")
+    });
+    let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("VK2DOT-2")
+    });
+    let n7lem =
+        stations.stationd_as("N7LEM", &a, "", &linked_chat("N7LEM-2", "LEMCHT", "VK2DOT-2"));
+    let vk2dot =
+        stations.stationd_as("VK2DOT", &b, "", &linked_chat("VK2DOT-2", "DOTCHT", "N7LEM-2"));
+
+    let mut w1aw = chatting(n7lem, "W1AW", "N7LEM");
+    let mut k1abc = chatting(vk2dot, "K1ABC", "VK2DOT");
+    until_listed(&stations, &mut w1aw, "\n  K1ABC @ VK2DOT-2\r\n");
+    until_listed(&stations, &mut k1abc, "\n  W1AW @ N7LEM-2\r\n");
+
+    w1aw.say("hello from N7LEM");
+    k1abc.expect("\nW1AW: hello from N7LEM\r\n", Duration::from_secs(60));
+    k1abc.say("hello from VK2DOT");
+    w1aw.expect("\nK1ABC: hello from VK2DOT\r\n", Duration::from_secs(60));
+}
+
 fn connect_until(node: &mut Telnet, command: &str, answered: &str, within: Duration) {
     let deadline = Instant::now() + within;
     loop {

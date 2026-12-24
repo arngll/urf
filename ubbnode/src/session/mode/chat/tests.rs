@@ -163,6 +163,35 @@ async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
 }
 
 #[tokio::test]
+async fn a_caller_in_chat_when_chatd_goes_is_told_so_and_is_joined_again_when_they_come_back() {
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
+    fake.members(vec![me("W1AW", "Hiram")]);
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: general(), attributes: hiram() });
+    let mut io = MockIo::new();
+    let _feed = io.feed();
+    let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+    fake.close();
+    assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+    assert_eq!(
+        io.take_output().await,
+        ["Users:\n  W1AW\n", "*** Chat has closed, so you have left it.\n"]
+    );
+
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: general(), attributes: hiram() });
+    let all = shown(&written, "  W1AW\n").await;
+    feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
+    assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    assert_eq!(all, "Users in topic General:\n  W1AW\n");
+}
+
+#[tokio::test]
 async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
     let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![me("W1AW", "Hiram")]);
@@ -239,7 +268,7 @@ async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
     fake.links(vec![ChatLink {
         id: id("VK2DOT"),
         alias: Some(Alias::parse("RAZOR").unwrap()),
-        state: "Linked".into(),
+        life: chatd_client::chat::Life::Linked,
     }]);
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();

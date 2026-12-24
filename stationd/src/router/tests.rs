@@ -2,16 +2,14 @@
 
 use std::path::Path;
 
-use tokio_util::sync::CancellationToken;
-
 use super::*;
-use crate::session::Conferencing;
 use urf::config::services::Name;
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, netrom_caller, netrom_established,
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
+use urf::service::passing::{Passed, pair};
 use urf::types::station::testing::id;
 use urf::types::time::Clock;
 use userd_client::sessions::Sessions;
@@ -21,6 +19,7 @@ const UBBNODE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ubbno
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 
 struct Station {
+    directory: tempfile::TempDir,
     config: urf::config::Config,
     router: Router,
     sessions: Sessions,
@@ -28,9 +27,16 @@ struct Station {
     identities: urf::identity::store::Handle,
 }
 
+fn served(config: &chatd::config::Config) -> Chatd {
+    let served = chatd::test_util::served(config, None, &Clock::fixed(NOW));
+    Chatd { conferences: served.client, passer: Passer::default() }
+}
+
 fn station(kdl: &str, config_path: &Path) -> Station {
     let mut config = urf::config::parse_kdl_station_config(kdl).unwrap().into_config();
     config.storage.sqlite_data_dir = ":memory:".into();
+    let directory = tempfile::tempdir().unwrap();
+    config.storage.data_dir = directory.path().to_owned();
     let stores = urf::store::open_stores(&config).unwrap();
     let identities = urf::identity::store::Handle::in_memory();
     let auth = urf::auth::AuthService::new(
@@ -41,26 +47,27 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         crate::ttylink::Port::new(ttylink, &config.station.id, config.bbs_id(), Clock::fixed(NOW))
     })
     .unwrap();
-    let publisher = chatd::hub::Publisher::bind("tcp://127.0.0.1:*").unwrap();
-    let components = crate::components(&config, None, &publisher, &CancellationToken::new());
+    let chatd = config.chatd_stanza().map(|stanza| {
+        let stanza = urf::service::stanza("chatd", &stanza).unwrap();
+        served(&chatd::config::Config::parse(&stanza).unwrap())
+    });
     let sessions = userd::test_util::sessions();
     let manager = Manager::new(
         config_path.to_owned(),
         sessions.clone(),
         stationd::lookup::Directory::default(),
-        Conferencing::default(),
         None,
         Duration::from_secs(1),
     );
     let settings = Settings {
         ubbnode: UBBNODE.into(),
-        transmit: config.services.clone().unwrap_or_default(),
+        services: config.services.clone().unwrap_or_default(),
         max_data_wait: Duration::ZERO,
     };
     let messagesd = messagesd::test_util::served_at(config.bbs_id()).client;
     let router =
-        Router::new(destinations, auth, stores.clone(), messagesd, manager, settings, components);
-    Station { config, router, sessions, stores, identities }
+        Router::new(destinations, auth, stores.clone(), messagesd, manager, settings, chatd);
+    Station { directory, config, router, sessions, stores, identities }
 }
 
 const EVERY_SERVICE: &str = r#"
@@ -112,8 +119,6 @@ fn served_by(serving: &Serving) -> String {
             Answerer::Barred => "barred".to_owned(),
             Answerer::Sftp => "sftp".to_owned(),
             Answerer::Operator(_) => "ttylink operator".to_owned(),
-            Answerer::Chat(_) => "chat link".to_owned(),
-            Answerer::Convers(_) => "convers link".to_owned(),
             Answerer::TtyLink(_) => "ttylink".to_owned(),
             Answerer::Program(spawned) => {
                 format!("{}, {:?}", program(spawned), spawned.attach)
@@ -167,8 +172,12 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
     ] {
         let called = Address::Station(id(called));
         let arrival = arrival(caller, Origin::Radio, Wanted::Session, called);
-        let serving = station.router.serving(&arrival).await;
-        assert_eq!(served_by(&serving), expected, "{caller} called {}", arrival.called);
+        let served = match station.router.linked(&arrival).await {
+            Some(Conference::Chat) => "chat link".to_owned(),
+            Some(Conference::Convers) => "convers link".to_owned(),
+            None => served_by(&station.router.serving(&arrival)),
+        };
+        assert_eq!(served, expected, "{caller} called {}", arrival.called);
     }
 }
 
@@ -190,7 +199,7 @@ async fn a_caller_from_the_internet_is_never_taken_for_a_link() {
             service: Some(Name::given(service)),
             ..arrival(caller, Origin::Ssh, wanted, called)
         };
-        let serving = station.router.serving(&arrival).await;
+        let serving = station.router.serving(&arrival);
         assert_eq!(served_by(&serving), expected, "{caller} at {service}");
     }
 }
@@ -200,6 +209,7 @@ struct OnTheAir {
     packetd: Recorder,
     sessions: Sessions,
     stores: urf::store::Stores,
+    _directory: tempfile::TempDir,
     _protocol: urf::packetd::Protocol,
 }
 
@@ -215,12 +225,12 @@ async fn soon<T>(what: &str, mut ready: impl AsyncFnMut() -> Option<T>) -> T {
 }
 
 impl OnTheAir {
-    async fn new(kdl: &str, prepared: impl FnOnce(&Station)) -> Self {
+    async fn new(kdl: &str, prepared: impl FnOnce(&mut Station)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("station.kdl"), kdl).unwrap();
-        let station = station(kdl, &dir.path().join("station.kdl"));
-        prepared(&station);
-        let Station { config, router, sessions, stores, .. } = station;
+        let mut station = station(kdl, &dir.path().join("station.kdl"));
+        prepared(&mut station);
+        let Station { directory, config, router, sessions, stores, .. } = station;
         let (double, packetd) = Double::recording();
         packetd.neighbors_as(Vec::new());
         packetd.routes_as(urf::wire::station::Routes::default());
@@ -247,7 +257,7 @@ impl OnTheAir {
             packetd.steps().contains(&"start_ports").then_some(())
         })
         .await;
-        Self { dir, packetd, sessions, stores, _protocol }
+        Self { dir, packetd, sessions, stores, _directory: directory, _protocol }
     }
 
     async fn started(&self) -> String {
@@ -356,9 +366,7 @@ async fn a_barred_caller_is_answered_told_so_and_disconnected() {
     assert!(!station.has_started());
 }
 
-#[tokio::test]
-async fn a_chat_link_partner_is_answered_by_the_chat_component() {
-    let kdl = r#"
+const LINKED: &str = r#"
 station { id "KZ2X" }
 services {
     chat {
@@ -367,10 +375,84 @@ services {
     }
 }
 "#;
-    let station = OnTheAir::new(kdl, |_| {}).await;
+const UNLINKED: &str = r#"
+station { id "KZ2X" }
+services {
+    chat {
+        address ax25 "KZ2X-7"
+        link { remote "VK2DOT" }
+    }
+}
+"#;
+const CONVERS_LINKED: &str = r#"
+station { id "KZ2X" }
+services {
+    convers {
+        address ax25 "KZ2X-7"
+        link "W1AW-5"
+    }
+}
+"#;
+
+fn connected(station: &mut Station) -> Passed {
+    let (passer, taken) = pair().unwrap();
+    station.router.chatd.as_mut().unwrap().passer = Passer::from(passer);
+    Passed::over(taken).unwrap()
+}
+
+#[tokio::test]
+async fn a_link_partners_call_is_handed_over_unanswered_and_passed_to_chatd() {
+    for (kdl, number) in [(LINKED, 1), (CONVERS_LINKED, 2)] {
+        let mut passed = None;
+        let station = OnTheAir::new(kdl, |station| passed = Some(connected(station))).await;
+        station.packetd.rings(0, ax25_caller());
+        let next = passed.as_mut().unwrap().next();
+        let record = tokio::time::timeout(WITHIN, next).await.expect("passed in time").unwrap();
+        assert_eq!(record.number, number);
+        assert_eq!((station.packetd.hands().len(), station.packetd.answers()), (1, vec![]));
+        assert_eq!(station.sessions.list().await.unwrap(), []);
+        assert!(!station.has_started());
+
+        station.packetd.identity_as(urf::packet::double::example::node_identity());
+        let monitor = tokio::sync::broadcast::channel(4).0;
+        let call = urf::packetd::handed::Call::answer(record.connection, monitor).await.unwrap();
+        assert_eq!(call.info.caller(), Some(id("W1AW-5")));
+        assert_eq!(station.packetd.answers().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_caller_that_is_no_link_partner_goes_to_ubbnode_from_the_same_address() {
+    let station = OnTheAir::new(UNLINKED, |_| {}).await;
     station.packetd.rings(0, ax25_caller());
-    soon("the call is answered", async || (station.packetd.answers().len() == 1).then_some(()))
+    assert_eq!(station.started().await, "chat W1AW-5 AX.25 true true 1\n");
+    assert_eq!((station.packetd.hands().len(), station.packetd.answers()), (1, vec![]));
+}
+
+#[tokio::test]
+async fn a_station_only_chatd_knows_for_a_chat_node_is_passed_to_it() {
+    let mut passed = None;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let station = OnTheAir::new(UNLINKED, |station| {
+        let knows = "chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n";
+        let config = chatd::test_util::config(elsewhere.path(), knows);
+        station.router.chatd = Some(served(&config));
+        passed = Some(connected(station));
+    })
+    .await;
+    station.packetd.rings(0, ax25_caller());
+    let next = passed.as_mut().unwrap().next();
+    let record = tokio::time::timeout(WITHIN, next).await.expect("passed in time").unwrap();
+    assert_eq!(record.number, 1);
+    assert!(!station.has_started());
+}
+
+#[tokio::test]
+async fn a_link_partners_call_is_rejected_while_chatd_is_not_running() {
+    let station = OnTheAir::new(LINKED, |_| {}).await;
+    station.packetd.rings(0, ax25_caller());
+    soon("the call is rejected", async || (station.packetd.rejects().len() == 1).then_some(()))
         .await;
-    assert_eq!(station.packetd.hands(), []);
+    assert_eq!((station.packetd.hands(), station.packetd.answers()), (vec![], vec![]));
     assert!(!station.has_started());
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use station_api::v1;
+use chat_api::v1;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::Error;
@@ -34,8 +35,10 @@ struct Answers {
     history: Vec<Down>,
     nodes: Vec<KnownNode>,
     links: Vec<ChatLink>,
+    seats: Vec<Held>,
 }
 
+type Held = tokio::sync::mpsc::UnboundedSender<Result<v1::Seated, Status>>;
 type Shared = std::sync::Arc<std::sync::Mutex<Answers>>;
 
 fn answers(shared: &Shared) -> std::sync::MutexGuard<'_, Answers> {
@@ -72,6 +75,10 @@ impl FakeConferences {
 
     pub fn links(&self, links: Vec<ChatLink>) {
         answers(&self.answers).links = links;
+    }
+
+    pub fn close(&self) {
+        answers(&self.answers).seats.clear();
     }
 
     pub fn tell(&mut self, to: &Address, down: &Down) {
@@ -124,16 +131,25 @@ impl v1::conferences_server::Conferences for Conferring {
         Ok(Response::new(v1::EndpointReply { address }))
     }
 
+    type SitStream = UnboundedReceiverStream<Result<v1::Seated, Status>>;
+
+    async fn sit(&self, _: Request<v1::SitRequest>) -> Result<Response<Self::SitStream>, Status> {
+        let (held, seated) = tokio::sync::mpsc::unbounded_channel();
+        let _ = held.send(Ok(v1::Seated { seat: FAKE_SEAT.0 }));
+        answers(&self.answers).seats.push(held);
+        Ok(Response::new(UnboundedReceiverStream::new(seated)))
+    }
+
     async fn join(
         &self,
         request: Request<v1::JoinRequest>,
-    ) -> Result<Response<v1::JoinReply>, Status> {
+    ) -> Result<Response<v1::Joined>, Status> {
         let request = request.into_inner();
         let topic = topic_of(request.topic)?;
         let attributes = request.attributes.unwrap_or_default().into();
-        let members = self.joined(&topic).into_inner().members;
+        let joined = self.joined(&topic);
         let _ = self.asked.send(Asked::Join { topic, attributes });
-        Ok(Response::new(v1::JoinReply { seat: FAKE_SEAT.0, members }))
+        Ok(joined)
     }
 
     async fn leave(
@@ -243,6 +259,21 @@ impl v1::conferences_server::Conferences for Conferring {
 
     async fn relink(&self, _: Request<v1::RelinkRequest>) -> Result<Response<v1::Done>, Status> {
         Ok(self.heard(Asked::Relink))
+    }
+
+    async fn users(&self, _: Request<v1::UsersRequest>) -> Result<Response<v1::UserList>, Status> {
+        Err(Status::unimplemented("not asked for"))
+    }
+
+    async fn post(&self, _: Request<v1::PostRequest>) -> Result<Response<v1::Done>, Status> {
+        Err(Status::unimplemented("not asked for"))
+    }
+
+    async fn is_partner(
+        &self,
+        _: Request<v1::IsPartnerRequest>,
+    ) -> Result<Response<v1::IsPartnerReply>, Status> {
+        Err(Status::unimplemented("not asked for"))
     }
 }
 

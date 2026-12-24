@@ -2059,3 +2059,87 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
         "messagesd {\n    id N7LEM-1\n    storage \"/srv/mail\"\n}\n"
     );
 }
+
+#[test]
+fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conference_configured() {
+    let given = |kdl: &str| {
+        let mut config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+        config.storage.data_dir = "/var/lib/urf".into();
+        config.chatd_stanza()
+    };
+    let kdl = r#"
+station { id "N7LEM" }
+netrom { id "N7LEM-3"; alias "LEMNOD"; }
+services {
+    chat {
+        address ax25 "N7LEM-4"
+        welcome "Welcome"
+        link { remote "VK2DOT"; alias "RAZOR"; }
+    }
+    convers {
+        address ax25 "N7LEM-6"
+        host "n7lem"
+        channel "wx" 5
+        link "VK2DOT-1" "KZ2X-1"
+    }
+}
+"#;
+    let expected = r#"chatd {
+    id "N7LEM"
+    alias "LEMNOD"
+    publisher "/var/lib/urf/conferences.sock"
+    chat {
+        address "ax25" "N7LEM-4"
+        welcome "Welcome"
+        link {
+            remote "VK2DOT"
+            alias "RAZOR"
+        }
+    }
+    convers {
+        address "ax25" "N7LEM-6"
+        host "n7lem"
+        channel "wx" 5
+        link "VK2DOT-1" "KZ2X-1"
+    }
+}
+"#;
+    assert_eq!(given(kdl).as_deref(), Some(expected));
+    let without_alias = r#"station { id "N7LEM" }
+services { convers { link "VK2DOT-1"; }; }"#;
+    let expected = r#"chatd {
+    id "N7LEM"
+    publisher "/var/lib/urf/conferences.sock"
+    convers {
+        link "VK2DOT-1"
+    }
+}
+"#;
+    assert_eq!(given(without_alias).as_deref(), Some(expected));
+    assert_eq!(given(r#"station { id "N7LEM" }"#), None);
+    assert_eq!(
+        given(r#"station { id "N7LEM" }; services { node { address ax25 "N7LEM-5"; }; }"#),
+        None
+    );
+}
+
+#[test]
+fn a_conference_links_to_the_stations_its_links_name_and_to_no_other() {
+    let config = crate::config::parse_kdl_station_config(
+        r#"
+station { id "N7LEM" }
+services {
+    chat { link { remote "VK2DOT"; }; }
+    convers { link "VK2DOT-1"; }
+}
+"#,
+    )
+    .unwrap()
+    .into_config();
+    let services = config.services.unwrap();
+    let (chat, convers) = (services.chat.unwrap(), services.convers.unwrap());
+    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let vk2dot_1 = station::Id::parse("VK2DOT-1").unwrap();
+    assert_eq!((chat.links_to(&vk2dot), chat.links_to(&vk2dot_1)), (true, false));
+    assert_eq!((convers.links_to(&vk2dot), convers.links_to(&vk2dot_1)), (false, true));
+}

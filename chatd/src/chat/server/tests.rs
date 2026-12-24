@@ -860,7 +860,7 @@ fn the_known_nodes_begin_with_this_one_and_the_circuits_are_the_configured_links
         [ChatLink {
             id: id("VK2DOT"),
             alias: Some(netrom::Alias::parse("RAZOR").unwrap()),
-            state: "Connecting".into(),
+            life: Life::Connecting,
         }]
     );
 }

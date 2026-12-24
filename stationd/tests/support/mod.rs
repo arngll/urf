@@ -31,6 +31,11 @@ fn messagesd() {
     BUILT.get_or_init(|| cargo_build(&["--package", "messagesd", "--bin", "messagesd"]));
 }
 
+fn chatd() {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| cargo_build(&["--package", "chatd", "--bin", "chatd"]));
+}
+
 pub fn pids(stationd: &ChildGuard, service: &str) -> Vec<i32> {
     let started = format!("/{service}): pid ");
     testkit::process::plain(&stationd.output_so_far())
@@ -65,6 +70,7 @@ pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> Ch
     userd();
     finger();
     messagesd();
+    chatd();
     let mut args = flags.to_vec();
     args.push(config.to_str().expect("a path in UTF-8"));
     testkit::process::spawn_publishing(

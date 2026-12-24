@@ -7,8 +7,6 @@ use proptest::prelude::*;
 use urf::types::station;
 
 use super::*;
-use crate::chat::types::{LinkId, User, Via};
-use chatd_client::chat::Topic;
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()

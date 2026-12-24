@@ -1321,6 +1321,10 @@
     "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
     "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
+  "chatd/client/src/conference.rs::Life": {
+    "round_trip": "chatd-client conference::properties::a_link_state_comes_back",
+    "never_panics": "chatd-client conference::properties::only_an_unspecified_link_state_is_refused"
+  },
   "chatd/client/src/conference.rs::Kind": {
     "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
     "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
