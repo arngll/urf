@@ -142,6 +142,7 @@ pub(crate) struct LinkThread {
     /// told that instead.
     session_connected: bool,
     ends_as: Option<session::Closed>,
+    quiescing: Quiescing,
     figures: session::Figures,
     /// The digipeaters this link's frames go by: what the caller
     /// named, or, for a link a peer opened, the way its request came,
@@ -197,6 +198,14 @@ struct Held {
     batch: Batch,
     offered: bool,
     pieces: VecDeque<(Pid, Bytes)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Quiescing {
+    #[default]
+    No,
+    WhenSent,
+    Asked,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -448,6 +457,7 @@ impl LinkThread {
             pending: Pending::default(),
             session_connected: false,
             ends_as: None,
+            quiescing: Quiescing::default(),
             figures: session::Figures::default(),
             route: born.origin.route(),
             origin: born.origin,
@@ -812,6 +822,7 @@ impl LinkThread {
         self.drain_to_session();
         self.offer_held();
         self.disconnect_if_sent();
+        self.quiesce_if_sent();
         self.report_figures();
         if self.finished() {
             debug!(
@@ -885,6 +896,11 @@ impl LinkThread {
             Woke::Control(Ok(switch::Control::Uncalled)) => {
                 self.handle_event(Event::DisconnectRequest);
             }
+            Woke::Control(Ok(switch::Control::Quiesce)) => {
+                if self.quiescing == Quiescing::No {
+                    self.quiescing = Quiescing::WhenSent;
+                }
+            }
             Woke::Polled(Ok(())) => self.handle_event(Event::Polled),
             Woke::ChannelClear
             | Woke::Polled(Err(_))
@@ -919,8 +935,12 @@ impl LinkThread {
     /// from the same station is routed into it instead of being
     /// offered to a listener.  That caller would connect to nobody.
     fn finished(&self) -> bool {
-        self.registered.is_none()
-            || self.session.is_none() && matches!(self.link, Link::Disconnected(_))
+        let down = match self.link {
+            Link::Disconnected(_) => true,
+            Link::Settling(_) => self.quiescing != Quiescing::No,
+            _ => false,
+        };
+        self.registered.is_none() || self.session.is_none() && down
     }
 
     fn leave_if_finished(&mut self) {
@@ -1360,6 +1380,34 @@ impl LinkThread {
         );
         self.queued.disconnect_when_sent = false;
         self.end_text();
+    }
+
+    fn quiesce_if_sent(&mut self) {
+        if self.quiescing != Quiescing::WhenSent || self.has_more_to_send() {
+            return;
+        }
+        self.quiescing = Quiescing::Asked;
+        if matches!(self.link, Link::AwaitingRelease(_)) || self.finished() {
+            return;
+        }
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            "packetd is stopping; disconnecting"
+        );
+        self.ends_as = Some(session::Closed::DaemonShutdown);
+        self.handle_event(Event::DisconnectRequest);
+    }
+
+    fn has_more_to_send(&self) -> bool {
+        self.owed_to_the_peer() > 0
+            || !self.queued.is_empty()
+            || self.ends().any(|end| !end.requests().is_empty())
+    }
+
+    fn ends(&self) -> impl Iterator<Item = &session::Attachment> {
+        let owners = self.owners.iter().flatten().map(|owned| &owned.end);
+        let circuits = self.circuits.values().map(|circuit| &circuit.end);
+        self.session.iter().chain(owners).chain(circuits)
     }
 
     fn end_text(&mut self) {

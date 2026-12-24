@@ -103,4 +103,15 @@ impl Control for Service {
     ) -> Result<Response<v1::StartPortsReply>, Status> {
         Ok(Response::new(self.0.stack.start_ports().into()))
     }
+
+    async fn quiesce(
+        &self,
+        _: Request<v1::QuiesceRequest>,
+    ) -> Result<Response<v1::QuiesceReply>, Status> {
+        let service = self.clone();
+        let left = tokio::task::spawn_blocking(move || service.0.stack.quiesce());
+        let left = left.await.map_err(|_| stopping())?;
+        let links_left = u32::try_from(left).unwrap_or(u32::MAX);
+        Ok(Response::new(v1::QuiesceReply { links_left }))
+    }
 }

@@ -104,6 +104,10 @@ impl Served {
         self.attachment.as_ref()
     }
 
+    pub(crate) fn has_asked(&self) -> bool {
+        self.attachment.as_ref().is_some_and(|attachment| !attachment.requests().is_empty())
+    }
+
     /// Drop what was kept: there is no longer anyone to take it.
     pub(crate) fn let_go(&mut self) {
         self.attachment = None;
@@ -489,6 +493,29 @@ impl<K: Copy + Ord + Send + 'static, V, S: Send + 'static> Holding<K, V, S> {
             }
         }
         None
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Quiescing {
+    asked: bool,
+    waiting: Vec<crossbeam_channel::Sender<()>>,
+}
+
+impl Quiescing {
+    pub(crate) fn ask(&mut self, down: crossbeam_channel::Sender<()>) {
+        self.asked = true;
+        self.waiting.push(down);
+    }
+
+    pub(crate) fn is_asked(&self) -> bool {
+        self.asked
+    }
+
+    pub(crate) fn finished(&mut self) {
+        for down in self.waiting.drain(..) {
+            let _ = down.send(());
+        }
     }
 }
 

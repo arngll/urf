@@ -88,4 +88,10 @@ impl Control {
         });
         Ok(reply.await?.into())
     }
+
+    pub async fn quiesce(&self) -> Result<u32, Error> {
+        let reply =
+            self.control(|mut control| async move { control.quiesce(v1::QuiesceRequest {}).await });
+        Ok(reply.await?.links_left)
+    }
 }

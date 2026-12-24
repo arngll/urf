@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use protocol::netrom::routing::Via;
 use urf::types::station;
 use urf::wire::station::Step;
 
-use crate::config::{NetromConfig, PortNetrom, RoseConfig};
+use crate::config::{DEFAULT_DISCONNECT_WITHIN, NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{
     Applied, Configured, Identity, Neighbor, NetromNode, NotRemoved, RoseNode, RoseRoute, Routes,
     UnknownNeighbor,
@@ -48,7 +50,11 @@ pub(crate) struct Outcome {
     pub(crate) netrom_restarted: bool,
 }
 
-pub(crate) struct Stack(Mutex<Inner>);
+pub(crate) struct Stack {
+    inner: Mutex<Inner>,
+    disconnect_within: Duration,
+    quiescing_since: OnceLock<Instant>,
+}
 
 type Running<H> = Option<(H, JoinHandle<()>)>;
 
@@ -62,17 +68,30 @@ struct Inner {
 
 impl Stack {
     pub(crate) fn new(switch: switch::Handle, netrom: Option<Netrom>, rose: Option<Rose>) -> Self {
-        Self(Mutex::new(Inner {
+        let inner = Inner {
             switch,
             netrom: netrom.map(|n| (n, None)),
             rose: rose.map(|r| (r, None)),
             configured: Configured::default(),
             routes: Routes::default(),
-        }))
+        };
+        Self {
+            inner: Mutex::new(inner),
+            disconnect_within: DEFAULT_DISCONNECT_WITHIN,
+            quiescing_since: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn disconnecting_within(self, within: Duration) -> Self {
+        Self { disconnect_within: within, ..self }
+    }
+
+    pub(crate) fn disconnect_within(&self) -> Duration {
+        self.disconnect_within
     }
 
     fn inner(&self) -> crate::sync::MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn offers_netrom(&self) -> bool {
@@ -199,6 +218,22 @@ impl Stack {
 
     pub(crate) fn routes(&self) -> Routes {
         self.inner().routes.clone()
+    }
+
+    pub(crate) fn quiesce(&self) -> usize {
+        let since = *self.quiescing_since.get_or_init(Instant::now);
+        let deadline = since + self.disconnect_within;
+        let (switch, router, rose) = {
+            let inner = self.inner();
+            (inner.switch.clone(), inner.router(), inner.rose())
+        };
+        switch.take_no_more_links();
+        let layers = [router.map(|r| r.quiesce()), rose.map(|r| r.quiesce())];
+        for down in layers.into_iter().flatten() {
+            let _ = down.recv_deadline(deadline);
+        }
+        let _ = switch.quiesce_links().recv_deadline(deadline);
+        switch.links_up()
     }
 
     pub(crate) fn shutdown(&self) -> bool {

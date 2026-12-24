@@ -130,6 +130,7 @@ impl Port {
             self.send_due_beacon();
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
+                self.port_rx.try_iter().for_each(|leaving| self.transmit_to_modem(leaving));
                 break;
             }
         }

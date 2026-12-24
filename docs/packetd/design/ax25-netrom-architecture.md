@@ -5691,15 +5691,26 @@ link thread in named OS thread), `LinkDown` (join thread),
 messages, join threads).  Uses `MgmtHandle` (no mgmt sender) to
 prevent self-referential keepalive on the channel.
 
-**Shutdown order** is what keeps it prompt: the port threads end,
-then the management thread clears the link table, so every link
-thread sees its frame channel close, sends DISC and exits, dropping
-its attachment; a writer blocked on that link's request channel (the
-session server's pump, on a blocking thread) returns `Gone` at that
-moment.  Only then does `main` stop the runtime, and it bounds that
-to a second, since nothing is left for the runtime to wait on.  The
-session server's spec `shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link`
-holds this order to account.
+**Shutdown** begins by disconnecting.  At SIGTERM or an interrupt,
+`main` has the stack do what the control interface's `Quiesce` does
+([control-socket](control-socket.md)): the switch takes no more links,
+the router disconnects its circuits and the ROSE switch clears its
+calls, and then each link thread sends what it was given and then DISC,
+and ends when the far end answers.  All of it has the `disconnect-within`
+of the `node` stanza, and a second signal ends it early.
+
+**Shutdown order** is what keeps the rest prompt: the router and the
+ROSE switch end, then the management thread clears the link table, so
+every link thread still running sees its frame channel close, sends DISC
+and exits, dropping its attachment; a writer blocked on that link's
+request channel (the session server's pump, on a blocking thread)
+returns `Gone` at that moment.  The port threads end after the links,
+because it is they that give the modem what the links sent last, and
+each hands over what it still holds before it ends.  Only then does
+`main` stop the runtime, and it bounds that to a second, since nothing
+is left for the runtime to wait on.  The session server's spec
+`shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link` holds
+this order to account.
 
 The link thread pushes to the session and never waits on it; see
 Session consumption above for the drain and the RR that clears

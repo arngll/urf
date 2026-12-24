@@ -527,6 +527,7 @@ pub struct Info {
     pub keepalive: Duration,
     pub serves_clients: bool,
     pub ports_started: bool,
+    pub disconnect_within: Duration,
 }
 
 impl TryFrom<v1::InfoReply> for Info {
@@ -545,6 +546,7 @@ impl TryFrom<v1::InfoReply> for Info {
             keepalive: length("keepalive", reply.keepalive)?,
             serves_clients: reply.serves_clients,
             ports_started: reply.ports_started,
+            disconnect_within: length("disconnect_within", reply.disconnect_within)?,
         })
     }
 }
@@ -563,6 +565,7 @@ impl From<Info> for v1::InfoReply {
             keepalive: Some(span(info.keepalive)),
             serves_clients: info.serves_clients,
             ports_started: info.ports_started,
+            disconnect_within: Some(span(info.disconnect_within)),
         }
     }
 }

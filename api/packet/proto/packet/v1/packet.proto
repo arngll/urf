@@ -41,6 +41,7 @@ service Control {
   rpc RouteRemove    (RouteRemoveRequest)    returns (RouteRemoveReply);
   rpc ServeClients   (ServeClientsRequest)   returns (ServeClientsReply);
   rpc StartPorts     (StartPortsRequest)     returns (StartPortsReply);
+  rpc Quiesce        (QuiesceRequest)        returns (QuiesceReply);
 }
 
 enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
@@ -403,6 +404,7 @@ message InfoReply {
   google.protobuf.Duration keepalive = 9;  // ST9
   bool serves_clients = 10;
   bool ports_started = 11;
+  google.protobuf.Duration disconnect_within = 12;
 }
 
 message ServeClientsRequest {}
@@ -415,6 +417,12 @@ message StartPortsRequest {}
 
 message StartPortsReply {
   bool already_started = 1;
+}
+
+message QuiesceRequest {}
+
+message QuiesceReply {
+  uint32 links_left = 1;
 }
 
 message PortsRequest {}

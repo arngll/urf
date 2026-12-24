@@ -246,6 +246,7 @@ The following RPCs are defined:
 | | `RouteStat` | unary | Read the routing tables | Routes |
 | | `Info`, `Ports`, `Objects` | unary | What the provider offers, and what is open | Information and Statistics |
 | `packet.v1.Control` | `ServeClients`, `StartPorts` | unary | Begin to serve clients; begin to send and receive frames | Bringing the Provider Up |
+| | `Quiesce` | unary | Disconnect every circuit and link, and take no more | Taking the Provider Down |
 | | `Configure` | unary | Set the station identity | Identity |
 | | `NeighborAdd`, `NeighborRemove` | unary | Set static neighbors | Neighbors |
 | | `RouteAdd`, `RouteRemove` | unary | Set static routes | Routes |
@@ -1396,6 +1397,27 @@ for it, and neither can be undone except by stopping the provider.  A
 provider that restarts is back at the beginning, with no identity,
 neighbors or routes.
 
+### Taking the Provider Down
+
+A provider that is about to be stopped is first told to end what it has,
+so that each far end learns that its connection is over instead of
+finding out when its retries run out.
+
+`Quiesce` tells the provider to take no more circuits and links and to
+disconnect those it has.  A call that arrives afterward is refused, and
+so is one that is ringing, whose endpoint hears that it was abandoned.
+A call placed afterward fails with the reason `STOPPING`.  Each circuit
+is disconnected in the ordinary way: what its client has written is sent
+and acknowledged, the far end is told, and the client hears that the
+circuit closed with the reason `STOPPING`.  The links go down after the
+circuits they carry.
+
+The reply comes when no link is left, or when the provider has spent the
+time it allows for this, which `Info` gives.  It says how many links
+were still up.  The request may be made again, and waits for whatever is
+left of the same time.  Only stopping the provider undoes it: a provider
+that restarts takes calls again once it has been brought up.
+
 ### Identity
 
 The provider has no address of its own.  Every name it answers to, sends
@@ -1639,8 +1661,8 @@ has no count.  (RT1 to RT5)
 
 `Info` describes the provider: its instance, its software and version
 for logs, the stream window figures and the keepalive interval.  It also
-says whether the provider is serving clients and whether its ports have
-been started.  For each protocol it says whether the protocol is
+says whether the provider is serving clients, whether its ports have
+been started, and the longest time that `Quiesce` takes.  For each protocol it says whether the protocol is
 offered, the largest packet it ever accepts, and which options can be
 changed on a live circuit.  `Ports` describes each port: its name,
 whether it is a radio or a wire, its bit rate, its largest frame, its

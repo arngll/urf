@@ -69,8 +69,9 @@ configuration file in LinBPQ and JNOS.
 packetd has two sockets.
 
 The **control socket** carries the requests that change the station: its
-identity, its neighbors and its routes, and the two requests that bring
-packetd up.  It is a Unix-domain socket and cannot be anything else.
+identity, its neighbors and its routes, the two requests that bring
+packetd up, and the one that takes its circuits and links down before it
+is stopped.  It is a Unix-domain socket and cannot be anything else.
 Whoever may connect to it may reconfigure the station, and the
 permissions of the socket's file say who that is.
 
@@ -165,7 +166,8 @@ socket belongs beside the client socket, since the same accounts use it.
 Two services are served on the control socket.
 
 `Control` is new.  It holds the requests that change the station, which
-move out of `Station`, and the two requests that bring packetd up:
+move out of `Station`, the two requests that bring packetd up, and the
+one that disconnects everything before packetd is stopped:
 
 | RPC | Kind | What it does |
 |---|---|---|
@@ -174,6 +176,7 @@ move out of `Station`, and the two requests that bring packetd up:
 | `RouteAdd`, `RouteRemove` | unary | Adds or removes a ROSE route, or forgets a learned NET/ROM destination.  Unchanged. |
 | `ServeClients` | unary | Creates the client socket and serves it. |
 | `StartPorts` | unary | Starts the ports. |
+| `Quiesce` | unary | Disconnects every circuit and link, takes no more, and answers when they are down. |
 
 `Station` keeps the requests that only read: `Configuration`,
 `NeighborStat`, `RouteStat`, `Info`, `Ports` and `Objects`.  It is
@@ -228,10 +231,54 @@ no addresses on the air; it then answers nothing and relays nothing.
 
 There is no request that stops the ports.  Stopping packetd does.
 
+### `Quiesce`
+
+A station that is going off the air should say so to the stations it is
+connected to.  A far end that hears a DISC knows that the connection is
+over.  One that hears nothing goes on sending until its retries run out,
+and occupies the channel while it does.
+
+`Quiesce` takes nothing.  From the moment packetd reads it, packetd
+takes no more circuits and no more links.  A call that arrives is
+refused as a call to an address nobody listens on is refused, except on
+ROSE, where the call is cleared as out of order, so that a switch before
+this one may try another route.  A call that is ringing is refused in
+the same way, and its client is told that it was abandoned.  A client
+that places a call is told that it failed because packetd is stopping.
+
+packetd then disconnects what it has, from the top down.  The NET/ROM
+circuits and the ROSE calls go first, because they need the links
+beneath them, and the calls that this station only switches for others
+are cleared on both sides.  The links follow.  Each circuit, call and
+link is disconnected as it would be if its own client had asked: what
+the client had written is sent and acknowledged first, and the far end's
+answer is waited for.  The client is told that the circuit ended because
+packetd was stopping.
+
+The reply comes when the last link is down.  A far end that no longer
+answers would hold it up for as long as the retries last, so packetd
+gives the whole of it a limited time, the `disconnect-within` of the
+`node` stanza in its own configuration file.  When that time is up,
+packetd answers all the same, and the reply says how many links were
+still up.  `Info` says what the limit is, so that the program that asks
+knows how long to wait for the reply.  Sending the request again waits
+for the same disconnects and does not begin the time again.
+
+The ports keep running throughout, and the client socket is still
+served.  Nothing makes packetd take calls again after `Quiesce` except
+restarting it, so the request is sent only by a program that is about to
+stop packetd.
+
+packetd does the same when it is told to stop by SIGTERM or an
+interrupt: it disconnects everything within the same time, and then
+exits.  If `Quiesce` was sent first there is nothing left to disconnect,
+or no time left to do it in, and it exits at once.  A second signal ends
+the wait.
+
 ### What packetd reports
 
-`Info` says whether the client socket is being served and whether the
-ports have been started.  A program that connects to the control socket
+`Info` says whether the client socket is being served, whether the ports
+have been started, and how long `Quiesce` takes at most.  A program that connects to the control socket
 of a packetd that is already running reads these to learn what remains
 to be done, though it does not need to, since both requests may be
 repeated.
@@ -522,7 +569,8 @@ Each of these is my reading or my choice.  Strike or change any of them.
    `StartPorts`; the reason `ADDRESS_NOT_AVAILABLE`; the stanza
    `control`; the key `own_address`; the command `packetctl up`.
 5. **No way back.**  Nothing stops the ports or the client socket except
-   stopping packetd.
+   stopping packetd, and nothing makes it take calls again after
+   `Quiesce`.
 6. **Aliases stay with the listener** and are not configured through the
    control socket.
 7. **lsockemud changes routes through the control socket**, when its

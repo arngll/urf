@@ -133,6 +133,7 @@ pub(crate) enum Command {
     FarEnds(far_end::Table),
     Report(Report),
     PortsStarted,
+    Quiesce(crossbeam_channel::Sender<()>),
     Shutdown,
 }
 
@@ -219,6 +220,12 @@ impl Handle {
             .send(Command::Connect { from, dial: Box::new(dial), session: attachment })
             .map_err(|_| NoRose)?;
         Ok(session)
+    }
+
+    pub(crate) fn quiesce(&self) -> crossbeam_channel::Receiver<()> {
+        let (down, heard) = crossbeam_channel::bounded(1);
+        let _ = self.commands.send(Command::Quiesce(down));
+        heard
     }
 
     /// Clear every call and stop.
@@ -531,6 +538,7 @@ pub(crate) struct Rose {
     random: fn() -> u8,
     clock: fn() -> Timestamp,
     switched_so_far: u64,
+    quiescing: served::Quiescing,
     timers: Timers<Timer>,
     /// The time of the step in progress, which every deadline is
     /// reckoned from.
@@ -568,6 +576,7 @@ impl Rose {
             random: setup.random,
             clock: setup.clock,
             switched_so_far: 0,
+            quiescing: served::Quiescing::default(),
             timers: Timers::default(),
             now,
         }
@@ -600,6 +609,40 @@ impl Rose {
         self.deliver_pending();
         self.pump_splices();
         self.poll_answers();
+        self.quiesce();
+    }
+
+    fn quiesce(&mut self) {
+        if !self.quiescing.is_asked() {
+            return;
+        }
+        let done: Vec<CallKey> = self
+            .calls
+            .iter()
+            .filter(|(_, served)| !served.session.has_asked())
+            .map(|(key, _)| *key)
+            .collect();
+        for key in done {
+            let Clear { cause, diagnostic } = GOODBYE;
+            self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
+        }
+        for key in self.transits.keys().copied().collect::<Vec<_>>() {
+            if let Some(switched) = self.forget_side(key) {
+                self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
+                self.hold(key, Held { why: HeldFor::Clearing, switched: Some(switched) });
+            }
+        }
+        if self.is_quiet() {
+            self.quiescing.finished();
+        }
+    }
+
+    fn is_quiet(&self) -> bool {
+        let unanswered = |held: &Held| held.why == HeldFor::Unanswered;
+        self.calls.is_empty()
+            && self.transits.is_empty()
+            && self.held.values().all(unanswered)
+            && !self.links.have_more_to_send()
     }
 
     fn poll_answers(&mut self) {
@@ -711,6 +754,7 @@ impl Rose {
             Command::FarEnds(far_ends) => self.far_ends = far_ends,
             Command::Report(report) => self.on_report(report),
             Command::PortsStarted => self.place_every_kept(),
+            Command::Quiesce(down) => self.quiescing.ask(down),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -1441,6 +1485,11 @@ impl Rose {
     /// listeners; for anyone else, switched through.
     fn on_call_request(&mut self, key: CallKey, dest: Address, src: Address, raw: Bytes) {
         let (via, lci) = key;
+        if self.quiescing.is_asked() {
+            info!(neighbor = %via.id, %lci, "ROSE: a call while this switch stops; refused");
+            self.refuse(key, OUT_OF_ORDER);
+            return;
+        }
         let (facilities, user_data) = match Facilities::parse(&raw) {
             Ok((facilities, user_data)) => (facilities, user_data),
             Err(e) => {
@@ -1935,6 +1984,10 @@ impl Rose {
     /// Place `placing` for `attachment`.  An address this station
     /// answers at is served here, over the loopback.
     fn place(&mut self, placing: Placing, attachment: Attachment) {
+        if self.quiescing.is_asked() {
+            attachment.send_closed(session::Closed::DaemonShutdown);
+            return;
+        }
         let Station { address: dst, ax25: called } = placing.called;
         let Station { address, ax25: user } = placing.calling;
         if self.takes_calls_for(dst) {
@@ -2182,6 +2235,11 @@ impl Rose {
                 failed_at: failed,
                 local: false,
             },
+            Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 }
+                if self.quiescing.is_asked() =>
+            {
+                session::Closed::DaemonShutdown
+            }
             Closed::Local { cause, diagnostic } => session::Closed::Cleared {
                 cause: u8::from(cause),
                 diagnostic,

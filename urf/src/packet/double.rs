@@ -95,6 +95,7 @@ struct Recorded {
     hands: Vec<v1::HandRequest>,
     hands_refused: Option<v1::ErrorReason>,
     descriptor_socket: Option<UnixStream>,
+    links_left: u32,
 }
 
 struct Rang {
@@ -408,6 +409,10 @@ impl<E> Feed<E> {
     fn new(descriptor: Bytes) -> Self {
         let (events, stream) = mpsc::unbounded_channel();
         Self { descriptor, events, stream: Some(stream) }
+    }
+
+    fn is_heard(&self) -> bool {
+        !self.events.is_closed()
     }
 }
 
@@ -950,6 +955,18 @@ impl Recorder {
 
     pub fn steps(&self) -> Vec<&'static str> {
         self.recorded().steps.clone()
+    }
+
+    pub fn leaves_links(&self, links: u32) {
+        self.recorded().links_left = links;
+    }
+
+    pub fn listening(&self) -> usize {
+        let recorded = self.recorded();
+        let ax25 = recorded.endpoints.iter().filter(|feed| feed.is_heard()).count();
+        let netrom = recorded.netrom.iter().filter(|feed| feed.is_heard()).count();
+        let rose = recorded.rose.iter().filter(|feed| feed.is_heard()).count();
+        ax25 + netrom + rose
     }
 
     pub fn serves_no_clients(&self) {
@@ -1602,7 +1619,17 @@ impl Station for Double {
     }
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
-        Err(self.refuses("info"))
+        if self.recording.is_none() {
+            return Err(self.refuses("info"));
+        }
+        let span = |seconds| Some(prost_types::Duration { seconds, nanos: 0 });
+        Ok(Response::new(v1::InfoReply {
+            instance: Bytes::from_static(&[7; 16]),
+            software: "packetd's double".to_owned(),
+            keepalive: span(20),
+            disconnect_within: span(30),
+            ..Default::default()
+        }))
     }
 
     async fn objects(
@@ -1679,6 +1706,16 @@ impl Control for Double {
     ) -> Result<Response<v1::StartPortsReply>, Status> {
         self.step("start_ports");
         Ok(Response::new(v1::StartPortsReply { already_started: false }))
+    }
+
+    async fn quiesce(
+        &self,
+        _: Request<v1::QuiesceRequest>,
+    ) -> Result<Response<v1::QuiesceReply>, Status> {
+        self.step("quiesce");
+        self.answer_from_recording("quiesce", (), |recorded, ()| {
+            Ok(v1::QuiesceReply { links_left: recorded.links_left })
+        })
     }
 }
 

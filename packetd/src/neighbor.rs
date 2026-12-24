@@ -362,6 +362,10 @@ impl<T> Links<T> {
         self.links.get(&via).map_or(0, |link| link.queued.len())
     }
 
+    pub(crate) fn have_more_to_send(&self) -> bool {
+        self.links.values().any(|link| link.up && !link.queued.is_empty())
+    }
+
     /// What is queued for `via` goes down its link while the link is
     /// up and takes it.  Whether the link turned out to be gone.
     pub(crate) fn flush(&mut self, via: Via<port::Num>) -> bool {

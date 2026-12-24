@@ -241,6 +241,7 @@ impl Service {
             let placed = placed.await.map_err(|_| NotPlaced::Failed(Local::Stopping))?;
             let reached = placed.map_err(|why| match why {
                 router::NotPlaced::NoRoute => NotPlaced::Failed(Local::NoRoute),
+                router::NotPlaced::Stopping => NotPlaced::Failed(Local::Stopping),
                 router::NotPlaced::Full => NotPlaced::Failed(Local::NoRoom),
                 router::NotPlaced::SeveralPorts => {
                     NotPlaced::Refused(several_ports("dial.through.port"))
@@ -300,6 +301,7 @@ impl Service {
 
 fn not_placed(refused: CallRefused) -> NotPlaced {
     match refused {
+        CallRefused::Stopping => NotPlaced::Failed(Local::Stopping),
         CallRefused::AtCapacity => NotPlaced::Failed(Local::NoRoom),
         CallRefused::AlreadyLinked => NotPlaced::Failed(Local::AlreadyLinked),
     }

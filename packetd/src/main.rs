@@ -52,12 +52,13 @@ mod timers;
 pub use modem_api as modem;
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
 use clap::Parser;
-use tracing::info;
+use tracing::{info, warn};
 
 /// Multi-protocol packet radio node.
 #[derive(Parser)]
@@ -119,11 +120,45 @@ async fn report(health: &tonic_health::server::HealthReporter, all_up: bool) {
     health.set_service_status(packet_api::v1::packet_server::SERVICE_NAME, status).await;
 }
 
-fn shutdown_on_signal() -> std::io::Result<Arc<AtomicBool>> {
-    let shutdown = Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
-    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
-    Ok(shutdown)
+fn shutdown_signals() -> std::io::Result<crossbeam_channel::Receiver<i32>> {
+    let mut signals = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGTERM,
+    ])?;
+    let (caught, heard) = crossbeam_channel::unbounded();
+    std::thread::Builder::new()
+        .name("signals".into())
+        .spawn(move || signals.forever().try_for_each(|signal| caught.send(signal)))?;
+    Ok(heard)
+}
+
+fn quiesce_when_signaled(
+    signals: &crossbeam_channel::Receiver<i32>,
+    ports: &crossbeam_channel::Receiver<Infallible>,
+    stack: &Arc<stack::Stack>,
+) -> std::io::Result<()> {
+    crossbeam_channel::select! {
+        recv(ports) -> _ => {
+            info!("every port has ended");
+            return Ok(());
+        }
+        recv(signals) -> _ => info!("signaled; disconnecting every circuit and link"),
+    }
+    let (quiesced, links_left) = crossbeam_channel::bounded(1);
+    let stack = Arc::clone(stack);
+    std::thread::Builder::new()
+        .name("quiesce".into())
+        .spawn(move || quiesced.send(stack.quiesce()))?;
+    crossbeam_channel::select! {
+        recv(links_left) -> left => match left {
+            Ok(0) => info!("every circuit and link is down"),
+            Ok(left) => warn!(left, "the time to disconnect is up with links still up"),
+            Err(_) => warn!("the links were not disconnected"),
+        },
+        recv(signals) -> _ => warn!("signaled again; not waiting for the links to disconnect"),
+        recv(ports) -> _ => warn!("every port ended before the links were disconnected"),
+    }
+    Ok(())
 }
 
 fn configured(path: &std::path::Path) -> anyhow::Result<config::Config> {
@@ -179,7 +214,7 @@ fn main() -> anyhow::Result<()> {
     let _meter_provider = meters(config.node.telemetry)?;
 
     // Register signal handlers for graceful shutdown.
-    let shutdown = shutdown_on_signal()?;
+    let signals = shutdown_signals()?;
 
     let modem_specs = modem_adapter::specs(&config);
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs);
@@ -213,10 +248,13 @@ fn main() -> anyhow::Result<()> {
     let mgmt_thread = std::thread::Builder::new()
         .name("switch-mgmt".into())
         .spawn(move || switch::run_management(&mgmt_rx, mgmt_switch))?;
-    let threads = spawn_ports(ports, &switch, &shutdown)?;
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let (running, ports_running) = crossbeam_channel::bounded(0);
+    let threads = spawn_ports(ports, &switch, &shutdown, running)?;
     info!("all port threads started, waiting for shutdown");
 
-    let had_panic = wind_down(threads, &stack, switch, mgmt_thread);
+    quiesce_when_signaled(&signals, &ports_running, &stack)?;
+    let had_panic = wind_down(threads, &shutdown, &stack, switch, mgmt_thread);
 
     // The links are down, so nothing is left blocked on one of them;
     // the runtime has only the modem client and the session server to
@@ -302,6 +340,7 @@ fn stack_of(
         random: rose::random_byte,
     });
     stack::Stack::new(switch.clone(), netrom, rose)
+        .disconnecting_within(config.node.disconnect_within)
 }
 
 /// A thread per port.  Each thread takes ownership of its PortHandle
@@ -310,40 +349,37 @@ fn spawn_ports(
     ports: Vec<PortSetup>,
     switch: &switch::Handle,
     shutdown: &Arc<AtomicBool>,
+    running: crossbeam_channel::Sender<Infallible>,
 ) -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
     let mut threads = Vec::new();
     for PortSetup { name, id, mac, rx, handle } in ports {
         let switch_port = port_thread::SwitchPort { switch: switch.clone(), port_rx: rx };
         let mut port_thread =
             port_thread::Port::new(id, mac, handle, Arc::clone(shutdown), switch_port);
-        let thread = std::thread::Builder::new()
-            .name(format!("port-{name}"))
-            .spawn(move || port_thread.run())?;
+        let running = running.clone();
+        let thread = std::thread::Builder::new().name(format!("port-{name}")).spawn(move || {
+            port_thread.run();
+            drop(running);
+        })?;
         threads.push(thread);
     }
     Ok(threads)
 }
 
-/// Wait for the port threads, then take the layers and the switch
-/// down in the order their links require.  True when any thread
+/// Take the layers and the switch down in the order their links
+/// require, then wait for the port threads.  True when any thread
 /// panicked.
 fn wind_down(
     threads: Vec<std::thread::JoinHandle<()>>,
+    shutdown: &AtomicBool,
     stack: &stack::Stack,
     switch: switch::Handle,
     mgmt_thread: std::thread::JoinHandle<()>,
 ) -> bool {
-    // Port threads exit when modem channels disconnect or shutdown signal fires.
-    let mut had_panic = false;
-    for t in threads {
-        had_panic |= !served::joined("port", t);
-    }
-    info!("all port threads exited");
-
     // The router lets its circuits and neighbor links go before the
     // switch takes the links down.
     // ROSE lets its calls and neighbor links go the same way.
-    had_panic |= stack.shutdown();
+    let mut had_panic = stack.shutdown();
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.
@@ -351,5 +387,12 @@ fn wind_down(
     drop(switch);
     had_panic |= !served::joined("management", mgmt_thread);
     info!("management thread exited");
+
+    // Port threads exit when modem channels disconnect or the shutdown flag is set.
+    shutdown.store(true, Ordering::Relaxed);
+    for t in threads {
+        had_panic |= !served::joined("port", t);
+    }
+    info!("all port threads exited");
     had_panic
 }

@@ -140,6 +140,7 @@ pub(crate) enum NotPlaced {
     NoRoute,
     Full,
     SeveralPorts,
+    Stopping,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +174,7 @@ pub(crate) enum Command {
         info: Bytes,
         sent: tokio::sync::oneshot::Sender<Result<(), NotSent>>,
     },
+    Quiesce(crossbeam_channel::Sender<()>),
     Shutdown,
 }
 
@@ -305,6 +307,12 @@ impl Handle {
         let datagram = Command::Datagram { destination, family, info, sent };
         self.commands.send(datagram).map_err(|_| NoRouter)?;
         answer.await.map_err(|_| NoRouter)
+    }
+
+    pub(crate) fn quiesce(&self) -> crossbeam_channel::Receiver<()> {
+        let (down, heard) = crossbeam_channel::bounded(1);
+        let _ = self.commands.send(Command::Quiesce(down));
+        heard
     }
 
     /// Close every circuit and stop.
@@ -480,6 +488,7 @@ pub(crate) struct Router {
     /// The neighbors the switch was last told of.
     told_switch: BTreeSet<Via<port::Num>>,
     owed_everything: BTreeSet<Via<port::Num>>,
+    quiescing: served::Quiescing,
     /// The time of the step in hand, from which every deadline and
     /// timestamp the step's handlers make is reckoned.
     now: Instant,
@@ -557,6 +566,7 @@ impl Router {
             nodes_call: station::Id::try_from("NODES").expect("a callsign"),
             told_switch: BTreeSet::new(),
             owed_everything: BTreeSet::new(),
+            quiescing: served::Quiescing::default(),
             now,
         };
         router.tell_switch_neighbors();
@@ -611,8 +621,24 @@ impl Router {
         self.poll_answers();
         self.poll_aborts();
         self.deliver_pending();
+        self.quiesce();
         self.report_links_beneath();
         self.tell_switch_neighbors();
+    }
+
+    fn quiesce(&mut self) {
+        if !self.quiescing.is_asked() {
+            return;
+        }
+        let up: Vec<CircuitId> = self.circuits.iter().map(Circuit::local).collect();
+        for id in up {
+            if !self.served.get(&id).is_some_and(Served::has_asked) {
+                self.drive(id, Circuit::disconnect);
+            }
+        }
+        if self.circuits.is_empty() && !self.links.have_more_to_send() {
+            self.quiescing.finished();
+        }
     }
 }
 
@@ -1027,6 +1053,9 @@ impl Router {
     fn asked(&mut self, id: CircuitId, via: Via<port::Num>, dialled: station::Id, asked: Asked) {
         let Asked { node, user, window } = &asked;
         info!(circuit = %id, %node, %user, %window, %dialled, "circuit asked for");
+        if self.quiescing.is_asked() {
+            return self.drive(id, Circuit::refuse);
+        }
         self.offer(id, via, dialled, asked);
     }
 
@@ -1117,6 +1146,7 @@ impl Router {
             Command::Datagram { destination, family, info, sent } => {
                 let _ = sent.send(self.send_datagram(destination, family, &info));
             }
+            Command::Quiesce(down) => self.quiescing.ask(down),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -1134,6 +1164,9 @@ impl Router {
     }
 
     fn connect(&mut self, call: &Call, session: Attachment) -> Result<Reached, NotPlaced> {
+        if self.quiescing.is_asked() {
+            return Err(NotPlaced::Stopping);
+        }
         let first_hop = call.through.map(|hop| self.first_hop(hop)).transpose()?;
         let node = self.node_called(call.called, first_hop)?;
         let user = call.user;
@@ -1372,6 +1405,9 @@ impl Router {
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
+                        transport::Closed::Local if self.quiescing.is_asked() => {
+                            session::Closed::DaemonShutdown
+                        }
                         transport::Closed::Refused
                         | transport::Closed::Peer
                         | transport::Closed::Local => session::Closed::Normal,

@@ -228,6 +228,7 @@ impl Discarded {
 /// Why a call was not placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallRefused {
+    Stopping,
     /// The switch has no room for another link.
     AtCapacity,
     AlreadyLinked,
@@ -272,6 +273,7 @@ pub(crate) enum Control {
     /// none of its state.
     Disconnect,
     Uncalled,
+    Quiesce,
 }
 
 /// What a link's thread receives on: frames the switch routes to it,
@@ -317,6 +319,10 @@ impl LinkEntry {
 
     fn uncalled(&self) {
         let _ = self.control.try_send(Control::Uncalled);
+    }
+
+    fn quiesce(&self) {
+        let _ = self.control.try_send(Control::Quiesce);
     }
 
     fn channel_clear(&self) {
@@ -463,7 +469,7 @@ struct Heard {
 
 struct Holding {
     serial: u64,
-    abandoning: Abandoning,
+    abandoning: Option<Abandoning>,
     refusal: Route,
 }
 
@@ -506,13 +512,13 @@ impl Held {
             return Some(session);
         }
         let served = Served::Session(attachment);
-        match self.switch.open_inbound(heard, origin, served, &settings) {
-            None => Some(session),
-            Some(heard) => {
-                self.switch.refuse_along(heard, &self.refusal);
-                None
-            }
+        let refused = self.switch.open_inbound(heard, origin, served, &settings);
+        let opened = refused.is_none().then_some(session);
+        if let Some(heard) = refused {
+            self.switch.refuse_along(heard, &self.refusal);
         }
+        self.switch.shared.report_if_down();
+        opened
     }
 }
 
@@ -528,6 +534,7 @@ impl Drop for Held {
         if let Some(negotiated) = self.switch.called(&self.key) {
             negotiated.uncalled();
         }
+        self.switch.shared.report_if_down();
     }
 }
 
@@ -544,19 +551,49 @@ impl Handle {
         std::mem::take(&mut entry.awaits_call).then(|| entry.clone())
     }
 
-    fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Abandoning> {
+    fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Holding> {
         let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if held.get(key)?.serial != serial {
             return None;
         }
-        held.remove(key).map(|holding| holding.abandoning)
+        held.remove(key)
     }
 
     fn abandoned(&self, key: &LinkKey) {
         let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(holding) = held.remove(key) {
-            holding.abandoning.abandon(crate::session::Closed::Normal);
+        let holding = held.remove(key);
+        drop(held);
+        if let Some(abandoning) = holding.and_then(|holding| holding.abandoning) {
+            abandoning.abandon(crate::session::Closed::Normal);
         }
+        self.shared.report_if_down();
+    }
+
+    pub(crate) fn take_no_more_links(&self) {
+        self.shared.takes_no_more.store(true, Ordering::Release);
+        drop(self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for abandoning in held.values_mut().filter_map(|holding| holding.abandoning.take()) {
+            abandoning.abandon(crate::session::Closed::DaemonShutdown);
+        }
+    }
+
+    fn takes_no_more(&self) -> bool {
+        self.shared.takes_no_more.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn quiesce_links(&self) -> crossbeam_channel::Receiver<()> {
+        let (report, down) = crossbeam_channel::bounded(1);
+        self.shared.waiting().push(report);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.values().for_each(LinkEntry::quiesce);
+        drop(table);
+        self.shared.report_if_down();
+        down
+    }
+
+    pub(crate) fn links_up(&self) -> usize {
+        self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 }
 
@@ -770,6 +807,7 @@ pub(crate) enum InsertOutcome {
     Inserted,
     /// Link table is at `max_links` capacity — entry not inserted.
     AtCapacity,
+    Stopping,
 }
 
 /// A handle to the switch, held by every port thread, link thread and
@@ -815,6 +853,8 @@ struct Shared {
     holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
     ports_started: Arc<AtomicBool>,
+    takes_no_more: Arc<AtomicBool>,
+    down: Arc<Mutex<Vec<Sender<()>>>>,
 }
 
 impl Handle {
@@ -840,6 +880,8 @@ impl Handle {
                 discarded: Arc::new(Discarded::default()),
                 rose_users: None,
                 ports_started: Arc::new(AtomicBool::new(false)),
+                takes_no_more: Arc::new(AtomicBool::new(false)),
+                down: Arc::new(Mutex::new(Vec::new())),
             }),
             mgmt,
         }
@@ -950,6 +992,9 @@ impl Handle {
             self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if table.contains_key(&key) {
             return InsertOutcome::Existing(table[&key].clone());
+        }
+        if self.takes_no_more() {
+            return InsertOutcome::Stopping;
         }
         if table.len() >= self.shared.max_links {
             return InsertOutcome::AtCapacity;
@@ -1843,6 +1888,10 @@ impl Handle {
     }
 
     fn take_request(&self, heard: Heard) {
+        if self.takes_no_more() {
+            self.answer_disconnected(heard);
+            return;
+        }
         match (self.admits(&heard), calls_at(&heard.frame)) {
             (Ok(Admitted::TextService), Some(modulus)) => self.hold(heard, modulus),
             (Ok(admitted), _) => self.open_link(heard, admitted),
@@ -1875,11 +1924,15 @@ impl Handle {
                 reply.send(call.accept(settings));
             }
         });
-        self.shared
-            .held
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(key, Holding { serial, abandoning, refusal: refusal_back });
+        let mut table = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let abandoning = if self.takes_no_more() {
+            abandoning.abandon(crate::session::Closed::DaemonShutdown);
+            None
+        } else {
+            Some(abandoning)
+        };
+        table.insert(key, Holding { serial, abandoning, refusal: refusal_back });
+        drop(table);
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             mode,
@@ -1982,6 +2035,7 @@ impl Handle {
                 );
                 return Some(heard);
             }
+            InsertOutcome::Stopping => return Some(heard),
             InsertOutcome::Inserted => {}
         }
 
@@ -2156,6 +2210,9 @@ impl Handle {
         serve: impl FnOnce(session::Attachment) -> Served,
         if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
+        if self.takes_no_more() {
+            return Err(CallRefused::Stopping);
+        }
         let mac = &self.shared.ports[&key.port];
         let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
         let (entry, inbox) = LinkEntry::new();
@@ -2167,6 +2224,7 @@ impl Handle {
                 return if_linked.join(&existing, serve(attachment)).and(Ok(session));
             }
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
+            InsertOutcome::Stopping => return Err(CallRefused::Stopping),
         }
         self.request_new_link(Born {
             key,
@@ -2302,6 +2360,27 @@ impl Shared {
     fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(key);
+        drop(table);
+        self.report_if_down();
+    }
+
+    fn waiting(&self) -> crate::sync::MutexGuard<'_, Vec<Sender<()>>> {
+        self.down.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn is_down(&self) -> bool {
+        self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+            && self.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+    }
+
+    fn report_if_down(&self) {
+        let mut waiting = self.waiting();
+        if waiting.is_empty() || !self.is_down() {
+            return;
+        }
+        for report in waiting.drain(..) {
+            let _ = report.send(());
+        }
     }
 
     /// Clear all link entries from the routing table.
@@ -2313,6 +2392,8 @@ impl Shared {
         let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = table.len();
         table.clear();
+        drop(table);
+        self.report_if_down();
         count
     }
 

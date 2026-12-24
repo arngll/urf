@@ -40,6 +40,7 @@ impl Service {
             keepalive: KEEPALIVE,
             serves_clients: self.0.client_socket.is_served(),
             ports_started: self.0.switch.ports_started(),
+            disconnect_within: stack.disconnect_within(),
         }
     }
 
