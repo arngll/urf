@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 stationd = { path = "..", features = ["fuzz"] }
 urf-telnet = { path = "../../telnet", features = ["fuzz"] }
+urf-imap = { path = "../../imap", features = ["fuzz"] }
 
 [workspace]
 members = ["."]

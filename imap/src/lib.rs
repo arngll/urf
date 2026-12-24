@@ -13,3 +13,6 @@
 mod search;
 pub mod server;
 mod session;
+
+#[cfg(feature = "fuzz")]
+pub mod fuzz;

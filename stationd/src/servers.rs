@@ -113,7 +113,7 @@ impl Servers {
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
             self.serve("imap", &cfg.tcp, listeners, |binding| {
-                crate::imap::server::start_imap_server(
+                urf_imap::server::start_imap_server(
                     binding,
                     self.auth.clone(),
                     self.my_id,

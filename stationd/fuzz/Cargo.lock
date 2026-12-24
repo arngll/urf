@@ -4165,7 +4165,6 @@ dependencies = [
  "futures-util",
  "hex",
  "http",
- "imap-next",
  "internet-utils",
  "jiff",
  "libunftp",
@@ -4199,6 +4198,7 @@ dependencies = [
  "tower-http 0.7.1",
  "unftp-core",
  "urf",
+ "urf-imap",
  "urf-telnet",
  "urf-term",
  "webpki-roots",
@@ -4213,6 +4213,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "stationd",
+ "urf-imap",
  "urf-telnet",
 ]
 
@@ -4977,6 +4978,22 @@ dependencies = [
  "wildmatch",
  "winnow 1.0.5",
  "zmq",
+]
+
+[[package]]
+name = "urf-imap"
+version = "0.1.0"
+dependencies = [
+ "imap-next",
+ "internet-utils",
+ "jiff",
+ "log",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "urf",
 ]
 
 [[package]]

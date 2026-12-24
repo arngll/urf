@@ -16,6 +16,7 @@ members = [
   "testkit",
   "testkit/cargo",
   "aprsd",
+  "imap",
   "internet-utils",
   "ipgated",
   "kissemud",
@@ -153,6 +154,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
+urf-imap = { path = "imap" }
 urf-protocol = { path = "urf/protocol" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
