@@ -8,7 +8,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use super::{Calls, Refused, Transmit, own_callsigns, source};
-use urf::transport::{Address, Endpoint, Protocol};
+use urf::transport::{Address, Called, Endpoint, Protocol};
 use urf::types::circuit::Received;
 use urf::types::station::testing::id;
 use urf::types::{port, station};
@@ -74,8 +74,8 @@ ttylink {
     );
 }
 
-fn to_vk2dot() -> Endpoint {
-    Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }
+fn to_vk2dot() -> Called {
+    Called::Netrom { dst: id("VK2DOT") }
 }
 
 fn calls(packet: urf::packetd::Protocol, source: Result<station::Id, Refused>) -> Calls {
@@ -83,16 +83,21 @@ fn calls(packet: urf::packetd::Protocol, source: Result<station::Id, Refused>) -
 }
 
 #[tokio::test]
-async fn a_call_is_placed_from_the_callers_source_whatever_the_endpoint_names() {
+async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
     let port = port::Name::parse("vhf").unwrap();
     let number = urf::types::rose::Address::parse("2043651001").unwrap();
     let (src, n7lem, w1aw) = (id("KZ2X-8"), id("N7LEM"), id("W1AW"));
-    let ax25 = |src| Endpoint::Ax25 { port: Some(port.clone()), dst: w1aw, via: vec![n7lem], src };
-    let netrom = |user| Endpoint::Netrom { dst: w1aw, user };
-    let rose = |user| Endpoint::Rose { dst: number, user, called: Some(w1aw) };
-    for (asked, placed) in
-        [(ax25(n7lem), ax25(src)), (netrom(n7lem), netrom(src)), (rose(n7lem), rose(src))]
-    {
+    for (asked, placed) in [
+        (
+            Called::Ax25 { port: Some(port.clone()), dst: w1aw, via: vec![n7lem] },
+            Endpoint::Ax25 { port: Some(port), dst: w1aw, via: vec![n7lem], src },
+        ),
+        (Called::Netrom { dst: w1aw }, Endpoint::Netrom { dst: w1aw, user: src }),
+        (
+            Called::Rose { dst: number, called: Some(w1aw) },
+            Endpoint::Rose { dst: number, user: src, called: Some(w1aw) },
+        ),
+    ] {
         let (answered, mut far) = mpsc::channel(1);
         let packet = urf::packetd::testing::Double::answering(answered).protocol();
         calls(packet, Ok(src)).place(asked).await.unwrap();

@@ -235,3 +235,46 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     line.hang_up().await;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use urf::types::port;
+    use urf::types::station::testing::id;
+
+    const GATEWAYS: &str = r#"
+station { id "N7LEM" }
+services {
+    gateway "RMS" {
+        call ax25 "GB7XYZ-10" port="hf0" via="RELAY,WIDE1-1"
+        address ax25 "N7LEM-10"
+    }
+    gateway "DX" {
+        call netrom "W9DX-3"
+        address ax25 "N7LEM-11"
+    }
+}
+"#;
+
+    fn first(name: &str) -> anyhow::Result<Next> {
+        let config = urf::config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
+        initial(&Mode::Gateway(Name::parse(name).unwrap()), &config)
+    }
+
+    #[test]
+    fn a_gateway_over_ax25_starts_with_a_call_on_its_port_through_its_digipeaters() {
+        assert_eq!(
+            first("RMS").unwrap(),
+            Next::Call(Called::Ax25 {
+                port: Some(port::Name::parse("hf0").unwrap()),
+                dst: id("GB7XYZ-10"),
+                via: vec![id("RELAY"), id("WIDE1-1")],
+            })
+        );
+    }
+
+    #[test]
+    fn a_gateway_over_netrom_starts_with_a_call_to_its_node() {
+        assert_eq!(first("DX").unwrap(), Next::Call(Called::Netrom { dst: id("W9DX-3") }));
+    }
+}

@@ -593,18 +593,12 @@ mod tests {
             said(Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }),
             "FBB"
         );
-        assert_eq!(
-            said(Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") })),
-            "call"
-        );
+        assert_eq!(said(Next::Call(Called::Netrom { dst: id("N7LEM") })), "call");
     }
 
     #[test]
     fn next_kind_ephemeral() {
-        assert_eq!(
-            Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(),
-            None
-        );
+        assert_eq!(Next::Call(Called::Netrom { dst: id("N7LEM") }).kind(), None);
         assert_eq!(
             Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }.kind(),
             None

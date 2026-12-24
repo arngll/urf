@@ -576,22 +576,20 @@ mod tests {
     async fn connect_names_where_it_goes_and_leaves_for_it() {
         let mut stack = session_stack();
         let mut state = test_state();
-        let n7lem = station::Id::parse("N7LEM").unwrap();
         let vk2dot = station::Id::parse("VK2DOT").unwrap();
         assert_eq!(
             say(&mut stack, &mut state, "connect VK2DOT").await,
             vec![
                 Response::Output("Connecting to VK2DOT...\n".into()),
-                Response::Transition(Next::Call(Endpoint::Netrom { dst: vk2dot, user: n7lem }))
+                Response::Transition(Next::Call(Called::Netrom { dst: vk2dot }))
             ]
         );
         assert_eq!(
             say(&mut stack, &mut state, "C 2043651001 N0CALL").await,
             vec![
                 Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
-                Response::Transition(Next::Call(Endpoint::Rose {
+                Response::Transition(Next::Call(Called::Rose {
                     dst: urf::types::rose::Address::parse("2043651001").unwrap(),
-                    user: n7lem,
                     called: Some(station::Id::parse("N0CALL").unwrap()),
                 }))
             ]
@@ -648,24 +646,24 @@ mod tests {
         );
 
         let responses = stack.dispatch("c N7LEM-4", &mut state).await;
-        let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
+        let [_, Response::Transition(Next::Call(called))] = responses.as_slice() else {
             panic!("a call, got {responses:?}");
         };
-        let Endpoint::Ax25 { port, dst, via, .. } = endpoint else {
-            panic!("a call to one of our own addresses is AX.25, got {endpoint:?}");
-        };
-        assert_eq!(*port, None, "no port: packetd serves it over the loopback");
-        assert_eq!(*dst, id("N7LEM-4"));
-        assert!(via.is_empty());
+        assert_eq!(
+            *called,
+            Called::Ax25 { port: None, dst: id("N7LEM-4"), via: Vec::new() },
+            "no port: packetd serves it over the loopback"
+        );
 
         // A callsign we do not answer is still a NET/ROM circuit.
         let responses = stack.dispatch("c VK2DOT", &mut state).await;
-        let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {
+        let [_, Response::Transition(Next::Call(called))] = responses.as_slice() else {
             panic!("a call, got {responses:?}");
         };
-        assert!(
-            matches!(endpoint, Endpoint::Netrom { .. }),
-            "someone else is the router's business, got {endpoint:?}"
+        assert_eq!(
+            *called,
+            Called::Netrom { dst: id("VK2DOT") },
+            "someone else is the router's business"
         );
     }
 
@@ -682,9 +680,8 @@ mod tests {
             say(&mut stack, &mut state, "connect VK2DOT").await,
             vec![
                 Response::Output("Connecting to VK2DOT...\n".into()),
-                Response::Transition(Next::Call(Endpoint::Netrom {
+                Response::Transition(Next::Call(Called::Netrom {
                     dst: station::Id::parse("VK2DOT").unwrap(),
-                    user: station::Id::parse("K1ABC").unwrap()
                 }))
             ]
         );

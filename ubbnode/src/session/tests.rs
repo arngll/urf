@@ -639,8 +639,7 @@ fn going_to_a_mode_already_on_the_trail_is_going_back_to_it() {
 #[test]
 fn a_call_goes_back_to_the_mode_that_placed_it_and_is_not_itself_returned_to() {
     let mut trail = Trail::default();
-    let call =
-        mode::Next::Call(urf::transport::Endpoint::Netrom { dst: id("VK2DOT"), user: id("W1AW") });
+    let call = mode::Next::Call(urf::transport::Called::Netrom { dst: id("VK2DOT") });
     trail.went(&mode::Next::Node, &call);
     trail.went(&call, &mode::Next::Bbs);
     assert_eq!(trail.back(), Some(mode::Next::Node));

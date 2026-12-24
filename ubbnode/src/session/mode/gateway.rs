@@ -423,7 +423,7 @@ mod tests {
         let packet = urf::packetd::testing::Double::answering(answered).protocol();
         let (from, src) = (id("KZ2X-7"), Ok(id("KZ2X-8")));
         let calling = Calls::new(from, src, std::sync::Arc::new(packet), Some(opened.seat.clone()));
-        let to = urf::transport::Endpoint::Netrom { dst: id("VK2DOT"), user: from };
+        let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
         let mut mode = GatewayMode::new(calling.place(to).await.unwrap());
         let _far = calls.recv().await.unwrap();
         assert!(sessions.list().await.unwrap()[0].placed.is_some());

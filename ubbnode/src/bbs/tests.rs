@@ -722,6 +722,25 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 }
 
 #[tokio::test]
+async fn operator_calls_the_talk_service_and_names_no_port() {
+    let talk = urf::types::station::testing::id("N7LEM-6");
+    let config = BbsConfig { operator: Some(talk), ..make_bbs_config() };
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, config);
+    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    assert_eq!(
+        say(&mut ui, "OPERATOR").await,
+        [
+            Response::Output("Asking for a person at N7LEM-6...\n".to_owned()),
+            Response::Transition(crate::session::mode::Next::Call(urf::transport::Called::Ax25 {
+                port: None,
+                dst: talk,
+                via: Vec::new(),
+            })),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn send_to_an_email_address_is_refused_without_an_isp_gateway() {
     let mut ui = make_text_ui();
     assert_eq!(

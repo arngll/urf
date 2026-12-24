@@ -303,6 +303,40 @@ mod tests {
             "VK2DOT-9 at 2043651001"
         );
     }
+
+    #[test]
+    fn an_endpoint_names_the_station_called_and_both_read_the_same() {
+        let udp0 = crate::types::port::Name::parse("udp0").unwrap();
+        let number = rose::Address::parse("2043651001").unwrap();
+        let (vk2dot, n7lem, via) = (id("VK2DOT"), id("N7LEM"), vec![id("N1CALL"), id("N2CALL")]);
+        for (endpoint, called, shown) in [
+            (
+                Endpoint::Ax25 {
+                    port: Some(udp0.clone()),
+                    dst: vk2dot,
+                    via: via.clone(),
+                    src: n7lem,
+                },
+                Called::Ax25 { port: Some(udp0), dst: vk2dot, via },
+                "VK2DOT on port udp0 via N1CALL, N2CALL",
+            ),
+            (
+                Endpoint::Netrom { dst: vk2dot, user: n7lem },
+                Called::Netrom { dst: vk2dot },
+                "VK2DOT",
+            ),
+            (
+                Endpoint::Rose { dst: number, user: n7lem, called: Some(vk2dot) },
+                Called::Rose { dst: number, called: Some(vk2dot) },
+                "VK2DOT at 2043651001",
+            ),
+        ] {
+            assert_eq!(endpoint.called(), called);
+            assert_eq!(called.to_string(), shown);
+            assert_eq!(endpoint.to_string(), shown);
+        }
+    }
+
     #[test]
     fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
         let udp0 = crate::types::port::Name::parse("udp0").unwrap();

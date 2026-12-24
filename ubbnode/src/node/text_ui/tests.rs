@@ -16,7 +16,7 @@ use crate::test_util::test_state;
 use async_trait::async_trait;
 use urf::types::station::testing::{id, who};
 
-use urf::transport::Endpoint;
+use urf::transport::Called;
 use urf::types::rose;
 
 fn make_ui() -> TextUi {
@@ -268,10 +268,7 @@ async fn connect_returns_transition() {
         responses,
         vec![
             Response::Output("Connecting to N0CALL...\n".into()),
-            Response::Transition(Next::Call(Endpoint::Netrom {
-                dst: id("N0CALL"),
-                user: id("N7LEM"),
-            })),
+            Response::Transition(Next::Call(Called::Netrom { dst: id("N0CALL") })),
         ]
     );
 }
@@ -412,9 +409,8 @@ async fn connect_rose_returns_transition() {
         responses,
         vec![
             Response::Output("Connecting to 2043651001...\n".into()),
-            Response::Transition(Next::Call(Endpoint::Rose {
+            Response::Transition(Next::Call(Called::Rose {
                 dst: rose::Address::parse("2043651001").unwrap(),
-                user: id("N7LEM"),
                 called: None,
             })),
         ]
@@ -430,9 +426,8 @@ async fn connect_rose_keeps_leading_zeros_through_the_stack() {
         responses,
         vec![
             Response::Output("Connecting to 0000000001...\n".into()),
-            Response::Transition(Next::Call(Endpoint::Rose {
+            Response::Transition(Next::Call(Called::Rose {
                 dst: rose::Address::parse("0000000001").unwrap(),
-                user: id("N7LEM"),
                 called: None,
             })),
         ]
@@ -447,9 +442,8 @@ async fn connect_rose_takes_a_callsign_after_the_number_and_nothing_else() {
         ui.process_line("C 2043651001 N0CALL", &mut state).await,
         vec![
             Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
-            Response::Transition(Next::Call(Endpoint::Rose {
+            Response::Transition(Next::Call(Called::Rose {
                 dst: rose::Address::parse("2043651001").unwrap(),
-                user: id("N7LEM"),
                 called: Some(id("N0CALL")),
             })),
         ]
