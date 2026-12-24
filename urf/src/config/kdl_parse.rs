@@ -17,6 +17,7 @@
 //! validates the file's contents at parse time, enforcing that the
 //! configuration is valid.
 
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -35,9 +36,9 @@ use crate::types::station;
 
 use crate::config::ConfigError;
 use crate::kdl::{
-    Invalid, duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node,
-    kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged, shown,
-    string_of,
+    Invalid, bounded, duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration,
+    kdl_node, kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged,
+    shown, string_of,
 };
 
 // ---------------------------------------------------------------------------
@@ -165,16 +166,20 @@ where
     nodes_named(doc, singular_name).filter_map(|n| n.children().map(&parser)).collect()
 }
 
-fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
+fn port_args(node: &KdlNode, key: &str) -> Result<Vec<NonZeroU16>, ConfigError> {
     node.entries()
         .iter()
         .filter(|e| e.name().is_none())
         .map(|e| {
             integer_of(key, e.value())
-                .and_then(|n| ranged(key, n, 0, u16::MAX.into()))
+                .and_then(|n| bounded(key, n, "an integer from 1 to 65535", port_number))
                 .map_err(ConfigError::from)
         })
         .collect()
+}
+
+fn port_number(n: i128) -> Option<NonZeroU16> {
+    u16::try_from(n).ok().and_then(NonZeroU16::new)
 }
 
 fn addresses(doc: &KdlDocument) -> impl Iterator<Item = (&str, &KdlNode)> {
@@ -500,7 +505,7 @@ impl config::FtpConfig {
             return Ok(None);
         };
         let passive_ports = match kdl_node(ftp, "passive_ports") {
-            Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
+            Some(n) => match port_args(n, "passive_ports")?.as_slice() {
                 [first, last] => config::PortRange::new(*first, *last).ok_or_else(|| {
                     invalid(
                         "passive_ports",

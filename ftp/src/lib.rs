@@ -405,7 +405,7 @@ fn server(
         Arc::new(UserProvider),
     )
     .authenticator(Arc::new(auth))
-    .passive_ports(passive_ports.first()..=passive_ports.last())
+    .passive_ports(passive_ports.first().get()..=passive_ports.last().get())
     .binder(PassivePorts)
     .greeting("ubb BBS FTP server ready");
     let server = match tls {

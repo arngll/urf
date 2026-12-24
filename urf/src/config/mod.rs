@@ -26,6 +26,7 @@ pub mod summary;
 pub mod testing;
 pub mod ttylink;
 
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -971,26 +972,27 @@ pub struct FtpConfig {
 impl FtpConfig {
     /// Default passive port range for FTP data connections.
     pub(crate) fn default_passive_ports() -> PortRange {
-        PortRange { first: 49152, last: 65535 }
+        const FIRST: NonZeroU16 = NonZeroU16::new(49152).unwrap();
+        PortRange { first: FIRST, last: NonZeroU16::MAX }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortRange {
-    first: u16,
-    last: u16,
+    first: NonZeroU16,
+    last: NonZeroU16,
 }
 
 impl PortRange {
-    pub fn new(first: u16, last: u16) -> Option<Self> {
+    pub fn new(first: NonZeroU16, last: NonZeroU16) -> Option<Self> {
         (first <= last).then_some(Self { first, last })
     }
 
-    pub fn first(self) -> u16 {
+    pub fn first(self) -> NonZeroU16 {
         self.first
     }
 
-    pub fn last(self) -> u16 {
+    pub fn last(self) -> NonZeroU16 {
         self.last
     }
 }

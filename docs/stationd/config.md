@@ -684,7 +684,7 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.imap` | block | none | An IMAP listener; the listener keys.  stationd starts the program `imap`, which must be beside its own, for each connection. |
 | `services.bbs.ftp` | block | none | An FTP listener.  stationd starts the program `ftp`, which must be beside its own, for each connection. |
 | `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS).  Until it has, no user name or password is taken.  A file or listing is sent only over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
-| `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The lowest and the highest port for passive data connections, shared by all FTP clients.  A range whose first port is above its last is refused.  Each transfer in progress takes one port, so the range limits how many can run at once. |
+| `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The lowest and the highest port for passive data connections, each from 1 to 65535, shared by all FTP clients.  A range whose first port is above its last is refused.  Each transfer in progress takes one port, so the range limits how many can run at once. |
 | `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
 | `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
 

@@ -460,8 +460,8 @@ fn ftp(ftp: &config::FtpConfig) -> KdlNode {
     f.push(node(
         "passive_ports",
         [
-            entry(KdlValue::Integer(ports.first().into())),
-            entry(KdlValue::Integer(ports.last().into())),
+            entry(KdlValue::Integer(ports.first().get().into())),
+            entry(KdlValue::Integer(ports.last().get().into())),
         ],
     ));
     block("ftp", f)
