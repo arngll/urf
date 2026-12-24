@@ -133,6 +133,7 @@ message Header {
   bool killed = 12;
   bool held = 13;
   bool delivered = 14;
+  uint32 number = 15;
 }
 
 message CreateRequest {
@@ -271,7 +272,7 @@ message Selection {
     All all = 1;
     New new = 2;
     Mine mine = 3;
-    Ids ids = 4;
+    Numbered numbered = 4;
     string from = 5;
     string to = 6;
     string at = 7;
@@ -286,6 +287,7 @@ message Selection {
     Selection not = 16;
     Selection reversed = 17;
     string sequence = 18;
+    string area = 19;
   }
 }
 
@@ -295,8 +297,18 @@ message New {}
 
 message Mine {}
 
-message Ids {
-  repeated uint32 ids = 1;
+message Numbered {
+  repeated NumbersInArea areas = 1;
+}
+
+message NumbersInArea {
+  string area = 1;
+  repeated Span spans = 2;
+}
+
+message Span {
+  uint32 first = 1;
+  uint32 last = 2;
 }
 
 message Bulletins {

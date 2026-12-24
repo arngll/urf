@@ -18,7 +18,15 @@ CREATE TABLE IF NOT EXISTS message_headers (
     killed          INTEGER NOT NULL DEFAULT 0,
     held            INTEGER NOT NULL DEFAULT 0,
     delivered       INTEGER NOT NULL DEFAULT 0,
-    routed_at       TEXT
+    routed_at       TEXT,
+    area            TEXT    NOT NULL COLLATE NOCASE,
+    number          INTEGER NOT NULL,
+    UNIQUE (area, number)
+);
+
+CREATE TABLE IF NOT EXISTS areas (
+    name        TEXT    PRIMARY KEY COLLATE NOCASE,
+    next_number INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS message_bodies (

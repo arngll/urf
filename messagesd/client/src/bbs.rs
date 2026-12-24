@@ -180,6 +180,16 @@ impl Bbs {
         self.messages.select(which, &self.scope(which))
     }
 
+    pub fn under(&self, numbered: &message::Numbered) -> Result<Vec<message::Header>, StoreError> {
+        let which = message::Selection::Numbered(vec![numbered.clone()]);
+        let mut scope = Scope { sysop: true, killed: false, ..self.scope(&which) };
+        let mut found = self.messages.select(&which, &scope)?;
+        scope.killed = true;
+        found.extend(self.messages.select(&which, &scope)?);
+        found.sort_by_key(|header| header.number);
+        Ok(found)
+    }
+
     pub fn mark(
         &self,
         name: &message::sequence::Name,
@@ -205,17 +215,18 @@ impl Bbs {
     /// Read a message by ID.
     pub fn read(&self, id: message::Id) -> Result<Read, StoreError> {
         let read = self.fetch(id)?;
-        if matches!(read, Read::Message(_)) {
-            self.mark_seen(id);
+        if let Read::Message(content) = &read {
+            self.mark_seen(&content.header);
         }
         Ok(read)
     }
 
-    fn mark_seen(&self, id: message::Id) {
+    fn mark_seen(&self, header: &message::Header) {
         let seen = message::sequence::Name::seen();
-        let which = message::Selection::Ids(vec![id]);
+        let name = header.name();
+        let which = message::Selection::Numbered(vec![name.clone().into()]);
         if let Err(e) = self.mark(&seen, &which, SequenceMark::Add) {
-            log::warn!("marking message {id} seen by {}: {e}", self.operator);
+            log::warn!("marking message {name} seen by {}: {e}", self.operator);
         }
     }
 
@@ -355,14 +366,19 @@ impl Bbs {
         };
         match self.messages.submit(delivery) {
             Ok(Accepted::Stored(id)) => {
-                self.mark_seen(id);
-                Ok(SendResult::Saved(id))
+                let header = self.stored(id)?;
+                self.mark_seen(&header);
+                Ok(SendResult::Saved(header))
             }
-            Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
+            Ok(Accepted::Held(id)) => Ok(SendResult::Held(self.stored(id)?)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
             Err(Rejection::Store(e)) => Err(e),
         }
+    }
+
+    fn stored(&self, id: message::Id) -> Result<Box<message::Header>, StoreError> {
+        self.messages.get_header(id)?.map(Box::new).ok_or(StoreError::NotFound(id))
     }
 
     /// A handle to the forward task, to tell it that a message was stored.
@@ -546,9 +562,9 @@ pub enum DeliverResult {
 #[derive(Debug, Clone)]
 pub enum SendResult {
     /// Message was accepted and saved.
-    Saved(message::Id),
+    Saved(Box<message::Header>),
     /// Message was held for review (filter matched).
-    Held(message::Id),
+    Held(Box<message::Header>),
     /// Message was rejected by a filter.
     Rejected,
 }

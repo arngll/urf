@@ -15,8 +15,10 @@ kept for one user.  It does not take MH's commands or its reserved names.
 The station's folders are its areas.  The area of a message is whom it is
 addressed to: the category of a bulletin (`WX`, `ALL`), or the station
 that a personal or traffic message is for.  A user's own mail is the area
-named by their callsign.  A message is in one area for as long as it
-exists.
+named by their callsign.  A message to an Internet address is in its
+sender's sent area, `N7LEM.SENT`.  A message is in one area for as long as
+it exists, and has a number there ([message
+areas](../../design/message-areas.md)).
 
 ## A user's sequences in an area
 
@@ -100,6 +102,4 @@ carries it.
 
 Sequences that every reader of an area shares, as MH's public sequences
 are, have no counterpart yet.  The mail servers do not use `seen`: IMAP's
-`\Seen` on a bulletin would be this, per user.  Message numbers are the
-station's, one count for every area, as they were; numbering each area
-from one is a change of its own.
+`\Seen` on a bulletin would be this, per user.

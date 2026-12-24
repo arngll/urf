@@ -28,8 +28,8 @@ pub struct Category {
     pub name: message::Recipient,
     pub count: usize,
     pub new: usize,
-    pub low: message::Id,
-    pub high: message::Id,
+    pub low: message::Number,
+    pub high: message::Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub enum SequenceMark {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sequence {
-    pub area: message::Recipient,
+    pub area: message::Area,
     pub name: message::sequence::Name,
     pub members: usize,
 }

@@ -58,7 +58,12 @@ const MEMBER: &str = "id IN (SELECT msg_id FROM sequences WHERE operator = ? AND
 const NOT_A_MEMBER: &str =
     "id NOT IN (SELECT msg_id FROM sequences WHERE operator = ? AND name = ?)";
 
-const AMONG: &str = "id IN (SELECT value FROM json_each(?))";
+const IN_AREA: &str = "area = ?";
+
+const NUMBERED: &str = "id IN (SELECT named.id FROM json_each(?) AS span \
+     JOIN message_headers AS named ON named.area = json_extract(span.value, '$[0]') \
+     AND named.number BETWEEN json_extract(span.value, '$[1]') \
+     AND json_extract(span.value, '$[2]'))";
 
 #[derive(Debug, Clone)]
 pub(super) struct Filter {
@@ -104,7 +109,7 @@ pub(super) fn mark(name: &Name, which: &Selection, mark: SequenceMark, scope: &S
     let sql = match mark {
         SequenceMark::Add => format!(
             "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
-             SELECT ?, ?, to_call, id FROM message_headers WHERE {sql}"
+             SELECT ?, ?, area, id FROM message_headers WHERE {sql}"
         ),
         SequenceMark::Delete => format!(
             "DELETE FROM sequences WHERE operator = ? AND name = ? \
@@ -174,8 +179,9 @@ fn filter(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
         Selection::All => Filter::new("1", Vec::new()),
         Selection::New => Filter::new(NOT_A_MEMBER, owned(&Name::seen(), scope)),
         Selection::Sequence(name) => Filter::new(MEMBER, owned(name, scope)),
-        Selection::Ids(ids) => among(ids.iter().copied()),
-        Selection::Listed(headers) => among(headers.iter().map(|h| h.id)),
+        Selection::Numbered(areas) => numbered(areas),
+        Selection::Area(area) => Filter::new(IN_AREA, vec![text(&area.to_string())]),
+        Selection::Listed(headers) => numbered(&message::numbers_of(headers)),
         Selection::OlderThan(days) => older_than(*days, scope.now),
         Selection::Since(date) => since(*date),
         Selection::Mine
@@ -229,9 +235,17 @@ fn status_sql(status: message::Status) -> &'static str {
     }
 }
 
-fn among(ids: impl Iterator<Item = message::Id>) -> Filter {
-    let ids: Vec<u32> = ids.map(|id| id.0).collect();
-    Filter::new(AMONG, vec![text(&serde_json::Value::from(ids).to_string())])
+fn numbered(areas: &[message::Numbered]) -> Filter {
+    let spans: serde_json::Value = areas
+        .iter()
+        .flat_map(|message::Numbered { area, spans }| {
+            let area = area.to_string();
+            spans
+                .iter()
+                .map(move |span| serde_json::json!([area, span.first().get(), span.last().get()]))
+        })
+        .collect();
+    Filter::new(NUMBERED, vec![text(&spans.to_string())])
 }
 
 fn older_than(days: u32, now: Timestamp) -> Filter {

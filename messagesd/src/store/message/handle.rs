@@ -555,6 +555,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
 
     Ok(message::Header {
         id: message::Id(id),
+        number: number(row.get("number")?)?,
         msg_type,
         from: row.get::<_, String>("from_call")?.into(),
         dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
@@ -569,6 +570,10 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         held,
         delivered,
     })
+}
+
+fn number(number: u32) -> rusqlite::Result<message::Number> {
+    message::Number::new(number).ok_or_else(|| corrupt("a message has the number 0".to_owned()))
 }
 
 fn load_attachments(
@@ -636,6 +641,17 @@ fn do_give_missing_bids(tx: &Transaction<'_>, bbs: &station::Id) -> rusqlite::Re
     Ok(())
 }
 
+fn next_number(tx: &Transaction<'_>, area: &str) -> Result<message::Number, StoreError> {
+    let given = tx
+        .prepare_cached(
+            "INSERT INTO areas (name, next_number) VALUES (?1, 2) \
+             ON CONFLICT (name) DO UPDATE SET next_number = next_number + 1 \
+             RETURNING next_number - 1",
+        )?
+        .query_row(params![area], |row| row.get(0).and_then(number))?;
+    Ok(given)
+}
+
 fn do_create_message(
     tx: &Transaction<'_>,
     bbs: &station::Id,
@@ -658,18 +674,21 @@ fn do_create_message(
 
     let id_val = i64::from(id.0);
     let msg_type = new.msg_type.as_char().to_string();
+    let from = new.from.to_string();
     let dst = new.dst.columns();
+    let area = message::Area::holding(&from.as_str().into(), &dst.clone().into()).to_string();
+    let number = next_number(tx, &area)?;
 
     tx.prepare_cached(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
-          body_length, created, held) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+          body_length, created, held, area, number) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute(params![
         id_val,
         msg_type,
-        new.from.to_string(),
+        from,
         dst.to,
         dst.at,
         bid.as_str(),
@@ -677,6 +696,8 @@ fn do_create_message(
         param_usize(body.len()),
         urf::store::db_timestamp(new.created),
         new.held,
+        area,
+        number.get(),
     ])?;
 
     tx.prepare_cached("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)")?
@@ -1078,7 +1099,7 @@ fn do_sequences(
     let rows = stmt.query_map(params![operator.as_str()], |row| {
         let name: String = row.get(1)?;
         Ok(Sequence {
-            area: message::Recipient::from(row.get::<_, String>(0)?),
+            area: row.get::<_, String>(0)?.as_str().into(),
             name: name.parse().map_err(|e: sequence::NotAName| corrupt(e.to_string()))?,
             members: column_usize(row.get(2)?)?,
         })
@@ -1091,10 +1112,10 @@ fn do_categories(
     operator: Option<&station::Callsign>,
 ) -> Result<Vec<Category>, StoreError> {
     let sql = format!(
-        "SELECT to_call, COUNT(*), MIN(id), MAX(id), COUNT(*) - COUNT(msg_id) \
+        "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(msg_id) \
          FROM message_headers \
          LEFT JOIN sequences \
-         ON operator = ?1 AND area = to_call AND name = ?2 AND msg_id = id \
+         ON operator = ?1 AND sequences.area = message_headers.area AND name = ?2 AND msg_id = id \
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
          GROUP BY to_call ORDER BY to_call"
     );
@@ -1105,8 +1126,8 @@ fn do_categories(
         Ok(Category {
             name: message::Recipient::from(row.get::<_, String>(0)?),
             count: column_usize(row.get(1)?)?,
-            low: message::Id(row.get(2)?),
-            high: message::Id(row.get(3)?),
+            low: row.get(2).and_then(number)?,
+            high: row.get(3).and_then(number)?,
             new: column_usize(row.get(4)?)?,
         })
     })?;

@@ -4,6 +4,7 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use urf::config::{FilterResult, MailConfig, MailFilterConfig};
 use urf::mail::{Attachment, Delivery};
+use urf::store::StoreError;
 use urf::types::{message, station};
 
 use crate::filters::{self, what_to_do};
@@ -31,6 +32,10 @@ impl Rules {
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
+        if message::names_a_sent_area(&delivery.dst) {
+            log::info!("Message from {} refused: {} is a sent area", delivery.from, delivery.dst);
+            return Err(Rejection::Filtered);
+        }
         let text = String::from_utf8_lossy(&delivery.body);
         let hold = match self.filtered(delivery, &text) {
             FilterResult::Reject => {
@@ -52,10 +57,11 @@ impl Rules {
             held: hold.is_some(),
         };
         let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-        let id = store.create_message_with_attachments(header.clone(), &text, &data)?;
+        let id = store.create_message_with_attachments(header, &text, &data)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
-        let (notice, said) = self.sysop.held(id, &header, why, now);
+        let held = store.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        let (notice, said) = self.sysop.held(&held, why, now);
         store.create_message(notice, &said)?;
         Ok(Accepted::Held(id))
     }

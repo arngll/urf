@@ -62,6 +62,10 @@ pub fn read_ids(ids: Vec<u32>) -> Vec<message::Id> {
     ids.into_iter().map(message::Id).collect()
 }
 
+fn read_number(field: &str, number: u32) -> Result<message::Number, Malformed> {
+    message::Number::new(number).ok_or_else(|| Malformed::absent(field))
+}
+
 pub fn read_callsign(field: &str, text: &str) -> Result<station::Callsign, Malformed> {
     station::Callsign::new(text)
         .map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
@@ -157,6 +161,7 @@ fn read_destination(dst: Option<v1::Destination>) -> Result<message::Destination
 pub fn header(header: &message::Header) -> v1::Header {
     v1::Header {
         id: header.id.0,
+        number: header.number.get(),
         r#type: kind(header.msg_type).into(),
         from: header.from.to_string(),
         dst: Some(destination(&header.dst)),
@@ -192,6 +197,7 @@ fn read_descriptor(attachment: v1::AttachmentDescriptor) -> Result<message::Atta
 pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
     Ok(message::Header {
         id: message::Id(header.id),
+        number: read_number("number", header.number)?,
         msg_type: read_kind(header.r#type())?,
         from: header.from.into(),
         dst: read_destination(header.dst)?,
@@ -287,6 +293,38 @@ fn pair(left: &Selection, right: &Selection) -> Box<v1::Pair> {
     Box::new(v1::Pair { left: Some(boxed(left)), right: Some(boxed(right)) })
 }
 
+fn numbered(areas: &[message::Numbered]) -> v1::Numbered {
+    let spans = |spans: &[message::Span]| {
+        spans
+            .iter()
+            .map(|span| v1::Span { first: span.first().get(), last: span.last().get() })
+            .collect()
+    };
+    let areas = areas
+        .iter()
+        .map(|of| v1::NumbersInArea { area: of.area.to_string(), spans: spans(&of.spans) })
+        .collect();
+    v1::Numbered { areas }
+}
+
+fn read_span(span: v1::Span) -> Result<message::Span, Malformed> {
+    let first = read_number("numbered.first", span.first)?;
+    let last = read_number("numbered.last", span.last)?;
+    message::Span::new(first, last)
+        .ok_or_else(|| Malformed::new("numbered", format!("{first}-{last} runs backwards")))
+}
+
+fn read_numbered(numbered: v1::Numbered) -> Result<Vec<message::Numbered>, Malformed> {
+    numbered
+        .areas
+        .into_iter()
+        .map(|v1::NumbersInArea { area, spans }| {
+            let spans = spans.into_iter().map(read_span).collect::<Result<_, _>>()?;
+            Ok(message::Numbered { area: area.as_str().into(), spans })
+        })
+        .collect()
+}
+
 pub fn selection(which: &Selection) -> v1::Selection {
     use v1::selection::Selection as Wire;
     let selection = match which {
@@ -294,10 +332,9 @@ pub fn selection(which: &Selection) -> v1::Selection {
         Selection::New => Wire::New(v1::New {}),
         Selection::Sequence(name) => Wire::Sequence(name.to_string()),
         Selection::Mine => Wire::Mine(v1::Mine {}),
-        Selection::Ids(listed) => Wire::Ids(v1::Ids { ids: ids(listed) }),
-        Selection::Listed(headers) => {
-            Wire::Ids(v1::Ids { ids: headers.iter().map(|header| header.id.0).collect() })
-        }
+        Selection::Numbered(areas) => Wire::Numbered(numbered(areas)),
+        Selection::Area(area) => Wire::Area(area.to_string()),
+        Selection::Listed(headers) => Wire::Numbered(numbered(&message::numbers_of(headers))),
         Selection::From(call) => Wire::From(call.to_string()),
         Selection::To(call) => Wire::To(call.to_string()),
         Selection::At(bbs) => Wire::At(bbs.to_string()),
@@ -353,7 +390,8 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
         Wire::New(v1::New {}) => Selection::New,
         Wire::Sequence(name) => Selection::Sequence(read_name("sequence", &name)?),
         Wire::Mine(v1::Mine {}) => Selection::Mine,
-        Wire::Ids(v1::Ids { ids }) => Selection::Ids(read_ids(ids)),
+        Wire::Numbered(areas) => Selection::Numbered(read_numbered(areas)?),
+        Wire::Area(area) => Selection::Area(area.as_str().into()),
         Wire::From(call) => Selection::From(call.into()),
         Wire::To(call) => Selection::To(call.into()),
         Wire::At(bbs) => Selection::At(read_at("at", &bbs)?),
@@ -445,7 +483,7 @@ pub fn sequence(sequence: &Sequence) -> v1::Sequence {
 
 pub(crate) fn read_sequence(sequence: v1::Sequence) -> Result<Sequence, Malformed> {
     Ok(Sequence {
-        area: sequence.area.into(),
+        area: sequence.area.as_str().into(),
         name: read_name("sequences.name", &sequence.name)?,
         members: read_count("sequences.members", sequence.members)?,
     })
@@ -499,8 +537,8 @@ pub fn category(category: &Category) -> v1::Category {
     v1::Category {
         name: category.name.to_string(),
         count: count(category.count),
-        low: category.low.0,
-        high: category.high.0,
+        low: category.low.get(),
+        high: category.high.get(),
         new: count(category.new),
     }
 }
@@ -509,8 +547,8 @@ pub(crate) fn read_category(category: v1::Category) -> Result<Category, Malforme
     Ok(Category {
         name: category.name.into(),
         count: read_count("categories.count", category.count)?,
-        low: message::Id(category.low),
-        high: message::Id(category.high),
+        low: read_number("categories.low", category.low)?,
+        high: read_number("categories.high", category.high)?,
         new: read_count("categories.new", category.new)?,
     })
 }

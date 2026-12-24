@@ -151,17 +151,18 @@ pub(crate) fn expire(
 }
 
 fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::New, String) {
+    let name = h.name();
     let body = format!(
         "Non-delivery report:\n\
-         Your message #{} to {} was not delivered.\n\
+         Your message {name} to {} was not delivered.\n\
          Subject: {}\n\
          Date: {}\n\
          The message has expired.\n",
-        h.id, h.dst, h.subject, h.created,
+        h.dst, h.subject, h.created,
     );
     sysop::from_system(
         (&h.from).into(),
-        format!("NDR: Message {} to {} undelivered", h.id, h.dst),
+        format!("NDR: Message {name} to {} undelivered", h.dst),
         body,
         now,
     )

@@ -99,19 +99,28 @@ Pages would have learned from it is lost, and the log says so.
 The interface is `messages.v1`, in `api/messages`.  It has five
 services, one for each subject.
 
+A message has a serial number, which counts every message of the station,
+and a number in its area ([message areas](../../design/message-areas.md)).
+The store gives both when it stores the message, and gives neither a second
+time.  A request that names one message names it by its serial number.  A
+person sees the area and the number in it, which every header carries, and
+a selection finds messages by them.
+
 **`Messages`** is about messages themselves.  `Create` stores one, with
-its body and attachments, and answers with its number.  It gives the
+its body and attachments, and answers with its serial number.  It gives the
 message a BID if it came without one, and it refuses a BID the station
 has seen.  `Submit` puts a message a user has written through the rules
 first, and answers that it was stored, stored and held, refused by a
-filter, or known by its BID.  It does not route the message; the caller
+filter, or known by its BID.  A message addressed to a sent area is refused
+as a filter would refuse it, since only what a user sends to the Internet
+goes there.  It does not route the message; the caller
 asks for that with `RoutePending`.  `GetHeader`, `ReadBody` and
-`ReadAttachment` read a message by its number; the header lists the
+`ReadAttachment` read a message by its serial; the header lists the
 attachments but does not hold them.
 
 `List` answers with a stream of headers, and the request says which:
 those to a user, those of a bulletin category, bulletins stored since a
-time or after a number, those whose lifetime has passed, those that a
+time or after a serial, those whose lifetime has passed, those that a
 BBS user's selection picks out, or all of them.  It is one request
 because the answer is always the same thing, a list of headers in order.
 It is a stream because the list has no fixed bound.  `Search` is for the
@@ -127,10 +136,10 @@ takes them out, and `ListSequences` says which sequences a user has;
 `ListUnreadRecipients`, `ListCategories` and `CountTraffic` answer from
 the whole store without sending the headers.  `KnowsBid` says whether a
 message offered to the station has been here before.  `GetNextId` and
-`SetNextId` read and raise the number the next message will get.
+`SetNextId` read and raise the serial the next message will get.
 
 **`Queue`** is about messages waiting to be forwarded.  `List` answers
-with the numbers of the messages waiting for one partner, of every
+with the serials of the messages waiting for one partner, of every
 message queued, of those not yet routed, or of the email that has not
 been handed to the gateway.  `Enqueue` queues a message for some
 partners, and can mark it routed in the same transaction.
