@@ -5,11 +5,13 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use anyhow::Context;
+use rustix::io::Errno;
 use socket2::{Domain, Type};
 use tokio::net::{TcpListener, UdpSocket};
 use urf::port_file::Listeners;
 
 use super::config::{Bind, Socket};
+use super::peer::Families;
 
 const BACKLOG: i32 = 1024;
 
@@ -19,21 +21,31 @@ pub(crate) struct Sockets {
     pub(crate) listeners: Listeners,
 }
 
-pub(crate) struct Udp(Vec<Arc<UdpSocket>>);
+pub(crate) struct Udp {
+    sockets: Vec<Arc<UdpSocket>>,
+    families: Families,
+}
+
+#[derive(Debug)]
+struct Opened<S> {
+    sockets: Vec<S>,
+    families: Families,
+}
 
 impl Sockets {
     pub(crate) fn bind(udp: &[Socket], tcp: &[Socket]) -> anyhow::Result<Self> {
         let mut this = Self { udp: Vec::new(), tcp: Vec::new(), listeners: Listeners::default() };
         for socket in udp {
-            let mut bound = Vec::new();
-            for one in this.bound(socket, Type::DGRAM)? {
-                bound.push(Arc::new(UdpSocket::from_std(one.into())?));
+            let opened = this.open(socket, Type::DGRAM)?;
+            let mut sockets = Vec::new();
+            for one in opened.sockets {
+                sockets.push(Arc::new(UdpSocket::from_std(one.into())?));
             }
-            this.udp.push(Udp(bound));
+            this.udp.push(Udp { sockets, families: opened.families });
         }
         for socket in tcp {
             let mut bound = Vec::new();
-            for one in this.bound(socket, Type::STREAM)? {
+            for one in this.open(socket, Type::STREAM)?.sockets {
                 one.listen(BACKLOG)?;
                 bound.push(TcpListener::from_std(one.into())?);
             }
@@ -42,41 +54,75 @@ impl Sockets {
         Ok(this)
     }
 
-    fn bound(&mut self, socket: &Socket, kind: Type) -> anyhow::Result<Vec<socket2::Socket>> {
-        let bound = bind(socket.bind, kind)
+    fn open(&mut self, socket: &Socket, kind: Type) -> anyhow::Result<Opened<socket2::Socket>> {
+        let opened = match socket.bind {
+            Bind::Every { port } => bind_every(&socket.name, port, kind),
+            Bind::One(address) => bind_one(address, kind)
+                .map(|one| Opened { sockets: vec![one], families: socket.bind.families() }),
+        };
+        let opened = opened
             .with_context(|| format!("binding socket \"{}\" to {}", socket.name, socket.bind))?;
-        for one in &bound {
+        for one in &opened.sockets {
             self.listeners.add(socket.name.as_str(), local_address(one)?);
         }
-        Ok(bound)
+        Ok(opened)
     }
 }
 
 impl Udp {
     pub(crate) fn sockets(&self) -> &[Arc<UdpSocket>] {
-        &self.0
+        &self.sockets
+    }
+
+    pub(crate) fn families(&self) -> Families {
+        self.families
     }
 
     pub(crate) async fn send_to(&self, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
         let same_family = |local: SocketAddr| local.is_ipv4() == address.is_ipv4();
-        let socket =
-            self.0.iter().find(|socket| socket.local_addr().is_ok_and(same_family)).ok_or_else(
-                || io::Error::other(format!("the UDP socket cannot reach {address}")),
-            )?;
+        let socket = self
+            .sockets
+            .iter()
+            .find(|socket| socket.local_addr().is_ok_and(same_family))
+            .ok_or_else(|| io::Error::other(format!("the UDP socket cannot reach {address}")))?;
         socket.send_to(datagram, address).await?;
         Ok(())
     }
 }
 
-fn bind(bind: Bind, kind: Type) -> io::Result<Vec<socket2::Socket>> {
-    let port = match bind {
-        Bind::Every { port } => port,
-        Bind::One(address) => return Ok(vec![bind_one(address, kind)?]),
+fn bind_every(name: &str, port: u16, kind: Type) -> io::Result<Opened<socket2::Socket>> {
+    let ipv4 = bind_one((Ipv4Addr::UNSPECIFIED, port).into(), kind);
+    let port = match &ipv4 {
+        Ok(ipv4) => local_address(ipv4)?.port(),
+        Err(_) => port,
     };
-    let ipv4 = bind_one((Ipv4Addr::UNSPECIFIED, port).into(), kind)?;
-    let port = local_address(&ipv4)?.port();
-    let ipv6 = bind_one((Ipv6Addr::UNSPECIFIED, port).into(), kind)?;
-    Ok(vec![ipv4, ipv6])
+    let ipv6 = bind_one((Ipv6Addr::UNSPECIFIED, port).into(), kind);
+    let opened = usable(ipv4, ipv6)?;
+    if let Some(family) = opened.families.missing() {
+        tracing::warn!(socket = %name, "this machine has no {family}, so the socket is without it");
+    }
+    Ok(opened)
+}
+
+fn usable<S>(ipv4: io::Result<S>, ipv6: io::Result<S>) -> io::Result<Opened<S>> {
+    match (ipv4, ipv6) {
+        (Ok(ipv4), Ok(ipv6)) => Ok(Opened { sockets: vec![ipv4, ipv6], families: Families::Both }),
+        (Ok(ipv4), Err(e)) if is_family_absent(&e) => {
+            Ok(Opened { sockets: vec![ipv4], families: Families::V4 })
+        }
+        (Err(e), Ok(ipv6)) if is_family_absent(&e) => {
+            Ok(Opened { sockets: vec![ipv6], families: Families::V6 })
+        }
+        (Err(ipv4), Err(ipv6)) if is_family_absent(&ipv4) && is_family_absent(&ipv6) => {
+            Err(io::Error::other("this machine has neither IPv4 nor IPv6"))
+        }
+        (Err(ipv4), Err(ipv6)) if is_family_absent(&ipv4) => Err(ipv6),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+fn is_family_absent(e: &io::Error) -> bool {
+    matches!(Errno::from_io_error(e), Some(Errno::AFNOSUPPORT | Errno::ADDRNOTAVAIL))
 }
 
 fn bind_one(address: SocketAddr, kind: Type) -> io::Result<socket2::Socket> {

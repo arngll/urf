@@ -93,10 +93,23 @@ uses, and two sockets with one name or one address.
 The host `"*"` is every address of the machine, IPv4 and IPv6.  axinetd
 binds one socket of each family under the one name, and not a single
 IPv6 socket that also carries IPv4, because not every system has those
-(OpenBSD does not).  A socket bound to one address has that address's
+(OpenBSD does not).  A machine may lack one of the families, as one does
+whose kernel has IPv6 switched off: the kernel then refuses to make a
+socket of that family or to bind its unspecified address
+(`EAFNOSUPPORT` or `EADDRNOTAVAIL`).  axinetd logs once that the socket
+is without that family and uses the other.  It does not start if
+neither family can be opened, or if one that the machine has cannot be
+bound, because the port is taken, for example.
+
+A socket bound to one address has that address's
 family alone.  When a route's host is a name, axinetd takes the
 addresses in the order the resolver gives them and uses the first whose
-family the route's socket has, which for a `"*"` socket is the first.
+family the route's socket has, which for a `"*"` socket with both
+families is the first.  axinetd refuses a file in which a route's host is
+an IP address of a family its socket cannot have.  It cannot know from
+the file what the machine lacks, so when a `"*"` socket is without a
+family, a route to an address of that family is accepted, and each frame
+sent there is refused.
 
 ### Channels and routes
 

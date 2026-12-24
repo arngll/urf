@@ -324,7 +324,7 @@ impl Peer {
     ) -> Self {
         let (connecting, framing) = match remote {
             Remote::Udp { socket, peer } => {
-                let families = opening.udp[*socket].bind.families();
+                let families = opening.udp[*socket].families();
                 let address = peer::follow(&reception.channel, peer, families, &opening.names);
                 return Self::Udp { socket: *socket, address };
             }
@@ -412,7 +412,7 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
 }
 
 struct Opening<'a> {
-    udp: &'a [Socket],
+    udp: &'a [Udp],
     names: Arc<dyn NameLookup>,
     expected: Vec<Vec<Expected>>,
 }
@@ -508,7 +508,7 @@ impl Axinetd {
     fn start_on(sockets: Sockets, config: &Config, names: Arc<dyn NameLookup>) -> Arc<Self> {
         let Sockets { udp, tcp, listeners } = sockets;
         let expected = tcp.iter().map(|_| Vec::new()).collect();
-        let mut opening = Opening { udp: &config.udp, names, expected };
+        let mut opening = Opening { udp: &udp, names, expected };
         let channels = config
             .channels
             .iter()

@@ -44,6 +44,14 @@ impl Families {
             Self::Both => true,
         }
     }
+
+    pub(crate) fn missing(self) -> Option<&'static str> {
+        match self {
+            Self::V4 => Some("IPv6"),
+            Self::V6 => Some("IPv4"),
+            Self::Both => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
