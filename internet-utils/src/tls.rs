@@ -192,15 +192,32 @@ mod tests {
     }
 
     #[test]
-    fn resolve_returns_none_when_unconfigured() {
-        let result = resolve(None, "test").unwrap();
-        assert!(result.is_none());
+    fn a_station_without_a_tls_section_has_no_certificate() {
+        assert_eq!(certificate(None, "N7LEM", Path::new("/nonexistent")).unwrap(), None);
     }
 
     #[test]
-    fn resolve_self_signed_generates_a_certificate() {
-        let result = resolve(Some(&config::Tls::SelfSigned), "testnode").unwrap();
-        assert!(result.is_some());
+    fn a_certificate_that_the_configuration_names_is_left_where_it_is() {
+        let named =
+            config::Tls::Pem { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() };
+        assert_eq!(
+            certificate(Some(&named), "N7LEM", Path::new("/nonexistent")).unwrap(),
+            Some(TlsConfig { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() })
+        );
+    }
+
+    #[test]
+    fn a_self_signed_certificate_replaces_the_last_one_and_only_its_owner_can_read_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("tls-key.pem");
+        std::fs::write(&key, "left by an earlier run").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let files = certificate(Some(&config::Tls::SelfSigned), "N7LEM", dir.path());
+        let files = files.unwrap().unwrap();
+        assert_eq!(files, TlsConfig { cert: dir.path().join("tls-cert.pem"), key: key.clone() });
+        load_from_pem(&files.cert, &files.key).unwrap();
+        assert_eq!(key.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[tokio::test]
