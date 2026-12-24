@@ -9,8 +9,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::internet::{Channel, Login, Offer};
-use crate::session::{Caller, Manager, Program};
 use chatd_client::conference::{Conference, Conferences};
+use internet_utils::session::{Caller, Manager, Program};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;

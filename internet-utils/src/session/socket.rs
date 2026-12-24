@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
-use stationd::lookup::Directory;
+use crate::station_socket::Directory;
 use urf::station::tty::{self as wire, Written};
 use urf_term::Change;
 
@@ -89,5 +89,5 @@ pub(super) fn serve(
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
         .add_service(v1::lookup_server::LookupServer::new(directory));
-    stationd::station_socket::serve(server, socket, ended)
+    crate::station_socket::serve(server, socket, ended)
 }

@@ -238,9 +238,9 @@ request and the refusal says so.  A program can tell that apart from a
 service that is running and does not answer.
 
 A program asks through `urf::station::Socket::lookup`.  stationd's side
-is `stationd::lookup::Directory`, which is filled in once, before any
-program is started, because a service's address does not change while
-stationd runs.
+is `internet_utils::station_socket::Directory`, which is filled in once,
+before any program is started, because a service's address does not
+change while stationd runs.
 
 The alternative was to give each program the address of every service in
 its environment.  Each program would then carry a list of everything any

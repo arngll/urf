@@ -2716,6 +2716,7 @@ dependencies = [
 name = "internet-utils"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "bytes",
  "futures-util",
  "jiff",
@@ -2737,9 +2738,13 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-stream",
  "tokio-util",
  "tonic",
  "urf",
+ "urf-term",
+ "userd",
+ "userd-client",
  "winnow 1.0.5",
 ]
 

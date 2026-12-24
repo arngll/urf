@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
-use stationd::lookup::Directory;
+use crate::station_socket::Directory;
 use urf::circuit::program::{Attached, Attachment, End};
 use urf::circuit::pty;
 use urf::circuit::tty::Terminal;
@@ -28,25 +28,25 @@ mod socket;
 use listing::Listing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Program {
-    pub(crate) path: PathBuf,
-    pub(crate) args: Vec<OsString>,
-    pub(crate) attach: Attach,
-    pub(crate) service: String,
+pub struct Program {
+    pub path: PathBuf,
+    pub args: Vec<OsString>,
+    pub attach: Attach,
+    pub service: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Caller {
-    pub(crate) id: station::Id,
-    pub(crate) protocol: Protocol,
-    pub(crate) authenticated: bool,
-    pub(crate) may_transmit: bool,
-    pub(crate) remote: Option<Address>,
-    pub(crate) port: Option<port::Name>,
+pub struct Caller {
+    pub id: station::Id,
+    pub protocol: Protocol,
+    pub authenticated: bool,
+    pub may_transmit: bool,
+    pub remote: Option<Address>,
+    pub port: Option<port::Name>,
 }
 
 #[derive(Clone)]
-pub(crate) struct Manager {
+pub struct Manager {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
@@ -61,12 +61,7 @@ fn attachment(attach: Attach) -> std::io::Result<Attachment> {
 }
 
 impl Manager {
-    pub(crate) fn new(
-        config: PathBuf,
-        sessions: Sessions,
-        directory: Directory,
-        grace: Duration,
-    ) -> Self {
+    pub fn new(config: PathBuf, sessions: Sessions, directory: Directory, grace: Duration) -> Self {
         Self { config, sessions, directory, grace }
     }
 
@@ -144,7 +139,7 @@ impl Manager {
         command.spawn()
     }
 
-    pub(crate) async fn hand(&self, program: Program, caller: Caller, call: Box<dyn Ringing>) {
+    pub async fn hand(&self, program: Program, caller: Caller, call: Box<dyn Ringing>) {
         let connection = match call.hand().await {
             Ok(connection) => connection,
             Err(e) => {
@@ -209,7 +204,7 @@ impl Manager {
         Running { pid, over, seat }
     }
 
-    pub(crate) async fn run(
+    pub async fn run(
         &self,
         program: Program,
         caller: Caller,

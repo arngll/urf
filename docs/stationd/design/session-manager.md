@@ -538,6 +538,7 @@ terminal behaves and how long the circuit's packets are
 |---|---|
 | the telnet and SSH protocols and login | `telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
+| starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `internet_utils::session` |
 | `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
 | attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which stationd and `term` share |
@@ -547,7 +548,7 @@ terminal behaves and how long the circuit's packets are
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
 | identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; the White Pages messages are in `messagesd/src/wp/` |
-| who is connected | `userd`; stationd's side is `stationd/src/session/listing.rs` |
+| who is connected | `userd`; the side of the program that runs a session is `internet-utils/src/session/listing.rs` |
 | the message store, routing, filters, housekeeping and the forwarding queue | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |

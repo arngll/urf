@@ -8,7 +8,6 @@ mod internet;
 mod mail;
 mod router;
 mod services;
-mod session;
 #[cfg(test)]
 mod sim_tests;
 mod sync;
@@ -208,7 +207,12 @@ async fn main() -> anyhow::Result<()> {
         &sc.telemetry,
         cancel.child_token(),
     );
-    let manager = session::Manager::new(config_path, sessions.clone(), directory.clone(), GRACE);
+    let manager = internet_utils::session::Manager::new(
+        config_path,
+        sessions.clone(),
+        directory.clone(),
+        GRACE,
+    );
     let chat = chatd
         .as_ref()
         .filter(|_| sc.services.as_ref().is_some_and(|services| services.chat.is_some()))

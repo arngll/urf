@@ -15,7 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::lookup::Directory;
+use internet_utils::station_socket::Directory;
 use urf::child::terminate;
 use urf::dial::Address;
 use urf::retry::Backoff;
