@@ -45,7 +45,6 @@ async-channel.workspace = true
 chatd = { workspace = true, features = ["test-util"] }
 russh-sftp.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
-proptest = { workspace = true }
 rcgen.workspace = true
 rustix = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
