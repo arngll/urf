@@ -24,7 +24,7 @@ use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 
 use urf::wire::calls::Ax25;
 
-mod support;
+use interop::packetd as support;
 use support::ax25_listen;
 use support::{
     Axinetd, Netrom, Packetd, SerialLine, Station, bins, drain, listening, log_dir, netrom_listen,
@@ -243,7 +243,6 @@ const JNOS2_XID: [u8; 34] = [
 /// tentative SABME, which JNOS2 takes, and the link is up at modulo
 /// 128 (ukza-831.105), where it answers the XID (urf-73c.8).
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_link() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -300,7 +299,6 @@ fn a_call_from_packetd_has_its_xid_answered_with_dm_and_after_the_sabme_on_the_l
 /// says crosses both links to the caller, and what the caller says
 /// crosses both to the listener, each whole and in order.
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -367,7 +365,6 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 /// octets go segmented, in I fields of 256, 256 and 93, and nothing
 /// longer.
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn jnos2s_receive_buffer_does_not_raise_our_n1() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -411,7 +408,6 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
 /// it waits to be spoken to, so the caller's empty line draws the
 /// prompt a second time.
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
     let pair = pair(true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -468,7 +464,6 @@ async fn routed(sessions: &str, node: &str) {
 /// two others does.  The listener's greeting comes back, and the
 /// caller's line reaches the listener.
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
     let net = net(&["N7LEM", "VK2DOT"], true);
     let runtime = tokio::runtime::Runtime::new().unwrap();

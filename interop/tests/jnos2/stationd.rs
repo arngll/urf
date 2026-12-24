@@ -7,7 +7,7 @@ use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner};
 use testkit::packetd::{Bins, Packetd, Station};
 use testkit::{ChildGuard, SerialLine, Telnet, spawn, write_file};
 
-mod support;
+use interop::stationd as support;
 
 const WITHIN: Duration = Duration::from_secs(30);
 
@@ -104,7 +104,6 @@ impl Network {
 }
 
 #[test]
-#[ignore = "stands a real JNOS2 up: tools/interop.sh"]
 fn jnos2_calls_our_node_bbs_and_chat_and_each_answers_in_a_process_of_its_own() {
     let network = Network::start();
     let gateway = |call: &str| {

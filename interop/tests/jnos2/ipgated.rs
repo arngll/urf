@@ -7,7 +7,7 @@ use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailb
 use testkit::packetd::{Bins, Netrom, Packetd, Station};
 use testkit::{SerialLine, log_dir, socket_at, spawn, write_file};
 
-mod support;
+use interop::ipgated as support;
 
 const ADDRESSED: &str = "ifconfig kiss0 ipaddress 44.0.0.2\nifconfig kiss0 netmask 0xffffff00\nifconfig encap ipaddress 44.128.0.1\n";
 
@@ -70,14 +70,12 @@ fn pinged(rig: &Rig, neighbors: &[(&str, &str)], tap: bool) -> ((u32, u32), Vec<
 const JNOS2_MAC: &str = "02:8a:67:40:b0:00";
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_jnos2_through_a_gateway_in_ax25_ui_frames() {
     let rig = rig(false, "");
     assert_eq!(ping(&rig, &[]), (5, 5));
 }
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_jnos2_in_virtual_circuit_mode_beside_a_text_session() {
     let rig = rig(false, VC);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -92,7 +90,6 @@ fn ipgated_pings_jnos2_in_virtual_circuit_mode_beside_a_text_session() {
 }
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn a_link_jnos2_opens_to_carry_ip_rings_no_node_here() {
     let rig = rig(false, VC);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -104,7 +101,6 @@ fn a_link_jnos2_opens_to_carry_ip_rings_no_node_here() {
 const OVER_NETROM: &str = "route add 44.0.0.1/32 netrom\narp add 44.0.0.1 netrom N7LEM\n";
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TUN device in a user and network namespace: tools/interop.sh"]
 fn ipgated_pings_jnos2_across_netrom() {
     let rig = rig(true, OVER_NETROM);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -123,7 +119,6 @@ fn ipgated_pings_jnos2_across_netrom() {
 }
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_jnos2_in_ax25_ui_frames() {
     let rig = rig(false, "");
     let (pinged, neighbors) = pinged(&rig, &[], true);
@@ -132,7 +127,6 @@ fn ipgated_in_tap_mode_pings_jnos2_in_ax25_ui_frames() {
 }
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_jnos2_in_virtual_circuit_mode() {
     let rig = rig(false, VC);
     let (pinged, neighbors) = pinged(&rig, &[(JNOS2, "vc")], true);
@@ -141,7 +135,6 @@ fn ipgated_in_tap_mode_pings_jnos2_in_virtual_circuit_mode() {
 }
 
 #[test]
-#[ignore = "stands JNOS2 up and makes a TAP device in a user and network namespace: tools/interop.sh"]
 fn ipgated_in_tap_mode_pings_jnos2_across_netrom() {
     let rig = rig(true, OVER_NETROM);
     let runtime = tokio::runtime::Runtime::new().unwrap();
