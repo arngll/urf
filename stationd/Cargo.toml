@@ -52,7 +52,6 @@ jiff = { workspace = true }
 async-trait = { workspace = true }
 rustix = { workspace = true }
 urf.workspace = true
-igd-next = { workspace = true, features = ["aio_tokio"] }
 webpki-roots.workspace = true
 rustls-pki-types = { workspace = true, features = ["std"] }
 mail-builder.workspace = true

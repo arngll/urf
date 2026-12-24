@@ -177,8 +177,6 @@ static RELAY: Section = Section {
     ],
 };
 
-static UPNP: Section = Section { keys: &[] };
-
 static APRS: Section = Section {
     keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS)), key("icon_file", Type::Value)],
 };
@@ -354,7 +352,7 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 15] = [
+const SERVICE_KEYS: [Key; 14] = [
     key("telnet", Type::Block(&TELNET)),
     key("ssh", Type::Block(&SSH)),
     key("http", Type::Block(&HTTP)),
@@ -365,7 +363,6 @@ const SERVICE_KEYS: [Key; 15] = [
     key("chat", Type::Block(&CHAT)),
     key("convers", Type::Block(&CONVERS)),
     key("aprs", Type::Block(&APRS)),
-    key("upnp", Type::Block(&UPNP)),
     key("bbs", Type::Block(&SERVICES_MAIL)),
     key("relay", Type::Block(&RELAY)),
     with("spawn", Type::Blocks(&SPAWN), values(1)),

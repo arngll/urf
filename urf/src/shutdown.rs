@@ -3,8 +3,7 @@
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 // Service managers stop a daemon with SIGTERM.  Both it and Ctrl-C must
-// take the graceful path, so that telemetry is flushed and UPnP mappings
-// are released.
+// take the graceful path, so that telemetry is flushed.
 pub struct Signals {
     interrupt: Signal,
     terminate: Signal,

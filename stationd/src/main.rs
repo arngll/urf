@@ -18,7 +18,6 @@ mod session;
 mod sim_tests;
 mod sync;
 mod ttylink;
-mod upnp;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

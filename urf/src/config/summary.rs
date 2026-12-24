@@ -24,9 +24,6 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
         out.push(isp_line(isp));
     }
     out.extend(sc.ttylink.as_ref().map(ttylink_line));
-    if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
-        out.push("upnp: on".to_string());
-    }
     out
 }
 
@@ -249,7 +246,6 @@ tnc {
 }
 services {
     aprs { address url "http://127.0.0.1:60053" }
-    upnp {}
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }
@@ -325,7 +321,6 @@ ttylink {
                 "aprs: at http://127.0.0.1:60053",
                 "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
                 "ttylink: answers at N7LEM-6, [::]:87; N7LEM takes 2 calls over SSH on 127.0.0.1:9030",
-                "upnp: on",
             ]
         );
     }

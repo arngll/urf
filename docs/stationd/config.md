@@ -293,7 +293,6 @@ refused, with a note that it belongs under `services`.
 | `services.chat` | block | The chat server. |
 | `services.convers` | block | The CONVERS conference. |
 | `services.aprs` | block | The APRS daemon, aprsd, that the node's APRS pages and commands read. |
-| `services.upnp` | block | Map the HTTP and telnet listeners through the router by UPnP; the block is empty. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |

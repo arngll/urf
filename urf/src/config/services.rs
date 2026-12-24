@@ -43,13 +43,6 @@ pub struct TcpBinding {
     pub tls: Option<Tls>,
 }
 
-impl TcpBinding {
-    /// Create a plaintext binding on all interfaces for the given port.
-    pub fn any(port: u16) -> Self {
-        Self { addr: SocketAddr::from(([0, 0, 0, 0], port)), tls: None }
-    }
-}
-
 /// The TCP bindings of a service.  There is always at least one, because
 /// the parser refuses an empty list, so the first binding can be taken
 /// without a check.
@@ -345,8 +338,6 @@ pub struct ServicesConfig {
     pub heard: Option<HeardConfig>,
     /// The APRS digipeater and IGate.
     pub aprs: Option<super::AprsConfig>,
-    /// Map the configured listeners through the router by UPnP.
-    pub upnp: Option<super::UpnpConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -474,7 +465,6 @@ mod tests {
             beacons: Vec::new(),
             heard: None,
             aprs: None,
-            upnp: None,
             telnet: Some(TelnetConfig { tcp: one_binding(tcp()), transmit: Transmit::default() }),
             ssh: Some(SshConfig {
                 tcp: one_binding(tcp()),

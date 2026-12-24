@@ -597,7 +597,6 @@ type RadioServices = (
     Vec<services::BeaconConfig>,
     Option<services::HeardConfig>,
     Option<cfg::AprsConfig>,
-    Option<cfg::UpnpConfig>,
 );
 
 fn radio_services() -> impl Strategy<Value = RadioServices> {
@@ -614,7 +613,6 @@ fn radio_services() -> impl Strategy<Value = RadioServices> {
             (daemon_address(), option::of(text()))
                 .prop_map(|(address, icon_file)| cfg::AprsConfig { address, icon_file }),
         ),
-        option::of(Just(cfg::UpnpConfig {})),
     )
 }
 
@@ -670,7 +668,7 @@ fn services() -> BoxedStrategy<ServicesConfig> {
     (radio_services(), internet_services(), application_services())
         .prop_map(
             |(
-                (node, beacons, heard, aprs, upnp),
+                (node, beacons, heard, aprs),
                 (telnet, ssh, http, finger, relay),
                 (bbs, chat, convers, spawn, gateway),
             )| ServicesConfig {
@@ -678,7 +676,6 @@ fn services() -> BoxedStrategy<ServicesConfig> {
                 beacons,
                 heard,
                 aprs,
-                upnp,
                 telnet,
                 ssh,
                 http,

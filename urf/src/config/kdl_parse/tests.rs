@@ -308,19 +308,6 @@ fn the_station_names_the_work_factor_it_hashes_passwords_at() {
 }
 
 #[test]
-fn upnp_is_a_service_that_runs_because_it_is_present() {
-    let doc: KdlDocument =
-        "station {\n    id \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();
-    let cfg = parse_station_config(&doc).unwrap();
-    assert_eq!(cfg.services.unwrap().upnp, Some(config::UpnpConfig {}));
-    let doc: KdlDocument =
-        "station {\n    id \"N7LEM\"\n}\nservices {\n    telnet { address tcp \"*\" 8010 }\n}\n"
-            .parse()
-            .unwrap();
-    assert_eq!(parse_station_config(&doc).unwrap().services.unwrap().upnp, None);
-}
-
-#[test]
 fn the_aprs_service_is_where_the_daemon_serves_the_node() {
     let cfg = accept(
         "station { id \"N7LEM\" }\nservices { aprs { address url \"http://127.0.0.1:60053\"; icon_file \"/srv/aprs/symbols.png\" } }",

@@ -1178,9 +1178,6 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
     if let Some(d) = kdl_children(doc, "aprs") {
         svc.aprs = Some(parse_aprs_config(d)?);
     }
-    if kdl_children(doc, "upnp").is_some() {
-        svc.upnp = Some(config::UpnpConfig {});
-    }
     Ok(svc)
 }
 

@@ -96,8 +96,5 @@ pub(crate) fn start(
         ));
         log::info!("ISP gateway started");
     }
-    if let Some(services) = sc.services.as_ref().filter(|svc| svc.upnp.is_some()) {
-        running.push(tokio::spawn(crate::upnp::run(services.clone(), my_id, cancel.child_token())));
-    }
     (forward, running)
 }

@@ -80,7 +80,6 @@ hmac = "0.13"
 http = "1"
 humantime = "2"
 hyper-util = { version = "0.1", features = ["tokio"] }
-igd-next = { version = "0.18", features = ["aio_tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
 jiff = { version = "1", features = ["serde"] }
 kdl = "6"
