@@ -10,6 +10,19 @@ refuses.  If the keys are all good, they report the first value that the
 parser refuses, and if there is none, they print what would run.  With
 `--check`, none of these programs binds, dials or opens a device.
 
+What `stationd --check` and `ubbnode --check` print begins with the
+station's callsign and the nodes that it runs.  For NET/ROM that is the
+node's address and alias, and then each static route with its neighbor,
+port and quality, and `inp3` if INP3 measures it.  For ROSE it is the
+node's AX.25 address, its X.121 address and the other addresses it
+covers, which are the rest of the `rose` block's, those that `reserve`
+holds and those of lsockemud's interfaces.  Each static ROSE route
+follows, with its neighbor, its port and the digits that an address must
+begin with to take it.  The reserved addresses have a line of their own.
+The rest says where packetd is, which programs stationd starts and with
+what arguments, what lsockemud serves, where each listener and service
+answers, and how each forwarding partner is reached.
+
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
 list of `service` and `address`.  This is how to find the port that was

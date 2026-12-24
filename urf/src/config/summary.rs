@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use crate::config::lsockemud;
 use crate::config::programs::CommandLine;
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
-use crate::packet::identity::{Netrom, Reserve};
+use crate::packet::identity::{Netrom, NetromRoute, Reserve};
+use crate::wire::rose;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -32,7 +35,14 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
 
 fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
-    out.extend(sc.netrom.as_ref().map(netrom_line));
+    if let Some(netrom) = &sc.netrom {
+        out.push(netrom_line(netrom));
+        out.extend(netrom.routes.iter().map(netrom_route));
+    }
+    if let Some(rose) = &sc.rose {
+        out.push(rose_line(&rose.node, &sc.held().rose));
+        out.extend(rose.routes.iter().map(rose_route));
+    }
     out.extend(reserve_line(&sc.reserve));
     out.push(sc.tnc.as_ref().map_or_else(|| "tnc: not attached".to_string(), tnc_line));
     out.extend(sc.programs.in_order().into_iter().map(started));
@@ -83,6 +93,29 @@ fn netrom_line(netrom: &Netrom) -> String {
         line.push_str(&format!(" alias {alias}"));
     }
     line
+}
+
+fn netrom_route(route: &NetromRoute) -> String {
+    let NetromRoute { neighbor, port, quality, inp3 } = route;
+    let inp3 = if *inp3 { ", inp3" } else { "" };
+    format!("netrom route {neighbor}: on port {port}, quality {}{inp3}", quality.get())
+}
+
+fn rose_line(node: &rose::Node, held: &BTreeSet<crate::types::rose::Address>) -> String {
+    let mut line = format!("rose: {} at {}", node.ax25, node.address);
+    let covered: Vec<String> = node.coverage.iter().chain(held).map(ToString::to_string).collect();
+    if !covered.is_empty() {
+        line.push_str(&format!(", covers {}", covered.join(", ")));
+    }
+    line
+}
+
+fn rose_route(route: &rose::Route) -> String {
+    let prefix = match route.digits.get() {
+        0 => "0 mask 0".to_owned(),
+        digits => route.prefix.prefix(digits).to_string(),
+    };
+    format!("rose route {prefix}: via {} on port {}", route.neighbor, route.port)
 }
 
 fn reserve_line(reserve: &Reserve) -> Option<String> {
