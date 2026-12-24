@@ -267,7 +267,9 @@ impl Router {
             self.settings.my_id,
             *arrival.caller.id.operator(),
         );
-        tokio::spawn(urf_sftp::serve(sftp, circuit));
+        let (carried, channel) = tokio::io::duplex(64 * 1024);
+        urf::circuit::pump(circuit, carried);
+        tokio::spawn(urf_sftp::serve(sftp, channel));
     }
 
     async fn operate(port: &crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) {

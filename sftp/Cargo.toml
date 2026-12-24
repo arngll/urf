@@ -9,9 +9,15 @@ description = "The SFTP server, which gives an SSH client the message store as r
 [lints]
 workspace = true
 
+[[bin]]
+name = "sftp"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 internet-utils.workspace = true
 jiff.workspace = true
+log.workspace = true
 messagesd-client.workspace = true
 russh-sftp.workspace = true
 tokio.workspace = true

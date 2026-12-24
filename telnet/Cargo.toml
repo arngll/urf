@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The telnet protocol: its codec, and a stream that reads lines and passwords over it"
+description = "The telnet server, which logs a user in and gives them a session on the station"
 
 [features]
 fuzz = []
@@ -12,14 +12,27 @@ fuzz = []
 [lints]
 workspace = true
 
+[[bin]]
+name = "telnet"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 bytes.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
+hex.workspace = true
+internet-utils.workspace = true
+log.workspace = true
 nectar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+urf.workspace = true
 urf-term.workspace = true
+userd-client.workspace = true
 
 [dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
+rand.workspace = true
+urf = { workspace = true, features = ["test-util"] }

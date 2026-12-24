@@ -7556,8 +7556,10 @@ dependencies = [
 name = "urf-sftp"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "internet-utils",
  "jiff",
+ "log",
  "messagesd-client",
  "russh-sftp",
  "tokio",
@@ -7586,17 +7588,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "urf-ssh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "internet-utils",
+ "jiff",
+ "log",
+ "russh",
+ "russh-sftp",
+ "tempfile",
+ "testkit-cargo",
+ "tokio",
+ "tokio-util",
+ "urf",
+ "userd-client",
+]
+
+[[package]]
 name = "urf-telnet"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "futures-util",
+ "hex",
+ "internet-utils",
+ "log",
  "nectar",
  "proptest",
+ "rand 0.10.5",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "urf",
  "urf-term",
+ "userd-client",
 ]
 
 [[package]]

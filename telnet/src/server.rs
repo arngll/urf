@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: ISC
+
+use std::pin::Pin;
+use std::sync::OnceLock;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures_util::{FutureExt, StreamExt};
+use nectar::event::TelnetEvent;
+use nectar::subnegotiation::SubnegotiationType;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_util::sync::CancellationToken;
+
+use crate::codec::{self, TelnetStream};
+use internet_utils::answering::{Answering, Visitor};
+use internet_utils::handler::Given;
+use urf::circuit::{Circuit, pair};
+use urf::config::listener;
+use urf::transport::Protocol;
+use urf::types::circuit::{Close, Reason, Received, Size, Terminal};
+use urf::types::station;
+use userd_client::auth::{AuthService, Refused};
+
+const LOGIN_PROMPT: &[u8] = b"user: ";
+const PASSWORD_PROMPT: &[u8] = b"password: ";
+
+const CIRCUIT_QUEUE: usize = 32;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub async fn serve<S>(
+    stream: S,
+    given: &Given,
+    settings: &listener::Telnet,
+    answering: &Answering,
+    stop: &CancellationToken,
+) -> Result<(), codec::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let broke = OnceLock::new();
+    let mut telnet = TelnetStream::new(Watched { io: stream, broke: &broke });
+    let arriving = arrives(&mut telnet, answering.auth(), settings.srp);
+    let Some(arrived) = stop.run_until_cancelled(arriving).await else { return Ok(()) };
+    let Some((user, authenticated)) = arrived? else { return Ok(()) };
+    log::info!("telnet from {} on {}: logged in as {user}", given.remote, given.local);
+    if answering.runs(&settings.service).has_window() {
+        telnet.ask_for_window().await?;
+    }
+    let visitor = Visitor {
+        id: user,
+        protocol: Protocol::Telnet,
+        authenticated,
+        may_transmit: authenticated || settings.unproved_may_transmit,
+        local_echo: !telnet.echo,
+        size: None,
+    };
+    let (ours, theirs) = pair(CIRCUIT_QUEUE);
+    tokio::join!(
+        answering.answer(&settings.service, visitor, theirs),
+        bridge(telnet, ours, &broke)
+    );
+    Ok(())
+}
+
+async fn arrives<S>(
+    telnet: &mut TelnetStream<S>,
+    auth: &AuthService,
+    srp: bool,
+) -> Result<Option<(station::Id, bool)>, codec::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    telnet.negotiate().await?;
+    telnet.write_raw(LOGIN_PROMPT).await?;
+    match tokio::time::timeout(LOGIN_TIMEOUT, login(telnet, auth, srp)).await {
+        Ok(user) => user.map(Some),
+        Err(_) => {
+            telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
+            Ok(None)
+        }
+    }
+}
+
+struct Watched<'a, S> {
+    io: S,
+    broke: &'a OnceLock<String>,
+}
+
+impl<S> Watched<'_, S> {
+    fn noted<T>(&self, polled: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
+        if let Poll::Ready(Err(e)) = &polled {
+            let _ = self.broke.set(e.to_string());
+        }
+        polled
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<'_, S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_read(cx, buf);
+        self.noted(polled)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let polled = Pin::new(&mut self.io).poll_write(cx, buf);
+        self.noted(polled)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_flush(cx);
+        self.noted(polled)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.io).poll_shutdown(cx);
+        self.noted(polled)
+    }
+}
+
+fn hang_up(circuit: &Circuit, broke: &OnceLock<String>) {
+    match broke.get() {
+        Some(why) => {
+            circuit.sender().close(Close { reason: Reason::LinkFailure, detail: why.clone() });
+        }
+        None => circuit.disconnect(),
+    }
+}
+
+async fn login<S>(
+    telnet: &mut TelnetStream<S>,
+    auth: &AuthService,
+    srp: bool,
+) -> Result<(station::Id, bool), codec::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    loop {
+        let typed = telnet.read_line().await?;
+        let typed = typed.trim();
+        if typed.is_empty() {
+            continue;
+        }
+        let Ok(operator) = station::Callsign::new(typed) else {
+            telnet.write_raw(b"That is not a callsign.\r\n").await?;
+            telnet.write_raw(LOGIN_PROMPT).await?;
+            continue;
+        };
+        let user = station::Id::from(operator);
+        if srp && srp_login(telnet, auth, &operator).await? {
+            return Ok((user, true));
+        }
+        let known = auth.is_sysop(&operator) || auth.has_password(&operator);
+        if !known {
+            return Ok((user, false));
+        }
+        telnet.write_raw(PASSWORD_PROMPT).await?;
+        let password = telnet.read_password().await?;
+        match auth.log_in("Telnet", &operator, password.trim()).await {
+            Ok(_) => return Ok((user, true)),
+            Err(Refused::Disabled) => {
+                telnet.write_raw(b"Account disabled\r\n").await?;
+            }
+            Err(Refused::WrongPassword) => {
+                telnet.write_raw(b"Invalid password\r\n").await?;
+            }
+        }
+        telnet.write_raw(LOGIN_PROMPT).await?;
+    }
+}
+
+async fn srp_login<S>(
+    telnet: &mut TelnetStream<S>,
+    auth: &AuthService,
+    operator: &urf::types::station::Callsign,
+) -> Result<bool, codec::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(challenge) = auth.srp_challenge(operator) else {
+        return Ok(false);
+    };
+    let line =
+        format!("SRP {} {}\r\n", hex::encode(&challenge.salt), hex::encode(&challenge.b_pub));
+    telnet.write_raw(line.as_bytes()).await?;
+    let response = telnet.read_password().await?;
+    let response = response.trim();
+    if response.eq_ignore_ascii_case("PASSWORD") {
+        return Ok(false);
+    }
+    let proof = response
+        .split_once(' ')
+        .and_then(|(a, m1)| Some((hex::decode(a).ok()?, hex::decode(m1).ok()?)));
+    let proven = match proof {
+        Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1),
+        None => None,
+    };
+    if let Some(proven) = proven {
+        let ok = format!("SRP OK {}\r\n", hex::encode(&proven.server_proof));
+        telnet.write_raw(ok.as_bytes()).await?;
+        Ok(true)
+    } else {
+        telnet.write_raw(b"SRP FAIL\r\n").await?;
+        Ok(false)
+    }
+}
+
+async fn bridge<S>(mut telnet: TelnetStream<S>, mut circuit: Circuit, broke: &OnceLock<String>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    enum Got {
+        Received(Result<Received, urf::circuit::Error>),
+        Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
+    }
+    loop {
+        let got = tokio::select! {
+            received = circuit.recv() => Got::Received(received),
+            event = telnet.reader.next() => Got::Event(event),
+        };
+        let bridged = match got {
+            Got::Received(received) => deliver(&mut telnet, received).await,
+            Got::Event(event) => relay(&mut telnet, &circuit, event).await,
+        };
+        match bridged {
+            Ok(()) => {}
+            Err(Ended::Broken) => {
+                hang_up(&circuit, broke);
+                return;
+            }
+            Err(Ended::Closed) => return,
+        }
+    }
+}
+
+enum Ended {
+    Broken,
+    Closed,
+}
+
+async fn deliver<S>(
+    telnet: &mut TelnetStream<S>,
+    received: Result<Received, urf::circuit::Error>,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    match received {
+        Ok(Received::Data(data)) => telnet.write_raw(&data).await.map_err(|_| Ended::Broken),
+        Ok(Received::Terminal(Terminal::Binary(binary))) => {
+            telnet.set_binary(binary).await.map_err(|_| Ended::Broken)
+        }
+        Ok(
+            Received::Reset(_)
+            | Received::Lost(_)
+            | Received::Terminal(Terminal::LocalEcho(_) | Terminal::Size(_)),
+        ) => Ok(()),
+        Ok(Received::Closed(_)) | Err(_) => Err(Ended::Closed),
+    }
+}
+
+async fn relay<S>(
+    telnet: &mut TelnetStream<S>,
+    circuit: &Circuit,
+    event: Option<Result<TelnetEvent, nectar::error::TelnetError>>,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(Ok(event)) = event else {
+        return Err(Ended::Broken);
+    };
+    let after = match event {
+        TelnetEvent::Character(ch) => {
+            let (batch, after) = typed(telnet, ch);
+            circuit.send(Bytes::from(batch)).await.map_err(|_| Ended::Closed)?;
+            after
+        }
+        other => Some(other),
+    };
+    match after {
+        Some(TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))) => circuit
+            .sender()
+            .set_terminal(Terminal::Size(Size { columns, rows }))
+            .await
+            .map_err(|_| Ended::Closed),
+        Some(other) => answer(telnet, circuit, &other).await,
+        None => Ok(()),
+    }
+}
+
+fn typed<S>(telnet: &mut TelnetStream<S>, first: u8) -> (Vec<u8>, Option<TelnetEvent>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut batch = vec![first];
+    loop {
+        match telnet.reader.next().now_or_never() {
+            Some(Some(Ok(TelnetEvent::Character(ch)))) => batch.push(ch),
+            Some(Some(Ok(other))) => return (batch, Some(other)),
+            _ => return (batch, None),
+        }
+    }
+}
+
+async fn answer<S>(
+    telnet: &mut TelnetStream<S>,
+    circuit: &Circuit,
+    event: &TelnetEvent,
+) -> Result<(), Ended>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let echoed = telnet.echo;
+    telnet.answer(event).await.map_err(|_| Ended::Broken)?;
+    if telnet.echo != echoed {
+        let local_echo = Terminal::LocalEcho(!telnet.echo);
+        circuit.sender().set_terminal(local_echo).await.map_err(|_| Ended::Closed)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

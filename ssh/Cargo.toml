@@ -1,0 +1,32 @@
+[package]
+name = "urf-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The SSH server, which gives a user a shell on the station and SFTP"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ssh"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+internet-utils.workspace = true
+log.workspace = true
+russh.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+userd-client.workspace = true
+
+[dev-dependencies]
+internet-utils = { workspace = true, features = ["test-util"] }
+jiff.workspace = true
+russh-sftp.workspace = true
+tempfile.workspace = true
+testkit-cargo.workspace = true
+urf = { workspace = true, features = ["test-util"] }

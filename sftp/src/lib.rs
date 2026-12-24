@@ -22,6 +22,8 @@ use russh_sftp::protocol::{
     Version,
 };
 
+use tokio::io::{AsyncRead, AsyncWrite};
+
 use messagesd_client::message;
 use urf::types::station;
 
@@ -127,10 +129,13 @@ impl SftpSession {
     }
 }
 
-pub async fn serve(sftp: SftpSession, circuit: urf::circuit::Circuit) {
-    let (ours, theirs) = tokio::io::duplex(64 * 1024);
-    urf::circuit::pump(circuit, ours);
+pub async fn serve<S>(sftp: SftpSession, mut channel: S) -> std::io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut ours, theirs) = tokio::io::duplex(64 * 1024);
     russh_sftp::server::run(theirs, sftp).await;
+    tokio::io::copy_bidirectional(&mut channel, &mut ours).await.map(drop)
 }
 
 impl russh_sftp::server::Handler for SftpSession {
