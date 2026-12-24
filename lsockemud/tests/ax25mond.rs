@@ -4,7 +4,6 @@ use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use testkit::process::env_path;
 use testkit::wait::tried;
 use testkit::{socket_at, write_file};
 
@@ -38,7 +37,7 @@ fn ax25mond_gives_an_rxtx_client_the_frames_sent_and_received_and_an_rx_client_t
     std::fs::create_dir_all(near.dir.join("etc/ax25")).unwrap();
     let conf = format!("rxtx unix:{}\nrx unix:{}\n", every.display(), received.display());
     write_file(&near.dir, "etc/ax25/ax25mond.conf", &conf);
-    let ax25mond = env_path("AX25APPS_PREFIX").join("sbin/ax25mond");
+    let ax25mond = support::ax25_apps().join("sbin/ax25mond");
     let etc = near.dir.join("etc");
     let with_its_configuration = "mount --bind \"$0\" /etc && exec \"$1\"";
     let ax25mond = Background::start_in(

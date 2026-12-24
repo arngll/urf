@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use testkit::process::env_path;
 use testkit::write_file;
 
 mod support;
@@ -18,7 +17,7 @@ fn axwrapper_under_ax25d_turns_a_shell_scripts_line_feeds_into_carriage_returns_
     let near = Lsockemud::start();
     let far = support::far_station(&near);
     let greet = write_file(&near.dir, "greet.sh", GREET);
-    let axwrapper = env_path("AX25TOOLS_PREFIX").join("sbin/axwrapper");
+    let axwrapper = support::ax25_tools().join("sbin/axwrapper");
     let command = format!("{} axwrapper /bin/sh sh {}", axwrapper.display(), greet.display());
     let ax25d = Ax25d::serving(&near, &command);
 

@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use testkit::packetd::Packetd;
-use testkit::process::{ChildGuard, env_path, spawn_with};
+use testkit::process::{ChildGuard, spawn_with};
 use testkit::write_file;
 use urf::types::station;
 use urf::wire::calls::Rose as RoseCalls;
 use urf::wire::rose;
 
 mod support;
-use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, x121};
+use support::{AXPORTS, Caller, FAR_X121, Listener, NEAR_X121, NRPORTS, PATIENCE, RSPORTS, x121};
 
 fn id(callsign: &str) -> station::Id {
     station::Id::try_from(callsign).unwrap()
@@ -64,23 +64,26 @@ struct Node {
 
 impl Node {
     fn start() -> Self {
-        let fpac = env_path("FPAC_PREFIX");
+        let fpac = support::fpac();
         let near = support::Lsockemud::rose_without_association();
         let far = support::far_rose_node(&near);
-        let etc_ax25 = near.libax25.join("etc/ax25");
+        let etc_ax25 = support::fpac_configuration(&near);
+        std::fs::create_dir_all(&etc_ax25).unwrap();
+        write_file(&etc_ax25, "axports", AXPORTS);
+        write_file(&etc_ax25, "nrports", NRPORTS);
+        write_file(&etc_ax25, "rsports", RSPORTS);
         write_file(&etc_ax25, "fpac.conf", FPAC_CONF);
         write_file(&etc_ax25, "fpac.nodes", FPAC_NODES);
         write_file(&etc_ax25, "fpac.routes", FPAC_ROUTES);
 
         let syslog = support::shared(&near.dir, "syslog");
-        let librax25 = support::librax25().join("librax25.so");
-        let preload = format!("{} {}", librax25.display(), syslog.display());
+        let preload = support::preload_variable_with(&syslog);
         let path = format!("{}:/usr/bin:/bin", fpac.join("sbin").display());
         let [socket, config] = near.environment();
         let environment = [
-            ("LD_PRELOAD", preload.as_str()),
+            (preload.0, preload.1.as_str()),
             (socket.0, socket.1.to_str().unwrap()),
-            (config.0, config.1.to_str().unwrap()),
+            (config.0, etc_ax25.to_str().unwrap()),
             ("PATH", path.as_str()),
         ];
         let fpad_log = near.dir.join("fpad.log");

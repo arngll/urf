@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use testkit::process::env_path;
-
 mod support;
 use support::{Background, Exited, Lsockemud, PATIENCE, Unconnected};
 
@@ -10,7 +8,7 @@ use support::{Background, Exited, Lsockemud, PATIENCE, Unconnected};
 fn rxecho_is_refused_the_send_of_a_frame_another_station_sent_and_goes_on_running() {
     let near = Lsockemud::start();
     let far = support::far_station(&near);
-    let ax25_tools = env_path("AX25TOOLS_PREFIX");
+    let ax25_tools = support::ax25_tools();
     let etc_ax25 = ax25_tools.join("etc/ax25");
     std::fs::create_dir_all(&etc_ax25).unwrap();
     std::fs::write(etc_ax25.join("rxecho.conf"), "vhf hf *\n").unwrap();

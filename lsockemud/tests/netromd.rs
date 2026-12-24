@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
-use testkit::process::env_path;
 use testkit::wait::polled;
 use urf::types::ax25::Frame;
 use urf::types::station;
@@ -24,7 +23,7 @@ fn id(callsign: &str) -> station::Id {
 }
 
 fn netromd(near: &Lsockemud) -> Background {
-    let ax25_tools = env_path("AX25TOOLS_PREFIX");
+    let ax25_tools = support::ax25_tools();
     let etc_ax25 = ax25_tools.join("etc/ax25");
     std::fs::create_dir_all(&etc_ax25).unwrap();
     std::fs::write(etc_ax25.join("nrbroadcast"), "vhf 5 10 0 1\n").unwrap();

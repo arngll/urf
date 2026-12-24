@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use testkit::packetd::{Packetd, Station};
-use testkit::process::env_path;
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -11,7 +10,7 @@ use support::{PATIENCE, Unconnected};
 #[test]
 #[ignore = "builds libax25 and beacon: tools/interop.sh"]
 fn beacon_sends_its_text_once_to_ident_from_its_ports_address_through_lsockemud() {
-    let ax25_tools = env_path("AX25TOOLS_PREFIX");
+    let ax25_tools = support::ax25_tools();
     let near = support::Lsockemud::start();
     let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
     let far = Packetd::start(&near.bins, &near.dir, "kz2y", &station);
@@ -21,7 +20,7 @@ fn beacon_sends_its_text_once_to_ident_from_its_ports_address_through_lsockemud(
         let mut ident = Unconnected::bind(&far, "IDENT").await;
         let beacon = Command::new(ax25_tools.join("sbin/beacon"))
             .args(["-f", "-s", "vhf", "KZ2X-1 on 2m"])
-            .env("LD_PRELOAD", support::librax25().join("librax25.so"))
+            .envs(support::preload_variable())
             .envs(near.environment())
             .kill_on_drop(true)
             .output();

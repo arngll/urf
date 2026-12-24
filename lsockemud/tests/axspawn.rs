@@ -2,7 +2,6 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use testkit::process::env_path;
 use testkit::write_file;
 
 mod support;
@@ -16,16 +15,18 @@ const NO_PASSWORDS_IN_HOMES: &str = "systempasswordonly\n";
 fn axspawn_under_ax25d_logs_its_caller_in_as_a_guest_as_far_as_login_which_wants_a_real_root() {
     let near = Lsockemud::start();
     let far = support::far_station(&near);
-    let ax25_tools = env_path("AX25TOOLS_PREFIX");
+    let ax25_tools = support::ax25_tools();
     let etc_ax25 = ax25_tools.join("etc/ax25");
     std::fs::create_dir_all(&etc_ax25).unwrap();
     write_file(&etc_ax25, "axspawn.conf", GUESTS_ONLY);
     let bcpasswd = write_file(&etc_ax25, "bcpasswd", NO_PASSWORDS_IN_HOMES);
     std::fs::set_permissions(bcpasswd, PermissionsExt::from_mode(0o640)).unwrap();
+    let preload = support::preload()
+        .map(|librax25| format!("LD_PRELOAD=$LD_PRELOAD:{} ", librax25.display()))
+        .unwrap_or_default();
     let script = format!(
         "export PATH=/usr/bin:/bin\n\
-         exec fakeroot -- sh -c 'LD_PRELOAD=$LD_PRELOAD:{} {} exec {}'\n",
-        support::librax25().join("librax25.so").display(),
+         exec fakeroot -- sh -c '{preload}{} exec {}'\n",
         near.assignments(),
         ax25_tools.join("sbin/axspawn").display()
     );

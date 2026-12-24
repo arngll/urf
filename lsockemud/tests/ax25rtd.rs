@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use testkit::process::env_path;
 use testkit::wait::polled;
 
 mod support;
@@ -24,7 +23,7 @@ const NO_IP_ROUTES: &str = "IP Address      Port   Callsign  Mode Last update\n"
 fn ax25rtd_finds_an_ax25_port_and_lists_the_routes_it_hears_and_is_given() {
     let near = Lsockemud::start();
     let far = support::far_station(&near);
-    let ax25_apps = env_path("AX25APPS_PREFIX");
+    let ax25_apps = support::ax25_apps();
     let (etc, var) = (ax25_apps.join("etc/ax25"), ax25_apps.join("var/ax25/ax25rtd"));
     std::fs::create_dir_all(&etc).unwrap();
     std::fs::create_dir_all(&var).unwrap();

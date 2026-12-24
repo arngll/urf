@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use testkit::process::env_path;
 use testkit::wait::polled;
 
 mod support;
 use support::{Background, Exited, Lsockemud, PATIENCE, Unconnected};
 
 fn mheard(near: &Lsockemud) -> Exited {
-    let mheard = env_path("AX25TOOLS_PREFIX").join("bin/mheard");
+    let mheard = support::ax25_tools().join("bin/mheard");
     support::run(near, "env".as_ref(), &["TZ=UTC", mheard.to_str().unwrap()])
 }
 
 #[test]
 #[ignore = "builds libax25 and ax25-tools: tools/interop.sh"]
 fn mheardd_records_the_stations_heard_and_mheard_lists_them() {
-    let ax25_tools = env_path("AX25TOOLS_PREFIX");
+    let ax25_tools = support::ax25_tools();
     let heard_by = ax25_tools.join("var/ax25/mheard");
     std::fs::create_dir_all(&heard_by).unwrap();
     std::fs::remove_dir_all(&heard_by).unwrap();

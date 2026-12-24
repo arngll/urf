@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use testkit::process::env_path;
 use urf::packet::Received;
 use urf::types::ax25::{Frame, Hop};
 use urf::types::station;
@@ -32,11 +31,11 @@ fn unrepeated(callsign: &str) -> Hop {
 }
 
 fn rsdwnlnk_for_every_rose_call(near: &support::Lsockemud) -> support::Ax25d {
-    let rsdwnlnk = env_path("AX25TOOLS_PREFIX").join("sbin/rsdwnlnk");
+    let rsdwnlnk = support::ax25_tools().join("sbin/rsdwnlnk");
     let conf = format!(
         "{{* VIA rose}}\ndefault * * * * * * - {} {} vhf KZ2X-9\n",
         support::user(),
-        support::preloaded(near, &rsdwnlnk)
+        support::service_command(near, &rsdwnlnk)
     );
     support::Ax25d::start(near, &conf)
 }

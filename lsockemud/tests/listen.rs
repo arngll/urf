@@ -3,7 +3,6 @@
 use std::process::Stdio;
 
 use testkit::packetd::{Packetd, Station};
-use testkit::process::env_path;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{ChildStdout, Command};
 use tokio::time::timeout;
@@ -42,17 +41,16 @@ const EXCHANGE: [Line; 12] = [
 #[test]
 #[ignore = "builds libax25 and listen: tools/interop.sh"]
 fn listen_shows_the_frames_of_a_call_placed_through_lsockemud_and_packetd() {
-    let ax25_apps = env_path("AX25APPS_PREFIX");
+    let ax25_apps = support::ax25_apps();
     let near = support::Lsockemud::start();
     let station = Station::new("KZ2Y", &near.ether.at).port("vhf", "2m");
     let far = Packetd::start(&near.bins, &near.dir, "kz2y", &station);
-    let librax25 = support::librax25();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let mut listen = Command::new(ax25_apps.join("bin/listen"))
             .args(["-a", "-t"])
-            .env("LD_PRELOAD", librax25.join("librax25.so"))
+            .envs(support::preload_variable())
             .envs(near.environment())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

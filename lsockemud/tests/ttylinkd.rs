@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use testkit::process::env_path;
 use testkit::write_file;
 use urf::packet::Calls;
 use urf::types::station;
@@ -21,11 +20,11 @@ Cannot talk to sysop, reason: ";
 
 fn ringing(near: &Lsockemud, section: &str) -> Ax25d {
     let sysop = write_file(&near.dir, "ttylinkd.conf", &format!("sysop={}\n", support::user()));
-    let ttylinkd = env_path("AX25TOOLS_PREFIX").join("sbin/ttylinkd");
+    let ttylinkd = support::ax25_tools().join("sbin/ttylinkd");
     let conf = format!(
         "{section}\ndefault * * * * * * - {} {} ttylinkd -f {}\n",
         support::user(),
-        support::preloaded(near, &ttylinkd),
+        support::unlinked_service_command(near, &ttylinkd),
         sysop.display()
     );
     Ax25d::start(near, &conf)

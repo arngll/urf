@@ -2,8 +2,10 @@
 
 #![allow(dead_code)]
 
+use std::env::VarError;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -61,6 +63,75 @@ const DEFAULTS: Timers = Timers { link: "", netrom: "", rose: "" };
 
 const PAST_THE_ALARM: Timers =
     Timers { link: "t1 \"3s\"\nn2 30", netrom: "n2 10", rose: "t1 \"200s\"" };
+
+#[derive(Clone, Copy)]
+enum BuiltWith {
+    Libax25,
+    Librax25,
+}
+
+impl BuiltWith {
+    fn this_run() -> Self {
+        static THIS_RUN: LazyLock<BuiltWith> = LazyLock::new(BuiltWith::from_env);
+        *THIS_RUN
+    }
+
+    fn from_env() -> Self {
+        match std::env::var("PROGRAMS_BUILT_WITH").as_deref() {
+            Ok("libax25") | Err(VarError::NotPresent) => Self::Libax25,
+            Ok("librax25") => Self::Librax25,
+            other => panic!("PROGRAMS_BUILT_WITH is {other:?}, not libax25 or librax25"),
+        }
+    }
+}
+
+pub fn ax25_apps() -> PathBuf {
+    env_path(match BuiltWith::this_run() {
+        BuiltWith::Libax25 => "AX25APPS_PREFIX",
+        BuiltWith::Librax25 => "AX25APPS_LIBRAX25_PREFIX",
+    })
+}
+
+pub fn ax25_tools() -> PathBuf {
+    env_path(match BuiltWith::this_run() {
+        BuiltWith::Libax25 => "AX25TOOLS_PREFIX",
+        BuiltWith::Librax25 => "AX25TOOLS_LIBRAX25_PREFIX",
+    })
+}
+
+pub fn fpac() -> PathBuf {
+    env_path(match BuiltWith::this_run() {
+        BuiltWith::Libax25 => "FPAC_PREFIX",
+        BuiltWith::Librax25 => "FPAC_LIBRAX25_PREFIX",
+    })
+}
+
+pub fn fpac_configuration(near: &Lsockemud) -> PathBuf {
+    let prefix = match BuiltWith::this_run() {
+        BuiltWith::Libax25 => near.libax25.clone(),
+        BuiltWith::Librax25 => fpac(),
+    };
+    prefix.join("etc/ax25")
+}
+
+pub fn preload() -> Option<PathBuf> {
+    match BuiltWith::this_run() {
+        BuiltWith::Libax25 => Some(librax25().join("librax25.so")),
+        BuiltWith::Librax25 => None,
+    }
+}
+
+pub fn preload_variable() -> Option<(&'static str, PathBuf)> {
+    preload().map(|librax25| ("LD_PRELOAD", librax25))
+}
+
+pub fn preload_variable_with(library: &Path) -> (&'static str, String) {
+    let libraries = match preload() {
+        Some(librax25) => format!("{} {}", librax25.display(), library.display()),
+        None => library.display().to_string(),
+    };
+    ("LD_PRELOAD", libraries)
+}
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -545,7 +616,7 @@ pub struct Listener<P: Calls> {
 }
 
 pub async fn converse(near: &Lsockemud, far: &Packetd) -> Conversation {
-    converse_through(preloaded_call(), near, far).await
+    converse_through(call_program(), near, far).await
 }
 
 pub async fn converse_through(call: Command, near: &Lsockemud, far: &Packetd) -> Conversation {
@@ -662,7 +733,7 @@ pub async fn converse_over_netrom(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(preloaded_call(), near, &["-r", "-S", "netrom", called], echoed).await
+    talk(call_program(), near, &["-r", "-S", "netrom", called], echoed).await
 }
 
 pub async fn converse_over_rose(
@@ -675,12 +746,12 @@ pub async fn converse_over_rose(
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
     });
-    talk(preloaded_call(), near, &["-r", "-S", "rose", called, address], echoed).await
+    talk(call_program(), near, &["-r", "-S", "rose", called, address], echoed).await
 }
 
-fn preloaded_call() -> Command {
-    let mut call = Command::new(env_path("AX25APPS_PREFIX").join("bin/call"));
-    call.env("LD_PRELOAD", librax25().join("librax25.so"));
+fn call_program() -> Command {
+    let mut call = Command::new(ax25_apps().join("bin/call"));
+    call.envs(preload_variable());
     call
 }
 
@@ -885,13 +956,19 @@ impl Heard {
     }
 }
 
-pub fn preloaded(near: &Lsockemud, program: &Path) -> String {
-    format!(
-        "/usr/bin/env env LD_PRELOAD={} {} {}",
-        librax25().join("librax25.so").display(),
-        near.assignments(),
-        program.display()
-    )
+pub fn service_command(near: &Lsockemud, program: &Path) -> String {
+    service_command_preloading(near, program, preload().as_deref())
+}
+
+pub fn unlinked_service_command(near: &Lsockemud, program: &Path) -> String {
+    let librax25 = librax25().join("librax25.so");
+    service_command_preloading(near, program, Some(&librax25))
+}
+
+fn service_command_preloading(near: &Lsockemud, program: &Path, library: Option<&Path>) -> String {
+    let preload =
+        library.map(|library| format!("LD_PRELOAD={} ", library.display())).unwrap_or_default();
+    format!("/usr/bin/env env {preload}{} {}", near.assignments(), program.display())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -922,13 +999,15 @@ impl From<Output> for Exited {
 }
 
 pub fn ax25_tool(near: &Lsockemud, program: &str, arguments: &[&str]) -> Exited {
-    let program = env_path("AX25TOOLS_PREFIX").join(program);
+    let program = ax25_tools().join(program);
     run(near, &program, arguments)
 }
 
 pub fn proc_net(near: &Lsockemud, file: &str) -> String {
     let path = format!("/proc/net/{file}");
-    let cat = run(near, Path::new("cat"), &[&path]);
+    let librax25 = librax25().join("librax25.so");
+    let cat = started_preloading(near, Path::new("cat"), &[&path], Some(&librax25));
+    let cat = Exited::from(cat.wait_exit(PATIENCE));
     assert_eq!(cat.stderr, "");
     assert_eq!(cat.code, Some(0), "cat {path}");
     cat.stdout
@@ -939,14 +1018,20 @@ pub fn run(near: &Lsockemud, program: &Path, arguments: &[&str]) -> Exited {
 }
 
 pub fn started(near: &Lsockemud, program: &Path, arguments: &[&str]) -> ChildGuard {
+    started_preloading(near, program, arguments, preload().as_deref())
+}
+
+fn started_preloading(
+    near: &Lsockemud,
+    program: &Path,
+    arguments: &[&str],
+    library: Option<&Path>,
+) -> ChildGuard {
     let name = program.file_name().unwrap().to_str().unwrap();
-    let librax25 = librax25().join("librax25.so");
     let [socket, config] = near.environment();
-    let environment = [
-        ("LD_PRELOAD", librax25.to_str().unwrap()),
-        (socket.0, socket.1.to_str().unwrap()),
-        (config.0, config.1.to_str().unwrap()),
-    ];
+    let mut environment =
+        vec![(socket.0, socket.1.to_str().unwrap()), (config.0, config.1.to_str().unwrap())];
+    environment.extend(library.map(|library| ("LD_PRELOAD", library.to_str().unwrap())));
     spawn_with(program, arguments, &near.dir.join(format!("{name}.log")), &environment)
 }
 
@@ -965,16 +1050,12 @@ impl Background {
         let name = daemon.file_name().unwrap().to_str().unwrap();
         let log = near.dir.join(format!("{name}.syslog"));
         std::fs::File::create(&log).unwrap();
-        let preload = format!(
-            "{} {}",
-            librax25().join("librax25.so").display(),
-            shared(&near.dir, "syslog").display()
-        );
+        let preload = preload_variable_with(&shared(&near.dir, "syslog"));
         let said = |stream| near.dir.join(format!("{name}.{stream}"));
         rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
         let status = std::process::Command::new(program)
             .args(arguments)
-            .env("LD_PRELOAD", preload)
+            .envs([preload])
             .envs(near.environment())
             .env("SYSLOG_FILE", &log)
             .stdin(Stdio::null())
@@ -1023,15 +1104,14 @@ pub struct Ax25d {
 
 impl Ax25d {
     pub fn start(near: &Lsockemud, conf: &str) -> Self {
-        let ax25_tools = env_path("AX25TOOLS_PREFIX");
         let conf = write_file(&near.dir, "ax25d.conf", conf);
         rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
         let fakeroot = std::process::Command::new("fakeroot")
             .args(["--", "sh", "-c", "\"$0\" \"$@\" && exec cat"])
-            .arg(ax25_tools.join("sbin/ax25d"))
+            .arg(ax25_tools().join("sbin/ax25d"))
             .arg("-c")
             .arg(&conf)
-            .env("LD_PRELOAD", librax25().join("librax25.so"))
+            .envs(preload_variable())
             .envs(near.environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

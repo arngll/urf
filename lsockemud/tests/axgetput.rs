@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use testkit::process::env_path;
 use testkit::write_file;
 
 mod support;
@@ -15,7 +14,7 @@ const END_OF_THE_TRANSFER: Duration = Duration::from_secs(20);
 const MODIFIED: Duration = Duration::from_secs(1_796_128_496);
 
 fn bin(program: &str) -> String {
-    env_path("AX25TOOLS_PREFIX").join("bin").join(program).display().to_string()
+    support::ax25_tools().join("bin").join(program).display().to_string()
 }
 
 fn on_a_terminal(near: &Lsockemud, program: &str, file: &Path) -> String {

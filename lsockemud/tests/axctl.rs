@@ -3,7 +3,6 @@
 use std::process::{Child, Command, Stdio};
 
 use testkit::packetd::Packetd;
-use testkit::process::env_path;
 use testkit::wait::polled;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
@@ -31,9 +30,9 @@ impl Connected {
             let Echoed { caller, heard } = echo.echo().await;
             Echoed { caller: caller.remote, heard }
         });
-        let call = Command::new(env_path("AX25APPS_PREFIX").join("bin/call"))
+        let call = Command::new(support::ax25_apps().join("bin/call"))
             .args(["-r", "-S", "vhf", "KZ2Y"])
-            .env("LD_PRELOAD", support::librax25().join("librax25.so"))
+            .envs(support::preload_variable())
             .envs(near.environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

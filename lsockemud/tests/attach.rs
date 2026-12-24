@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use testkit::process::env_path;
-
 mod support;
 use support::{Exited, Lsockemud, NRPORTS, RSPORTS};
 
 fn attached(near: &Lsockemud, program: &str, ports: (&str, &str), arguments: &[&str]) -> Exited {
-    let etc_ax25 = env_path("AX25TOOLS_PREFIX").join("etc/ax25");
+    let etc_ax25 = support::ax25_tools().join("etc/ax25");
     std::fs::create_dir_all(&etc_ax25).unwrap();
     let (file, contents) = ports;
     std::fs::write(etc_ax25.join(file), contents).unwrap();

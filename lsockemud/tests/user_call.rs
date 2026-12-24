@@ -3,7 +3,6 @@
 use std::process::Output;
 use std::time::{Duration, Instant};
 
-use testkit::process::env_path;
 use tokio::time::timeout;
 
 mod support;
@@ -12,14 +11,14 @@ const ALARM: Duration = Duration::from_secs(5);
 const LATE: Duration = Duration::from_secs(15);
 
 fn called_until_the_alarm(near: &support::Lsockemud, program: &str, arguments: &[&str]) -> Output {
-    let program = env_path("AX25TOOLS_PREFIX").join("sbin").join(program);
+    let program = support::ax25_tools().join("sbin").join(program);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let started = Instant::now();
     let output = runtime.block_on(async {
         let run = tokio::process::Command::new(program)
             .args(["-T", "5"])
             .args(arguments)
-            .env("LD_PRELOAD", support::librax25().join("librax25.so"))
+            .envs(support::preload_variable())
             .envs(near.environment())
             .kill_on_drop(true)
             .output();
