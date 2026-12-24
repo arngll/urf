@@ -6,6 +6,7 @@
 //! Design: [session-daemon](/docs/Archive/session-daemon.md).
 
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -137,6 +138,86 @@ tnc {{
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn executable(dir: &Path, name: &str) -> String {
+    let path =
+        write_file(dir, name, "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.display().to_string()
+}
+
+fn supervised(said: &str, what: &str) -> Vec<String> {
+    testkit::process::plain(said)
+        .lines()
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target="))
+        .filter(|(_, target)| target.starts_with("\"stationd::supervisor\""))
+        .filter_map(|(message, _)| Some(message.split_once(what)?.0.to_owned()))
+        .collect()
+}
+
+#[test]
+fn stationd_starts_what_its_config_names_in_order_and_stops_it_in_reverse() {
+    let dir = tempfile::tempdir().unwrap();
+    let [modem, axinetd, packetd, aprsd] =
+        ["modem", "axinetd", "packetd", "aprsd"].map(|name| executable(dir.path(), name));
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+station {{
+    id "N7LEM"
+    storage "{dir}/data"
+}}
+tnc {{
+    control unix "{dir}/control.sock"
+    address unix "{dir}/sessions.sock"
+    descriptors unix "{dir}/descriptors.sock"
+}}
+programs {{
+    modem "{modem}"
+    axinetd "{axinetd}"
+    packetd "{packetd}"
+    aprsd "{aprsd}"
+}}
+"#,
+            dir = dir.path().display(),
+        ),
+    );
+
+    let mut child = spawn_stationd(&config);
+    child.comes_up("stationd daemon up");
+    child.sigterm();
+    let output = child.wait_exit(Duration::from_secs(30));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let said = String::from_utf8_lossy(&output.stdout);
+    let started = [
+        format!("modem ({modem})"),
+        format!("axinetd ({axinetd})"),
+        format!("packetd ({packetd})"),
+    ];
+    let pids = supervised(&said, ": pid ");
+    assert_eq!(pids[..3], started, "{said}");
+    let services: Vec<_> =
+        pids[3..].iter().filter_map(|pid| Some(pid.split_once(" (")?.0)).collect();
+    assert_eq!(services, ["userd", "messagesd"], "{said}");
+    assert_eq!(
+        supervised(&said, " stopped: "),
+        ["messagesd", "userd", "packetd", "axinetd", "modem"],
+        "{said}"
+    );
+}
+
+#[test]
+fn a_program_named_without_a_directory_is_looked_for_beside_stationd() {
+    let dir = tempfile::tempdir().unwrap();
+    let station = in_memory("");
+    let config =
+        write_config(dir.path(), &format!("{station}programs {{\n    modem \"nonesuch\"\n}}\n"));
+    let child = spawn_stationd(&config);
+    let beside = Path::new(env!("CARGO_BIN_EXE_stationd")).with_file_name("nonesuch");
+    child.says(&format!("modem: cannot run {}: ", beside.display()), Duration::from_secs(10));
+    exited_cleanly(child);
 }
 
 #[test]

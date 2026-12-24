@@ -59,17 +59,40 @@ fn a_service_logs_as_the_station_is_configured_to_where_the_environment_does_not
     );
 }
 
-fn script(dir: &Path, service: Service, body: &str) -> Program {
-    let path = dir.join(format!("{service}.sh"));
+fn executable(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(format!("{name}.sh"));
     std::fs::write(&path, format!("#!/bin/sh\ncd {}\n{body}\n", dir.display())).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Program { service, path, stanza: format!("{service} {{}}\n"), takes_descriptors: false }
+    path
 }
 
-fn supervised(dir: &Path, programs: Vec<Program>) -> Supervisor {
+fn script(dir: &Path, service: Service, body: &str) -> ServiceProgram {
+    ServiceProgram {
+        service,
+        path: executable(dir, &service.to_string(), body),
+        stanza: format!("{service} {{}}\n"),
+        takes_descriptors: false,
+    }
+}
+
+fn operated(dir: &Path, name: &'static str, args: &[&str], body: &str) -> Program {
+    let path = executable(dir, name, body);
+    Program::with_arguments(name, path, args.iter().map(Into::into).collect())
+}
+
+fn bound(dir: &Path, programs: Vec<ServiceProgram>) -> Services {
     let packetd = (Service::Packetd, "unix:/run/packetd.sock".parse().unwrap());
-    Supervisor::start(&dir.join("sockets"), programs, [packetd], &TelemetryConfig::default())
-        .unwrap()
+    Services::bind(&dir.join("sockets"), programs, [packetd], &TelemetryConfig::default()).unwrap()
+}
+
+fn started(programs: Vec<Program>) -> Supervisor {
+    let mut supervisor = Supervisor::default();
+    supervisor.start(programs);
+    supervisor
+}
+
+fn supervised(dir: &Path, programs: Vec<ServiceProgram>) -> Supervisor {
+    started(bound(dir, programs).programs)
 }
 
 async fn holds(path: PathBuf, wanted: impl Fn(&str) -> bool) -> String {
@@ -130,11 +153,12 @@ async fn messagesd_is_given_the_station_and_its_directory_and_is_found_at_its_so
         &format!("cat > read\necho end >> read\n{UNTIL_KILLED}"),
     );
     messagesd.stanza = config.messagesd_stanza();
-    let supervisor = supervised(dir.path(), vec![messagesd]);
+    let services = bound(dir.path(), vec![messagesd]);
+    let supervisor = started(services.programs);
     let read = holds(dir.path().join("read"), |text| text.ends_with("end\n")).await;
     assert_eq!(read, "messagesd {\n    id N7LEM\n    storage \"/var/lib/urf\"\n}\nend\n");
     let socket = Address::Unix(dir.path().join("sockets/messagesd.sock"));
-    assert_eq!(supervisor.directory().get(Service::Messagesd), Some(&socket));
+    assert_eq!(services.directory.get(Service::Messagesd), Some(&socket));
     supervisor.stop().await;
 }
 
@@ -165,17 +189,90 @@ async fn services_are_asked_to_stop_in_the_reverse_of_the_order_they_started_in(
     assert_eq!(log, "chatd\nmessagesd\nuserd\n");
 }
 
-#[tokio::test]
-async fn the_directory_names_each_services_socket_and_packetds() {
+#[test]
+fn the_directory_names_each_services_socket_and_packetds() {
     let dir = tempfile::tempdir().unwrap();
     let programs = vec![script(dir.path(), Service::Userd, UNTIL_KILLED)];
-    let supervisor = supervised(dir.path(), programs);
+    let services = bound(dir.path(), programs);
     let userd = Address::Unix(dir.path().join("sockets/userd.sock"));
     let packetd = "unix:/run/packetd.sock".parse().unwrap();
-    assert_eq!(supervisor.directory().get(Service::Userd), Some(&userd));
-    assert_eq!(supervisor.directory().get(Service::Packetd), Some(&packetd));
-    assert_eq!(supervisor.directory().get(Service::Chatd), None);
+    assert_eq!(services.directory.get(Service::Userd), Some(&userd));
+    assert_eq!(services.directory.get(Service::Packetd), Some(&packetd));
+    assert_eq!(services.directory.get(Service::Chatd), None);
+}
+
+#[tokio::test]
+async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["--listen", "/run/axinetd/udp0.sock", "two words"];
+    let body = format!(
+        "printf '%s\\n' \"$@\" > given\ncat >> given\n\
+         for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
+         echo end >> given\n{UNTIL_KILLED}"
+    );
+    let supervisor = started(vec![operated(dir.path(), "axinetd", &args, &body)]);
+    let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
+    assert_eq!(given, "--listen\n/run/axinetd/udp0.sock\ntwo words\nend\n");
     supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn a_program_that_exits_is_started_again_with_the_same_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = "echo \"$@\" >> log\nexit 3";
+    let supervisor = started(vec![operated(dir.path(), "packetd", &["packetd.kdl"], body)]);
+    let log = holds(dir.path().join("log"), |text| text.lines().count() == 2).await;
+    assert_eq!(log, "packetd.kdl\npacketd.kdl\n");
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn programs_and_services_are_stopped_in_the_reverse_of_the_order_they_started_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = |name: &str| {
+        format!("trap 'echo {name} >> log; exit 0' TERM\necho up > {name}.up\n{UNTIL_KILLED}")
+    };
+    let program = |name| operated(dir.path(), name, &[], &body(name));
+    let mut supervisor = started(["modem", "axinetd", "packetd"].map(program).into());
+    let userd = script(dir.path(), Service::Userd, &body("userd"));
+    supervisor.start(bound(dir.path(), vec![userd]).programs);
+    supervisor.start_when(async {}, ["aprsd", "ipgated"].map(program).into());
+    for name in ["modem", "axinetd", "packetd", "userd", "aprsd", "ipgated"] {
+        holds(dir.path().join(format!("{name}.up")), |text| text == "up\n").await;
+    }
+    supervisor.stop().await;
+    let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+    assert_eq!(log, "ipgated\naprsd\nuserd\npacketd\naxinetd\nmodem\n");
+}
+
+#[tokio::test]
+async fn a_program_that_waits_for_packetd_starts_once_packetd_is_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let (serves, served) = tokio::sync::oneshot::channel::<()>();
+    let ready = async {
+        let _ = served.await;
+    };
+    let aprsd =
+        format!("[ -e ready ] && echo after > aprsd || echo before > aprsd\n{UNTIL_KILLED}");
+    let userd = format!("echo up > userd.up\n{UNTIL_KILLED}");
+    let mut supervisor = Supervisor::default();
+    supervisor.start_when(ready, vec![operated(dir.path(), "aprsd", &[], &aprsd)]);
+    supervisor.start(vec![operated(dir.path(), "userd", &[], &userd)]);
+    holds(dir.path().join("userd.up"), |text| text == "up\n").await;
+    std::fs::write(dir.path().join("ready"), "").unwrap();
+    serves.send(()).unwrap();
+    assert_eq!(holds(dir.path().join("aprsd"), |text| text.ends_with('\n')).await, "after\n");
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn a_program_still_waiting_for_packetd_when_the_station_stops_is_never_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let aprsd = operated(dir.path(), "aprsd", &[], "echo started > aprsd");
+    let mut supervisor = Supervisor::default();
+    supervisor.start_when(std::future::pending(), vec![aprsd]);
+    tokio::time::timeout(WITHIN, supervisor.stop()).await.expect("nothing to wait for");
+    assert!(!dir.path().join("aprsd").exists());
 }
 
 fn connection() -> OwnedFd {
@@ -190,12 +287,13 @@ async fn only_a_service_that_takes_descriptors_is_started_with_a_socket_for_them
     };
     let userd = script(dir.path(), Service::Userd, &body(Service::Userd));
     let chatd = script(dir.path(), Service::Chatd, &body(Service::Chatd));
-    let supervisor =
-        supervised(dir.path(), vec![userd, Program { takes_descriptors: true, ..chatd }]);
+    let chatd = ServiceProgram { takes_descriptors: true, ..chatd };
+    let services = bound(dir.path(), vec![userd, chatd]);
+    assert!(services.passer(Service::Userd).is_none());
+    assert!(services.passer(Service::Chatd).is_some());
+    let supervisor = started(services.programs);
     assert_eq!(holds(dir.path().join("userd"), |text| !text.is_empty()).await, "no\n");
     assert_eq!(holds(dir.path().join("chatd"), |text| !text.is_empty()).await, "yes\n");
-    assert!(supervisor.passer(Service::Userd).is_none());
-    assert!(supervisor.passer(Service::Chatd).is_some());
     supervisor.stop().await;
 }
 
@@ -204,9 +302,11 @@ async fn a_descriptor_is_passed_to_a_service_only_while_the_service_is_running()
     let dir = tempfile::tempdir().unwrap();
     let once =
         "[ -e started ] && exec sleep 60\ntouch started\nwhile ! [ -e go ]; do sleep 0.1; done";
-    let chatd = Program { takes_descriptors: true, ..script(dir.path(), Service::Chatd, once) };
-    let supervisor = supervised(dir.path(), vec![chatd]);
-    let passer = supervisor.passer(Service::Chatd).unwrap();
+    let chatd =
+        ServiceProgram { takes_descriptors: true, ..script(dir.path(), Service::Chatd, once) };
+    let services = bound(dir.path(), vec![chatd]);
+    let passer = services.passer(Service::Chatd).unwrap();
+    let supervisor = started(services.programs);
     assert!(passer.pass(1, connection().as_fd()).is_ok());
 
     std::fs::write(dir.path().join("go"), "").unwrap();

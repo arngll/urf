@@ -60,12 +60,15 @@ impl Axinetd {
     /// address.
     pub fn start(self, bins: &Bins, log: &Path) -> (ChildGuard, Address) {
         let socket = socket_beside(log);
-        let modem = Address::Unix(socket.clone());
-        let axinetd = self.arg("--listen", modem.listen());
-        let args: Vec<&str> = axinetd.args.iter().map(String::as_str).collect();
+        let args = self.arguments(&socket);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let child = spawn_publishing(&bins.bin("axinetd"), &args, log, &[("RUST_LOG", &level())]);
         crate::wait::wait_for_socket("axinetd", &socket, Duration::from_secs(10));
-        (child, modem)
+        (child, Address::Unix(socket))
+    }
+
+    pub fn arguments(self, modem: &Path) -> Vec<String> {
+        self.arg("--listen", modem.display().to_string()).args
     }
 
     fn channel(self, flag: &str, channel: &str, port: u16) -> Self {

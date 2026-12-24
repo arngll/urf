@@ -444,6 +444,17 @@ impl Station {
         listed.map(|address| format!("    own_address \"{address}\"\n")).collect()
     }
 
+    pub fn write(&self, dir: &Path, name: &str) -> Written {
+        let beside = |log: String| socket_beside(&dir.join(log));
+        let sessions = self.sessions.clone().unwrap_or_else(|| beside(format!("{name}.log")));
+        let control = self.control.clone().unwrap_or_else(|| beside(format!("{name}-control.log")));
+        let descriptors =
+            self.descriptors.clone().unwrap_or_else(|| beside(format!("{name}-descriptors.log")));
+        let kdl = self.to_kdl(&control, &sessions, &descriptors);
+        let config = write_file(dir, &format!("{name}.kdl"), &kdl);
+        Written { config, control, sessions: Address::Unix(sessions), descriptors }
+    }
+
     /// The station's callsign.
     pub fn callsign(&self) -> &str {
         &self.callsign
@@ -462,6 +473,19 @@ impl Station {
             ports = self.ports.join("\n"),
             blocks = self.blocks.join("\n"),
         )
+    }
+}
+
+pub struct Written {
+    pub config: PathBuf,
+    pub control: PathBuf,
+    pub sessions: Address,
+    pub descriptors: PathBuf,
+}
+
+impl Written {
+    pub fn tnc(&self) -> String {
+        tnc(&self.control, &self.sessions, &self.descriptors)
     }
 }
 
@@ -549,17 +573,7 @@ impl Packetd {
 
     pub fn launch(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
         let log = dir.join(format!("{name}.log"));
-        let sessions = station.sessions.clone().unwrap_or_else(|| socket_beside(&log));
-        let control = station
-            .control
-            .clone()
-            .unwrap_or_else(|| socket_beside(&dir.join(format!("{name}-control.log"))));
-        let descriptors = station
-            .descriptors
-            .clone()
-            .unwrap_or_else(|| socket_beside(&dir.join(format!("{name}-descriptors.log"))));
-        let config = station.to_kdl(&control, &sessions, &descriptors);
-        let config = write_file(dir, &format!("{name}.kdl"), &config);
+        let Written { config, control, sessions, descriptors } = station.write(dir, name);
         let child = spawn_with(
             &bins.packetd(),
             &[config.to_str().expect("a path in UTF-8")],
@@ -567,7 +581,7 @@ impl Packetd {
             &[("RUST_LOG", &level())],
         );
         crate::wait::wait_for_socket(&format!("packetd {name}"), &control, TO_BIND);
-        Self { child, control, sessions: Address::Unix(sessions), descriptors }
+        Self { child, control, sessions, descriptors }
     }
 }
 

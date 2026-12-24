@@ -7,7 +7,7 @@ mod support;
 
 use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, write_file};
+use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
 use urf::packet::{Circuit, Handle, Received};
 use urf::types::station;
 use urf::wire::calls::Ax25;
@@ -753,6 +753,69 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
+}
+
+fn words(program: &Path, arguments: &[String]) -> String {
+    let quoted = arguments.iter().map(|argument| format!(" \"{argument}\""));
+    format!("\"{}\"{}", program.display(), quoted.collect::<String>())
+}
+
+fn is_running(pid: i32) -> bool {
+    let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
+    rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
+    let mut stations = Stations::new(Bins::from_env());
+    let dir = stations.dir.path().to_owned();
+    let [near, far] = free_ports::<2>();
+    let (axinetd, modem) = Axinetd::serving()
+        .bind(far)
+        .peer("2m", near)
+        .start(&stations.bin, &dir.join("axinetd-vk2dot.log"));
+    stations.children.push(axinetd);
+    stations.packetd("VK2DOT", "2m", &modem, |s| s);
+
+    let modem = socket_at(&dir, "axinetd-n7lem.sock");
+    let axinetd = Axinetd::serving().bind(near).peer("2m", far).arguments(&modem);
+    let station = Station::new("N7LEM", &Address::Unix(modem)).port("vhf", "2m");
+    let packetd = station.write(&dir, "n7lem");
+    let programs = format!(
+        "programs {{\n    axinetd {}\n    packetd {}\n}}\n",
+        words(&stations.bin.bin("axinetd"), &axinetd),
+        words(&stations.bin.packetd(), &[packetd.config.display().to_string()]),
+    );
+    stations.stationd(&[packetd.tnc(), programs, station.to_packetctl()].concat());
+    let reaches_the_node = |stations: &Stations| {
+        stations.call_until(
+            &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
+            "N7LEM > ",
+            "over ax25",
+            Duration::from_secs(60),
+        )
+    };
+    reaches_the_node(&stations);
+
+    let running = |stations: &Stations, name| support::pids(&stations.stationds[0], name);
+    let first = running(&stations, "packetd");
+    assert_eq!(first.len(), 1);
+    support::kill(first[0]).unwrap();
+    reaches_the_node(&stations);
+    assert_eq!(running(&stations, "packetd").len(), 2);
+
+    let started: Vec<(&str, i32)> = ["axinetd", "packetd", "userd", "messagesd", "chatd"]
+        .into_iter()
+        .flat_map(|name| running(&stations, name).into_iter().map(move |pid| (name, pid)))
+        .collect();
+    assert_eq!(started.len(), 6, "{started:?}");
+    let stationd = stations.stationds.remove(0);
+    stationd.sigterm();
+    let output = stationd.wait_exit(Duration::from_secs(60));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let left: Vec<_> = started.into_iter().filter(|(_, pid)| is_running(*pid)).collect();
+    assert_eq!(left, []);
 }
 
 const ABTP_PASSWORD: &str = "n7lem-at-vk2dot";

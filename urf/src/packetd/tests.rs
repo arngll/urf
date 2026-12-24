@@ -12,7 +12,7 @@ use crate::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use crate::packet::double::{
-    Double, Recorder, connection, serve_at, serve_control, serve_descriptors,
+    Double, Recorder, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
 use crate::packet::{Handed, Rung};
 use crate::session::Ringing;
@@ -63,6 +63,10 @@ async fn serving(double: Double) -> (tempfile::TempDir, Sockets) {
 
 async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
     let (dir, sockets) = serving(double).await;
+    (dir, bringing_up(sockets))
+}
+
+fn bringing_up(sockets: Sockets) -> Protocol {
     let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
     let destinations = crate::session::Destinations::from_config(&config).unwrap();
@@ -70,8 +74,7 @@ async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
     let listeners = Listeners::new(&config.station.id, node, &destinations);
     let identity = identity(&config, &listeners);
     let monitor = broadcast::channel(4).0;
-    let protocol = Protocol::bring_up(sockets, listeners, identity, monitor);
-    (dir, protocol)
+    Protocol::bring_up(sockets, listeners, identity, monitor)
 }
 
 async fn stepped(packetd: &Recorder, last: &str, times: usize) -> Vec<&'static str> {
@@ -125,6 +128,78 @@ async fn a_packetd_that_restarts_is_brought_up_by_the_same_steps_again() {
     packetd.end_registration();
     let steps = stepped(&packetd, "start_ports", 2).await;
     assert_eq!(steps, [BROUGHT_UP, BROUGHT_UP].concat());
+}
+
+fn quiet() -> (Double, Recorder) {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    (double, packetd)
+}
+
+async fn sockets_at(dir: &std::path::Path) -> (tokio::net::TcpListener, Sockets) {
+    let socket = |name| crate::dial::SocketPath::new(dir.join(name)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sockets = Sockets {
+        control: socket("control.sock"),
+        clients: listener.local_addr().unwrap().into(),
+        descriptors: Some(socket("descriptors.sock")),
+    };
+    (listener, sockets)
+}
+
+fn bound(packetd: &Recorder) -> Vec<String> {
+    let mut binds: Vec<_> = packetd.binds().iter().map(|bind| format!("{bind:?}")).collect();
+    binds.sort();
+    binds
+}
+
+async fn serve_all(double: Double, listener: std::net::TcpListener, sockets: Sockets) {
+    listener.set_nonblocking(true).unwrap();
+    serve_descriptors(double.clone(), &sockets.descriptors.unwrap());
+    serve_on(double.clone(), tokio::net::TcpListener::from_std(listener).unwrap());
+    serve_control(double, &sockets.control).await;
+}
+
+#[tokio::test]
+async fn a_packetd_that_dies_and_is_started_again_is_given_the_identity_and_the_listeners_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (listener, sockets) = sockets_at(dir.path()).await;
+    let listener = listener.into_std().unwrap();
+    let protocol = bringing_up(sockets.clone());
+    protocol.listen(Arc::new(NobodyHome));
+
+    let (double, first) = quiet();
+    let process = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    process.spawn(serve_all(double, listener.try_clone().unwrap(), sockets.clone()));
+    assert_eq!(stepped(&first, "start_ports", 1).await, BROUGHT_UP);
+    process.shutdown_background();
+
+    let (double, second) = quiet();
+    serve_all(double, listener, sockets).await;
+    assert_eq!(stepped(&second, "start_ports", 1).await, BROUGHT_UP);
+    assert_eq!(second.configures(), first.configures());
+    assert_eq!(bound(&second), bound(&first));
+}
+
+#[tokio::test]
+async fn packetd_is_serving_clients_only_once_it_has_been_brought_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (listener, sockets) = sockets_at(dir.path()).await;
+    let protocol = bringing_up(sockets.clone());
+    let mut serving = Box::pin(protocol.serving_clients());
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut serving).await;
+    assert!(early.is_err(), "packetd is not running yet");
+    let (double, packetd) = quiet();
+    serve_all(double, listener.into_std().unwrap(), sockets).await;
+    soon(serving).await;
+    assert_eq!(packetd.steps(), ["configure", "serve_clients", "register"]);
+}
+
+#[tokio::test]
+async fn a_station_with_no_packetd_never_has_one_serving_clients() {
+    let serving = Protocol::none().serving_clients();
+    assert!(tokio::time::timeout(Duration::from_millis(50), serving).await.is_err());
 }
 
 #[tokio::test]
