@@ -1412,7 +1412,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "modem"
+name = "modem-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -2567,7 +2567,7 @@ dependencies = [
  "kdl",
  "linux-embedded-hal",
  "loom",
- "modem",
+ "modem-api",
  "opentelemetry",
  "opentelemetry_sdk",
  "serialport",
@@ -2912,6 +2912,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "twaudio"
 version = "0.1.0"
 dependencies = [
+ "alsa",
  "cpal",
  "loom",
  "ringbuf",
@@ -2936,7 +2937,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "labrador-ldpc",
- "modem",
+ "modem-api",
  "num-complex",
  "num-traits",
  "pulp",
@@ -2983,6 +2984,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "bitfield-struct",
+ "bitflags 2.13.2",
  "bytes",
  "jiff",
  "kdl",
