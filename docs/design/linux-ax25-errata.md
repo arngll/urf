@@ -755,9 +755,11 @@ Against a Linux neighbor the only cost is that the clear packetd sends
 for a stray confirmation is itself never confirmed, so the channel is
 held for the whole of T3.  A neighbor of the
 kind the kernel's comment describes would answer packetd's confirmation
-of a stray CLEAR REQUEST with another CLEAR REQUEST, and the endless
-exchange that Linux avoids would then run between that neighbor and
-packetd.  This was not tried, and it remains an open issue in packetd.
+of a stray CLEAR REQUEST with another CLEAR REQUEST.  packetd ends that
+exchange by confirming at most two CLEAR REQUESTs in a row on a channel
+with no call.  It drops the ones after them until another packet comes on
+the channel or a call is placed on it.  packetd's unit tests check this
+with a simulated neighbor; it was not tried with a kernel of that kind.
 
 **To reproduce.**  Send a CLEAR REQUEST to a Linux node on a channel
 that has no call.  Nothing comes back.  The test
