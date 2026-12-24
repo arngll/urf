@@ -1806,6 +1806,16 @@ fn the_ftp_block_is_parsed_on_its_own() {
 }
 
 #[test]
+fn a_passive_port_range_whose_first_port_is_above_its_last_is_refused() {
+    let doc: KdlDocument =
+        "address tcp \"127.0.0.1\" 8021\npassive_ports 60100 60000".parse().unwrap();
+    assert_eq!(
+        config::FtpConfig::parse(&doc).unwrap_err().to_string(),
+        "invalid value for passive_ports: '60100 60000' (the first port is above the last)"
+    );
+}
+
+#[test]
 fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
     let relay = |text: &str| config::RelayConfig::parse(&text.parse().unwrap()).unwrap();
     let plain = relay("address tcp \"127.0.0.1\" 8772").unwrap();
