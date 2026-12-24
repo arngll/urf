@@ -43,6 +43,28 @@ fn a_call_that_nothing_answers_is_an_error_when_its_time_is_up() {
     assert!((within..BOUND).contains(&asked.elapsed()), "{:?}", asked.elapsed());
 }
 
+#[tokio::test]
+async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_in_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messagesd");
+    let within = Duration::from_millis(200);
+    let client = Client::at_within(&Address::Unix(path.clone()), within).unwrap();
+    let forward = client.forward(&[]);
+    let asked = Instant::now();
+    let error = forward.route_pending().await.unwrap_err().to_string();
+    assert!(error.starts_with("forward: messagesd: "), "{error}");
+    assert!(forward.place_calls().await.is_err());
+
+    let _silent = UnixListener::bind(&path).unwrap();
+    let client = Client::at_within(&Address::Unix(path), within).unwrap();
+    let forward = client.forward(&[]);
+    assert_eq!(
+        forward.run_housekeeping().await.unwrap_err().to_string(),
+        "forward: messagesd: no reply within 200ms"
+    );
+    assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
+}
+
 #[test]
 fn the_calls_after_a_restart_reach_the_new_messagesd() {
     let dir = tempfile::tempdir().unwrap();

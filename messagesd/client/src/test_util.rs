@@ -33,22 +33,24 @@ pub fn recording_forward(
         while let Some(command) = rx.recv().await {
             match command {
                 Command::Offer { reply, .. } => {
-                    let _ = reply.send(offer.and_then(urf::mail::fbb::sid::parse_sid).map(|sid| {
-                        urf::mail::fbb::sid::Offer {
-                            sid,
-                            open_for: std::time::Duration::from_secs(120),
-                        }
-                    }));
+                    let _ =
+                        reply.send(Ok(offer.and_then(urf::mail::fbb::sid::parse_sid).map(|sid| {
+                            urf::mail::fbb::sid::Offer {
+                                sid,
+                                open_for: std::time::Duration::from_secs(120),
+                            }
+                        })));
                 }
                 Command::Dispositions { proposals, reply } => {
-                    let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
+                    let _ = reply.send(Ok(vec![Disposition::Accept; proposals.len()]));
                 }
                 Command::ReceiveMessage { delivery, reply } => {
                     let _ = reply.send(store(&delivery));
                     recorded.delivered.push(delivery);
                 }
-                Command::ConfirmSent { msg_id, remote } => {
-                    recorded.confirmed.push((msg_id, remote))
+                Command::ConfirmSent { msg_id, remote, reply } => {
+                    recorded.confirmed.push((msg_id, remote));
+                    let _ = reply.send(Ok(()));
                 }
                 Command::TxQueue { reply, .. } => {
                     let _ = reply.send(Ok(Vec::new()));
@@ -57,11 +59,10 @@ pub fn recording_forward(
                     let _ = reply.send(Ok(None));
                 }
                 Command::RoutePending { reply } => {
-                    let _ = reply.send(0);
+                    let _ = reply.send(Ok(0));
                 }
-                Command::Reached { .. } => {}
-                Command::SessionEnded { reply, .. } => {
-                    let _ = reply.send(());
+                Command::Reached { reply, .. } | Command::SessionEnded { reply, .. } => {
+                    let _ = reply.send(Ok(()));
                 }
                 other => panic!("unexpected {other:?}"),
             }

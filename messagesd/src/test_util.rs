@@ -2,13 +2,17 @@
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::time::Duration;
 
-use messagesd_client::delivery::{Accepted, Taking};
+use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
+use urf::config::MailConfig;
 use urf::test_util::serving::{self, Listening};
 use urf::test_util::{NOW, test_call};
 use urf::types::station;
+use urf::types::time::Clock;
 
+use crate::Station;
 use crate::store::Stores;
 
 pub mod bbs;
@@ -16,6 +20,33 @@ pub mod bbs;
 pub struct Served {
     pub client: Client,
     pub stores: Stores,
+}
+
+pub fn stores() -> Stores {
+    stores_at(&test_call())
+}
+
+pub fn stores_at(bbs: &station::Id) -> Stores {
+    opened(Path::new(":memory:"), bbs)
+}
+
+fn opened(storage: &Path, bbs: &station::Id) -> Stores {
+    Stores::open(storage, bbs).expect("the stores")
+}
+
+pub fn absent_users() -> userd_client::Client {
+    let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+    userd_client::Client::at_within(&nowhere, Duration::from_millis(100)).expect("a client")
+}
+
+pub fn station(bbs: &station::Id) -> Station {
+    Station {
+        id: *bbs,
+        mail: None,
+        packet_logs: None,
+        users: absent_users(),
+        clock: Clock::fixed(NOW),
+    }
 }
 
 pub fn served() -> Served {
@@ -27,22 +58,30 @@ pub fn served_at(bbs: &station::Id) -> Served {
 }
 
 pub fn served_in(storage: &Path, bbs: &station::Id) -> Served {
-    let stores = Stores::open(storage, bbs).expect("the stores");
-    let client = Client::over(serve(stores.clone())).expect("a client over the socket");
+    served_as(opened(storage, bbs), station(bbs))
+}
+
+pub fn served_with(mail: MailConfig) -> Served {
+    served_as(stores(), Station { mail: Some(mail), ..station(&test_call()) })
+}
+
+pub fn served_as(stores: Stores, station: Station) -> Served {
+    let client = Client::over(serve(stores.clone(), station)).expect("a client over the socket");
     Served { client, stores }
 }
 
 pub fn socket() -> UnixStream {
-    serve(Stores::open(Path::new(":memory:"), &test_call()).expect("stores in memory"))
+    serve(stores(), station(&test_call()))
 }
 
-fn serve(stores: Stores) -> UnixStream {
-    serving::over_a_pair("messagesd", || crate::router(stores))
+fn serve(stores: Stores, station: Station) -> UnixStream {
+    serving::over_a_pair("messagesd", || crate::router(stores, station).expect("a router"))
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
-    let stores = Stores::open(storage, &test_call()).expect("stores in the directory");
-    Listening::on("messagesd", listener, || crate::router(stores))
+    let stores = opened(storage, &test_call());
+    let station = station(&test_call());
+    Listening::on("messagesd", listener, || crate::router(stores, station).expect("a router"))
 }
 
 pub struct TestStation {
@@ -67,7 +106,14 @@ pub fn spawn_station_with_config(
     config: urf::config::Config,
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
     let (station, shutdown) = userd::test_util::spawn_station_with_config(config);
-    let Served { client, stores } = served_at(&station.my_id);
+    let Served { client, stores } = served_as(
+        stores_at(&station.my_id),
+        Station {
+            mail: station.config.mail().cloned(),
+            users: station.users.clone(),
+            ..self::station(&station.my_id)
+        },
+    );
     (TestStation { station, messagesd: client, store: stores }, shutdown)
 }
 
@@ -75,12 +121,7 @@ pub fn stored(
     messages: &message::Handle,
     delivery: urf::mail::Delivery,
 ) -> Result<urf::types::message::Id, messagesd_client::forward::Rejection> {
-    let taking = Taking {
-        store: messages,
-        filters: &urf::config::MailFilterConfig::default(),
-        sysop: &urf::mail::sysop::Address::Mailbox,
-    };
-    taking.accept(delivery, None, NOW).map(Accepted::id)
+    messages.submit(delivery).map(Accepted::id)
 }
 
 pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
@@ -93,7 +134,7 @@ pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Han
                     let _ = reply.send(stored(&messages, delivery));
                 }
                 messagesd_client::forward::Command::RoutePending { reply } => {
-                    let _ = reply.send(0);
+                    let _ = reply.send(Ok(0));
                 }
                 _ => {}
             }

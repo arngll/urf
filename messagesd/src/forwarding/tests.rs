@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::mail::housekeeping::PacketLogs;
+use crate::housekeeping::PacketLogs;
+use crate::test_util::stores_at;
 use jiff::SignedDuration;
-use messagesd::test_util::served_at;
+use std::time::Duration;
 use tempfile::TempDir;
+use urf::config::MailFilterConfig;
 use urf::config::ReverseForwarding;
-use urf::config::TimeBand;
 use urf::types::station;
 
 fn id(s: &str) -> station::Id {
@@ -57,58 +58,6 @@ fn ts(secs: i64) -> Timestamp {
 }
 
 #[test]
-fn timer_countdown() {
-    let partners = vec![make_partner("W1AW", 120), make_partner("VK2DOT", 60)];
-    let mut forwarding = Forwarding::new(partners, id("TEST"));
-
-    // After 30s, nothing fires
-    let ready = forwarding.timer_tick(Duration::from_secs(30), ts(0));
-    assert!(ready.is_empty());
-
-    // After another 30s (total 60s), VK2DOT fires
-    let ready = forwarding.timer_tick(Duration::from_secs(30), ts(0));
-    assert_eq!(ready, vec![id("VK2DOT")]);
-
-    // After another 60s (total 120s), both fire (VK2DOT again, W1AW first time)
-    let ready = forwarding.timer_tick(Duration::from_secs(60), ts(0));
-    assert_eq!(ready, vec![id("W1AW"), id("VK2DOT")]);
-}
-
-#[test]
-fn a_partner_is_called_only_inside_its_time_bands() {
-    let mut partner = make_partner("W1AW", 60);
-    partner.fwd_times = vec![TimeBand::parse("0800-1000").unwrap()];
-    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
-    let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
-
-    assert_eq!(
-        forwarding.timer_tick(Duration::from_secs(60), at("07:59")),
-        Vec::<station::Id>::new()
-    );
-    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("08:00")), vec![id("W1AW")]);
-    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("10:00")), vec![id("W1AW")]);
-    assert_eq!(
-        forwarding.timer_tick(Duration::from_secs(60), at("10:01")),
-        Vec::<station::Id>::new()
-    );
-}
-
-#[test]
-fn a_time_band_may_pass_midnight() {
-    let mut partner = make_partner("W1AW", 60);
-    partner.fwd_times = vec![TimeBand::parse("2200-0200").unwrap()];
-    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
-    let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
-
-    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("23:00")), vec![id("W1AW")]);
-    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("01:30")), vec![id("W1AW")]);
-    assert_eq!(
-        forwarding.timer_tick(Duration::from_secs(60), at("12:00")),
-        Vec::<station::Id>::new()
-    );
-}
-
-#[test]
 fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_reached_it() {
     let mut partner = make_partner("W1AW", 60);
     partner.reverse = Some(ReverseForwarding { interval: Some(Duration::from_secs(3600)) });
@@ -129,7 +78,7 @@ fn a_partner_without_reverse_flag_is_never_due_a_reverse_call() {
 
 #[test]
 fn route_new_message_sets_needed() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let mut p0 = make_partner("W1AW", 60);
     p0.ha_patterns = vec!["WW".into()];
@@ -151,16 +100,15 @@ fn route_new_message_sets_needed() {
 
 #[test]
 fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let partner = ForwardRemoteConfig {
         enabled: false,
         to_calls: vec!["VK2DOT".into()],
         reverse: Some(ReverseForwarding { interval: None }),
         ..make_partner("W1AW", 60)
     };
-    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
+    let forwarding = Forwarding::new(vec![partner], id("TEST"));
 
-    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), ts(0)), Vec::<station::Id>::new());
     assert!(!forwarding.reverse_due(&id("W1AW"), ts(1000)));
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
@@ -180,7 +128,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW", 60) }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
@@ -203,7 +151,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW-1", 60) }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
@@ -223,7 +171,7 @@ fn build_tx_queue_reads_bodies() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
@@ -251,11 +199,11 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
             ..Default::default()
         },
     );
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let mut hdr = make_message("VK2DOT", "W1AW", message::Type::Personal);
     hdr.created = "2026-09-26T14:32:59Z".parse().unwrap();
     let msg_id = store.create_message(hdr, "Hello\n").unwrap();
-    store.enqueue_for_remotes(msg_id, &[id("W1AW")], ts(0)).unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
     let body =
@@ -267,13 +215,12 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
 #[test]
 fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
-    let served = served_at(&id("KZ2X"));
-    let store = served.client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
     forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
-    served.stores.messages.drop_body_for_tests(msg_id).unwrap();
+    store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
         forwarding.build_tx_queue(&id("W1AW"), &store),
         Err(StoreError::NotFound(id)) if id == msg_id
@@ -285,7 +232,7 @@ fn build_tx_queue_skips_killed() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
@@ -304,7 +251,7 @@ fn confirm_sent_clears_pending() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
@@ -320,7 +267,7 @@ fn confirm_sent_clears_pending() {
 
 fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, String)>) {
     let forwarding = Forwarding::new(vec![], id("AB8PA"));
-    let store = served_at(&id("AB8PA")).client.messages;
+    let store = stores_at(&id("AB8PA")).messages;
     let id = forwarding
         .receive_message(
             delivery(
@@ -410,8 +357,8 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
     let mut config = urf::test_util::test_config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
-    let forwarding = Forwarding::from_station_config(&config, id("AB8PA"));
-    let store = served_at(&id("AB8PA")).client.messages;
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("AB8PA"));
+    let store = stores_at(&id("AB8PA")).messages;
     let received = |r_line: &str, bid: &str| {
         let id = forwarding
             .receive_message(
@@ -439,8 +386,8 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
     let mut config = urf::test_util::test_config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
-    let forwarding = Forwarding::from_station_config(&config, id("N7LEM"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
+    let store = stores_at(&id("KZ2X")).messages;
 
     let id = forwarding
         .receive_message(
@@ -467,8 +414,8 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
-    let forwarding = Forwarding::from_station_config(&config, id("N7LEM"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
+    let store = stores_at(&id("KZ2X")).messages;
 
     let id = forwarding
         .receive_message(
@@ -502,7 +449,7 @@ fn receive_message_creates_in_store() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let id = forwarding
         .receive_message(
             delivery(
@@ -529,7 +476,7 @@ fn receive_message_creates_in_store() {
 #[test]
 fn a_known_bid_is_declined_and_the_rest_accepted() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "KNOWN", "Weather", b"data"),
@@ -559,7 +506,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
 #[test]
 fn a_message_entered_here_and_proposed_back_is_declined() {
     let forwarding = Forwarding::new(vec![], id("KZ2X"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     store.create_message(make_message("VK2DOT", "", message::Type::Personal), "a").unwrap();
     let back = Proposal::Message(proposal::Message {
         format: Kind::Binary,
@@ -579,9 +526,8 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
 #[test]
 fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let served = served_at(&id("KZ2X"));
-    let store = served.client.messages;
-    served.stores.messages.forget_bids_for_tests().unwrap();
+    let store = stores_at(&id("KZ2X")).messages;
+    store.forget_bids_for_tests().unwrap();
     let proposal = |bid: &str| {
         Proposal::Message(proposal::Message {
             format: Kind::Binary,
@@ -604,7 +550,7 @@ fn receive_message_bid_dedup() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather", b"data"),
@@ -627,7 +573,7 @@ fn receive_message_bid_dedup() {
 
 #[test]
 fn routing_names_the_partners_a_message_was_queued_for() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let mut partner = make_partner("W1AW", 60);
     partner.to_calls = vec!["N7LEM".into()];
     let forwarding = Forwarding::new(vec![partner, make_partner("VK2DOT", 60)], id("TEST"));
@@ -643,14 +589,8 @@ fn routing_names_the_partners_a_message_was_queued_for() {
 }
 
 #[test]
-fn no_remotes_returns_empty() {
-    let forwarding = Forwarding::new(vec![], id("TEST"));
-    assert_eq!(forwarding.remote_count(), 0);
-}
-
-#[test]
 fn the_partners_are_listed_in_order_with_what_waits_for_them() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 120)];
     let forwarding = Forwarding::new(partners, id("TEST"));
     let listed: Vec<(station::Id, usize)> = forwarding
@@ -667,7 +607,7 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
 fn route_new_message_with_wp_fallback() {
     use urf::types::wp;
 
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let mut p0 = make_partner("W1AW", 60);
     p0.at_calls = vec!["RELAY".parse().unwrap()];
@@ -696,7 +636,7 @@ fn route_new_message_with_wp_fallback() {
 
 #[test]
 fn route_new_message_without_wp_no_match() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let mut p0 = make_partner("W1AW", 60);
     p0.at_calls = vec!["RELAY".parse().unwrap()];
@@ -717,14 +657,14 @@ fn route_new_message_without_wp_no_match() {
 fn run_housekeeping_expires_old_messages() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     // Create an old personal message
     let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000); // very old
     let msg_id = store.create_message(hdr, "old msg").unwrap();
 
-    store.enqueue_for_remotes(msg_id, &[id("W1AW")], ts(0)).unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let config = HousekeepingConfig {
         personal: SignedDuration::from_secs(5000),
@@ -745,7 +685,7 @@ fn run_housekeeping_expires_old_messages() {
 #[test]
 fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
     let dir = TempDir::new().unwrap();
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let forwarding = Forwarding::new(vec![], id("TEST"));
     let now = ts(20 * 86_400);
     let logs = dir.path().join("logs");
@@ -782,11 +722,11 @@ fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
 #[test]
 fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000);
     let queued = store.create_message(hdr.clone(), "queued").unwrap();
-    store.enqueue_for_remotes(queued, &[id("W1AW")], ts(0)).unwrap();
+    store.enqueue_for_remotes(queued, vec![id("W1AW")], ts(0)).unwrap();
     let unread = store.create_message(hdr, "unread").unwrap();
     let config =
         HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
@@ -805,7 +745,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
 #[test]
 fn run_housekeeping_keeps_young() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(99_000); // recent
@@ -826,7 +766,7 @@ fn run_housekeeping_keeps_young() {
 #[test]
 fn run_housekeeping_expires_bids() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     // Manually insert old BIDs
     let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
@@ -855,7 +795,7 @@ fn run_housekeeping_expires_bids() {
 #[test]
 fn run_housekeeping_empty_store() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let config = HousekeepingConfig::default();
     let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
@@ -867,7 +807,7 @@ fn run_housekeeping_empty_store() {
 #[test]
 fn run_housekeeping_mixed_types() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     // Old bulletin (should expire)
     let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
@@ -905,7 +845,7 @@ fn run_housekeeping_mixed_types() {
 #[test]
 fn auto_generate_bid() {
     let forwarding = Forwarding::new(vec![], id("KZ2X"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let hdr = urf::test_util::new_message(
         message::Type::Personal,
         "N7LEM",
@@ -915,7 +855,7 @@ fn auto_generate_bid() {
     );
     let msg_id = store.create_message(hdr, "hello").unwrap();
 
-    store.enqueue_for_remotes(msg_id, &[id("W1AW")], ts(0)).unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");
     let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
@@ -941,9 +881,9 @@ fn remote_config_access() {
 
 #[test]
 fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
     let mut forwarding = Forwarding::new(Vec::new(), id("N7LEM"));
-    forwarding.filters = MailFilterConfig {
+    forwarding.rules.filters = MailFilterConfig {
         rej_from: vec!["W1AW".into()],
         fbb_filters: vec![urf::config::FbbFilterConfig {
             action: FilterResult::Reject,
@@ -986,7 +926,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
 #[test]
 fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to() {
     let forwarding = Forwarding::new(Vec::new(), id("N7LEM"));
-    let store = served_at(&id("KZ2X")).client.messages;
+    let store = stores_at(&id("KZ2X")).messages;
 
     let mut unread = make_message("VK2DOT", "NOAM", message::Type::Personal);
     unread.from = "K1ABC".into();
@@ -1038,4 +978,23 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
         (4, 0),
         "SYSTEM's own notices expire without being reported on"
     );
+}
+
+#[test]
+fn a_partners_queue_is_due_when_a_message_can_be_sent_or_a_reverse_call_is_owed() {
+    let store = stores_at(&id("KZ2X")).messages;
+    let calling = |call: &str, reverse| ForwardRemoteConfig { reverse, ..make_partner(call, 60) };
+    let partners =
+        vec![calling("W1AW", None), calling("VK2DOT", Some(ReverseForwarding { interval: None }))];
+    let forwarding = Forwarding::new(partners, id("TEST"));
+    let due = |call: &str| forwarding.is_due(&id(call), &store, ts(1000)).unwrap();
+    assert_eq!((due("W1AW"), due("VK2DOT"), due("K1ABC")), (false, true, false));
+
+    let held = message::New { held: true, ..make_message("WX", "WW", message::Type::Bulletin) };
+    let held = store.create_message(held, "wx data").unwrap();
+    store.enqueue_for_remotes(held, vec![id("W1AW")], ts(0)).unwrap();
+    assert!(!due("W1AW"), "a held message waits for the sysop");
+
+    store.unhold_message(held).unwrap();
+    assert!(due("W1AW"));
 }

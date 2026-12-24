@@ -398,7 +398,8 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let config = Arc::new(station_config(me, peer, forwarding));
-    let messagesd = messagesd::test_util::served_at(&me).client;
+    let messagesd::test_util::Served { client: messagesd, stores } =
+        messagesd::test_util::served_at(&me);
     let users = users(air, peer, forwarding, n).await;
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
@@ -410,22 +411,38 @@ async fn station(
     });
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
-    let forward = crate::forward::task::spawn_forward_task(
-        crate::forward::task::Setup {
+    let partners = vec![partner(&peer, forwarding)];
+    let forward = messagesd::forward::spawn(messagesd::forward::Setup::of(
+        messagesd::Station {
+            id: me,
+            mail: config.mail().cloned(),
+            packet_logs: None,
+            users: users.clone(),
             clock: clock.clone(),
-            forwarding: crate::mail::Forwarding::from_station_config(&config, me),
-            housekeeping: crate::mail::HousekeepingConfig::default(),
-            profiles: users.profiles,
-            wp: users.wp,
-            messagesd: messagesd.clone(),
-            autofwd: urf::config::AutofwdConfig::default(),
-            maint_interval: None,
+        },
+        stores,
+    ));
+    crate::forward::calls::spawn(
+        crate::forward::calls::Setup {
+            forward: forward.clone(),
+            partners: partners.clone(),
             packet: packet.clone(),
             my_id: me,
-            wp_config: None,
+            clock: clock.clone(),
             rng: draws(air.seed, CONNECTS, n + 100),
         },
         cancel.child_token(),
+    );
+    crate::forward::schedule::spawn(
+        crate::forward::schedule::Setup {
+            forward: forward.clone(),
+            hadr: messagesd.hadr.clone(),
+            partners,
+            maint_interval: None,
+            packet,
+            clock,
+        },
+        &cancel,
     );
     let router: Arc<dyn Router> =
         Arc::new(Answerer { me, abtp: abtp_id(&me), forward: forward.clone(), auth: users.auth });

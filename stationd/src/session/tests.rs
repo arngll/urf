@@ -19,7 +19,6 @@ fn manager(sessions: Sessions) -> Manager {
         "/nonexistent/station.kdl".into(),
         sessions,
         Directory::default(),
-        None,
         Duration::from_secs(1),
     )
 }

@@ -2076,6 +2076,44 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
 }
 
 #[test]
+fn messagesd_is_given_the_rules_of_the_bbs_and_none_of_its_listeners() {
+    let kdl = r#"
+station { id "N7LEM-1"; storage "/var/lib/urf" }
+services {
+    bbs {
+        operator "N7LEM-5"
+        address ax25 "N7LEM-2"
+        smtp { address tcp "127.0.0.1" 2525; }
+        beacon { every 600 }
+        maint { packet_log_days 14 }
+        filters { rej_to { - "SPAM"; }; }
+        forward_remote {
+            id "VK2DOT"
+            fwd_interval 600
+            at_calls { - "WW"; }
+        }
+    }
+}
+"#;
+    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let stanza: KdlDocument = config.messagesd_stanza().parse().unwrap();
+    let settings = stanza.get("messagesd").unwrap().children().unwrap();
+    let logs = config.storage.data_dir.to_str().unwrap();
+    assert_eq!(settings.get_arg("packet_logs").unwrap().as_string(), Some(logs));
+
+    let given = MailConfig::parse(settings.get("bbs").unwrap().children().unwrap()).unwrap();
+    let configured = config.mail().unwrap();
+    assert_eq!(given.forward_remotes, configured.forward_remotes);
+    assert_eq!(given.filters, configured.filters);
+    assert_eq!(given.maint, configured.maint);
+    assert_eq!(given.lifetimes, configured.lifetimes);
+    assert_eq!(
+        (given.operator, given.address, given.listeners, given.beacon),
+        (None, Vec::new(), config::Listeners::default(), None)
+    );
+}
+
+#[test]
 fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conference_configured() {
     let given = |kdl: &str| {
         let mut config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();

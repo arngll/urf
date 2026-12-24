@@ -802,9 +802,9 @@ mod tests {
             let mut asked = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    messagesd_client::forward::Command::IsPartner { remote, reply } => {
+                    messagesd_client::forward::Command::Offer { remote, reply } => {
                         asked.push(remote.to_string());
-                        let _ = reply.send(false);
+                        let _ = reply.send(Ok(None));
                     }
                     other => panic!("unexpected {other:?}"),
                 }

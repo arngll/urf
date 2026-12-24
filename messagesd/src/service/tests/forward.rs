@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: ISC
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use messages_api::v1;
+use messagesd_client::Client;
+use messagesd_client::delivery::Accepted;
+use messagesd_client::forward::{Called, Command, Handle, Rejection};
+use tokio::sync::mpsc;
+use tonic::Request;
+use urf::config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
+use urf::mail::Delivery;
+use urf::mail::fbb::proposal::{Disposition, Proposal};
+use urf::mail::session::TxEntry;
+use urf::test_util::serving;
+use urf::types::fwd_history::Outcome;
+use urf::types::time::Clock;
+use urf::types::{message, station};
+
+use super::{Raw, raw, refused};
+use crate::service::Taking;
+use crate::test_util::{Served, served, served_with, stores};
+
+fn id(text: &str) -> station::Id {
+    station::Id::parse(text).unwrap()
+}
+
+fn delivery(bid: &str) -> Delivery {
+    Delivery {
+        msg_type: message::Type::Personal,
+        from: "VK2DOT".into(),
+        dst: message::Columns { to: "N7LEM".into(), at: "WW".into() }.into(),
+        bid: message::Bid::new(bid),
+        subject: "Hello".into(),
+        body: Bytes::from_static(b"body"),
+        attachments: Vec::new(),
+    }
+}
+
+fn entry() -> TxEntry {
+    let mut entry = urf::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain");
+    entry.proposal.header.msg_type = message::Type::Bulletin;
+    entry.proposal.header.at_bbs = message::At::new("WW");
+    entry.subject = "Rain".into();
+    entry
+}
+
+async fn schedule(mut commands: mpsc::Receiver<Command>, log: mpsc::UnboundedSender<String>) {
+    let heard = &log;
+    while let Some(command) = commands.recv().await {
+        match command {
+            Command::ReceiveMessage { delivery, reply } => {
+                let _ =
+                    heard.send(format!("receive {:?} {:?}", delivery.bid, delivery.dst.columns()));
+                let answer = match delivery.bid.as_ref().map(message::Bid::as_str) {
+                    Some("1_VK2DOT") => Ok(message::Id(3)),
+                    _ => Err(Rejection::DuplicateBid(delivery.bid.clone().unwrap())),
+                };
+                let _ = reply.send(answer);
+            }
+            Command::Dispositions { proposals, reply } => {
+                let _ = heard.send(format!("dispositions {}", proposals.len()));
+                let _ = reply.send(Ok(vec![Disposition::Accept, Disposition::Restart(512)]));
+            }
+            Command::TxQueue { remote, reply } => {
+                let _ = heard.send(format!("queue {remote}"));
+                let _ = reply.send(Ok(vec![entry()]));
+            }
+            Command::SessionEnded { remote, destinations, outcome, reply } => {
+                let _ = heard.send(format!("ended {remote} {destinations:?} {outcome:?}"));
+                let _ = reply.send(Ok(()));
+            }
+            Command::ConfirmSent { msg_id, remote, reply } => {
+                let _ = heard.send(format!("sent {msg_id} {remote}"));
+                let _ = reply.send(Ok(()));
+            }
+            _ => {
+                let _ = heard.send("other".into());
+            }
+        }
+    }
+}
+
+fn client_of(commands: mpsc::Sender<Command>) -> Client {
+    let stores = stores();
+    let taking = Taking {
+        store: stores.messages.clone(),
+        rules: Arc::default(),
+        clock: Clock::fixed(super::NOW),
+    };
+    let socket = serving::over_a_pair("messagesd", || {
+        crate::service::router(stores, taking, Handle::new(commands))
+    });
+    Client::over(socket).unwrap()
+}
+
+#[tokio::test]
+async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
+    let (commands, received) = mpsc::channel(4);
+    let (log, mut logged) = mpsc::unbounded_channel();
+    tokio::spawn(schedule(received, log));
+    let client = client_of(commands);
+    let forward = client.forward(&[]);
+
+    assert_eq!(forward.receive_message(delivery("1_VK2DOT")).await.unwrap(), message::Id(3));
+    let refused = forward.receive_message(delivery("2_VK2DOT")).await.unwrap_err();
+    assert_eq!(refused.to_string(), "forward: duplicate BID: 2_VK2DOT");
+    let proposals = vec![
+        Proposal::Message(entry().proposal),
+        Proposal::Encapsulated {
+            bid: message::Bid::new("8_N7LEM").unwrap(),
+            size: 9,
+            compressed_size: 5,
+        },
+    ];
+    assert_eq!(
+        forward.dispositions(proposals).await.unwrap(),
+        [Disposition::Accept, Disposition::Restart(512)]
+    );
+    assert_eq!(forward.tx_queue(&id("VK2DOT")).await.unwrap(), [entry()]);
+    forward.confirm_sent(message::Id(7), id("VK2DOT")).await.unwrap();
+    let outcome = Outcome::Delivered { rtt: std::time::Duration::from_secs(2), bytes: 4 };
+    forward
+        .session_ended(&id("VK2DOT"), vec![message::At::new("WW").unwrap()], outcome)
+        .await
+        .unwrap();
+    let mut heard = Vec::new();
+    while let Ok(line) = logged.try_recv() {
+        heard.push(line);
+    }
+    assert_eq!(
+        heard,
+        [
+            "receive Some(Bid(\"1_VK2DOT\")) Columns { to: \"N7LEM\", at: \"WW\" }",
+            "receive Some(Bid(\"2_VK2DOT\")) Columns { to: \"N7LEM\", at: \"WW\" }",
+            "dispositions 2",
+            "queue VK2DOT",
+            "sent 7 VK2DOT",
+            "ended VK2DOT [At(\"WW\")] Delivered { rtt: 2s, bytes: 4 }",
+        ]
+    );
+}
+
+fn w1aw_1() -> ForwardRemoteConfig {
+    ForwardRemoteConfig {
+        to_calls: vec!["VK2DOT".into()],
+        ..ForwardRemoteConfig::new(id("W1AW-1"))
+    }
+}
+
+fn with_a_partner() -> (Served, Handle) {
+    let partners = vec![w1aw_1()];
+    let served =
+        served_with(MailConfig { forward_remotes: partners.clone(), ..Default::default() });
+    let forward = served.client.forward(&partners);
+    (served, forward)
+}
+
+#[tokio::test]
+async fn a_partner_is_listed_with_its_block_and_what_waits_whichever_ssid_it_calls_from() {
+    let (served, forward) = with_a_partner();
+    let sent = message::New { bid: None, ..super::note("VK2DOT", "Lunch") };
+    let sent = served.stores.messages.create_message(sent, "noon").unwrap();
+    assert_eq!(forward.route_pending().await.unwrap(), 1);
+
+    let partner = forward.partner(&id("W1AW")).await.unwrap().expect("a partner");
+    assert_eq!((&*partner.config, partner.queued), (&w1aw_1(), 1));
+    assert_eq!(forward.partners().await.unwrap(), [(id("W1AW-1"), partner)]);
+    assert_eq!(forward.partner(&id("K1ABC")).await.unwrap(), None);
+    assert!(forward.is_partner(&id("W1AW")).await.unwrap());
+    assert!(!forward.is_partner(&id("K1ABC")).await.unwrap());
+
+    let waiting = forward.tx_queue(&id("W1AW")).await.unwrap();
+    assert_eq!(waiting.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [sent]);
+    forward.confirm_sent(sent, id("W1AW")).await.unwrap();
+    assert_eq!(forward.tx_queue(&id("W1AW")).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_call_the_sysop_asks_for_is_placed_across_the_socket_and_its_outcome_returned() {
+    let (served, forward) = with_a_partner();
+    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
+
+    let mut calls = forward.place_calls().await.unwrap();
+    let w1aw = id("W1AW");
+    for outcome in [Called::Started, Called::AlreadyForwarding, Called::Failed] {
+        let placing = async {
+            let call = calls.recv().await.unwrap();
+            call.reply.send(Ok(outcome)).unwrap();
+            call.remote
+        };
+        let (called, remote) = tokio::join!(forward.forward_now(&w1aw), placing);
+        assert_eq!((called.unwrap(), remote), (outcome, id("W1AW-1")));
+    }
+    assert_eq!(forward.forward_now(&id("K1ABC")).await.unwrap(), Called::NotAPartner);
+    drop(served);
+}
+
+#[test]
+fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given() {
+    let filters = MailFilterConfig {
+        rej_to: vec!["BANNED".into()],
+        bad_words: vec!["spam".into()],
+        ..Default::default()
+    };
+    let Served { client, .. } = served_with(MailConfig { filters, ..Default::default() });
+    let messages = &client.messages;
+    let to = |to: &str, bid: &str, body: &'static [u8]| Delivery {
+        dst: urf::test_util::station(to, ""),
+        body: Bytes::from_static(body),
+        ..delivery(bid)
+    };
+
+    assert_eq!(
+        messages.submit(to("N7LEM", "1_X", b"hi")).unwrap(),
+        Accepted::Stored(message::Id(1))
+    );
+    let kept = messages.get_header(message::Id(1)).unwrap().unwrap();
+    assert_eq!((kept.created, kept.held), (urf::test_util::NOW, false));
+    assert_eq!(
+        messages.submit(to("N7LEM", "2_X", b"spam")).unwrap(),
+        Accepted::Held(message::Id(2))
+    );
+    assert!(matches!(messages.submit(to("BANNED", "3_X", b"hi")), Err(Rejection::Filtered)));
+    let known = messages.submit(to("N7LEM", "1_X", b"again")).unwrap_err();
+    assert_eq!(known.to_string(), "duplicate BID: 1_X");
+}
+
+#[test]
+fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
+    let Raw { runtime, channel } = raw();
+    let mut messages = v1::messages_client::MessagesClient::new(channel);
+    let absent = runtime.block_on(messages.submit(Request::new(v1::SubmitRequest::default())));
+    assert_eq!(refused(absent), "delivery: is absent");
+    let blank = v1::SubmitRequest { delivery: Some(v1::Delivery::default()) };
+    let blank = runtime.block_on(messages.submit(Request::new(blank)));
+    assert_eq!(refused(blank), "delivery.type: is absent");
+}
+
+#[test]
+fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
+    let Raw { runtime, channel } = raw();
+    let mut forward = v1::forward_client::ForwardClient::new(channel);
+    let partner = || "?".to_owned();
+    let not_a_partner = "partner: \"?\" is not an address";
+
+    let received = runtime.block_on(forward.receive(Request::new(v1::ReceiveRequest::default())));
+    assert_eq!(refused(received), "delivery: is absent");
+    let proposals = vec![v1::Proposal { proposal: None }];
+    let decided = runtime.block_on(forward.decide(Request::new(v1::DecideRequest { proposals })));
+    assert_eq!(refused(decided), "proposals[0].proposal: is absent");
+    let found = v1::GetPartnerRequest { partner: partner() };
+    assert_eq!(refused(runtime.block_on(forward.get_partner(Request::new(found)))), not_a_partner);
+    let offered = v1::GetOfferRequest { partner: partner() };
+    assert_eq!(refused(runtime.block_on(forward.get_offer(Request::new(offered)))), not_a_partner);
+    let listed = v1::ListOutgoingRequest { partner: partner() };
+    let listed = runtime.block_on(forward.list_outgoing(Request::new(listed)));
+    assert_eq!(refused(listed.map(|_| ())), not_a_partner);
+    let sent = v1::ConfirmSentRequest { id: 1, partner: partner() };
+    assert_eq!(refused(runtime.block_on(forward.confirm_sent(Request::new(sent)))), not_a_partner);
+    let reached = v1::NoteReachedRequest { partner: partner() };
+    let reached = runtime.block_on(forward.note_reached(Request::new(reached)));
+    assert_eq!(refused(reached), not_a_partner);
+    let queued = v1::QueueForRequest { partner: partner(), ids: vec![1] };
+    assert_eq!(refused(runtime.block_on(forward.queue_for(Request::new(queued)))), not_a_partner);
+    let called = v1::ForwardNowRequest { partner: partner() };
+    assert_eq!(refused(runtime.block_on(forward.forward_now(Request::new(called)))), not_a_partner);
+    let run = v1::RunQueueRequest { partner: partner() };
+    assert_eq!(refused(runtime.block_on(forward.run_queue(Request::new(run)))), not_a_partner);
+
+    let ended = |outcome, destinations| v1::EndSessionRequest {
+        partner: "W1AW".into(),
+        destinations,
+        outcome,
+    };
+    let unfinished = runtime.block_on(forward.end_session(Request::new(ended(None, vec![]))));
+    assert_eq!(refused(unfinished), "outcome: is absent");
+    let failed = v1::end_session_request::Outcome::Failed(v1::FailedOutcome::default());
+    let untimed = runtime.block_on(forward.end_session(Request::new(ended(Some(failed), vec![]))));
+    assert!(refused(untimed).ends_with("round_trip: is absent"));
+}
+
+#[tokio::test]
+async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_not_answer() {
+    let Served { client, .. } = served();
+    client.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
+    let error = client.forward(&[]).route_pending().await.unwrap_err().to_string();
+    assert!(error.starts_with("forward: messagesd: userd: "), "{error}");
+}

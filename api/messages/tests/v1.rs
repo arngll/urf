@@ -100,9 +100,146 @@ fn a_selection_nests() {
     });
 }
 
+fn a_delivery() -> v1::Delivery {
+    v1::Delivery {
+        r#type: v1::MessageType::Personal.into(),
+        from: "KZ2X".into(),
+        dst: Some(to_vk2dot()),
+        bid: None,
+        subject: "Lunch".into(),
+        body: vec![b'h', 0xe9],
+        attachments: vec![v1::NewAttachment {
+            name: "map.gif".into(),
+            content_type: "image/gif".into(),
+            data: vec![0, 0xff],
+        }],
+    }
+}
+
+fn a_proposal() -> v1::ProposedMessage {
+    v1::ProposedMessage {
+        format: v1::ProposalFormat::Binary.into(),
+        r#type: v1::MessageType::Bulletin.into(),
+        from: "KZ2X".into(),
+        to: "WX".into(),
+        at: "WW".into(),
+        bid: "8_KZ2X".into(),
+        size: 9,
+    }
+}
+
+#[test]
+fn a_message_submitted_or_received_is_answered_with_what_became_of_it() {
+    use v1::verdict::Verdict;
+    round_trip(&v1::SubmitRequest { delivery: Some(a_delivery()) });
+    round_trip(&v1::ReceiveRequest { delivery: Some(a_delivery()) });
+    for verdict in [
+        Verdict::Stored(3),
+        Verdict::Held(3),
+        Verdict::Filtered(v1::Filtered {}),
+        Verdict::DuplicateBid("1_KZ2X".into()),
+    ] {
+        let verdict = Some(v1::Verdict { verdict: Some(verdict) });
+        round_trip(&v1::SubmitReply { verdict: verdict.clone() });
+        round_trip(&v1::ReceiveReply { verdict });
+    }
+}
+
+#[test]
+fn proposals_and_what_is_decided_of_each_round_trip() {
+    use v1::disposition::Disposition;
+    use v1::proposal::Proposal;
+    let encapsulated = v1::Encapsulated { bid: "8_KZ2X".into(), size: 9, compressed_size: 5 };
+    let proposals = [Proposal::Message(a_proposal()), Proposal::Encapsulated(encapsulated)]
+        .map(|proposal| v1::Proposal { proposal: Some(proposal) });
+    round_trip(&v1::DecideRequest { proposals: proposals.into() });
+    let dispositions = [
+        Disposition::Accept(v1::Accept {}),
+        Disposition::Reject(v1::Reject {}),
+        Disposition::Defer(v1::Defer {}),
+        Disposition::Restart(512),
+    ]
+    .map(|disposition| v1::Disposition { disposition: Some(disposition) });
+    round_trip(&v1::DecideReply { dispositions: dispositions.into() });
+}
+
+#[test]
+fn what_a_session_sends_and_how_it_ended_round_trip() {
+    use v1::end_session_request::Outcome;
+    let partner = || "W1AW-1".to_owned();
+    round_trip(&v1::ListOutgoingRequest { partner: partner() });
+    round_trip(&v1::OutgoingMessage {
+        id: 7,
+        proposal: Some(a_proposal()),
+        body: vec![b'h', 0xe9],
+        created: Some(CREATED),
+        subject: "Rain".into(),
+    });
+    round_trip(&v1::ConfirmSentRequest { id: 7, partner: partner() });
+    round_trip(&v1::NoteReachedRequest { partner: partner() });
+    let round_trip_time = Some(prost_types::Duration { seconds: 3, nanos: 0 });
+    for outcome in [
+        Outcome::Delivered(v1::DeliveredOutcome { round_trip: round_trip_time, bytes: 40 }),
+        Outcome::Failed(v1::FailedOutcome { round_trip: round_trip_time }),
+    ] {
+        round_trip(&v1::EndSessionRequest {
+            partner: partner(),
+            destinations: vec!["WW".into(), "VK2DOT".into()],
+            outcome: Some(outcome),
+        });
+    }
+}
+
+#[test]
+fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
+    use v1::queue_for_reply::Outcome;
+    let partner = || "W1AW-1".to_owned();
+    round_trip(&v1::RoutePendingReply { routed: 4 });
+    round_trip(&v1::RerouteReply { routed: 5 });
+    round_trip(&v1::RunHousekeepingReply {
+        expired: 1,
+        purged: 2,
+        bids_removed: 3,
+        old_logs_deleted: 4,
+        non_delivery_reports: 5,
+    });
+    let listed = v1::Partner { partner: partner(), queued: 2 };
+    round_trip(&v1::ListPartnersReply { partners: vec![listed.clone()] });
+    round_trip(&v1::GetPartnerRequest { partner: partner() });
+    round_trip(&v1::GetPartnerReply { partner: Some(listed) });
+    round_trip(&v1::GetOfferRequest { partner: partner() });
+    round_trip(&v1::GetOfferReply {
+        offer: Some(v1::Offer {
+            sid: Some(v1::SidFlags {
+                blocked: true,
+                hierarchical: false,
+                compressed: true,
+                b1: false,
+                b2: true,
+                didadit: false,
+            }),
+            open_for: Some(prost_types::Duration { seconds: 120, nanos: 0 }),
+        }),
+    });
+    round_trip(&v1::QueueForRequest { partner: partner(), ids: vec![1, 9] });
+    let queued = [(1, true), (9, false)].map(|(id, found)| v1::QueuedMessage { id, found });
+    for outcome in [
+        Outcome::NotAPartner(v1::NotAPartner {}),
+        Outcome::Queued(v1::QueuedMessages { messages: queued.into() }),
+    ] {
+        round_trip(&v1::QueueForReply { outcome: Some(outcome) });
+    }
+    round_trip(&v1::ForwardNowRequest { partner: partner() });
+    round_trip(&v1::ForwardNowReply { outcome: v1::CallOutcome::AlreadyForwarding.into() });
+    round_trip(&v1::RunQueueRequest { partner: partner() });
+    round_trip(&v1::CallToPlace { partner: partner() });
+    round_trip(&v1::PlacedCall { outcome: v1::CallOutcome::Started.into() });
+}
+
 #[test]
 fn the_services_are_named_in_their_package() {
     assert_eq!(v1::messages_server::SERVICE_NAME, "messages.v1.Messages");
     assert_eq!(v1::queue_server::SERVICE_NAME, "messages.v1.Queue");
+    assert_eq!(v1::forward_server::SERVICE_NAME, "messages.v1.Forward");
     assert_eq!(v1::history_server::SERVICE_NAME, "messages.v1.History");
 }

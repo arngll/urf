@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use messagesd::test_util::{bbs as tests_support, served};
+use messagesd::test_util::{bbs as tests_support, served, served_with};
 use messagesd_client::bbs::{
     Bbs, Composition, DeliverResult, KillResult, Mail, Outgoing, Read, SendResult, Taken,
     UnkillResult, prefixed,
 };
 use messagesd_client::message as message_store;
+use urf::config::{MailConfig, MailFilterConfig};
 use urf::mail::BbsConfig;
 use urf::types::time::Clock;
 use urf::types::{message, station, user};
@@ -43,18 +44,9 @@ fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
 #[tokio::test]
 async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
     for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
-        let mut station = urf::test_util::test_config_with_bbs();
-        let mail = station.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
-        mail.filters.bad_words = vec!["spam".into()];
-        mail.sys_messages_to_sysop = to_the_call;
-        let t = tests_support::bbs(
-            "KZ2X",
-            false,
-            BbsConfig {
-                data_dir: test_config().data_dir,
-                ..BbsConfig::from_station_config(&station).unwrap()
-            },
-        );
+        let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+        let mail = MailConfig { filters, sys_messages_to_sysop: to_the_call, ..Default::default() };
+        let t = tests_support::bbs_over(served_with(mail), "KZ2X", false, test_config());
         let bbs = t.bbs;
 
         let held = bbs
@@ -364,9 +356,9 @@ async fn send_personal_accepted() {
 
 #[tokio::test]
 async fn send_rejected_by_filter() {
-    let mut config = test_config();
-    config.filters.rej_to = vec!["BANNED".to_string()];
-    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
+    let filters = MailFilterConfig { rej_to: vec!["BANNED".to_string()], ..Default::default() };
+    let mail = served_with(MailConfig { filters, ..Default::default() });
+    let bbs = tests_support::bbs_over(mail, "N7LEM", false, test_config()).bbs;
 
     let result = bbs
         .store(Outgoing::text(
@@ -381,9 +373,9 @@ async fn send_rejected_by_filter() {
 
 #[tokio::test]
 async fn send_held_by_filter() {
-    let mut config = test_config();
-    config.filters.hold_to = vec!["SUSPECT".to_string()];
-    let bbs = tests_support::bbs("N7LEM", false, config).bbs;
+    let filters = MailFilterConfig { hold_to: vec!["SUSPECT".to_string()], ..Default::default() };
+    let mail = served_with(MailConfig { filters, ..Default::default() });
+    let bbs = tests_support::bbs_over(mail, "N7LEM", false, test_config()).bbs;
 
     let result = bbs
         .store(Outgoing::text(

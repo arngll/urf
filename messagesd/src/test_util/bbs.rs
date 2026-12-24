@@ -18,7 +18,11 @@ pub struct TestBbs {
 }
 
 pub fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
-    let messages = super::served().client.messages;
+    bbs_over(super::served(), call, sysop, config)
+}
+
+pub fn bbs_over(served: super::Served, call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
+    let messages = served.client.messages;
     let users = userd::test_util::served().client;
     let bbs = Bbs::new(
         station::Callsign::of(call).unwrap(),
@@ -43,9 +47,7 @@ pub fn bbs_config() -> BbsConfig {
         operator: None,
         data_dir: std::path::PathBuf::new(),
         otp_keyphrase: None,
-        filters: urf::config::MailFilterConfig::default(),
         session_timeout: std::time::Duration::from_secs(300),
-        sysop: urf::mail::sysop::Address::default(),
         isp_gateway: false,
     }
 }
@@ -120,16 +122,13 @@ async fn scheduling(
                         _ => Disposition::Accept,
                     })
                     .collect();
-                let _ = reply.send(decided);
+                let _ = reply.send(Ok(decided));
             }
             Command::RoutePending { reply } => {
-                let _ = reply.send(routed(&messages));
+                let _ = reply.send(Ok(routed(&messages)));
             }
             Command::Reroute { reply } => {
                 let _ = reply.send(Ok(routed(&messages)));
-            }
-            Command::IsPartner { remote, reply } => {
-                let _ = reply.send(remote == w1aw());
             }
             Command::TxQueue { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));
@@ -147,7 +146,7 @@ async fn scheduling(
             Command::Offer { remote, reply } => {
                 let offer =
                     (remote == w1aw()).then(|| urf::mail::fbb::sid::Offer::to(Some(&partner())));
-                let _ = reply.send(offer);
+                let _ = reply.send(Ok(offer));
             }
             Command::ForwardNow { remote, reply } => {
                 let called = if remote == w1aw() {
@@ -155,7 +154,7 @@ async fn scheduling(
                 } else {
                     messagesd_client::forward::Called::NotAPartner
                 };
-                let _ = reply.send(called);
+                let _ = reply.send(Ok(called));
             }
             Command::QueueFor { remote, msg_ids, reply } => {
                 let queuing = if remote == w1aw() {
@@ -166,12 +165,15 @@ async fn scheduling(
                 let _ = reply.send(Ok(queuing));
             }
             Command::RunHousekeeping { reply } => {
-                let _ = reply.send(messagesd_client::forward::HousekeepingResult::default());
+                let _ = reply.send(Ok(messagesd_client::forward::HousekeepingResult::default()));
             }
-            Command::SessionEnded { reply, .. } => {
-                let _ = reply.send(());
+            Command::ConfirmSent { reply, .. }
+            | Command::Reached { reply, .. }
+            | Command::SessionEnded { reply, .. }
+            | Command::RunQueue { reply, .. } => {
+                let _ = reply.send(Ok(()));
             }
-            Command::ConfirmSent { .. } | Command::Reached { .. } => {}
+            Command::PlaceCalls { .. } => {}
         }
     }
 }

@@ -1,0 +1,538 @@
+// SPDX-License-Identifier: ISC
+
+use urf::config::{AtCall, ForwardRemoteConfig};
+
+use super::*;
+use crate::test_util::{absent_users, stores};
+
+const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
+fn id(text: &str) -> station::Id {
+    station::Id::parse(text).unwrap()
+}
+
+struct Scheduled {
+    forward: Handle,
+    messages: message_store::Handle,
+    wp: wp::Handle,
+}
+
+fn setup(forwarding: Forwarding, users: userd_client::Client) -> Setup {
+    Setup {
+        clock: Clock::fixed(NOW),
+        forwarding,
+        housekeeping: HousekeepingConfig::default(),
+        profiles: users.profiles,
+        wp: users.wp,
+        stores: stores(),
+        autofwd: AutofwdConfig::default(),
+        my_id: id("N7LEM"),
+        wp_config: None,
+    }
+}
+
+fn scheduled(setup: Setup) -> Scheduled {
+    let (messages, wp) = (setup.stores.messages.clone(), setup.wp.clone());
+    Scheduled { forward: spawn(setup), messages, wp }
+}
+
+fn scheduling(partners: Vec<ForwardRemoteConfig>, local: &str) -> Scheduled {
+    let users = userd::test_util::served().client;
+    scheduled(setup(Forwarding::new(partners, id(local)), users))
+}
+
+fn note(to: &str, subject: &str) -> message::New {
+    urf::test_util::new_message(message::Type::Personal, "N7LEM", to, subject, NOW)
+}
+
+#[tokio::test]
+async fn a_partner_is_offered_what_its_block_allows() {
+    use urf::mail::fbb::sid;
+    let Scheduled { forward, .. } = scheduling(
+        vec![ForwardRemoteConfig {
+            forwarding: urf::config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
+            ..ForwardRemoteConfig::new(id("W1AW"))
+        }],
+        "N7LEM",
+    );
+
+    let w1aw = id("W1AW");
+    let k1abc = id("K1ABC");
+    assert_eq!(
+        forward.offer(&w1aw).await.unwrap().map(|offer| offer.sid),
+        sid::parse_sid("[ubb-0.1.0-FHB2D$]")
+    );
+    assert_eq!(forward.offer(&k1abc).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
+    let w1aw_bbs = id("W1AW-1");
+    let Scheduled { forward, messages, .. } =
+        scheduling(vec![ForwardRemoteConfig::new(w1aw_bbs)], "N7LEM");
+    let header = urf::test_util::new_message(
+        message::Type::Personal,
+        "N7LEM",
+        "W1AW",
+        "Queued",
+        Timestamp::UNIX_EPOCH,
+    );
+    let queued = messages.create_message(header, "body").unwrap();
+    messages.enqueue_for_remotes(queued, vec![w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
+    let caller = id("W1AW");
+    assert!(forward.offer(&caller).await.unwrap().is_some());
+    assert!(forward.is_partner(&caller).await.unwrap());
+    let queue = forward.tx_queue(&caller).await.unwrap();
+    assert_eq!(queue.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [queued]);
+    assert!(forward.offer(&id("K1ABC")).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_sysop_queues_messages_for_a_partner_by_hand() {
+    let w1aw = id("W1AW");
+    let Scheduled { forward, messages, .. } = scheduling(
+        vec![ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(w1aw) }],
+        "N7LEM",
+    );
+    let local = messages
+        .create_message(
+            urf::test_util::new_message(
+                message::Type::Personal,
+                "N7LEM",
+                "VK2DOT",
+                "Nobody routes this",
+                NOW,
+            ),
+            "hello",
+        )
+        .unwrap();
+    assert_eq!(
+        forward.queue_for(&w1aw, vec![local, message::Id(9)]).await.unwrap(),
+        Queuing::Queued(vec![Queued::Queued(local), Queued::NotFound(message::Id(9))])
+    );
+    assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), vec![local]);
+    assert_eq!(forward.queue_for(&id("K1ABC"), vec![local]).await.unwrap(), Queuing::NotAPartner);
+}
+
+#[tokio::test]
+async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are() {
+    let w1aw = id("W1AW");
+    let old = id("N0OLD");
+    let Scheduled { forward, messages, .. } = scheduling(
+        vec![ForwardRemoteConfig {
+            fwd_interval: None,
+            to_calls: vec!["VK2DOT".into()],
+            ..ForwardRemoteConfig::new(w1aw)
+        }],
+        "N7LEM",
+    );
+    let waiting = messages
+        .create_message(
+            urf::test_util::new_message(
+                message::Type::Personal,
+                "N7LEM",
+                "VK2DOT",
+                "Routed before W1AW took VK2DOT",
+                NOW,
+            ),
+            "hello",
+        )
+        .unwrap();
+    messages.enqueue_and_mark_routed(waiting, vec![old], NOW).unwrap();
+    assert_eq!(forward.reroute().await.unwrap(), 1);
+    assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), vec![waiting]);
+    assert_eq!(messages.pending_for_remote(&old).unwrap(), vec![]);
+}
+
+fn delivery(
+    msg_type: message::Type,
+    to: &str,
+    at_bbs: &str,
+    bid: &str,
+    subject: &str,
+    body: &[u8],
+) -> urf::mail::Delivery {
+    urf::mail::Delivery {
+        msg_type,
+        from: "VK2DOT".into(),
+        dst: urf::test_util::station(to, at_bbs),
+        bid: urf::types::message::Bid::new(bid),
+        subject: subject.into(),
+        body: bytes::Bytes::copy_from_slice(body),
+        attachments: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn fwd_receive_message_via_forward_handle() {
+    let Scheduled { forward: fwd_handle, messages, .. } = scheduling(vec![], "N7LEM");
+    let result = fwd_handle
+        .receive_message(delivery(
+            message::Type::Personal,
+            "N7LEM",
+            "NOAM",
+            "BID999",
+            "Test",
+            b"Hello from forward",
+        ))
+        .await;
+    let header = messages.get_header(result.unwrap()).unwrap().unwrap();
+    assert_eq!(header.created, Timestamp::from_second(1_700_000_000).unwrap());
+}
+
+#[tokio::test]
+async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
+    let Scheduled { forward, wp, .. } = scheduling(vec![], "N7LEM");
+    forward
+        .receive_message(delivery(
+            message::Type::Personal,
+            "N7LEM",
+            "NOAM",
+            "BID1",
+            "Test",
+            b"Hello",
+        ))
+        .await
+        .unwrap();
+    let seen = wp
+        .lookup(&station::Callsign::new("VK2DOT").unwrap())
+        .unwrap()
+        .map(|record| (record.seen_count, record.last_seen));
+    assert_eq!(seen, Some((1, Some(NOW))));
+}
+
+#[tokio::test]
+async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadcast() {
+    let Scheduled { forward, wp, .. } = scheduling(vec![], "N7LEM");
+    forward
+        .receive_message(delivery(
+            message::Type::Bulletin,
+            "WP",
+            "WW",
+            "BID2",
+            "WP Update",
+            b"On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).unwrap(), None);
+}
+
+fn forwarding_to_ab8pa() -> Scheduled {
+    let partner = ForwardRemoteConfig {
+        at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
+        ..ForwardRemoteConfig::new(id("AB8PA-1"))
+    };
+    scheduling(vec![partner], "AB8PB")
+}
+
+async fn a_reply_is_queued_for_ab8pa(forward: &Handle, messages: &message_store::Handle, to: &str) {
+    let reply = messages
+        .create_message(
+            urf::test_util::new_message(
+                message::Type::Personal,
+                "KD8QQQ",
+                to,
+                "Re: Playground test two",
+                NOW,
+            ),
+            "Thanks, got it.",
+        )
+        .unwrap();
+    forward.route_pending().await.unwrap();
+    let partner = id("AB8PA-1");
+    assert_eq!(messages.pending_for_remote(&partner).unwrap(), vec![reply]);
+}
+
+#[tokio::test]
+async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
+    let Scheduled { forward, messages, wp } = forwarding_to_ab8pa();
+    wp.update(
+        &station::Callsign::new("KD8XYZ").unwrap(),
+        urf::types::wp::Type::Guessed,
+        &urf::types::wp::UpdateInfo { homebbs: message::At::new("AB8PA"), ..Default::default() },
+        Timestamp::constant(1_699_000_000, 0),
+    )
+    .unwrap();
+
+    a_reply_is_queued_for_ab8pa(&forward, &messages, "KD8XYZ").await;
+}
+
+#[tokio::test]
+async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
+    let Scheduled { forward, wp, .. } = forwarding_to_ab8pa();
+    forward
+        .receive_message(delivery(
+            message::Type::Personal,
+            "KD8QQQ",
+            "AB8PB",
+            "1_AB8PA",
+            "Old news",
+            b"R:230816/2213Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nHello\n",
+        ))
+        .await
+        .unwrap();
+
+    let home = |call: &str| {
+        wp.lookup(&station::Callsign::new(call).unwrap())
+            .unwrap()
+            .map(|record| (record.first_homebbs, record.second_homebbs))
+    };
+    assert_eq!(home("VK2DOT"), Some((None, None)), "seen, and nothing more");
+    assert_eq!(home("AB8PA"), None);
+}
+
+#[tokio::test]
+async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
+    let Scheduled { forward, messages, wp } = forwarding_to_ab8pa();
+    let body = format!(
+        "R:231114/2200Z 1@AB8PA.MI.USA.NA ubbnode{}\r\n\r\nHello\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    forward
+        .receive_message(delivery(
+            message::Type::Personal,
+            "KD8QQQ",
+            "AB8PB",
+            "1_AB8PA",
+            "Playground test two",
+            body.as_bytes(),
+        ))
+        .await
+        .unwrap();
+
+    let heard = Some(Timestamp::constant(1_699_999_200, 0));
+    let record = |call: &str| {
+        wp.lookup(&station::Callsign::new(call).unwrap()).unwrap().map(|record| {
+            (record.wp_type, record.first_homebbs, record.second_homebbs, record.last_modified)
+        })
+    };
+    let at = message::At::new("AB8PA.MI.USA.NA");
+    assert_eq!(
+        record("VK2DOT"),
+        Some((urf::types::wp::Type::Guessed, at.clone(), at.clone(), heard))
+    );
+    assert_eq!(record("AB8PA"), Some((urf::types::wp::Type::Inferred, at.clone(), at, heard)));
+    a_reply_is_queued_for_ab8pa(&forward, &messages, "VK2DOT").await;
+}
+
+#[tokio::test]
+async fn fwd_confirm_sent_via_forward_handle() {
+    let Scheduled { forward: fwd_handle, messages, .. } = scheduling(
+        vec![ForwardRemoteConfig {
+            fwd_interval: Some(Duration::from_secs(60)),
+            ..ForwardRemoteConfig::new(id("W1AW"))
+        }],
+        "N7LEM",
+    );
+    let hdr = message::New {
+        msg_type: message::Type::Bulletin,
+        from: "N7LEM".into(),
+        dst: urf::test_util::station("WX", "WW"),
+        subject: "Test".into(),
+        created: Timestamp::UNIX_EPOCH,
+        ..Default::default()
+    };
+    let msg_id = messages.create_message(hdr, "test").unwrap();
+    let w1aw = id("W1AW");
+    messages.enqueue_for_remotes(msg_id, vec![w1aw], Timestamp::UNIX_EPOCH).unwrap();
+    assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
+
+    fwd_handle.confirm_sent(msg_id, w1aw).await.unwrap();
+
+    assert!(messages.pending_for_remote(&w1aw).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn fwd_receive_duplicate_bid_rejected() {
+    let Scheduled { forward: fwd_handle, .. } = scheduling(vec![], "N7LEM");
+    let result1 = fwd_handle
+        .receive_message(delivery(
+            message::Type::Bulletin,
+            "WX",
+            "WW",
+            "DUPBID",
+            "Weather",
+            b"data",
+        ))
+        .await;
+    assert!(result1.is_ok());
+
+    let result2 = fwd_handle
+        .receive_message(delivery(
+            message::Type::Bulletin,
+            "WX",
+            "WW",
+            "DUPBID",
+            "Weather2",
+            b"data2",
+        ))
+        .await;
+    assert_eq!(result2.unwrap_err().to_string(), "forward: duplicate BID: DUPBID");
+}
+
+#[tokio::test]
+async fn forward_handle_run_housekeeping() {
+    let Scheduled { forward: handle, .. } = scheduling(vec![], "N7LEM");
+    let result = handle.run_housekeeping().await.unwrap();
+    assert_eq!(result, HousekeepingResult::default(), "nothing to expire in an empty store");
+}
+
+async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
+    let users = userd::test_util::served().client;
+    let broadcast_to = vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()];
+    let schedule = scheduled(Setup {
+        wp_config: wp_enabled.then_some(WpConfig { broadcast_to }),
+        ..setup(Forwarding::new(vec![], id("N7LEM")), users)
+    });
+    schedule
+        .wp
+        .update(
+            &station::Callsign::new("VK2DOT").unwrap(),
+            urf::types::wp::Type::User,
+            &urf::types::wp::UpdateInfo {
+                name: Some("Dan".into()),
+                homebbs: message::At::new("W1AW"),
+                qth: Some("Seattle".into()),
+                zip: Some("98101".into()),
+            },
+            NOW,
+        )
+        .unwrap();
+
+    schedule.forward.run_housekeeping().await.unwrap();
+    schedule
+}
+
+#[tokio::test]
+async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
+    let Scheduled { forward: handle, messages, .. } = housekeeping_with_white_pages(true).await;
+
+    let headers = messages.all_headers().unwrap();
+    let sent: Vec<_> = headers
+        .iter()
+        .map(|h| (h.msg_type, h.from.clone(), h.dst.clone(), h.subject.as_str()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (
+                message::Type::Personal,
+                "SYSTEM".into(),
+                urf::test_util::station("SYSOP", ""),
+                "Housekeeping"
+            ),
+            (
+                message::Type::Bulletin,
+                "N7LEM".into(),
+                urf::test_util::station("WP", "W1AW"),
+                "WP Update"
+            ),
+            (
+                message::Type::Bulletin,
+                "N7LEM".into(),
+                urf::test_util::station("WP", "VK2DOT"),
+                "WP Update"
+            ),
+        ],
+        "the report to the sysop, then one bulletin per address"
+    );
+    let date = urf::types::time::utc(NOW, "%y%m%d");
+    assert_eq!(
+        messages.read_body(headers[1].id).unwrap(),
+        format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
+    );
+    handle.run_housekeeping().await.unwrap();
+    let broadcasts =
+        messages.all_headers().unwrap().iter().filter(|h| h.subject == "WP Update").count();
+    assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
+}
+
+#[tokio::test]
+async fn housekeeping_sends_no_white_pages_while_the_station_does_not_take_part() {
+    let Scheduled { messages, .. } = housekeeping_with_white_pages(false).await;
+    let subjects: Vec<String> =
+        messages.all_headers().unwrap().into_iter().map(|h| h.subject).collect();
+    assert_eq!(subjects, ["Housekeeping"]);
+}
+
+#[tokio::test]
+async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
+    let partner = ForwardRemoteConfig {
+        to_calls: vec!["W1AW".into()],
+        ..ForwardRemoteConfig::new(id("W1AW"))
+    };
+    let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
+    let Scheduled { forward, messages, .. } = scheduled(setup(forwarding, absent_users()));
+    let unknown = messages.create_message(note("VK2DOT", "Where are you"), "hello").unwrap();
+
+    let refused = forward.route_pending().await.unwrap_err().to_string();
+
+    assert!(refused.starts_with("forward: userd: "), "{refused}");
+    assert_eq!(messages.unrouted().unwrap(), [unknown]);
+}
+
+#[tokio::test]
+async fn a_message_is_taken_while_userd_does_not_answer() {
+    let forwarding = Forwarding::new(vec![], id("N7LEM"));
+    let Scheduled { forward, messages, .. } = scheduled(setup(forwarding, absent_users()));
+
+    let kept = forward
+        .receive_message(delivery(message::Type::Personal, "KD8QQQ", "", "BID3", "Hi", b"Hello"))
+        .await
+        .unwrap();
+
+    assert_eq!(messages.read_body(kept).unwrap(), "Hello");
+    assert_eq!(messages.unrouted().unwrap(), [kept]);
+}
+
+fn w1aw_takes_vk2dots_mail(send_new: bool) -> Scheduled {
+    let partner = ForwardRemoteConfig {
+        to_calls: vec!["VK2DOT".into()],
+        send_new,
+        ..ForwardRemoteConfig::new(id("W1AW"))
+    };
+    scheduling(vec![partner], "N7LEM")
+}
+
+#[tokio::test]
+async fn a_partner_whose_queue_is_run_is_called_only_when_something_waits_for_it() {
+    let Scheduled { forward, messages, .. } = w1aw_takes_vk2dots_mail(false);
+    let mut calls = forward.place_calls().await.unwrap();
+    forward.run_queue(&id("W1AW")).await.unwrap();
+    assert!(calls.try_recv().is_err(), "nothing waits");
+
+    messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
+    assert_eq!(forward.route_pending().await.unwrap(), 1);
+    assert!(calls.try_recv().is_err(), "routing alone calls nobody");
+    forward.run_queue(&id("W1AW")).await.unwrap();
+    assert_eq!(calls.try_recv().unwrap().remote, id("W1AW"));
+}
+
+#[tokio::test]
+async fn a_partner_that_is_sent_new_mail_at_once_is_called_as_the_message_is_routed() {
+    let Scheduled { forward, messages, .. } = w1aw_takes_vk2dots_mail(true);
+    let mut calls = forward.place_calls().await.unwrap();
+    messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
+    assert_eq!(forward.route_pending().await.unwrap(), 1);
+    assert_eq!(calls.try_recv().unwrap().remote, id("W1AW"));
+}
+
+#[tokio::test]
+async fn whoever_places_calls_says_how_a_call_the_sysop_asked_for_went() {
+    let Scheduled { forward, .. } = w1aw_takes_vk2dots_mail(false);
+    let w1aw = id("W1AW");
+    assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Failed, "nothing places calls");
+
+    let mut left = forward.place_calls().await.unwrap();
+    let mut calls = forward.place_calls().await.unwrap();
+    let placing = async {
+        let Call { remote, reply } = calls.recv().await.unwrap();
+        reply.send(Ok(Called::AlreadyForwarding)).unwrap();
+        remote
+    };
+    let (called, remote) = tokio::join!(forward.forward_now(&w1aw), placing);
+    assert_eq!((called.unwrap(), remote), (Called::AlreadyForwarding, w1aw));
+    assert!(left.recv().await.is_none(), "calls go to whoever asked last");
+    assert_eq!(forward.forward_now(&id("K1ABC")).await.unwrap(), Called::NotAPartner);
+}

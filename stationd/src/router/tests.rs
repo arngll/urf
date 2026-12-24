@@ -54,7 +54,6 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         config_path.to_owned(),
         sessions.clone(),
         stationd::lookup::Directory::default(),
-        None,
         Duration::from_secs(1),
     );
     let settings = Settings {

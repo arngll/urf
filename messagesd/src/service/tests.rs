@@ -15,6 +15,8 @@ use urf::types::station;
 
 use crate::test_util::{Served, served};
 
+mod forward;
+
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 250_000_000);
 
 fn note(to: &str, subject: &str) -> message::New {
@@ -208,7 +210,7 @@ fn the_counts_and_the_categories_are_the_stores() {
 
 #[test]
 fn a_message_waits_for_a_partner_until_it_is_sent() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let w1aw = partner("W1AW");
@@ -225,7 +227,7 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
 
     messages.enqueue_for_remotes(id, &[w1aw], NOW).unwrap();
     assert_eq!(messages.unrouted().unwrap(), [id]);
-    messages.confirm_sent(id, &w1aw, NOW).unwrap();
+    stores.messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
     assert_eq!(messages.get_header(id).unwrap().unwrap().forwarded_at, Some(NOW));
 }
@@ -469,9 +471,6 @@ fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
         routed: true,
     })));
     assert_eq!(refused(enqueued), "partners[1]: \"\" is not an address");
-    let sent = v1::ConfirmSentRequest { id: 1, partner: "W1AW".into(), now: None };
-    let sent = runtime.block_on(queue.confirm_sent(Request::new(sent)));
-    assert_eq!(refused(sent), "now: is absent");
 }
 
 #[test]
