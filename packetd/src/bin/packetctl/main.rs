@@ -4,8 +4,9 @@ mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use urf::packet;
+use urf::dial::SocketPath;
 use urf::packet::identity::{File, Identity};
+use urf::packet::{self, Control};
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::MaxCalls;
 use urf::types::{port, rose, station};
@@ -16,17 +17,17 @@ use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
-const PACKETD: std::net::SocketAddr =
-    std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 50052);
-
 #[derive(Parser)]
-#[command(name = "packetctl", about = "Set packetd's station identity, neighbors and routes")]
+#[command(
+    name = "packetctl",
+    about = "Set packetd's station identity, neighbors and routes, and bring it up"
+)]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
     config: std::path::PathBuf,
 
     #[arg(long)]
-    packetd: Option<urf::dial::Address>,
+    packetd: Option<SocketPath>,
 
     #[arg(long)]
     check: bool,
@@ -38,6 +39,7 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     Apply,
+    Up,
     Identity,
     Neighbors,
     Routes,
@@ -197,34 +199,39 @@ fn read(path: &std::path::Path) -> anyhow::Result<File> {
     File::parse(&text).with_context(|| format!("{}", path.display()))
 }
 
-async fn attach(packetd: &urf::dial::Address) -> anyhow::Result<packet::Handle> {
-    let channel =
-        urf::dial::dial(packetd).await.with_context(|| format!("packetd at {packetd}"))?;
-    Ok(packet::Handle::register(channel).await?)
+async fn reach(packetd: &SocketPath) -> anyhow::Result<Control> {
+    let channel = urf::dial::dial(&packetd.clone().into()).await;
+    Ok(Control::over(channel.with_context(|| format!("packetd at {packetd}"))?))
 }
 
 impl Change {
-    async fn make(self, handle: &packet::Handle) -> Result<(), packet::Error> {
+    async fn make(self, control: &Control) -> Result<(), packet::Error> {
         match self {
-            Self::NeighborAdd(neighbor) => handle.neighbor_add(neighbor).await,
-            Self::NeighborRemove(neighbor) => handle.neighbor_remove(neighbor).await,
-            Self::RouteAdd(route) => handle.route_add(route).await,
-            Self::RouteRemove(route) => handle.route_remove(route).await,
+            Self::NeighborAdd(neighbor) => control.neighbor_add(neighbor).await,
+            Self::NeighborRemove(neighbor) => control.neighbor_remove(neighbor).await,
+            Self::RouteAdd(route) => control.route_add(route).await,
+            Self::RouteRemove(route) => control.route_remove(route).await,
         }
     }
 }
 
-fn packetd(args: &Args) -> anyhow::Result<urf::dial::Address> {
+fn packetd(args: &Args) -> anyhow::Result<SocketPath> {
     if let Some(given) = &args.packetd {
         return Ok(given.clone());
     }
     let file = args.config.exists().then(|| read(&args.config)).transpose()?;
-    Ok(file.and_then(|file| file.packetd).unwrap_or_else(|| PACKETD.into()))
+    file.and_then(|file| file.packetd).with_context(|| {
+        format!(
+            "packetd's control socket is not known: give --packetd, or a packetd stanza in {}",
+            args.config.display()
+        )
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Asked {
     Apply(Identity),
+    Up,
     Identity,
     Neighbors,
     Routes,
@@ -235,6 +242,7 @@ impl Command {
     fn asked(self, config: &std::path::Path) -> anyhow::Result<Asked> {
         Ok(match self {
             Self::Apply => Asked::Apply(read(config)?.identity),
+            Self::Up => Asked::Up,
             Self::Identity => Asked::Identity,
             Self::Neighbors => Asked::Neighbors,
             Self::Routes => Asked::Routes,
@@ -245,22 +253,29 @@ impl Command {
 }
 
 impl Asked {
-    async fn of(self, handle: &packet::Handle) -> anyhow::Result<String> {
+    async fn of(self, control: &Control) -> anyhow::Result<String> {
         Ok(match self {
             Self::Apply(identity) => {
-                format!("generation {}\n", identity.apply(handle).await.context("apply")?)
+                format!("generation {}\n", identity.apply(control).await.context("apply")?)
             }
+            Self::Up => up(control).await?,
             Self::Identity => {
-                plan::configured(&handle.configuration().await.context("Configuration")?)
+                plan::configured(&control.configuration().await.context("Configuration")?)
             }
-            Self::Neighbors => plan::neighbors(&handle.neighbors().await.context("NeighborStat")?),
-            Self::Routes => plan::routes(&handle.routes().await.context("RouteStat")?),
+            Self::Neighbors => plan::neighbors(&control.neighbors().await.context("NeighborStat")?),
+            Self::Routes => plan::routes(&control.routes().await.context("RouteStat")?),
             Self::Change(change) => {
-                change.make(handle).await?;
+                change.make(control).await?;
                 String::new()
             }
         })
     }
+}
+
+async fn up(control: &Control) -> anyhow::Result<String> {
+    let clients = control.serve_clients().await.context("ServeClients")?;
+    let ports = control.start_ports().await.context("StartPorts")?;
+    Ok(plan::brought_up(clients, ports))
 }
 
 async fn run(mut args: Args) -> anyhow::Result<()> {
@@ -269,8 +284,8 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         return Ok(());
     }
     let asked = args.command.take().unwrap_or(Command::Apply).asked(&args.config)?;
-    let handle = attach(&packetd(&args)?).await?;
-    let said = asked.of(&handle).await;
+    let control = reach(&packetd(&args)?).await?;
+    let said = asked.of(&control).await;
     print!("{}", said?);
     Ok(())
 }

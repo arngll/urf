@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
 use packet_api::v1::ErrorReason;
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::calls::Carries;
@@ -98,91 +100,110 @@ fn answering_ports(id: &station::Id, ports: &Ports, offered: &Offered) -> Option
     Some(named)
 }
 
-type Station = Arc<dyn Router>;
+#[derive(Clone)]
+pub(super) struct At {
+    pub(super) handle: Handle,
+    pub(super) router: Arc<dyn Router>,
+}
+
+pub(super) type Opening = mpsc::Sender<Infallible>;
+
+pub(super) struct Opened(mpsc::Receiver<Infallible>);
+
+pub(super) fn opening() -> (Opening, Opened) {
+    let (opening, opened) = mpsc::channel(1);
+    (opening, Opened(opened))
+}
+
+impl Opened {
+    pub(super) async fn every_listener(mut self) {
+        let None = self.0.recv().await;
+    }
+}
 
 pub(super) async fn answer(
-    handle: &Handle,
+    at: At,
     listeners: Listeners,
     identity: Option<&Identity>,
     offered: Offered,
-    station: Station,
+    opening: Opening,
 ) {
     let mut endpoints = JoinSet::new();
-    answer_at::<Ax25>(&mut endpoints, handle, listeners.ax25(&offered), &station);
-    answer_at::<Netrom>(&mut endpoints, handle, listeners.netrom(), &station);
+    answer_at::<Ax25>(&mut endpoints, &at, listeners.ax25(&offered), Some(&opening));
+    answer_at::<Netrom>(&mut endpoints, &at, listeners.netrom(), Some(&opening));
     if let Some(identity) = identity {
         let names = identity.station.rose.as_ref().map(|node| listeners.rose(node));
-        answer_at::<Rose>(&mut endpoints, handle, names.unwrap_or_default(), &station);
+        answer_at::<Rose>(&mut endpoints, &at, names.unwrap_or_default(), Some(&opening));
+        drop(opening);
     } else {
-        endpoints.spawn(follow_rose(handle.clone(), listeners, station, LONGEST_RETRY));
+        endpoints.spawn(follow_rose(at, listeners, LONGEST_RETRY, opening));
     }
     endpoints.join_all().await;
 }
 
 fn answer_at<P: Carries>(
     endpoints: &mut JoinSet<()>,
-    handle: &Handle,
+    at: &At,
     names: Vec<<P as Protocol>::Name>,
-    station: &Station,
+    opening: Option<&Opening>,
 ) {
     for name in names {
         let bind = Bind { name, backlog: None, answer_time: None };
-        endpoints.spawn(listen::<P>(handle.clone(), bind, station.clone()));
+        endpoints.spawn(listen::<P>(at.clone(), bind, opening.cloned()));
     }
 }
 
-pub(super) async fn follow_rose(
-    handle: Handle,
-    listeners: Listeners,
-    station: Station,
-    every: Duration,
-) {
+pub(super) async fn follow_rose(at: At, listeners: Listeners, every: Duration, opening: Opening) {
+    let mut opening = Some(opening);
     let mut answering = Vec::new();
     let mut endpoints = JoinSet::new();
     loop {
-        match handle.configuration().await {
+        match at.handle.configuration().await {
             Ok(there) => {
                 let node = there.identity.rose;
                 let names = node.map(|node| listeners.rose(&node)).unwrap_or_default();
                 if names != answering {
                     endpoints.shutdown().await;
-                    answer_at::<Rose>(&mut endpoints, &handle, names.clone(), &station);
+                    answer_at::<Rose>(&mut endpoints, &at, names.clone(), opening.as_ref());
                     answering = names;
                 }
             }
             Err(why) => log::debug!("packetd's identity: {why}"),
         }
+        opening = None;
         tokio::time::sleep(every).await;
     }
 }
 
-async fn listen<P: Carries>(handle: Handle, bind: Bind<P>, station: Station) {
+async fn listen<P: Carries>(at: At, bind: Bind<P>, mut opening: Option<Opening>) {
     let mut backoff = retrying();
     let mut endpoint = loop {
-        match handle.bind::<P>(bind.clone()).await {
+        match at.handle.bind::<P>(bind.clone()).await {
             Ok(endpoint) => break endpoint,
             Err(why) => {
                 log::warn!("packetd will not bind {:?}: {why}", bind.name);
                 if why.reason() == Some(ErrorReason::ProtocolNotOffered) {
                     return;
                 }
+                opening = None;
                 tokio::time::sleep(backoff.wait()).await;
             }
         }
     };
+    drop(opening);
     while let Some(arrival) = endpoint.next().await {
         if let Arrival::Ring(rung) = arrival {
-            tokio::spawn(take(rung, station.clone()));
+            tokio::spawn(take(rung, at.router.clone()));
         }
     }
 }
 
-async fn take<P: Carries>(mut rung: Rung<P>, station: Station) {
+async fn take<P: Carries>(mut rung: Rung<P>, router: Arc<dyn Router>) {
     match rung.answer(Settings::default()).await {
         Ok(answered) => {
             let info = P::info(answered.established(), CircuitId(answered.number()));
             log::info!("{} called {}", info.remote, info.local);
-            station.route(info, circuit::adapt(answered)).await;
+            router.route(info, circuit::adapt(answered)).await;
         }
         Err(why) => {
             log::info!("a call ended before it came up: {}", super::calls::not_connected(why));

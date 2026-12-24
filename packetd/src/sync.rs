@@ -6,6 +6,12 @@
 //! model is explored.
 
 #[cfg(packetd_loom)]
-pub(crate) use loom::sync::{Mutex, MutexGuard, RwLock, atomic::AtomicU64};
+pub(crate) use loom::sync::{
+    Mutex, MutexGuard, RwLock,
+    atomic::{AtomicBool, AtomicU64},
+};
 #[cfg(not(packetd_loom))]
-pub(crate) use std::sync::{Mutex, MutexGuard, RwLock, atomic::AtomicU64};
+pub(crate) use std::sync::{
+    Mutex, MutexGuard, RwLock,
+    atomic::{AtomicBool, AtomicU64},
+};

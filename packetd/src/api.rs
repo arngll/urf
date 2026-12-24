@@ -2,6 +2,7 @@
 
 mod calls;
 mod circuit;
+mod client_socket;
 mod clients;
 mod descriptor;
 mod dialing;
@@ -16,7 +17,9 @@ mod service;
 mod serving;
 mod shelf;
 
-pub(crate) use serving::serve;
+pub(crate) use client_socket::ClientSocket;
+pub(crate) use service::{Service, Timers};
+pub(crate) use serving::serve_control;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Number(pub(crate) u64);

@@ -40,6 +40,7 @@ tls {
 }
 
 tnc {
+    control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
 }
 

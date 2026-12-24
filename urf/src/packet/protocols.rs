@@ -26,18 +26,24 @@ use crate::wire::station::{CLIENT_KEY, Client};
 use crate::wire::{Malformed, Setting, arngll, ax25, netrom, rose};
 
 #[derive(Clone)]
-pub struct Named(Client);
+pub struct Named(Option<Client>);
 
 impl Named {
     pub(super) fn new(client: Client) -> Self {
-        Self(client)
+        Self(Some(client))
+    }
+
+    pub(super) const fn nobody() -> Self {
+        Self(None)
     }
 }
 
 impl Interceptor for Named {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
-        let client = BinaryMetadataValue::from_bytes(self.0.as_ref());
-        request.metadata_mut().insert_bin(CLIENT_KEY, client);
+        if let Some(client) = &self.0 {
+            let client = BinaryMetadataValue::from_bytes(client.as_ref());
+            request.metadata_mut().insert_bin(CLIENT_KEY, client);
+        }
         Ok(request)
     }
 }

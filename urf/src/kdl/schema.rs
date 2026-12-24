@@ -45,6 +45,8 @@ pub const fn kind(name: &'static str, values: usize) -> Kind {
 
 pub static SERVICE_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
 
+pub static SOCKET_ADDRESS: [Kind; 1] = [kind("unix", 1)];
+
 #[derive(Debug, Clone, Copy)]
 pub enum Positional {
     Exactly(usize),
@@ -211,7 +213,7 @@ impl<'s> Audit<'s> {
     fn contents(&mut self, node: &KdlNode, key: &'static Key, line: usize, place: &str) {
         let name = key.name;
         match key.ty {
-            Type::Addresses(kinds) => self.address(node, line, place, kinds),
+            Type::Addresses(kinds) => self.address(node, line, name, place, kinds),
             Type::Value | Type::Values => self.value(node, line, name, place),
             Type::ValueOrBlock(sub) | Type::Entries(sub) => {
                 if let Some(children) = node.children() {
@@ -313,7 +315,14 @@ impl<'s> Audit<'s> {
         self.path.pop();
     }
 
-    fn address(&mut self, node: &KdlNode, line: usize, place: &str, kinds: &'static [Kind]) {
+    fn address(
+        &mut self,
+        node: &KdlNode,
+        line: usize,
+        name: &'static str,
+        place: &str,
+        kinds: &'static [Kind],
+    ) {
         let names: Vec<&str> = kinds.iter().map(|k| k.name).collect();
         let listed = match names.as_slice() {
             [one] => one.to_string(),
@@ -321,15 +330,18 @@ impl<'s> Audit<'s> {
             [] => String::new(),
         };
         let Some(first) = node.entries().iter().find(|e| e.name().is_none()) else {
-            self.errors.push(format!("line {line}: \"address\" {place} takes a kind: {listed}"));
+            self.errors.push(format!("line {line}: \"{name}\" {place} takes a kind: {listed}"));
             return;
         };
         let Some(kind_name) = first.value().as_string() else {
-            self.errors.push(format!("line {line}: \"address\" {place} takes a kind: {listed}"));
+            self.errors.push(format!("line {line}: \"{name}\" {place} takes a kind: {listed}"));
             return;
         };
         let Some(kind) = kinds.iter().find(|k| k.name == kind_name) else {
-            let whose = self.path.last().copied().unwrap_or("the");
+            let whose = match name {
+                "address" => self.path.last().copied().unwrap_or("the"),
+                named => named,
+            };
             let hint = match nearest(kind_name, &names) {
                 Some(near) => format!(" (did you mean \"{near}\"?)"),
                 None => format!("; a {whose} address is {listed}"),
@@ -338,11 +350,18 @@ impl<'s> Audit<'s> {
                 .push(format!("line {line}: unknown address kind \"{kind_name}\" {place}{hint}"));
             return;
         };
-        self.address_of(node, line, place, kind);
+        self.address_of(node, line, name, place, kind);
     }
 
-    fn address_of(&mut self, node: &KdlNode, line: usize, place: &str, kind: &'static Kind) {
-        let what = format!("\"address {}\"", kind.name);
+    fn address_of(
+        &mut self,
+        node: &KdlNode,
+        line: usize,
+        name: &'static str,
+        place: &str,
+        kind: &'static Kind,
+    ) {
+        let what = format!("\"{name} {}\"", kind.name);
         let positional = node.entries().iter().filter(|e| e.name().is_none()).count() - 1;
         if positional != kind.values {
             let takes = match kind.values {
@@ -354,7 +373,7 @@ impl<'s> Audit<'s> {
         }
         audit_properties(line, node, &what, place, kind.properties, &mut self.errors);
         match (node.children(), kind.block) {
-            (Some(children), Some(block)) => self.descend(children, block, "address"),
+            (Some(children), Some(block)) => self.descend(children, block, name),
             (Some(_), None) => {
                 self.errors.push(format!("line {line}: {what} {place} takes a value, not a block"));
             }

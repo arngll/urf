@@ -9,6 +9,7 @@ use urf::types::rose::Prefix;
 use urf::types::station::Id;
 use urf::wire::station::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
+    Step,
 };
 use urf::wire::{ax25, netrom, rose};
 
@@ -190,4 +191,12 @@ pub(crate) fn routes(routes: &Routes) -> String {
     let nodes = routes.destinations.iter().map(destination);
     let rose = routes.rose.iter().map(rose_route);
     lines(nodes.chain(rose).chain(routes.loopback.iter().map(loopback)))
+}
+
+pub fn brought_up(clients: Step, ports: Step) -> String {
+    let already = |step| match step {
+        Step::Taken => "",
+        Step::TakenBefore => "already ",
+    };
+    format!("clients {}served\nports {}started\n", already(clients), already(ports))
 }

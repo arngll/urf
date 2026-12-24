@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-use urf::kdl::schema::{SERVICE_ADDRESS, Section, Type, key, values, with};
+use urf::kdl::schema::{SERVICE_ADDRESS, SOCKET_ADDRESS, Section, Type, key, values, with};
 
-static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
+static DAEMON: Section = Section {
+    keys: &[
+        key("address", Type::Addresses(&SERVICE_ADDRESS)),
+        key("control", Type::Addresses(&SOCKET_ADDRESS)),
+    ],
+};
 
 static AX25: Section = Section { keys: &[key("port", Type::Value), key("id", Type::Value)] };
 

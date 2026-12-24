@@ -24,17 +24,22 @@ service Packet {
 }
 
 service Station {
+  rpc Configuration (ConfigurationRequest) returns (ConfigurationReply);
+  rpc NeighborStat  (NeighborStatRequest)  returns (NeighborStatReply);
+  rpc RouteStat     (RouteStatRequest)     returns (RouteStatReply);
+  rpc Info          (InfoRequest)          returns (InfoReply);
+  rpc Ports         (PortsRequest)         returns (PortsReply);
+  rpc Objects       (ObjectsRequest)       returns (ObjectsReply);
+}
+
+service Control {
   rpc Configure      (ConfigureRequest)      returns (ConfigureReply);
-  rpc Configuration  (ConfigurationRequest)  returns (ConfigurationReply);
   rpc NeighborAdd    (NeighborAddRequest)    returns (NeighborAddReply);
   rpc NeighborRemove (NeighborRemoveRequest) returns (NeighborRemoveReply);
-  rpc NeighborStat   (NeighborStatRequest)   returns (NeighborStatReply);
   rpc RouteAdd       (RouteAddRequest)       returns (RouteAddReply);
   rpc RouteRemove    (RouteRemoveRequest)    returns (RouteRemoveReply);
-  rpc RouteStat      (RouteStatRequest)      returns (RouteStatReply);
-  rpc Info           (InfoRequest)           returns (InfoReply);
-  rpc Ports          (PortsRequest)          returns (PortsReply);
-  rpc Objects        (ObjectsRequest)        returns (ObjectsReply);
+  rpc ServeClients   (ServeClientsRequest)   returns (ServeClientsReply);
+  rpc StartPorts     (StartPortsRequest)     returns (StartPortsReply);
 }
 
 enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
@@ -374,6 +379,20 @@ message InfoReply {
   uint32 max_queued = 7;          // ST7
   uint32 stream_window = 8;       // ST7
   google.protobuf.Duration keepalive = 9;  // ST9
+  bool serves_clients = 10;
+  bool ports_started = 11;
+}
+
+message ServeClientsRequest {}
+
+message ServeClientsReply {
+  bool already_served = 1;
+}
+
+message StartPortsRequest {}
+
+message StartPortsReply {
+  bool already_started = 1;
 }
 
 message PortsRequest {}

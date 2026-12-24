@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use kdl::{KdlDocument, KdlNode};
 use rustix::process::Uid;
 use urf::kdl::{
-    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_str, named_options,
+    Error, Invalid, argument, integer_of, invalid, kdl_children, kdl_node, kdl_str, named_options,
     nodes_named, ranged, required, string_of,
 };
 use urf::types::netrom::Alias;
@@ -17,11 +17,17 @@ mod schema;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
-    pub(crate) daemon: urf::dial::Address,
+    pub(crate) daemon: Daemon,
     pub(crate) socket: PathBuf,
     pub(crate) interfaces: Vec<Interface>,
     pub(crate) users: Vec<User>,
     pub(crate) neighbors: Neighbors,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Daemon {
+    pub(crate) address: urf::dial::Address,
+    pub(crate) control: Option<urf::dial::SocketPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,16 +68,33 @@ pub(crate) enum Erratum {
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         let doc = schema::audited(input)?;
-        let daemon = required(kdl_children(&doc, "daemon"), "daemon")?;
-        let daemon =
-            required(urf::kdl::service_address_in(daemon, "daemon.address")?, "daemon.address")?;
         Ok(Self {
-            daemon,
+            daemon: Daemon::parse(required(kdl_children(&doc, "daemon"), "daemon")?)?,
             socket: socket(&doc)?,
             interfaces: interfaces(&doc)?,
             users: users(&doc)?,
             neighbors: Neighbors::parse(&doc)?,
         })
+    }
+}
+
+impl Daemon {
+    fn parse(doc: &KdlDocument) -> Result<Self, Error> {
+        let address = urf::kdl::service_address_in(doc, "daemon.address")?;
+        let control = kdl_node(doc, "control")
+            .map(|node| urf::kdl::socket_path(node, "daemon.control"))
+            .transpose()?;
+        Ok(Self { address: required(address, "daemon.address")?, control })
+    }
+}
+
+impl fmt::Display for Daemon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.address)?;
+        match &self.control {
+            Some(control) => write!(f, ", routes changed at {control}"),
+            None => Ok(()),
+        }
     }
 }
 

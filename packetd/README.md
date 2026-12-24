@@ -30,7 +30,7 @@ Binaries:
 
 * `packetd <config.kdl>`: the node.
 * `packetctl`: gives a running packetd its identity, neighbors and
-  routes.
+  routes, and tells it to serve its clients and start its ports.
 * `ether`: a modem with no radio in it, for tests.  Its channels lose
   and delay frames as decided by a seed.
 * `axinetd`: carries frames over UDP or TCP, for reaching other
@@ -57,13 +57,18 @@ timberwolf's GPU tests, which `tools/gpu.sh` runs.
 
 ## Configuration
 
-packetd's configuration is a KDL document.  It says where the session
-interface listens, which modems packetd reaches, and which modem
-channel each port uses.
+packetd's configuration is a KDL document.  It names the control socket,
+where packetd is configured, and the address of the session interface,
+where its clients reach it.  It also says which modems packetd reaches,
+and which modem channel each port uses.
 
 ```kdl
+control {
+    address unix "/run/packetd-control/control.sock"
+}
+
 sessions {
-    address tcp "127.0.0.1" 60052
+    address unix "/run/packetd/sessions.sock"
 }
 
 modem "tw" {
@@ -93,9 +98,17 @@ mqtt {
 ```
 
 The configuration holds no callsign, alias or address of the station.
-stationd gives packetd that identity when it attaches, and on a station
-that does not run stationd, `packetctl apply` does.
-`docs/packetd/packetctl.md` describes that command and its file.
+When packetd starts, it listens on the control socket only, and sends and
+receives nothing.  stationd connects there, gives packetd its identity,
+and tells it to serve its clients and then to start its ports.  On a
+station that does not run stationd, `packetctl apply` and then
+`packetctl up` do the same.  `docs/packetd/packetctl.md` describes those
+commands and their file.
+
+Whoever may connect to the control socket may reconfigure the station.
+packetd creates both sockets with the permissions its umask gives, so
+put them in different directories, and let only stationd's account and
+the operator's into the control socket's.
 
 With an `mqtt` stanza, the node publishes every frame it hears or sends
 to the broker under `PACKETNODE/`, both as a JSON trace and as the raw
@@ -125,8 +138,10 @@ before changing what they govern.
 
 The session interface, `packet.v1`, is defined in
 [api/packet](../api/packet) and described in
-`docs/packetd/design/packet-api.md`.  [stationd](../stationd) is the
-station daemon that uses it to serve applications.
+`docs/packetd/design/packet-api.md`.  Why it has a control socket of its
+own is in `docs/packetd/design/control-socket.md`.
+[stationd](../stationd) is the station daemon that uses it to serve
+applications.
 
 ## License
 

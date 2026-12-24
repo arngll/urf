@@ -39,6 +39,7 @@ netrom {
     alias "LEM"
 }
 tnc {
+    control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
 }
 telemetry {
@@ -165,8 +166,16 @@ so.
 Where to reach packetd, which does for the station what a TNC used to
 do.  If the section is absent, the binary runs without packetd.
 
+stationd gives packetd its identity on the control socket and tells it to
+serve its clients.  It then connects at `tnc.address`, opens its
+listeners, and tells packetd to start its ports, so no call arrives
+before the station can answer it.  It does the same again after packetd
+restarts.  Until it can reach the control socket, the station has no
+packet radio, and stationd logs a warning each time it fails.
+
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `tnc.control` | `unix "/path"` | required by stationd | packetd's control socket, the one that `control` names in packetd's own configuration.  ubbnode does not use it. |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | packetd's session interface: a socket on this host, or an endpoint elsewhere. |
 
 ## `netrom` (both)
@@ -197,11 +206,11 @@ nothing answers it over NET/ROM.
 
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
-and again after packetd restarts.  It uses `Configure` and the `Route*`
-operations (packet-api.md, "The Station").  The NET/ROM node gets
-`netrom.id` and `netrom.alias`, and the static routes named here replace
-any that packetd had.  Otherwise packetd's identity is left to
-`packetctl`.
+and again after packetd restarts.  It uses `Configure` and the
+`Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
+Station").  The NET/ROM node gets `netrom.id` and `netrom.alias`, and
+the static routes named here replace any that packetd had.  Otherwise
+packetd's identity is left to `packetctl`.
 
 ## `rose` (stationd)
 

@@ -26,8 +26,8 @@ use crate::config::ConfigError;
 #[cfg(test)]
 use crate::kdl::schema::block;
 use crate::kdl::schema::{
-    Args, Elsewhere, Key, Kind, Positional, SERVICE_ADDRESS, Section, Type, audit_noting, key,
-    kind, some_values, values, with,
+    Args, Elsewhere, Key, Kind, Positional, SERVICE_ADDRESS, SOCKET_ADDRESS, Section, Type,
+    audit_noting, key, kind, some_values, values, with,
 };
 use crate::packet::identity::parse as identity;
 
@@ -113,7 +113,12 @@ static PASSWORD_HASH: Section = Section {
     keys: &[key("memory_kib", Type::Value), key("passes", Type::Value), key("lanes", Type::Value)],
 };
 
-static TNC: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
+static TNC: Section = Section {
+    keys: &[
+        key("control", Type::Addresses(&SOCKET_ADDRESS)),
+        key("address", Type::Addresses(&SERVICE_ADDRESS)),
+    ],
+};
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 

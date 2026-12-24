@@ -111,7 +111,7 @@ fn packetd(
     monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 ) -> urf::packetd::Protocol {
     match &config.tnc {
-        Some(tnc) => urf::packetd::Protocol::attach(&tnc.address, None, None, monitor.clone()),
+        Some(tnc) => urf::packetd::Protocol::attach(&tnc.address, monitor.clone()),
         None => urf::packetd::Protocol::none(),
     }
 }

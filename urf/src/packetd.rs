@@ -19,8 +19,8 @@ use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
-use crate::packet::Handle;
 use crate::packet::identity::Identity;
+use crate::packet::{Control, Error, Handle};
 use crate::retry::Backoff;
 use crate::session;
 use crate::sync::RwLock;
@@ -71,13 +71,22 @@ impl Protocol {
         Self(Inner::NotConfigured)
     }
 
-    pub fn attach(
+    pub fn attach(address: &crate::dial::Address, monitor: broadcast::Sender<Event>) -> Self {
+        Self(Inner::Attached(Attached::new(address, monitor, |attaching, _| attaching.attach())))
+    }
+
+    pub fn bring_up(
+        control: &crate::dial::SocketPath,
         address: &crate::dial::Address,
-        listeners: Option<Listeners>,
+        listeners: Listeners,
         identity: Option<Identity>,
         monitor: broadcast::Sender<Event>,
     ) -> Self {
-        Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)))
+        let control = Control::over(dial(&control.clone().into()));
+        let station = Station { control, listeners, identity };
+        Self(Inner::Attached(Attached::new(address, monitor, |attaching, router| {
+            attaching.bring_up(station, router)
+        })))
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -246,21 +255,23 @@ struct Attached {
 }
 
 impl Attached {
-    fn attach(
+    fn new<Run>(
         address: &crate::dial::Address,
-        listeners: Option<Listeners>,
-        identity: Option<Identity>,
         monitor: broadcast::Sender<Event>,
-    ) -> Self {
+        run: impl FnOnce(Attaching, Routing) -> Run,
+    ) -> Self
+    where
+        Run: Future<Output = ()> + Send + 'static,
+    {
         let channel = dial(address);
         let ports = Arc::new(Ports::default());
         let (router, waiting) = watch::channel(None);
         let (registered, handle) = watch::channel(None);
         let detached = CancellationToken::new();
-        let attaching =
-            Attaching { channel, listeners, identity, monitor, ports: ports.clone(), registered };
-        let run = detached.clone();
-        tokio::spawn(async move { run.run_until_cancelled(attaching.run(waiting)).await });
+        let attaching = Attaching { channel, monitor, ports: ports.clone(), registered };
+        let running = run(attaching, waiting);
+        let until = detached.clone();
+        tokio::spawn(async move { until.run_until_cancelled(running).await });
         Self { handle, ports, router, _detached: detached.drop_guard() }
     }
 
@@ -339,46 +350,54 @@ impl Ports {
     }
 }
 
+type Routing = watch::Receiver<Option<Arc<dyn session::Router>>>;
+
 struct Attaching {
     channel: tonic::transport::Channel,
-    listeners: Option<Listeners>,
-    identity: Option<Identity>,
     monitor: broadcast::Sender<Event>,
     ports: Arc<Ports>,
     registered: watch::Sender<Option<Handle>>,
 }
 
+struct Station {
+    control: Control,
+    listeners: Listeners,
+    identity: Option<Identity>,
+}
+
 impl Attaching {
-    async fn run(self, router: watch::Receiver<Option<Arc<dyn session::Router>>>) {
-        let handle = self.register().await;
+    async fn attach(self) {
+        let handle = Handle::attach(self.channel.clone()).await;
         let mut registrations = handle.registration();
-        self.configure(&handle).await;
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
-        let answering = async {
-            let Some(listeners) = self.listeners.clone() else { return };
-            let station = wanted(router).await;
-            let offered = self.ports.offered();
-            listening::answer(&handle, listeners, self.identity.as_ref(), offered, station).await;
-        };
-        let reconfiguring = async {
+        let offering = async {
             while registrations.changed().await.is_ok() {
-                self.configure(&handle).await;
                 self.offer(&handle).await;
             }
         };
-        tokio::join!(monitor(&handle, &self.monitor), answering, reconfiguring);
+        tokio::join!(monitor(&handle, &self.monitor), offering);
     }
 
-    async fn register(&self) -> Handle {
-        Handle::attach(self.channel.clone()).await
-    }
-
-    async fn configure(&self, handle: &Handle) {
-        let Some(identity) = &self.identity else { return };
-        match identity.apply(handle).await {
-            Ok(generation) => log::info!("packetd configured: generation {generation}"),
-            Err(why) => log::warn!("packetd will not take the station's identity: {why}"),
+    async fn bring_up(self, station: Station, router: Routing) {
+        loop {
+            let handle = retrying()
+                .until_ok("no packet radio until packetd is brought up", || {
+                    station.prepare(self.channel.clone())
+                })
+                .await;
+            let over = handle.registration().borrow().over();
+            let serving = async {
+                self.offer(&handle).await;
+                let _ = self.registered.send(Some(handle.clone()));
+                let offered = self.ports.offered();
+                let serving = station.serve(&handle, offered, router.clone());
+                tokio::join!(monitor(&handle, &self.monitor), serving);
+            };
+            over.run_until_cancelled(serving).await;
+            over.cancelled().await;
+            let _ = self.registered.send(None);
+            log::warn!("packetd has ended the station's registration; bringing it up again");
         }
     }
 
@@ -394,9 +413,48 @@ impl Attaching {
     }
 }
 
-async fn wanted(
-    mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
-) -> Arc<dyn session::Router> {
+impl Station {
+    async fn prepare(&self, clients: tonic::transport::Channel) -> Result<Handle, Error> {
+        self.configure().await?;
+        self.control.serve_clients().await?;
+        Handle::register_once(clients).await
+    }
+
+    async fn configure(&self) -> Result<(), Error> {
+        let Some(identity) = &self.identity else { return Ok(()) };
+        match identity.apply(&self.control).await {
+            Ok(generation) => log::info!("packetd configured: generation {generation}"),
+            Err(why) if why.is_out_of_reach() => return Err(why),
+            Err(why) => log::warn!("packetd will not take the station's identity: {why}"),
+        }
+        Ok(())
+    }
+
+    async fn serve(
+        &self,
+        handle: &Handle,
+        offered: BTreeMap<port::Num, transport::Port>,
+        router: Routing,
+    ) {
+        let (opening, opened) = listening::opening();
+        let listeners = self.listeners.clone();
+        let answering = async {
+            let router = wanted(router).await;
+            let at = listening::At { handle: handle.clone(), router };
+            listening::answer(at, listeners, self.identity.as_ref(), offered, opening).await;
+        };
+        let starting = async {
+            opened.every_listener().await;
+            retrying()
+                .until_ok("packetd will not start its ports", || self.control.start_ports())
+                .await;
+            log::info!("packetd's ports are started");
+        };
+        tokio::join!(answering, starting);
+    }
+}
+
+async fn wanted(mut router: Routing) -> Arc<dyn session::Router> {
     loop {
         let current = router.borrow_and_update().clone();
         if let Some(router) = current {

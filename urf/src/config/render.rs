@@ -22,7 +22,7 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
     nodes.extend(cfg.ports.iter().map(port));
     nodes.extend(cfg.tls.as_ref().map(tls));
-    nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![daemon_address(&t.address)])));
+    nodes.extend(cfg.tnc.as_ref().map(tnc));
     nodes.extend(cfg.services.as_ref().map(services));
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
@@ -269,6 +269,16 @@ fn tls(tls: &config::Tls) -> KdlNode {
         config::Tls::SelfSigned => vec![value("auto_cert", true)],
     };
     block("tls", children)
+}
+
+fn tnc(tnc: &config::TncConfig) -> KdlNode {
+    let control = tnc.control.as_ref();
+    let mut children: Vec<KdlNode> = control
+        .map(|at| node("control", [entry("unix"), entry(path(at.path()))]))
+        .into_iter()
+        .collect();
+    children.push(daemon_address(&tnc.address));
+    block("tnc", children)
 }
 
 fn daemon_address(address: &crate::dial::Address) -> KdlNode {

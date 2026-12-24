@@ -5,7 +5,7 @@
 //! scheme and a host, so attaching cannot fail for lack of one.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use hyper_util::rt::TokioIo;
@@ -81,6 +81,48 @@ impl From<std::net::SocketAddr> for Address {
             scheme: http::uri::Scheme::HTTP,
             authority: at.to_string().parse().expect("a socket address is an authority"),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketPath(PathBuf);
+
+#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
+#[error("expected /path or unix:/path")]
+pub struct NotASocketPath;
+
+impl SocketPath {
+    pub fn new(path: impl Into<PathBuf>) -> Result<Self, NotASocketPath> {
+        let path = path.into();
+        if path.as_os_str().is_empty() { Err(NotASocketPath) } else { Ok(Self(path)) }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl FromStr for SocketPath {
+    type Err = NotASocketPath;
+
+    fn from_str(s: &str) -> Result<Self, NotASocketPath> {
+        match s.strip_prefix("unix:") {
+            Some(path) => Self::new(path),
+            None if s.starts_with('/') => Self::new(s),
+            None => Err(NotASocketPath),
+        }
+    }
+}
+
+impl fmt::Display for SocketPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unix:{}", self.0.display())
+    }
+}
+
+impl From<SocketPath> for Address {
+    fn from(SocketPath(path): SocketPath) -> Self {
+        Self::Unix(path)
     }
 }
 

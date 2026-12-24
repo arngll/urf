@@ -118,11 +118,11 @@ impl<P: Rings> Table<P> {
         Ok(Connected { circuit, number: number.0, established })
     }
 
-    fn own<D: Descriptor>(&self, client: Number, names: Names) -> Option<D> {
-        (names.owner == client).then(|| self.clients.name(names))
+    fn own<D: Descriptor>(&self, client: Option<Number>, names: Names) -> Option<D> {
+        (Some(names.owner) == client).then(|| self.clients.name(names))
     }
 
-    pub(crate) fn all_dialed(&self, client: Number) -> Vec<DialedStatus<P>> {
+    pub(crate) fn all_dialed(&self, client: Option<Number>) -> Vec<DialedStatus<P>> {
         let described = |(names, call): (Names, dialing::Handle<P>)| {
             let Asked { source, dial } = call.asked();
             let (number, dialed) = (names.number.0, self.own(client, names));
@@ -137,7 +137,7 @@ impl<P: Rings> Table<P> {
         all(&self.dialed).into_iter().map(described).collect()
     }
 
-    pub(crate) fn all_ringing(&self, client: Number) -> Vec<(Number, RingingStatus<P>)> {
+    pub(crate) fn all_ringing(&self, client: Option<Number>) -> Vec<(Number, RingingStatus<P>)> {
         let described = |(names, call): (Names, ringing::Handle<P>)| {
             let status = RingingStatus {
                 number: names.number.0,
@@ -150,7 +150,7 @@ impl<P: Rings> Table<P> {
         all(&self.ringing).into_iter().map(described).collect()
     }
 
-    pub(crate) async fn all_circuits(&self, client: Number) -> Vec<CircuitStatus<P>> {
+    pub(crate) async fn all_circuits(&self, client: Option<Number>) -> Vec<CircuitStatus<P>> {
         let mut circuits = Vec::new();
         for (names, circuit) in all(&self.circuits) {
             if let Ok(status) = circuit.status().await {

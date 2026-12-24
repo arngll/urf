@@ -21,6 +21,7 @@ netrom {
 }
 tnc {
     // packetd is the radio side.
+    control unix "/run/packetd-control/control.sock"
     address unix "/run/packetd/sessions.sock"
 }
 services {

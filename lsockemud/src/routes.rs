@@ -3,8 +3,7 @@
 use packet_api::v1::ErrorReason;
 use rax25_wire::Reply;
 use rustix::io::Errno;
-use tokio::sync::watch;
-use urf::packet::{self, Error};
+use urf::packet::{Control, Error};
 use urf::types::netrom::routing::Quality;
 use urf::types::{port, station};
 use urf::wire::ax25::Path;
@@ -25,19 +24,16 @@ pub(crate) enum Change {
     ClearRose,
 }
 
-pub(crate) async fn change(
-    packetd: &watch::Receiver<Option<packet::Handle>>,
-    change: Change,
-) -> Reply {
-    let Some(packetd) = packetd.borrow().clone() else { return Reply::failed(Errno::NETDOWN) };
-    match change.make(&packetd).await {
+pub(crate) async fn change(control: Option<&Control>, change: Change) -> Reply {
+    let Some(control) = control else { return Reply::failed(Errno::PERM) };
+    match change.make(control).await {
         Ok(()) => Reply::done(Vec::new()),
         Err(errno) => Reply::failed(errno),
     }
 }
 
 impl Change {
-    pub(crate) async fn make(self, packetd: &packet::Handle) -> Result<(), Errno> {
+    pub(crate) async fn make(self, control: &Control) -> Result<(), Errno> {
         match self {
             Self::AddAx25 { port, address, via } => {
                 let given = Neighbor {
@@ -49,10 +45,10 @@ impl Change {
                     max_calls: None,
                     options: NeighborOptions::default(),
                 };
-                add_ax25(packetd, given).await
+                add_ax25(control, given).await
             }
             Self::AddNetrom { port, address, via, quality } => {
-                let configured = configured(packetd, &port, address).await?;
+                let configured = configured(control, &port, address).await?;
                 let given = Neighbor {
                     port,
                     address,
@@ -63,44 +59,44 @@ impl Change {
                     options: NeighborOptions::default(),
                 };
                 let neighbor = with_quality(configured.unwrap_or(given), quality);
-                packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
+                control.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
             }
             Self::RemoveAx25 { port, address } => {
-                let removed = packetd.neighbor_remove(NeighborRemove { port, address }).await;
+                let removed = control.neighbor_remove(NeighborRemove { port, address }).await;
                 done_when_absent(removed, ErrorReason::NeighborNotFound)
             }
             Self::RemoveNetrom { port, address } => {
-                let removed = packetd.neighbor_remove(NeighborRemove { port, address }).await;
+                let removed = control.neighbor_remove(NeighborRemove { port, address }).await;
                 einval_when_absent(removed, ErrorReason::NeighborNotFound)
             }
-            Self::AddRose { route, via } => add_rose(packetd, route, via).await,
+            Self::AddRose { route, via } => add_rose(control, route, via).await,
             Self::RemoveRose(route) => {
-                let removed = packetd.route_remove(RouteRemove::Rose(route)).await;
+                let removed = control.route_remove(RouteRemove::Rose(route)).await;
                 einval_when_absent(removed, ErrorReason::RouteNotFound)
             }
-            Self::ClearRose => clear_rose(packetd).await,
+            Self::ClearRose => clear_rose(control).await,
         }
     }
 }
 
 async fn configured(
-    packetd: &packet::Handle,
+    control: &Control,
     port: &port::Name,
     address: station::Id,
 ) -> Result<Option<Neighbor>, Errno> {
-    let neighbors = packetd.neighbors().await.map_err(|why| linux::errno_of(&why))?;
+    let neighbors = control.neighbors().await.map_err(|why| linux::errno_of(&why))?;
     let found = neighbors.into_iter().find(|status| {
         status.configured && status.neighbor.port == *port && status.neighbor.address == address
     });
     Ok(found.map(|status| status.neighbor))
 }
 
-async fn add_ax25(packetd: &packet::Handle, given: Neighbor) -> Result<(), Errno> {
-    let neighbor = match configured(packetd, &given.port, given.address).await? {
+async fn add_ax25(control: &Control, given: Neighbor) -> Result<(), Errno> {
+    let neighbor = match configured(control, &given.port, given.address).await? {
         Some(configured) => Neighbor { via: given.via, ..configured },
         None => given,
     };
-    packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
+    control.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))
 }
 
 fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
@@ -108,8 +104,8 @@ fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
     Neighbor { netrom: Some(NeighborSettings { quality: Some(quality), inp3 }), ..neighbor }
 }
 
-async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(), Errno> {
-    if configured(packetd, &route.port, route.neighbor).await?.is_none() {
+async fn add_rose(control: &Control, route: Route, via: Path) -> Result<(), Errno> {
+    if configured(control, &route.port, route.neighbor).await?.is_none() {
         let neighbor = Neighbor {
             port: route.port.clone(),
             address: route.neighbor,
@@ -119,15 +115,15 @@ async fn add_rose(packetd: &packet::Handle, route: Route, via: Path) -> Result<(
             max_calls: None,
             options: NeighborOptions::default(),
         };
-        packetd.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
+        control.neighbor_add(neighbor).await.map_err(|why| linux::errno_of(&why))?;
     }
-    packetd.route_add(route).await.map_err(|why| linux::errno_of(&why))
+    control.route_add(route).await.map_err(|why| linux::errno_of(&why))
 }
 
-async fn clear_rose(packetd: &packet::Handle) -> Result<(), Errno> {
-    let routes = packetd.routes().await.map_err(|why| linux::errno_of(&why))?;
+async fn clear_rose(control: &Control) -> Result<(), Errno> {
+    let routes = control.routes().await.map_err(|why| linux::errno_of(&why))?;
     for route in routes.rose {
-        let removed = packetd.route_remove(RouteRemove::Rose(route)).await;
+        let removed = control.route_remove(RouteRemove::Rose(route)).await;
         done_when_absent(removed, ErrorReason::RouteNotFound)?;
     }
     Ok(())

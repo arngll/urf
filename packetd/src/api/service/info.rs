@@ -38,6 +38,8 @@ impl Service {
             max_queued: QUEUED.into(),
             stream_window: STREAM_WINDOW,
             keepalive: KEEPALIVE,
+            serves_clients: self.0.client_socket.is_served(),
+            ports_started: self.0.switch.ports_started(),
         }
     }
 

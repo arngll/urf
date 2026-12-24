@@ -1,11 +1,12 @@
 # packetctl
 
-packetctl sets packetd's station identity, neighbors and ROSE routes
-over `packet.v1` (packet-api.md, "The Station").  packetd's own
-configuration holds no callsign, alias, address, neighbor or route, so
-all of these come from a client.  packetctl reads them from a KDL file
-of its own, which is `/etc/urf/packetctl.kdl` unless `--config` names
-another.
+packetctl sets packetd's station identity, neighbors and ROSE routes,
+and tells packetd to serve its clients and start its ports.  It does
+this over `packet.v1.Control` (packet-api.md, "The Station"), which
+packetd serves on its control socket.  packetd's own configuration holds
+no callsign, alias, address, neighbor or route, so all of these are
+given to it once it runs.  packetctl reads them from a KDL file of its
+own, which is `/etc/urf/packetctl.kdl` unless `--config` names another.
 
 `urf::packet::identity` reads the file and applies it (`File`,
 `Identity`).  The `netrom`, `rose`, `arngll`, `port` and `route`
@@ -19,18 +20,21 @@ statements are the same as those in the station configuration
 A pure digipeater, a NET/ROM or ROSE switch, or an ARNGLL relay needs
 no program but packetd: it runs neither stationd nor an application.
 packetctl supplies the identity, neighbors and routes that such a
-station needs, so its start-up runs packetd and then `packetctl apply`.
+station needs.  packetd sends and receives nothing until it is told to
+start its ports, so the station's start-up runs packetd, then `packetctl
+apply`, and then `packetctl up`.
 A full node does not need packetctl for this, because stationd derives
 the identity, neighbors and routes from the station configuration
 (`urf::packetd::identity`).  It applies them by the same `urf::packet`
-operations when it attaches to packetd, and again after packetd
-restarts.
+operations and brings packetd up itself, and does both again after
+packetd restarts.
 
 ## Commands
 
 | Command | Does |
 |---|---|
 | `packetctl apply` | Makes packetd's configured neighbors and ROSE routes match the file, by removing those the file does not list and adding those it does, then sends `Configure` with the whole identity from the file.  The identity goes last so that a node that starts knows its neighbors before it answers them, and it is sent even if packetd refuses a neighbor or a route.  Routes for the same prefix end in the order the file gives them: one that packetd has out of that order is removed and added again.  What packetd has learned is left alone.  Prints the generation in force. |
+| `packetctl up` | Tells packetd to serve its clients (`ServeClients`) and then to start its ports (`StartPorts`).  Prints a line for each, which says whether it was already done; doing it again has no effect.  If packetd's configuration has no `sessions` stanza, or packetd cannot create the client socket, `up` says so and fails, and does not start the ports. |
 | `packetctl --check` | Reads the file and prints what `apply` would send, without connecting to packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`).  The ROSE node's prefix blocks follow the node, one to a line, in the syntax of the file. |
 | `packetctl neighbors` | Prints the neighbor table, configured and learned (`NeighborStat`). |
@@ -45,18 +49,19 @@ A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
 a neighbor on the route's port.
 
-packetctl connects to packetd at the address given with `--packetd`.
-Without that option it uses the `packetd` address in the file, and if
-the file has none, `http://127.0.0.1:50052`.  `--packetd` takes a URL,
-or `unix:` followed by a socket path.  In the file the address is
-written `address url "URL"` or `address unix "PATH"`, like every other
-service address.
+packetctl connects to packetd's control socket, the one that `control`
+names in packetd's own configuration.  `--packetd` gives its path.
+Without that option packetctl uses the `packetd` address in the file,
+which is written `address unix "PATH"`.  There is no default, and if
+neither names a socket, packetctl says so and exits.  Whoever may
+connect to that socket may reconfigure the station, so the permissions
+of its directory decide who can use packetctl.
 
 ## The file
 
 ```kdl
 packetd {
-    address unix "/run/packetd/sessions.sock"
+    address unix "/run/packetd-control/control.sock"
 }
 
 netrom {

@@ -3501,8 +3501,12 @@ node {
     n2-restarts-on-progress #true   // optional: count retries from the last progress
 }
 
+control {
+    address unix "/run/packetd-control/control.sock"   // where the station is configured
+}
+
 sessions {
-    unix "/run/packetd/sessions.sock"   // where the session daemon reaches this node
+    address unix "/run/packetd/sessions.sock"   // where clients reach this node
 }
 
 modem "tw" {
@@ -3577,18 +3581,19 @@ netrom {
 
 ```
 
-The file names no callsign, alias, HAM-64 or X.121 address and no
-route: those are the station's identity and static routes, which a
-client sets with `Configure` and the `Route*` RPCs
-([packet-api.md](packet-api.md), "Identity" and "Routes"), and
-`packetctl` applies them from a file of its own.  A port answers as the
-address the identity gives it, or the NET/ROM node's, or that of the
-ROSE node's links; its digipeat aliases are the identity's for it; and its
-ARNGLL frames, acknowledgments and beacons are from the identity's
-ARNGLL address.  Every port also answers at the address of the NET/ROM
-node and at that of the ROSE node's links, whatever its own is, but it
-repeats frames only as its own address and its aliases.  A port with no
-address repeats nothing and sends no beacon.
+The file names no callsign, alias, HAM-64 or X.121 address and no route:
+those are the station's identity and static routes, which stationd sets
+with `Configure` and the `Route*` RPCs of `packet.v1.Control`
+([packet-api.md](packet-api.md), "Identity" and "Routes").  On a station
+without stationd, `packetctl` applies them from a file of its own.  A
+port answers as the address the identity gives it, or the NET/ROM
+node's, or that of the ROSE node's links; its digipeat aliases are the
+identity's for it; and its ARNGLL frames, acknowledgments and beacons
+are from the identity's ARNGLL address.  Every port also answers at the
+address of the NET/ROM node and at that of the ROSE node's links,
+whatever its own is, but it repeats frames only as its own address and
+its aliases.  A port with no address repeats nothing and sends no
+beacon.
 
 Port numbers and modulation/framing are validated as the config is
 parsed.
@@ -3620,10 +3625,13 @@ same channel of the same modem.  Nothing is checked against the
 modem's own channel list; a frame on a channel no port names is
 dropped with a warning.  There is no `--address`: the table is the
 one place a modem's address lives, and no `--sessions` either: the
-`sessions` block says where the session interface is served, `tcp
-"host" port` or `unix "/path"`, one or the other, and a config
-without it is refused since a node nobody can reach serves no one
-(ukza-0p8).  An address is `unix:/path` for a
+`sessions` block says where the session interface is served, `address
+tcp "host" port` or `address unix "/path"`, one or the other.  A station
+that has no clients may leave it out.  The `control` block says where
+packetd is configured and brought up.  It is required, and its address
+is a `unix` one (`urf::dial::SocketPath`): whoever reaches it may
+reconfigure the station, and a socket's file has permissions, which a
+TCP port does not.  A modem's address is `unix:/path` for a
 modem on this host, which is where one usually is -- a socket has no
 port to allocate and is protected by the filesystem, not by trusting
 loopback -- or `http://host:port` (`https://` with TLS) for one
@@ -3633,7 +3641,8 @@ same way timberwolf does.
 
 Any of these addresses may name port 0, which asks the kernel for a
 free port, and `--port-file PATH` says which one it gave.  Once
-everything is bound the program writes `PATH`, a JSON list of service
+everything is bound, which for packetd is when it is told to serve its
+clients, the program writes `PATH`, a JSON list of service
 names and addresses (`urf::port_file::Listeners`), so whoever started
 it can wait for the file and then connect.  The program already holds
 each port when it writes it down, so nothing else can take one in
@@ -3699,24 +3708,24 @@ stream breaks until the next `ReceiveFrames` opens, and the gauge
 `packetd.modem.connected` records the same transitions.  Two things
 follow from it (ukza-rvm, ukza-y09, ukza-y8o):
 
-* **Health.**  `grpc.health.v1` is served on the session interface
-  beside `packet.v1.Packet`; the overall service and the named one
-  say SERVING only while every modem's stream is up.  A probe
-  (`grpc_health_probe`, or a systemd/monit check built on it) reads
-  the daemon's state without differencing counters.
-* **A modem that comes back takes its links down.**  A link that was
-  up across a modem restart has state the modem no longer shares (a
-  carrier it never saw, frames it never passed), and its T1 retries
-  were burning against a dead stream.  `main::watch_modems` turns a
-  down-then-up transition (`modem_adapter::came_back`) into
+* **Health.**  `grpc.health.v1` is served on the client socket beside
+  `packet.v1.Packet`, and so only once packetd serves its clients; the
+  overall service and the named one say SERVING only while every modem's
+  stream is up.  A probe (`grpc_health_probe`, or a systemd/monit check
+  built on it) reads the daemon's state without differencing counters.
+* **A modem that comes back takes its links down.**  A link that was up
+  across a modem restart has state the modem no longer shares (a carrier
+  it never saw, frames it never passed), and its T1 retries were burning
+  against a dead stream.  `main::watch_modems` turns a down-then-up
+  transition (`modem_adapter::came_back`) into
   `switch::Handle::modem_reconnected`, and the management loop sends
-  `Control::Disconnect` down each affected link's control channel
-  (the third receiver in `Inbox`, beside frames and attachments), which
+  `Control::Disconnect` down each affected link's control channel (the
+  third receiver in `Inbox`, beside frames and attachments), which
   carries nothing but word to come down, so that one dropped for another
-  still waiting says nothing new; the link thread raises `DisconnectRequest`, so the peers establish
-  afresh.  Nothing happens on the way down: the outage may be short,
-  and a link's own N2 exhaustion is the honest end for one whose peer
-  is really gone.
+  still waiting says nothing new; the link thread raises
+  `DisconnectRequest`, so the peers establish afresh.  Nothing happens
+  on the way down: the outage may be short, and a link's own N2
+  exhaustion is the honest end for one whose peer is really gone.
 
 Gauges beside the counters: `packetd.links.active` (an up-down counter,
 by port) moves with `record_link_created`/`record_link_torn_down`,
@@ -5865,15 +5874,50 @@ always told in order; when the queue empties with a loss still
 untold, the subscriber is told then.
 
 ```
-packetd ←gRPC (packet.v1)→ stationd (sessions, services; a ubbnode per session)
-        ←gRPC (packet.v1)→ call (an operator dialling by hand)
+packetd ←control socket→ stationd or packetctl (Control, Station)
+        ←client socket→  stationd (sessions, services; a ubbnode per session)
+        ←client socket→  call (an operator dialling by hand)
 ```
 
 A request names its client by the descriptor `Register` gave it, in
-the request's metadata, and not by the connection it came on.  The
-server binds its socket before it starts, so an address it cannot
-listen on stops the daemon rather than leaving it running with nobody
-able to reach it; the server ends with the runtime on shutdown.
+the request's metadata, and not by the connection it came on.
+
+One `api::Service` implements every service, and `api::serving` decides
+which of them each socket serves: `Control` and `Station` on the control
+socket, and `Station`, `Packet` and the protocols' services on the
+client socket.  packetd binds the control socket when it starts, and an
+address it cannot listen on stops the daemon rather than leaving it
+running with nobody able to configure it.  Both servers end with the
+runtime on shutdown.
+
+### Coming Up
+
+packetd starts with its control socket alone, and takes two further
+steps when it is told to
+([control-socket.md](control-socket.md), "Overview").
+
+`api::ClientSocket` owns the client socket.  It holds the address the
+`sessions` block gives, and binds and serves it at the first
+`ServeClients`.  Two requests at once bind it once.  A bind that fails
+is not remembered, so a later request tries again.
+
+The switch owns whether the ports are started, because every frame in
+either direction goes through it.  Until they are, the switch drops a
+frame it is given to send and a frame a port has heard, before the
+frame is counted, reported to a monitor or matched to a link.  The port
+threads themselves run from the beginning.  They take what the modem
+sends, so nothing is waiting in a queue when the ports start, and they
+keep the carrier state and mode lists that `Ports` reports.  They time
+no beacon until then.
+
+The router and the ROSE switch start when `Configure` names their node,
+whether or not the ports are started, so that the station's tables can
+be read and a call from one local client to another connects.  What
+they would send by themselves waits: the links they keep up to
+neighbors, and the first NODES broadcast.  `Stack::start_ports` tells
+the switch, and then each of them, and does so under the lock that
+`Configure` takes, so a router that starts at the same moment either
+finds the ports started or is told.
 
 ### Packet API Policy
 

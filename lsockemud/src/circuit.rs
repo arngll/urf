@@ -443,7 +443,7 @@ where
             Ask::Status(asked) => self.status(asked).await,
             Ask::Identity(asked) => self.identity(asked).await,
             Ask::Uid(id) => socket::uid(self.host.associations.uid(id)),
-            Ask::Route(change) => routes::change(&self.host.packetd, change).await,
+            Ask::Route(change) => routes::change(self.host.control.as_ref(), change).await,
             Ask::Associations(change) => socket::changed(self.host.associations.change(change)),
             Ask::Control(control) => return self.table.control(control, reply),
         };

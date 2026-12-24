@@ -6,9 +6,9 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
 use crate::kdl::schema::{
-    Args, Key, Positional, SERVICE_ADDRESS, Section, Type, key, some_values, values, with,
+    Args, Key, Positional, SOCKET_ADDRESS, Section, Type, key, some_values, values, with,
 };
-use crate::kdl::{kdl_children, kdl_str, named_options, nodes_named};
+use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::{Address, MaxCalls};
@@ -70,7 +70,7 @@ pub(crate) static NETROM: Section = Section {
 
 pub(crate) static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
 
-static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
+static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
 
 static FILE: Section = Section {
     keys: &[
@@ -95,9 +95,10 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     Ok(File { packetd, identity })
 }
 
-fn packetd(doc: &KdlDocument) -> Result<crate::dial::Address, Refused> {
+fn packetd(doc: &KdlDocument) -> Result<crate::dial::SocketPath, Refused> {
     const ADDRESS: &str = "packetd.address";
-    crate::kdl::service_address_in(doc, ADDRESS)?.ok_or_else(|| Refused::Missing(ADDRESS.into()))
+    let address = kdl_node(doc, "address").ok_or_else(|| Refused::Missing(ADDRESS.into()))?;
+    Ok(crate::kdl::socket_path(address, ADDRESS)?)
 }
 
 pub(crate) fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {

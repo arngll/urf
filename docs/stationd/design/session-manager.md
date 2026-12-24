@@ -17,7 +17,7 @@ divided as follows:
 - stationd treats packetd and the host's IP stack as two parallel
   implementations of protocols.  packet.v1 is to packetd what BSD
   sockets are to the kernel.  stationd listens and accepts on each the
-  same way, and configures packetd's policy (`Station.Configure`,
+  same way, and configures packetd's policy (`Control.Configure`,
   `Route*`) from the station configuration, as a host's boot configures
   its interfaces and routes.
 - Each established session runs its own process, invoked by stationd as
@@ -106,15 +106,18 @@ store has.  The schema and migrations at open run as batches.
 
 stationd is the station.  It reads the station configuration and:
 
-1. **Configures packetd** at boot, with
-   `Station.Configure` and `Route*`.  The identity comes from the
+1. **Configures packetd** at boot, on packetd's control socket, with
+   `Control.Configure` and `Route*`.  The identity comes from the
    station configuration: the NET/ROM node is `netrom.id` with
    `netrom.alias`, and the `rose`, `arngll` and `port` blocks give the
    rest, in the grammar `packetctl.kdl` shares.  The `route` lines of
    the `netrom` and `rose` blocks are the static routes, and packetd's
-   locked routes are made to match them exactly.  stationd does this
-   once its attachment registers, and again whenever it registers anew
-   after packetd restarts.  If a configuration names none of `netrom`,
+   locked routes are made to match them exactly.  stationd then sends
+   `ServeClients`, connects to the client socket, opens its listeners,
+   and sends `StartPorts`, so the first call finds the station ready.
+   When its registration ends because packetd restarted, it goes
+   through the same steps again (`urf::packetd::Protocol::bring_up`).
+   If a configuration names none of `netrom`,
    `rose`, `arngll` or `port`, packetd's identity is left to
    `packetctl`.
 2. **Listens on both protocol stacks.**  On packetd, it binds a

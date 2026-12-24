@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -27,6 +28,7 @@ use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting, Workaround};
 use urf::wire::link::{Mode, Reception};
 use urf::wire::monitor::{How, Observed};
+use urf::wire::station::Step;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -35,7 +37,7 @@ use crate::listener::{Listeners, NotTaken, Through};
 use crate::port;
 use crate::served::Abandoning;
 use crate::session;
-use crate::sync::{AtomicU64, Mutex, RwLock};
+use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
 
 /// Whether this frame is asking to open a link.
 ///
@@ -812,6 +814,7 @@ struct Shared {
     held: Arc<RwLock<BTreeMap<LinkKey, Holding>>>,
     holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
+    ports_started: Arc<AtomicBool>,
 }
 
 impl Handle {
@@ -836,9 +839,22 @@ impl Handle {
                 holds: Arc::new(AtomicU64::new(0)),
                 discarded: Arc::new(Discarded::default()),
                 rose_users: None,
+                ports_started: Arc::new(AtomicBool::new(false)),
             }),
             mgmt,
         }
+    }
+
+    pub(crate) fn start_ports(&self) -> Step {
+        if self.shared.ports_started.swap(true, Ordering::AcqRel) {
+            Step::TakenBefore
+        } else {
+            Step::Taken
+        }
+    }
+
+    pub(crate) fn ports_started(&self) -> bool {
+        self.shared.ports_started.load(Ordering::Acquire)
     }
 
     /// Who is watching frames pass and stations heard.
@@ -966,6 +982,9 @@ impl Handle {
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
     pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
+        if !self.ports_started() {
+            return;
+        }
         match self.shared.ports.get(&id) {
             Some(mac) => {
                 let classified = protocol::classify(&bytes);
@@ -1178,6 +1197,9 @@ impl Handle {
         reception: Option<Reception>,
         now: Instant,
     ) {
+        if !self.ports_started() {
+            return;
+        }
         let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;
@@ -1844,7 +1866,7 @@ impl Handle {
         let Ringing { modulus, origin, via, through, refusal } = ringing;
         let key = heard.key;
         let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
-        let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
         let refusal_back = refusal.clone();
         let call = Held { switch: self.clone(), key, serial, call, refusal };

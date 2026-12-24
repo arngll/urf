@@ -24,7 +24,7 @@ use anyhow::Context;
 use tokio::sync::watch;
 use urf::packet;
 
-use config::{Config, Neighbors, User};
+use config::{Config, Daemon, Neighbors, User};
 use interfaces::Interfaces;
 use pair::Charge;
 use socket::Host;
@@ -64,7 +64,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn show(
-    daemon: &urf::dial::Address,
+    daemon: &Daemon,
     socket: &Path,
     interfaces: &Interfaces,
     users: &[User],
@@ -101,8 +101,12 @@ async fn at_the_stations_addresses(
     Ok(())
 }
 
+fn control(at: urf::dial::SocketPath) -> packet::Control {
+    packet::Control::over(urf::dial::dial_lazy(&at.into()))
+}
+
 async fn run(
-    daemon: &urf::dial::Address,
+    daemon: &Daemon,
     socket: &Path,
     interfaces: Arc<Interfaces>,
     users: Vec<User>,
@@ -111,7 +115,7 @@ async fn run(
     let mut signals =
         urf::shutdown::Signals::register().context("installing the signal handlers")?;
     let shown = socket.display();
-    let packetd = serve::attach(daemon);
+    let packetd = serve::attach(&daemon.address);
     tokio::select! {
         checked = at_the_stations_addresses(&interfaces, packetd.clone()) => checked?,
         _ = signals.next() => return Ok(()),
@@ -130,6 +134,7 @@ async fn run(
         netrom,
         rose,
         packetd: packetd.clone(),
+        control: daemon.control.clone().map(control),
         charge,
         clock: clock::monotonic,
     };

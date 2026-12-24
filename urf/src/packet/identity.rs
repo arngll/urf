@@ -4,7 +4,7 @@ pub(crate) mod parse;
 
 use std::collections::BTreeSet;
 
-use crate::packet::{Error, Handle};
+use crate::packet::{Control, Error};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::MaxCalls;
@@ -82,7 +82,7 @@ pub enum FileError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
-    pub packetd: Option<crate::dial::Address>,
+    pub packetd: Option<crate::dial::SocketPath>,
     pub identity: Identity,
 }
 
@@ -123,25 +123,25 @@ impl Identity {
         }
     }
 
-    pub async fn apply(&self, handle: &Handle) -> Result<u64, Error> {
-        let routed = self.apply_neighbors_and_routes(handle).await;
+    pub async fn apply(&self, control: &Control) -> Result<u64, Error> {
+        let routed = self.apply_neighbors_and_routes(control).await;
         let configure = Configure { identity: self.station.clone(), expected_generation: None };
-        let generation = handle.configure(configure).await?;
+        let generation = control.configure(configure).await?;
         routed.map(|()| generation)
     }
 
-    async fn apply_neighbors_and_routes(&self, handle: &Handle) -> Result<(), Error> {
-        for stale in stale_routes(&handle.routes().await?.rose, &self.routes) {
-            handle.route_remove(stale).await?;
+    async fn apply_neighbors_and_routes(&self, control: &Control) -> Result<(), Error> {
+        for stale in stale_routes(&control.routes().await?.rose, &self.routes) {
+            control.route_remove(stale).await?;
         }
-        for stale in stale_neighbors(&handle.neighbors().await?, &self.neighbors) {
-            handle.neighbor_remove(stale).await?;
+        for stale in stale_neighbors(&control.neighbors().await?, &self.neighbors) {
+            control.neighbor_remove(stale).await?;
         }
         for neighbor in &self.neighbors {
-            handle.neighbor_add(neighbor.clone()).await?;
+            control.neighbor_add(neighbor.clone()).await?;
         }
         for route in &self.routes {
-            handle.route_add(route.clone()).await?;
+            control.route_add(route.clone()).await?;
         }
         Ok(())
     }

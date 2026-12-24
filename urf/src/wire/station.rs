@@ -521,6 +521,8 @@ pub struct Info {
     pub max_queued: u32,
     pub stream_window: u32,
     pub keepalive: Duration,
+    pub serves_clients: bool,
+    pub ports_started: bool,
 }
 
 impl TryFrom<v1::InfoReply> for Info {
@@ -537,6 +539,8 @@ impl TryFrom<v1::InfoReply> for Info {
             max_queued: reply.max_queued,
             stream_window: reply.stream_window,
             keepalive: length("keepalive", reply.keepalive)?,
+            serves_clients: reply.serves_clients,
+            ports_started: reply.ports_started,
         })
     }
 }
@@ -553,7 +557,39 @@ impl From<Info> for v1::InfoReply {
             max_queued: info.max_queued,
             stream_window: info.stream_window,
             keepalive: Some(span(info.keepalive)),
+            serves_clients: info.serves_clients,
+            ports_started: info.ports_started,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Taken,
+    TakenBefore,
+}
+
+impl From<v1::ServeClientsReply> for Step {
+    fn from(reply: v1::ServeClientsReply) -> Self {
+        if reply.already_served { Self::TakenBefore } else { Self::Taken }
+    }
+}
+
+impl From<Step> for v1::ServeClientsReply {
+    fn from(step: Step) -> Self {
+        Self { already_served: step == Step::TakenBefore }
+    }
+}
+
+impl From<v1::StartPortsReply> for Step {
+    fn from(reply: v1::StartPortsReply) -> Self {
+        if reply.already_started { Self::TakenBefore } else { Self::Taken }
+    }
+}
+
+impl From<Step> for v1::StartPortsReply {
+    fn from(step: Step) -> Self {
+        Self { already_started: step == Step::TakenBefore }
     }
 }
 

@@ -311,6 +311,17 @@ pub fn service_address(node: &KdlNode, key: &str) -> Result<crate::dial::Address
     }
 }
 
+#[cfg(feature = "dial")]
+pub fn socket_path(node: &KdlNode, key: &str) -> Result<crate::dial::SocketPath, Invalid> {
+    let kind = node.get(0).and_then(KdlValue::as_string).unwrap_or_default();
+    let path = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
+    let refused = || invalid(key, kind, "expected unix \"/path\"");
+    if kind != "unix" {
+        return Err(refused());
+    }
+    crate::dial::SocketPath::new(path).map_err(|_| refused())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

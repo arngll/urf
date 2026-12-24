@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
-use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security};
+use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -34,7 +34,10 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
         None => format!("netrom: {}", netrom.id),
     }));
     out.push(match &sc.tnc {
-        Some(tnc) => format!("tnc: {}", tnc.address),
+        Some(TncConfig { control: Some(control), address }) => {
+            format!("tnc: {address}, configured at {control}")
+        }
+        Some(TncConfig { control: None, address }) => format!("tnc: {address}"),
         None => "tnc: not attached".to_string(),
     });
     match &sc.tls {

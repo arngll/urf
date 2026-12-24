@@ -59,6 +59,7 @@ pub(crate) struct Host {
     pub(crate) netrom: names::Handle<calls::Netrom>,
     pub(crate) rose: names::Handle<calls::Rose>,
     pub(crate) packetd: watch::Receiver<Option<urf::packet::Handle>>,
+    pub(crate) control: Option<urf::packet::Control>,
     pub(crate) charge: Charge,
     pub(crate) clock: fn() -> Monotonic,
 }

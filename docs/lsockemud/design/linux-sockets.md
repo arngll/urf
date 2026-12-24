@@ -877,6 +877,7 @@ linked with `-lrax25` ahead of the C library; started with
 ```kdl
 daemon {
     address unix "/run/packetd/sessions.sock"
+    control unix "/run/packetd-control/control.sock"
 }
 socket "/run/lsockemud/lsockemud.sock"
 interface "ax0" {
@@ -905,7 +906,12 @@ neighbor "KZ2Y-5" {
 ```
 
 `daemon.address` is the address of packetd's session interface, as in
-kissemud's configuration.  `socket` is the service socket's path.
+kissemud's configuration.  `daemon.control` is packetd's control socket,
+and may be left out.  A program that adds or removes a route or a
+neighbor through one of its sockets changes the station, and lsockemud
+makes the change on the control socket.  Without `daemon.control` those
+requests fail with `EPERM`, as they did for a caller without
+`CAP_NET_ADMIN`.  `socket` is the service socket's path.
 
 Each `interface` is one the kernel would have had, under the name
 programs and `axports` know it by, with the address that was its
@@ -1779,7 +1785,7 @@ and the callsign, and neighbor `00000`.
 | `pair` | A socket pair's end as a task uses it: messages with descriptors attached, in both directions, and the far end's closing |
 | `serve` | The service socket: accepting connections, reading a request, finding its socket, writing the reply |
 | `files` | The files of `/proc/net` and `/proc/sys/net`: asking packetd, or the table of sockets, for what each holds, and the task that keeps the numbers of NET/ROM and ROSE neighbors, writes `nr_nodes`, `nr_neigh`, `rose_nodes` and `rose_neigh` with them, and gives them to the ROSE sockets for `rose` |
-| `routes` | The changes the routing ioctls ask of packet.v1's Station service, and how each is made: reading `NeighborStat` to keep what packetd has configured for a neighbor, then `NeighborAdd`, `NeighborRemove`, `RouteAdd` or `RouteRemove` |
+| `routes` | The changes the routing ioctls ask of packet.v1's Control service, on packetd's control socket, and how each is made: reading `NeighborStat` to keep what packetd has configured for a neighbor, then `NeighborAdd`, `NeighborRemove`, `RouteAdd` or `RouteRemove` |
 
 `linux` and `socket` are the functional core, together with the
 bookkeeping in `names` of who holds which name.  Each is given what
@@ -2008,6 +2014,10 @@ is the same code for each.
   configuration and are not offered.  Those two files are served for
   reading, cannot be written, and hold the kernel's defaults whatever
   packetd's configuration says.
+* A route or neighbor is changed only if lsockemud's configuration names
+  packetd's control socket.  Otherwise `SIOCADDRT`, `SIOCDELRT` and
+  `SIOCRSCLRRT` fail with `EPERM` for every caller, the superuser
+  included.  The kernel refused only a caller without `CAP_NET_ADMIN`.
 * packetd keeps one table of neighbors, where the kernel kept AX.25
   routes, NET/ROM neighbors and ROSE neighbors separately.  A neighbor
   added by one family's `SIOCADDRT` keeps what packetd has configured

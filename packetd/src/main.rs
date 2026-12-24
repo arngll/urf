@@ -139,23 +139,21 @@ fn meters(enabled: bool) -> anyhow::Result<Option<opentelemetry_sdk::metrics::Sd
         .transpose()
 }
 
-fn serve_sessions(
-    runtime: &tokio::runtime::Handle,
-    sessions: &urf::listen::Listen,
+async fn serve_control(
+    config: &config::Config,
     switch: switch::Handle,
     stack: Arc<stack::Stack>,
-    port_file: Option<&camino::Utf8Path>,
+    port_file: Option<camino::Utf8PathBuf>,
 ) -> anyhow::Result<tonic_health::server::HealthReporter> {
-    let (health, health_service) = tonic_health::server::health_reporter();
-    runtime.block_on(report(&health, false));
-    let at = api::serve(runtime, sessions, switch, stack, health_service)
-        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {sessions}: {e}"))?;
-    tracing::info!("sessions is listening on {at}");
-    let mut listeners = urf::port_file::Listeners::default();
-    if let urf::listen::Listen::Tcp(at) = at {
-        listeners.add("sessions", at);
-    }
-    listeners.publish(port_file)?;
+    let health = tonic_health::server::HealthReporter::new();
+    report(&health, false).await;
+    let clients =
+        api::ClientSocket::at(config.sessions.clone(), health.clone()).with_port_file(port_file);
+    let service = api::Service::start(switch, stack, api::Timers::elapsing(), clients)
+        .context("no random numbers for descriptors")?;
+    api::serve_control(&service, &config.control)
+        .await
+        .with_context(|| format!("cannot serve the control interface at {}", config.control))?;
     Ok(health)
 }
 
@@ -199,16 +197,12 @@ fn main() -> anyhow::Result<()> {
     let switch = switch_over(&config, &ports, mgmt_tx, netrom_tap_tx, rose_tap_tx, rose_users_tx);
     let stack = Arc::new(stack_of(&config, &switch, netrom_tap_rx, rose_tap_rx, rose_users_rx));
 
-    // Serve the session interface.  Started before the ports, so a
-    // daemon that is already waiting can register its listeners before
-    // the first frame arrives.
-    let health = serve_sessions(
-        runtime.handle(),
-        &config.sessions,
+    let health = runtime.block_on(serve_control(
+        &config,
         switch.clone(),
         Arc::clone(&stack),
-        args.port_file.as_deref(),
-    )?;
+        args.port_file,
+    ))?;
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);
     if let Some(mqtt) = config.mqtt.clone() {
         mqtt::start(runtime.handle(), mqtt, switch.clone(), Arc::clone(&stack));

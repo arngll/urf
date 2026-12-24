@@ -211,6 +211,18 @@ single shared package, `packet.v1`, and one package per protocol:
 The corresponding `.proto` files define all messages and their
 fields, and all RPCs.
 
+The RPCs that change the station are in a service of their own,
+`packet.v1.Control`.  The provider offers it to whoever administers the
+station, apart from the services it offers its clients, so that being
+able to use the station does not mean being able to change it.  How the
+two are kept apart is the provider's to decide; one way is to serve them
+at different addresses.  `packet.v1.Station`, which only reads, is
+offered in both places.  A service that is not offered where a request
+arrives fails as any unknown service does, with the status
+`UNIMPLEMENTED`.  A provider may also hold back its client services
+until it is told to offer them, as described under "Bringing the
+Provider Up".
+
 ### RPCs
 
 The following RPCs are defined:
@@ -228,10 +240,14 @@ The following RPCs are defined:
 | `packet.v1.<protocol>.<Protocol>` | `Listen` | server stream | What arrives at an endpoint | Endpoints |
 | | `Connect` | server stream | Place a call from an endpoint, and follow its progress and outcome | Placing Calls |
 | | `Attach` | bidirectional stream | A circuit's packets and control | Circuits |
-| `packet.v1.Station` | `Configure`, `Configuration` | unary | Set and read the station identity | Identity |
-| | `NeighborAdd`, `NeighborRemove`, `NeighborStat` | unary | Static neighbors, and the neighbor table | Neighbors |
-| | `RouteAdd`, `RouteRemove`, `RouteStat` | unary | Static routes, and the routing tables | Routes |
+| `packet.v1.Station` | `Configuration` | unary | Read the station identity | Identity |
+| | `NeighborStat` | unary | Read the neighbor table | Neighbors |
+| | `RouteStat` | unary | Read the routing tables | Routes |
 | | `Info`, `Ports`, `Objects` | unary | What the provider offers, and what is open | Information and Statistics |
+| `packet.v1.Control` | `ServeClients`, `StartPorts` | unary | Begin to serve clients; begin to send and receive frames | Bringing the Provider Up |
+| | `Configure` | unary | Set the station identity | Identity |
+| | `NeighborAdd`, `NeighborRemove` | unary | Set static neighbors | Neighbors |
+| | `RouteAdd`, `RouteRemove` | unary | Set static routes | Routes |
 
 Each protocol package has a service of its own holding the streams,
 because a stream's messages are that protocol's: `rose.Rose.Attach`
@@ -391,20 +407,26 @@ types, so that nothing downstream has to check them again.  (TY10)
 
 ## Clients
 
-A program calls `Register` before anything else.  `Register` returns a
+A program that is to hold anything calls `Register` first.  It returns a
 stream with a single message, which gives the program its client
 descriptor and the provider's instance.  The program is a client for as
 long as it holds the stream open.  (CL1)
 
-Every other RPC carries the client descriptor in its request metadata,
-under the key `packet-client-bin`, and acts for the client it names.  An
-RPC without one, or with the descriptor of a client whose stream has
+Every other RPC of `Packet`, and every RPC of the protocols' services,
+carries the client descriptor in its request metadata, under the key
+`packet-client-bin`, and acts for the client it names.  An RPC without
+one, or with the descriptor of a client whose stream has
 ended, is refused with `NOT_REGISTERED`.  The descriptor travels with
 each request because a connection does not identify a client: a gRPC
 library may carry one program's requests on several connections, and a
 proxy may carry the requests of several programs on one.  It follows
 that a program can be several independent clients on a single
 connection, by registering more than once.  (CL2)
+
+The requests of `Control` and `Station` act for no client and hold
+nothing, so they need no client descriptor, and a program that makes
+only those does not register.  `Objects` alone makes use of a descriptor
+if it is given one, as described under "Information and Statistics".
 
 When the `Register` stream ends, the client ends, and with it everything
 it holds.  Its circuits are disconnected in an orderly way, so that what
@@ -1219,6 +1241,45 @@ crossed it under a PID that a client may list.  (OW1)
 
 ## The Station
 
+### Bringing the Provider Up
+
+A station that begins to hear frames before it has been configured, or
+before its services are listening, turns away calls that it would have
+answered a moment later.  A provider therefore comes up in steps, and
+the program that administers the station decides when it takes each one.
+
+When the provider starts, it offers `Control` and `Station` to that
+program and nothing to clients.  It has no identity, sends no frame, and
+discards every frame that arrives, without keeping it for later.
+`Ports` already describes the ports.
+
+`ServeClients` tells the provider to offer its services to clients, who
+can then register, bind and listen.  If the provider has been given no
+place to serve them, the request is refused with `NOT_CONFIGURED`.  If
+it has one and cannot use it, the request fails with the status
+`FAILED_PRECONDITION` and a message that gives the system's reason, and
+may be made again.
+
+`StartPorts` tells the provider to begin sending and receiving on its
+ports.  It does not wait for the hardware: a port whose modem cannot be
+reached starts when the modem appears.  The links the provider keeps up
+to its neighbors, and its broadcasts, begin at this point and not
+before.
+
+The usual order is to set the identity, neighbors and routes, to send
+`ServeClients`, to wait until the station's services are listening, and
+then to send `StartPorts`, so that the first frame arrives at a station
+that is ready for it.  The provider does not insist on this order.  A
+station that only relays may start its ports and never serve a client,
+and one whose ports are started before it has an identity answers
+nothing and relays nothing until it is given one.
+
+Each reply says whether the step had already been taken, and taking it
+again has no effect.  Neither step belongs to the connection that asked
+for it, and neither can be undone except by stopping the provider.  A
+provider that restarts is back at the beginning, with no identity,
+neighbors or routes.
+
 ### Identity
 
 The provider has no address of its own.  Every name it answers to, sends
@@ -1453,13 +1514,14 @@ has no count.  (RT1 to RT5)
 ### Information and Statistics
 
 `Info` describes the provider: its instance, its software and version
-for logs, the stream window figures and the keepalive interval.  For
-each protocol it says whether the protocol is offered, the largest
-packet it ever accepts, and which options can be changed on a live
-circuit.  `Ports` describes each port: its name, whether it is a radio
-or a wire, its bit rate, its largest frame, its default modulation and
-framing, the modes it offers, and the ARNGLL protocol number its network
-carries, which is 1 for a network of many.
+for logs, the stream window figures and the keepalive interval.  It also
+says whether the provider is serving clients and whether its ports have
+been started.  For each protocol it says whether the protocol is
+offered, the largest packet it ever accepts, and which options can be
+changed on a live circuit.  `Ports` describes each port: its name,
+whether it is a radio or a wire, its bit rate, its largest frame, its
+default modulation and framing, the modes it offers, and the ARNGLL
+protocol number its network carries, which is 1 for a network of many.
 
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
 bytes and frames sent and received, retransmissions, the rejects this
@@ -1488,7 +1550,8 @@ underneath and gives none of these.
 
 `Objects` is the station's netstat.  It lists every endpoint, call and
 circuit of every client by number, with each circuit's figures, and
-gives the descriptors of those that belong to the client that asks.
+gives the descriptors of those that belong to the client that asks.  A
+request that names no client is given no descriptors.
 
 It also lists the ROSE calls that the provider switches from one
 neighbor to another, which belong to no client, in the order they were
@@ -1537,7 +1600,7 @@ is `packet.v1`, are these:
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
 | | `ALREADY_OPEN` | Opens a stream on an object that has had one |
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
-| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run, or a ROSE address it does not name |
+| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run, or a ROSE address it does not name, or asks a provider to serve clients that has no place to serve them |
 | | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |

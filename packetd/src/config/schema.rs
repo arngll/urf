@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::kdl::schema::{
-    Args, Kind, Positional, SERVICE_ADDRESS, Section, Type, key, kind, some_values, values, with,
+    Args, Kind, Positional, SERVICE_ADDRESS, SOCKET_ADDRESS, Section, Type, key, kind, some_values,
+    values, with,
 };
 
 const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
@@ -17,6 +18,8 @@ static NODE: Section = Section {
         key("n2-restarts-on-progress", Type::Value),
     ],
 };
+
+static CONTROL: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
 
 static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
@@ -137,6 +140,7 @@ static MQTT: Section = Section {
 static CONFIG: Section = Section {
     keys: &[
         key("node", Type::Block(&NODE)),
+        key("control", Type::Block(&CONTROL)),
         key("sessions", Type::Block(&SESSIONS)),
         with("modem", Type::Blocks(&MODEM), values(1)),
         with("port", Type::Blocks(&PORT), values(1)),

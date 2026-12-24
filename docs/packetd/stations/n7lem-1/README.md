@@ -16,6 +16,9 @@ It starts in this order:
 1. timberwolf, the modem.
 2. `packetd packetd.kdl`.
 3. `packetctl --config packetctl.kdl apply`, which sends packetd the
-   identity and exits.  Until it runs, packetd repeats nothing.
+   identity and exits.
+4. `packetctl --config packetctl.kdl up`, which tells packetd to serve
+   its clients and start its port.  Until it runs, packetd hears and
+   repeats nothing.
 
 [packetctl.md](../../packetctl.md) describes a station with no node.

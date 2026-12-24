@@ -5,6 +5,7 @@ use std::thread::JoinHandle;
 
 use protocol::netrom::routing::Via;
 use urf::types::station;
+use urf::wire::station::Step;
 
 use crate::config::{NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{
@@ -87,7 +88,7 @@ impl Stack {
     }
 
     pub(crate) fn rose(&self) -> Option<rose::Handle> {
-        self.inner().rose.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+        self.inner().rose()
     }
 
     pub(crate) fn node(&self) -> Option<station::Id> {
@@ -131,6 +132,16 @@ impl Stack {
         let netrom_restarted = inner.netrom_changed(old.netrom.as_ref(), new.netrom.as_ref());
         inner.rose_changed(old.rose.as_ref(), new.rose.as_ref());
         Ok(Outcome { applied, netrom_restarted })
+    }
+
+    pub(crate) fn start_ports(&self) -> Step {
+        let inner = self.inner();
+        let step = inner.switch.start_ports();
+        if step == Step::Taken {
+            inner.router().iter().for_each(router::Handle::ports_started);
+            inner.rose().iter().for_each(rose::Handle::ports_started);
+        }
+        step
     }
 
     pub(crate) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Refused> {
@@ -214,6 +225,10 @@ fn stop<H>(running: Running<H>, what: &str, shutdown: fn(&H)) -> bool {
 impl Inner {
     fn router(&self) -> Option<router::Handle> {
         self.netrom.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+    }
+
+    fn rose(&self) -> Option<rose::Handle> {
+        self.rose.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
     }
 
     fn neighbors_changed(&self, on: port::Num) {

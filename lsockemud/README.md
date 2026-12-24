@@ -54,6 +54,7 @@ The configuration is a KDL document:
 ```kdl
 daemon {
     address unix "/run/packetd/sessions.sock"
+    control unix "/run/packetd-control/control.sock"
 }
 socket "/run/lsockemud/lsockemud.sock"
 interface "ax0" {
@@ -79,6 +80,13 @@ user 1000 "KZ2X"
 `daemon.address` is the address of packetd's session interface, which
 packetd's own configuration calls `sessions.address`.  kissemud's
 configuration has the same setting.
+
+`daemon.control` is packetd's control socket, which packetd's own
+configuration calls `control.address`.  lsockemud uses it only to change
+the station's routes and neighbors when a program asks for that through
+a socket, as `axparms`, `nrparms`, `rsparms` and FPAC's `fpad` do.  It
+may be left out, and those requests then fail with `EPERM`.  The account
+that runs lsockemud needs permission to connect to it.
 
 `socket` is the path of the service socket, the Unix-domain socket that
 librax25 connects to.  The default is `/run/lsockemud/lsockemud.sock`.
@@ -163,6 +171,9 @@ packetd's configuration.  packetd has no setting that stops it from
 answering a user's request through one of its own callsigns.  If a
 callsign is used only by FPAC, and packetd does not hold it on the port,
 nothing answers requests through it while `fpad` is down.
+
+`fpad` sets the station's ROSE routes, so `daemon.control` has to name
+packetd's control socket on a station that runs FPAC.
 
 When `fpad` starts, it clears the ROSE routing table and then adds the
 routes listed in its own configuration.  lsockemud does what it asks, so

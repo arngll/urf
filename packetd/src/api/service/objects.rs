@@ -60,7 +60,7 @@ impl Service {
         })
     }
 
-    pub(super) async fn held(&self, client: Number) -> Result<Objects, Status> {
+    pub(super) async fn held(&self, client: Option<Number>) -> Result<Objects, Status> {
         let discarded = self.0.switch.discarded().total();
         Ok(Objects {
             ax25: self.held_by(client).await,
@@ -76,7 +76,7 @@ impl Service {
         })
     }
 
-    async fn held_by<P: Rung>(&self, client: Number) -> ProtocolObjects<P>
+    async fn held_by<P: Rung>(&self, client: Option<Number>) -> ProtocolObjects<P>
     where
         Endpoint<P>: Descriptor,
     {
@@ -91,7 +91,11 @@ impl Service {
         }
     }
 
-    fn endpoints<P: Rung>(&self, client: Number, rung_on: &[Number]) -> Vec<EndpointStatus<P>>
+    fn endpoints<P: Rung>(
+        &self,
+        client: Option<Number>,
+        rung_on: &[Number],
+    ) -> Vec<EndpointStatus<P>>
     where
         Endpoint<P>: Descriptor,
     {
@@ -100,7 +104,7 @@ impl Service {
             let ringing = rung_on.iter().filter(|endpoint| **endpoint == names.number).count();
             EndpointStatus {
                 number: names.number.0,
-                endpoint: (names.owner == client).then(|| open.bound.endpoint.clone()),
+                endpoint: (Some(names.owner) == client).then(|| open.bound.endpoint.clone()),
                 name: open.name.clone(),
                 backlog: open.bound.backlog,
                 answer_time: open.bound.answer_time,
@@ -110,12 +114,12 @@ impl Service {
         described.collect()
     }
 
-    fn arngll_endpoints(&self, client: Number) -> Vec<arngll::EndpointStatus> {
+    fn arngll_endpoints(&self, client: Option<Number>) -> Vec<arngll::EndpointStatus> {
         let mut live = self.live();
         let described =
             Arngll::endpoints(&mut live).all().map(|(names, open)| arngll::EndpointStatus {
                 number: names.number.0,
-                endpoint: (names.owner == client).then(|| open.bound.endpoint.clone()),
+                endpoint: (Some(names.owner) == client).then(|| open.bound.endpoint.clone()),
                 name: open.name.clone(),
             });
         described.collect()

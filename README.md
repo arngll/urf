@@ -21,8 +21,10 @@ applications.
 Timberwolf, packetd, and stationd communicate via gRPC, which
 provides reliable, sequenced remote procedure calls with
 well-typed arguments and return values.  `packet.v1` is to packetd
-what BSD sockets are to a kernel's network stack, and `packetctl`
-configures packetd's identity and routes in one shot.
+what BSD sockets are to a kernel's network stack.  stationd
+configures packetd and brings it up, on a control socket that is
+separate from the one packetd's clients use, and on a station
+without stationd, `packetctl` does.
 
 stationd runs a program for each session, attached as the service's
 configuration says: a socket pair with stationd's terminal line

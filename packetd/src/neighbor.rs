@@ -112,9 +112,19 @@ pub(crate) trait Linked<T> {
 
     fn uses(&self, via: Via<port::Num>) -> bool;
 
+    fn ports_started(&self) -> bool;
+
     fn keep_up(&mut self, via: Via<port::Num>) {
         self.links().keep(via);
-        self.place_kept(via, Self::FIRST_TRIES);
+        if self.ports_started() {
+            self.place_kept(via, Self::FIRST_TRIES);
+        }
+    }
+
+    fn place_every_kept(&mut self) {
+        for via in self.links().kept().clone() {
+            self.place_kept(via, Self::FIRST_TRIES);
+        }
     }
 
     fn place_kept(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) {

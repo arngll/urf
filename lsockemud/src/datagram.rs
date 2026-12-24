@@ -98,7 +98,7 @@ impl Socket {
                 Err(errno) => Reply::failed(errno),
             },
             Decision::Uid(id) => socket::uid(self.host.associations.uid(id)),
-            Decision::Route(change) => routes::change(&self.host.packetd, change).await,
+            Decision::Route(change) => routes::change(self.host.control.as_ref(), change).await,
             Decision::Associations(change) => {
                 socket::changed(self.host.associations.change(change))
             }

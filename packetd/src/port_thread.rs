@@ -89,9 +89,7 @@ impl Port {
         info!(port = %self.mac.name(), "port thread started");
         loop {
             let idle = self
-                .mac
-                .beacons()
-                .until_due(Instant::now())
+                .until_beacon()
                 .map_or(SHUTDOWN_CHECK_INTERVAL, |until| until.min(SHUTDOWN_CHECK_INTERVAL));
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
@@ -129,19 +127,33 @@ impl Port {
                 default(idle) => {}
             }
             self.switch.announcements_lapse(self.port_id, Instant::now());
-            if let Some((beacon, says)) =
-                self.mac.hamaddr().and_then(|from| self.mac.beacons().due(Instant::now(), from))
-            {
-                match self.mac.arngll_frame(&beacon, &says) {
-                    Ok(frame) => self.switch.transmit_on_port(self.port_id, frame, None),
-                    Err(refused) => {
-                        warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");
-                    }
-                }
-            }
+            self.send_due_beacon();
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
                 break;
+            }
+        }
+    }
+
+    fn until_beacon(&self) -> Option<Duration> {
+        if !self.switch.ports_started() {
+            return None;
+        }
+        self.mac.beacons().until_due(Instant::now())
+    }
+
+    fn send_due_beacon(&self) {
+        if !self.switch.ports_started() {
+            return;
+        }
+        let due = |from| self.mac.beacons().due(Instant::now(), from);
+        let Some((beacon, says)) = self.mac.hamaddr().and_then(due) else {
+            return;
+        };
+        match self.mac.arngll_frame(&beacon, &says) {
+            Ok(frame) => self.switch.transmit_on_port(self.port_id, frame, None),
+            Err(refused) => {
+                warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");
             }
         }
     }

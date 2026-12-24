@@ -132,6 +132,7 @@ pub(crate) enum Command {
     Routes(Routes<Via<port::Num>>),
     FarEnds(far_end::Table),
     Report(Report),
+    PortsStarted,
     Shutdown,
 }
 
@@ -227,6 +228,10 @@ impl Handle {
 
     pub(crate) fn route(&self, routes: Routes<Via<port::Num>>) {
         let _ = self.commands.send(Command::Routes(routes));
+    }
+
+    pub(crate) fn ports_started(&self) {
+        let _ = self.commands.send(Command::PortsStarted);
     }
 
     pub(crate) fn far_ends_are(&self, far_ends: far_end::Table) {
@@ -705,6 +710,7 @@ impl Rose {
             Command::Routes(routes) => self.routes_are(routes),
             Command::FarEnds(far_ends) => self.far_ends = far_ends,
             Command::Report(report) => self.on_report(report),
+            Command::PortsStarted => self.place_every_kept(),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -2557,6 +2563,10 @@ fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
 
 impl Linked<Neighbor> for Rose {
     const FIRST_TRIES: Option<NonZeroU8> = None;
+
+    fn ports_started(&self) -> bool {
+        self.switch.ports_started()
+    }
 
     fn links(&mut self) -> &mut Links<Neighbor> {
         &mut self.links

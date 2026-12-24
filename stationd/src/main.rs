@@ -22,7 +22,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use urf::config::summary::summary;
-use urf::config::{Command, Invocation};
+use urf::config::{Command, ConfigError, Invocation};
 
 const GRACE: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
@@ -36,7 +36,9 @@ fn packetd_state(sc: &urf::config::Config) -> String {
 }
 
 fn check(invocation: &Invocation) -> anyhow::Result<()> {
-    for line in summary(&*invocation.load()?) {
+    let config = invocation.load()?;
+    packetd_sockets(&config)?;
+    for line in summary(&config) {
         println!("{line}");
     }
     Ok(())
@@ -47,24 +49,33 @@ fn ubbnode() -> anyhow::Result<PathBuf> {
     Ok(me.with_file_name("ubbnode"))
 }
 
+struct PacketdSockets<'a> {
+    control: &'a urf::dial::SocketPath,
+    clients: &'a urf::dial::Address,
+}
+
+fn packetd_sockets(sc: &urf::config::Config) -> anyhow::Result<Option<PacketdSockets<'_>>> {
+    let Some(tnc) = &sc.tnc else { return Ok(None) };
+    let control = tnc.control.as_ref().ok_or_else(|| ConfigError::Missing("tnc.control".into()))?;
+    Ok(Some(PacketdSockets { control, clients: &tnc.address }))
+}
+
 fn packetd(
     sc: &urf::config::Config,
     destinations: &urf::session::Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
-) -> Option<Arc<urf::packetd::Protocol>> {
-    let tnc = sc.tnc.as_ref()?;
+) -> anyhow::Result<Option<Arc<urf::packetd::Protocol>>> {
+    let Some(sockets) = packetd_sockets(sc)? else { return Ok(None) };
     let listeners = urf::packetd::Listeners::new(
         &sc.station.id,
         sc.netrom.as_ref().map(|netrom| &netrom.id),
         destinations,
     );
     let identity = urf::packetd::identity(sc);
-    Some(Arc::new(urf::packetd::Protocol::attach(
-        &tnc.address,
-        Some(listeners),
-        identity,
-        monitor.clone(),
-    )))
+    let PacketdSockets { control, clients } = sockets;
+    let protocol =
+        urf::packetd::Protocol::bring_up(control, clients, listeners, identity, monitor.clone());
+    Ok(Some(Arc::new(protocol)))
 }
 
 fn own_callsigns(
@@ -144,7 +155,7 @@ async fn main() -> anyhow::Result<()> {
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
-    let packetd = packetd(sc, &destinations, &monitor);
+    let packetd = packetd(sc, &destinations, &monitor)?;
     let cancel = tokio_util::sync::CancellationToken::new();
     let station = services::Station {
         config: sc,

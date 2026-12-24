@@ -26,11 +26,12 @@ use urf::wire::calls::{
     Outcome, Reject, Rose,
 };
 use urf::wire::monitor::Watch;
-use urf::wire::station::{Configuration, Configure, Instance, Registered};
+use urf::wire::station::{CLIENT_KEY, Configuration, Instance, Registered};
 use urf::wire::{Found, Local, Malformed, ax25, each, netrom, required, rose, status};
 
 use super::calls::Table;
 use super::circuit;
+use super::client_socket::ClientSocket;
 use super::clients::{self, Contact, Registration};
 use super::descriptor::{self, Descriptor, Minter};
 use super::dialing::{self, Asked, Dials, NotPlaced, Placing};
@@ -40,9 +41,8 @@ use super::names::{InUse, Lists, Name, Names};
 use super::outbox::HANDED_OVER;
 use super::shelf::Shelf;
 use super::{Number, Refused};
-use crate::acks::Timer;
+use crate::acks::{Timer, Tokio};
 use crate::advertised::{Advertised, Advertisement, Change};
-use crate::identity::Applied;
 use crate::listener::{self, Address, Ports, Takes};
 use crate::stack::{self, Stack};
 use crate::switch::Beneath;
@@ -153,6 +153,12 @@ pub(crate) struct Timers {
     pub(crate) ack: Arc<dyn Timer>,
 }
 
+impl Timers {
+    pub(crate) fn elapsing() -> Self {
+        Self { answer: Arc::new(Tokio), ack: Arc::new(Tokio) }
+    }
+}
+
 struct Answers<N> {
     name: N,
     address: Address,
@@ -167,6 +173,7 @@ struct Inner {
     clients: clients::Handle,
     answer_timer: Arc<dyn Timer>,
     ack_timer: Arc<dyn Timer>,
+    client_socket: ClientSocket,
     live: Mutex<Live>,
     ax25: Arc<Table<Ax25>>,
     netrom: Arc<Table<Netrom>>,
@@ -318,6 +325,7 @@ impl Service {
         switch: switch::Handle,
         stack: Arc<Stack>,
         timers: Timers,
+        client_socket: ClientSocket,
     ) -> Result<Self, getrandom::Error> {
         let (clients, mut ended) = clients::start(Minter::random()?);
         let service = Self(Arc::new(Inner {
@@ -328,6 +336,7 @@ impl Service {
             stack,
             answer_timer: timers.answer,
             ack_timer: timers.ack,
+            client_socket,
             live: Mutex::new(Live::default()),
             clients,
         }));
@@ -347,6 +356,13 @@ impl Service {
 
     fn contact<T>(&self, request: &Request<T>) -> Result<Contact, Status> {
         Ok(self.0.clients.contact(request.metadata())?)
+    }
+
+    fn caller<T>(&self, request: &Request<T>) -> Result<Option<Number>, Status> {
+        if !request.metadata().contains_key(CLIENT_KEY) {
+            return Ok(None);
+        }
+        Ok(Some(self.contact(request)?.client()))
     }
 
     fn port_named(&self, name: &port::Name, field: &str) -> Result<port::Num, Status> {
@@ -1033,31 +1049,10 @@ impl Packet for Service {
 
 #[tonic::async_trait]
 impl Station for Service {
-    async fn configure(
-        &self,
-        request: Request<v1::ConfigureRequest>,
-    ) -> Result<Response<v1::ConfigureReply>, Status> {
-        let _contact = self.contact(&request)?;
-        let Configure { identity, expected_generation } = request.into_inner().try_into()?;
-        let identity = identity::stated(identity, |name, field| self.port_named(name, field))?;
-        let stack = Arc::clone(&self.0.stack);
-        let outcome =
-            tokio::task::spawn_blocking(move || stack.configure(expected_generation, identity))
-                .await
-                .map_err(|_| stopping())??;
-        if outcome.netrom_restarted {
-            let live = self.live();
-            self.tell(live.advertised.everything(self.nodes_alias()));
-        }
-        let (Applied::Changed(generation) | Applied::Unchanged(generation)) = outcome.applied;
-        Ok(Response::new(v1::ConfigureReply { generation }))
-    }
-
     async fn configuration(
         &self,
-        request: Request<v1::ConfigurationRequest>,
+        _: Request<v1::ConfigurationRequest>,
     ) -> Result<Response<v1::ConfigurationReply>, Status> {
-        let _contact = self.contact(&request)?;
         let (generation, identity) = self.0.stack.configuration();
         let identity = identity::in_force(identity, |port| {
             self.0.switch.link_on(Beneath::Port(port, None)).port
@@ -1065,73 +1060,29 @@ impl Station for Service {
         Ok(Response::new(Configuration { generation, identity }.into()))
     }
 
-    async fn neighbor_add(
-        &self,
-        request: Request<v1::NeighborAddRequest>,
-    ) -> Result<Response<v1::NeighborAddReply>, Status> {
-        let _contact = self.contact(&request)?;
-        self.add_neighbor(required(request.into_inner().neighbor, "neighbor")?)?;
-        Ok(Response::new(v1::NeighborAddReply {}))
-    }
-
-    async fn neighbor_remove(
-        &self,
-        request: Request<v1::NeighborRemoveRequest>,
-    ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
-        let _contact = self.contact(&request)?;
-        self.remove_neighbor(&request.into_inner().try_into()?)?;
-        Ok(Response::new(v1::NeighborRemoveReply {}))
-    }
-
     async fn neighbor_stat(
         &self,
-        request: Request<v1::NeighborStatRequest>,
+        _: Request<v1::NeighborStatRequest>,
     ) -> Result<Response<v1::NeighborStatReply>, Status> {
-        let _contact = self.contact(&request)?;
         let neighbors = self.neighbors().await?.into_iter().map(Into::into).collect();
         Ok(Response::new(v1::NeighborStatReply { neighbors }))
     }
 
-    async fn route_add(
-        &self,
-        request: Request<v1::RouteAddRequest>,
-    ) -> Result<Response<v1::RouteAddReply>, Status> {
-        let _contact = self.contact(&request)?;
-        let route: rose::Route = required(request.into_inner().rose, "rose")?;
-        self.0.stack.add_rose(self.rose_route(&route)?)?;
-        Ok(Response::new(v1::RouteAddReply {}))
-    }
-
-    async fn route_remove(
-        &self,
-        request: Request<v1::RouteRemoveRequest>,
-    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        let _contact = self.contact(&request)?;
-        self.remove_route(request.into_inner().try_into()?).await?;
-        Ok(Response::new(v1::RouteRemoveReply {}))
-    }
-
     async fn route_stat(
         &self,
-        request: Request<v1::RouteStatRequest>,
+        _: Request<v1::RouteStatRequest>,
     ) -> Result<Response<v1::RouteStatReply>, Status> {
-        let _contact = self.contact(&request)?;
         Ok(Response::new(self.routes().await?.into()))
     }
 
-    async fn info(
-        &self,
-        request: Request<v1::InfoRequest>,
-    ) -> Result<Response<v1::InfoReply>, Status> {
-        let _contact = self.contact(&request)?;
+    async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
         Ok(Response::new(self.information().into()))
     }
 
     async fn ports(
         &self,
-        request: Request<v1::PortsRequest>,
+        _: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        let _contact = self.contact(&request)?;
         let ports = self.described_ports().into_iter().map(Into::into).collect();
         Ok(Response::new(v1::PortsReply { ports }))
     }
@@ -1140,8 +1091,8 @@ impl Station for Service {
         &self,
         request: Request<v1::ObjectsRequest>,
     ) -> Result<Response<v1::ObjectsReply>, Status> {
-        let contact = self.contact(&request)?;
-        self.held(contact.client()).await.map(v1::ObjectsReply::from).map(Response::new)
+        let client = self.caller(&request)?;
+        self.held(client).await.map(v1::ObjectsReply::from).map(Response::new)
     }
 }
 
@@ -1202,6 +1153,7 @@ impl arngll_server::Arngll for Service {
     }
 }
 
+mod control;
 mod info;
 mod neighbors;
 mod objects;

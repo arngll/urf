@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod circuit;
+mod control;
 mod dialing;
 mod endpoint;
 #[cfg(feature = "kdl")]
@@ -21,6 +22,7 @@ use tonic::transport::Channel;
 use tonic::{Code, Response, Status};
 
 pub use circuit::{Circuit, Closed, Received, Unsent, Writer};
+pub use control::Control;
 pub use dialing::{Dialing, NotConnected, Step};
 pub use endpoint::{Arrival, Endpoint, Rung};
 pub use monitor::Monitor;
@@ -79,6 +81,14 @@ impl Error {
         match self {
             Self::Refused(status) => status::reason(status),
             Self::Malformed(_) | Self::Gone(_) => None,
+        }
+    }
+
+    pub fn is_out_of_reach(&self) -> bool {
+        match self {
+            Self::Refused(status) => Fault::from(status) == Fault::Lost,
+            Self::Gone(gone) => matches!(gone, Gone::OutOfReach(_)),
+            Self::Malformed(_) => false,
         }
     }
 }
@@ -140,12 +150,21 @@ impl Registration {
         });
         Ok(Self { client, generation, over })
     }
+
+    pub fn over(&self) -> CancellationToken {
+        self.over.clone()
+    }
 }
 
 struct Inner {
     channel: Channel,
     current: watch::Sender<Registration>,
-    renewing: Mutex<()>,
+    renewal: Renewal,
+}
+
+enum Renewal {
+    Allowed(Mutex<()>),
+    Never,
 }
 
 impl Drop for Inner {
@@ -159,12 +178,16 @@ pub struct Handle(Arc<Inner>);
 
 impl Handle {
     pub async fn register(channel: Channel) -> Result<Self, Error> {
+        Self::open(channel, Renewal::Allowed(Mutex::default())).await
+    }
+
+    pub async fn register_once(channel: Channel) -> Result<Self, Error> {
+        Self::open(channel, Renewal::Never).await
+    }
+
+    async fn open(channel: Channel, renewal: Renewal) -> Result<Self, Error> {
         let current = Registration::open(&channel, 0).await?;
-        Ok(Self(Arc::new(Inner {
-            channel,
-            current: watch::Sender::new(current),
-            renewing: Mutex::default(),
-        })))
+        Ok(Self(Arc::new(Inner { channel, current: watch::Sender::new(current), renewal })))
     }
 
     pub async fn attach(channel: Channel) -> Self {
@@ -182,7 +205,8 @@ impl Handle {
     }
 
     async fn renew(&self, stale: &Registration) -> Result<(), Error> {
-        let _renewing = self.0.renewing.lock().await;
+        let Renewal::Allowed(renewing) = &self.0.renewal else { return Err(Gone::Ended.into()) };
+        let _renewing = renewing.lock().await;
         if self.0.current.borrow().generation != stale.generation {
             return Ok(());
         }

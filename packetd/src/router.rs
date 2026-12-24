@@ -165,6 +165,7 @@ pub(crate) enum Command {
     },
     Addresses(Addresses),
     Report(Report),
+    PortsStarted,
     Route(RouteCommand),
     Datagram {
         destination: station::Id,
@@ -252,6 +253,10 @@ impl Handle {
     pub(crate) fn withdraw(&self, address: station::Id, alias: Alias) {
         let withdraw = Addresses::Withdraw { address, alias };
         let _ = self.commands.send(Command::Addresses(withdraw));
+    }
+
+    pub(crate) fn ports_started(&self) {
+        let _ = self.commands.send(Command::PortsStarted);
     }
 
     pub(crate) fn own_are(&self, own_addresses: BTreeSet<station::Id>) {
@@ -513,7 +518,9 @@ impl Router {
             }
         }
         let mut timers = Timers::default();
-        timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
+        if setup.switch.ports_started() {
+            timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
+        }
         if let Some(inp3) = &config.inp3 {
             timers.set(Timer::Inp3(Inp3Timer::Negative), now + inp3.negative_delay);
             timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
@@ -1108,6 +1115,10 @@ impl Router {
             }
             Command::Addresses(addresses) => self.on_addresses(addresses),
             Command::Report(report) => self.on_report(report),
+            Command::PortsStarted => {
+                self.timers.set(Timer::Broadcast, self.now + FIRST_BROADCAST);
+                self.place_every_kept();
+            }
             Command::Route(command) => self.on_route(command),
             Command::Datagram { destination, family, info, sent } => {
                 let _ = sent.send(self.send_datagram(destination, family, &info));
@@ -1690,6 +1701,10 @@ fn transport_of(
 
 impl Linked<Option<Probe>> for Router {
     const FIRST_TRIES: Option<NonZeroU8> = Some(RELINK_TRIES);
+
+    fn ports_started(&self) -> bool {
+        self.switch.ports_started()
+    }
 
     fn links(&mut self) -> &mut Links<Option<Probe>> {
         &mut self.links

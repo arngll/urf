@@ -504,6 +504,7 @@ impl StationConfig {
 /// are refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
+    pub control: Option<crate::dial::SocketPath>,
     /// The gRPC endpoint packetd listens on, `http://host:port`.
     pub address: crate::dial::Address,
 }

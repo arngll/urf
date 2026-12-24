@@ -411,8 +411,9 @@ pub(crate) struct RoseConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
+    pub(crate) control: urf::dial::SocketPath,
     /// Where the session interface is served.
-    pub(crate) sessions: urf::listen::Listen,
+    pub(crate) sessions: Option<urf::listen::Listen>,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<port::Name, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -511,6 +512,7 @@ impl Config {
     /// Parse a KDL document into a typed `Config`.
     pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, Error> {
         let node = parse_node(doc)?;
+        let control = parse_control(doc)?;
         let sessions = parse_sessions(doc)?;
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc, node.retries_restart)?;
@@ -520,7 +522,7 @@ impl Config {
         let rose = parse_rose(doc, &ports)?;
         let peers = parse_peers(doc)?;
 
-        Ok(Config { node, sessions, modems, ports, netrom, rose, mqtt, peers })
+        Ok(Config { node, control, sessions, modems, ports, netrom, rose, mqtt, peers })
     }
 
     /// Parse a KDL string into a typed `Config`.
@@ -565,8 +567,10 @@ fn address_node<'a>(children: &'a kdl::KdlDocument, only: &str) -> Result<&'a kd
 
 /// `sessions { address tcp "host" port }` or `sessions { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, Error> {
-    let node = kdl_node(doc, "sessions").ok_or_else(|| Error::Missing("sessions".into()))?;
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<Option<urf::listen::Listen>, Error> {
+    let Some(node) = kdl_node(doc, "sessions") else {
+        return Ok(None);
+    };
     let children = block(node, "sessions")?;
     let read = || -> Result<urf::listen::Listen, Error> {
         let address = address_node(children, "the session interface is served in one place")?;
@@ -588,7 +592,17 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, Error> 
             other => Err(invalid("address", other, "expected tcp or unix").into()),
         }
     };
-    read().map_err(|e| e.under("sessions"))
+    read().map(Some).map_err(|e| e.under("sessions"))
+}
+
+fn parse_control(doc: &kdl::KdlDocument) -> Result<urf::dial::SocketPath, Error> {
+    let node = kdl_node(doc, "control").ok_or_else(|| Error::Missing("control".into()))?;
+    let children = block(node, "control")?;
+    let read = || -> Result<urf::dial::SocketPath, Error> {
+        let address = address_node(children, "the control socket is in one place")?;
+        Ok(urf::kdl::socket_path(address, "address")?)
+    };
+    read().map_err(|e| e.under("control"))
 }
 
 /// The `mqtt` stanza: the broker the monitor's publisher speaks to.
