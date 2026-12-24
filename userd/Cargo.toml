@@ -1,0 +1,29 @@
+[package]
+name = "userd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The service that knows who is connected to the station"
+
+[lints]
+workspace = true
+
+[features]
+test-util = []
+
+[dependencies]
+anyhow.workspace = true
+futures-util.workspace = true
+log.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+urf.workspace = true
+user-api.workspace = true
+userd-client.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+tempfile.workspace = true

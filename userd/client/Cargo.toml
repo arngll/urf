@@ -1,0 +1,22 @@
+[package]
+name = "userd-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The client of userd: who is connected to the station"
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+prost-types.workspace = true
+thiserror.workspace = true
+tonic.workspace = true
+urf = { path = "../../urf", default-features = false, features = ["dial", "packet-api"] }
+user-api.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+urf = { path = "../../urf", default-features = false, features = ["test-util"] }

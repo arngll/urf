@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot};
+
+use userd_client::sessions::{Number, Opening, Placed, Session};
+
+const TOLD: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Token(pub(crate) u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Refused {
+    #[error("there is no session {0}")]
+    NoSession(Number),
+    #[error("there is a session {0} already")]
+    Taken(Number),
+    #[error("the session has no terminal")]
+    NoTerminal,
+    #[error("the session has not taken what it was told before")]
+    Behind,
+    #[error("the session has gone")]
+    Gone,
+    #[error("the session table has stopped")]
+    Stopped,
+}
+
+type Reply<T> = oneshot::Sender<Result<T, Refused>>;
+
+enum Command {
+    Enter(Opening, Table, Reply<Seat>),
+    Leave(Occupancy),
+    HangUp(Number, Reply<()>),
+    List(Reply<Vec<Session>>),
+    Started(Number, u32, Reply<()>),
+    Doing(Number, String, Reply<()>),
+    Placed(Number, Placed, Reply<Token>),
+    CallEnded(Number, Token, Reply<()>),
+    Tell(Number, String, Reply<()>),
+}
+
+#[derive(Clone)]
+pub(crate) struct Table {
+    commands: mpsc::UnboundedSender<Command>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Occupancy {
+    number: Number,
+    entry: u64,
+}
+
+pub(crate) struct Seat {
+    table: Table,
+    occupancy: Occupancy,
+    told: mpsc::Receiver<String>,
+}
+
+impl Seat {
+    pub(crate) fn number(&self) -> Number {
+        self.occupancy.number
+    }
+
+    pub(crate) async fn told(&mut self) -> Option<String> {
+        self.told.recv().await
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let _ = self.table.commands.send(Command::Leave(self.occupancy));
+    }
+}
+
+impl Table {
+    pub(crate) fn spawn() -> Self {
+        let (commands, received) = mpsc::unbounded_channel();
+        tokio::spawn(keep(received));
+        Self { commands }
+    }
+
+    async fn ask<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, Refused> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(command(reply)).map_err(|_| Refused::Stopped)?;
+        answer.await.unwrap_or(Err(Refused::Stopped))
+    }
+
+    pub(crate) async fn enter(&self, opening: Opening) -> Result<Seat, Refused> {
+        self.ask(|reply| Command::Enter(opening, self.clone(), reply)).await
+    }
+
+    pub(crate) async fn hang_up(&self, number: Number) -> Result<(), Refused> {
+        self.ask(|reply| Command::HangUp(number, reply)).await
+    }
+
+    pub(crate) async fn list(&self) -> Result<Vec<Session>, Refused> {
+        self.ask(Command::List).await
+    }
+
+    pub(crate) async fn started(&self, number: Number, pid: u32) -> Result<(), Refused> {
+        self.ask(|reply| Command::Started(number, pid, reply)).await
+    }
+
+    pub(crate) async fn doing(&self, number: Number, doing: String) -> Result<(), Refused> {
+        self.ask(|reply| Command::Doing(number, doing, reply)).await
+    }
+
+    pub(crate) async fn placed(&self, number: Number, placed: Placed) -> Result<Token, Refused> {
+        self.ask(|reply| Command::Placed(number, placed, reply)).await
+    }
+
+    pub(crate) async fn call_ended(&self, number: Number, token: Token) -> Result<(), Refused> {
+        self.ask(|reply| Command::CallEnded(number, token, reply)).await
+    }
+
+    pub(crate) async fn tell(&self, number: Number, text: String) -> Result<(), Refused> {
+        self.ask(|reply| Command::Tell(number, text, reply)).await
+    }
+}
+
+async fn keep(mut commands: mpsc::UnboundedReceiver<Command>) {
+    let mut entries = Entries::default();
+    while let Some(command) = commands.recv().await {
+        match command {
+            Command::Enter(opening, table, reply) => {
+                let entered = entries.enter(opening);
+                let _ =
+                    reply.send(entered.map(|(occupancy, told)| Seat { table, occupancy, told }));
+            }
+            Command::Leave(occupancy) => entries.leave(occupancy),
+            Command::HangUp(number, reply) => {
+                let _ = reply.send(entries.hang_up(number));
+            }
+            Command::List(reply) => {
+                let _ = reply.send(Ok(entries.list()));
+            }
+            Command::Started(number, pid, reply) => {
+                let _ = reply.send(entries.started(number, pid));
+            }
+            Command::Doing(number, doing, reply) => {
+                let _ = reply.send(entries.doing(number, doing));
+            }
+            Command::Placed(number, placed, reply) => {
+                let _ = reply.send(entries.placed(number, placed));
+            }
+            Command::CallEnded(number, token, reply) => {
+                let _ = reply.send(entries.call_ended(number, token));
+            }
+            Command::Tell(number, text, reply) => {
+                let _ = reply.send(entries.tell(number, text));
+            }
+        }
+    }
+}
+
+struct Entry {
+    id: u64,
+    session: Session,
+    call: Option<Token>,
+    terminal: bool,
+    told: mpsc::Sender<String>,
+}
+
+#[derive(Default)]
+struct Entries {
+    sessions: BTreeMap<Number, Entry>,
+    highest: Option<Number>,
+    entered: u64,
+    calls: u64,
+}
+
+impl Entries {
+    fn enter(&mut self, opening: Opening) -> Result<(Occupancy, mpsc::Receiver<String>), Refused> {
+        let number = opening.number.unwrap_or_else(|| self.unused());
+        if self.sessions.contains_key(&number) {
+            return Err(Refused::Taken(number));
+        }
+        self.highest = self.highest.max(Some(number));
+        self.entered += 1;
+        let (tell, told) = mpsc::channel(TOLD);
+        let entry = Entry {
+            id: self.entered,
+            session: Session {
+                number,
+                caller: opening.caller,
+                protocol: opening.protocol,
+                service: opening.service,
+                pid: opening.pid,
+                since: opening.since,
+                remote: opening.remote,
+                port: opening.port,
+                doing: None,
+                placed: None,
+            },
+            call: None,
+            terminal: opening.terminal,
+            told: tell,
+        };
+        let occupancy = Occupancy { number, entry: entry.id };
+        self.sessions.insert(number, entry);
+        Ok((occupancy, told))
+    }
+
+    fn unused(&self) -> Number {
+        let highest = self.highest.map_or(0, Number::get);
+        Number::from(NonZeroU64::MIN.saturating_add(highest))
+    }
+
+    fn entry(&mut self, number: Number) -> Result<&mut Entry, Refused> {
+        self.sessions.get_mut(&number).ok_or(Refused::NoSession(number))
+    }
+
+    fn leave(&mut self, occupancy: Occupancy) {
+        if self.sessions.get(&occupancy.number).is_some_and(|entry| entry.id == occupancy.entry) {
+            self.sessions.remove(&occupancy.number);
+        }
+    }
+
+    fn hang_up(&mut self, number: Number) -> Result<(), Refused> {
+        self.sessions.remove(&number).map(drop).ok_or(Refused::NoSession(number))
+    }
+
+    fn list(&self) -> Vec<Session> {
+        self.sessions.values().map(|entry| entry.session.clone()).collect()
+    }
+
+    fn started(&mut self, number: Number, pid: u32) -> Result<(), Refused> {
+        self.entry(number)?.session.pid = Some(pid);
+        Ok(())
+    }
+
+    fn doing(&mut self, number: Number, doing: String) -> Result<(), Refused> {
+        self.entry(number)?.session.doing = Some(doing);
+        Ok(())
+    }
+
+    fn placed(&mut self, number: Number, placed: Placed) -> Result<Token, Refused> {
+        let token = Token(self.calls + 1);
+        let entry = self.entry(number)?;
+        entry.session.placed = Some(placed);
+        entry.call = Some(token);
+        self.calls = token.0;
+        Ok(token)
+    }
+
+    fn call_ended(&mut self, number: Number, token: Token) -> Result<(), Refused> {
+        let entry = self.entry(number)?;
+        if entry.call == Some(token) {
+            entry.session.placed = None;
+            entry.call = None;
+        }
+        Ok(())
+    }
+
+    fn tell(&mut self, number: Number, text: String) -> Result<(), Refused> {
+        let entry = self.entry(number)?;
+        if !entry.terminal {
+            return Err(Refused::NoTerminal);
+        }
+        entry.told.try_send(text).map_err(|e| match e {
+            TrySendError::Full(_) => Refused::Behind,
+            TrySendError::Closed(_) => Refused::Gone,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

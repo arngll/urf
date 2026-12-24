@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: ISC
+
+use std::pin::Pin;
+
+use futures_util::{Stream, StreamExt};
+use tonic::{Request, Response, Status};
+use user_api::v1;
+use user_api::v1::session_event::Event;
+
+use crate::table::{Refused, Seat, Table, Token};
+use userd_client::sessions::{Number, Opening, Placed};
+
+pub(crate) struct Sessions {
+    pub(crate) table: Table,
+}
+
+impl From<Refused> for Status {
+    fn from(refused: Refused) -> Self {
+        let why = refused.to_string();
+        match refused {
+            Refused::NoSession(_) => Status::not_found(why),
+            Refused::Taken(_) => Status::already_exists(why),
+            Refused::NoTerminal => Status::failed_precondition(why),
+            Refused::Behind => Status::resource_exhausted(why),
+            Refused::Gone => Status::unavailable(why),
+            Refused::Stopped => Status::internal(why),
+        }
+    }
+}
+
+fn number(number: u64) -> Result<Number, Status> {
+    Number::new(number).ok_or_else(|| Status::invalid_argument("the request names no session"))
+}
+
+fn event(event: Event) -> v1::SessionEvent {
+    v1::SessionEvent { event: Some(event) }
+}
+
+async fn told(mut seat: Seat) -> Option<(v1::SessionEvent, Seat)> {
+    let text = seat.told().await?;
+    Some((event(Event::Told(v1::Told { text })), seat))
+}
+
+#[tonic::async_trait]
+impl v1::sessions_server::Sessions for Sessions {
+    type OpenStream = Pin<Box<dyn Stream<Item = Result<v1::SessionEvent, Status>> + Send>>;
+
+    async fn open(
+        &self,
+        request: Request<v1::OpenRequest>,
+    ) -> Result<Response<Self::OpenStream>, Status> {
+        let opening = Opening::try_from(request.into_inner())
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        let seat = self.table.enter(opening).await?;
+        let opened = event(Event::Opened(v1::Opened { number: seat.number().get() }));
+        let events = futures_util::stream::once(std::future::ready(opened))
+            .chain(futures_util::stream::unfold(seat, told));
+        Ok(Response::new(Box::pin(events.map(Ok))))
+    }
+
+    async fn hang_up(
+        &self,
+        request: Request<v1::HangUpRequest>,
+    ) -> Result<Response<v1::HangUpReply>, Status> {
+        self.table.hang_up(number(request.into_inner().number)?).await?;
+        Ok(Response::new(v1::HangUpReply {}))
+    }
+
+    async fn list(&self, _: Request<v1::ListRequest>) -> Result<Response<v1::ListReply>, Status> {
+        let sessions = self.table.list().await?.iter().map(v1::Session::from).collect();
+        Ok(Response::new(v1::ListReply { sessions }))
+    }
+
+    async fn started(
+        &self,
+        request: Request<v1::StartedRequest>,
+    ) -> Result<Response<v1::StartedReply>, Status> {
+        let request = request.into_inner();
+        self.table.started(number(request.number)?, request.pid).await?;
+        Ok(Response::new(v1::StartedReply {}))
+    }
+
+    async fn doing(
+        &self,
+        request: Request<v1::DoingRequest>,
+    ) -> Result<Response<v1::DoingReply>, Status> {
+        let request = request.into_inner();
+        self.table.doing(number(request.number)?, request.doing).await?;
+        Ok(Response::new(v1::DoingReply {}))
+    }
+
+    async fn tell(
+        &self,
+        request: Request<v1::TellRequest>,
+    ) -> Result<Response<v1::TellReply>, Status> {
+        let request = request.into_inner();
+        self.table.tell(number(request.number)?, request.text).await?;
+        Ok(Response::new(v1::TellReply {}))
+    }
+
+    async fn call_placed(
+        &self,
+        request: Request<v1::CallPlacedRequest>,
+    ) -> Result<Response<v1::CallPlacedReply>, Status> {
+        let request = request.into_inner();
+        let number = number(request.number)?;
+        let placed = request
+            .placed
+            .ok_or_else(|| Status::invalid_argument("the request names no call"))
+            .and_then(|placed| {
+                Placed::try_from(placed).map_err(|e| Status::invalid_argument(e.to_string()))
+            })?;
+        let Token(call) = self.table.placed(number, placed).await?;
+        Ok(Response::new(v1::CallPlacedReply { call }))
+    }
+
+    async fn call_ended(
+        &self,
+        request: Request<v1::CallEndedRequest>,
+    ) -> Result<Response<v1::CallEndedReply>, Status> {
+        let request = request.into_inner();
+        self.table.call_ended(number(request.number)?, Token(request.call)).await?;
+        Ok(Response::new(v1::CallEndedReply {}))
+    }
+}
+
+#[cfg(test)]
+mod tests;

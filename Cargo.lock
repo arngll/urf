@@ -7410,6 +7410,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-api"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "prost-types",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
+name = "userd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "jiff",
+ "log",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "urf",
+ "user-api",
+ "userd-client",
+]
+
+[[package]]
+name = "userd-client"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "proptest",
+ "prost-types",
+ "thiserror 2.0.21",
+ "tonic",
+ "urf",
+ "user-api",
+]
+
+[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

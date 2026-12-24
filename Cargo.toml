@@ -10,6 +10,7 @@ members = [
   "api/modem",
   "api/packet",
   "api/station",
+  "api/user",
   "api/weather",
   "packetd",
   "packetd/protocol",
@@ -41,6 +42,8 @@ members = [
   "timberwolf/gpu",
   "timberwolf/testutil",
   "ubbnode",
+  "userd",
+  "userd/client",
 ]
 resolver = "3"
 
@@ -174,6 +177,9 @@ urf-sftp = { path = "sftp" }
 urf-smtp = { path = "smtp" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
+user-api = { path = "api/user" }
+userd = { path = "userd" }
+userd-client = { path = "userd/client" }
 weather-api = { path = "api/weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"
