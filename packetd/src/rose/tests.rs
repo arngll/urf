@@ -1839,6 +1839,140 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
     assert_eq!(asked_of_the_link(&link), vec![text("73")]);
 }
 
+fn qualified(ns: u8, more: bool, piece: &'static [u8]) -> PacketBody {
+    let PacketBody::Data { ns, nr, data, .. } = data(ns, 0, piece) else {
+        unreachable!("data is a DATA packet");
+    };
+    PacketBody::Data { ns, nr, q: true, more, data }
+}
+
+fn from_the_user(pid: urf_protocol::ax25::Pid, data: &'static [u8]) -> crate::session::Received {
+    crate::session::Received::Data { pid, data: bytes::Bytes::from_static(data) }
+}
+
+fn to_the_user(pid: urf_protocol::ax25::Pid, data: &'static [u8]) -> crate::session::Request {
+    crate::session::Request::Data { pid, data: bytes::Bytes::from_static(data) }
+}
+
+fn user_connected_through_r() -> (super::Rose, Neighbor, crate::session::Attachment) {
+    let (mut rose, _l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    link.say(link_up());
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    settle(&mut rose);
+    let _ = r.heard();
+    (rose, r, link)
+}
+
+#[test]
+fn a_users_frame_of_another_pid_crosses_the_call_as_qualified_data_that_carries_the_pid() {
+    let (mut rose, r, link) = user_connected_through_r();
+    link.say(from_the_user(urf_protocol::ax25::Pid::NetRom, b"nodes"));
+    link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, b"hi"));
+    settle(&mut rose);
+    assert_eq!(
+        r.heard_octets(),
+        vec![b"\x90\x01\x00\x7F\xCFnodes".to_vec(), b"\x10\x01\x02hi".to_vec()]
+    );
+}
+
+#[test]
+fn a_users_frame_of_another_pid_with_no_data_crosses_the_call_as_its_pid_alone() {
+    let (mut rose, r, link) = user_connected_through_r();
+    link.say(from_the_user(urf_protocol::ax25::Pid::ArpaInternet, b""));
+    settle(&mut rose);
+    assert_eq!(r.heard_octets(), vec![b"\x90\x01\x00\x7F\xCC".to_vec()]);
+}
+
+#[test]
+fn a_users_longest_frame_of_another_pid_crosses_in_two_packets_the_first_with_the_pid() {
+    let (mut rose, r, link) = user_connected_through_r();
+    link.say(from_the_user(urf_protocol::ax25::Pid::ArpaInternet, &[b'i'; 256]));
+    settle(&mut rose);
+    let first = [&b"\x90\x01\x10\x7F\xCC"[..], &[b'i'; 251]].concat();
+    let second = [&b"\x90\x01\x02"[..], &[b'i'; 5]].concat();
+    assert_eq!(r.heard_octets(), vec![first, second]);
+}
+
+#[test]
+fn qualified_data_that_carries_a_pid_goes_to_the_user_under_that_pid() {
+    let (mut rose, r, link) = user_connected_through_r();
+    r.sends(&mut rose, &on(lci(1), qualified(0, false, b"\x7F\xCFnodes")));
+    r.sends(&mut rose, &on(lci(1), data(1, 0, b"73")));
+    settle(&mut rose);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![to_the_user(urf_protocol::ax25::Pid::NetRom, b"nodes"), text("73")]
+    );
+}
+
+#[test]
+fn a_pid_carried_in_the_first_of_several_qualified_packets_is_the_whole_frames() {
+    let (mut rose, r, link) = user_connected_through_r();
+    r.sends(&mut rose, &on(lci(1), qualified(0, true, b"\x7F\xCFno")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![]);
+    r.sends(&mut rose, &on(lci(1), qualified(1, false, b"\x7Fdes")));
+    settle(&mut rose);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![to_the_user(urf_protocol::ax25::Pid::NetRom, b"no\x7Fdes")]
+    );
+}
+
+fn is_not_given_to_the_user(unknown: &'static [u8]) {
+    let (mut rose, r, link) = user_connected_through_r();
+    r.sends(&mut rose, &on(lci(1), qualified(0, false, unknown)));
+    r.sends(&mut rose, &on(lci(1), data(1, 0, b"73")));
+    settle(&mut rose);
+    assert_eq!(asked_of_the_link(&link), vec![text("73")]);
+}
+
+#[test]
+fn qualified_data_of_another_kind_is_not_given_to_the_user() {
+    is_not_given_to_the_user(b"\x01\xCFnodes");
+}
+
+#[test]
+fn qualified_data_too_short_to_hold_a_pid_is_not_given_to_the_user() {
+    is_not_given_to_the_user(b"\x7F");
+}
+
+#[test]
+fn a_call_put_through_to_a_user_carries_the_pid_of_each_frame_both_ways() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    settle(&mut rose);
+    let (_, _, link) = link_to_the_user(&mgmt_rx);
+    link.say(link_up());
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
+
+    link.say(from_the_user(urf_protocol::ax25::Pid::ArpaInternet, b"ip"));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), qualified(0, false, b"\x7F\xCCip"))]);
+    r.sends(&mut rose, &on(lci(1), qualified(0, false, b"\x7F\xCDarp")));
+    settle(&mut rose);
+    assert_eq!(
+        asked_of_the_link(&link),
+        vec![to_the_user(urf_protocol::ax25::Pid::ArpaAddress, b"arp")]
+    );
+}
+
+#[test]
+fn a_client_calling_a_user_here_reads_the_pid_as_qualified_data() {
+    let (mut rose, _r, mgmt_rx) = user_port_switch();
+    let mut caller = connected_here(&mut rose, HERE);
+    let (_, _, link) = link_to_the_user(&mgmt_rx);
+    link.say(link_up());
+    assert_eq!(says(&mut rose, &mut caller), Some(link_up()));
+    link.say(from_the_user(urf_protocol::ax25::Pid::NetRom, b"nodes"));
+    assert_eq!(
+        says(&mut rose, &mut caller),
+        Some(crate::session::Received::Qualified(bytes::Bytes::from_static(b"\x7F\xCFnodes")))
+    );
+}
+
 /// A user whose call is refused is told why, naming the station it
 /// called, and then its link is let go.
 #[test]

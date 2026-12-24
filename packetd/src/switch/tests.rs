@@ -2412,6 +2412,36 @@ fn the_users_later_frames_reach_its_link() {
     assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(disc.encode()));
 }
 
+#[test]
+fn a_users_frame_of_any_pid_goes_to_the_session_rose_has_of_its_link() {
+    let (handle, mgmt_rx, _port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let via = ["NJ7P", "201478"];
+    handle.route_frame(VHF, &user_sabm(&via).encode());
+    let mut session = users_rx.try_recv().expect("the user's link goes to ROSE").session;
+    let now = Instant::now();
+    let mut link = crate::link_thread::LinkThread::build(born(&mgmt_rx), handle.clone(), now);
+    let zero = urf_protocol::seq::Seq::zero(Modulus::Mod8);
+    let netrom = Frame::command_i(
+        id("VE7APU"),
+        id("W1AW"),
+        zero,
+        zero,
+        urf_protocol::ax25::Poll::NoPoll,
+        urf_protocol::ax25::Pid::NetRom,
+        Bytes::from_static(b"nodes"),
+    )
+    .with_digipeaters(&test_ids(&via));
+    handle.route_frame(VHF, &netrom.encode());
+    while let Some(woke) = link.poll() {
+        assert!(link.step(woke, now));
+    }
+
+    assert!(matches!(session.try_recv(), Some(session::Received::Connected(_))));
+    let nodes = Bytes::from_static(b"nodes");
+    let pid = urf_protocol::ax25::Pid::NetRom;
+    assert_eq!(session.try_recv(), Some(session::Received::Data { pid, data: nodes }));
+}
+
 /// digipeat.tla's rules for a ROSE switch, over every path of three
 /// hops from our ids, another station's and an address field, each
 /// port repeating: a frame is taken as a user's link exactly when the

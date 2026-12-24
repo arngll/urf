@@ -3488,6 +3488,85 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
     assert_eq!(Frame::parse(&port_rx.try_recv().expect("the UA")).unwrap(), ua);
 }
 
+fn put_through_to_a_user()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+    let mac = Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx));
+    let ports = Arc::new(BTreeMap::from([(port::num(1), mac)]));
+    let switch = switch::Handle::new(ports, id("NJ7P"), mgmt_tx);
+    let route = switch::Route::through(std::vec![]);
+    let mut session = switch
+        .place_for_user(port::num(1), id("N7LEM"), id("NJ7P"), route)
+        .expect("a link to the user");
+    let Ok(switch::Command::NewLink(mut born)) = mgmt_rx.try_recv() else {
+        panic!("a new link");
+    };
+    born.link_params = Box::new(LinkParams { version: Version::V20, ..test_link_params() });
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(born, Instant::now());
+    port_rx.try_recv().expect("the SABM");
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final),
+    );
+    assert_eq!(session.try_recv(), Some(attempt(1, 11)));
+    assert_eq!(session.try_recv(), Some(up()));
+    (lt, frame_tx, port_rx, session)
+}
+
+#[test]
+fn a_link_put_through_to_a_user_gives_its_session_frames_of_every_pid() {
+    let (mut lt, frame_tx, _port_rx, mut session) = put_through_to_a_user();
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    lt.taps.rose = Some(rose_tx);
+    let pids = [Pid::NetRom, Pid::X25Plp, Pid::ArpaInternet, Pid::Other(0x42), Pid::NoLayer3];
+    for (ns, pid) in (0..).zip(pids) {
+        deliver(&mut lt, &frame_tx, &i_frame_with(ns, pid, b"x"));
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data { pid, data: Bytes::from_static(b"x") }),
+            "{pid:?}"
+        );
+    }
+    assert!(netrom_rx.try_recv().is_err());
+    assert!(rose_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_user_that_hangs_up_leaves_its_session_the_frames_of_every_pid_the_window_held() {
+    let (mut lt, frame_tx, _port_rx, mut session) = put_through_to_a_user();
+    for ns in 0..9u8 {
+        deliver(&mut lt, &frame_tx, &i_frame_with(ns % 8, Pid::NetRom, &[b'0' + ns]));
+    }
+    deliver(&mut lt, &frame_tx, &disc_frame());
+    for n in 0..9u8 {
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data { pid: Pid::NetRom, data: Bytes::copy_from_slice(&[b'0' + n]) })
+        );
+    }
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+}
+
+#[test]
+fn a_frame_of_another_pid_too_long_for_the_link_to_a_user_is_dropped_not_cut() {
+    let (mut lt, _frame_tx, port_rx, session) = put_through_to_a_user();
+    session.send(Pid::NetRom, Bytes::from(std::vec![b'n'; 257])).unwrap();
+    session.send(Pid::NetRom, Bytes::from_static(b"nodes")).unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"hi")).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames_of(&port_rx),
+        std::vec![
+            (Pid::NetRom, Bytes::from_static(b"nodes")),
+            (Pid::NoLayer3, Bytes::from_static(b"hi")),
+        ]
+    );
+}
+
 /// A call refused on a port with a frame lifetime, and the next call
 /// placed on the same link: it goes when two lifetimes run out, not
 /// before, and the link lasts until it does (ukza-831.96.71, ukza-831.96.87).
