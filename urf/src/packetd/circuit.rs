@@ -10,14 +10,20 @@ use crate::types::circuit::{Close, Received, Sent};
 
 const QUEUE: usize = 4;
 
-pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Circuit {
+pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> (Circuit, CancellationToken) {
     let (sent, to_send) = mpsc::channel(QUEUE);
     let (deliver, received) = mpsc::channel(QUEUE);
     let closed = CancellationToken::new();
     tokio::spawn(write(circuit.writer(), to_send, closed.clone()));
-    tokio::spawn(read(circuit, deliver, closed.clone()));
+    let over = CancellationToken::new();
+    let reading = read(circuit, deliver, closed.clone());
+    let ending = over.clone().drop_guard();
+    tokio::spawn(async move {
+        reading.await;
+        drop(ending);
+    });
     let stream = Stream { received, closed: closed.clone(), ended: None };
-    Circuit::new(Sender::new(sent, closed), Box::new(stream))
+    (Circuit::new(Sender::new(sent, closed), Box::new(stream)), over)
 }
 
 async fn paclen<P: Carries>(writer: &packet::Writer<P>) -> u32 {

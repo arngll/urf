@@ -327,12 +327,16 @@ async fn a_refused_hand_over_says_why_and_rejects_the_call() {
     assert_eq!(station.protocol.ports().len(), 2);
 }
 
-async fn took(handed: crate::wire::calls::HandedCall, packetd: &Recorder, double: Double) -> Taken {
+async fn took(
+    call: crate::wire::calls::HandedCall,
+    packetd: &Recorder,
+    double: Double,
+) -> handed::Call {
     packetd.circuits_as(Some(ax25_established()));
     packetd.netrom_circuits_as(Some(netrom_established()));
     packetd.rose_circuits_as(Some(rose_established()));
     let monitor = broadcast::channel(4).0;
-    soon(Taken::answer(connection(double, Some(handed)), monitor)).await.unwrap()
+    soon(handed::Call::answer(connection(double, Some(call)), monitor)).await.unwrap()
 }
 
 #[tokio::test]
@@ -389,7 +393,7 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
 #[tokio::test]
 async fn a_connection_that_carries_no_call_is_not_answered() {
     let (double, packetd) = Double::recording();
-    let refused = Taken::answer(connection(double, None), broadcast::channel(4).0).await;
+    let refused = handed::Call::answer(connection(double, None), broadcast::channel(4).0).await;
     assert_eq!(
         refused.err().map(|why| why.to_string()),
         Some("packetd's answer does not parse: handed: is absent".to_owned())

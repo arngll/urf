@@ -85,6 +85,10 @@ async fn match_records(socket: UnixStream, mut expected: mpsc::UnboundedReceiver
 }
 
 impl DescriptorSocket {
+    pub fn is_closed(&self) -> bool {
+        self.expect.is_closed()
+    }
+
     pub async fn hand<P: Calls>(&self, rung: &mut Rung<P>) -> Result<OwnedFd, Error> {
         let call = rung.call.clone().ok_or(Gone::Ended)?;
         let (connection, passed) = oneshot::channel();

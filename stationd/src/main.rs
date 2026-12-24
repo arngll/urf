@@ -72,21 +72,17 @@ fn supervisor(sc: &urf::config::Config) -> anyhow::Result<Supervisor> {
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
-struct PacketdSockets<'a> {
-    control: &'a urf::dial::SocketPath,
-    clients: &'a urf::dial::Address,
-}
-
-fn packetd_sockets<'a, T: Clone>(
-    sc: &'a urf::config::Config,
+fn packetd_sockets<T: Clone>(
+    sc: &urf::config::Config,
     destinations: &Destinations<T>,
-) -> Result<Option<PacketdSockets<'a>>, ConfigError> {
+) -> Result<Option<urf::packetd::Sockets>, ConfigError> {
     let Some(tnc) = &sc.tnc else { return Ok(None) };
-    let control = tnc.control.as_ref().ok_or_else(|| ConfigError::Missing("tnc.control".into()))?;
-    if tnc.descriptors.is_none() && router::ubbnode_answers_calls(sc, destinations) {
+    let control = tnc.control.clone().ok_or_else(|| ConfigError::Missing("tnc.control".into()))?;
+    let descriptors = tnc.descriptors.clone();
+    if descriptors.is_none() && router::ubbnode_answers_calls(sc, destinations) {
         return Err(ConfigError::Missing("tnc.descriptors".into()));
     }
-    Ok(Some(PacketdSockets { control, clients: &tnc.address }))
+    Ok(Some(urf::packetd::Sockets { control, clients: tnc.address.clone(), descriptors }))
 }
 
 fn packetd(
@@ -101,9 +97,7 @@ fn packetd(
         destinations,
     );
     let identity = urf::packetd::identity(sc, &listeners);
-    let PacketdSockets { control, clients } = sockets;
-    let protocol =
-        urf::packetd::Protocol::bring_up(control, clients, listeners, identity, monitor.clone());
+    let protocol = urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone());
     Ok(Some(Arc::new(protocol)))
 }
 

@@ -12,12 +12,14 @@
 //! to, and a station ID no service claims belongs to the node.
 
 use std::collections::HashMap;
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::circuit::Circuit;
 use crate::config;
+use crate::packetd::NotConnected;
 use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::{netrom, port, station};
 
@@ -294,7 +296,7 @@ pub struct Established {
 }
 
 /// An incoming session's addressing, passed to the [`Router`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Info {
     /// The remote station (who is calling).
     pub remote: Address,
@@ -311,26 +313,23 @@ pub struct Info {
     pub service: Option<config::services::Name>,
 }
 
-/// What the router did with an incoming session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answered {
-    Transfer,
-    Refused,
+#[async_trait::async_trait]
+pub trait Ringing: Send {
+    fn info(&self) -> &Info;
+    async fn answer(self: Box<Self>) -> Result<Circuit, NotConnected>;
+    async fn hand(self: Box<Self>) -> Result<OwnedFd, crate::packet::Error>;
 }
 
 /// Selects the service for an incoming session.
 ///
-/// The packetd attachment calls [`route`](Router::route) when it accepts a
-/// new session, handing over the connected [`Circuit`].  The implementation
-/// decides which handler runs the session, spawns it, and owns the session
-/// for its lifetime.
+/// The packetd attachment calls [`route`](Router::route) when a call
+/// rings.  The implementation decides which handler runs the session,
+/// answers the call or hands it over, and owns the session for its
+/// lifetime.  A call that is dropped is rejected.
 #[async_trait::async_trait]
 pub trait Router: Send + Sync + 'static {
     /// Route an incoming session to its service.
-    ///
-    /// This is awaited on the attachment's task, so an implementation must
-    /// not block.  Spawn any long-running work as a separate task.
-    async fn route(&self, info: Info, circuit: Circuit) -> Answered;
+    async fn route(&self, call: Box<dyn Ringing>);
 }
 
 #[cfg(test)]

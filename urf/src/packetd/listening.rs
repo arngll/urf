@@ -2,19 +2,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
+use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::Duration;
 
 use packet_api::v1::ErrorReason;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use super::calls::Carries;
-use super::{LONGEST_RETRY, circuit, retrying};
+use super::descriptors::Descriptors;
+use super::{LONGEST_RETRY, NotConnected, circuit, retrying};
+use crate::circuit::Circuit;
 use crate::config::services::Ports;
 use crate::packet::identity::Identity;
-use crate::packet::{Arrival, Handle, Rung};
-use crate::session::{Destinations, Router};
+use crate::packet::{Arrival, Error, Gone, Handle, Rung};
+use crate::session::{Destinations, Info, Ringing, Router};
 use crate::transport::{self, CircuitId};
 use crate::types::netrom::{Alias, routing::Quality};
 use crate::types::{port, station};
@@ -109,6 +113,7 @@ fn answering_ports(id: &station::Id, ports: &Ports, offered: &Offered) -> Option
 pub(super) struct At {
     pub(super) handle: Handle,
     pub(super) router: Arc<dyn Router>,
+    pub(super) descriptors: Option<Arc<Descriptors>>,
 }
 
 pub(super) type Opening = mpsc::Sender<Infallible>;
@@ -200,20 +205,51 @@ async fn listen<P: Carries>(at: At, bind: Bind<P>, mut opening: Option<Opening>)
     drop(opening);
     while let Some(arrival) = endpoint.next().await {
         if let Arrival::Ring(rung) = arrival {
-            tokio::spawn(take(rung, at.router.clone()));
+            let call = Call { info: calling(&rung), rung, descriptors: at.descriptors.clone() };
+            log::info!("{} called {}", call.info.remote, call.info.local);
+            let router = at.router.clone();
+            tokio::spawn(async move { router.route(Box::new(call)).await });
         }
     }
 }
 
-async fn take<P: Carries>(mut rung: Rung<P>, router: Arc<dyn Router>) {
+pub(super) fn calling<P: Carries>(rung: &Rung<P>) -> Info {
+    P::calling(rung.caller(), CircuitId(rung.number()))
+}
+
+pub(super) async fn answered<P: Carries>(
+    rung: &mut Rung<P>,
+) -> Result<(Circuit, CancellationToken), NotConnected> {
     match rung.answer(Settings::default()).await {
-        Ok(answered) => {
-            let info = P::info(answered.established(), CircuitId(answered.number()));
-            log::info!("{} called {}", info.remote, info.local);
-            router.route(info, circuit::adapt(answered)).await;
-        }
+        Ok(answered) => Ok(circuit::adapt(answered)),
         Err(why) => {
-            log::info!("a call ended before it came up: {}", super::calls::not_connected(why));
+            let why = super::calls::not_connected(why);
+            log::info!("a call ended before it came up: {why}");
+            Err(why)
         }
+    }
+}
+
+struct Call<P: Carries> {
+    rung: Rung<P>,
+    info: Info,
+    descriptors: Option<Arc<Descriptors>>,
+}
+
+#[async_trait::async_trait]
+impl<P: Carries> Ringing for Call<P> {
+    fn info(&self) -> &Info {
+        &self.info
+    }
+
+    async fn answer(mut self: Box<Self>) -> Result<Circuit, NotConnected> {
+        answered(&mut self.rung).await.map(|(circuit, _)| circuit)
+    }
+
+    async fn hand(mut self: Box<Self>) -> Result<OwnedFd, Error> {
+        let Some(descriptors) = &self.descriptors else {
+            return Err(Gone::OutOfReach("no descriptor socket is configured".to_owned()).into());
+        };
+        descriptors.hand(&mut self.rung).await
     }
 }

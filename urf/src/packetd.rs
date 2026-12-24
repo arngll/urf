@@ -4,10 +4,13 @@
 
 mod calls;
 mod circuit;
+mod descriptors;
+pub mod handed;
 mod listening;
 mod wire;
 
 use calls::Carries;
+use descriptors::Descriptors;
 pub use listening::Listeners;
 
 use std::collections::BTreeMap;
@@ -57,6 +60,13 @@ pub enum NotConnected {
     Failed(String),
 }
 
+#[derive(Debug, Clone)]
+pub struct Sockets {
+    pub control: crate::dial::SocketPath,
+    pub clients: crate::dial::Address,
+    pub descriptors: Option<crate::dial::SocketPath>,
+}
+
 pub struct Protocol(Inner);
 
 enum Inner {
@@ -72,19 +82,27 @@ impl Protocol {
     }
 
     pub fn attach(address: &crate::dial::Address, monitor: broadcast::Sender<Event>) -> Self {
-        Self(Inner::Attached(Attached::new(address, monitor, |attaching, _| attaching.attach())))
+        let channel = dial(address);
+        Self(Inner::Attached(Attached::new(monitor, |attaching, _| attaching.attach(channel))))
+    }
+
+    pub async fn over(client: Handle, monitor: broadcast::Sender<Event>) -> Self {
+        let attached = Attached::new(monitor, |attaching, _| attaching.keep(client));
+        attached.until_registered().await;
+        Self(Inner::Attached(attached))
     }
 
     pub fn bring_up(
-        control: &crate::dial::SocketPath,
-        address: &crate::dial::Address,
+        sockets: Sockets,
         listeners: Listeners,
         identity: Option<Identity>,
         monitor: broadcast::Sender<Event>,
     ) -> Self {
-        let control = Control::over(dial(&control.clone().into()));
-        let station = Station { control, listeners, identity };
-        Self(Inner::Attached(Attached::new(address, monitor, |attaching, router| {
+        let Sockets { control, clients, descriptors } = sockets;
+        let control = Control::over(dial(&control.into()));
+        let station =
+            Station { control, clients: dial(&clients), descriptors, listeners, identity };
+        Self(Inner::Attached(Attached::new(monitor, |attaching, router| {
             attaching.bring_up(station, router)
         })))
     }
@@ -262,19 +280,17 @@ struct Attached {
 
 impl Attached {
     fn new<Run>(
-        address: &crate::dial::Address,
         monitor: broadcast::Sender<Event>,
         run: impl FnOnce(Attaching, Routing) -> Run,
     ) -> Self
     where
         Run: Future<Output = ()> + Send + 'static,
     {
-        let channel = dial(address);
         let ports = Arc::new(Ports::default());
         let (router, waiting) = watch::channel(None);
         let (registered, handle) = watch::channel(None);
         let detached = CancellationToken::new();
-        let attaching = Attaching { channel, monitor, ports: ports.clone(), registered };
+        let attaching = Attaching { monitor, ports: ports.clone(), registered };
         let running = run(attaching, waiting);
         let until = detached.clone();
         tokio::spawn(async move { until.run_until_cancelled(running).await });
@@ -288,8 +304,14 @@ impl Attached {
             .ok_or_else(|| ProtocolError::Failed("packetd is out of reach".to_owned()))
     }
 
+    async fn until_registered(&self) {
+        let mut handle = self.handle.clone();
+        let _ = tokio::time::timeout(CONNECT_TIMEOUT, handle.wait_for(Option::is_some)).await;
+    }
+
     async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
         use protocols::Ax25;
+        self.until_registered().await;
         let handle = self.handle()?;
         let called = endpoint.to_string();
         let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
@@ -331,12 +353,8 @@ fn established<P: Carries>(
 ) -> Result<session::Established, ProtocolError> {
     let placed = placed.map_err(calls::not_connected)?;
     let info = P::info(placed.established(), CircuitId(placed.number()));
-    Ok(session::Established {
-        id: info.circuit,
-        protocol: info.protocol,
-        port: info.port,
-        circuit: circuit::adapt(placed),
-    })
+    let (circuit, _) = circuit::adapt(placed);
+    Ok(session::Established { id: info.circuit, protocol: info.protocol, port: info.port, circuit })
 }
 
 fn failed(why: impl std::fmt::Display) -> ProtocolError {
@@ -359,7 +377,6 @@ impl Ports {
 type Routing = watch::Receiver<Option<Arc<dyn session::Router>>>;
 
 struct Attaching {
-    channel: tonic::transport::Channel,
     monitor: broadcast::Sender<Event>,
     ports: Arc<Ports>,
     registered: watch::Sender<Option<Handle>>,
@@ -367,13 +384,15 @@ struct Attaching {
 
 struct Station {
     control: Control,
+    clients: tonic::transport::Channel,
+    descriptors: Option<crate::dial::SocketPath>,
     listeners: Listeners,
     identity: Option<Identity>,
 }
 
 impl Attaching {
-    async fn attach(self) {
-        let handle = Handle::attach(self.channel.clone()).await;
+    async fn attach(self, channel: tonic::transport::Channel) {
+        let handle = Handle::attach(channel).await;
         let mut registrations = handle.registration();
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
@@ -385,19 +404,29 @@ impl Attaching {
         tokio::join!(monitor(&handle, &self.monitor), offering);
     }
 
+    async fn keep(self, client: Handle) {
+        let over = client.registration().borrow().over();
+        let keeping = async {
+            self.offer(&client).await;
+            let _ = self.registered.send(Some(client.clone()));
+            monitor(&client, &self.monitor).await;
+        };
+        over.run_until_cancelled(keeping).await;
+        over.cancelled().await;
+        let _ = self.registered.send(None);
+    }
+
     async fn bring_up(self, station: Station, router: Routing) {
         loop {
-            let handle = retrying()
-                .until_ok("no packet radio until packetd is brought up", || {
-                    station.prepare(self.channel.clone())
-                })
+            let (handle, descriptors) = retrying()
+                .until_ok("no packet radio until packetd is brought up", || station.prepare())
                 .await;
             let over = handle.registration().borrow().over();
             let serving = async {
                 self.offer(&handle).await;
                 let _ = self.registered.send(Some(handle.clone()));
                 let offered = self.ports.offered();
-                let serving = station.serve(&handle, offered, router.clone());
+                let serving = station.serve(&handle, descriptors, offered, router.clone());
                 tokio::join!(monitor(&handle, &self.monitor), serving);
             };
             over.run_until_cancelled(serving).await;
@@ -420,10 +449,15 @@ impl Attaching {
 }
 
 impl Station {
-    async fn prepare(&self, clients: tonic::transport::Channel) -> Result<Handle, Error> {
+    async fn prepare(&self) -> Result<(Handle, Option<Arc<Descriptors>>), Error> {
         self.configure().await?;
         self.control.serve_clients().await?;
-        Handle::register_once(clients).await
+        let handle = Handle::register_once(self.clients.clone()).await?;
+        let descriptors = match &self.descriptors {
+            Some(at) => Some(Arc::new(Descriptors::connect(handle.clone(), at.clone()).await?)),
+            None => None,
+        };
+        Ok((handle, descriptors))
     }
 
     async fn configure(&self) -> Result<(), Error> {
@@ -439,6 +473,7 @@ impl Station {
     async fn serve(
         &self,
         handle: &Handle,
+        descriptors: Option<Arc<Descriptors>>,
         offered: BTreeMap<port::Num, transport::Port>,
         router: Routing,
     ) {
@@ -446,7 +481,7 @@ impl Station {
         let listeners = self.listeners.clone();
         let answering = async {
             let router = wanted(router).await;
-            let at = listening::At { handle: handle.clone(), router };
+            let at = listening::At { handle: handle.clone(), router, descriptors };
             listening::answer(at, listeners, self.identity.as_ref(), offered, opening).await;
         };
         let starting = async {

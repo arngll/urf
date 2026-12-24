@@ -12,8 +12,7 @@ use crate::session::{Caller, Manager, Program};
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
 use urf::config::services::{Attach, SpawnServiceConfig};
-use urf::session::{Answered, Info};
-use urf::session::{Destinations, Service};
+use urf::session::{Destinations, Info, Ringing, Service};
 use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
@@ -208,9 +207,9 @@ impl Router {
         true
     }
 
-    async fn answer(&self, arrival: Arrival, circuit: Circuit) -> Answered {
+    async fn answer(&self, arrival: Arrival, circuit: Circuit) {
         if self.barred(&arrival, &circuit).await {
-            return Answered::Refused;
+            return;
         }
         match &arrival.wanted {
             Wanted::Session => self.session(arrival, circuit).await,
@@ -219,7 +218,7 @@ impl Router {
         }
     }
 
-    fn sftp(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
+    fn sftp(&self, arrival: &Arrival, circuit: Circuit) {
         log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
         let sftp = urf_sftp::SftpSession::new(
             self.messagesd.messages.clone(),
@@ -227,25 +226,23 @@ impl Router {
             *arrival.caller.id.operator(),
         );
         tokio::spawn(urf_sftp::serve(sftp, circuit));
-        Answered::Transfer
     }
 
-    async fn operate(port: &crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) -> Answered {
+    async fn operate(port: &crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) {
         log::info!("TTY-Link operator {} on {}", arrival.caller.id, arrival.called);
         let Some(operator) = port.open(circuit).await else {
-            return Answered::Refused;
+            return;
         };
         tokio::spawn(operator.operate());
-        Answered::Transfer
     }
 
-    async fn session(&self, arrival: Arrival, circuit: Circuit) -> Answered {
+    async fn session(&self, arrival: Arrival, circuit: Circuit) {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
         let circuit = match arrival.origin {
             Origin::Radio => {
                 match self.components.linked(&service, &arrival.caller.id, circuit).await {
                     Some(circuit) => circuit,
-                    None => return Answered::Transfer,
+                    None => return,
                 }
             }
             Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
@@ -260,20 +257,13 @@ impl Router {
         };
         let manager = self.manager.clone();
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
-        Answered::Transfer
     }
 
-    fn talk(
-        port: crate::ttylink::Port,
-        arrival: &Arrival,
-        terminal: Terminal,
-        circuit: Circuit,
-    ) -> Answered {
+    fn talk(port: crate::ttylink::Port, arrival: &Arrival, terminal: Terminal, circuit: Circuit) {
         let call =
             crate::ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
         log::info!("{} called {}: TTY-Link", call.caller, arrival.called);
         tokio::spawn(async move { port.answer(call, terminal, circuit).await });
-        Answered::Transfer
     }
 
     pub(crate) async fn offered(&self, offer: Offer) {
@@ -313,11 +303,11 @@ impl Router {
 
 #[async_trait::async_trait]
 impl urf::session::Router for Router {
-    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
+    async fn route(&self, call: Box<dyn Ringing>) {
+        let info = call.info().clone();
         let Some(id) = caller_of(&info) else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
-            circuit.disconnect();
-            return Answered::Refused;
+            return;
         };
         let protocol = info.protocol;
         if matches!(protocol, Protocol::Netrom | Protocol::Rose) {
@@ -337,7 +327,9 @@ impl urf::session::Router for Router {
             called: info.local,
             service: info.service,
         };
-        self.answer(arrival, circuit).await
+        if let Ok(circuit) = call.answer().await {
+            self.answer(arrival, circuit).await;
+        }
     }
 }
 
