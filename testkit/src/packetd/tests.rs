@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::wire::link::{Framing, Mode, Modulation};
+
 use super::*;
 
 #[test]
@@ -17,6 +19,19 @@ fn a_station_with_two_ports_is_numbered_in_order() {
     assert_eq!(
         kdl,
         "node {\n    n2-restarts-on-progress #true\n}\n\ncontrol {\n    address unix \"/tmp/n7lem-control.sock\"\n}\n\nsessions {\n    address unix \"/tmp/n7lem.sock\"\n    descriptors unix \"/tmp/n7lem-descriptors.sock\"\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
+    );
+}
+
+#[test]
+fn a_port_given_a_mode_is_configured_with_its_modulation_and_framing() {
+    let modem = Address::Unix(PathBuf::from("/tmp/timberwolf.sock"));
+    let mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Fx25 };
+    let station = Station::new("N7LEM", &modem).port_in("uhf", "70cm", mode);
+    assert_eq!(
+        station.ports,
+        [
+            "port \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"G3RUH9600\"\n    framing \"FX25\"\n}\n"
+        ]
     );
 }
 
