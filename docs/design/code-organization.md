@@ -102,9 +102,10 @@ for their messages.  It asks `userd` about local recipients, and when a
 message arrives for a user it tells `userd`, which passes the notice to
 that user's session.
 
-**`chatd`** is the chat and CONVERS server, and it speaks MQTT.  It has
-its own listener for MQTT; that listener is not one of those stationd is
-configured with.
+**`chatd`** is the chat and CONVERS server.  It publishes what happens
+in a conference on a ZeroMQ `PUB` socket, an `ipc://` endpoint that
+stationd names in its stanza, and `ubbnode` and `webd` subscribe to it.
+It has no broker and no listener that stationd is configured with.
 
 **`webd`** is the HTTP(S) server: the status and administration pages,
 webmail, and the terminal that runs over a WebSocket.  It is a service

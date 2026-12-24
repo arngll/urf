@@ -240,8 +240,8 @@ and occupies the channel while it does.
 
 `Quiesce` takes nothing.  From the moment packetd reads it, packetd
 takes no more circuits and no more links.  A call that arrives is
-refused as a call to an address nobody listens on is refused, except on
-ROSE, where the call is cleared as out of order, so that a switch before
+refused as a call to an address with no endpoint bound is refused,
+except on ROSE, where the call is cleared as out of order, so that a switch before
 this one may try another route.  A call that is ringing is refused in
 the same way, and its client is told that it was abandoned.  A client
 that places a call is told that it failed because packetd is stopping.
@@ -343,9 +343,13 @@ with `NOT_CONFIGURED`, as now.
 
 Which endpoints are bound, and whether anyone listens on them, decides
 only who gets a call that is already known to be for this station.  A
-call to one of the station's addresses on which nobody listens is
+call to one of the station's addresses at which no endpoint is bound is
 refused: a NET/ROM call with a CONNECT ACK that has the choke flag, and
-a ROSE call with a clear.
+a ROSE call with a clear.  A call for an endpoint that is bound and not
+yet listened on is not answered
+([packet-api](packet-api.md), "Endpoints"), so that a
+program that is starting does not turn a caller away, and the caller's
+next attempt finds it listening.
 
 If a later identity no longer gives the station an address, the
 endpoints that name it are closed, and each one's `Listen` stream ends
