@@ -763,6 +763,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_heard_list_that_cannot_be_read_is_an_error_and_not_an_empty_list() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("mheard.db");
+        let mheard = urf::store::mheard::Handle::open(&path, 10).unwrap();
+        let app = app_with(HttpState { mheard, ..state_for(&ts) });
+        let (status, body, _) = get_from(&app, "/api/mheard").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "{\"mheard\":[]}"));
+
+        urf::store::actor::DbActor::open(&path, "DROP TABLE mheard;", "test").unwrap();
+        for path in ["/mheard", "/api/mheard"] {
+            let status = get_from(&app, path).await.0;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn get_stats_ok() {
         let (status, _body) = get("/stats").await;
         assert_eq!(status, StatusCode::OK);
