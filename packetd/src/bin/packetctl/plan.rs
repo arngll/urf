@@ -193,10 +193,22 @@ pub(crate) fn routes(routes: &Routes) -> String {
     lines(nodes.chain(rose).chain(routes.loopback.iter().map(loopback)))
 }
 
-pub fn brought_up(clients: Step, ports: Step) -> String {
+#[derive(Clone, Copy)]
+pub enum Clients {
+    Served(Step),
+    NoSocket,
+}
+
+pub fn brought_up(clients: Clients, ports: Step) -> String {
     let already = |step| match step {
         Step::Taken => "",
         Step::TakenBefore => "already ",
     };
-    format!("clients {}served\nports {}started\n", already(clients), already(ports))
+    let clients = match clients {
+        Clients::Served(step) => format!("clients {}served", already(step)),
+        Clients::NoSocket => {
+            "clients not served: packetd's configuration has no sessions stanza".to_owned()
+        }
+    };
+    format!("{clients}\nports {}started\n", already(ports))
 }

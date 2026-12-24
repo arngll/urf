@@ -4,6 +4,7 @@ mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use packet_api::v1::ErrorReason;
 use urf::dial::SocketPath;
 use urf::packet::identity::{File, Identity};
 use urf::packet::{self, Control};
@@ -16,6 +17,8 @@ use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
 use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
+
+use plan::Clients;
 
 #[derive(Parser)]
 #[command(
@@ -273,7 +276,11 @@ impl Asked {
 }
 
 async fn up(control: &Control) -> anyhow::Result<String> {
-    let clients = control.serve_clients().await.context("ServeClients")?;
+    let clients = match control.serve_clients().await {
+        Ok(step) => Clients::Served(step),
+        Err(why) if why.reason() == Some(ErrorReason::NotConfigured) => Clients::NoSocket,
+        Err(why) => return Err(why).context("ServeClients"),
+    };
     let ports = control.start_ports().await.context("StartPorts")?;
     Ok(plan::brought_up(clients, ports))
 }

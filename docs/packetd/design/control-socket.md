@@ -368,7 +368,9 @@ names the control socket, and it has no default address on TCP.
 
 `packetctl apply` sends the identity, neighbors and routes from its
 file, as now.  A new command, `packetctl up`, sends `ServeClients` and
-`StartPorts`.  A station without stationd runs `packetctl apply` and
+`StartPorts`.  If packetd's file has no `sessions` stanza, as a
+digipeater's need not, `up` says that no clients are served and starts
+the ports all the same.  A station without stationd runs `packetctl apply` and
 then `packetctl up` after packetd starts.  The commands that read
 (`identity`, `neighbors`, `routes`) use `Station` on the control socket.
 
