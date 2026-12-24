@@ -22,10 +22,13 @@ use support::{
     unnumbered, watch,
 };
 
+const CALLED_TIMERS: &str = "t1 \"60s\"";
+const CALLER_TIMERS: &str = "t1 \"60s\"\nt2 \"30s\"";
+
 /// A packetd station on the ether's 2m channel that does AX.25 alone,
 /// with whatever else the test has to say about it.
-fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
-    Station::new(callsign, modem).port("vhf", "2m").block(extra)
+fn station_with(callsign: &str, modem: &Address, timers: &str, extra: &str) -> Station {
+    Station::new(callsign, modem).port_with("vhf", "2m", timers).block(extra)
 }
 
 /// Whether the caller's line is on the wire as an I-frame read at
@@ -54,8 +57,10 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Packetd::start(&bins, &dir, "a", &station_with("N7LEM", &ether.at, a_extra));
-    let b = Packetd::start(&bins, &dir, "b", &station_with("VK2DOT", &ether.at, b_extra));
+    let a = station_with("N7LEM", &ether.at, CALLED_TIMERS, a_extra);
+    let b = station_with("VK2DOT", &ether.at, CALLER_TIMERS, b_extra);
+    let a = Packetd::start(&bins, &dir, "a", &a);
+    let b = Packetd::start(&bins, &dir, "b", &b);
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -143,7 +148,7 @@ fn two_packetd_negotiate_first_and_come_up_at_mod_128() {
     // What they settle on is on the wire: FI 0x82, GI 0x80, then 27
     // bytes of parameters -- classes of procedure with modulo 128,
     // the HDLC optional functions, a 2048-bit I field, a window of
-    // seven, T1 3000 ms and N2 10.  Both ends propose the same, so
+    // seven, T1 60000 ms and N2 10.  Both ends propose the same, so
     // both agree to it.
     // Figure 4.5 says what every bit of these two fields must be, and
     // figure 4.6 what order the octets go in: the lowest-numbered bits
@@ -160,7 +165,7 @@ fn two_packetd_negotiate_first_and_come_up_at_mod_128() {
             0x03, 0x03, rejects, 0xa8, 0x22, // HDLC optional functions, mod 128
             0x06, 0x04, 0x00, 0x00, 0x08, 0x00, // I field length we receive: 2048 bits
             0x08, 0x01, 0x07, // window we receive: 7
-            0x09, 0x04, 0x00, 0x00, 0x0b, 0xb8, // acknowledgment timer: 3000 ms
+            0x09, 0x04, 0x00, 0x00, 0xea, 0x60, // acknowledgment timer: 60000 ms
             0x0a, 0x01, 0x0a, // retries: 10
         ]
     };
