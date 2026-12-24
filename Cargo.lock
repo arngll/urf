@@ -6270,6 +6270,7 @@ dependencies = [
  "internet-utils",
  "jiff",
  "log",
+ "messages-api",
  "messagesd",
  "messagesd-client",
  "nectar",

@@ -224,12 +224,16 @@ fn script(dir: &Path, body: &str) -> PathBuf {
 }
 
 async fn handling(program: PathBuf) -> (Handlers, SocketAddr) {
+    accepting(program, CancellationToken::new()).await
+}
+
+async fn accepting(program: PathBuf, arriving: CancellationToken) -> (Handlers, SocketAddr) {
     let userd = (Service::Userd, Address::Unix("/run/urf/userd.sock".into()));
     let mut handlers = Handlers::new(
         station(),
         [userd].into_iter().collect(),
         &TelemetryConfig::default(),
-        CancellationToken::new(),
+        arriving,
     );
     let mut published = Listeners::default();
     handlers.start(vec![listener(program)], &mut published).await.unwrap();
@@ -291,4 +295,33 @@ async fn stopping_ends_a_running_handler_and_accepts_no_more() {
     assert_eq!(rest(&mut client).await, "stopped\n");
     let refused = TcpStream::connect(at).await.unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+}
+
+#[tokio::test]
+async fn a_handler_goes_on_after_no_more_connections_are_accepted_until_it_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(
+        dir.path(),
+        "trap 'echo stopped; exit 0' TERM\necho up\nread -r line\necho \"heard $line\"\n\
+         while :; do sleep 0.1; done",
+    );
+    let arriving = CancellationToken::new();
+    let (handlers, at) = accepting(program, arriving.clone()).await;
+    let mut client = TcpStream::connect(at).await.unwrap();
+    let mut up = [0; 3];
+    tokio::time::timeout(WITHIN, client.read_exact(&mut up)).await.unwrap().unwrap();
+    arriving.cancel();
+    tokio::time::timeout(WITHIN, async {
+        while TcpStream::connect(at).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the listener is closed");
+    client.write_all(b"hello\n").await.unwrap();
+    let mut heard = [0; 12];
+    tokio::time::timeout(WITHIN, client.read_exact(&mut heard)).await.unwrap().unwrap();
+    assert_eq!(&heard, b"heard hello\n");
+    handlers.stop().await;
+    assert_eq!(rest(&mut client).await, "stopped\n");
 }

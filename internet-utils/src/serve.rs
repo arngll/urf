@@ -294,8 +294,12 @@ mod tests {
     #[tokio::test]
     async fn a_bound_binding_reports_the_port_it_holds_and_answers_there() {
         let cancel = CancellationToken::new();
-        let binding =
-            Binding { addr: "127.0.0.1:0".parse().unwrap(), cancel: cancel.clone(), tls: None };
+        let binding = Binding {
+            addr: "127.0.0.1:0".parse().unwrap(),
+            cancel: cancel.clone(),
+            closing: CancellationToken::new(),
+            tls: None,
+        };
         let bound = bind(binding, "Echo").await.unwrap();
         let local = bound.local;
         assert_ne!(local.port(), 0);
@@ -308,6 +312,37 @@ mod tests {
         assert_eq!(heard, b"hello\r\n");
         cancel.cancel();
         served.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_outlives_its_listener_until_the_connections_are_closed() {
+        let (cancel, closing) = (CancellationToken::new(), CancellationToken::new());
+        let binding = Binding {
+            addr: "127.0.0.1:0".parse().unwrap(),
+            cancel: cancel.clone(),
+            closing: closing.clone(),
+            tls: None,
+        };
+        let bound = bind(binding, "Echo").await.unwrap();
+        let served = bound.connections(|mut connection, _remote| async move {
+            let mut heard = [0u8; 4];
+            while connection.read_exact(&mut heard).await.is_ok() {
+                connection.write_all(&heard).await?;
+            }
+            Ok::<(), std::io::Error>(())
+        });
+        let mut caller = TcpStream::connect(served.local).await.unwrap();
+        let mut heard = [0u8; 4];
+        caller.write_all(b"one\n").await.unwrap();
+        caller.read_exact(&mut heard).await.unwrap();
+        cancel.cancel();
+        served.task.await.unwrap();
+        caller.write_all(b"two\n").await.unwrap();
+        caller.read_exact(&mut heard).await.unwrap();
+        assert_eq!(&heard, b"two\n");
+        closing.cancel();
+        let ended = tokio::time::timeout(Duration::from_secs(20), caller.read(&mut heard));
+        assert_eq!(ended.await.expect("the connection is closed").unwrap(), 0);
     }
 
     #[tokio::test]

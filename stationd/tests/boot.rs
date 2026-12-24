@@ -82,15 +82,8 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
         .map(|(message, _)| message)
         .collect();
     assert_eq!(
-        (output.status.code(), &said[said.len().saturating_sub(3)..]),
-        (
-            Some(0),
-            &[
-                "stationd daemon up: N7LEM — packetd not attached",
-                "Shutdown signal received",
-                "Shutdown complete."
-            ][..]
-        ),
+        (output.status.code(), &said[said.len().saturating_sub(2)..]),
+        (Some(0), &["Shutdown signal received", "Shutdown complete."][..]),
         "status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
@@ -206,6 +199,44 @@ programs {{
         ["messagesd", "userd", "packetd", "axinetd", "modem"],
         "{said}"
     );
+}
+
+#[test]
+fn stationd_stops_at_once_when_signaled_while_it_waits_for_its_packetd() {
+    let dir = tempfile::tempdir().unwrap();
+    let packetd = executable(dir.path(), "packetd");
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+station {{
+    id "N7LEM"
+    storage "{dir}/data"
+}}
+tnc {{
+    control unix "{dir}/control.sock"
+    address unix "{dir}/sessions.sock"
+    descriptors unix "{dir}/descriptors.sock"
+}}
+programs {{
+    packetd "{packetd}"
+}}
+"#,
+            dir = dir.path().display(),
+        ),
+    );
+
+    let child = spawn_stationd(&config);
+    child.says(&format!("packetd ({packetd}): pid "), Duration::from_secs(10));
+    let signaled = std::time::Instant::now();
+    child.sigterm();
+    let output = child.wait_exit(Duration::from_secs(30));
+    let took = signaled.elapsed();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(took < Duration::from_secs(4), "it took {took:?}:\n{said}");
+    assert!(!said.contains("stationd daemon up"), "{said}");
+    assert_eq!(supervised(&said, " stopped: "), ["packetd"], "{said}");
 }
 
 #[test]
@@ -464,15 +495,8 @@ fn stationd_stops_gracefully_when_signaled_while_it_reads_a_certificate() {
         .map(|(message, _)| message)
         .collect();
     assert_eq!(
-        (output.status.code(), &said[said.len().saturating_sub(3)..]),
-        (
-            Some(0),
-            &[
-                "stationd daemon up: N7LEM — packetd not attached",
-                "Shutdown signal received",
-                "Shutdown complete."
-            ][..]
-        ),
+        (output.status.code(), &said[said.len().saturating_sub(2)..]),
+        (Some(0), &["Shutdown signal received", "Shutdown complete."][..]),
         "status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)

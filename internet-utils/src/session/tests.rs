@@ -54,8 +54,12 @@ fn terminal() -> Terminal {
 }
 
 fn calling(sessions: &Sessions, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
+    calling_at(&manager(sessions.clone()), program)
+}
+
+fn calling_at(manager: &Manager, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
     let (near, far) = urf::circuit::pair(16);
-    let manager = manager(sessions.clone());
+    let manager = manager.clone();
     let running = tokio::spawn(async move { manager.run(program, w1aw(), terminal(), near).await });
     (far, running)
 }
@@ -118,6 +122,14 @@ fn handing(
     program: Program,
     connection: Option<OwnedFd>,
 ) -> tokio::task::JoinHandle<()> {
+    handing_at(&manager(sessions.clone()), program, connection)
+}
+
+fn handing_at(
+    manager: &Manager,
+    program: Program,
+    connection: Option<OwnedFd>,
+) -> tokio::task::JoinHandle<()> {
     let call = Rung {
         info: urf::session::Info {
             remote: Address::Station(w1aw().id),
@@ -133,7 +145,7 @@ fn handing(
         connection,
     };
     let caller = Caller { protocol: Protocol::Ax25, may_transmit: true, ..w1aw() };
-    let manager = manager(sessions.clone());
+    let manager = manager.clone();
     tokio::spawn(async move { manager.hand(program, caller, Box::new(call)).await })
 }
 
@@ -276,4 +288,52 @@ async fn a_session_is_in_userd_again_under_its_number_after_userd_restarts() {
     tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
     assert_eq!(sessions.list().await.unwrap(), []);
     second.shutdown_background();
+}
+
+#[tokio::test]
+async fn a_caller_is_told_the_station_is_shutting_down_and_no_program_is_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let sessions = userd::test_util::sessions();
+    sessions.drain().await.unwrap();
+    let (mut far, running) = calling(&sessions, shell(&format!("touch '{}'", started.display())));
+    hears(&mut far, "The station is shutting down.\r").await;
+    tokio::time::timeout(WITHIN, running).await.expect("the call ends").unwrap();
+    assert!(matches!(far.recv().await, Ok(Received::Closed(_)) | Err(_)));
+    assert!(!started.exists());
+}
+
+#[tokio::test]
+async fn a_call_over_the_air_is_not_taken_from_packetd_once_the_station_is_shutting_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let sessions = userd::test_util::sessions();
+    sessions.drain().await.unwrap();
+    let (mut packetd, handed) = connection();
+    let program = shell(&format!("touch '{}'", started.display()));
+    let running = handing(&sessions, program, handed);
+    tokio::time::timeout(WITHIN, running).await.expect("the call ends").unwrap();
+    assert_eq!(packetd.read(&mut [0]).unwrap(), 0);
+    assert!(!started.exists());
+}
+
+#[tokio::test]
+async fn ending_the_callers_ends_their_programs_and_their_connections() {
+    let sessions = userd::test_util::sessions();
+    let manager = manager(sessions.clone());
+    let waits = "trap 'exit 0' TERM; echo up; while :; do sleep 0.1; done";
+    let (mut far, relayed) = calling_at(&manager, shell(waits));
+    hears(&mut far, "up\r").await;
+    let (mut packetd, handed) = connection();
+    let waits = "trap 'exit 0' TERM; echo up >&0; while :; do sleep 0.1; done";
+    let over_the_air = handing_at(&manager, shell(waits), handed);
+    assert_eq!(reads(packetd.try_clone().unwrap(), 3).await, "up\n");
+
+    tokio::time::timeout(WITHIN, manager.end_callers()).await.expect("both programs end");
+
+    assert!(relayed.is_finished() && over_the_air.is_finished());
+    assert_eq!(packetd.read(&mut [0]).unwrap(), 0);
+    let ended = tokio::time::timeout(WITHIN, far.recv()).await.expect("the circuit ends");
+    assert!(matches!(ended, Ok(Received::Closed(_)) | Err(_)), "{ended:?}");
+    assert_eq!(sessions.list().await.unwrap(), []);
 }

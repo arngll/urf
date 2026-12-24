@@ -266,6 +266,27 @@ async fn programs_and_services_are_stopped_in_the_reverse_of_the_order_they_star
 }
 
 #[tokio::test]
+async fn one_service_is_stopped_before_the_others_and_is_not_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = |name: &str| {
+        format!("trap 'echo {name} >> log; exit 0' TERM\necho up >> {name}.up\n{UNTIL_KILLED}")
+    };
+    let services = [Service::Webd, Service::Userd]
+        .map(|service| script(dir.path(), service, &body(&service.to_string())));
+    let mut supervisor = supervised(dir.path(), services.into());
+    for name in ["webd", "userd"] {
+        holds(dir.path().join(format!("{name}.up")), |text| text == "up\n").await;
+    }
+    supervisor.stop_service(Service::Webd).await;
+    supervisor.stop_service(Service::Chatd).await;
+    let log = || std::fs::read_to_string(dir.path().join("log")).unwrap();
+    assert_eq!(log(), "webd\n");
+    supervisor.stop().await;
+    assert_eq!(log(), "webd\nuserd\n");
+    assert_eq!(std::fs::read_to_string(dir.path().join("webd.up")).unwrap(), "up\n");
+}
+
+#[tokio::test]
 async fn a_program_that_waits_for_packetd_starts_once_packetd_is_ready() {
     let dir = tempfile::tempdir().unwrap();
     let (serves, served) = tokio::sync::oneshot::channel::<()>();

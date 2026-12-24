@@ -16,10 +16,13 @@ use urf::service::passing::{self, Passed};
 
 const WITHIN: Duration = Duration::from_secs(5);
 
-async fn listening(tls: Option<TlsState>, webd: Passer) -> SocketAddr {
+fn binding(tls: Option<TlsState>) -> Binding {
     let addr = "127.0.0.1:0".parse().unwrap();
-    let binding = Binding { addr, cancel: CancellationToken::new(), tls };
-    serve(binding, webd).await.unwrap().local
+    Binding { addr, cancel: CancellationToken::new(), closing: CancellationToken::new(), tls }
+}
+
+async fn listening(tls: Option<TlsState>, webd: Passer) -> SocketAddr {
+    serve(binding(tls), webd).await.unwrap().local
 }
 
 async fn number_passed(tls: Option<TlsState>) -> u64 {
@@ -60,4 +63,27 @@ async fn a_connection_that_cannot_be_passed_is_closed() {
     let mut heard = Vec::new();
     tokio::time::timeout(WITHIN, browser.read_to_end(&mut heard)).await.unwrap().unwrap();
     assert_eq!(heard, b"");
+}
+
+#[tokio::test]
+async fn no_connection_is_taken_once_the_station_takes_no_more_callers_and_a_passed_one_goes_on() {
+    let (passer, taken) = passing::pair().unwrap();
+    let mut passed = Passed::over(taken).unwrap();
+    let binding = binding(None);
+    let arriving = binding.cancel.clone();
+    let serving = serve(binding, passer.into()).await.unwrap();
+    let mut browser = TcpStream::connect(serving.local).await.unwrap();
+    let next = tokio::time::timeout(WITHIN, passed.next()).await.expect("a connection in time");
+    let connection = std::net::TcpStream::from(next.unwrap().connection);
+
+    arriving.cancel();
+    tokio::time::timeout(WITHIN, serving.task).await.expect("the listener closes").unwrap();
+
+    let refused = TcpStream::connect(serving.local).await.unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    let mut connection = TcpStream::from_std(connection).unwrap();
+    browser.write_all(b"GET").await.unwrap();
+    let mut heard = [0; 3];
+    connection.read_exact(&mut heard).await.unwrap();
+    assert_eq!(&heard, b"GET");
 }

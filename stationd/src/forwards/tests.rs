@@ -36,6 +36,7 @@ struct Station {
     calls: mpsc::Sender<Call>,
     failed: UnboundedReceiver<station::Id>,
     placing: JoinHandle<()>,
+    arriving: CancellationToken,
     stopping: CancellationToken,
 }
 
@@ -87,16 +88,17 @@ impl Station {
         let (calls, placed) = mpsc::channel(4);
         let (tell, failed) = mpsc::unbounded_channel();
         tokio::spawn(messagesd(asked, placed, tell));
-        let stopping = CancellationToken::new();
+        let (arriving, stopping) = (CancellationToken::new(), CancellationToken::new());
         let placing = spawn(
             Setup {
                 forward: Handle::new(commands),
                 partners: mail.forward_remotes.iter().map(|partner| partner.id).collect(),
                 program: Arc::new(program),
             },
+            arriving.clone(),
             stopping.clone(),
         );
-        Self { calls, failed, placing, stopping }
+        Self { calls, failed, placing, arriving, stopping }
     }
 
     async fn call(&self, partner: &str) -> Called {
@@ -114,6 +116,7 @@ impl Station {
     }
 
     async fn stop(self) {
+        self.arriving.cancel();
         self.stopping.cancel();
         tokio::time::timeout(WITHIN, self.placing).await.unwrap().unwrap();
     }
@@ -252,6 +255,29 @@ async fn stopping_ends_the_programs_that_run() {
     assert_eq!(std::fs::read_to_string(dir.path().join("stopped")).unwrap(), "\n");
 }
 
+#[tokio::test]
+async fn once_no_more_programs_are_started_the_one_that_runs_goes_on_until_it_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!(
+        "cd {}\necho \"$1\" >> started\ntrap 'echo > stopped; exit 0' TERM\n\
+         while :; do [ -e ask ] && echo > answered; sleep 0.1; done",
+        dir.path().display()
+    );
+    let station = Station::with(script(dir.path(), &body), LONGEST);
+    assert_eq!(station.call("W1AW-3").await, Called::Started);
+    text_of(&dir.path().join("started")).await;
+
+    station.arriving.cancel();
+    tokio::time::timeout(WITHIN, station.calls.closed()).await.expect("no more calls are taken");
+    std::fs::write(dir.path().join("ask"), "").unwrap();
+    text_of(&dir.path().join("answered")).await;
+    assert!(!dir.path().join("stopped").exists());
+
+    station.stop().await;
+    assert_eq!(std::fs::read_to_string(dir.path().join("stopped")).unwrap(), "\n");
+    assert_eq!(std::fs::read_to_string(dir.path().join("started")).unwrap(), "W1AW-3\n");
+}
+
 #[tokio::test(start_paused = true)]
 async fn whoever_places_calls_asks_again_after_messagesd_has_restarted() {
     struct Nothing;
@@ -272,6 +298,7 @@ async fn whoever_places_calls_asks_again_after_messagesd_has_restarted() {
             partners: HashSet::new(),
             program: Arc::new(Nothing),
         },
+        stopping.clone(),
         stopping.clone(),
     );
     for _ in 0..2 {
