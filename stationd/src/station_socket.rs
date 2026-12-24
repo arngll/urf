@@ -15,3 +15,6 @@ pub fn lookup(directory: &Directory) -> std::io::Result<(UnixStream, DropGuard)>
     serve(router, ours, ended.clone())?;
     Ok((theirs, ended.drop_guard()))
 }
+
+#[cfg(test)]
+mod tests;

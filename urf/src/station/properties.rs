@@ -5,6 +5,7 @@ use proptest::sample::select;
 use station_api::v1;
 
 use super::lookup::Service;
+use super::started;
 use super::tty::{Delivered, Terminal, Written};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
@@ -37,6 +38,7 @@ proptest! {
             Service::Messagesd,
             Service::Chatd,
             Service::Packetd,
+            Service::Webd,
         ]),
     ) {
         prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
@@ -48,6 +50,15 @@ proptest! {
             let named = (wire != v1::Service::Unspecified).then_some(wire);
             prop_assert_eq!(Service::try_from(wire).ok().map(v1::Service::from), named);
         }
+    }
+
+    #[test]
+    fn the_time_the_station_started_comes_back(
+        seconds in 0i64..253_402_207_200,
+        nanos in 0i32..1_000_000_000,
+    ) {
+        let at = jiff::Timestamp::new(seconds, nanos).unwrap();
+        prop_assert_eq!(started::read(&started::reply(at)).ok(), Some(at));
     }
 
     #[test]

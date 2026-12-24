@@ -71,6 +71,7 @@ fn script(dir: &Path, service: Service, body: &str) -> ServiceProgram {
         service,
         path: executable(dir, &service.to_string(), body),
         stanza: format!("{service} {{}}\n"),
+        config: None,
         takes_descriptors: false,
     }
 }
@@ -82,7 +83,9 @@ fn operated(dir: &Path, name: &'static str, args: &[&str], body: &str) -> Progra
 
 fn bound(dir: &Path, programs: Vec<ServiceProgram>) -> Services {
     let packetd = (Service::Packetd, "unix:/run/packetd.sock".parse().unwrap());
-    Services::bind(&dir.join("sockets"), programs, [packetd], &TelemetryConfig::default()).unwrap()
+    let telemetry = TelemetryConfig::default();
+    let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
+    Services::bind(&dir.join("sockets"), programs, [packetd], &telemetry, station).unwrap()
 }
 
 fn started(programs: Vec<Program>) -> Supervisor {
@@ -139,6 +142,23 @@ async fn a_service_reads_its_own_block_and_then_end_of_file() {
     let supervisor = supervised(dir.path(), programs);
     let read = holds(dir.path().join("read"), |text| text.ends_with("end\n")).await;
     assert_eq!(read, "userd {}\nend\n");
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn only_a_service_that_reads_the_configuration_is_told_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let body =
+        |service| format!("echo \"config ${{URF_CONFIG-unset}}\" > {service}\n{UNTIL_KILLED}");
+    let userd = script(dir.path(), Service::Userd, &body(Service::Userd));
+    let webd = ServiceProgram {
+        config: Some("/etc/urf/station.kdl".into()),
+        ..script(dir.path(), Service::Webd, &body(Service::Webd))
+    };
+    let supervisor = supervised(dir.path(), vec![userd, webd]);
+    let written = |text: &str| text.ends_with('\n');
+    assert_eq!(holds(dir.path().join("userd"), written).await, "config unset\n");
+    assert_eq!(holds(dir.path().join("webd"), written).await, "config /etc/urf/station.kdl\n");
     supervisor.stop().await;
 }
 

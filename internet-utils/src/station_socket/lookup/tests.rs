@@ -42,6 +42,30 @@ async fn a_service_the_station_runs_is_found_and_another_is_refused_by_name() {
 }
 
 #[tokio::test]
+async fn a_program_can_ask_for_every_service_and_have_the_directory_that_answered() {
+    let directory: Directory = [
+        (Service::Userd, Address::Unix("/run/urf/userd.sock".into())),
+        (Service::Messagesd, Address::Unix("/run/urf/messagesd.sock".into())),
+        (Service::Packetd, "http://127.0.0.1:50052".parse().unwrap()),
+        (Service::Webd, Address::Unix("/run/urf/webd.sock".into())),
+    ]
+    .into_iter()
+    .collect();
+    let lookup = asking(directory.clone()).await.lookup();
+    assert_eq!(Directory::found_by(&lookup).await.unwrap(), directory);
+}
+
+#[tokio::test]
+async fn a_directory_is_not_made_from_a_station_that_does_not_answer() {
+    let socket = urf::test_util::station_socket(
+        tonic::transport::Server::builder().add_routes(tonic::service::Routes::default()),
+    )
+    .await;
+    let (code, _) = refused(Directory::found_by(&socket.lookup()).await);
+    assert_eq!(code, Code::Unimplemented);
+}
+
+#[tokio::test]
 async fn a_request_that_names_no_service_is_refused() {
     let socket = asking(Directory::default()).await;
     let mut client = v1::lookup_client::LookupClient::new(socket.channel());
