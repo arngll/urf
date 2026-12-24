@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::fd::OwnedFd;
-use std::time::Duration;
 
 use interop::packetd as support;
 use support::{
-    Ether, Packetd, Spoken, Station, Taken, ax25_dial, ax25_listen, bins, client_at, connected,
-    dial, log_dir, station,
+    Ether, Packetd, Station, Taken, ax25_dial, ax25_listen, bins, client_at, connected, dial,
+    log_dir, soon, station,
 };
 use urf::packet::{Arrival, Endpoint, Handed, Handle};
 use urf::wire::Settings;
 use urf::wire::calls::Ax25;
-
-const WAIT: Duration = Duration::from_secs(20);
-
-async fn soon<T>(what: impl Future<Output = T>) -> T {
-    tokio::time::timeout(WAIT, what).await.expect("in time")
-}
 
 async fn hands_the_first_ring(
     client: &Handle,
@@ -29,14 +22,6 @@ async fn hands_the_first_ring(
     let handed = soon(endpoint.next()).await;
     assert!(matches!(handed, Some(Arrival::Handed(_))), "{handed:?}");
     connection
-}
-
-async fn hears_line<P: Spoken>(taken: &mut Taken<P>) -> String {
-    let mut line = Vec::new();
-    while !line.ends_with(b"\r") {
-        line.extend(soon(taken.hear()).await.expect("the circuit stays up"));
-    }
-    String::from_utf8(line).unwrap()
 }
 
 #[test]
@@ -70,9 +55,9 @@ fn a_ringing_call_handed_to_another_connection_is_answered_there_and_carries_a_l
         let mut caller = soon(caller).await.unwrap();
 
         answered.say("hello from N7LEM").await;
-        assert_eq!(hears_line(&mut caller).await, "hello from N7LEM\r");
+        assert_eq!(soon(caller.hear_line()).await, "hello from N7LEM\r");
         caller.say("hello from VK2DOT").await;
-        assert_eq!(hears_line(&mut answered).await, "hello from VK2DOT\r");
+        assert_eq!(soon(answered.hear_line()).await, "hello from VK2DOT\r");
         soon(caller.hang_up()).await;
         assert_eq!(soon(answered.hear()).await, None);
     });

@@ -100,6 +100,10 @@ pub fn unnumbered(seen: &[Observed]) -> std::vec::Vec<(UnnumberedKind, bool)> {
         .collect()
 }
 
+pub async fn soon<T>(what: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), what).await.expect("in time")
+}
+
 /// The binaries cargo built for these tests: `packetd`, `ether` and
 /// `call`, beside each other.
 pub fn bins() -> testkit::packetd::Bins {
@@ -311,6 +315,14 @@ impl<P: Spoken> Taken<P> {
                 | Received::Dropped(_) => {}
             }
         }
+    }
+
+    pub async fn hear_line(&mut self) -> String {
+        let mut line = Vec::new();
+        while !line.ends_with(b"\r") {
+            line.extend(self.hear().await.expect("the circuit stays up"));
+        }
+        String::from_utf8(line).unwrap()
     }
 
     /// Hang up, and wait for the circuit to close.

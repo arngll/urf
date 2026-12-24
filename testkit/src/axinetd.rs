@@ -2,7 +2,7 @@
 
 //! Starts `axinetd` for the live tests.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::logs::socket_beside;
@@ -62,9 +62,19 @@ impl Axinetd {
         let socket = socket_beside(log);
         let args = self.arguments(&socket);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let child = spawn_publishing(&bins.bin("axinetd"), &args, log, &[("RUST_LOG", &level())]);
-        crate::wait::wait_for_socket("axinetd", &socket, Duration::from_secs(10));
-        (child, Address::Unix(socket))
+        serving_on(socket, bins, &args, log)
+    }
+
+    pub fn start_with_file(
+        bins: &Bins,
+        log: &Path,
+        sockets_and_channels: &str,
+    ) -> (ChildGuard, Address) {
+        let socket = socket_beside(log);
+        let kdl = format!("listen unix \"{}\"\n{sockets_and_channels}", socket.display());
+        let config = log.with_extension("kdl");
+        std::fs::write(&config, kdl).unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
+        serving_on(socket, bins, &[config.to_str().expect("a path in UTF-8")], log)
     }
 
     pub fn arguments(self, modem: &Path) -> Vec<String> {
@@ -79,6 +89,12 @@ impl Axinetd {
         self.args.extend([flag.to_owned(), value]);
         self
     }
+}
+
+fn serving_on(socket: PathBuf, bins: &Bins, args: &[&str], log: &Path) -> (ChildGuard, Address) {
+    let child = spawn_publishing(&bins.bin("axinetd"), args, log, &[("RUST_LOG", &level())]);
+    crate::wait::wait_for_socket("axinetd", &socket, Duration::from_secs(10));
+    (child, Address::Unix(socket))
 }
 
 fn loopback(port: u16) -> String {
