@@ -5,6 +5,7 @@
 members = [
   "urf",
   "urf/protocol",
+  "urf/term",
   "api/aprs",
   "api/modem",
   "api/packet",
@@ -150,6 +151,7 @@ unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
 urf-protocol = { path = "urf/protocol" }
+urf-term = { path = "urf/term" }
 weather-api = { path = "api/weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"

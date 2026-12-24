@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use urf::tty::TtyWriter;
+use urf_term::TtyWriter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Slot(u64);
@@ -159,20 +159,20 @@ mod tests {
 
     struct Nowhere;
 
-    impl urf::tty::NetworkHandle for Nowhere {
+    impl urf_term::NetworkHandle for Nowhere {
         async fn write(&mut self, _: &[u8]) {}
         async fn flush(&mut self) {}
-        async fn set_mode(&mut self, _: urf::tty::Mode) {}
+        async fn set_mode(&mut self, _: urf_term::Mode) {}
     }
 
     fn caller() -> TtyWriter {
-        let config = urf::tty::Config {
+        let config = urf_term::Config {
             echo: None,
-            line_ending: urf::tty::LineEnding::Cr,
-            mode: urf::tty::Mode::Cooked,
-            charset: urf::tty::Charset::Ascii,
+            line_ending: urf_term::LineEnding::Cr,
+            mode: urf_term::Mode::Cooked,
+            charset: urf_term::Charset::Ascii,
         };
-        urf::tty::spawn(config, Nowhere).1
+        urf_term::spawn(config, Nowhere).1
     }
 
     fn slots(n: usize) -> Table {

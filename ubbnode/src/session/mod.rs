@@ -24,7 +24,7 @@ use urf::station::sessions::Sessions;
 use urf::types::port;
 use urf::types::station;
 
-use urf::tty::Tty;
+use urf_term::Tty;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///
@@ -313,18 +313,16 @@ pub(crate) mod mock_io {
     use bytes::Bytes;
     use tokio::sync::mpsc;
 
-    use urf::tty;
+    use urf_term::Charset;
+    use urf_term::Config;
 
-    use urf::tty::Charset;
-    use urf::tty::Config;
+    use urf_term::LineEnding;
 
-    use urf::tty::LineEnding;
+    use urf_term::Mode;
 
-    use urf::tty::Mode;
+    use urf_term::NetworkHandle;
 
-    use urf::tty::NetworkHandle;
-
-    use urf::tty::Tty;
+    use urf_term::Tty;
 
     /// What the TTY wrote, as a transport would have seen it.
     pub(crate) type Written = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -336,7 +334,7 @@ pub(crate) mod mock_io {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
         async fn flush(&mut self) {}
-        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+        async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }
 
     /// A TTY, with the ends of it that a test uses.
@@ -344,7 +342,7 @@ pub(crate) mod mock_io {
         tty: Option<Tty>,
         feed: Option<mpsc::Sender<Bytes>>,
         written: Written,
-        writer: urf::tty::TtyWriter,
+        writer: urf_term::TtyWriter,
     }
 
     impl MockIo {
@@ -362,7 +360,7 @@ pub(crate) mod mock_io {
         /// ends lines with CRLF, and a radio circuit does neither.
         pub(crate) fn shaped(config: Config) -> Self {
             let written: Written = Arc::new(Mutex::new(Vec::new()));
-            let (reader, writer, feed) = tty::spawn(config, Loopback(Arc::clone(&written)));
+            let (reader, writer, feed) = urf_term::spawn(config, Loopback(Arc::clone(&written)));
             Self { tty: Some(Tty::new(reader, writer.clone())), feed: Some(feed), written, writer }
         }
 

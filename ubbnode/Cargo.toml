@@ -23,6 +23,7 @@ srp.workspace = true
 strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 urf.workspace = true
+urf-term.workspace = true
 unicode-width.workspace = true
 winnow.workspace = true
 

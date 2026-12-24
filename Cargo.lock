@@ -6129,6 +6129,7 @@ dependencies = [
  "tower-http 0.7.1",
  "unftp-core",
  "urf",
+ "urf-term",
  "webpki-roots",
  "wildmatch",
  "winnow 1.0.5",
@@ -7041,6 +7042,7 @@ dependencies = [
  "unicode-width 0.2.3",
  "urf",
  "urf-protocol",
+ "urf-term",
  "winnow 1.0.5",
 ]
 
@@ -7194,8 +7196,8 @@ dependencies = [
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
- "unicode-width 0.2.3",
  "urf-protocol",
+ "urf-term",
  "wildmatch",
  "winnow 1.0.5",
  "zmq",
@@ -7207,6 +7209,17 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
+]
+
+[[package]]
+name = "urf-term"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "proptest",
+ "thiserror 2.0.21",
+ "tokio",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

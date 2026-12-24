@@ -6,7 +6,7 @@ says (urf-5l8.9, urf-5l8.10).  stationd's HTTP server serves
 `/terminal/` and `/terminal/ws` with the sysop authentication below.
 Each WebSocket is a session: `ws_bridge` (`stationd/src/http/ws_io.rs`)
 carries it over a circuit to stationd's session manager, which runs
-`urf::tty` on it with the web terminal's initial terminal (4.1.1:
+`urf-term` on it with the web terminal's initial terminal (4.1.1:
 `Character` erase, `Lf` line ending) and spawns `ubbnode node` with the
 sysop's callsign as `URF_REMOTE_USER` and `http` as `URF_PROTOCOL`.
 ubbnode's session reads the terminal on its standard input, as it

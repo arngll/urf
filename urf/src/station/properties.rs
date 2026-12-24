@@ -7,7 +7,7 @@ use station_api::v1;
 use super::conference::{Conference, Kind};
 use super::tty::{Delivered, Terminal, Written};
 use crate::transport::Protocol;
-use crate::tty::{Charset, EchoPolicy, LineEnding, Mode};
+use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
 const PROTOCOLS: [Protocol; 7] = [
     Protocol::Ax25,

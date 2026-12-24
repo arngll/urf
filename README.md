@@ -54,11 +54,11 @@ The workspace's crates, from the bottom:
 * `urf`: what every urf program shares: the domain types, the
   station configuration, circuits, the attachment to packetd
   (`urf::packet`), the client of the station socket
-  (`urf::station`), the monitor, the terminal line discipline
-  (`urf::tty`), identity and authentication, the SQLite stores, mail
-  routing and its protocols, and the accept loop, TLS, telemetry and
-  signal handling.  `urf/protocol` holds the packet-radio frame
-  types the programs share.
+  (`urf::station`), the monitor, identity and authentication, the
+  SQLite stores, mail routing and its protocols, and the accept loop,
+  TLS, telemetry and signal handling.  `urf/protocol` holds the
+  packet-radio frame types the programs share, and `urf/term` the
+  terminal line discipline.
 * `timberwolf`: the software modem, with its DSP, framing, audio
   and GPU crates beneath it (`timberwolf/modem`, `timberwolf/l2`,
   `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.

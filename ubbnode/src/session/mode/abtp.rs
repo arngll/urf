@@ -14,7 +14,7 @@ use urf::mail::forward::abtp;
 use super::{Bridge, Leave, MailHandles, Mode};
 use crate::session::State;
 use async_trait::async_trait;
-use urf::tty::Tty;
+use urf_term::Tty;
 
 pub(super) struct AbtpMode {
     mail: MailHandles,
@@ -40,9 +40,9 @@ impl AbtpMode {
 #[async_trait]
 impl Mode for AbtpMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        tty.set_mode(urf::tty::Mode::Raw);
+        tty.set_mode(urf_term::Mode::Raw);
         let result = self.run_inner(tty, state).await;
-        tty.set_mode(urf::tty::Mode::Cooked);
+        tty.set_mode(urf_term::Mode::Cooked);
         result
     }
 

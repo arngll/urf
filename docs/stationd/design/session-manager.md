@@ -143,10 +143,10 @@ stationd is the station.  It reads the station configuration and:
 
 ### 4.1.1 Attachment and the line discipline
 
-stationd runs `urf::tty` on interactive sessions: telnet, SSH, the web
+stationd runs `urf-term` on interactive sessions: telnet, SSH, the web
 terminal, and RF sessions that invoke ubbnode.  The program it invokes
 controls that discipline through an explicit interface to stationd, the
-analogue of termios.  ubbnode does not run `urf::tty` itself.  It reads
+analogue of termios.  ubbnode does not run `urf-term` itself.  It reads
 lines in cooked mode and bytes in raw mode from stationd's discipline,
 and changes modes through `Tty`.
 
@@ -154,7 +154,7 @@ and changes modes through `Tty`.
 
 | Kind | The child's stdin, stdout and stderr | Line discipline |
 |---|---|---|
-| `tty` | a Unix domain socket pair | stationd's `urf::tty`, controlled by the child through `Tty` (below) |
+| `tty` | a Unix domain socket pair | stationd's `urf-term`, controlled by the child through `Tty` (below) |
 | `socket` | a Unix domain socket pair | none: bytes as they arrive |
 | `pty` | the slave side of a fresh PTY, with or without signal handling (`ISIG`) | the kernel's, set by the child with `tcsetattr(3)`; none from stationd |
 
@@ -206,7 +206,7 @@ they seldom occur, but if they do they edit the line in the same way.
 The discipline therefore needs no separate behavior for RF.
 
 **The `Tty` service** is on the session's station socket (4.4), so it
-lasts exactly as long as the session.  Its operations take `urf::tty`'s
+lasts exactly as long as the session.  Its operations take `urf-term`'s
 `Mode`, `EchoPolicy`, `LineEnding` and `Charset`:
 
 | Operation | termios analogue | Effect |
@@ -544,7 +544,7 @@ table.
 |---|---|
 | the telnet and SSH protocols and login | `stationd/src/telnet/`, `stationd/src/internet/{telnet,ssh}.rs` |
 | routing and its rules | stationd's router (`stationd/src/router.rs`); ubbnode has none |
-| `urf::tty` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
+| `urf-term` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
 | the Internet servers, `http/`, `isp/` | stationd |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | SFTP (`sftp.rs`) | stationd's SSH, in-process over the message store |
@@ -576,7 +576,7 @@ alias, TCP port 87) is given a free slot if the operator is available.
 The caller is sent `Welcome to TTY-Link at <station>`.  The operator's
 channel is sent one line naming the caller, how they came, and the time,
 with a bell, as JNOS does.  Then each line one types goes to the other.
-stationd runs `urf::tty` on both ends in cooked mode, as on any session
+stationd runs `urf-term` on both ends in cooked mode, as on any session
 of their protocols.  When the caller disconnects, `*** <caller>
 disconnected` is sent on the channel and the slot is free again.  When
 the operator ends the channel, the call ends and the caller is told the

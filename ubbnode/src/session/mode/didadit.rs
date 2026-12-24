@@ -12,7 +12,7 @@ use urf::types::message;
 use super::{Leave, MailHandles, Mode};
 use crate::session::State;
 use async_trait::async_trait;
-use urf::tty::Tty;
+use urf_term::Tty;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Transfer {
@@ -27,7 +27,7 @@ enum Failed {
     #[error("the other side hung up")]
     HungUp,
     #[error(transparent)]
-    Tty(#[from] urf::tty::Error),
+    Tty(#[from] urf_term::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -134,9 +134,9 @@ async fn exchange(
 #[async_trait]
 impl Mode for DidaditMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        tty.set_mode(urf::tty::Mode::Raw);
+        tty.set_mode(urf_term::Mode::Raw);
         let outcome = self.run_inner(tty, state).await;
-        tty.set_mode(urf::tty::Mode::Cooked);
+        tty.set_mode(urf_term::Mode::Cooked);
         let said = match outcome {
             Ok(done) => {
                 info!("DIDADIT {}: {done}", state.id);
@@ -161,10 +161,9 @@ mod tests {
     use bytes::Bytes;
     use tokio::sync::mpsc;
     use urf::mail::didadit::session::Action;
-    use urf::tty;
-    use urf::tty::NetworkHandle;
     use urf::types::message;
     use urf::types::station;
+    use urf_term::NetworkHandle;
 
     struct Wire(mpsc::UnboundedSender<Vec<u8>>);
 
@@ -173,7 +172,7 @@ mod tests {
             let _ = self.0.send(data.to_vec());
         }
         async fn flush(&mut self) {}
-        async fn set_mode(&mut self, _mode: urf::tty::Mode) {}
+        async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }
 
     fn id(s: &str) -> station::Id {
@@ -236,16 +235,16 @@ mod tests {
             identity: ts.identity.clone(),
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
-        let (reader, writer, feed_tx) = tty::spawn(
-            tty::Config {
+        let (reader, writer, feed_tx) = urf_term::spawn(
+            urf_term::Config {
                 echo: None,
-                line_ending: tty::LineEnding::Cr,
-                mode: tty::Mode::Raw,
-                charset: tty::Charset::Ascii,
+                line_ending: urf_term::LineEnding::Cr,
+                mode: urf_term::Mode::Raw,
+                charset: urf_term::Charset::Ascii,
             },
             Wire(wire_tx),
         );
-        let mut tty = tty::Tty::new(reader, writer);
+        let mut tty = urf_term::Tty::new(reader, writer);
         let mut state = State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"));
         let name = format!("{stored}_Notes.txt");
         let mut mode =

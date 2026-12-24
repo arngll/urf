@@ -10,9 +10,9 @@ use urf::chat::message::Topic as Room;
 use urf::station::conference::{
     Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
 };
-use urf::tty::Tty;
 use urf::types::netrom;
 use urf::types::station;
+use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};
 use super::{Leave, Mode};

@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crate::command::stack::CommandStack;
 use crate::session::State;
 use crate::session::mode::{Leave, Mode, Next};
-use urf::tty::Tty;
+use urf_term::Tty;
 
 /// Responses produced by a text UI for the caller to handle.
 #[derive(Debug, PartialEq)]

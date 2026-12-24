@@ -4,7 +4,7 @@ use station_api::v1;
 use tonic::transport::Channel;
 
 use super::Error;
-use crate::tty::{Change, Charset, EchoPolicy, LineEnding, Mode};
+use urf_term::{Change, Charset, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Written(pub u64);
@@ -154,8 +154,8 @@ impl Tty {
     }
 }
 
-impl crate::tty::remote::Control for Tty {
-    async fn apply(&mut self, change: Change, written: u64) -> Result<(), crate::tty::Error> {
+impl urf_term::remote::Control for Tty {
+    async fn apply(&mut self, change: Change, written: u64) -> Result<(), urf_term::Error> {
         let after = Written(written);
         let applied = match change {
             Change::Mode(to) => self.set_mode(to, after).await,
@@ -164,11 +164,11 @@ impl crate::tty::remote::Control for Tty {
         };
         applied.map(|_| ()).map_err(|e| {
             log::warn!("the line discipline did not take {change:?}: {e}");
-            crate::tty::Error::Disconnected
+            urf_term::Error::Disconnected
         })
     }
 
-    async fn drain(&mut self, written: u64) -> Result<(), crate::tty::Error> {
-        Tty::drain(self, Written(written)).await.map_err(|_| crate::tty::Error::Disconnected)
+    async fn drain(&mut self, written: u64) -> Result<(), urf_term::Error> {
+        Tty::drain(self, Written(written)).await.map_err(|_| urf_term::Error::Disconnected)
     }
 }

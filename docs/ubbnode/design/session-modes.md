@@ -533,7 +533,7 @@ listener, router or `ModeMaker` shared between sessions.  The initial
 mode is the program's argument, `ubbnode
 node|bbs|chat|convers|abtp|gateway NAME` (`ubbnode/src/program.rs`),
 which stationd's router chooses from the service the caller reached.
-The session's `Tty` is `urf::tty::remote`'s, so cooked and raw, and
+The session's `Tty` is `urf_term::remote`'s, so cooked and raw, and
 echo, go to stationd's discipline through station.v1 `Tty`.
 `Next::Call` places its call through station.v1 `Call`; the Chat and
 CONVERS modes subscribe to stationd's conference events and ask through

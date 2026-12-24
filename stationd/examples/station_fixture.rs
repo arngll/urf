@@ -3,7 +3,7 @@
 use std::io::{BufRead, Read, Write};
 
 use urf::station::tty::Written;
-use urf::tty::{Charset, EchoPolicy, Mode};
+use urf_term::{Charset, EchoPolicy, Mode};
 
 fn environment() {
     for name in ["URF_REMOTE_USER", "URF_PROTOCOL", "URF_AUTHENTICATED", "URF_CONFIG"] {

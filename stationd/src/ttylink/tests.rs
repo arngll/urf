@@ -8,10 +8,10 @@ use urf::circuit::{Circuit, pair};
 use urf::config::services::{Address, Ports};
 use urf::config::ttylink::{Operator, TtyLink};
 use urf::transport::Protocol;
-use urf::tty::{Charset, LineEnding, Mode};
 use urf::types::circuit::Received;
 use urf::types::station;
 use urf::types::time::Clock;
+use urf_term::{Charset, LineEnding, Mode};
 
 use super::{Call, Port};
 use crate::session::Terminal;
@@ -36,7 +36,7 @@ fn port(slots: usize) -> Port {
 }
 
 fn radio() -> Terminal {
-    let config = urf::tty::Config {
+    let config = urf_term::Config {
         echo: None,
         line_ending: LineEnding::Cr,
         mode: Mode::Cooked,

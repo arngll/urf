@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use urf::circuit::{self, Circuit};
 use urf::station::tty::{self as station_tty, Delivered, Written};
-use urf::tty::{self, Change, EchoPolicy, Read, TtyReader, TtyWriter};
 use urf::types::circuit::Received;
+use urf_term::{Change, EchoPolicy, Read, TtyReader, TtyWriter};
 
 use super::network::Network;
 
@@ -79,7 +79,7 @@ impl Discipline {
 }
 
 pub(crate) struct Terminal {
-    pub(crate) config: tty::Config,
+    pub(crate) config: urf_term::Config,
     pub(crate) hold: Duration,
 }
 
@@ -99,7 +99,7 @@ pub(crate) struct Attachment {
 pub(crate) fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (sender, reader) = circuit.split();
     let (tty_reader, writer, feed) =
-        tty::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
+        urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
     let hung_up = CancellationToken::new();
     tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
     Attachment { reader: tty_reader, writer, sender, hung_up }
@@ -162,7 +162,7 @@ async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
 
 struct Output {
     writer: TtyWriter,
-    line_ending: tty::LineEnding,
+    line_ending: urf_term::LineEnding,
     written: Written,
     asked: Option<mpsc::Receiver<Request>>,
 }
@@ -238,7 +238,7 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
 mod tests {
     use super::*;
     use stationd::table::Tell;
-    use urf::tty::{Charset, LineEnding, Mode};
+    use urf_term::{Charset, LineEnding, Mode};
 
     #[tokio::test]
     async fn a_session_is_told_something_with_its_own_line_ending() {
@@ -248,7 +248,7 @@ mod tests {
         ] {
             let (near, mut far) = urf::circuit::pair(16);
             let (ours, _theirs) = tokio::net::UnixStream::pair().unwrap();
-            let config = tty::Config {
+            let config = urf_term::Config {
                 echo: None,
                 line_ending,
                 mode: Mode::Cooked,
@@ -272,7 +272,7 @@ mod tests {
 
     fn attached(hold: Duration) -> (Attachment, Circuit) {
         let (near, far) = urf::circuit::pair(16);
-        let config = tty::Config {
+        let config = urf_term::Config {
             echo: None,
             line_ending: LineEnding::Cr,
             mode: Mode::Cooked,

@@ -21,8 +21,6 @@ use nectar::option::TelnetOption;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
-use urf::tty;
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("connection closed")]
@@ -261,7 +259,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
     /// Process a single telnet character: accumulate, echo, handle editing.
     ///
-    /// Delegates line editing to `tty::process_byte` and sends echo bytes
+    /// Delegates line editing to `urf_term::process_byte` and sends echo bytes
     /// via the telnet writer.  Returns `Some(line)` when CR is received,
     /// completing the line.
     async fn typed(&mut self, ch: u8, echo: bool) -> Result<Option<String>, Error> {
@@ -274,12 +272,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         }
 
         let mut echo_buf = Vec::new();
-        tty::process_byte(
+        urf_term::process_byte(
             &mut self.line_buf,
             ch,
             &mut echo_buf,
-            tty::LineEnding::CrLf,
-            tty::Charset::Ascii,
+            urf_term::LineEnding::CrLf,
+            urf_term::Charset::Ascii,
         );
 
         if echo && !echo_buf.is_empty() {

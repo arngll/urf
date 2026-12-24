@@ -6,9 +6,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use urf::circuit::Circuit;
 use urf::transport::Protocol;
-use urf::tty::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
 use urf::types::station;
 use urf::types::time::Clock;
+use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
 
 use crate::session::{Attachment, Terminal, attach};
 
@@ -38,7 +38,7 @@ pub(crate) struct Port {
 }
 
 fn operator_terminal() -> Terminal {
-    let config = urf::tty::Config {
+    let config = urf_term::Config {
         echo: Some(EchoPolicy::Character),
         line_ending: LineEnding::CrLf,
         mode: Mode::Cooked,

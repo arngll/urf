@@ -13,8 +13,8 @@ use urf::circuit::Circuit;
 use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
 use urf::transport::{Address, Protocol};
-use urf::tty::{Charset, EchoPolicy, LineEnding, Mode};
 use urf::types::{mheard, station};
+use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
@@ -25,7 +25,7 @@ enum Origin {
 }
 
 impl Origin {
-    fn terminal(self) -> urf::tty::Config {
+    fn terminal(self) -> urf_term::Config {
         let (echo, line_ending) = match self {
             Self::Radio => (None, LineEnding::Cr),
             Self::Telnet { local_echo: true } => (None, LineEnding::CrLf),
@@ -34,7 +34,7 @@ impl Origin {
             }
             Self::Web => (Some(EchoPolicy::Character), LineEnding::Lf),
         };
-        urf::tty::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
+        urf_term::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
     }
 }
 

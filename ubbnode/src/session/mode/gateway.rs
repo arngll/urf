@@ -17,7 +17,7 @@ use urf::types::circuit::Received;
 use urf::types::circuit::Reset;
 
 use crate::session::State;
-use urf::tty::Tty;
+use urf_term::Tty;
 
 use super::{Leave, Mode};
 use async_trait::async_trait;

@@ -118,7 +118,7 @@ async fn as_child() {
     }
     let mut tty = socket.tty();
     eprintln!("{:?}", tty.get().await.unwrap());
-    eprintln!("{:?}", tty.set_mode(crate::tty::Mode::Raw, super::tty::Written(20)).await.unwrap());
+    eprintln!("{:?}", tty.set_mode(urf_term::Mode::Raw, super::tty::Written(20)).await.unwrap());
     let refused = tty.set_echo(None, super::tty::Written(20)).await.unwrap_err();
     let super::Error::Status(status) = refused else { panic!("{refused:?}") };
     eprintln!("{:?}", status.code());

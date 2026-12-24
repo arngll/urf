@@ -18,7 +18,7 @@
 use crate::session::State;
 use urf::mail::fbb::sid::SidFlags;
 use urf::mail::forward::session as forward;
-use urf::tty::Tty;
+use urf_term::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};
 use async_trait::async_trait;

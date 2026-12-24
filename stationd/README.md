@@ -13,8 +13,9 @@ modem or a frame.
 | `stationd` | The station daemon and session manager.  It listens on packetd and for telnet and SSH callers, logs them in against the identity database, routes each caller by destination and spawns a program for the session.  It also hosts the bus and the chat and CONVERS links, the forwarding schedule, beacons, the web pages, the internet mail servers and the ttylink operator port. |
 | `ubbnode` | The node, run for one session.  It provides the command interface, the BBS and the answering side of its mail forwarding (FBB and ABTP), and the chat and CONVERS user interfaces.  It reaches stationd through the station socket (`station.v1`) on descriptor 3. |
 
-`urf` holds what the two share: the configuration, the stores, mail, the
-TTY, and the clients of packet.v1 and station.v1.  APRS and the TNC
+`urf` holds what the two share: the configuration, the stores, mail, and
+the clients of packet.v1 and station.v1.  The terminal line discipline
+is `urf-term`, in [urf/term](../urf/term).  APRS and the TNC
 emulator are daemons of their own, [aprsd](../aprsd) and
 [kissemud](../kissemud).  The node reads aprsd's station database for
 its APRS pages and commands.

@@ -49,10 +49,9 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use urf::circuit;
 use urf::mail::forward::session::Link;
-use urf::tty;
-use urf::tty::Tty;
 use urf::types::circuit::Close;
 use urf::types::circuit::Received;
+use urf_term::Tty;
 
 /// Adapts a session's [`Tty`] to a [`Link`].
 ///
@@ -76,7 +75,7 @@ impl Link for Bridge<'_> {
     async fn recv(&mut self) -> Result<Received, circuit::Error> {
         let mut chunk = [0u8; 4096];
         match self.tty.read_raw_bytes(&mut chunk).await {
-            Ok(0) | Err(tty::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
+            Ok(0) | Err(urf_term::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
             Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
             Err(e) => {
                 log::warn!("reading the session: {e}");
@@ -409,13 +408,13 @@ impl Maker {
         };
         let connecting = calls.connect(endpoint);
         let mut typed = Vec::new();
-        tty.set_mode(urf::tty::Mode::Raw);
+        tty.set_mode(urf_term::Mode::Raw);
         let answered = tokio::select! {
             biased;
             answer = connecting => Some(answer),
             () = wait_for_interrupt(tty, &mut typed) => None,
         };
-        tty.set_mode(urf::tty::Mode::Cooked);
+        tty.set_mode(urf_term::Mode::Cooked);
         tty.unread(&typed);
         let Some(answered) = answered else {
             return Box::new(ErrorStub::new("Connect canceled\n".into()));

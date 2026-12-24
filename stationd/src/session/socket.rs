@@ -10,7 +10,7 @@ use crate::hub::{ClientId, Request as Asked, Service};
 use stationd::table::{NotTold, Table};
 use urf::station::conference::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
-use urf::tty::Change;
+use urf_term::Change;
 
 const NO_DISCIPLINE: &str = "this session has no line discipline";
 

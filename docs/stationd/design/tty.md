@@ -1,10 +1,10 @@
 # TTY — Transport-Agnostic Line Discipline
 
-**Where it runs.**  `urf::tty` runs in stationd, one per `tty` session.
+**Where it runs.**  `urf-term` runs in stationd, one per `tty` session.
 The program that stationd spawns for the session controls it through
 station.v1 `Tty` on descriptor 3
 ([session-manager.md](session-manager.md) 4.1.1).  In that program,
-`urf::tty::remote::spawn` gives the session the same `Tty` interface, a
+`urf_term::remote::spawn` gives the session the same `Tty` interface, a
 `TtyReader` and a `TtyWriter`, over its standard input and output.  It
 sends each mode or echo change to stationd through a `Control`, with the
 offset of the output written before the change.

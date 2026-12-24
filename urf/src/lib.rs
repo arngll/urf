@@ -16,9 +16,9 @@
 //! - [`store`], [`identity`], [`auth`], [`tls`], [`serve`]: the SQLite
 //!   actor with the message, profile, WP, HADR and MHEARD stores; who a
 //!   caller is, and logging them in; TLS and the TCP accept loop.
-//! - [`circuit`], [`session`], [`monitor`], [`tty`]: a program's end of
-//!   a circuit, routing a circuit to a session, showing and keeping
-//!   monitored frames, and the terminal line discipline.
+//! - [`circuit`], [`session`], [`monitor`]: a program's end of
+//!   a circuit, routing a circuit to a session, and showing and keeping
+//!   monitored frames.
 //! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`]: the chat
 //!   and CONVERS wire formats; the client of aprsd; mail delivery and
 //!   filters, the BBS, and the FBB, B1/B2, ABTP and DIDADIT protocols;
@@ -77,8 +77,6 @@ pub mod circuit;
 pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
-#[cfg(feature = "full")]
-pub mod tty;
 
 #[cfg(feature = "full")]
 pub mod aprs;

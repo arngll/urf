@@ -133,7 +133,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     };
     let next = initial(&mode, &config, caller.id)?;
     let socket = urf::station::Socket::inherited().await?;
-    let tty = urf::tty::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty());
+    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty());
 
     let identities =
         urf::identity::store::Handle::open(&urf::store::db_path(&config, "identity.db")?)?;

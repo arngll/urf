@@ -3,8 +3,8 @@
 use urf::station::conference::{
     Attributes, Conferences, Down, Member, Node, Seat, Subscription, Topic,
 };
-use urf::tty::Tty;
 use urf::types::station;
+use urf_term::Tty;
 
 use super::{Kind, Leave, unavailable};
 use crate::session::State;

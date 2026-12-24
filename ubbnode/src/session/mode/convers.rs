@@ -12,8 +12,8 @@ use urf::convers::protocol::{Channel, Name};
 use urf::station::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
-use urf::tty::Tty;
 use urf::types::station;
+use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};
 use super::{Leave, Mode};
