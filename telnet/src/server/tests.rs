@@ -16,6 +16,7 @@ const IAC: u8 = 0xFF;
 const WILL: u8 = 0xFB;
 const DO: u8 = 0xFD;
 const DONT: u8 = 0xFE;
+const WONT: u8 = 0xFC;
 const BINARY: u8 = 0x00;
 const ECHO: u8 = 0x01;
 const SGA: u8 = 0x03;
@@ -52,6 +53,33 @@ async fn characters_and_the_negotiation_behind_them_reach_the_circuit_in_order()
     assert_eq!(heard(&mut caller, 3).await, [IAC, DONT, SGA]);
     caller.write_all(b"c").await.unwrap();
     assert_eq!(circuit.recv().await, Ok(data(b"c")));
+}
+
+#[tokio::test]
+async fn each_line_end_reaches_the_circuit_as_one_carriage_return() {
+    let (mut caller, mut circuit, _bridge) = bridged(b"one\r\ntwo\r").await;
+    assert_eq!(circuit.recv().await, Ok(data(b"one\rtwo\r")));
+    caller.write_all(b"\nthree\r\0").await.unwrap();
+    assert_eq!(circuit.recv().await, Ok(data(b"three\r")));
+}
+
+#[tokio::test]
+async fn a_caller_is_read_octet_for_octet_from_its_agreeing_to_binary_to_its_ending_it() {
+    let (mut caller, mut circuit, _bridge) = bridged(&[]).await;
+    let sender = circuit.sender();
+    sender.set_terminal(Terminal::Binary(true)).await.unwrap();
+    assert_eq!(heard(&mut caller, 6).await, [IAC, WILL, BINARY, IAC, DO, BINARY]);
+    caller.write_all(b"a\r\n").await.unwrap();
+    assert_eq!(circuit.recv().await, Ok(data(b"a\r")));
+    caller.write_all(&[IAC, WILL, BINARY, b'b', b'\r', b'\n', b'\r', 0]).await.unwrap();
+    assert_eq!(circuit.recv().await, Ok(data(b"b\r\n\r\0")));
+
+    sender.set_terminal(Terminal::Binary(false)).await.unwrap();
+    assert_eq!(heard(&mut caller, 6).await, [IAC, WONT, BINARY, IAC, DONT, BINARY]);
+    caller.write_all(b"c\r\n").await.unwrap();
+    assert_eq!(circuit.recv().await, Ok(data(b"c\r\n")));
+    caller.write_all(&[IAC, WONT, BINARY, b'd', b'\r', b'\n']).await.unwrap();
+    assert_eq!(circuit.recv().await, Ok(data(b"d\r")));
 }
 
 #[tokio::test]

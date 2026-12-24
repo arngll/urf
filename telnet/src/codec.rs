@@ -476,6 +476,101 @@ mod tests {
     }
 
     use nectar::constants::NOP;
+    use tokio_util::codec::Decoder as _;
+
+    const BINARY: u8 = 0;
+
+    fn octets(mut decode: Decode, chunks: &[&[u8]]) -> Vec<u8> {
+        let mut buf = BytesMut::new();
+        let mut octets = Vec::new();
+        for chunk in chunks {
+            buf.extend_from_slice(chunk);
+            while let Some(event) = decode.decode(&mut buf).unwrap() {
+                if let TelnetEvent::Character(octet) = event {
+                    octets.push(octet);
+                }
+            }
+        }
+        octets
+    }
+
+    fn typed(chunks: &[&[u8]]) -> Vec<u8> {
+        octets(Decode::default(), chunks)
+    }
+
+    fn typed_when_asked_for_binary(chunks: &[&[u8]]) -> Vec<u8> {
+        octets(Decode { binary_asked: true, ..Decode::default() }, chunks)
+    }
+
+    #[test]
+    fn cr_lf_is_read_as_one_carriage_return() {
+        assert_eq!(typed(&[b"one\r\ntwo\r\n\r\n"]), b"one\rtwo\r\r");
+    }
+
+    #[test]
+    fn cr_nul_is_read_as_one_carriage_return() {
+        assert_eq!(typed(&[b"one\r\0two\r\0\r\0"]), b"one\rtwo\r\r");
+    }
+
+    #[test]
+    fn a_line_end_split_across_reads_is_read_as_one_carriage_return() {
+        assert_eq!(typed(&[b"one\r", b"\ntwo\r", b"\0three"]), b"one\rtwo\rthree");
+    }
+
+    #[test]
+    fn a_carriage_return_is_read_before_the_octet_after_it_arrives() {
+        assert_eq!(typed(&[b"one\r"]), b"one\r");
+    }
+
+    #[test]
+    fn what_follows_a_lone_carriage_return_is_kept() {
+        assert_eq!(typed(&[b"one\rtwo\r\r\n"]), b"one\rtwo\r\r");
+        assert_eq!(typed(&[&[b'\r', IAC, IAC, b'\n']]), [b'\r', IAC, b'\n']);
+    }
+
+    #[test]
+    fn a_line_feed_or_nul_that_follows_no_carriage_return_is_kept() {
+        assert_eq!(typed(&[b"\n\0a\nb\0\r\n\n\r\0\0"]), b"\n\0a\nb\0\r\n\r\0");
+    }
+
+    #[test]
+    fn a_command_inside_a_line_end_does_not_make_it_two() {
+        assert_eq!(typed(&[&[b'a', b'\r', IAC, NOP, b'\n', b'b']]), b"a\rb");
+    }
+
+    #[test]
+    fn a_client_that_agreed_to_send_binary_is_read_octet_for_octet_until_it_stops() {
+        assert_eq!(
+            typed_when_asked_for_binary(&[
+                b"a\r\n",
+                &[IAC, WILL, BINARY],
+                b"b\r\nc\r\0",
+                &[IAC, WONT, BINARY],
+                b"d\r\ne\r\0",
+            ]),
+            b"a\rb\r\nc\r\0d\re\r"
+        );
+    }
+
+    #[test]
+    fn binary_begins_and_ends_between_a_carriage_return_and_the_octet_after_it() {
+        assert_eq!(
+            typed_when_asked_for_binary(&[&[
+                b'\r', IAC, WILL, BINARY, b'\n', b'\r', IAC, WONT, BINARY, b'\n',
+            ]]),
+            b"\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn a_client_that_offers_binary_unasked_is_not_read_as_sending_it() {
+        assert_eq!(typed(&[&[IAC, WILL, BINARY], b"a\r\n"]), b"a\r");
+    }
+
+    #[test]
+    fn a_client_that_refuses_binary_is_not_read_as_sending_it() {
+        assert_eq!(typed_when_asked_for_binary(&[&[IAC, WONT, BINARY], b"a\r\n"]), b"a\r");
+    }
 
     #[tokio::test]
     async fn a_doubled_iac_is_read_as_one_0xff() {
@@ -646,24 +741,50 @@ mod tests {
                 4 => any::<u8>(),
                 3 => Just(IAC),
                 2 => proptest::sample::select(vec![WILL, WONT, DO, DONT, SB, SE]),
+                2 => proptest::sample::select(vec![b'\r', b'\n', 0]),
             ];
             prop::collection::vec(byte, 0..64)
+        }
+
+        fn data() -> impl Strategy<Value = Vec<u8>> {
+            let octet = prop_oneof![
+                any::<u8>(),
+                Just(IAC),
+                proptest::sample::select(vec![b'\r', b'\n', 0]),
+            ];
+            prop::collection::vec(octet, 0..64)
+        }
+
+        fn characters(data: Vec<u8>) -> Vec<TelnetEvent> {
+            data.into_iter().map(TelnetEvent::Character).collect()
         }
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]
 
             #[test]
-            fn data_with_its_iacs_doubled_decodes_to_itself(
-                data in prop::collection::vec(prop_oneof![any::<u8>(), Just(IAC)], 0..64),
+            fn data_with_a_nul_after_each_cr_and_its_iacs_doubled_decodes_to_itself(
+                data in data(),
             ) {
+                let mut sent = Vec::new();
+                for &octet in &data {
+                    match octet {
+                        b'\r' => sent.extend([b'\r', 0]),
+                        IAC => sent.extend([IAC, IAC]),
+                        _ => sent.push(octet),
+                    }
+                }
+                prop_assert_eq!(events(&[&sent]), characters(data));
+            }
+
+            #[test]
+            fn binary_data_with_its_iacs_doubled_decodes_to_itself(data in data()) {
                 let sent: Vec<u8> = data
                     .iter()
                     .flat_map(|&b| std::iter::repeat_n(b, if b == IAC { 2 } else { 1 }))
                     .collect();
-                let heard: Vec<TelnetEvent> =
-                    data.into_iter().map(TelnetEvent::Character).collect();
-                prop_assert_eq!(events(&[&sent]), heard);
+                let agreed = Decode { binary: true, ..Decode::default() };
+                prop_assert_eq!(events_from(agreed, &[&sent]), characters(data));
             }
 
             #[test]
@@ -682,11 +803,11 @@ mod tests {
             }
 
             #[test]
-            fn any_bytes_from_a_client_asked_for_its_window_decode_the_same_however_split(
+            fn any_bytes_from_a_client_asked_for_its_window_and_binary_decode_the_same_however_split(
                 stream in stream(),
                 at in any::<Index>(),
             ) {
-                let asked = || Decode { window: true, ..Decode::default() };
+                let asked = || Decode { window: true, binary_asked: true, ..Decode::default() };
                 let (first, rest) = stream.split_at(at.index(stream.len() + 1));
                 prop_assert_eq!(
                     events_from(asked(), &[first, rest]),

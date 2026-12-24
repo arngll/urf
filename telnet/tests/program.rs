@@ -22,6 +22,11 @@ const SERVICES: &str = r#"services {
         address tcp "127.0.0.1" 8013
         attach "pty"
     }
+    spawn "LINES" {
+        command "/bin/sh" "-c" "echo up; read first; read second; echo $first, $second"
+        address tcp "127.0.0.1" 8014
+        attach "pty"
+    }
 }
 "#;
 
@@ -132,6 +137,16 @@ async fn a_programs_pseudo_terminal_takes_the_size_the_client_gives() {
     telnet.client.write_all(&[IAC, WILL, NAWS]).await.unwrap();
     telnet.client.write_all(&[IAC, SB, NAWS, 0, 132, 0, 43, IAC, SE]).await.unwrap();
     assert_eq!(telnet.rest().await, "43 132\r\n");
+}
+
+#[tokio::test]
+async fn a_program_on_a_pseudo_terminal_reads_one_line_for_each_the_caller_ends() {
+    let station = running().await;
+    let mut telnet = telnet(&station, "LINES", false).await;
+    telnet.is_told("w1aw\r\n").await;
+    telnet.says("up\r\n").await;
+    telnet.is_told("one\r\ntwo\r\0").await;
+    assert_eq!(telnet.rest().await, "one\r\ntwo\r\none, two\r\n");
 }
 
 #[tokio::test]

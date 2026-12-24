@@ -781,7 +781,7 @@
     "never_panics": "urf-isp pop3_client::tests::properties::any_text_is_a_received_email"
   },
   "telnet/src/codec.rs::Decode": {
-    "round_trip": "urf-telnet codec::tests::properties::data_with_its_iacs_doubled_decodes_to_itself",
+    "round_trip": "urf-telnet codec::tests::properties::data_with_a_nul_after_each_cr_and_its_iacs_doubled_decodes_to_itself",
     "never_panics": "urf-telnet codec::tests::properties::any_bytes_decode_the_same_however_they_are_split"
   },
   "urf/src/circuit.rs::Delimited<E>": {
