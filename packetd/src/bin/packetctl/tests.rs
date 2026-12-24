@@ -9,6 +9,7 @@ use strum::IntoEnumIterator;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::types::port;
+use urf::types::rose::MaxCalls;
 use urf::types::station::testing::id;
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
@@ -41,6 +42,7 @@ fn w2xyz() -> Neighbor {
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
         netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
+        max_calls: None,
         options: NeighborOptions::default(),
     }
 }
@@ -260,6 +262,30 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
              nointerrupts\n            long-info-fields\n        }\n    }\n}\n"
         ),
         "port vhf\nneighbor K2ABC-7 port vhf options long-info-fields nointerrupts\n"
+    );
+}
+
+#[test]
+fn a_neighbor_is_added_with_its_channel_limit_and_shown_with_it() {
+    let limited = Neighbor {
+        via: Path::DIRECT,
+        mode: None,
+        netrom: None,
+        max_calls: MaxCalls::try_from(254).ok(),
+        ..w2xyz()
+    };
+    assert_eq!(changed("neighbor add W2XYZ vhf --max-calls 254"), Ok(Change::NeighborAdd(limited)));
+    assert_eq!(
+        check("port \"vhf\" {\n    neighbor \"W2XYZ\" max-calls=254\n}\n"),
+        "port vhf\nneighbor W2XYZ port vhf max-calls 254\n"
+    );
+}
+
+#[test]
+fn a_channel_limit_out_of_range_is_refused() {
+    assert_eq!(
+        changed("neighbor add W2XYZ vhf --max-calls 4096"),
+        Err("a channel limit is 1 to 4095, not 4096".into())
     );
 }
 

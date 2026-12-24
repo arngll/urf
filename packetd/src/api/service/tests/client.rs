@@ -646,6 +646,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     };
     client.neighbor_add(neighbor.clone()).await.unwrap();

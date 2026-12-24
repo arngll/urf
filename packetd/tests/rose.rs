@@ -79,15 +79,24 @@ struct Three {
 
 impl Three {
     fn start(a_routes: &str, b_routes: &str, c_routes: &str) -> Self {
+        Self::start_with_b(a_routes, b_routes, c_routes, |b| b)
+    }
+
+    fn start_with_b(
+        a_routes: &str,
+        b_routes: &str,
+        c_routes: &str,
+        configured: impl FnOnce(Station) -> Station,
+    ) -> Self {
         let dir = log_dir();
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
-        let node = |name: &str, callsign: &str, address: &str, routes: &str| {
-            Packetd::start(&bins, &dir, name, &routed(callsign, &ether.at, address, routes))
-        };
-        let a = node("a", "N7LEM", "2080000001", a_routes);
-        let b = node("b", "VK2DOT", "2080000002", b_routes);
-        let c = node("c", "VK3XX", "2080000003", c_routes);
+        let a = routed("N7LEM", &ether.at, "2080000001", a_routes);
+        let b = configured(routed("VK2DOT", &ether.at, "2080000002", b_routes));
+        let c = routed("VK3XX", &ether.at, "2080000003", c_routes);
+        let a = Packetd::start(&bins, &dir, "a", &a);
+        let b = Packetd::start(&bins, &dir, "b", &b);
+        let c = Packetd::start(&bins, &dir, "c", &c);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(every_link_restarted(&[&a, &b, &c]));
         Self {
@@ -158,7 +167,7 @@ impl Three {
 fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
     Station::new(callsign, modem)
         .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
-        .block("rose {\n    max-calls 50\n}\n")
+        .block("rose {\n}\n")
         .rose(address, routes)
 }
 
@@ -535,10 +544,11 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
 /// it as network congestion, so the caller hears busy.
 #[test]
 fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
-    let three = Three::start(
+    let three = Three::start_with_b(
         "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
+        |b| b.neighbor("vhf", "VK3XX", 50, &[]),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -546,9 +556,8 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let listener = runtime.block_on(listening(&three.c_sessions, every_call()));
     let _answering = runtime.spawn(listener.answer_all());
 
-    // B fills its channels to C: the test's nodes hold 50 calls per
-    // neighbor, Linux's limit, and B takes them from the top as the
-    // DTE.
+    // B fills its channels to C: B's limit for C is 50 calls, and B
+    // takes them from the top as the DTE.
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
         for n in 0..50 {
@@ -751,7 +760,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         "b",
         &Station::new("VK2DOT", &ether.at)
             .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
-            .block("rose {\n    max-calls 50\n    user-port \"vhf\"\n}\n")
+            .block("rose {\n    user-port \"vhf\"\n}\n")
             .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
     );
     let user = Packetd::start(

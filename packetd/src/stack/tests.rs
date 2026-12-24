@@ -54,7 +54,6 @@ pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Netrom
 pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Rose {
     let config = RoseConfig {
         params: protocol::rose::state::Params::default(),
-        max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: Duration::from_secs(60),
         user_port: None,
     };

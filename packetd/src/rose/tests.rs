@@ -21,6 +21,7 @@ use crate::served::Thread as _;
 use urf::types::station::testing::id;
 
 mod calls;
+mod channels;
 mod neighbors;
 mod switched;
 
@@ -50,7 +51,6 @@ fn setup_at(
         routes: protocol::rose::route::Routes::default(),
         far_ends: Default::default(),
         params: protocol::rose::state::Params::default(),
-        max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0xA5,
         clock: switched_at,
@@ -339,8 +339,12 @@ impl Neighbored {
         options: NeighborOptions,
     ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
         let (switch, _mgmt_rx) = switch_on_port_1();
-        let vk2dot =
-            crate::port::Neighbor { via: urf::wire::ax25::Path::DIRECT, mode: None, options };
+        let vk2dot = crate::port::Neighbor {
+            via: urf::wire::ax25::Path::DIRECT,
+            mode: None,
+            max_calls: None,
+            options,
+        };
         let mac = switch.mac(crate::port::num(1)).expect("port 1");
         mac.neighbors_are(std::collections::BTreeMap::from([(id("VK2DOT"), vk2dot)]));
         let (setup, _, tap) = setup_at(HERE);
@@ -1422,8 +1426,8 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[0], restart_confirmation());
     assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
-    assert_eq!(heard[1].lci, lci(50));
-    assert_eq!(told(&mut reader), vec![requested_on(r.via, 50, 0x00A5), linked(r.via)]);
+    assert_eq!(heard[1].lci, lci(4095));
+    assert_eq!(told(&mut reader), vec![requested_on(r.via, 4095, 0x00A5), linked(r.via)]);
 }
 
 // --- alternative routes ---
@@ -2121,6 +2125,18 @@ fn switch_on_port_1() -> (crate::switch::Handle, crossbeam_channel::Receiver<cra
     (switch, mgmt_rx)
 }
 
+fn one_neighbor_is_limited(switch: &crate::switch::Handle, call: &str, max_calls: u32) {
+    let max_calls = urf::types::rose::MaxCalls::try_from(max_calls).expect("a limit");
+    let limited = crate::port::Neighbor {
+        via: urf::wire::ax25::Path::DIRECT,
+        mode: None,
+        max_calls: Some(max_calls),
+        options: NeighborOptions::default(),
+    };
+    let mac = switch.mac(crate::port::num(1)).expect("port 1");
+    mac.neighbors_are(std::collections::BTreeMap::from([(id(call), limited)]));
+}
+
 /// VK2DOT at `from` calls W1AW at `to`, on channel 1.
 fn call_for_a_user(from: &str, to: &str) -> Packet {
     call_for(from, to, "W1AW")
@@ -2668,7 +2684,7 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     let via = super::Via { id: id("N0L"), port: crate::port::num(1) };
     rose.routes.add(address(THERE).prefix(10), via);
     let (mut reader, _writer) = place_call(&mut rose);
-    assert_eq!(told(&mut reader), vec![requested_on(via, 50, 0x00A5)]);
+    assert_eq!(told(&mut reader), vec![requested_on(via, 4095, 0x00A5)]);
     rose.link_up(via);
     assert_eq!(told(&mut reader), vec![linked(via)]);
 }
@@ -3776,7 +3792,12 @@ fn data_of_length(len: usize) -> Packet {
 
 fn switching_through_n0r_with(options: NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
-    let n0r = crate::port::Neighbor { via: urf::wire::ax25::Path::DIRECT, mode: None, options };
+    let n0r = crate::port::Neighbor {
+        via: urf::wire::ax25::Path::DIRECT,
+        mode: None,
+        max_calls: None,
+        options,
+    };
     let mac = switch.mac(crate::port::num(1)).expect("port 1");
     mac.neighbors_are(std::collections::BTreeMap::from([(id("N0R"), n0r)]));
     let (setup, _, _) = setup_at(HERE);
@@ -3870,6 +3891,7 @@ fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, 
     let neighbor = || crate::port::Neighbor {
         via: urf::wire::ax25::Path::DIRECT,
         mode: None,
+        max_calls: None,
         options: options.clone(),
     };
     let mac = switch.mac(crate::port::num(1)).expect("port 1");
@@ -4634,8 +4656,10 @@ fn switching_through(
 }
 
 fn switching_one_call_at_a_time() -> (super::Rose, Neighbor, Neighbor) {
-    let (mut rose, _switch) = rose_at(HERE);
-    rose.max_calls = protocol::rose::neighbor::MaxCalls::try_from(1).expect("a limit");
+    let (switch, _mgmt_rx) = switch_on_port_1();
+    one_neighbor_is_limited(&switch, "N0R", 1);
+    let (setup, _, _) = setup_at(HERE);
+    let (_handle, mut rose) = super::build(super::Setup { switch, ..setup }, Instant::now());
     let l = Neighbor::linked(&mut rose, "N0L");
     let r = Neighbor::linked(&mut rose, "N0R");
     rose.routes.add(address(THERE).prefix(10), r.via);

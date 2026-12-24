@@ -1368,6 +1368,7 @@ mod tables {
                 via: Via::new(vec![id("RELAY")]).unwrap(),
                 mode: None,
                 netrom: None,
+                max_calls: None,
                 options: NeighborOptions {
                     link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
                     call: BTreeSet::from([rose::Workaround::MessagePerPacket]),

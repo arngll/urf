@@ -64,6 +64,7 @@ fn neighbor(address: &str, via: &[&str]) -> Neighbor {
         via,
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     }
 }

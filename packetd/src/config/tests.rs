@@ -507,18 +507,11 @@ fn parse_minimal_config() {
 // --- Full config ---
 
 #[test]
-fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
-    let with = |limit: &str| format!("{MINIMAL_CONFIG}rose {{\n    max-calls {limit}\n}}\n");
+fn a_rose_block_with_max_calls_is_refused() {
     assert_eq!(
-        Config::parse(&with("0")).unwrap_err().to_string(),
-        "rose max-calls = \"0\": expected an integer from 1 to 4095"
+        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    max-calls 254\n}}\n")),
+        "configuration does not match the schema:\n  line 19: unknown key \"max-calls\" in rose"
     );
-    assert_eq!(
-        Config::parse(&with("4096")).unwrap_err().to_string(),
-        "rose max-calls = \"4096\": expected an integer from 1 to 4095"
-    );
-    assert!(Config::parse(&with("50")).is_ok());
-    assert!(Config::parse(&with("4095")).is_ok());
 }
 
 #[test]

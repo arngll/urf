@@ -21,6 +21,8 @@ use crate::config::{
 };
 use crate::packet::identity;
 use crate::types::netrom::routing::Quality;
+use crate::types::rose::MaxCalls;
+use crate::types::rose::testing::max_calls;
 use crate::types::{abtp, ha, message, netrom, port, station};
 use crate::wire::ax25::{self, Path};
 use crate::wire::link::{Framing, Mode, Modulation};
@@ -816,12 +818,14 @@ fn identity() -> BoxedStrategy<Identity> {
         any::<station::Id>(),
         vec(any::<station::Id>(), 0..=8),
         option::of(mode),
+        option::of(max_calls()),
         (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call }),
     )
-        .prop_map(|(address, via, mode, options)| identity::PortNeighbor {
+        .prop_map(|(address, via, mode, max_calls, options)| identity::PortNeighbor {
             address,
             via: Path::new(via).unwrap(),
             mode,
+            max_calls,
             options,
         });
     let port = (
@@ -946,11 +950,12 @@ fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_
 }
 
 #[test]
-fn a_ports_neighbors_options_are_written_in_one_order() {
+fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
     let neighbor = identity::PortNeighbor {
         address: station::Id::parse("K2ABC-7").unwrap(),
         via: Path::DIRECT,
         mode: None,
+        max_calls: MaxCalls::try_from(254).ok(),
         options: NeighborOptions {
             link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
             call: BTreeSet::from([
@@ -969,7 +974,7 @@ fn a_ports_neighbors_options_are_written_in_one_order() {
     };
     assert_eq!(
         super::document(vec![super::port(&port)]),
-        "port \"vhf\" {\n    neighbor \"K2ABC-7\" {\n        options {\n            \
+        "port \"vhf\" {\n    neighbor \"K2ABC-7\" max-calls=254 {\n        options {\n            \
          long-info-fields\n            message-per-packet\n            nointerrupts\n        \
          }\n    }\n}\n"
     );

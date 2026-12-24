@@ -22,6 +22,7 @@ fn neighbor_heard(address: &str, port: &str, via: &[&str]) -> NeighborStatus {
             via: Digipeaters::new(via.iter().map(|hop| id(hop)).collect()).unwrap(),
             mode: None,
             netrom: None,
+            max_calls: None,
             options: NeighborOptions::default(),
         },
         configured: false,

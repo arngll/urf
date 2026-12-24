@@ -27,7 +27,7 @@ use super::{
 use crate::codec::rose::packet::Lci;
 use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
-use crate::types::rose::Address as X121;
+use crate::types::rose::{Address as X121, MaxCalls};
 use crate::types::station::testing::id;
 use crate::types::{port, station};
 
@@ -603,6 +603,34 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
     for (given, place, why) in refusals {
         assert_eq!(refused::<Neighbor, _>(given), named(place, why));
     }
+}
+
+fn wire_neighbor_with_max_calls(max_calls: u32) -> v1::Neighbor {
+    v1::Neighbor {
+        port: "vhf".into(),
+        address: Some(wire_id("K2ABC", 7)),
+        max_calls: Some(max_calls),
+        ..v1::Neighbor::default()
+    }
+}
+
+#[test]
+fn a_neighbors_channel_limit_is_the_same_both_ways() {
+    let given = Neighbor::try_from(wire_neighbor_with_max_calls(254)).unwrap();
+    assert_eq!(given.max_calls, MaxCalls::try_from(254).ok());
+    assert_eq!(v1::Neighbor::from(given), wire_neighbor_with_max_calls(254));
+}
+
+#[test]
+fn a_neighbors_channel_limit_out_of_range_is_refused() {
+    assert_eq!(
+        refused::<Neighbor, _>(wire_neighbor_with_max_calls(0)),
+        named("max_calls", "a channel limit is 1 to 4095, not 0")
+    );
+    assert_eq!(
+        refused::<Neighbor, _>(wire_neighbor_with_max_calls(4096)),
+        named("max_calls", "a channel limit is 1 to 4095, not 4096")
+    );
 }
 
 fn wire_neighbor_state() -> v1::rose::NeighborState {

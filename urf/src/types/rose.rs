@@ -372,6 +372,15 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_of_one_to_4095_calls_is_one() {
+        assert_eq!(MaxCalls::try_from(1).map(MaxCalls::get), Ok(1));
+        assert_eq!(MaxCalls::try_from(4095), Ok(MaxCalls::MAX));
+        assert_eq!(MaxCalls::try_from(0), Err(BadMaxCalls(0)));
+        assert_eq!(MaxCalls::try_from(4096), Err(BadMaxCalls(4096)));
+        assert_eq!(BadMaxCalls(4096).to_string(), "a channel limit is 1 to 4095, not 4096");
+    }
+
+    #[test]
     fn a_parse_error_is_its_own_inner_error() {
         assert_eq!(
             <ParseError as ParserError<&str>>::into_inner(ParseError::BadLength(3)),

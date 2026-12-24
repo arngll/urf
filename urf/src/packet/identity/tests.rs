@@ -9,7 +9,7 @@ use strum::IntoEnumIterator;
 
 use super::*;
 use crate::packet::double::{Double, serve_at};
-use crate::types::rose::Address;
+use crate::types::rose::{Address, MaxCalls};
 use crate::types::station::testing::id;
 use crate::wire::Bounded;
 use crate::wire::ax25;
@@ -31,6 +31,7 @@ fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
         via: Path::DIRECT,
         mode: None,
         netrom,
+        max_calls: None,
         options: NeighborOptions::default(),
     }
 }
@@ -211,6 +212,48 @@ port "vhf" {
             Neighbor { via: path(&["RELAY"]), ..neighbor("W2XYZ", None) },
             Neighbor { mode: mode(Modulation::Afsk1200, Framing::Il2p), ..neighbor("N7LEM", None) },
         ]
+    );
+}
+
+#[test]
+fn a_ports_neighbor_gives_the_channel_limit_of_the_neighbor_a_route_names() {
+    let file = File::parse(
+        r#"
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    route "3100" via="K2ABC-7" port="vhf"
+    route "2080" via="W2XYZ" port="vhf"
+}
+port "vhf" {
+    neighbor "K2ABC-7" max-calls=254
+}
+"#,
+    )
+    .unwrap();
+    let limited = Neighbor { max_calls: MaxCalls::try_from(254).ok(), ..neighbor("K2ABC-7", None) };
+    assert_eq!(file.identity.neighbors, [limited, neighbor("W2XYZ", None)]);
+}
+
+fn refusal_of_max_calls(limit: &str) -> String {
+    let text = format!("port \"vhf\" {{\n    neighbor \"K2ABC\" max-calls={limit}\n}}\n");
+    File::parse(&text).unwrap_err().to_string()
+}
+
+#[test]
+fn a_channel_limit_of_zero_is_refused_naming_the_neighbor() {
+    assert_eq!(
+        refusal_of_max_calls("0"),
+        "invalid value for port vhf neighbor K2ABC max-calls: '0' (a channel limit is 1 to 4095)"
+    );
+}
+
+#[test]
+fn a_channel_limit_above_the_lci_field_is_refused_naming_the_neighbor() {
+    assert_eq!(
+        refusal_of_max_calls("4096"),
+        "invalid value for port vhf neighbor K2ABC max-calls: '4096' \
+         (a channel limit is 1 to 4095)"
     );
 }
 

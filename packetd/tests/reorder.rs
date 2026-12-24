@@ -320,7 +320,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let rose = |callsign: &str, address: &str, other: &str, other_address: &str| {
         Station::new(callsign, &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
-            .block("rose {\n    max-calls 50\n}\n")
+            .block("rose {\n}\n")
             .rose(address, &format!(r#"route "{other_address}" via="{other}" port="vhf""#))
     };
     let a = Packetd::start(&bins, &dir, "a", &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"));

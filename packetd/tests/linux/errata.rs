@@ -797,7 +797,7 @@ impl PacketdAndPeer {
         let dir = log_dir();
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
-        let station = Station::new(CALL, &ether.at).block("rose {\n    max-calls 50\n}\n");
+        let station = Station::new(CALL, &ether.at).block("rose {\n}\n");
         let config = configured(station);
         let packetd = Packetd::start(&bins, &dir, "k1urf", &config);
         let runtime = Runtime::new().unwrap();

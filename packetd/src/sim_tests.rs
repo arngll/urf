@@ -401,7 +401,6 @@ fn rose_setup(
         routes: table,
         far_ends: Default::default(),
         params: protocol::rose::state::Params::default(),
-        max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
         out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0,
         clock: jiff::Timestamp::now,

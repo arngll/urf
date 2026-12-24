@@ -14,6 +14,7 @@ use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
 use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::types::rose::testing::max_calls;
 use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, station};
 use crate::wire::arngll;
 use crate::wire::ax25;
@@ -1179,14 +1180,16 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         via(),
         prop::option::of(mode()),
         prop::option::of(settings),
+        prop::option::of(max_calls()),
         options,
     )
-        .prop_map(|(port, address, via, mode, netrom, options)| Neighbor {
+        .prop_map(|(port, address, via, mode, netrom, max_calls, options)| Neighbor {
             port,
             address,
             via,
             mode,
             netrom,
+            max_calls,
             options,
         })
 }

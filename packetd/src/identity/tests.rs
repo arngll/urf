@@ -13,6 +13,7 @@ impl Neighbor {
             via: Path::DIRECT,
             mode: None,
             netrom: None,
+            max_calls: None,
             options: NeighborOptions::default(),
         }
     }

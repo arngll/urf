@@ -344,7 +344,10 @@ fn a_call_the_guest_switches_and_one_packetd_switches_have_the_channel_station_a
 
     let mut packetd = PacketdAndPeer::restarted_as(|station| {
         let routes = [vhf_route(GUEST_ADDRESS, PEER), vhf_route(BEYOND_OFF_THE_AIR, OFF_THE_AIR)];
-        station.port("vhf", "2m").rose(ADDRESS, &routes.join("\n"))
+        station
+            .port("vhf", "2m")
+            .neighbor("vhf", OFF_THE_AIR, 50, &[])
+            .rose(ADDRESS, &routes.join("\n"))
     });
     let PacketdAndPeer { runtime, peer, sessions, ether, .. } = &mut packetd;
     let (_beyond, lci, switched, counts) = runtime.block_on(async {

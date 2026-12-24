@@ -9,7 +9,7 @@ fn paired(call: &str, modem: &Address, address: &str, other: &str, other_address
     let route = format!("    route \"{other_address}\" via=\"{other}\" port=\"vhf\"");
     Station::new(call, modem)
         .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
-        .block("rose {\n    max-calls 50\n}\n")
+        .block("rose {\n}\n")
         .rose(address, &route)
 }
 

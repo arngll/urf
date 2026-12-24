@@ -3121,7 +3121,8 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
 fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let via = urf::wire::ax25::Path::new(vec![id("K1ABC"), id("K2ABC")]).unwrap();
-    let through = port::Neighbor { via, mode: None, options: NeighborOptions::default() };
+    let through =
+        port::Neighbor { via, mode: None, max_calls: None, options: NeighborOptions::default() };
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("W1AW"), through)]));
     let path = |remote: &str| {
         let local = handle.identity_on(VHF).unwrap();
@@ -3262,7 +3263,8 @@ fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_pla
     let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
     handle.rose_neighbors_are(BTreeSet::from(neighbors));
     let options = link_option(ax25::Workaround::LongInfoFields);
-    let long = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, options };
+    let long =
+        crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, max_calls: None, options };
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), long)]));
 
     handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
@@ -3291,7 +3293,8 @@ fn a_link_to_a_neighbor_with_segment_unnegotiated_says_so_whichever_end_places_i
     let neighbors = [Via { id: id("KZ2X"), port: VHF }, Via { id: id("VK2DOT"), port: VHF }];
     handle.rose_neighbors_are(BTreeSet::from(neighbors));
     let options = link_option(ax25::Workaround::SegmentUnnegotiated);
-    let segmenting = crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, options };
+    let segmenting =
+        crate::port::Neighbor { via: ax25::Path::DIRECT, mode: None, max_calls: None, options };
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("KZ2X"), segmenting)]));
 
     handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));

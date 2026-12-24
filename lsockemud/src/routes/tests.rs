@@ -43,6 +43,7 @@ fn neighbor(address: &str, via: &[&str]) -> Neighbor {
         via: path(via),
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     }
 }
@@ -116,6 +117,7 @@ async fn an_ax25_route_to_a_configured_neighbor_changes_its_digipeaters_and_keep
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(200, true)),
+        max_calls: None,
         options: with_long_info_fields(),
         ..neighbor("N0CALL", &[])
     };
@@ -155,6 +157,7 @@ async fn a_configured_netrom_neighbor_takes_the_quality_and_keeps_its_digipeater
     let configured = Neighbor {
         mode: Some(g3ruh()),
         netrom: Some(netrom(100, true)),
+        max_calls: None,
         options: with_long_info_fields(),
         ..neighbor("N0CALL-7", &["RELAY"])
     };

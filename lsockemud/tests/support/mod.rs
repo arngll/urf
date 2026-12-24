@@ -250,6 +250,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
         via: ax25::Path::new(via).unwrap(),
         mode: None,
         netrom: None,
+        max_calls: None,
         options,
     };
     client.neighbor_add(neighbor).await.unwrap_or_else(|why| panic!("{address}: {why}"));
@@ -605,7 +606,7 @@ impl RoseNode<'_> {
 }
 
 fn rose_node(station: Station, address: &str, timers: &str, route: &str) -> Station {
-    station.block(&format!("rose {{\n    max-calls 50\n    {timers}\n}}\n")).rose(address, route)
+    station.block(&format!("rose {{\n    {timers}\n}}\n")).rose(address, route)
 }
 
 pub async fn learned(at: &Packetd, node: &str) {

@@ -369,6 +369,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
             via: Via::DIRECT,
             mode: None,
             netrom: None,
+            max_calls: None,
             options: station_wire::NeighborOptions::default(),
         };
         client.neighbor_add(neighbor).await.unwrap();

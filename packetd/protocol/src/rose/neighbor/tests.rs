@@ -42,20 +42,20 @@ fn nothing_goes_until_the_link_is_restarted_and_then_what_waited_goes() {
 #[test]
 fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
     assert_eq!(
-        Neighbor::default().new_lci(|_| false),
+        Neighbor::default().new_lci(MaxCalls::default(), |_| false),
         Lci::try_from(4095).ok(),
         "the whole LCI field unless told less"
     );
-    assert_eq!(MaxCalls::try_from(0), Err(BadMaxCalls(0)));
-    assert_eq!(MaxCalls::try_from(4096), Err(BadMaxCalls(4096)));
-    let mut a = Neighbor::new(MaxCalls::LINUX);
-    let mut b = Neighbor::new(MaxCalls::LINUX);
+    let mut a = Neighbor::default();
+    let mut b = Neighbor::default();
     assert_eq!(a.restart().transmit, vec![RESTART_REQUEST]);
     let _ = b.on_channel_zero(&restart_request());
-    assert_eq!(a.new_lci(|_| false), Lci::try_from(50).ok());
-    assert_eq!(b.new_lci(|_| false), Lci::try_from(1).ok());
-    assert_eq!(b.new_lci(|lci| lci.value() <= 2), Lci::try_from(3).ok(), "the first free one");
-    assert_eq!(a.new_lci(|_| true), None);
+    let limit = MaxCalls::try_from(50).expect("a limit");
+    assert_eq!(a.new_lci(limit, |_| false), Lci::try_from(50).ok());
+    assert_eq!(b.new_lci(limit, |_| false), Lci::try_from(1).ok());
+    let third = Lci::try_from(3).ok();
+    assert_eq!(b.new_lci(limit, |lci| lci.value() <= 2), third, "the first free one");
+    assert_eq!(a.new_lci(limit, |_| true), None);
 }
 
 #[test]
@@ -140,12 +140,6 @@ fn the_link_coming_up_asks_for_a_restart_only_once() {
     let _ = answered.on_channel_zero(&restart_request());
     assert_eq!(answered.restart(), Effects::default(), "restarted already");
     assert!(answered.is_restarted());
-}
-
-#[test]
-fn a_limit_of_one_to_4095_calls_is_one() {
-    assert_eq!(MaxCalls::try_from(1).map(MaxCalls::get), Ok(1));
-    assert_eq!(MaxCalls::try_from(4095), Ok(MaxCalls::MAX));
 }
 
 #[test]

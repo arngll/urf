@@ -114,6 +114,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),
+        max_calls: None,
         options: NeighborOptions::default(),
     };
     let route = rose::Route {

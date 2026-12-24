@@ -20,7 +20,12 @@ impl std::ops::Deref for Leaving {
 
 impl Neighbor {
     pub(crate) fn sent_to_in(mode: Mode) -> Self {
-        Self { via: Path::DIRECT, mode: Some(mode), options: NeighborOptions::default() }
+        Self {
+            via: Path::DIRECT,
+            mode: Some(mode),
+            max_calls: None,
+            options: NeighborOptions::default(),
+        }
     }
 }
 
@@ -372,10 +377,23 @@ fn a_frame_counts_once_for_a_neighbor_and_through_a_digipeater_only_when_it_is_r
     let mac = Mac::for_tests("vhf", id("NJ7P"), tx);
     let through = Path::new(vec![id("K1ABC")]).unwrap();
     mac.neighbors_are(BTreeMap::from([
-        (id("W1AW"), Neighbor { via: through, mode: None, options: NeighborOptions::default() }),
+        (
+            id("W1AW"),
+            Neighbor {
+                via: through,
+                mode: None,
+                max_calls: None,
+                options: NeighborOptions::default(),
+            },
+        ),
         (
             id("N7LEM"),
-            Neighbor { via: Path::DIRECT, mode: None, options: NeighborOptions::default() },
+            Neighbor {
+                via: Path::DIRECT,
+                mode: None,
+                max_calls: None,
+                options: NeighborOptions::default(),
+            },
         ),
     ]));
     let now = Instant::now();

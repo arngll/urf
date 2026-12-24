@@ -219,7 +219,7 @@ fn neighbor_with(params: &LinkParams) -> port::Neighbor {
 fn neighbor_with_options(link: &[ax25::Workaround]) -> port::Neighbor {
     let link = link.iter().copied().collect();
     let options = urf::wire::station::NeighborOptions { link, ..Default::default() };
-    port::Neighbor { via: ax25::Path::DIRECT, mode: None, options }
+    port::Neighbor { via: ax25::Path::DIRECT, mode: None, max_calls: None, options }
 }
 
 fn n7lem_is_given(lt: &LinkThread, options: &[ax25::Workaround]) {

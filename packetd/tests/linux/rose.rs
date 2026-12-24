@@ -104,8 +104,8 @@ fn routed_to(ax25: &str, guest: Guest, neighbors: &[&str], prefixes: &[&str]) ->
     statements.extend(prefixes);
     let linux = GuestAndPacketd::start(guest, |station| {
         station
-            .block("rose {\n    max-calls 50\n}\n")
-            .neighbor(PORT, NEIGHBOR, neighbors)
+            .block("rose {\n}\n")
+            .neighbor(PORT, NEIGHBOR, 50, neighbors)
             .rose(ADDRESS, &statements.join("\n"))
             .rose_node(ax25)
     });

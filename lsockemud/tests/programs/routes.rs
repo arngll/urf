@@ -28,6 +28,7 @@ fn a_program_adds_and_removes_an_ax25_route_through_lsockemud() {
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     };
     let added = v1::NeighborAddRequest { neighbor: Some(neighbor.into()) };

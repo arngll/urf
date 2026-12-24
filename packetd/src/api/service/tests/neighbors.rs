@@ -22,6 +22,7 @@ pub(super) fn direct(call: &str) -> Neighbor {
         via: Via::DIRECT,
         mode: None,
         netrom: None,
+        max_calls: None,
         options: NeighborOptions::default(),
     }
 }
@@ -156,6 +157,20 @@ async fn a_neighbor_is_listed_with_its_options() {
     assert_eq!(station.neighbors(&client).await, [unobserved(optioned)]);
     station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
     assert_eq!(station.neighbors(&client).await, [unobserved(direct("W1AW"))]);
+}
+
+#[tokio::test]
+async fn a_neighbor_is_listed_with_its_channel_limit_and_its_port_has_it() {
+    let station = station();
+    let client = station.registered().await;
+    let limit = urf::types::rose::MaxCalls::try_from(254).ok();
+    let limited = Neighbor { max_calls: limit, ..direct("W1AW") };
+    station.adds_neighbor(&client, limited.clone()).await.unwrap();
+    assert_eq!(station.neighbors(&client).await, [unobserved(limited)]);
+    let vhf = station.switch.mac(VHF).unwrap();
+    assert_eq!(vhf.max_calls(id("W1AW")), limit);
+    station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
+    assert_eq!(vhf.max_calls(id("W1AW")), None);
 }
 
 #[tokio::test]
