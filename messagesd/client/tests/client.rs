@@ -10,8 +10,8 @@ use messagesd_client::Client;
 use messagesd_client::forward::HousekeepingResult;
 use urf::config::{MailConfig, WpConfig};
 use urf::dial::Address;
-use urf::store::StoreError;
 use urf::station::testing::serving::Listening;
+use urf::store::StoreError;
 use urf::types::message;
 use urf::types::message::testing::{NOW, new_message};
 
