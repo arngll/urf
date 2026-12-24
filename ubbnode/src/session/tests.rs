@@ -129,12 +129,71 @@ fn defaults_are_zero() {
 use super::mock_io::MockIo;
 use super::mode;
 use crate::test_util::spawn_station;
+use userd_client::sessions::Number;
 
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
     ts.packet = std::sync::Arc::new(urf::packetd::Protocol::none());
     let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
+}
+
+#[tokio::test]
+async fn the_modes_of_a_session_start_at_once_while_userd_does_not_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let _silent = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let sessions = Sessions::at(&urf::dial::Address::Unix(path));
+    let seat = sessions.seat(Number::new(1).unwrap());
+    let mut io = MockIo::with_input(vec!["C G8BPQ", "BYE"]);
+    let mut session = make_session_parts(&mut io);
+    session.state =
+        State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM")).seated(Some(sessions), Some(seat));
+    let ended = tokio::time::timeout(Duration::from_secs(4), session.run()).await;
+    assert_eq!(ended, Ok(()), "userd has five seconds to answer each request");
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "Connecting to G8BPQ...\n",
+            "Connect failed: no packetd configured\n",
+            "N7LEM > ",
+            "73 de unode\n"
+        ]
+    );
+}
+
+async fn until_doing(sessions: &Sessions, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let doing = sessions.list().await.unwrap().remove(0).doing;
+        if doing.as_deref() == Some(expected) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{doing:?}, not {expected:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_userd_that_answers_late_ends_with_the_newest_of_what_a_session_did_meanwhile() {
+    let (connections, incoming) = tokio::sync::mpsc::channel(2);
+    let incoming = tokio_stream::wrappers::ReceiverStream::new(incoming);
+    tokio::spawn(userd::test_util::router().serve_with_incoming(incoming));
+    let (near, far) = tokio::net::UnixStream::pair().unwrap();
+    connections.send(Ok::<_, std::io::Error>(near)).await.unwrap();
+    let sessions = Sessions::over(urf::dial::over(far));
+    let opened = sessions.open(&crate::test_util::opening("VK2DOT", None)).await.unwrap();
+
+    let (late, far) = tokio::net::UnixStream::pair().unwrap();
+    let seat = Sessions::over(urf::dial::over(far)).seat(opened.seat.number());
+    let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM")).seated(None, Some(seat));
+    state.doing("node");
+    late.readable().await.unwrap();
+    state.doing("BBS");
+    state.doing("chat");
+    connections.send(Ok(late)).await.unwrap();
+    until_doing(&sessions, "chat").await;
 }
 
 /// A clone of the writer can write to the session while the session is

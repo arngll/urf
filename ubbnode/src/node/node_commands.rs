@@ -495,8 +495,8 @@ mod tests {
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        let mut state = test_state().seated(Some(sessions), Some(kz2x.seat.clone()));
-        state.doing("BBS").await;
+        kz2x.seat.doing("BBS").await.unwrap();
+        let mut state = test_state().seated(Some(sessions), None);
 
         assert_eq!(
             say(&mut stack, &mut state, "users").await,

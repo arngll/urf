@@ -244,6 +244,18 @@ fn opening(terminal: Terminal) -> Opening {
     }
 }
 
+async fn until_doing(sessions: &Sessions, expected: &str) {
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let doing = sessions.list().await.unwrap().remove(0).doing;
+        if doing.as_deref() == Some(expected) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{doing:?}, not {expected:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[test]
 fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing() {
     let dir = tempfile::tempdir().unwrap();
@@ -256,14 +268,13 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
     ubbnode.says(b"N7LEM > ");
     ubbnode.is_told("USERS\n");
     let said = ubbnode.says(b"\nN7LEM > ");
-    let listed = runtime.block_on(sessions.list()).unwrap();
+    runtime.block_on(until_doing(&sessions, "node"));
     ubbnode.is_told("BYE\n");
     assert!(ubbnode.ended().success());
 
     let shown: Vec<&str> = said.lines().collect();
     assert_eq!(shown[0], "N7LEM > Sessions: 1");
     assert!(shown[1].starts_with("  KZ2X-7 (AX.25) "), "{said:?}");
-    assert_eq!(listed[0].doing.as_deref(), Some("node"));
 }
 
 const CHAT: &str = "services {\n    chat {\n        welcome \"Welcome to chat!\"\n    }\n}\n";
