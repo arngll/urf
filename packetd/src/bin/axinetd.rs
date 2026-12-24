@@ -74,6 +74,11 @@ use peer::{NameLookup, SystemResolver};
 
 #[path = "axinetd/peer.rs"]
 mod peer;
+#[path = "axinetd/routes.rs"]
+mod routes;
+#[cfg(test)]
+#[path = "axinetd/testing.rs"]
+mod testing;
 
 /// What CRC-16/X.25 leaves over a frame and its own trailer, once
 /// the algorithm's final complement is applied: the residue 0xF0B8,

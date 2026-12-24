@@ -9,6 +9,7 @@ use tokio::time::Instant;
 use tokio_util::codec::Decoder;
 
 use peer::{Address, HostName, LOOK_UP_EVERY, NameLookup};
+use testing::ui;
 
 struct Answers {
     now: Mutex<Result<Vec<IpAddr>, io::ErrorKind>>,
@@ -186,7 +187,7 @@ async fn a_tcp_peer_with_a_host_name_is_connected_to_at_the_address_the_name_has
 }
 
 async fn both_connected(slave: &Axinetd, master: &Axinetd) {
-    let connected = |axinetd: &Axinetd| match &axinetd.channels["link"].peer {
+    let connected = |axinetd: &Axinetd| match &axinetd.channels["link"].peers[0] {
         Peer::Tcp { connected, .. } => connected.load(Ordering::SeqCst),
         Peer::Udp(_) => false,
     };
@@ -267,7 +268,7 @@ async fn over_udp(channels: &[(&str, Address)], names: &Arc<Answers>) -> Arc<Axi
 }
 
 fn peer_address(axinetd: &Axinetd, channel: &str) -> watch::Receiver<Option<SocketAddr>> {
-    match &axinetd.channels[channel].peer {
+    match &axinetd.channels[channel].peers[0] {
         Peer::Udp(address) => address.clone(),
         Peer::Tcp { .. } => panic!("{channel} is a TCP channel"),
     }
@@ -395,6 +396,86 @@ async fn a_peer_that_sends_from_another_port_is_heard_and_is_sent_to_at_its_own(
 
     assert!(transmitted(&axinetd, b"in answer").await.accepted);
     assert_eq!(received(&peer).await, with_trailer(b"in answer"));
+}
+
+#[test]
+fn a_datagram_from_another_port_of_an_address_two_names_have_is_from_one_of_them() {
+    let peers = [("kw1u", "192.0.2.1:10093"), ("kw1u-7", "192.0.2.1:10093")];
+    assert_eq!(sender_of("192.0.2.1:40001", &peers), Some("kw1u"));
+}
+
+fn arguments(options: &[&str]) -> Vec<(String, Reach)> {
+    let program = std::iter::once("axinetd");
+    Args::try_parse_from(program.chain(options.iter().copied())).unwrap().channels()
+}
+
+#[tokio::test]
+async fn an_option_that_names_a_channel_again_adds_a_route_to_it() {
+    let one = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to_one = format!("link={}", one.local_addr().unwrap());
+    let to_other = format!("link={}", other.local_addr().unwrap());
+    let channels = arguments(&["--peer", &to_one, "--peer", &to_other]);
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let axinetd = Axinetd::start_on(Some(socket), &channels, 500, no_names()).await.unwrap();
+
+    let nodes = ui("NODES", "KZ2X", &[]);
+    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert_eq!(received(&one).await, with_trailer(&nodes));
+    assert_eq!(received(&other).await, with_trailer(&nodes));
+}
+
+#[tokio::test]
+async fn a_station_is_sent_to_where_it_was_heard_and_what_it_sent_goes_to_no_other_peer() {
+    let near = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let far = UdpSocket::bind((loopback(2), 0)).await.unwrap();
+    let at = |socket: &UdpSocket| Address::Ip(socket.local_addr().unwrap());
+    let axinetd = over_udp(&[("link", at(&near)), ("link", at(&far))], &no_names()).await;
+    let mut heard = hearing(&axinetd).await;
+
+    let call = ui("KZ2X", "N7LEM", &[]);
+    let receiving_on = axinetd.receiving_on().unwrap().unwrap();
+    near.send_to(&with_trailer(&call), receiving_on).await.unwrap();
+    let frame = next(&mut heard).await;
+    assert_eq!((frame.channel.as_str(), &frame.payload[..]), ("link", &call[..]));
+
+    let answer = ui("N7LEM", "KZ2X", &[]);
+    let nodes = ui("NODES", "KZ2X", &[]);
+    assert!(transmitted(&axinetd, &answer).await.accepted);
+    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert_eq!(received(&near).await, with_trailer(&answer));
+    assert_eq!(received(&near).await, with_trailer(&nodes));
+    assert_eq!(received(&far).await, with_trailer(&nodes), "the first frame it is sent");
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_names_for_one_address_are_sent_one_copy() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let at = peer.local_addr().unwrap();
+    let names = Answers::starting(Ok(vec![loopback(1)]));
+    let channels = [("link", named_peer(at.port())), ("link", Address::Ip(at))];
+    let axinetd = over_udp(&channels, &names).await;
+    peer_address(&axinetd, "link").wait_for(Option::is_some).await.unwrap();
+
+    assert!(transmitted(&axinetd, b"first").await.accepted);
+    assert!(transmitted(&axinetd, b"second").await.accepted);
+    assert_eq!(received(&peer).await, with_trailer(b"first"));
+    assert_eq!(received(&peer).await, with_trailer(b"second"));
+}
+
+#[tokio::test]
+async fn a_frame_for_everyone_is_accepted_when_one_of_two_peers_takes_it() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let channels = [
+        ("link".into(), Reach::Tcp(Side::Listen("127.0.0.1:0".parse().unwrap()), Framing::Trailer)),
+        ("link".into(), Reach::Udp(Address::Ip(peer.local_addr().unwrap()))),
+    ];
+    let axinetd = Axinetd::start_on(Some(socket), &channels, 500, no_names()).await.unwrap();
+
+    let nodes = ui("NODES", "KZ2X", &[]);
+    assert!(transmitted(&axinetd, &nodes).await.accepted);
+    assert_eq!(received(&peer).await, with_trailer(&nodes));
 }
 
 mod properties {
