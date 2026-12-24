@@ -23,8 +23,6 @@ tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]
-rustix = { workspace = true, features = ["event"] }
 urf = { path = "../urf", features = ["test-util"] }
 tempfile.workspace = true
 bytes.workspace = true
-testkit.workspace = true

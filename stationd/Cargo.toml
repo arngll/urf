@@ -32,22 +32,15 @@ anyhow = { workspace = true }
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
 rfmsgsfwd.workspace = true
-russh = { workspace = true }
-russh-sftp.workspace = true
-rustls-pki-types = { workspace = true, features = ["std"] }
-rcgen.workspace = true
-rustix = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
 urf-forward = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite = "0.30"
 futures-util.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }
 messages-api = { workspace = true }
 packet-api = { workspace = true }
 testkit = { workspace = true }
-testkit-cargo.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }
 

@@ -31,5 +31,4 @@ weather-api.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-testkit.workspace = true
 urf-protocol.workspace = true

@@ -20,8 +20,6 @@ rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 
 [dev-dependencies]
 proptest.workspace = true
-rax25-testkit = { path = "testkit" }
-rustix = { workspace = true, features = ["net"] }
 tempfile.workspace = true
 
 [lints]

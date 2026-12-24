@@ -203,8 +203,7 @@ fn answers_of_libax25_alone(program: &str) -> String {
 }
 
 fn compiled_with_libax25(program: &str, dir: &Path, others: &[(&Path, &str)]) -> PathBuf {
-    let source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../librax25/tests/c/{program}.c"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/librax25/c/{program}.c"));
     let prefix = env_path("LIBAX25_PREFIX");
     let libax25 = prefix.join("lib");
     let mut libraries = vec![(libax25.as_path(), "ax25")];
@@ -220,13 +219,13 @@ fn answers(mut program: Command) -> String {
 
 #[test]
 fn libax25s_address_functions_give_the_answers_that_librax25s_are_tested_against() {
-    let expected = include_str!("../../../../librax25/tests/c/convert.txt");
+    let expected = include_str!("../../../src/librax25/c/convert.txt");
     assert_eq!(answers_of_libax25_alone("convert"), expected);
 }
 
 #[test]
 fn libax25s_address_functions_depart_from_librax25s_as_the_design_lists() {
-    let expected = include_str!("../../../../librax25/tests/c/convert_departures.libax25.txt");
+    let expected = include_str!("../../../src/librax25/c/convert_departures.libax25.txt");
     assert_eq!(answers_of_libax25_alone("convert_departures"), expected);
 }
 
@@ -251,58 +250,58 @@ fn answers_from_ports_and_interfaces(
 
 #[test]
 fn libax25_answers_from_axports_as_librax25_is_tested_to() {
-    let expected = include_str!("../../../../librax25/tests/c/axports.txt");
+    let expected = include_str!("../../../src/librax25/c/axports.txt");
     assert_eq!(answers_from_ports("axports", "axports"), expected);
 }
 
 #[test]
 fn libax25_answers_from_axports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
     let near = support::Lsockemud::start();
-    let expected = include_str!("../../../../librax25/tests/c/axports.interfaces.txt");
+    let expected = include_str!("../../../src/librax25/c/axports.interfaces.txt");
     assert_eq!(answers_from_ports_and_interfaces(&near, "axports", "axports"), expected);
 }
 
 #[test]
 fn libax25_departs_from_librax25_on_axports_as_the_design_lists() {
-    let expected = include_str!("../../../../librax25/tests/c/axports_departures.libax25.txt");
+    let expected = include_str!("../../../src/librax25/c/axports_departures.libax25.txt");
     assert_eq!(answers_from_ports("axports_departures", "axports"), expected);
 }
 
 #[test]
 fn libax25_answers_from_nrports_as_librax25_is_tested_to() {
-    let expected = include_str!("../../../../librax25/tests/c/nrports.txt");
+    let expected = include_str!("../../../src/librax25/c/nrports.txt");
     assert_eq!(answers_from_ports("nrports", "nrports"), expected);
 }
 
 #[test]
 fn libax25_answers_from_nrports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
     let near = support::Lsockemud::node();
-    let expected = include_str!("../../../../librax25/tests/c/nrports.interfaces.txt");
+    let expected = include_str!("../../../src/librax25/c/nrports.interfaces.txt");
     assert_eq!(answers_from_ports_and_interfaces(&near, "nrports", "nrports"), expected);
 }
 
 #[test]
 fn libax25_departs_from_librax25_on_nrports_as_the_design_lists() {
-    let expected = include_str!("../../../../librax25/tests/c/nrports_departures.libax25.txt");
+    let expected = include_str!("../../../src/librax25/c/nrports_departures.libax25.txt");
     assert_eq!(answers_from_ports("nrports_departures", "nrports"), expected);
 }
 
 #[test]
 fn libax25_answers_from_rsports_as_librax25_is_tested_to() {
-    let expected = include_str!("../../../../librax25/tests/c/rsports.txt");
+    let expected = include_str!("../../../src/librax25/c/rsports.txt");
     assert_eq!(answers_from_ports("rsports", "rsports"), expected);
 }
 
 #[test]
 fn libax25_answers_from_rsports_and_lsockemuds_interfaces_as_librax25_is_tested_to() {
     let near = support::Lsockemud::rose();
-    let expected = include_str!("../../../../librax25/tests/c/rsports.interfaces.txt");
+    let expected = include_str!("../../../src/librax25/c/rsports.interfaces.txt");
     assert_eq!(answers_from_ports_and_interfaces(&near, "rsports", "rsports"), expected);
 }
 
 #[test]
 fn libax25_departs_from_librax25_on_rsports_as_the_design_lists() {
-    let expected = include_str!("../../../../librax25/tests/c/rsports_departures.libax25.txt");
+    let expected = include_str!("../../../src/librax25/c/rsports_departures.libax25.txt");
     assert_eq!(answers_from_ports("rsports_departures", "rsports"), expected);
 }
 

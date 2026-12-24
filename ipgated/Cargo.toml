@@ -34,6 +34,5 @@ libc.workspace = true
 jiff.workspace = true
 proptest.workspace = true
 smoltcp.workspace = true
-tempfile.workspace = true
 testkit.workspace = true
 urf = { path = "../urf", features = ["test-util"] }
