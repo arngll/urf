@@ -1962,7 +1962,6 @@ fn a_spawn_service_names_how_its_program_is_attached() {
     assert_eq!(attached(r#"attach "socket""#), Attach::Socket);
     assert_eq!(attached(r#"attach "pty""#), Attach::Pty { signals: true });
     assert_eq!(attached(r#"attach "pty" signals=#false"#), Attach::Pty { signals: false });
-    assert_eq!(attached(""), Attach::Tty);
     let err =
         parse(r#"services { spawn "TIP" { command "/bin/tip"; attach "serial" } }"#).unwrap_err();
     assert_eq!(
@@ -1975,6 +1974,16 @@ fn a_spawn_service_names_how_its_program_is_attached() {
     assert_eq!(
         err.to_string(),
         "invalid value for spawn \"TIP\" attach: 'tty' (only a pty takes signals=)"
+    );
+}
+
+#[test]
+fn a_spawn_service_that_does_not_say_how_its_program_is_attached_is_refused_with_the_choices() {
+    let err = parse(r#"services { spawn "TIP" { command "/bin/tip"; address ax25 "N7LEM-3" } }"#)
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "missing required parameter: attach in spawn \"TIP\" (\"tty\", \"pty\" or \"socket\")"
     );
 }
 

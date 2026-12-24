@@ -583,6 +583,21 @@ fn stationd_refuses_a_tnc_without_packetds_descriptor_socket_when_a_program_answ
 }
 
 #[test]
+fn stationd_refuses_a_spawn_service_that_does_not_say_how_its_program_is_attached() {
+    let services = "services {\n    spawn \"WX\" {\n        command \"/usr/local/bin/wx\"\n        \
+                    address ax25 \"N7LEM\"\n    }\n}\n";
+    assert_eq!(
+        check_of(services, "    descriptors unix \"/run/packetd/descriptors.sock\"\n"),
+        (
+            Some(1),
+            "Error: Failed to parse config: missing required parameter: \
+             attach in spawn \"WX\" (\"tty\", \"pty\" or \"socket\")\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn a_station_whose_only_address_is_the_ttylink_port_needs_no_descriptor_socket() {
     let ttylink = "ttylink {\n    address ax25 \"N7LEM\"\n    operator {\n        \
                    address tcp \"127.0.0.1\" 9030\n        callsign \"N7LEM\"\n        slots 1\n    }\n}\n";
