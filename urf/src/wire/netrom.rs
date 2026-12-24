@@ -13,8 +13,8 @@ use super::{
     reasons, required, span, wires,
 };
 use crate::codec::netrom::header::Family;
-use crate::types::netrom::Alias;
 use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::types::netrom::{Addresses, Alias};
 use crate::types::{port, station, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
@@ -94,6 +94,12 @@ pub struct Node {
     pub address: station::Id,
     pub alias: Option<Alias>,
     pub own_addresses: BTreeSet<station::Id>,
+}
+
+impl Node {
+    pub fn addresses(&self) -> Addresses {
+        Addresses::new(self.address, self.own_addresses.clone())
+    }
 }
 
 impl TryFrom<v1::netrom::Node> for Node {
@@ -315,6 +321,17 @@ impl Name {
         match self {
             Self::Station { id, .. } | Self::Datagrams { node: id, .. } => Some(*id),
             Self::CallsOnly | Self::AnySsid(_) => None,
+        }
+    }
+
+    pub fn is_at(&self, addresses: &Addresses) -> bool {
+        match self {
+            Self::CallsOnly => true,
+            Self::Station { id, .. } => addresses.contains(*id),
+            Self::AnySsid(callsign) => {
+                addresses.any_matches(station::Pattern { callsign: *callsign, ssid: None })
+            }
+            Self::Datagrams { node, .. } => *node == addresses.node(),
         }
     }
 

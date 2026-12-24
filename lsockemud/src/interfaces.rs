@@ -5,9 +5,8 @@ use std::io;
 
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
-use urf::types::interface;
-use urf::types::{port, station};
-use urf::wire::netrom::Node;
+use urf::types::{interface, port, rose, station};
+use urf::wire::station::Identity;
 
 use crate::config::{self, Address, Addressing};
 use crate::linux::{self, Ifreq, Ioctl, State};
@@ -112,27 +111,60 @@ impl Interfaces {
         Ok(None)
     }
 
-    pub(crate) fn has_netrom(&self) -> bool {
-        self.netrom().next().is_some()
-    }
-
-    pub(crate) fn not_at(&self, node: Option<&Node>) -> Option<(&Interface, station::Id)> {
-        self.netrom().find(|(_, address)| {
-            !node.is_some_and(|node| {
-                node.address == *address || node.own_addresses.contains(address)
-            })
+    pub(crate) fn need_the_stations_addresses(&self) -> bool {
+        self.0.iter().any(|interface| match interface.addressing {
+            Addressing::Netrom { .. } | Addressing::Rose { .. } => true,
+            Addressing::Ax25 { .. } => false,
         })
     }
 
-    fn netrom(&self) -> impl Iterator<Item = (&Interface, station::Id)> {
-        self.0.iter().filter_map(|interface| match interface.addressing {
-            Addressing::Netrom { id, .. } => Some((interface, id)),
-            Addressing::Ax25 { .. } | Addressing::Rose { .. } => None,
-        })
+    pub(crate) fn elsewhere(&self, station: &Identity) -> Option<Elsewhere<'_>> {
+        self.0.iter().find_map(|interface| interface.elsewhere(station))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Elsewhere<'a> {
+    Netrom(&'a interface::Name, station::Id),
+    Rose(&'a interface::Name, rose::Address),
+}
+
+impl fmt::Display for Elsewhere<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Netrom(name, address) => write!(
+                f,
+                "interface {name} has the NET/ROM address {address}, which is not one of the \
+                 station's; add `own_address \"{address}\"` to the `netrom` block of the \
+                 station's configuration"
+            ),
+            Self::Rose(name, address) => write!(
+                f,
+                "interface {name} has the ROSE address {address}, which is not one of the \
+                 station's; add `address \"{address}\"` to the `rose` block of the station's \
+                 configuration"
+            ),
+        }
     }
 }
 
 impl Interface {
+    fn elsewhere(&self, station: &Identity) -> Option<Elsewhere<'_>> {
+        match self.addressing {
+            Addressing::Ax25 { .. } => None,
+            Addressing::Netrom { id, .. } => {
+                let node = station.netrom.as_ref();
+                let here = node.is_some_and(|node| node.addresses().contains(id));
+                (!here).then_some(Elsewhere::Netrom(&self.name, id))
+            }
+            Addressing::Rose { address, .. } => {
+                let node = station.rose.as_ref();
+                let here = node.is_some_and(|node| node.is_at(address));
+                (!here).then_some(Elsewhere::Rose(&self.name, address))
+            }
+        }
+    }
+
     pub(crate) fn state(&self, ports: &Ports) -> State {
         match (ports, &self.addressing) {
             (Ports::OutOfReach, _) => State::Down,

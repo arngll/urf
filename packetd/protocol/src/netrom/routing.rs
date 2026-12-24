@@ -29,8 +29,7 @@
 //!
 //! A node's applications are IDs it answers to itself: each is
 //! advertised as a destination reached through the node, at the
-//! quality the node chose for it (255 is how LinBPQ says "mine"),
-//! and a frame for one is for this node.
+//! quality the node chose for it (255 is how LinBPQ says "mine").
 //!
 //! INP3 routes live beside the NET/ROM ones: a destination keeps up
 //! to three by target time and hops, learned from RIFs off neighbors
@@ -56,8 +55,8 @@ use std::time::Duration;
 
 use urf::codec::netrom::frame::Frame;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
-use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Obsolescence, Quality};
+use urf::types::netrom::{Addresses, Alias};
 use urf::types::station;
 
 use super::inp3::{Metric, Rif, Rip, RipOption};
@@ -521,7 +520,7 @@ pub struct Table<P> {
     /// Callsigns this node answers to itself, with their aliases and
     /// the quality each is advertised at.
     applications: BTreeMap<(station::Id, Alias), Quality>,
-    own_addresses: BTreeSet<station::Id>,
+    addresses: Addresses,
     gone: BTreeSet<station::Id>,
     /// This node's own entry, or an application's, has changed since
     /// the neighbors were last told what is new.
@@ -531,12 +530,13 @@ pub struct Table<P> {
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// An empty table for the node `params` describes.
     pub fn new(params: Params) -> Self {
+        let addresses = Addresses::new(params.node, BTreeSet::new());
         Self {
             params,
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
             applications: BTreeMap::new(),
-            own_addresses: BTreeSet::new(),
+            addresses,
             gone: BTreeSet::new(),
             own_new: false,
         }
@@ -547,7 +547,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     pub fn own_are(&mut self, own_addresses: BTreeSet<station::Id>) {
-        self.own_addresses = own_addresses;
+        self.addresses = Addresses::new(self.params.node, own_addresses);
         self.drop_routes_to_ourselves();
     }
 
@@ -597,16 +597,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// Whether a frame for `callsign` is for this node.
-    pub fn is_local(&self, callsign: station::Id) -> bool {
-        self.is_our_own(callsign) || self.aliases_of(callsign).next().is_some()
-    }
-
     pub fn is_our_own(&self, callsign: station::Id) -> bool {
-        callsign == self.params.node || self.own_addresses.contains(&callsign)
+        self.addresses.contains(callsign)
     }
 
     fn make_destination(&mut self, id: station::Id) -> Option<&mut Destination<P>> {
-        if self.is_local(id) {
+        if self.is_our_own(id) {
             return None;
         }
         reach(&mut self.destinations, id, self.params.max_destinations, &mut self.gone)
@@ -710,7 +706,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// makes sure a node that spoke to us can be answered.  A locked
     /// destination is left as configured.
     pub fn learn(&mut self, node: station::Id, via: Via<P>, port: Port) {
-        if via.id == self.params.node || self.is_local(node) {
+        if via.id == self.params.node || self.is_our_own(node) {
             return;
         }
         let neighbor =
@@ -742,7 +738,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 self.heard_of_ourselves(from, entry);
                 continue;
             }
-            if self.is_local(entry.destination) {
+            if self.is_our_own(entry.destination) {
                 // Ours: what others say of the way to it is not a
                 // route we take.
                 continue;
@@ -860,7 +856,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             best_neighbor: self.params.node,
             quality: Some(quality),
         });
-        let learned = self.destinations.values().filter(|d| !self.is_local(d.id));
+        let learned = self.destinations.values().filter(|d| !self.is_our_own(d.id));
         let ways =
             learned.filter_map(|d| self.way_told(d, port).map(|(via, worth)| (d, via, worth)));
         let learned = ways.flat_map(|(d, via, quality)| {
@@ -898,7 +894,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let origin = frame.network.origin().id();
         let destination = frame.network.destination().id();
         self.make_destination(origin);
-        if self.is_local(destination) {
+        if self.is_our_own(destination) {
             return Routed::Local(frame);
         }
         let Some(frame) = frame.forwarded() else {
@@ -991,7 +987,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             return;
         };
         for rip in &rif.rips {
-            if self.is_local(rip.node) {
+            if self.is_our_own(rip.node) {
                 continue;
             }
             if rip.metric == Metric::Unreachable {

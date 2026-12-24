@@ -55,6 +55,7 @@ pub fn code(reason: ErrorReason) -> Code {
         | ErrorReason::AlreadyOpen
         | ErrorReason::StaleInstance
         | ErrorReason::NotConfigured
+        | ErrorReason::AddressNotAvailable
         | ErrorReason::NeighborInUse => Code::FailedPrecondition,
         ErrorReason::UnknownDescriptor
         | ErrorReason::Ended

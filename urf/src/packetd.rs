@@ -226,14 +226,20 @@ fn retrying() -> Backoff {
     Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
 }
 
-pub fn identity(config: &config::Config) -> Option<Identity> {
+pub fn identity(config: &config::Config, listeners: &Listeners) -> Option<Identity> {
     let named = config.netrom.is_some()
         || config.rose.is_some()
         || config.arngll.is_some()
         || !config.ports.is_empty();
-    named.then(|| {
-        Identity::new(config.netrom.as_ref(), config.rose.as_ref(), config.arngll, &config.ports)
-    })
+    if !named {
+        return None;
+    }
+    let mut identity =
+        Identity::new(config.netrom.as_ref(), config.rose.as_ref(), config.arngll, &config.ports);
+    if let Some(node) = &mut identity.station.netrom {
+        listeners.give_their_addresses_to(node);
+    }
+    Some(identity)
 }
 
 pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {

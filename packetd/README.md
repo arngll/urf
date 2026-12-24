@@ -105,6 +105,12 @@ station that does not run stationd, `packetctl apply` and then
 `packetctl up` do the same.  `docs/packetd/packetctl.md` describes those
 commands and their file.
 
+The identity is also where the station's NET/ROM and ROSE addresses come
+from.  A program can bind a NET/ROM or ROSE endpoint only at one of
+them, so an address that a program other than stationd uses is listed in
+the station's configuration, as an `own_address` in the `netrom` block or
+an `address` in the `rose` block.
+
 Whoever may connect to the control socket may reconfigure the station.
 packetd creates both sockets with the permissions its umask gives, so
 put them in different directories, and let only stationd's account and

@@ -71,7 +71,7 @@ fn packetd(
         sc.netrom.as_ref().map(|netrom| &netrom.id),
         destinations,
     );
-    let identity = urf::packetd::identity(sc);
+    let identity = urf::packetd::identity(sc, &listeners);
     let PacketdSockets { control, clients } = sockets;
     let protocol =
         urf::packetd::Protocol::bring_up(control, clients, listeners, identity, monitor.clone());

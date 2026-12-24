@@ -47,6 +47,11 @@ impl Listeners {
         Self { node: *node, ax25, netrom }
     }
 
+    pub(super) fn give_their_addresses_to(&self, node: &mut netrom::Node) {
+        let further = self.netrom.keys().filter(|&&address| address != node.address);
+        node.own_addresses.extend(further);
+    }
+
     pub(super) fn ax25(&self, offered: &Offered) -> Vec<ax25::Name> {
         self.ax25
             .iter()
@@ -130,7 +135,9 @@ pub(super) async fn answer(
 ) {
     let mut endpoints = JoinSet::new();
     answer_at::<Ax25>(&mut endpoints, &at, listeners.ax25(&offered), Some(&opening));
-    answer_at::<Netrom>(&mut endpoints, &at, listeners.netrom(), Some(&opening));
+    if identity.is_none_or(|identity| identity.station.netrom.is_some()) {
+        answer_at::<Netrom>(&mut endpoints, &at, listeners.netrom(), Some(&opening));
+    }
     if let Some(identity) = identity {
         let names = identity.station.rose.as_ref().map(|node| listeners.rose(node));
         answer_at::<Rose>(&mut endpoints, &at, names.unwrap_or_default(), Some(&opening));

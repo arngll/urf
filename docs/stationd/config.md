@@ -201,16 +201,24 @@ nothing answers it over NET/ROM.
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
-| `netrom.own_address` | station ID, repeats | none | A further NET/ROM address that is the station's own, besides `netrom.id`: packetd takes no route to it from a neighbor. |
+| `netrom.own_address` | station ID, repeats | none | A further NET/ROM address that is the station's own, besides `netrom.id`, for a program other than stationd, such as a NET/ROM interface of lsockemud's.  packetd lets programs bind only the station's addresses, and takes no route to one from a neighbor.  stationd adds the addresses of its own services itself. |
 | `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`. |
 
 If the configuration names any of `netrom`, `rose`, `arngll` or `port`,
 stationd gives packetd the station's identity and static routes, at boot
 and again after packetd restarts.  It uses `Configure` and the
 `Neighbor*` and `Route*` operations of `Control` (packet-api.md, "The
-Station").  The NET/ROM node gets `netrom.id` and `netrom.alias`, and
-the static routes named here replace any that packetd had.  Otherwise
-packetd's identity is left to `packetctl`.
+Station").  The NET/ROM node gets `netrom.id`, `netrom.alias` and every
+`netrom.own_address`, together with the address of each service that has
+an `address netrom` line, and the static routes named here replace any
+that packetd had.  If the configuration names some of these blocks but
+not `netrom`, the station has no NET/ROM node and stationd answers no
+NET/ROM calls.
+
+If it names none of them, packetd's identity is left to `packetctl`.
+The operator then lists the address of each service that has an `address
+netrom` line as an `own_address` in packetctl's file, and stationd keeps
+trying to bind an address until packetd has it.
 
 ## `rose` (stationd)
 

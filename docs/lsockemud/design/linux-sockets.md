@@ -929,18 +929,24 @@ The kernel took no route to an address that one of its own NET/ROM
 interfaces had, whether or not a program was listening there.  packetd
 does the same for the addresses in the station's configuration, and only
 for those, so an interface at any other address would lose its calls to
-whatever route a neighbor offered.  When its configuration gives it a
-NET/ROM interface, lsockemud therefore reads the station's configuration
-from packetd before it opens the service socket.  If the address of an
+whatever route a neighbor offered.  packetd also refuses to bind a
+NET/ROM or ROSE endpoint at any other address, so no program could use
+such an interface.  When its configuration gives it a NET/ROM or a ROSE
+interface, lsockemud therefore reads the station's configuration from
+packetd before it opens the service socket.  If the address of an
 interface is not among the station's, lsockemud refuses to run.  The
-error names the interface and its address, and the `own_address` line to
-add to the `netrom` block of the station's configuration.
+error names the interface, its address, and the line to add to the
+station's configuration: an `own_address` in the `netrom` block, or an
+`address` in the `rose` block.  lsockemud adds no address itself and
+never sends `Configure`.
 
 Whatever configures packetd has to do so before lsockemud starts.  While
 packetd cannot be reached lsockemud waits for it, but it refuses to run
-if packetd has no NET/ROM node yet.  It does not look at the station's
-configuration again after that.  `--check` does not ask packetd, and so
-does not find such an address.
+if packetd does not have the addresses yet.  It does not look at the
+station's configuration again after that.  If an address is taken from
+the station later, packetd refuses the next `bind` of it and the program
+gets `EADDRNOTAVAIL`.  `--check` does not ask packetd, and so does not
+find such an address.
 
 `user` associates a user id with an address, as `axparms --assoc` did; a
 callsign alone is the address with SSID 0.  The kernel replaced the
@@ -1776,7 +1782,7 @@ and the callsign, and neighbor `00000`.
 | `config` | The configuration above, parsed into types that cannot hold an invalid interface or neighbor |
 | `linux` | The kernel's side of the interface without IO: the `sockaddr` forms of each family read from bytes and written as them, the octets of a frame on a packet socket, the option and ioctl structures, the `errno` each failure becomes, the text of each `/proc/net` file |
 | `associations` | The table of associations and the policy for users with none, which `bind`, the ioctls and `ax25_calls` share under one lock |
-| `interfaces` | The interfaces, each with its MTU: by name, by index, by address; and which of them has a NET/ROM address the station is not configured with |
+| `interfaces` | The interfaces, each with its MTU: by name, by index, by address; and which of them has a NET/ROM or ROSE address the station is not configured with |
 | `socket` | One socket's state without IO, for each family and type: what each request does to it and what it answers |
 | `names` | The endpoints lsockemud holds, each with the sockets bound to it, and which socket receives a call or a frame |
 | `circuit` | The task of a socket that carries circuits, written once for AX.25, NET/ROM and ROSE: holding the name its use needs, placing a call, listening and answering, holding a call still ringing, and carrying packets, qualified data among them, between the pair and the circuit |

@@ -85,18 +85,14 @@ async fn at_the_stations_addresses(
     interfaces: &Interfaces,
     mut packetd: watch::Receiver<Option<packet::Handle>>,
 ) -> anyhow::Result<()> {
-    if !interfaces.has_netrom() {
+    if !interfaces.need_the_stations_addresses() {
         return Ok(());
     }
     let packetd = packetd.wait_for(Option::is_some).await?.clone().context("attaching packetd")?;
     let configuration =
         packetd.configuration().await.context("reading the station's configuration")?;
-    if let Some((interface, address)) = interfaces.not_at(configuration.identity.netrom.as_ref()) {
-        anyhow::bail!(
-            "interface {} has the NET/ROM address {address}, which is not one of the station's; \
-             add `own_address \"{address}\"` to the `netrom` block of the station's configuration",
-            interface.name
-        );
+    if let Some(elsewhere) = interfaces.elsewhere(&configuration.identity) {
+        anyhow::bail!("{elsewhere}");
     }
     Ok(())
 }

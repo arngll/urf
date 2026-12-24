@@ -470,7 +470,6 @@ pub(crate) struct Router {
     links: Links<Option<Probe>>,
     measured: BTreeSet<Via<port::Num>>,
     served: BTreeMap<CircuitId, Served>,
-    answered_at: BTreeMap<CircuitId, station::Id>,
     first_hops: BTreeMap<CircuitId, Via<port::Num>>,
     holding: served::Holding<CircuitId, (), Setting>,
     timers: Timers<Timer>,
@@ -549,7 +548,6 @@ impl Router {
             links,
             measured,
             served: BTreeMap::new(),
-            answered_at: BTreeMap::new(),
             first_hops: BTreeMap::new(),
             holding: served::Holding::default(),
             timers,
@@ -746,10 +744,6 @@ impl Router {
     }
 
     fn route(&mut self, via: Via<port::Num>, frame: Frame) {
-        if self.answers_at(frame.network.destination().id()) {
-            self.on_local(via, &frame);
-            return;
-        }
         match self.table.route(frame) {
             Routed::Local(frame) => self.on_local(via, &frame),
             Routed::Forward { via: next, frame } => {
@@ -1146,7 +1140,7 @@ impl Router {
         let params = tuned(&self.params, &call.settings);
         let origin = self.origin(call.from);
         let reached = Reached { node, origin, window: params.window };
-        if first_hop.is_none() && self.is_here(node) {
+        if first_hop.is_none() && self.table.is_our_own(node) {
             info!(%node, %user, "a circuit to ourselves, over the loopback");
             self.hand_over(reached, user, session, call.settings.clone());
             return Ok(reached);
@@ -1198,17 +1192,6 @@ impl Router {
         };
         let here = || self.table.advertised_here(alias).filter(|_| through.is_none());
         here().or_else(|| self.table.advertising(alias, through)).ok_or(NotPlaced::NoRoute)
-    }
-
-    fn is_here(&self, node: station::Id) -> bool {
-        // A callsign this node answers at has no hop and needs
-        // none: the circuit is served here rather than asked
-        // of a neighbor who would only send it back.  The
-        // table knows what this node advertises; the switch
-        // knows everything the station is called, including a
-        // service that answers on no advertised alias.
-        self.table.is_local(node)
-            || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
     }
 
     fn hand_over(
@@ -1450,13 +1433,8 @@ impl Router {
         let in_use = self.circuits.iter().any(|c| c.remote_node() == remote);
         self.table.set_active(remote, in_use);
         if self.circuits.get(id).is_none() {
-            self.answered_at.remove(&id);
             self.first_hops.remove(&id);
         }
-    }
-
-    fn answers_at(&self, callsign: station::Id) -> bool {
-        self.answered_at.values().any(|&at| at == callsign)
     }
 
     /// Offer a node's request to the listeners: taken, it is accepted;
@@ -1477,14 +1455,9 @@ impl Router {
             through: self.links.key(via),
             held,
         };
-        match self.switch.listeners().offer(call) {
-            Ok(()) => {
-                self.answered_at.insert(id, dialled);
-            }
-            Err(why) => {
-                info!(%node, %user, %dialled, ?why, "nobody listens for the circuit");
-                self.not_taken(id, why);
-            }
+        if let Err(why) = self.switch.listeners().offer(call) {
+            info!(%node, %user, %dialled, ?why, "nobody listens for the circuit");
+            self.not_taken(id, why);
         }
     }
 
@@ -1502,17 +1475,13 @@ impl Router {
                 served::Answer::Accept(id, (), reply, settings) => {
                     reply.send(self.accept_held(id, &settings));
                 }
-                served::Answer::Refuse(id, (), _) => {
-                    self.answered_at.remove(&id);
-                    self.drive(id, Circuit::refuse);
-                }
+                served::Answer::Refuse(id, (), _) => self.drive(id, Circuit::refuse),
             }
         }
     }
 
     fn accept_held(&mut self, id: CircuitId, settings: &[Setting]) -> Option<session::Session> {
         if !self.circuits.get(id).is_some_and(Circuit::awaits_accept) {
-            self.answered_at.remove(&id);
             return None;
         }
         let (attachment, session) = session::attach();

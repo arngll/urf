@@ -2,9 +2,11 @@
 
 //! NET/ROM types: node aliases and route quality.
 
+mod addresses;
 pub(crate) mod alias;
 pub mod routing;
 
+pub use addresses::Addresses;
 pub use alias::{Alias, InvalidAlias};
 
 pub fn label(id: &crate::types::station::Id, alias: Option<&Alias>) -> String {

@@ -2,6 +2,7 @@
 
 use crate::config::services::{Address, ServicesConfig, TcpBinding};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
+use crate::packet::identity::Netrom;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -29,10 +30,7 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
 
 fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
-    out.extend(sc.netrom.as_ref().map(|netrom| match netrom.alias {
-        Some(alias) => format!("netrom: {} alias {alias}", netrom.id),
-        None => format!("netrom: {}", netrom.id),
-    }));
+    out.extend(sc.netrom.as_ref().map(netrom_line));
     out.push(match &sc.tnc {
         Some(TncConfig { control: Some(control), address }) => {
             format!("tnc: {address}, configured at {control}")
@@ -51,6 +49,20 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     }
     out.extend(password_hash(&sc.station.password_hash));
     out
+}
+
+fn netrom_line(netrom: &Netrom) -> String {
+    let mut line = format!("netrom: {}", netrom.id);
+    if let Some(alias) = netrom.alias {
+        line.push_str(&format!(" alias {alias}"));
+    }
+    if !netrom.own_addresses.is_empty() {
+        line.push_str(" own");
+    }
+    for address in &netrom.own_addresses {
+        line.push_str(&format!(" {address}"));
+    }
+    line
 }
 
 fn password_hash(params: &argon2::Params) -> Option<String> {
@@ -245,11 +257,7 @@ netrom {
         );
         assert_eq!(
             got,
-            [
-                "station: KZ2X",
-                "netrom: KZ2X-3 alias KZNODE own KZ2X-5 KZ2X-6",
-                "tnc: not attached"
-            ]
+            ["station: KZ2X", "netrom: KZ2X-3 alias KZNODE own KZ2X-5 KZ2X-6", "tnc: not attached"]
         );
     }
 

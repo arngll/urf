@@ -323,7 +323,18 @@ The station's NET/ROM addresses come from its configuration alone.  In
 Linux they are what `nrattach` gave the interfaces, and in LinBPQ what
 its configuration file lists.  A socket's `bind`, like `t_bind` in XTI,
 selects an address that exists and never creates one.  `Bind` works the
-same way (2026-12-23).
+same way, for NET/ROM and for ROSE: it refuses an address the identity
+does not give with `ADDRESS_NOT_AVAILABLE`, as `bind` answers
+`EADDRNOTAVAIL` (2026-12-23).  If binding could add an address, the
+station's addresses would change as its programs came and went, and the
+node would take or refuse a route according to which of them happened to
+be running.
+
+An address that a later identity takes away closes the endpoints that
+name it.  An endpoint left open there would look sound to its client and
+never hear another call.  Ending its `Listen` with a reason tells the
+client what happened, and a client that binds again is refused for the
+same reason until the address is back.
 
 The modem can change modulation and framing for every frame, but a
 circuit keeps the mode it was set up in (LM4).  There are several
@@ -385,7 +396,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Telnet and SSH | Not part of the interface; stationd answers them itself (2026-10-16). |
 | INP3 | A NET/ROM routing method ("Protocol Notes"). |
 | Retention | None.  A circuit that closes before its client has attached keeps what arrived, and its cause, for that one attachment (LC7; 2026-12-16). |
-| Station callsigns | The implementation knows none of its own; each comes from `Bind`, `Configure`, or a neighbor or route (SI1). |
+| Station callsigns | The implementation knows none of its own; an AX.25 or ARNGLL address comes from `Bind` or `Configure`, a NET/ROM or ROSE address from `Configure` alone, and the rest from a neighbor or route (SI1). |
 | Station identity | A declarative, station-owned `Configure`; dispatch DP1 to DP4; PID dispatch and shared links (SI1, DP1 to DP9). |
 | Implementation configuration | Holds no address or route; those come from the station surface (SI1, SI2; 2026-10-16). |
 | Monitor `heard` | Kept ("Monitoring"). |
@@ -398,7 +409,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Objects | Full typestate: `Endpoint`, `Dialed`, `Ringing`, `Circuit`, each typed by protocol (DS1; 2026-10-19). |
 | Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, and `Connect` (2026-12-16); `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
-| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address bound here is already this station's (BN1; 2026-12-21). |
+| Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19); a ROSE endpoint may name its X.121 address alone and takes the callsigns there no other endpoint names, since a call for an address of the station's is already this station's (BN1; 2026-12-21). |
 | Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
 | Unconnected packets | Sent explicitly by `SendPkt`, from an endpoint or an address no other client holds; always one frame; never looped back; link-local (BN4, BN5; 2026-10-19). |
 | Raw transmit | From an endpoint whose address is the source or a repeated digipeater (BN3). |
@@ -544,9 +555,12 @@ completes in order, because the far end was promised that.
 the identity's alias cannot be advertised by an endpoint, nor any alias
 by an endpoint whose SSID is open.
 
-**Configuration in any order (SI1, RT1).**  A station's programs start
-in no particular order, so a route or an endpoint for a protocol that is
-not yet running is accepted, and takes effect when the protocol starts.
+**Configuration in any order (SI1, RT1).**  A route for a protocol that
+is not yet running is accepted, and takes effect when the protocol
+starts.  A NET/ROM or ROSE endpoint is not, because until there is an
+identity the station has no address of that protocol to bind.  The
+program that administers the station sets the identity before clients are
+served, so a client that comes up in the usual order does not meet this.
 
 **When a shared link ends (DP8).**  Layer 3 uses a link only while a
 circuit's traffic rides it or routing keeps it up.  If having once

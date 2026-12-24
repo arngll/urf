@@ -491,21 +491,29 @@ index and id.  An endpoint that lists families advertises no alias,
 receives datagrams of those families, and receives no calls.  The
 families 0x00 0x00 and 0x00 0x01 are reserved for the provider.
 
-Binding a NET/ROM endpoint does not make its address one of the
-station's own.  Those are the addresses the station's identity gives the
-NET/ROM node ("Identity"), and an endpoint should be bound at one of
-them.
+The station's NET/ROM addresses come from its identity ("Identity"), and
+`Bind` chooses among them without adding to them.  An endpoint that
+names a whole address must name one of the station's, and one that leaves
+the SSID open needs at least one of the station's addresses to have its
+callsign.  A name that meets neither condition is refused with
+`ADDRESS_NOT_AVAILABLE`.  An endpoint that lists families must name the
+address of the node itself, because the provider sends datagrams from
+that address; one that names a further address of the station's is
+`MALFORMED`.
 
 A client that only places NET/ROM calls needs no address, and may bind
-an endpoint whose name leaves the station out.  Such an endpoint has
-nothing at which a call or a datagram could arrive, so `Listen` on it is
-refused with `MALFORMED`, and it may not name aliases or list families.
-Any number of clients may each have one or more of them.
+an endpoint whose name leaves the station out.  Such an endpoint holds
+no name, so any number of clients may each have one or more of them.  It
+has nothing at which a call or a datagram could arrive, so `Listen` on it
+is refused with `MALFORMED`, and it may not name aliases or list
+families.
 
 A ROSE endpoint names an X.121 address and an AX.25 address, which is
 the callsign called there.  It may list identifiers, each only once.  An
 identifier is the first octet of a call's call user data, and the
-endpoint receives the calls that carry one of those it lists.
+endpoint receives the calls that carry one of those it lists.  The X.121
+address must be one that the station's identity gives its ROSE node, and
+a name with any other is refused with `ADDRESS_NOT_AVAILABLE`.
 
 A ROSE endpoint may instead name the X.121 address alone.  It then
 stands for every callsign at that address that no other endpoint names,
@@ -522,8 +530,8 @@ Only a ROSE endpoint can leave out the callsign.  There is no AX.25,
 NET/ROM or ARNGLL endpoint for every callsign at once, because on a
 shared channel that would mean answering other stations' calls.  ROSE is
 different because a call names an X.121 address before any callsign.  A
-call that arrives for an address bound here is already this station's to
-answer or refuse, whatever callsign it names.  (BN1)
+call that arrives for one of the station's X.121 addresses is already
+this station's to answer or refuse, whatever callsign it names.  (BN1)
 
 A name belongs to one client at a time, and a second client that tries
 to bind a name already held is refused with `IN_USE`.  A client may bind
@@ -572,9 +580,19 @@ digipeater does not make the provider answer calls addressed to it.  As
 with any other name, a second client that tries to bind an address
 already held as a digipeater is refused with `IN_USE`.  (DG1)
 
-A name may be bound before the station's identity is configured.  A
-NET/ROM or ROSE endpoint bound that early takes effect when its protocol
-starts.
+An AX.25 or ARNGLL name may be bound before the station's identity is
+configured.  A NET/ROM or ROSE endpoint cannot be, even one that names
+no address: until the identity names a node of its protocol, `Bind` is
+refused with `NOT_CONFIGURED`.
+
+If a later identity takes away the address that a NET/ROM or ROSE
+endpoint names, the provider closes the endpoint.  Its `Listen` stream
+delivers what is left, including an `Abandoned` for each call that was
+ringing, and then ends with the status `ADDRESS_NOT_AVAILABLE`.  An
+endpoint that leaves its SSID open is closed when the last of the
+station's addresses with its callsign is taken away, and one that lists
+families when its address is no longer the node's.  An endpoint that
+names no address is never closed for this reason.
 
 Once a name is bound, a call placed at this station to that name reaches
 the endpoint directly, without going over the air.
@@ -729,10 +747,11 @@ endpoint that names its SSID, the request must not.
 
 A NET/ROM call has a user and a node at each end.  The request names the
 user the call is placed for, and a request that names none is malformed.
-If the endpoint names one of the station's own NET/ROM addresses in full,
-the call comes from that address.  Otherwise it comes from the address of
-the station's NET/ROM node.  An endpoint that lists families places no
-calls.
+The user need not be one of the station's addresses, and nothing is bound
+at it.  If the endpoint names a whole address, the call comes from that
+address.  If it leaves the SSID open or names no address, the call comes
+from the address of the station's NET/ROM node.  An endpoint that lists
+families places no calls.
 
 A ROSE call can come only from an X.121 address that the station's
 identity gives it.  It can come only from an endpoint that names a
@@ -1225,10 +1244,11 @@ A dialed call fails when the protocol gives up, and is abandoned when
 its `Connect` stream or its client ends.  A ringing call is rejected
 when its answer time runs out or its endpoint is released, and it ends
 when the caller gives up.  An endpoint is released when its `Listen`
-stream ends, when it is closed, or when its client ends.  A client ends
-when its `Register` stream does, or when the provider stops.  The
-provider acts on the end of a stream or of a client at once, and allows
-no time for the client to come back.
+stream ends, when it is closed, when a later identity takes its address
+away, or when its client ends.  A client ends when its `Register` stream
+does, or when the provider stops.  The provider acts on the end of a
+stream or of a client at once, and allows no time for the client to come
+back.
 
 Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
@@ -1283,8 +1303,12 @@ neighbors or routes.
 ### Identity
 
 The provider has no address of its own.  Every name it answers to, sends
-from or relays for comes from a client's `Bind`, from the station's
-identity, or from the neighbors and routes the station configures.
+from or relays for is given to it.  An AX.25 name may come from a
+client's `Bind`, because a station may use on a channel any callsign it
+is entitled to, and an ARNGLL address comes from there too.  The
+station's NET/ROM and ROSE addresses come from its identity and from
+nowhere else.  The rest comes from the identity and from the neighbors
+and routes the station configures.
 
 The station's identity is set with `Configure`.  It names the NET/ROM
 node, by address and alias, with any further NET/ROM addresses that are
@@ -1294,8 +1318,8 @@ far ends it exchanges calls with; the station's ARNGLL address; and, for
 each port, its address and the addresses it repeats frames for as a
 digipeater.  Each part is optional, and a protocol whose part is missing
 does not run.  Until the identity names a NET/ROM node, for example, the
-provider sends no NODES broadcasts and refuses NET/ROM calls with
-`NOT_CONFIGURED`.
+provider sends no NODES broadcasts and refuses NET/ROM endpoints and
+calls with `NOT_CONFIGURED`.
 
 An identity is malformed if it gives a port twice, or if its ROSE node
 has no X.121 address.  It is also malformed if it names a NET/ROM node
@@ -1314,9 +1338,12 @@ Changing the NET/ROM or ROSE part restarts that protocol, which ends its
 circuits, and its dialed and ringing calls, with the reason `STOPPING`.
 There are two exceptions, one in each part.
 
-The first is the NET/ROM node's list of further addresses.  Circuits do
-not depend on it, so a `Configure` that changes nothing else in the
-NET/ROM node replaces the list and ends no circuit.
+The first is an addition to the NET/ROM node's list of further
+addresses.  No circuit depends on an address the station did not have, so
+a `Configure` that adds addresses to the list, and changes nothing else
+in the NET/ROM node, ends no circuit.  Taking an address off the list
+does end them, like any other change to the node, since a circuit may be
+using that address.
 
 The second is the ROSE node's table of far-end options.  A circuit reads
 its options from the table when it is set up and does not consult it
@@ -1341,17 +1368,18 @@ same reason a neighbor cannot offer a way there: the provider ignores
 what a NODES broadcast or a RIF says of the address, and when an address
 is added to the list it forgets any route to it that it had learned.
 Once the address is taken off the list, the provider learns routes to it
-again.  None of this depends on whether a client has bound an endpoint
-there.
+again.  A frame sent to any other address is not for this station.  None
+of this depends on whether a client has bound an endpoint there.
 
 A further address in the list belongs to no client and conflicts with
-nothing, so any client may bind an endpoint at it.  A call to one that no
-endpoint holds is refused.  Listing an address does not announce it.
-Neighbors are told of it only through the aliases an endpoint advertises,
-while its client listens.  The list may include the node's own address,
-or give an address twice, and neither has any effect.  Unlike the node's
-address, a further address need not belong to any port, since neighbors
-reach it through the node.
+nothing, so any client may bind an endpoint at it.  A call to one of the
+station's NET/ROM or ROSE addresses that no endpoint holds is refused.
+Listing an address does not announce it.  Neighbors are told of it only
+through the aliases an endpoint advertises, while its client listens.
+The list may include the node's own address, or give an address twice,
+and neither has any effect.  Unlike the node's address, a further
+address need not belong to any port, since neighbors reach it through
+the node.
 
 The ROSE node's far-end options are for a ROSE implementation that is
 several nodes beyond any neighbor.  Each entry of the table is an
@@ -1600,7 +1628,8 @@ is `packet.v1`, are these:
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
 | | `ALREADY_OPEN` | Opens a stream on an object that has had one |
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
-| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run, or a ROSE address it does not name, or asks a provider to serve clients that has no place to serve them |
+| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not configure, or asks a provider to serve clients that has no place to serve them |
+| | `ADDRESS_NOT_AVAILABLE` | Binds or uses a NET/ROM or ROSE address that is not one of the station's; also ends the `Listen` stream of an endpoint whose address a later identity takes away |
 | | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |

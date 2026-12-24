@@ -8,6 +8,7 @@ use urf::wire::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Local, Malformed, Via, ax25, netrom, rose, status};
 
+use super::addresses::not_configured;
 use super::{Service, not_offered, stopping};
 use crate::api::Number;
 use crate::api::dialing::{NotPlaced, Placed, Placing};
@@ -28,11 +29,6 @@ pub(super) struct From<'a, P: Protocol> {
 
 fn ready<P: Rings>(placed: Result<Placed<P>, NotPlaced>) -> Placing<P> {
     Box::pin(std::future::ready(placed))
-}
-
-fn not_configured(protocol: &str) -> Status {
-    let why = format!("the station's identity names no {protocol} node");
-    status::refused(ErrorReason::NotConfigured, why)
 }
 
 fn several_ports(field: &str) -> Status {
@@ -269,14 +265,8 @@ impl Service {
         &self,
         address: urf::types::rose::Address,
     ) -> Result<(crate::rose::Handle, RoseNode), Status> {
-        let (_, identity) = self.0.stack.configuration();
-        let (Some(thread), Some(node)) = (self.0.stack.rose(), identity.rose) else {
-            return Err(not_configured("ROSE"));
-        };
-        if node.address != address && !node.coverage.contains(&address) {
-            let why = format!("the station has no ROSE address {address}");
-            return Err(status::refused(ErrorReason::NotConfigured, why));
-        }
+        let node = self.rose_node_at(address)?;
+        let thread = self.0.stack.rose().ok_or_else(|| not_configured("ROSE"))?;
         Ok((thread, node))
     }
 

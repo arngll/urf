@@ -354,7 +354,7 @@ fn errno_of_reason(reason: ErrorReason) -> Errno {
         R::Unspecified | R::NotAttachedFirst | R::AlreadyOpen | R::ConfigurationChanged => {
             Errno::PROTO
         }
-        R::NoSuchPort | R::SourceNotBound => Errno::ADDRNOTAVAIL,
+        R::NoSuchPort | R::SourceNotBound | R::AddressNotAvailable => Errno::ADDRNOTAVAIL,
         R::InUse | R::AliasInUse => Errno::ADDRINUSE,
         R::NotRegistered | R::StaleInstance | R::NotConfigured | R::Stopping => Errno::NETDOWN,
         R::UnknownDescriptor | R::Ended => Errno::NOTCONN,

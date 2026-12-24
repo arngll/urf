@@ -1449,8 +1449,7 @@ impl Rose {
                 return;
             }
         };
-        let bound = self.serves(facilities.called.address, facilities.called.call);
-        if !bound && !self.takes_calls_for(facilities.called.address) {
+        if !self.takes_calls_for(facilities.called.address) {
             self.switch_call(key, dest, src, &facilities, raw);
             return;
         }
@@ -1938,8 +1937,8 @@ impl Rose {
     fn place(&mut self, placing: Placing, attachment: Attachment) {
         let Station { address: dst, ax25: called } = placing.called;
         let Station { address, ax25: user } = placing.calling;
-        let bound = self.serves(dst, Some(called));
-        if bound || self.takes_calls_for(dst) {
+        if self.takes_calls_for(dst) {
+            let bound = self.serves(dst, Some(called));
             match self.user_port.filter(|_| !bound) {
                 Some(port) => self.call_user_here(port, placing, attachment),
                 None => self.over_the_loopback(placing, attachment),
@@ -1971,10 +1970,7 @@ impl Rose {
         self.apply(key, effects);
     }
 
-    /// Whether `ax25` at `dst` is served here.  There is no route to ourselves,
-    /// and a call that found one would go out only to come straight
-    /// back.  This node's own address is its own to know; anything else
-    /// it is called, the switch knows.
+    /// Whether `ax25` at `dst` is served here.
     fn serves(&self, dst: Address, ax25: Option<station::Id>) -> bool {
         let called = crate::listener::Called::Rose { address: dst, ax25 };
         self.switch.listeners().answers_at(crate::listener::Kind::Rose, called)

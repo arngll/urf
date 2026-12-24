@@ -328,7 +328,7 @@ impl Inner {
     fn netrom_changed(&mut self, old: Option<&NetromNode>, new: Option<&NetromNode>) -> bool {
         match (old, new) {
             (old, new) if old == new => false,
-            (Some(old), Some(new)) if new.differs_only_in_own_addresses(old) => {
+            (Some(old), Some(new)) if new.only_gains_addresses_on(old) => {
                 if let Some(router) = self.router() {
                     router.own_are(new.own_addresses.clone());
                 }

@@ -1,5 +1,33 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
+use crate::types::station::{Id, Pattern};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addresses {
+    node: Id,
+    further: BTreeSet<Id>,
+}
+
+impl Addresses {
+    pub fn new(node: Id, further: BTreeSet<Id>) -> Self {
+        Self { node, further }
+    }
+
+    pub fn node(&self) -> Id {
+        self.node
+    }
+
+    pub fn contains(&self, address: Id) -> bool {
+        address == self.node || self.further.contains(&address)
+    }
+
+    pub fn any_matches(&self, pattern: Pattern) -> bool {
+        pattern.matches(&self.node) || self.further.iter().any(|address| pattern.matches(address))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Addresses;

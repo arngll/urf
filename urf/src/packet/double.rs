@@ -476,6 +476,34 @@ impl Recorded {
         })
     }
 
+    fn at_the_stations_address(&self, asked: &v1::BindRequest) -> Result<(), Status> {
+        let identity = self.identity.clone().unwrap_or_default();
+        let station = match &asked.protocol {
+            Some(v1::bind_request::Protocol::Netrom(bind)) => {
+                let name =
+                    crate::wire::netrom::Name::try_from(bind.name.clone().unwrap_or_default())?;
+                let node = identity.netrom.map(crate::wire::netrom::Node::try_from).transpose()?;
+                node.map(|node| name.is_at(&node.addresses()))
+            }
+            Some(v1::bind_request::Protocol::Rose(bind)) => {
+                let name =
+                    crate::wire::rose::Name::try_from(bind.name.clone().unwrap_or_default())?;
+                let node = identity.rose.map(crate::wire::rose::Node::try_from).transpose()?;
+                node.map(|node| node.is_at(name.address))
+            }
+            Some(v1::bind_request::Protocol::Ax25(_) | v1::bind_request::Protocol::Arngll(_))
+            | None => Some(true),
+        };
+        let (reason, why) = match station {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                (v1::ErrorReason::AddressNotAvailable, "the address is not one of the station's")
+            }
+            None => (v1::ErrorReason::NotConfigured, "the station's identity names no such node"),
+        };
+        Err(crate::wire::status::refused(reason, why))
+    }
+
     fn refuses(&self, asked: &v1::BindRequest) -> bool {
         let station = match &asked.protocol {
             Some(v1::bind_request::Protocol::Ax25(bind)) => {
@@ -1143,6 +1171,7 @@ impl Recorder {
     fn bind(&self, asked: &v1::BindRequest) -> Result<v1::Bound, Status> {
         let mut recorded = self.recorded();
         recorded.binds.push(asked.clone());
+        recorded.at_the_stations_address(asked)?;
         if recorded.refuses(asked) {
             return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
         }

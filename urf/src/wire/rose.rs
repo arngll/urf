@@ -245,6 +245,12 @@ pub struct Node {
     pub far_ends: FarEnds,
 }
 
+impl Node {
+    pub fn is_at(&self, address: Address) -> bool {
+        self.address == address || self.coverage.contains(&address)
+    }
+}
+
 impl TryFrom<v1::rose::Node> for Node {
     type Error = Malformed;
 

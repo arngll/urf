@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::sync::Arc;
-
 use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::control_server::Control;
@@ -11,7 +9,8 @@ use urf::wire::{required, rose, status};
 
 use super::super::client_socket::NotServed;
 use super::{Service, identity, stopping};
-use crate::identity::Applied;
+use crate::identity::{Applied, Identity};
+use crate::stack;
 
 impl From<NotServed> for Status {
     fn from(why: NotServed) -> Self {
@@ -24,6 +23,22 @@ impl From<NotServed> for Status {
     }
 }
 
+impl Service {
+    fn apply_identity(
+        &self,
+        expected_generation: Option<u64>,
+        identity: Identity,
+    ) -> Result<Applied, stack::Refused> {
+        let outcome = self.0.stack.configure(expected_generation, identity)?;
+        let mut live = self.live();
+        self.close_endpoints_elsewhere(&mut live);
+        if outcome.netrom_restarted {
+            self.tell(live.advertised.everything(self.nodes_alias()));
+        }
+        Ok(outcome.applied)
+    }
+}
+
 #[tonic::async_trait]
 impl Control for Service {
     async fn configure(
@@ -32,16 +47,12 @@ impl Control for Service {
     ) -> Result<Response<v1::ConfigureReply>, Status> {
         let Configure { identity, expected_generation } = request.into_inner().try_into()?;
         let identity = identity::stated(identity, |name, field| self.port_named(name, field))?;
-        let stack = Arc::clone(&self.0.stack);
-        let outcome =
-            tokio::task::spawn_blocking(move || stack.configure(expected_generation, identity))
-                .await
-                .map_err(|_| stopping())??;
-        if outcome.netrom_restarted {
-            let live = self.live();
-            self.tell(live.advertised.everything(self.nodes_alias()));
-        }
-        let (Applied::Changed(generation) | Applied::Unchanged(generation)) = outcome.applied;
+        let service = self.clone();
+        let applied = tokio::task::spawn_blocking(move || {
+            service.apply_identity(expected_generation, identity)
+        });
+        let (Applied::Changed(generation) | Applied::Unchanged(generation)) =
+            applied.await.map_err(|_| stopping())??;
         Ok(Response::new(v1::ConfigureReply { generation }))
     }
 
