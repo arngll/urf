@@ -26,20 +26,19 @@ pub fn recording_forward(
     + 'static,
 ) -> (crate::forward::Handle, tokio::task::JoinHandle<Recorded>) {
     use crate::forward::Command;
-    use urf::mail::fbb::proposal::Disposition;
+    use urf_forward::fbb::proposal::Disposition;
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let recorder = tokio::spawn(async move {
         let mut recorded = Recorded::default();
         while let Some(command) = rx.recv().await {
             match command {
                 Command::Offer { reply, .. } => {
-                    let _ =
-                        reply.send(Ok(offer.and_then(urf::mail::fbb::sid::parse_sid).map(|sid| {
-                            urf::mail::fbb::sid::Offer {
-                                sid,
-                                open_for: std::time::Duration::from_secs(120),
-                            }
-                        })));
+                    let _ = reply.send(Ok(offer.and_then(urf_forward::fbb::sid::parse_sid).map(
+                        |sid| urf_forward::fbb::sid::Offer {
+                            sid,
+                            open_for: std::time::Duration::from_secs(120),
+                        },
+                    )));
                 }
                 Command::Dispositions { proposals, reply } => {
                     let _ = reply.send(Ok(vec![Disposition::Accept; proposals.len()]));

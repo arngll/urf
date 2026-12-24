@@ -26,6 +26,7 @@ tonic.workspace = true
 thiserror.workspace = true
 tonic-types.workspace = true
 urf.workspace = true
+urf-forward.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
@@ -35,4 +36,5 @@ prost.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-forward = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

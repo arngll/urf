@@ -77,8 +77,8 @@ mod tests {
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
     use crate::test_util::test_state;
-    use urf::mail::fbb::sid;
     use urf::types::station::testing::id;
+    use urf_forward::fbb::sid;
 
     fn make_bbs_config() -> BbsConfig {
         BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }

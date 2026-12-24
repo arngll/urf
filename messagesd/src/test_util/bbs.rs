@@ -108,7 +108,7 @@ async fn scheduling(
     mut received_commands: tokio::sync::mpsc::Receiver<messagesd_client::forward::Command>,
 ) {
     use messagesd_client::forward::Command;
-    use urf::mail::fbb::proposal::Disposition;
+    use urf_forward::fbb::proposal::Disposition;
     while let Some(command) = received_commands.recv().await {
         match command {
             Command::ReceiveMessage { delivery, reply } => {
@@ -145,7 +145,7 @@ async fn scheduling(
             }
             Command::Offer { remote, reply } => {
                 let offer =
-                    (remote == w1aw()).then(|| urf::mail::fbb::sid::Offer::to(Some(&partner())));
+                    (remote == w1aw()).then(|| urf_forward::fbb::sid::Offer::to(Some(&partner())));
                 let _ = reply.send(Ok(offer));
             }
             Command::ForwardNow { remote, reply } => {

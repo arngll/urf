@@ -533,11 +533,11 @@ impl Answerer {
     }
 }
 
-async fn their_sid(circuit: &mut Circuit) -> Option<urf::mail::fbb::sid::SidFlags> {
+async fn their_sid(circuit: &mut Circuit) -> Option<urf_forward::fbb::sid::SidFlags> {
     let mut heard = Vec::new();
     loop {
-        while let Some(line) = urf::mail::fbb::take_line(&mut heard) {
-            if let Some(sid) = urf::mail::fbb::sid::parse_sid(line.trim()) {
+        while let Some(line) = urf_forward::fbb::take_line(&mut heard) {
+            if let Some(sid) = urf_forward::fbb::sid::parse_sid(line.trim()) {
                 return Some(sid);
             }
         }

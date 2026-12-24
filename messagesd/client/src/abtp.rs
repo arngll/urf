@@ -4,10 +4,10 @@ use crate::forward::Gone;
 use crate::forward::abtp::{Frames, framed};
 use crate::forward::session::Link;
 use tokio::time::Duration;
-use urf::mail::abtp::{Inbound, handshake, inbound};
 use urf::store::StoreError;
 use urf::types::abtp::Key;
 use urf::types::station;
+use urf_forward::abtp::{Inbound, handshake, inbound};
 use userd_client::auth::AuthService;
 
 #[derive(Debug, thiserror::Error)]

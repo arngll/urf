@@ -6,13 +6,9 @@
 //! command dispatch) is in `messagesd-client`, and the interactive BBS
 //! interface is in ubbnode's `bbs` module.
 
-pub mod abtp;
 pub mod bbs_config;
 pub mod delivery;
-pub mod didadit;
-pub mod fbb;
 pub mod file;
-pub mod session;
 
 pub use bbs_config::BbsConfig;
 pub use delivery::Attachment;

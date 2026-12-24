@@ -1,4 +1,12 @@
 {
+  "forward": {
+    "abtp": {"runs": 1000000, "seconds": 2700, "max_len": 1024},
+    "b2": {"runs": 1000000, "seconds": 1200, "max_len": 4096},
+    "didadit": {"runs": 360000, "seconds": 2400, "max_len": 4096},
+    "fbb_proposal": {"runs": 1000000, "seconds": 2400, "max_len": 512},
+    "fbb_transfer": {"runs": 1000000, "seconds": 900, "max_len": 4096},
+    "lzhuf": {"runs": 90000, "seconds": 2400, "max_len": 4096}
+  },
   "packetd": {
     "addresses": {"runs": 1000000, "seconds": 900, "max_len": 512},
     "arngll": {"runs": 1000000, "seconds": 900, "max_len": 512},
@@ -32,13 +40,7 @@
     "telnet": {"runs": 1000000, "seconds": 4900, "max_len": 512}
   },
   "urf": {
-    "abtp": {"runs": 1000000, "seconds": 2700, "max_len": 1024},
-    "b2": {"runs": 1000000, "seconds": 1200, "max_len": 4096},
     "config": {"runs": 1200, "seconds": 2400, "max_len": 4096},
-    "didadit": {"runs": 360000, "seconds": 2400, "max_len": 4096},
-    "fbb_proposal": {"runs": 1000000, "seconds": 2400, "max_len": 512},
-    "fbb_transfer": {"runs": 1000000, "seconds": 900, "max_len": 4096},
-    "lzhuf": {"runs": 90000, "seconds": 2400, "max_len": 4096},
     "monitor": {"runs": 1000000, "seconds": 2400, "max_len": 512}
   }
 }

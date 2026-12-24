@@ -22,6 +22,9 @@
     "urf/src/store/**",
     "urf/src/types/**"
   ],
+  "urf-forward": [
+    "forward/src/**"
+  ],
   "userd": [
     "userd/src/**"
   ],

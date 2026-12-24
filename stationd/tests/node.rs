@@ -3,12 +3,12 @@
 use std::io::Write;
 use std::path::Path;
 
-use urf::mail::fbb::lzhuf;
-use urf::mail::fbb::proposal;
-use urf::mail::fbb::proposal::Kind;
-use urf::mail::fbb::proposal::Proposal;
-use urf::mail::fbb::transfer;
 use urf::types::message;
+use urf_forward::fbb::lzhuf;
+use urf_forward::fbb::proposal;
+use urf_forward::fbb::proposal::Kind;
+use urf_forward::fbb::proposal::Proposal;
+use urf_forward::fbb::transfer;
 
 mod support;
 use support::*;

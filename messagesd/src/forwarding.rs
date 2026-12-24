@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use urf::mail::fbb::proposal;
+use urf_forward::fbb::proposal;
 
-use urf::mail::fbb::proposal::Disposition;
+use urf_forward::fbb::proposal::Disposition;
 
-use urf::mail::fbb::proposal::Kind;
+use urf_forward::fbb::proposal::Kind;
 
 use crate::delivery::Rules;
 use crate::filters::{self, what_to_do};
@@ -30,11 +30,11 @@ use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailConfig;
 use urf::mail::Delivery;
-use urf::mail::fbb::proposal::Proposal;
-use urf::mail::session::TxEntry;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
+use urf_forward::fbb::proposal::Proposal;
+use urf_forward::session::TxEntry;
 use userd_client::{profile, wp};
 
 struct Scheduled {

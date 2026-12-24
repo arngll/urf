@@ -1,0 +1,57 @@
+[package]
+name = "urf-forward-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+urf-forward = { path = "..", features = ["fuzz"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "abtp"
+path = "fuzz_targets/abtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "b2"
+path = "fuzz_targets/b2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "didadit"
+path = "fuzz_targets/didadit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fbb_proposal"
+path = "fuzz_targets/fbb_proposal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fbb_transfer"
+path = "fuzz_targets/fbb_transfer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lzhuf"
+path = "fuzz_targets/lzhuf.rs"
+test = false
+doc = false
+bench = false

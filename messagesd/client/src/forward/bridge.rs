@@ -11,12 +11,12 @@ use tonic::{Response, Status, Streaming};
 use urf::calls::Calls;
 use urf::config::ForwardRemoteConfig;
 use urf::mail::Delivery;
-use urf::mail::fbb::proposal::{Disposition, Proposal};
-use urf::mail::fbb::sid::Offer;
-use urf::mail::session::TxEntry;
 use urf::store::StoreError;
 use urf::types::fwd_history::Outcome;
 use urf::types::{message, station};
+use urf_forward::fbb::proposal::{Disposition, Proposal};
+use urf_forward::fbb::sid::Offer;
+use urf_forward::session::TxEntry;
 
 use crate::delivery::Accepted;
 use crate::forward::{

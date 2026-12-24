@@ -22,11 +22,11 @@ use messagesd_client::hadr::STALE_AFTER;
 use tokio::sync::{mpsc, oneshot};
 use urf::config::{AutofwdConfig, WpConfig};
 use urf::mail::Delivery;
-use urf::mail::fbb::sid::Offer;
 use urf::store::StoreError;
 use urf::types::fwd_history::Outcome;
 use urf::types::time::Clock;
 use urf::types::{message, station};
+use urf_forward::fbb::sid::Offer;
 use userd_client::{profile, wp};
 
 use crate::forwarding::Forwarding;

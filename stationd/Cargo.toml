@@ -25,6 +25,7 @@ internet-utils.workspace = true
 jiff = { workspace = true }
 async-trait = { workspace = true }
 urf.workspace = true
+urf-forward.workspace = true
 urf-isp.workspace = true
 urf-sftp.workspace = true
 urf-telnet.workspace = true
@@ -42,6 +43,7 @@ rustls-pki-types = { workspace = true, features = ["std"] }
 rcgen.workspace = true
 rustix = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
+urf-forward = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.30"

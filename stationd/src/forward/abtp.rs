@@ -9,14 +9,14 @@ use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
-use urf::mail::abtp::Outbound;
-use urf::mail::abtp::handshake;
-use urf::mail::abtp::handshake::Caller;
-use urf::mail::abtp::outbound::Step;
-use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
 use urf::types::station;
+use urf_forward::abtp::Outbound;
+use urf_forward::abtp::handshake;
+use urf_forward::abtp::handshake::Caller;
+use urf_forward::abtp::outbound::Step;
+use urf_forward::session::TxEntry;
 
 use super::dial;
 use super::disconnect;
@@ -153,7 +153,7 @@ enum Error {
     #[error("{gone} with {unanswered} message(s) unanswered")]
     Unanswered { gone: Gone, unanswered: usize },
     #[error(transparent)]
-    Outbound(#[from] urf::mail::abtp::Error),
+    Outbound(#[from] urf_forward::abtp::Error),
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
@@ -165,12 +165,12 @@ mod tests {
     use super::*;
 
     use urf::circuit::pair;
-    use urf::mail::abtp::Inbound;
-    use urf::mail::abtp::handshake;
-    use urf::mail::abtp::inbound;
     use urf::types::circuit::Received;
     use urf::types::crypto::srp;
     use urf::types::message;
+    use urf_forward::abtp::Inbound;
+    use urf_forward::abtp::handshake;
+    use urf_forward::abtp::inbound;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -183,7 +183,7 @@ mod tests {
     fn entry(n: u32, body: &[u8]) -> TxEntry {
         TxEntry {
             subject: "Hi".into(),
-            ..urf::test_util::tx_entry(n, &format!("{n}_N7LEM"), "VK2DOT", body)
+            ..urf_forward::test_util::tx_entry(n, &format!("{n}_N7LEM"), "VK2DOT", body)
         }
     }
 

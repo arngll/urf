@@ -3,11 +3,11 @@
 use log::{info, warn};
 
 use urf::mail::Delivery;
-use urf::mail::didadit::block::InfoFields;
-use urf::mail::didadit::session::Action;
-use urf::mail::didadit::session::DidaditSession;
 use urf::store::StoreError;
 use urf::types::message;
+use urf_forward::didadit::block::InfoFields;
+use urf_forward::didadit::session::Action;
+use urf_forward::didadit::session::DidaditSession;
 
 use super::{Leave, MailHandles, Mode};
 use crate::session::State;
@@ -160,9 +160,9 @@ mod tests {
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
-    use urf::mail::didadit::session::Action;
     use urf::types::message;
     use urf::types::station;
+    use urf_forward::didadit::session::Action;
     use urf_term::NetworkHandle;
 
     struct Wire(mpsc::UnboundedSender<Vec<u8>>);

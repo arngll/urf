@@ -662,48 +662,48 @@
   "webd/src/metrics.rs::Metrics": {
     "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
   },
-  "urf/src/mail/abtp.rs::Envelope": {
-    "round_trip": "urf mail::abtp::tests::properties::an_envelope_and_its_body_decode_back",
-    "never_panics": "urf mail::abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
+  "forward/src/abtp.rs::Envelope": {
+    "round_trip": "urf-forward abtp::tests::properties::an_envelope_and_its_body_decode_back",
+    "never_panics": "urf-forward abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
   },
-  "urf/src/mail/fbb/b2.rs::Em": {
-    "round_trip": "urf mail::fbb::b2::tests::properties::container_round_trip",
-    "never_panics": "urf mail::fbb::b2::tests::properties::arbitrary_input"
+  "forward/src/fbb/b2.rs::Em": {
+    "round_trip": "urf-forward fbb::b2::tests::properties::container_round_trip",
+    "never_panics": "urf-forward fbb::b2::tests::properties::arbitrary_input"
   },
-  "urf/src/mail/fbb/lzhuf.rs::compress": {
-    "round_trip": "urf mail::fbb::lzhuf::tests::what_is_compressed_comes_back_as_it_was",
-    "never_panics": "urf mail::fbb::lzhuf::tests::properties::arbitrary_input"
+  "forward/src/fbb/lzhuf.rs::compress": {
+    "round_trip": "urf-forward fbb::lzhuf::tests::what_is_compressed_comes_back_as_it_was",
+    "never_panics": "urf-forward fbb::lzhuf::tests::properties::arbitrary_input"
   },
-  "urf/src/mail/fbb/lzhuf.rs::decompress": {
-    "covered_by": "urf/src/mail/fbb/lzhuf.rs::compress"
+  "forward/src/fbb/lzhuf.rs::decompress": {
+    "covered_by": "forward/src/fbb/lzhuf.rs::compress"
   },
-  "urf/src/mail/fbb/proposal.rs::Disposition": {
-    "round_trip": "urf mail::fbb::proposal::properties::dispositions_round_trip",
-    "never_panics": "urf mail::fbb::proposal::properties::dispositions_arbitrary_input"
+  "forward/src/fbb/proposal.rs::Disposition": {
+    "round_trip": "urf-forward fbb::proposal::properties::dispositions_round_trip",
+    "never_panics": "urf-forward fbb::proposal::properties::dispositions_arbitrary_input"
   },
-  "urf/src/mail/fbb/proposal.rs::encode_fc_proposal": {
-    "covered_by": "urf/src/mail/fbb/proposal.rs::encode_proposal_line"
+  "forward/src/fbb/proposal.rs::encode_fc_proposal": {
+    "covered_by": "forward/src/fbb/proposal.rs::encode_proposal_line"
   },
-  "urf/src/mail/fbb/proposal.rs::encode_fs_line": {
-    "covered_by": "urf/src/mail/fbb/proposal.rs::Disposition"
+  "forward/src/fbb/proposal.rs::encode_fs_line": {
+    "covered_by": "forward/src/fbb/proposal.rs::Disposition"
   },
-  "urf/src/mail/fbb/proposal.rs::encode_proposal_line": {
-    "round_trip": "urf mail::fbb::proposal::properties::proposal_round_trip",
-    "never_panics": "urf mail::fbb::proposal::properties::proposal_arbitrary_input"
+  "forward/src/fbb/proposal.rs::encode_proposal_line": {
+    "round_trip": "urf-forward fbb::proposal::properties::proposal_round_trip",
+    "never_panics": "urf-forward fbb::proposal::properties::proposal_arbitrary_input"
   },
-  "urf/src/mail/fbb/proposal.rs::encode_proposals": {
-    "round_trip": "urf mail::fbb::proposal::properties::checksum_round_trip",
-    "never_panics": "urf mail::fbb::proposal::properties::checksum_arbitrary_input"
+  "forward/src/fbb/proposal.rs::encode_proposals": {
+    "round_trip": "urf-forward fbb::proposal::properties::checksum_round_trip",
+    "never_panics": "urf-forward fbb::proposal::properties::checksum_arbitrary_input"
   },
-  "urf/src/mail/fbb/transfer.rs::decode": {
-    "round_trip": "urf mail::fbb::transfer::properties::transfer_round_trip",
-    "never_panics": "urf mail::fbb::transfer::properties::transfer_arbitrary_input"
+  "forward/src/fbb/transfer.rs::decode": {
+    "round_trip": "urf-forward fbb::transfer::properties::transfer_round_trip",
+    "never_panics": "urf-forward fbb::transfer::properties::transfer_arbitrary_input"
   },
-  "urf/src/mail/fbb/transfer.rs::encode": {
-    "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
+  "forward/src/fbb/transfer.rs::encode": {
+    "covered_by": "forward/src/fbb/transfer.rs::decode"
   },
-  "urf/src/mail/fbb/transfer.rs::header": {
-    "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
+  "forward/src/fbb/transfer.rs::header": {
+    "covered_by": "forward/src/fbb/transfer.rs::decode"
   },
   "internet-utils/src/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
@@ -713,75 +713,75 @@
     "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
     "never_panics": "ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"
   },
-  "urf/src/mail/abtp/frame.rs::Frame": {
-    "round_trip": "urf mail::abtp::frame::tests::properties::frame_round_trip",
-    "never_panics": "urf mail::abtp::frame::tests::properties::frame_arbitrary_input"
+  "forward/src/abtp/frame.rs::Frame": {
+    "round_trip": "urf-forward abtp::frame::tests::properties::frame_round_trip",
+    "never_panics": "urf-forward abtp::frame::tests::properties::frame_arbitrary_input"
   },
-  "urf/src/mail/abtp/frame.rs::FrameHeader": {
-    "covered_by": "urf/src/mail/abtp/frame.rs::Frame"
+  "forward/src/abtp/frame.rs::FrameHeader": {
+    "covered_by": "forward/src/abtp/frame.rs::Frame"
   },
-  "urf/src/mail/abtp/frame.rs::Kind": {
-    "covered_by": "urf/src/mail/abtp/frame.rs::Frame"
+  "forward/src/abtp/frame.rs::Kind": {
+    "covered_by": "forward/src/abtp/frame.rs::Frame"
   },
-  "urf/src/mail/abtp/frame.rs::decode_retransmit_request": {
-    "round_trip": "urf mail::abtp::frame::tests::properties::retransmit_round_trip",
-    "never_panics": "urf mail::abtp::frame::tests::properties::retransmit_arbitrary_input"
+  "forward/src/abtp/frame.rs::decode_retransmit_request": {
+    "round_trip": "urf-forward abtp::frame::tests::properties::retransmit_round_trip",
+    "never_panics": "urf-forward abtp::frame::tests::properties::retransmit_arbitrary_input"
   },
-  "urf/src/mail/abtp/frame.rs::encode_retransmit_request": {
-    "covered_by": "urf/src/mail/abtp/frame.rs::decode_retransmit_request"
+  "forward/src/abtp/frame.rs::encode_retransmit_request": {
+    "covered_by": "forward/src/abtp/frame.rs::decode_retransmit_request"
   },
-  "urf/src/mail/abtp/framing.rs::encode": {
-    "round_trip": "urf mail::abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
-    "never_panics": "urf mail::abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
+  "forward/src/abtp/framing.rs::encode": {
+    "round_trip": "urf-forward abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
+    "never_panics": "urf-forward abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
   },
-  "urf/src/mail/abtp/session.rs::Transfer": {
-    "round_trip": "urf mail::abtp::session::tests::properties::transfer_round_trip",
-    "never_panics": "urf mail::abtp::session::tests::properties::transfer_arbitrary_input"
+  "forward/src/abtp/session.rs::Transfer": {
+    "round_trip": "urf-forward abtp::session::tests::properties::transfer_round_trip",
+    "never_panics": "urf-forward abtp::session::tests::properties::transfer_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::Block": {
-    "round_trip": "urf mail::didadit::block::tests::properties::block_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::block_arbitrary_input"
+  "forward/src/didadit/block.rs::Block": {
+    "round_trip": "urf-forward didadit::block::tests::properties::block_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::block_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::decode_data": {
-    "round_trip": "urf mail::didadit::block::tests::properties::data_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::data_arbitrary_input"
+  "forward/src/didadit/block.rs::decode_data": {
+    "round_trip": "urf-forward didadit::block::tests::properties::data_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::data_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::decode_err": {
-    "round_trip": "urf mail::didadit::block::tests::properties::err_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::err_arbitrary_input"
+  "forward/src/didadit/block.rs::decode_err": {
+    "round_trip": "urf-forward didadit::block::tests::properties::err_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::err_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::decode_info": {
-    "round_trip": "urf mail::didadit::block::tests::properties::info_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::info_arbitrary_input"
+  "forward/src/didadit/block.rs::decode_info": {
+    "round_trip": "urf-forward didadit::block::tests::properties::info_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::info_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::decode_req": {
-    "round_trip": "urf mail::didadit::block::tests::properties::req_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::req_arbitrary_input"
+  "forward/src/didadit/block.rs::decode_req": {
+    "round_trip": "urf-forward didadit::block::tests::properties::req_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::req_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::decode_start": {
-    "round_trip": "urf mail::didadit::block::tests::properties::start_round_trip",
-    "never_panics": "urf mail::didadit::block::tests::properties::start_arbitrary_input"
+  "forward/src/didadit/block.rs::decode_start": {
+    "round_trip": "urf-forward didadit::block::tests::properties::start_round_trip",
+    "never_panics": "urf-forward didadit::block::tests::properties::start_arbitrary_input"
   },
-  "urf/src/mail/didadit/block.rs::encode_data": {
-    "covered_by": "urf/src/mail/didadit/block.rs::decode_data"
+  "forward/src/didadit/block.rs::encode_data": {
+    "covered_by": "forward/src/didadit/block.rs::decode_data"
   },
-  "urf/src/mail/didadit/block.rs::encode_err": {
-    "covered_by": "urf/src/mail/didadit/block.rs::decode_err"
+  "forward/src/didadit/block.rs::encode_err": {
+    "covered_by": "forward/src/didadit/block.rs::decode_err"
   },
-  "urf/src/mail/didadit/block.rs::encode_fin": {
-    "covered_by": "urf/src/mail/didadit/block.rs::Block"
+  "forward/src/didadit/block.rs::encode_fin": {
+    "covered_by": "forward/src/didadit/block.rs::Block"
   },
-  "urf/src/mail/didadit/block.rs::encode_fin_ack": {
-    "covered_by": "urf/src/mail/didadit/block.rs::Block"
+  "forward/src/didadit/block.rs::encode_fin_ack": {
+    "covered_by": "forward/src/didadit/block.rs::Block"
   },
-  "urf/src/mail/didadit/block.rs::encode_info": {
-    "covered_by": "urf/src/mail/didadit/block.rs::decode_info"
+  "forward/src/didadit/block.rs::encode_info": {
+    "covered_by": "forward/src/didadit/block.rs::decode_info"
   },
-  "urf/src/mail/didadit/block.rs::encode_req": {
-    "covered_by": "urf/src/mail/didadit/block.rs::decode_req"
+  "forward/src/didadit/block.rs::encode_req": {
+    "covered_by": "forward/src/didadit/block.rs::decode_req"
   },
-  "urf/src/mail/didadit/block.rs::encode_start": {
-    "covered_by": "urf/src/mail/didadit/block.rs::decode_start"
+  "forward/src/didadit/block.rs::encode_start": {
+    "covered_by": "forward/src/didadit/block.rs::decode_start"
   },
   "ubbnode/src/program.rs::Mode": {
     "not_a_codec": "parse reads the command line stationd started the program with, not bytes from a station or a client"

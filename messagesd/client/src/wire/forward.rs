@@ -2,13 +2,13 @@
 
 use bytes::Bytes;
 use messages_api::v1;
-use urf::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
-use urf::mail::fbb::sid::{Offer, SidFlags};
-use urf::mail::session::TxEntry;
 use urf::mail::{Attachment, Delivery};
 use urf::types::fwd_history::Outcome;
 use urf::types::{message, station};
 use urf::wire::{Malformed, length, moment, span};
+use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
+use urf_forward::fbb::sid::{Offer, SidFlags};
+use urf_forward::session::TxEntry;
 
 use super::{
     count, delivered, destination, failed_after, ids, kind, read_at, read_bid, read_count,

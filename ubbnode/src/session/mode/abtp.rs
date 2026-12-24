@@ -6,7 +6,7 @@
 //!
 //! Handles inbound ABTP connections, which carry COBS-framed binary with
 //! HMAC-SHA256 authenticated frames.  The sans-IO
-//! [`Inbound`](urf::mail::abtp::Inbound) sequencer drives the protocol, and
+//! [`Inbound`](urf_forward::abtp::Inbound) sequencer drives the protocol, and
 //! this module connects it to the session's TTY and the forward task.
 
 use messagesd_client::abtp;

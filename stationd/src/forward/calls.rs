@@ -10,11 +10,11 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::{Call, Called, Handle};
 use urf::config::{ForwardRemoteConfig, ForwardVia};
-use urf::mail::abtp::handshake::Caller;
 use urf::packetd::Protocol;
 use urf::transport::Endpoint;
 use urf::types::station;
 use urf::types::time::Clock;
+use urf_forward::abtp::handshake::Caller;
 
 use super::{abtp, session};
 use crate::mail::script::{Script, parse_script};

@@ -85,14 +85,7 @@ full = [
     "dep:maidenhead",
     "dep:station-api",
     "dep:prost-types",
-    "dep:md-5",
-    "dep:hex",
-    "dep:cobs",
     "dep:sha2-11",
-    "dep:retrocompressor",
-    "dep:hmac",
-    "dep:crc",
-    "dep:crc32fast",
 ]
 # Fixtures for other crates' tests.
 test-util = ["dep:proptest", "rustix?/event"]
@@ -151,13 +144,6 @@ urf-term = { workspace = true, optional = true }
 winnow.workspace = true
 maidenhead = { version = "0.2", optional = true }
 station-api = { workspace = true, optional = true }
-md-5 = { workspace = true, optional = true }
-hex = { workspace = true, optional = true }
-cobs = { workspace = true, optional = true }
-retrocompressor = { workspace = true, optional = true }
-hmac = { workspace = true, optional = true }
-crc = { workspace = true, optional = true }
-crc32fast = { workspace = true, optional = true }
 
 [target.'cfg(urf_loom)'.dependencies]
 loom = "0.7.2"
@@ -172,6 +158,3 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
-
-[package.metadata.cargo-machete]
-ignored = ["md-5"]

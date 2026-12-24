@@ -1,0 +1,43 @@
+[package]
+name = "urf-forward"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The protocols in which BBSes forward mail: FBB with B1 and B2, DIDADIT and ABTP, and the state machine of a forward session"
+
+[lints]
+workspace = true
+
+[features]
+test-util = ["urf/test-util"]
+fuzz = []
+
+[dependencies]
+bitflags.workspace = true
+bytes.workspace = true
+cobs.workspace = true
+crc.workspace = true
+crc32fast.workspace = true
+hex.workspace = true
+hmac.workspace = true
+jiff.workspace = true
+md-5.workspace = true
+num_enum.workspace = true
+rand.workspace = true
+retrocompressor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2-11.workspace = true
+strum.workspace = true
+thiserror.workspace = true
+tokio-util.workspace = true
+urf.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+urf = { workspace = true, features = ["test-util"] }
+
+[package.metadata.cargo-machete]
+ignored = ["md-5"]

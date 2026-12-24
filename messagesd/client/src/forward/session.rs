@@ -10,20 +10,20 @@ use crate::forward::Handle as ForwardHandle;
 use urf::circuit;
 use urf::circuit::Circuit;
 use urf::config::ForwardRemoteConfig;
-use urf::mail::fbb::HANGUP_WAIT;
-use urf::mail::fbb::sid::SidFlags;
-use urf::mail::fbb::take_line;
-use urf::mail::session::AwaitingSid;
-use urf::mail::session::BinaryPhase;
-use urf::mail::session::End;
-use urf::mail::session::FwdAction;
-use urf::mail::session::LinePhase;
-use urf::mail::session::Transition;
-use urf::mail::session::TxEntry;
 use urf::types::circuit::Received;
 use urf::types::fwd_history::Outcome;
 use urf::types::message;
 use urf::types::station;
+use urf_forward::fbb::HANGUP_WAIT;
+use urf_forward::fbb::sid::SidFlags;
+use urf_forward::fbb::take_line;
+use urf_forward::session::AwaitingSid;
+use urf_forward::session::BinaryPhase;
+use urf_forward::session::End;
+use urf_forward::session::FwdAction;
+use urf_forward::session::LinePhase;
+use urf_forward::session::Transition;
+use urf_forward::session::TxEntry;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,7 +32,7 @@ pub enum Error {
     #[error(transparent)]
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
-    Session(#[from] urf::mail::session::Error),
+    Session(#[from] urf_forward::session::Error),
 }
 
 pub struct Ledger {
@@ -285,12 +285,12 @@ mod tests {
 
     use crate::forward::Rejection;
     use urf::circuit::pair;
-    use urf::mail::fbb::lzhuf;
-    use urf::mail::fbb::sid;
-    use urf::mail::fbb::transfer;
     use urf::store::StoreError;
     use urf::types::circuit::Close;
     use urf::types::message;
+    use urf_forward::fbb::lzhuf;
+    use urf_forward::fbb::sid;
+    use urf_forward::fbb::transfer;
 
     fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
         crate::test_util::recording_forward(None, |_| Ok(message::Id(2)))
@@ -522,7 +522,8 @@ mod tests {
     }
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
-        let mut entry = urf::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
+        let mut entry =
+            urf_forward::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
         entry.proposal.header.at_bbs = urf::types::message::At::new(at_bbs);
         entry.proposal.size = size;
         entry

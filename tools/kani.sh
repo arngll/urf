@@ -3,7 +3,7 @@
 # (`#[cfg(kani)] mod proofs` beside the code it proves) and report
 # each one.  tools/kani.json lists the harnesses by crate:
 #
-#   {"urf": ["mail::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit", ...]}
+#   {"urf-forward": ["didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit", ...]}
 #
 # Kani runs on every crate in kani.json and every crate with a
 # `cfg(kani)` under its src/, or only on the crates given with `-p CRATE`

@@ -47,7 +47,7 @@ fn note(to: &str, subject: &str) -> message::New {
 
 #[tokio::test]
 async fn a_partner_is_offered_what_its_block_allows() {
-    use urf::mail::fbb::sid;
+    use urf_forward::fbb::sid;
     let Scheduled { forward, .. } = scheduling(
         vec![ForwardRemoteConfig {
             forwarding: urf::config::Forwarding::Fbb { allow_b1: false, allow_b2: true },

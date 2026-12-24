@@ -39,10 +39,10 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use tokio::sync::broadcast;
-use urf::mail::fbb::sid::SidFlags;
 use urf::monitor::MonitorLog;
 use urf::transport::Endpoint;
 use urf::types::station;
+use urf_forward::fbb::sid::SidFlags;
 
 use super::State;
 use async_trait::async_trait;

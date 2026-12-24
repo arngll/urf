@@ -21,10 +21,6 @@ use tokio::sync::{mpsc, oneshot};
 use urf::circuit;
 use urf::config::ForwardRemoteConfig;
 use urf::mail::Delivery;
-use urf::mail::fbb::proposal::Disposition;
-use urf::mail::fbb::proposal::Proposal;
-use urf::mail::fbb::sid::Offer;
-use urf::mail::session::TxEntry;
 use urf::store::StoreError;
 use urf::types::circuit::Loss;
 use urf::types::circuit::Received;
@@ -32,6 +28,10 @@ use urf::types::circuit::Reset;
 use urf::types::fwd_history::Outcome;
 use urf::types::message;
 use urf::types::station;
+use urf_forward::fbb::proposal::Disposition;
+use urf_forward::fbb::proposal::Proposal;
+use urf_forward::fbb::sid::Offer;
+use urf_forward::session::TxEntry;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Rejection {

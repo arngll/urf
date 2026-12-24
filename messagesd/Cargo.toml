@@ -27,6 +27,7 @@ tokio-stream.workspace = true
 tokio-util = { workspace = true, optional = true }
 tonic.workspace = true
 urf.workspace = true
+urf-forward.workspace = true
 userd = { workspace = true, optional = true }
 userd-client.workspace = true
 wildmatch.workspace = true
@@ -40,4 +41,5 @@ rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 tokio-util.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-forward = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

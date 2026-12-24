@@ -137,7 +137,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
-        urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
+        urf_forward::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
         format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("body").len()),
@@ -159,7 +159,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
 
     let queue = forwarding.build_tx_queue(&id("W1AW-1"), &store).unwrap();
     assert_eq!(
-        urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
+        urf_forward::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
         format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("body").len()),

@@ -664,7 +664,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
         },
     )
     .unwrap();
-    let offer = urf::mail::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
+    let offer = urf_forward::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
     let welcome = TextUi::new(
         bbs,
         make_auth(),
@@ -680,22 +680,23 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 
 #[tokio::test]
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
-    let session =
-        urf::mail::session::LinePhase::AwaitingSid(urf::mail::session::AwaitingSid::new_outgoing(
+    let session = urf_forward::session::LinePhase::AwaitingSid(
+        urf_forward::session::AwaitingSid::new_outgoing(
             &urf::config::ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap()),
             Vec::new(),
-        ));
+        ),
+    );
     let (_, next) = session.process_line("[FBB-7.0.10-FHB$]");
-    let urf::mail::session::Transition::Line(prompted) = next else {
+    let urf_forward::session::Transition::Line(prompted) = next else {
         panic!("a SID leaves the session waiting for the prompt: {next:?}");
     };
     let (actions, _) = prompted.process_line("W1AW BBS>");
-    let urf::mail::session::FwdAction::Send(bytes) = &actions[0] else {
+    let urf_forward::session::FwdAction::Send(bytes) = &actions[0] else {
         panic!("the first thing a forward session does is announce itself: {actions:?}");
     };
     let sid = String::from_utf8_lossy(bytes);
     assert!(
-        urf::mail::fbb::sid::parse_sid(sid.trim()).is_some(),
+        urf_forward::fbb::sid::parse_sid(sid.trim()).is_some(),
         "a peer would not know this for a SID: {sid:?}"
     );
 }

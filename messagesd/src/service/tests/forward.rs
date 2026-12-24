@@ -11,12 +11,12 @@ use tokio::sync::mpsc;
 use tonic::Request;
 use urf::config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf::mail::Delivery;
-use urf::mail::fbb::proposal::{Disposition, Proposal};
-use urf::mail::session::TxEntry;
 use urf::test_util::serving;
 use urf::types::fwd_history::Outcome;
 use urf::types::time::Clock;
 use urf::types::{message, station};
+use urf_forward::fbb::proposal::{Disposition, Proposal};
+use urf_forward::session::TxEntry;
 
 use super::{Raw, raw, refused};
 use crate::service::Taking;
@@ -39,7 +39,7 @@ fn delivery(bid: &str) -> Delivery {
 }
 
 fn entry() -> TxEntry {
-    let mut entry = urf::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain");
+    let mut entry = urf_forward::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain");
     entry.proposal.header.msg_type = message::Type::Bulletin;
     entry.proposal.header.at_bbs = message::At::new("WW");
     entry.subject = "Rain".into();

@@ -12,9 +12,9 @@ mod tests;
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
-use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::station;
+use urf_forward::session::TxEntry;
 
 async fn dial(
     packet: &urf::packetd::Protocol,

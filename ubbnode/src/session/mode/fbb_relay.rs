@@ -17,7 +17,7 @@
 
 use crate::session::State;
 use messagesd_client::forward::session as forward;
-use urf::mail::fbb::sid::SidFlags;
+use urf_forward::fbb::sid::SidFlags;
 use urf_term::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};

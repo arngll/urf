@@ -25,11 +25,11 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
 
-use urf::mail::fbb::sid;
-use urf::mail::fbb::sid::Offer;
-use urf::mail::session::End;
 use urf::types::port;
 use urf::types::station;
+use urf_forward::fbb::sid;
+use urf_forward::fbb::sid::Offer;
+use urf_forward::session::End;
 
 use messagesd_client::forward::session as forward;
 
@@ -346,9 +346,9 @@ mod tests {
 
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
-    use urf::mail::fbb::transfer;
     use urf::packetd::Protocol;
     use urf::types::message;
+    use urf_forward::fbb::transfer;
 
     fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
         messagesd_client::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
@@ -476,7 +476,7 @@ mod tests {
     #[tokio::test]
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use urf::mail::fbb::lzhuf;
+        use urf_forward::fbb::lzhuf;
         let (forward, recorder) =
             messagesd_client::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| {
                 Ok(message::Id(2))

@@ -22,6 +22,7 @@ members = [
   "chatd",
   "chatd/client",
   "finger",
+  "forward",
   "ftp",
   "imap",
   "internet-utils",
@@ -179,6 +180,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
+urf-forward = { path = "forward" }
 urf-isp = { path = "isp" }
 urf-protocol = { path = "urf/protocol" }
 urf-sftp = { path = "sftp" }

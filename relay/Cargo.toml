@@ -23,6 +23,7 @@ messagesd-client.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+urf-forward.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]

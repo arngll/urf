@@ -48,8 +48,8 @@ use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
 use commands::{BbsCommands, BbsContext};
-use urf::mail::fbb::sid;
-use urf::mail::fbb::sid::Offer;
+use urf_forward::fbb::sid;
+use urf_forward::fbb::sid::Offer;
 
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
