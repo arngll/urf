@@ -113,10 +113,40 @@ fn the_port_file_names_each_socket_of_the_file_and_the_port_it_was_given() {
     let log = dir.path().join("axinetd.log");
     let mut axinetd = spawn_publishing(program, &[config.to_str().unwrap()], &log, &[]);
 
-    let udp0 = axinetd.bound("udp0", Duration::from_secs(10));
+    let udp0 = axinetd.bound("socket.udp0", Duration::from_secs(10));
     assert_eq!(udp0.ip(), Ipv4Addr::LOCALHOST);
     assert_eq!(UdpSocket::bind(udp0).unwrap_err().kind(), ErrorKind::AddrInUse);
-    let tcp0 = axinetd.bound("tcp0", Duration::from_secs(10));
+    let tcp0 = axinetd.bound("socket.tcp0", Duration::from_secs(10));
     assert_eq!(tcp0.ip(), Ipv4Addr::LOCALHOST);
     TcpStream::connect(tcp0).unwrap();
+}
+
+#[test]
+fn a_socket_named_modem_and_the_modem_interface_have_names_of_their_own_in_the_port_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("axinetd.kdl");
+    std::fs::write(
+        &config,
+        "listen tcp \"127.0.0.1\" 0\n\
+         socket \"modem\" bind udp \"127.0.0.1\" 0\n\
+         channel \"inet\" {\n    route \"kw1u\" udp \"modem\" \"192.0.2.1\" 10093\n}\n",
+    )
+    .unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_axinetd"));
+    let log = dir.path().join("axinetd.log");
+    let mut axinetd = spawn_publishing(program, &[config.to_str().unwrap()], &log, &[]);
+
+    let socket = axinetd.bound("socket.modem", Duration::from_secs(10));
+    assert_eq!(UdpSocket::bind(socket).unwrap_err().kind(), ErrorKind::AddrInUse);
+    let modem = axinetd.bound("modem", Duration::from_secs(10));
+    TcpStream::connect(modem).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(log.with_extension("ports")).unwrap(),
+        format!(
+            "[{{\"service\":\"socket.modem\",\"address\":\"127.0.0.1:{}\"}},\
+             {{\"service\":\"modem\",\"address\":\"127.0.0.1:{}\"}}]\n",
+            socket.port(),
+            modem.port()
+        )
+    );
 }

@@ -96,7 +96,7 @@ fn a_file_is_read_to_its_sockets_and_channels() {
         Ok(Config {
             listen: Listen::Tcp((Ipv4Addr::LOCALHOST, 50051).into()),
             mtu: 330,
-            udp: vec![Socket { name: "udp0".into(), bind }],
+            udp: vec![Socket { name: "udp0".into(), listed_as: "socket.udp0".into(), bind }],
             tcp: vec![],
             channels: vec![Channel { name: "inet".into(), routes: vec![route] }],
         })

@@ -62,7 +62,7 @@ fn started(config: &Config, names: Arc<Answers>) -> Arc<Axinetd> {
 }
 
 fn receiving_on(axinetd: &Axinetd) -> SocketAddr {
-    axinetd.listeners.at("udp").expect("it has a UDP socket")
+    axinetd.udp[0].sockets()[0].local_addr().unwrap()
 }
 
 fn refusal(text: &str) -> String {
@@ -595,7 +595,8 @@ channel "link" { route "n3hym" udp "udp" "n3hym.example.net" 10093; }
 "#,
     );
     let ipv4_alone = Bind::One((loopback(1), 0).into());
-    let sockets = Sockets::bind(&[Socket { name: "udp".into(), bind: ipv4_alone }], &[]).unwrap();
+    let socket = Socket { name: "udp".into(), listed_as: "socket.udp".into(), bind: ipv4_alone };
+    let sockets = Sockets::bind(&[socket], &[]).unwrap();
     let names = Answers::starting(Ok(vec![Ipv6Addr::LOCALHOST.into(), loopback(1)]));
     let axinetd = Axinetd::start_on(sockets, &config, names);
 
@@ -620,7 +621,7 @@ channel "kiss" { route "n7lem" kiss listen "tcp0" "n3hym.example.net"; }
 "#,
     );
     let axinetd = started(&config, Answers::starting(Ok(vec![loopback(9), loopback(2)])));
-    let at = axinetd.listeners.at("tcp0").unwrap();
+    let at = axinetd.listeners.at("socket.tcp0").unwrap();
     let mut heard = hearing(&axinetd).await;
 
     let mut kw1u = calling(loopback(1), at).await;
@@ -713,7 +714,7 @@ channel "kiss" { route "*"    kiss listen "tcp0" "*"; }
 "#,
     );
     let axinetd = started(&config, no_names());
-    let at = axinetd.listeners.at("tcp0").unwrap();
+    let at = axinetd.listeners.at("socket.tcp0").unwrap();
     let mut heard = hearing(&axinetd).await;
 
     let mut stranger = calling(loopback(2), at).await;

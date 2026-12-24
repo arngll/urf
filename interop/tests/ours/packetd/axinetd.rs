@@ -35,7 +35,7 @@ fn a_station_calls_one_its_file_names_and_is_answered_there_as_a_stranger() {
     let bins = bins();
     let (mut far_axinetd, far_modem) =
         Axinetd::start_with_file(&bins, &dir.join("axinetd-far.log"), TAKES_STRANGERS);
-    let port = far_axinetd.bound("udp0", TO_BIND).port();
+    let port = far_axinetd.bound("socket.udp0", TO_BIND).port();
     let (_near_axinetd, near_modem) = Axinetd::start_with_file(
         &bins,
         &dir.join("axinetd-near.log"),
