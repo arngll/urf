@@ -43,6 +43,21 @@ fn each_protocol_has_a_service_of_its_own_for_its_streams() {
 }
 
 #[test]
+fn a_netrom_node_has_its_id_its_alias_and_the_stations_further_addresses() {
+    let kz2x = |ssid| ax25::Address { callsign: "KZ2X".into(), ssid };
+    let node = netrom::Node {
+        id: Some(kz2x(3)),
+        alias: Some(netrom::Alias { alias: "KZNODE".into() }),
+        addresses: vec![kz2x(5), kz2x(6)],
+    };
+    assert_eq!(
+        node.encode_to_vec(),
+        b"\x0a\x08\x0a\x04KZ2X\x10\x03\x12\x08\x0a\x06KZNODE\
+          \x1a\x08\x0a\x04KZ2X\x10\x05\x1a\x08\x0a\x04KZ2X\x10\x06"
+    );
+}
+
+#[test]
 fn the_replies_of_the_two_steps_say_whether_each_was_taken_before() {
     assert_eq!(v1::ServeClientsReply { already_served: true }.encode_to_vec(), [0x08, 1]);
     assert_eq!(v1::StartPortsReply { already_started: true }.encode_to_vec(), [0x08, 1]);

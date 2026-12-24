@@ -84,7 +84,7 @@ fn answering_on_vhf(netrom: Option<NetromNode>) -> Identity {
 }
 
 fn node() -> NetromNode {
-    NetromNode { address: id("NJ7P-1"), alias: Alias::BLANK, own_addresses: BTreeSet::new() }
+    NetromNode { id: id("NJ7P-1"), alias: Alias::BLANK, addresses: BTreeSet::new() }
 }
 
 fn vk2aaa() -> Via<port::Num> {
@@ -198,7 +198,7 @@ fn call_to_vk2aaa() -> router::Call {
 #[test]
 fn a_netrom_neighbors_link_is_placed_from_the_nodes_address_and_not_the_ports() {
     let station = station();
-    let node = NetromNode { address: id(NODE), ..node() };
+    let node = NetromNode { id: id(NODE), ..node() };
     station.stack.configure(None, answering_on_vhf(Some(node))).expect("configured");
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     let router = station.stack.router().expect("running");
@@ -222,8 +222,8 @@ fn a_configure_that_only_adds_further_addresses_leaves_a_netrom_circuit_up() {
     let (mut circuit, placed) = router.connect(call_to_vk2aaa()).expect("the router runs");
     placed.blocking_recv().expect("answered").expect("placed");
 
-    let own_addresses = BTreeSet::from([id("NJ7P-5")]);
-    let listed = NetromNode { own_addresses, ..node() };
+    let addresses = BTreeSet::from([id("NJ7P-5")]);
+    let listed = NetromNode { addresses, ..node() };
     let outcome = station.stack.configure(None, answering_on_vhf(Some(listed.clone()))).unwrap();
     assert_eq!(outcome, Outcome { applied: Applied::Changed(2), netrom_restarted: false });
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -241,15 +241,15 @@ fn a_configure_that_only_adds_further_addresses_leaves_a_netrom_circuit_up() {
 #[test]
 fn a_configure_that_takes_a_further_address_away_ends_the_netrom_circuits() {
     let station = station();
-    let own_addresses = BTreeSet::from([id("NJ7P-5"), id("NJ7P-6")]);
-    let listed = NetromNode { own_addresses, ..node() };
+    let addresses = BTreeSet::from([id("NJ7P-5"), id("NJ7P-6")]);
+    let listed = NetromNode { addresses, ..node() };
     station.stack.configure(None, answering_on_vhf(Some(listed))).expect("configured");
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     let router = station.stack.router().expect("running");
     let (mut circuit, placed) = router.connect(call_to_vk2aaa()).expect("the router runs");
     placed.blocking_recv().expect("answered").expect("placed");
 
-    let fewer = NetromNode { own_addresses: BTreeSet::from([id("NJ7P-5")]), ..node() };
+    let fewer = NetromNode { addresses: BTreeSet::from([id("NJ7P-5")]), ..node() };
     let outcome = station.stack.configure(None, answering_on_vhf(Some(fewer))).unwrap();
     assert_eq!(outcome, Outcome { applied: Applied::Changed(2), netrom_restarted: true });
     let last = std::iter::from_fn(|| circuit.try_recv()).last();

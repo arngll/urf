@@ -98,7 +98,7 @@ port "vhf" {
 }
 "#
         ),
-        "netrom node KZ2X-1 alias KZ2X own KZ2X-5 KZ2X-6\n\
+        "netrom node KZ2X-1 alias KZ2X addresses KZ2X-5 KZ2X-6\n\
          rose node KZ2X-7 at 3100-123456 3100-123457\n\
          arngll KZ2X\n\
          port vhf address KZ2X digipeat WIDE1-1 RELAY\n\

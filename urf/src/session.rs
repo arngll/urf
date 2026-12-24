@@ -427,7 +427,7 @@ mod tests {
         config.netrom = Some(crate::packet::identity::Netrom {
             id: id("N7LEM-3"),
             alias: Some(alias("LEMHUB")),
-            own_addresses: Default::default(),
+            addresses: Default::default(),
             routes: Vec::new(),
         });
         config.services.as_mut().unwrap().node = Some(

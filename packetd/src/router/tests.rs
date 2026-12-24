@@ -81,7 +81,7 @@ fn commanded_router_with(
         switch,
         node: id("NJ7P-1"),
         alias: Alias::BLANK,
-        own_addresses: BTreeSet::from([id("NJ7P-6")]),
+        addresses: BTreeSet::from([id("NJ7P-6")]),
         config,
         routes,
         ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
@@ -138,7 +138,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
         switch: switch.clone(),
         node,
         alias: Alias::BLANK,
-        own_addresses: BTreeSet::new(),
+        addresses: BTreeSet::new(),
         config: test_config(),
         routes: vec![StaticRoute {
             neighbor,
@@ -297,7 +297,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
 fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
-    router.table.own_are([call("NJ7P-2")].into());
+    router.table.addresses_are([call("NJ7P-2")].into());
     // A service of ours, advertised as this node answers for it.
     router.table.advertise(
         call("NJ7P-2"),
@@ -346,7 +346,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
-    router.table.own_are([call("NJ7P-4")].into());
+    router.table.addresses_are([call("NJ7P-4")].into());
     assert_eq!(router.table.advertised_here(Alias::new("CHAT").unwrap()), None);
     let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
@@ -861,8 +861,8 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     router.on_command(Command::Route(forget));
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("W1AW"));
 
-    let own = BTreeSet::from([id("NJ7P-5")]);
-    router.on_command(Command::Addresses(Addresses::Own(own)));
+    let further = BTreeSet::from([id("NJ7P-5")]);
+    router.on_command(Command::Addresses(Addresses::Further(further)));
     assert_eq!(rifs_in(&netrom_frames(&to_b)), gone("NJ7P-5"));
 
     let (address, alias) = (id("NJ7P-3"), Alias::new("BBS").expect("an alias"));
@@ -1029,7 +1029,7 @@ fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3
         switch,
         node: call(node),
         alias: Alias::BLANK,
-        own_addresses: BTreeSet::new(),
+        addresses: BTreeSet::new(),
         config: NetromConfig {
             quality: Quality::new(200).expect("a quality"),
             broadcast_interval: Duration::from_secs(3600),
@@ -1399,7 +1399,7 @@ fn a_circuit_asked_for_at_an_address_only_the_identity_names_is_refused_and_not_
     let (attachment, session) = session::attach();
     let neighbor = Via { id: id("VK2AAA"), port: small };
     router.links.adopt(link_to(neighbor), session, || None);
-    router.on_command(Command::Addresses(Addresses::Own([id("NJ7P-5")].into())));
+    router.on_command(Command::Addresses(Addresses::Further([id("NJ7P-5")].into())));
     let request = urf::codec::netrom::header::ConnectRequestInfo {
         window: 4,
         user: id("VK2AAA-3"),
@@ -1587,7 +1587,7 @@ fn an_alias_is_the_best_routed_node_that_advertises_it() {
 fn an_alias_of_this_node_is_called_here_unless_a_first_neighbor_is_given() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
-    router.on_command(Command::Addresses(Addresses::Own([id("NJ7P-2")].into())));
+    router.on_command(Command::Addresses(Addresses::Further([id("NJ7P-2")].into())));
     router.table.advertise(id("NJ7P-2"), Alias::new("BBS").expect("an alias"), quality(200));
     hears_nodes(&mut router, via, &[("W1AW", "BBS", 100)]);
     assert_eq!(places(&mut router, to_alias("BBS", None)).0, Ok(id("NJ7P-2")));

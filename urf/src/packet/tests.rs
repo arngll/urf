@@ -503,8 +503,7 @@ mod datagrams {
     }
 
     fn n7lem() -> Identity {
-        let address = id("N7LEM");
-        let node = netrom::Node { address, alias: None, own_addresses: Default::default() };
+        let node = netrom::Node { id: id("N7LEM"), alias: None, addresses: Default::default() };
         Identity { netrom: Some(node), ..Default::default() }
     }
 
@@ -585,8 +584,8 @@ mod netrom_calls {
     }
 
     pub(super) fn kz2x() -> Identity {
-        let own_addresses = [id("KZ2X-3")].into();
-        let node = netrom::Node { address: id("KZ2X"), alias: None, own_addresses };
+        let addresses = [id("KZ2X-3")].into();
+        let node = netrom::Node { id: id("KZ2X"), alias: None, addresses };
         Identity { netrom: Some(node), ..Default::default() }
     }
 

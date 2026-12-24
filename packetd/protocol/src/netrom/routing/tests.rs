@@ -786,7 +786,7 @@ fn an_alias_is_the_node_advertising_it_with_the_best_route() {
 #[test]
 fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     let mut t = table();
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
     assert!(t.is_our_own(id("NJ7P-2")));
     assert!(t.is_our_own(id("NJ7P")));
@@ -823,7 +823,7 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
 #[test]
 fn a_nodes_broadcast_of_our_own_has_our_applications_and_nothing_learned() {
     let mut t = table();
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), q(200));
     t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     let learned: Vec<_> = t.destinations().map(|d| d.id).collect();
@@ -1302,12 +1302,12 @@ fn a_destination_forgotten_is_told_negative_to_the_neighbors_once() {
 #[test]
 fn a_destination_whose_address_becomes_ours_is_told_negative_configured_or_not() {
     let (mut t, b) = told_of_nj7p_2(100);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
 
     let (mut t, b) = told_of_nj7p_2(100);
     t.lock(via("NJ7P-2", 1), q(150));
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     assert_eq!(told(&t.rifs_for(b, GONE, 236)), [(id("NJ7P-2"), 31, 60_000)]);
 }
 
@@ -1358,7 +1358,7 @@ fn an_application_is_told_negative_when_its_last_alias_is_withdrawn_but_the_node
 #[test]
 fn an_address_an_application_is_advertised_at_is_told_as_ours_alone() {
     let (mut t, b) = told_of_nj7p_2(100);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
     let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
     assert_eq!(told(&t.rifs_for(b, Telling::Everything, 236)), ours);
@@ -1371,7 +1371,7 @@ fn a_rif_of_our_own_has_the_node_and_its_applications_and_nothing_learned() {
     let (a, b) = (via("N0X", 1), via("N1X", 1));
     t.interlink(a, peer(10), PORT);
     t.interlink(b, peer(10), PORT);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
     let ours = [(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1)];
@@ -1384,7 +1384,7 @@ fn a_rif_of_our_own_has_the_node_and_its_applications_and_nothing_learned() {
 #[test]
 fn a_rif_of_our_own_says_an_application_is_gone_and_not_that_a_learned_node_is() {
     let (mut t, b) = told_of_nj7p_2(100);
-    t.own_are([id("NJ7P-3")].into());
+    t.addresses_are([id("NJ7P-3")].into());
     t.advertise(id("NJ7P-3"), alias("BBS"), Quality::MAX);
     t.withdraw(id("NJ7P-3"), alias("BBS"));
     assert!(t.forget(id("NJ7P-2")));
@@ -1644,7 +1644,7 @@ fn a_nodes_broadcast_that_names_a_listed_address_leaves_no_destination_there() {
         entry("NJ7P-2", "W1AW", 100),
         entry("W1AW", "W1AW", 200),
     ]);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.heard_nodes(from, PORT, &heard);
     assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("VK2RZA"), id("W1AW")]);
     assert_eq!(t.find("OURS"), None);
@@ -1655,7 +1655,7 @@ fn a_rif_that_names_a_listed_address_leaves_no_destination_there() {
     let mut t = table();
     let from = via("VK2RZA", 1);
     t.interlink(from, peer(20), PORT);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100), rip("W1AW", 1, 100)]));
     assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("W1AW")]);
 }
@@ -1665,7 +1665,7 @@ fn a_listed_address_is_local_and_told_to_no_neighbor() {
     let mut t = table();
     let to = via("VK2RZA", 1);
     t.interlink(to, peer(20), PORT);
-    t.own_are([id("NJ7P-2"), id("NJ7P-3")].into());
+    t.addresses_are([id("NJ7P-2"), id("NJ7P-3")].into());
     assert!(t.is_our_own(id("NJ7P-2")));
     assert!(t.is_our_own(id("NJ7P-3")));
     assert_eq!(parse_all(&t.nodes_for(1, 236)), []);
@@ -1677,10 +1677,10 @@ fn an_address_takes_routes_again_once_it_is_not_listed() {
     let mut t = table();
     let from = via("VK2RZA", 1);
     let heard = nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.heard_nodes(from, PORT, &heard);
     assert_eq!(qualities(&t, "NJ7P-2"), []);
-    t.own_are([].into());
+    t.addresses_are([].into());
     assert!(!t.is_our_own(id("NJ7P-2")));
     t.heard_nodes(from, PORT, &heard);
     assert_eq!(qualities(&t, "NJ7P-2"), [(from, 199)]);
@@ -1694,7 +1694,7 @@ fn a_destination_already_learned_is_dropped_when_its_address_is_listed_even_in_u
     t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]));
     t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100)]));
     t.set_active(id("NJ7P-2"), true);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     assert_eq!(t.find("NJ7P-2"), None);
     assert_eq!(t.hop(id("NJ7P-2")), None);
 }
@@ -1707,7 +1707,7 @@ fn a_configured_neighbor_at_a_listed_address_keeps_only_what_was_configured() {
     t.interlink(from, peer(20), PORT);
     t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100)]));
     assert_eq!(inp3(&t, "NJ7P-2"), [(from, 1, 120)]);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     assert_eq!(inp3(&t, "NJ7P-2"), []);
     assert_eq!(qualities(&t, "NJ7P-2"), [(locked, 150)]);
     assert!(t.unlock(locked));
@@ -1718,7 +1718,7 @@ fn a_configured_neighbor_at_a_listed_address_keeps_only_what_was_configured() {
 fn a_frame_to_a_listed_address_is_local_and_one_from_it_makes_no_destination() {
     let mut t = table();
     t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]));
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     let to = frame("W1AW", "NJ7P-2", 7);
     assert_eq!(t.route(to.clone()), Routed::Local(to));
     t.route(frame("NJ7P-2", "NJ7P", 7));
@@ -1742,7 +1742,7 @@ fn an_alias_makes_the_address_it_is_advertised_for_none_of_ours() {
 fn a_neighbor_at_a_listed_address_is_no_destination_but_a_way_to_what_it_names() {
     let mut t = table();
     let from = via("NJ7P-2", 1);
-    t.own_are([id("NJ7P-2")].into());
+    t.addresses_are([id("NJ7P-2")].into());
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     assert_eq!(t.destinations().map(|d| d.id).collect::<Vec<_>>(), [id("W1AW")]);
     assert_eq!(qualities(&t, "W1AW"), [(from, 199)]);
@@ -1827,7 +1827,7 @@ mod theorems {
     enum Told {
         Step(Step),
         Rif(Via<u8>, Rif),
-        Own(Vec<station::Id>),
+        Addresses(Vec<station::Id>),
         Advertised(station::Id, Alias),
         Withdrawn(station::Id, Alias),
     }
@@ -1846,7 +1846,7 @@ mod theorems {
         prop_oneof![
             6 => any_step().prop_map(Told::Step),
             3 => (any_via(), any_rif()).prop_map(|(from, rif)| Told::Rif(from, rif)),
-            2 => prop::collection::vec(any_id(), 0..3).prop_map(Told::Own),
+            2 => prop::collection::vec(any_id(), 0..3).prop_map(Told::Addresses),
             1 => (any_id(), alias()).prop_map(|(id, alias)| Told::Advertised(id, alias)),
             1 => (any_id(), alias()).prop_map(|(id, alias)| Told::Withdrawn(id, alias)),
         ]
@@ -1859,7 +1859,7 @@ mod theorems {
                 t.interlink(from, peer(10), PORT);
                 t.heard_rif(from, &rif);
             }
-            Told::Own(own) => t.own_are(own.into_iter().collect()),
+            Told::Addresses(further) => t.addresses_are(further.into_iter().collect()),
             Told::Advertised(id, alias) => t.advertise(id, alias, q(200)),
             Told::Withdrawn(id, alias) => t.withdraw(id, alias),
         }

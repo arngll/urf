@@ -132,9 +132,9 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
         Identity {
             station: station::Identity {
                 netrom: Some(netrom::Node {
-                    address: id("KZ2X-1"),
+                    id: id("KZ2X-1"),
                     alias: Some(Alias::new("KZ2X").unwrap()),
-                    own_addresses: Default::default(),
+                    addresses: Default::default(),
                 }),
                 rose: Some(rose::Node {
                     ax25: id("KZ2X-7"),
@@ -165,7 +165,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
 fn a_netrom_block_lists_the_stations_further_addresses_each_once() {
     let node = |further: &str| {
         let file = File::parse(&format!("netrom {{\n    id \"KZ2X-1\"\n{further}}}\n")).unwrap();
-        file.identity.station.netrom.unwrap().own_addresses
+        file.identity.station.netrom.unwrap().addresses
     };
     assert_eq!(node(""), BTreeSet::new());
     let further =

@@ -434,9 +434,9 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     assert_eq!(
         node,
         Some(netrom::Node {
-            address: id("KZ2X-3"),
+            id: id("KZ2X-3"),
             alias: Alias::new("OZARK"),
-            own_addresses: Default::default()
+            addresses: Default::default()
         })
     );
 

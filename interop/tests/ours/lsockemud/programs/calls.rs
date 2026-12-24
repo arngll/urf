@@ -54,7 +54,7 @@ impl Station {
 }
 
 pub fn at_every_interface() -> Identity {
-    let node = Node { address: id("KZ2X"), alias: None, own_addresses: [id("KZ2X-2")].into() };
+    let node = Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
     let rose = rose::Node {
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123456").unwrap(),

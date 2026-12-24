@@ -39,6 +39,7 @@ use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 use crate::switch::LinkKey;
 
+mod addresses;
 mod attached;
 mod calls_only;
 mod client;
@@ -51,7 +52,6 @@ mod modes;
 mod monitor;
 mod neighbors;
 mod objects;
-mod own_addresses;
 mod packets;
 mod routes;
 
@@ -1615,7 +1615,7 @@ async fn an_alias_is_advertised_for_one_callsign_and_never_the_nodes_own() {
 fn further(addresses: &[&str]) -> station_wire::Identity {
     let mut identity = identity();
     let node = identity.netrom.as_mut().unwrap();
-    node.own_addresses = addresses.iter().copied().map(id).collect();
+    node.addresses = addresses.iter().copied().map(id).collect();
     identity
 }
 
@@ -1630,9 +1630,9 @@ fn rose_alone() -> station_wire::Identity {
 fn identity() -> station_wire::Identity {
     station_wire::Identity {
         netrom: Some(netrom::Node {
-            address: id("NJ7P"),
+            id: id("NJ7P"),
             alias: Alias::new("OZARK"),
-            own_addresses: [id("NJ7P-9")].into(),
+            addresses: [id("NJ7P-9")].into(),
         }),
         rose: Some(rose::Node {
             ax25: id("NJ7P-1"),
@@ -1719,9 +1719,9 @@ async fn a_node_at_an_address_that_is_no_ports_own_is_taken() {
     };
     let identity = station_wire::Identity {
         netrom: Some(netrom::Node {
-            address: id("N7LEM-9"),
+            id: id("N7LEM-9"),
             alias: None,
-            own_addresses: Default::default(),
+            addresses: Default::default(),
         }),
         ports: ["vhf", "uhf"].map(elsewhere).to_vec(),
         ..Default::default()
@@ -2266,7 +2266,7 @@ async fn a_netrom_call_says_which_node_it_reached() {
     let answer = v1::answer_request::Protocol::Netrom(answer.into());
     let _ = station.answer(&client, answer).await.unwrap();
     let circuit = connected::<Netrom>(outcome(&mut events).await);
-    let node = identity().netrom.unwrap().address;
+    let node = identity().netrom.unwrap().id;
     let expected = netrom::Established {
         remote: netrom::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
         local: netrom::Address { node, user: id("N7LEM") },

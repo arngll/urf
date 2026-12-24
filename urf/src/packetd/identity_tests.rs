@@ -47,9 +47,9 @@ fn vk2dot(inp3: bool) -> Neighbor {
 
 fn lemnod() -> netrom::Node {
     netrom::Node {
-        address: id("N7LEM-3"),
+        id: id("N7LEM-3"),
         alias: Some(Alias::parse("LEMNOD").unwrap()),
-        own_addresses: Default::default(),
+        addresses: Default::default(),
     }
 }
 
@@ -131,11 +131,7 @@ fn a_netrom_block_without_an_alias_gives_the_node_none() {
     let identity = stated("netrom {\n    id \"N7LEM-3\"\n}\n").unwrap();
     assert_eq!(
         identity.station.netrom,
-        Some(netrom::Node {
-            address: id("N7LEM-3"),
-            alias: None,
-            own_addresses: Default::default()
-        })
+        Some(netrom::Node { id: id("N7LEM-3"), alias: None, addresses: Default::default() })
     );
 }
 
@@ -155,8 +151,8 @@ services {
 #[test]
 fn the_identity_has_the_address_of_every_service_advertised_beside_those_configured() {
     let node = stated(SERVICES).unwrap().station.netrom.unwrap();
-    assert_eq!(node.address, id("N7LEM-3"));
-    assert_eq!(node.own_addresses, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-9")].into());
+    assert_eq!(node.id, id("N7LEM-3"));
+    assert_eq!(node.addresses, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-9")].into());
 }
 
 #[test]
@@ -167,7 +163,7 @@ fn every_netrom_name_listened_on_is_an_address_of_the_identitys() {
     let names = listeners.netrom();
     let at: Vec<_> = names.iter().map(|name| name.whole_address().unwrap()).collect();
     assert_eq!(at, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-3")]);
-    assert!(names.iter().all(|name| name.is_at(&node.addresses())));
+    assert!(names.iter().all(|name| name.is_at(&node.all_addresses())));
 }
 
 #[test]

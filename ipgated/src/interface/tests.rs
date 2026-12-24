@@ -164,11 +164,8 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
 }
 
 fn identity() -> Identity {
-    let netrom = urf::wire::netrom::Node {
-        address: id("N7LEM"),
-        alias: None,
-        own_addresses: BTreeSet::new(),
-    };
+    let netrom =
+        urf::wire::netrom::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
     let rose = urf::wire::rose::Node {
         ax25: id("N7LEM"),
         address: x121("2403110100"),

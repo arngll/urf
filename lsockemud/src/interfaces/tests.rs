@@ -234,11 +234,11 @@ interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
     assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
 }
 
-fn netrom_node(address: &str, own_addresses: &[&str]) -> netrom::Node {
+fn netrom_node(node: &str, addresses: &[&str]) -> netrom::Node {
     netrom::Node {
-        address: id(address),
+        id: id(node),
         alias: None,
-        own_addresses: own_addresses.iter().map(|&address| id(address)).collect(),
+        addresses: addresses.iter().map(|&address| id(address)).collect(),
     }
 }
 

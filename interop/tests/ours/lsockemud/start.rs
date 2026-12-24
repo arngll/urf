@@ -38,7 +38,7 @@ socket "{}"
 
 #[test]
 fn lsockemud_refuses_a_netrom_interface_whose_address_the_station_is_not_configured_with() {
-    let node = Node { address: id("KZ2X"), alias: None, own_addresses: [id("KZ2X-5")].into() };
+    let node = Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-5")].into() };
     let nr0 = r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }"#;
     for netrom in [Some(node), None] {
         let output = refused_by_a_station_at(Identity { netrom, ..Identity::default() }, nr0);

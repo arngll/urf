@@ -2028,7 +2028,7 @@ port "hf" {}
         Some(identity::Netrom {
             id: id("N7LEM-3"),
             alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
-            own_addresses: [id("N7LEM-5")].into(),
+            addresses: [id("N7LEM-5")].into(),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),

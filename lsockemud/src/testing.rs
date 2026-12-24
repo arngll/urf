@@ -60,8 +60,7 @@ pub(crate) fn interfaces() -> Interfaces {
 }
 
 pub(crate) fn identity() -> Identity {
-    let netrom =
-        netrom::Node { address: id("KZ2X"), alias: None, own_addresses: [id("KZ2X-2")].into() };
+    let netrom = netrom::Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
     let rose = Node {
         ax25: id("KZ2X"),
         address: rose::Address::parse_str("3100123456").unwrap(),

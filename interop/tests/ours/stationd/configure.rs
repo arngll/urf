@@ -97,9 +97,9 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
 
     let wanted = Identity {
         netrom: Some(netrom::Node {
-            address: id("N7LEM-3"),
+            id: id("N7LEM-3"),
             alias: Some(Alias::parse("LEMNOD").unwrap()),
-            own_addresses: [id("N7LEM-2")].into(),
+            addresses: [id("N7LEM-2")].into(),
         }),
         rose: Some(rose::Node {
             ax25: id("N7LEM-3"),

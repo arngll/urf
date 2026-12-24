@@ -286,7 +286,11 @@ netrom {
         );
         assert_eq!(
             got,
-            ["station: KZ2X", "netrom: KZ2X-3 alias KZNODE own KZ2X-5 KZ2X-6", "tnc: not attached"]
+            [
+                "station: KZ2X",
+                "netrom: KZ2X-3 alias KZNODE addresses KZ2X-5 KZ2X-6",
+                "tnc: not attached"
+            ]
         );
     }
 

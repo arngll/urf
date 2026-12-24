@@ -3759,9 +3759,9 @@ fn beside_a_netrom_node() -> (
 ) {
     let (netrom, _) = crossbeam_channel::bounded(1);
     let node = crate::identity::NetromNode {
-        address: id("KZ2X-5"),
+        id: id("KZ2X-5"),
         alias: urf::types::netrom::Alias::BLANK,
-        own_addresses: BTreeSet::new(),
+        addresses: BTreeSet::new(),
     };
     let node =
         crate::identity::Identity { netrom: Some(node), ..crate::identity::Identity::default() };

@@ -14,11 +14,8 @@ const NODE_ON_AIR: [u8; 7] = [0x9c, 0x94, 0x6e, 0xa0, 0x40, 0x40, 0x60];
 const USER_ON_AIR: [u8; 7] = [0xae, 0x62, 0x82, 0x84, 0x86, 0x40, 0x60];
 
 fn node() -> station_wire::Identity {
-    let node = netrom::Node {
-        address: id(NODE),
-        alias: Alias::new("OZARK"),
-        own_addresses: Default::default(),
-    };
+    let node =
+        netrom::Node { id: id(NODE), alias: Alias::new("OZARK"), addresses: Default::default() };
     station_wire::Identity { netrom: Some(node), rose: None, ..identity() }
 }
 

@@ -21,11 +21,7 @@ impl Neighbor {
 
 fn node(call: &str) -> Identity {
     Identity {
-        netrom: Some(NetromNode {
-            address: id(call),
-            alias: Alias::BLANK,
-            own_addresses: BTreeSet::new(),
-        }),
+        netrom: Some(NetromNode { id: id(call), alias: Alias::BLANK, addresses: BTreeSet::new() }),
         ..Identity::default()
     }
 }
@@ -33,17 +29,17 @@ fn node(call: &str) -> Identity {
 #[test]
 fn a_netrom_node_only_gains_addresses_when_it_loses_none_and_nothing_else_differs() {
     let node = NetromNode {
-        address: id("N7LEM"),
+        id: id("N7LEM"),
         alias: Alias::BLANK,
-        own_addresses: BTreeSet::from([id("N7LEM-5")]),
+        addresses: BTreeSet::from([id("N7LEM-5")]),
     };
     let both = BTreeSet::from([id("N7LEM-5"), id("N7LEM-6")]);
-    let listed = NetromNode { own_addresses: both, ..node.clone() };
+    let listed = NetromNode { addresses: both, ..node.clone() };
     assert!(listed.only_gains_addresses_on(&node));
     assert!(!node.only_gains_addresses_on(&listed));
-    let other = NetromNode { own_addresses: BTreeSet::from([id("N7LEM-6")]), ..node.clone() };
+    let other = NetromNode { addresses: BTreeSet::from([id("N7LEM-6")]), ..node.clone() };
     assert!(!other.only_gains_addresses_on(&node));
-    let moved = NetromNode { address: id("N7LEM-1"), ..listed.clone() };
+    let moved = NetromNode { id: id("N7LEM-1"), ..listed.clone() };
     assert!(!moved.only_gains_addresses_on(&node));
     let renamed = NetromNode { alias: Alias::new("SALEM").unwrap(), ..listed };
     assert!(!renamed.only_gains_addresses_on(&node));

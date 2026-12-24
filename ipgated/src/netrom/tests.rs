@@ -16,7 +16,7 @@ use super::*;
 
 async fn side() -> (Side, Recorder) {
     let (double, recorder) = Double::recording();
-    let node = wire::Node { address: id("N7LEM"), alias: None, own_addresses: BTreeSet::new() };
+    let node = wire::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
     recorder.identity_as(Identity { netrom: Some(node), ..Identity::default() });
     let address = serve_at(double).await;
     let handle =
