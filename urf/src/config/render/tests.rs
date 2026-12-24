@@ -891,6 +891,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
 fn userd() -> kdl::KdlNode {
     let mut userd = kdl::KdlNode::new("userd");
     userd.set_children(kdl::KdlDocument::new());
+    userd.clear_format_recursive();
     userd
 }
 
