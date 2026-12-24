@@ -72,16 +72,6 @@ proptest! {
     }
 
     #[test]
-    fn a_name_is_one_word_the_wire_can_hold(text in any::<String>()) {
-        if let Some(name) = Name::parse(&text).map(|name| name.to_string()) {
-            prop_assert!(!name.is_empty() && name.chars().count() <= 10);
-            prop_assert!(!name.contains(char::is_whitespace));
-        } else {
-            prop_assert_eq!(text.trim(), "");
-        }
-    }
-
-    #[test]
     fn host_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
         let _ = host(&input);
     }

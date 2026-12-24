@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use urf::convers::protocol::{Channel, Name};
-use urf::station::conference::{Attributes, Conference as Which, Event, Kind, Member, Node, Topic};
-use urf::test_util::Asked;
+use chatd_client::conference::{Attributes, Conference as Which, Event, Kind, Member, Node, Topic};
+use chatd_client::convers::Channel;
+use chatd_client::test_util::Asked;
+use urf::types::convers::Name;
 use urf::types::station;
 
 use super::{Conference, ConversCommands, ConversMode, Entry, command};
@@ -40,7 +41,7 @@ fn named(name: &str) -> Attributes {
 
 #[tokio::test]
 async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
     assert_eq!(asked(&mut fake).await, Asked::Join { topic: channel(0), attributes: named("") });
@@ -88,7 +89,7 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
 
 #[tokio::test]
 async fn slash_who_lists_the_members_of_the_channel() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![me("W1AW", "W1AW"), here("KZ2X", "dan")]);
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Node).await.unwrap();
@@ -121,7 +122,7 @@ async fn slash_who_lists_the_members_of_the_channel() {
 
 #[tokio::test]
 async fn a_caller_whose_callsign_someone_here_goes_by_must_choose_another_name() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     let kz2x = (channel(3), vec![here("KZ2X", "w1aw")]);
     fake.topics(vec![kz2x.clone()]);
     let mut mode =
@@ -165,7 +166,7 @@ async fn answered(mode: &mut ConversMode, line: &str) -> String {
 
 #[tokio::test]
 async fn a_name_of_two_words_or_of_more_than_ten_characters_is_cut_to_what_the_hosts_can_carry() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
     assert_eq!(answered(&mut mode, "/name Hiram Percy").await, "*** You are Hiram on channel 0.\n");
@@ -183,7 +184,7 @@ async fn a_name_of_two_words_or_of_more_than_ten_characters_is_cut_to_what_the_h
 
 #[tokio::test]
 async fn a_private_line_reaches_a_caller_from_any_channel_and_a_public_one_only_from_theirs() {
-    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
     let mut heard = |to| mode.heard(&down(said(&channel(3), here("KZ2X", "dan"), "psst", to)));
@@ -193,7 +194,7 @@ async fn a_private_line_reaches_a_caller_from_any_channel_and_a_public_one_only_
 
 #[tokio::test]
 async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
-    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();
     mode.typed("/name hiram").await;
@@ -226,7 +227,7 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
 
 #[tokio::test]
 async fn a_member_who_changes_only_their_personal_data_is_not_said_to_have_a_new_name() {
-    let (conferences, fake) = urf::test_util::fake_conferences().await;
+    let (conferences, fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![here("KZ2X", "dan")]);
     let mut mode =
         ConversMode::join(conferences, id("W1AW"), conference(), Entry::Address).await.unwrap();

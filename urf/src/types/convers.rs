@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: ISC
+
+use crate::types::station;
+
+/// How long a name or a host may be on the wire.
+const NAMELEN: usize = 10;
+
+/// A name or host in the form the wire holds it.  It is one word,
+/// truncated to the length limit.  It keeps the case it was given, but
+/// names that differ only in case are equal.
+#[derive(Debug, Clone)]
+pub struct Name(String);
+
+impl Name {
+    pub fn parse(text: &str) -> Option<Self> {
+        let word = text.split_whitespace().next()?;
+        Some(Self(word.chars().take(NAMELEN).collect()))
+    }
+
+    pub fn of_host(configured: Option<&Self>, station: &station::Id) -> Self {
+        configured
+            .cloned()
+            .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase()))
+    }
+
+    fn folded(&self) -> impl Iterator<Item = u8> + '_ {
+        self.0.bytes().map(|b| b.to_ascii_uppercase())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("must be one word of at most {} characters", NAMELEN)]
+pub struct NotAName;
+
+impl std::str::FromStr for Name {
+    type Err = NotAName;
+
+    fn from_str(text: &str) -> Result<Self, NotAName> {
+        Self::parse(text).filter(|name| name.0 == text).ok_or(NotAName)
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for Name {}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.folded().cmp(other.folded())
+    }
+}
+
+impl std::hash::Hash for Name {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for byte in self.folded() {
+            state.write_u8(byte);
+        }
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn called(name: &str) -> Name {
+        Name::parse(name).unwrap()
+    }
+
+    #[test]
+    fn a_name_longer_than_the_wire_holds_is_cut() {
+        assert_eq!(called("ABCDEFGHIJKLMNOP").to_string(), "ABCDEFGHIJ");
+        assert_eq!(called("n7lem-abcdefgh").to_string(), "n7lem-abcd", "kept as given");
+        assert_eq!(called("n7lem"), called("N7LEM"), "the same name in any case");
+        assert!(called("kz2x") < called("N7LEM"), "ordered without regard to case");
+    }
+
+    #[test]
+    fn a_name_is_the_first_word_given_and_never_empty() {
+        assert_eq!(Name::parse(" Hiram Percy "), Some(called("Hiram")));
+        assert_eq!(Name::parse(""), None);
+        assert_eq!(Name::parse(" \t\r"), None);
+    }
+
+    #[test]
+    fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
+        let station = station::Id::parse("KZ2X-7").unwrap();
+        assert_eq!(Name::of_host(Some(&called("newington")), &station).to_string(), "newington");
+        assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
+    }
+
+    #[test]
+    fn a_configured_name_is_taken_whole_or_refused() {
+        assert_eq!("Newington1".parse(), Ok(called("Newington1")));
+        for refused in ["", " ", "kz2x lab", " kz2x", "kz2x\n", "Newington12"] {
+            assert_eq!(refused.parse::<Name>(), Err(NotAName), "{refused:?}");
+        }
+        assert_eq!(NotAName.to_string(), "must be one word of at most 10 characters");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_name_is_one_word_the_wire_can_hold(text in any::<String>()) {
+            if let Some(name) = Name::parse(&text).map(|name| name.to_string()) {
+                prop_assert!(!name.is_empty() && name.chars().count() <= 10);
+                prop_assert!(!name.contains(char::is_whitespace));
+            } else {
+                prop_assert_eq!(text.trim(), "");
+            }
+        }
+    }
+}

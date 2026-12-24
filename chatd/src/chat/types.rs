@@ -11,7 +11,7 @@ use urf::types::netrom;
 
 use urf::types::station;
 
-use urf::chat::message::Topic;
+use chatd_client::chat::Topic;
 
 /// Unique identifier for a chat link to a remote node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

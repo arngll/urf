@@ -1,0 +1,29 @@
+[package]
+name = "chatd-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The client of chatd: the station's chat and CONVERS conferences"
+
+[lints]
+workspace = true
+
+[features]
+test-util = ["dep:tokio-stream"]
+
+[dependencies]
+jiff.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+station-api.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream = { workspace = true, optional = true }
+tonic.workspace = true
+urf = { path = "../../urf", default-features = false, features = ["dial"] }
+zmq.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+urf = { path = "../../urf", default-features = false, features = ["test-util"] }

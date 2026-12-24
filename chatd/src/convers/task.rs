@@ -14,16 +14,17 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
 use super::conference::{Conference, Id, Say};
+use super::protocol::Host;
 use crate::backlog::{self, Limits, Overrun};
 use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service};
+use chatd_client::conference::{Conference as Which, Down, Event, Topic};
 use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
-use urf::convers::protocol::{Host, Name};
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
-use urf::station::conference::{Conference as Which, Down, Event, Topic};
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
+use urf::types::convers::Name;
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -439,8 +440,8 @@ mod tests {
     }
 
     use crate::hub::listening::{self, Listener};
-    use urf::convers::protocol::Channel;
-    use urf::station::conference::Node as Where;
+    use chatd_client::conference::Node as Where;
+    use chatd_client::convers::Channel;
 
     const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
 
@@ -473,9 +474,9 @@ mod tests {
     }
 
     async fn member(convers: &Handle, publisher: &Publisher, call: &str) -> Listener {
-        let attributes = urf::station::conference::Attributes {
+        let attributes = chatd_client::conference::Attributes {
             name: call.to_ascii_lowercase(),
-            ..urf::station::conference::Attributes::default()
+            ..chatd_client::conference::Attributes::default()
         };
         let topic = Topic::Convers(Channel(0));
         listening::member(convers.service(), publisher, &topic, call, attributes).await
@@ -520,7 +521,7 @@ mod tests {
             .send(Request::Say {
                 client: kz2x.client,
                 topic: Topic::Convers(Channel(0)),
-                kind: urf::station::conference::Kind::Line,
+                kind: chatd_client::conference::Kind::Line,
                 text: "hello the link".into(),
                 to: None,
             })

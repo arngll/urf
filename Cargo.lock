@@ -812,14 +812,35 @@ name = "chatd"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chatd-client",
  "jiff",
  "log",
  "lru",
+ "num_enum",
  "proptest",
  "rand 0.10.5",
+ "strum",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "urf",
+ "winnow 1.0.5",
+ "zmq",
+]
+
+[[package]]
+name = "chatd-client"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "proptest",
+ "prost",
+ "prost-types",
+ "station-api",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tonic",
  "urf",
  "zmq",
 ]
@@ -3221,6 +3242,7 @@ dependencies = [
  "testkit",
  "testkit-cargo",
  "tokio",
+ "tonic",
  "tracing",
  "urf",
  "urf-protocol",
@@ -6184,6 +6206,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytes",
  "chatd",
+ "chatd-client",
  "form_urlencoded",
  "futures-util",
  "hex",
@@ -7121,6 +7144,7 @@ dependencies = [
  "async-trait",
  "bitflags 2.13.2",
  "bytes",
+ "chatd-client",
  "hex",
  "http-body-util",
  "jiff",
@@ -7304,7 +7328,6 @@ dependencies = [
  "urf-term",
  "wildmatch",
  "winnow 1.0.5",
- "zmq",
 ]
 
 [[package]]

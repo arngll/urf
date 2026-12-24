@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 
+use super::protocol::{Change, Host};
 use crate::hub::ClientId;
-use urf::convers::protocol::{Change, Channel, Host, Name};
-use urf::station::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
+use chatd_client::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
+use chatd_client::convers::Channel;
+use urf::types::convers::Name;
 use urf::types::time::Clock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -268,7 +270,7 @@ impl Conference {
     }
 
     pub(crate) fn heard(&mut self, link: Id, line: &[u8]) -> Vec<Say> {
-        let Some(message) = urf::convers::protocol::host(line) else { return Vec::new() };
+        let Some(message) = super::protocol::host(line) else { return Vec::new() };
         self.answered(link);
         self.told(link, message)
     }

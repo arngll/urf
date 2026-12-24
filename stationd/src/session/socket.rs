@@ -8,8 +8,8 @@ use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
 use chatd::hub::{ClientId, Request as Asked, Service};
+use chatd_client::conference::{self as conference, Conference as Which};
 use stationd::lookup::Directory;
-use urf::station::conference::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
 use urf_term::Change;
 

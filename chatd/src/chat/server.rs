@@ -20,15 +20,16 @@ use tokio::time::Instant;
 
 use lru::LruCache;
 
+use super::message::{Message, MessageBody};
 use crate::backlog;
+use crate::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::roster::Roster;
 use crate::chat::types::*;
-use urf::chat::message::{Message, MessageBody, Topic as Room};
-use urf::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
-use urf::config::services::Address;
-use urf::station::conference::{
+use chatd_client::chat::Topic as Room;
+use chatd_client::conference::{
     Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
 };
+use urf::config::services::Address;
 use urf::types::netrom;
 use urf::types::station;
 

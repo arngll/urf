@@ -14,33 +14,13 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, rest, take_till};
 
-use crate::types::station;
+use chatd_client::convers::Channel;
+use urf::types::convers::Name;
 
 /// The two bytes that mark a line as a host's, not a user's.
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];
 
-/// How long a name or a host may be on the wire.
-pub(crate) const NAMELEN: usize = 10;
-
 const NO_DATA: &str = "@";
-
-/// A channel, which is a number.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Channel(pub u32);
-
-impl std::fmt::Display for Channel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for Channel {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse().map(Self)
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -212,75 +192,6 @@ fn after(text: &str, fields: usize) -> &str {
     rest
 }
 
-/// A name or host in the form the wire holds it.  It is one word,
-/// truncated to the length limit.  It keeps the case it was given, but
-/// names that differ only in case are equal.
-#[derive(Debug, Clone)]
-pub struct Name(String);
-
-impl Name {
-    pub fn parse(text: &str) -> Option<Self> {
-        let word = text.split_whitespace().next()?;
-        Some(Self(word.chars().take(NAMELEN).collect()))
-    }
-
-    pub fn of_host(configured: Option<&Self>, station: &station::Id) -> Self {
-        configured
-            .cloned()
-            .unwrap_or_else(|| Self(station.operator().to_string().to_ascii_lowercase()))
-    }
-
-    fn folded(&self) -> impl Iterator<Item = u8> + '_ {
-        self.0.bytes().map(|b| b.to_ascii_uppercase())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("must be one word of at most {} characters", NAMELEN)]
-pub struct NotAName;
-
-impl std::str::FromStr for Name {
-    type Err = NotAName;
-
-    fn from_str(text: &str) -> Result<Self, NotAName> {
-        Self::parse(text).filter(|name| name.0 == text).ok_or(NotAName)
-    }
-}
-
-impl PartialEq for Name {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(&other.0)
-    }
-}
-
-impl Eq for Name {}
-
-impl PartialOrd for Name {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Name {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.folded().cmp(other.folded())
-    }
-}
-
-impl std::hash::Hash for Name {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        for byte in self.folded() {
-            state.write_u8(byte);
-        }
-    }
-}
-
-impl std::fmt::Display for Name {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.pad(&self.0)
-    }
-}
-
 impl Host {
     /// Encode the command for the wire, including its terminator.
     ///
@@ -433,37 +344,6 @@ mod tests {
             let written = message.encode();
             assert_eq!(host(&written), Some(message.clone()), "{written:?} did not read back");
         }
-    }
-
-    #[test]
-    fn a_name_longer_than_the_wire_holds_is_cut() {
-        assert_eq!(called("ABCDEFGHIJKLMNOP").to_string(), "ABCDEFGHIJ");
-        assert_eq!(called("n7lem-abcdefgh").to_string(), "n7lem-abcd", "kept as given");
-        assert_eq!(called("n7lem"), called("N7LEM"), "the same name in any case");
-        assert!(called("kz2x") < called("N7LEM"), "ordered without regard to case");
-    }
-
-    #[test]
-    fn a_name_is_the_first_word_given_and_never_empty() {
-        assert_eq!(Name::parse(" Hiram Percy "), Some(called("Hiram")));
-        assert_eq!(Name::parse(""), None);
-        assert_eq!(Name::parse(" \t\r"), None);
-    }
-
-    #[test]
-    fn a_host_goes_by_its_configured_name_or_else_its_callsign_in_lower_case() {
-        let station = station::Id::parse("KZ2X-7").unwrap();
-        assert_eq!(Name::of_host(Some(&called("newington")), &station).to_string(), "newington");
-        assert_eq!(Name::of_host(None, &station).to_string(), "kz2x");
-    }
-
-    #[test]
-    fn a_configured_name_is_taken_whole_or_refused() {
-        assert_eq!("Newington1".parse(), Ok(called("Newington1")));
-        for refused in ["", " ", "kz2x lab", " kz2x", "kz2x\n", "Newington12"] {
-            assert_eq!(refused.parse::<Name>(), Err(NotAName), "{refused:?}");
-        }
-        assert_eq!(NotAName.to_string(), "must be one word of at most 10 characters");
     }
 
     #[test]

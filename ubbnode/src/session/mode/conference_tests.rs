@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Seat, Topic};
-use urf::test_util::Asked;
+use chatd_client::conference::{Attributes, Down, Event, Kind, Member, Node, Seat, Topic};
+use chatd_client::test_util::Asked;
 
 use crate::session::mock_io::Written;
 
-const ANOTHER: Seat = Seat(urf::test_util::FAKE_SEAT.0 + 1);
+const ANOTHER: Seat = Seat(chatd_client::test_util::FAKE_SEAT.0 + 1);
 
 pub(crate) fn here(callsign: &str, name: &str) -> Member {
     Member {
@@ -18,7 +18,7 @@ pub(crate) fn here(callsign: &str, name: &str) -> Member {
 }
 
 pub(crate) fn me(callsign: &str, name: &str) -> Member {
-    Member { node: Node::Seat(urf::test_util::FAKE_SEAT), ..here(callsign, name) }
+    Member { node: Node::Seat(chatd_client::test_util::FAKE_SEAT), ..here(callsign, name) }
 }
 
 pub(crate) fn down(event: Event) -> Down {
@@ -35,7 +35,7 @@ pub(crate) fn said(topic: &Topic, from: Member, text: &str, to: Option<&str>) ->
     }
 }
 
-pub(crate) async fn asked(fake: &mut urf::test_util::FakeConferences) -> Asked {
+pub(crate) async fn asked(fake: &mut chatd_client::test_util::FakeConferences) -> Asked {
     tokio::time::timeout(Duration::from_secs(5), fake.asked.recv())
         .await
         .expect("the mode says something within five seconds")

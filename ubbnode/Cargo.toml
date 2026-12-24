@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 bitflags = { workspace = true }
+chatd-client = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 rand = { workspace = true }
@@ -33,6 +34,7 @@ winnow.workspace = true
 loom = "0.7.2"
 
 [dev-dependencies]
+chatd-client = { workspace = true, features = ["test-util"] }
 aprs-api = { workspace = true }
 station-api = { workspace = true }
 urf-protocol = { workspace = true }

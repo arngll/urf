@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
 
-use urf::chat::message::Topic;
+use chatd_client::chat::Topic;
 use urf::types::aprs::Station;
 use urf::types::message;
 
@@ -237,7 +237,7 @@ async fn handle_chat_send(
         && let Some(chat) = &state.chat
     {
         let caller = urf::types::station::Id::from(auth.operator);
-        chat.service().post(caller, urf::station::conference::Topic::Chat(room), text).await;
+        chat.service().post(caller, chatd_client::conference::Topic::Chat(room), text).await;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
     axum::response::Redirect::to(&back).into_response()

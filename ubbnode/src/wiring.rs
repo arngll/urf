@@ -67,7 +67,7 @@ pub fn app_modes(
 use session::mode::convers::Entry;
 
 fn convers_mode_factory(
-    conferences: urf::station::conference::Conferences,
+    conferences: chatd_client::conference::Conferences,
     station: &StationView,
     entry: Entry,
 ) -> AppModeFactory {
@@ -109,7 +109,7 @@ fn greeting(config: &urf::config::Config, id: &urf::types::station::Id) -> Strin
 }
 
 fn chat_mode_factory(
-    conferences: urf::station::conference::Conferences,
+    conferences: chatd_client::conference::Conferences,
     station: &StationView,
     profiles: urf::store::profile::Handle,
 ) -> AppModeFactory {
@@ -124,7 +124,7 @@ fn chat_mode_factory(
         Box::pin(async move {
             let (name, qth) = name_and_qth(&profiles, &id);
             let attributes =
-                urf::station::conference::Attributes { name, qth, personal: String::new() };
+                chatd_client::conference::Attributes { name, qth, personal: String::new() };
             let mode = ChatMode::join(conferences, Joining { caller: id, attributes, greeting })
                 .await
                 .map_err(unavailable(Kind::Chat))?;
@@ -154,8 +154,8 @@ mod tests {
     use crate::session::mode::Cache;
     use crate::session::mode::Next;
     use crate::test_util::spawn_station_with_config;
-    use urf::station::conference::{Attributes, Topic};
-    use urf::test_util::Asked;
+    use chatd_client::conference::{Attributes, Topic};
+    use chatd_client::test_util::Asked;
     use urf::types::station;
 
     fn id(text: &str) -> station::Id {
@@ -173,7 +173,7 @@ mod tests {
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
         ts.stores.profiles.put(profile).unwrap();
-        let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+        let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
         let modes = app_modes(
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(
             fake.asked.recv().await,
             Some(Asked::Join {
-                topic: Topic::Chat(urf::chat::message::Topic::default()),
+                topic: Topic::Chat(chatd_client::chat::Topic::default()),
                 attributes: Attributes {
                     name: "Hiram".into(),
                     qth: "Hartford".into(),

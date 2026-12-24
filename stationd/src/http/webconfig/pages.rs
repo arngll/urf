@@ -118,7 +118,7 @@ mod tests {
     use urf::test_util::test_call;
 
     use chatd::chat::types::LinkId;
-    use urf::chat::message::Topic;
+    use chatd_client::chat::Topic;
     use urf::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, via: Via) -> User {

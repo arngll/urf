@@ -20,11 +20,11 @@ use tokio::sync::{mpsc, oneshot};
 use super::server::{Config, Server};
 use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
+use crate::chat::protocol::{Ending, LinkMessage, Outbound};
 use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
-use urf::chat::message::Topic as Room;
-use urf::chat::protocol::{Ending, LinkMessage, Outbound};
+use chatd_client::chat::Topic as Room;
+use chatd_client::conference::{ChatLink, Conference, Down, Event, KnownNode, Member, Topic};
 use urf::retry::Backoff;
-use urf::station::conference::{ChatLink, Conference, Down, Event, KnownNode, Member, Topic};
 use urf::types::station;
 use urf::types::time::Clock;
 

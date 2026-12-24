@@ -35,6 +35,7 @@ tonic.workspace = true
 tokio-stream = { workspace = true, features = ["net"] }
 station-api = { workspace = true }
 chatd.workspace = true
+chatd-client.workspace = true
 internet-utils.workspace = true
 jiff = { workspace = true }
 async-trait = { workspace = true }

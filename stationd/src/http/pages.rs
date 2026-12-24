@@ -9,10 +9,10 @@
 use jiff::Timestamp;
 use maud::{Html, html};
 
-use urf::chat::message::Topic;
+use chatd_client::chat::Topic;
+use chatd_client::conference::{Down, Event};
 use urf::monitor::DecodedFrame;
 use urf::packetd::ProtocolError;
-use urf::station::conference::{Down, Event};
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
@@ -699,16 +699,16 @@ mod tests {
     fn chat_messages_are_shown_oldest_first() {
         let said = |minute: i64, text: &str| Down {
             at: Timestamp::constant(1_700_000_000 + minute * 60, 0),
-            origin: urf::station::conference::Node::Here,
+            origin: chatd_client::conference::Node::Here,
             sequence: 1,
             event: Event::Said {
-                topic: urf::station::conference::Topic::Chat(Topic::new("DX")),
-                from: urf::station::conference::Member {
+                topic: chatd_client::conference::Topic::Chat(Topic::new("DX")),
+                from: chatd_client::conference::Member {
                     callsign: "N7LEM".into(),
-                    node: urf::station::conference::Node::Here,
-                    attributes: urf::station::conference::Attributes::default(),
+                    node: chatd_client::conference::Node::Here,
+                    attributes: chatd_client::conference::Attributes::default(),
                 },
-                kind: urf::station::conference::Kind::Line,
+                kind: chatd_client::conference::Kind::Line,
                 text: text.into(),
                 to: None,
             },

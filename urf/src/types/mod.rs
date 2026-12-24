@@ -10,6 +10,7 @@ pub mod arngll;
 pub mod arp;
 pub mod ax25;
 pub mod circuit;
+pub mod convers;
 #[cfg(feature = "full")]
 pub mod crypto;
 #[cfg(feature = "full")]

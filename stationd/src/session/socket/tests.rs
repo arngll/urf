@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use super::*;
-use urf::chat::message::Topic as Room;
-use urf::station::conference::{Attributes, Conference, Event, Kind, Member, Node, Topic};
+use chatd_client::chat::Topic as Room;
+use chatd_client::conference::{Attributes, Conference, Event, Kind, Member, Node, Topic};
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -36,7 +36,7 @@ async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
             .add_service(v1::conferences_server::ConferencesServer::new(service)),
     )
     .await;
-    let mut conferences = socket.conferences();
+    let mut conferences = chatd_client::conference::Conferences::over(socket.channel());
     let mut heard = conferences.subscribe(Conference::Chat, "KZ2X").await.unwrap();
     let general = Topic::Chat(Room::default());
     let attributes = Attributes { name: "W1AW".into(), ..Attributes::default() };

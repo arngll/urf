@@ -8,10 +8,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use urf::convers::protocol::{Channel, Name};
-use urf::station::conference::{
+use chatd_client::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
+use chatd_client::convers::Channel;
+use urf::types::convers::Name;
 use urf::types::station;
 use urf_term::Tty;
 
@@ -175,7 +176,7 @@ async fn sign_on(
     conferences: &mut Conferences,
     callsign: &str,
     channel: Channel,
-) -> Result<(String, String), urf::station::Error> {
+) -> Result<(String, String), chatd_client::Error> {
     let topics = conferences.topics(Which::Convers).await?;
     let (name, shown) = if answering(&topics, callsign).next().is_some() {
         (String::new(), taken(callsign))
@@ -210,7 +211,7 @@ impl ConversMode {
         caller: station::Id,
         conference: Conference,
         entry: Entry,
-    ) -> Result<Self, urf::station::Error> {
+    ) -> Result<Self, chatd_client::Error> {
         let channel = Channel::default();
         let (name, greeting) = match entry {
             Entry::Node => sign_on(&mut conferences, &caller.to_string(), channel).await?,
@@ -377,7 +378,7 @@ impl Relay for ConversMode {
         &mut self.attached
     }
 
-    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error> {
+    async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error> {
         let (topic, attributes) = (self.topic(), self.attributes.clone());
         let members = self.attached.enter(&topic, &attributes).await?;
         self.names = names(&members);

@@ -6,8 +6,8 @@
 
 use std::fmt::Write as _;
 
-use urf::chat::message::Topic as Room;
-use urf::station::conference::{
+use chatd_client::chat::Topic as Room;
+use chatd_client::conference::{
     Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
 };
 use urf::types::netrom;
@@ -172,9 +172,9 @@ fn arrived_or_left(member: &Member, what: &str) -> String {
 
 impl ChatMode {
     pub(crate) async fn join(
-        conferences: urf::station::conference::Conferences,
+        conferences: chatd_client::conference::Conferences,
         joining: Joining,
-    ) -> Result<Self, urf::station::Error> {
+    ) -> Result<Self, chatd_client::Error> {
         let room = Room::default();
         let topic = Topic::Chat(room.clone());
         let (attached, members) = Attached::join(
@@ -344,7 +344,7 @@ impl Relay for ChatMode {
         &mut self.attached
     }
 
-    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error> {
+    async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error> {
         let (topic, attributes) = (self.topic(), self.attributes.clone());
         let members = self.attached.enter(&topic, &attributes).await?;
         Ok(Some(format!("Users in topic {}:\n{}", self.room, listing(&members))))

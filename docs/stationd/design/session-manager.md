@@ -479,7 +479,7 @@ posts from the web without being in the conference is here with no seat.
 **Events.**  stationd binds one ZeroMQ `PUB` socket, an `ipc://`
 endpoint in the station's data directory.  Each event is two frames:
 the topic, then a `station.v1.Down`.  A participant subscribes, with
-`urf::station::conference::Subscription`, to its conference's prefix
+`chatd_client::conference::Subscription`, to its conference's prefix
 (`chat/` or `convers/`) and to its own `to/<CALLSIGN>/`, and keeps
 what concerns the topic it is on.
 

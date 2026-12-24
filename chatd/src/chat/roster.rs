@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use urf::types::station;
 
 use crate::chat::types::{LinkId, User, Via};
-use urf::chat::message::Topic;
+use chatd_client::chat::Topic;
 
 pub(crate) type Key = (station::Id, station::Id);
 

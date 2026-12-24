@@ -35,4 +35,5 @@ rustix = { workspace = true, features = ["pipe"] }
 tempfile.workspace = true
 testkit.workspace = true
 testkit-cargo.workspace = true
+tonic.workspace = true
 urf = { path = "../urf", features = ["test-util"] }

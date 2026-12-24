@@ -491,7 +491,7 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
     services.chat = Some(urf::config::ChatConfig::default());
     services.convers = Some(urf::config::ConversConfig::default());
     let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
-    let (conferences, fake) = urf::test_util::fake_conferences().await;
+    let (conferences, fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![mode::conference_tests::here("W1AW", "")]);
     tokio::spawn(async move {
         let mut fake = fake;

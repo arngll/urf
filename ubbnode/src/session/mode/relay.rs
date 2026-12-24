@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::station::conference::{
+use chatd_client::conference::{
     Attributes, Conferences, Down, Member, Node, Seat, Subscription, Topic,
 };
 use urf::types::station;
@@ -30,7 +30,7 @@ impl Attached {
         kind: Kind,
         topic: &Topic,
         attributes: &Attributes,
-    ) -> Result<(Self, Vec<Member>), urf::station::Error> {
+    ) -> Result<(Self, Vec<Member>), chatd_client::Error> {
         let mut attached =
             Self { conferences, subscription: None, joined: false, seat: None, caller, kind };
         let members = attached.enter(topic, attributes).await?;
@@ -41,7 +41,7 @@ impl Attached {
         &mut self,
         topic: &Topic,
         attributes: &Attributes,
-    ) -> Result<Vec<Member>, urf::station::Error> {
+    ) -> Result<Vec<Member>, chatd_client::Error> {
         if self.subscription.is_none() {
             let me = self.caller.to_string();
             let subscription = self.conferences.subscribe(topic.conference(), &me).await?;
@@ -66,7 +66,7 @@ impl Attached {
         &mut self.conferences
     }
 
-    pub(super) fn told<T: Default>(&self, told: Result<T, urf::station::Error>) -> T {
+    pub(super) fn told<T: Default>(&self, told: Result<T, chatd_client::Error>) -> T {
         told.unwrap_or_else(|e| {
             log::info!("{} {}: {e}", self.kind, self.caller);
             T::default()
@@ -91,7 +91,7 @@ impl Attached {
 pub(super) trait Relay: Send {
     fn attached(&mut self) -> &mut Attached;
 
-    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error>;
+    async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error>;
 
     async fn typed(&mut self, line: &str) -> Then;
 

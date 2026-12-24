@@ -19,10 +19,9 @@
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
-//! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`]: the chat
-//!   and CONVERS wire formats; the client of aprsd; mail delivery and
-//!   filters, and the FBB, B1/B2, ABTP and DIDADIT protocols;
-//!   and the station's attachment to packetd.
+//! - [`aprs`], [`mail`], [`packetd`]: the client of aprsd; mail
+//!   delivery and filters, and the FBB, B1/B2, ABTP and DIDADIT
+//!   protocols; and the station's attachment to packetd.
 //! - [`station`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
@@ -79,10 +78,6 @@ pub mod session;
 
 #[cfg(feature = "full")]
 pub mod aprs;
-#[cfg(feature = "full")]
-pub mod chat;
-#[cfg(feature = "full")]
-pub mod convers;
 #[cfg(feature = "full")]
 pub mod mail;
 #[cfg(feature = "full")]

@@ -632,24 +632,24 @@
   "messagesd/client/src/bbs.rs::Bbs": {
     "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
-  "urf/src/chat/message.rs::Message": {
-    "round_trip": "urf chat::message::tests::properties::a_message_parses_back_from_its_frame",
-    "never_panics": "urf chat::message::tests::properties::any_frame_is_a_message_or_is_not"
+  "chatd/src/chat/message.rs::Message": {
+    "round_trip": "chatd chat::message::tests::properties::a_message_parses_back_from_its_frame",
+    "never_panics": "chatd chat::message::tests::properties::any_frame_is_a_message_or_is_not"
   },
-  "urf/src/chat/protocol.rs::Frame": {
-    "round_trip": "urf chat::protocol::tests::properties::frame_round_trip",
-    "never_panics": "urf chat::protocol::tests::properties::frame_arbitrary_input"
+  "chatd/src/chat/protocol.rs::Frame": {
+    "round_trip": "chatd chat::protocol::tests::properties::frame_round_trip",
+    "never_panics": "chatd chat::protocol::tests::properties::frame_arbitrary_input"
   },
-  "urf/src/chat/protocol.rs::LinkMessage": {
-    "round_trip": "urf chat::protocol::tests::properties::link_frame_round_trip",
-    "never_panics": "urf chat::protocol::tests::properties::link_arbitrary_input"
+  "chatd/src/chat/protocol.rs::LinkMessage": {
+    "round_trip": "chatd chat::protocol::tests::properties::link_frame_round_trip",
+    "never_panics": "chatd chat::protocol::tests::properties::link_arbitrary_input"
   },
-  "urf/src/convers/protocol.rs::Change": {
+  "chatd/src/convers/protocol.rs::Change": {
     "not_a_codec": "read pairs two channels into a change; it reads no bytes"
   },
-  "urf/src/convers/protocol.rs::Host": {
-    "round_trip": "urf convers::protocol::tests::properties::host_round_trip",
-    "never_panics": "urf convers::protocol::tests::properties::host_arbitrary_input"
+  "chatd/src/convers/protocol.rs::Host": {
+    "round_trip": "chatd convers::protocol::tests::properties::host_round_trip",
+    "never_panics": "chatd convers::protocol::tests::properties::host_arbitrary_input"
   },
   "ubbnode/src/definitions/mod.rs::Definitions": {
     "decode_only": "command definitions are written by hand in KDL and nothing writes them",
@@ -1317,13 +1317,13 @@
     "decode_only": "packetctl's file is written by hand",
     "never_panics": "urf packet::identity::tests::any_text_is_a_packetctl_file_or_is_refused"
   },
-  "urf/src/station/conference.rs::Conference": {
-    "round_trip": "urf station::properties::a_conference_and_a_kind_come_back",
-    "never_panics": "urf station::properties::only_an_unspecified_conference_or_kind_is_refused"
+  "chatd/client/src/conference.rs::Conference": {
+    "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
+    "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
-  "urf/src/station/conference.rs::Kind": {
-    "round_trip": "urf station::properties::a_conference_and_a_kind_come_back",
-    "never_panics": "urf station::properties::only_an_unspecified_conference_or_kind_is_refused"
+  "chatd/client/src/conference.rs::Kind": {
+    "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
+    "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
   "urf/src/station/lookup.rs::Service": {
     "round_trip": "urf station::properties::a_service_comes_back",

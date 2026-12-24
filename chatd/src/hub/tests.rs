@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::chat::message::Topic as Room;
+use chatd_client::chat::Topic as Room;
 
 const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
 
@@ -170,7 +170,7 @@ fn a_join_while_in_another_topic_is_a_move() {
 fn a_join_to_another_conference_is_refused() {
     let mut hub = hub();
     let w1aw = hub.seat(id("W1AW"));
-    let convers = Topic::Convers(urf::convers::protocol::Channel(0));
+    let convers = Topic::Convers(chatd_client::convers::Channel(0));
     assert_eq!(hub.join(w1aw, &convers, named("Hiram")).1, None);
     assert_eq!(hub.take_sent(), []);
 }

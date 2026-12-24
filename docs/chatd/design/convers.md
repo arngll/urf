@@ -139,7 +139,7 @@ station that hosts the conference must be able to reach it too.
 | Piece | Where |
 | --- | --- |
 | The conference: who is on which channel, here and elsewhere | `chatd/src/convers/conference.rs`, sans-IO |
-| The wire | `urf/src/convers/protocol.rs`, sans-IO |
+| The wire | `chatd/src/convers/protocol.rs`, sans-IO |
 | The component that owns the conference, and one task per link | `chatd/src/convers/task.rs`, which owns a `chatd::hub::Hub` |
 | A caller's mode, which subscribes and asks through `Conferences` on the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
 | `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |

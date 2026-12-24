@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::station::conference::{Address, Attributes, Conference, Event, Kind, Topic};
-use urf::test_util::Asked;
+use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Topic};
+use chatd_client::test_util::Asked;
 use urf::types::station;
 
 use super::{ChatMode, Joining};
@@ -19,7 +19,7 @@ fn id(text: &str) -> station::Id {
 }
 
 fn general() -> Topic {
-    Topic::Chat(urf::chat::message::Topic::default())
+    Topic::Chat(chatd_client::chat::Topic::default())
 }
 
 fn hiram() -> Attributes {
@@ -28,7 +28,7 @@ fn hiram() -> Attributes {
 
 #[tokio::test]
 async fn a_caller_joins_hears_and_says_in_bpq_form() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![me("W1AW", "Hiram"), here("KZ2X", "Dan")]);
     let joining = Joining {
         caller: id("W1AW"),
@@ -83,10 +83,10 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
 
 #[tokio::test]
 async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_from_theirs() {
-    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
-    let dx = Topic::Chat(urf::chat::message::Topic::new("DX"));
+    let dx = Topic::Chat(chatd_client::chat::Topic::new("DX"));
     let mut heard = |to| mode.heard(&down(said(&dx, here("KZ2X", "Dan"), "psst", to)));
     assert_eq!(heard(Some("hiram")), Some("*** Private from KZ2X: psst\n".to_owned()));
     assert_eq!(heard(None), None);
@@ -94,7 +94,7 @@ async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_fr
 
 #[tokio::test]
 async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
-    let (conferences, _fake) = urf::test_util::fake_conferences().await;
+    let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
     let mut heard = |event: Event| mode.heard(&down(event));
@@ -127,7 +127,7 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
 
 #[tokio::test]
 async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![me("W1AW", "Hiram")]);
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
@@ -164,11 +164,11 @@ async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
 
 #[tokio::test]
 async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![me("W1AW", "Hiram")]);
     fake.topics(vec![
         (general(), vec![me("W1AW", "Hiram"), here("KZ2X", "Dan")]),
-        (Topic::Chat(urf::chat::message::Topic::new("Empty")), vec![]),
+        (Topic::Chat(chatd_client::chat::Topic::new("Empty")), vec![]),
     ]);
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
     let mut mode = ChatMode::join(conferences, joining).await.unwrap();
@@ -194,7 +194,7 @@ async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
 
 #[tokio::test]
 async fn slash_h_replays_the_lines_said_within_the_minutes_asked() {
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     let now = jiff::Timestamp::now();
     let mut early = down(said(&general(), here("KZ2X", "Dan"), "an hour ago", None));
     early.at = now - jiff::SignedDuration::from_secs(3600);
@@ -224,9 +224,9 @@ async fn slash_h_replays_the_lines_said_within_the_minutes_asked() {
 
 #[tokio::test]
 async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
-    use urf::station::conference::{ChatLink, KnownNode};
+    use chatd_client::conference::{ChatLink, KnownNode};
     use urf::types::netrom::Alias;
-    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
     fake.nodes(vec![
         KnownNode {
             id: id("N7LEM"),

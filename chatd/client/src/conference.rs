@@ -4,9 +4,11 @@ use jiff::Timestamp;
 use station_api::v1;
 use tonic::transport::Channel;
 
-use super::Error;
-use crate::chat::message::Topic as Room;
-use crate::convers::protocol::Channel as Number;
+use urf::types::{netrom, station};
+
+use crate::Error;
+use crate::chat::Topic as Room;
+use crate::convers::Channel as Number;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Conference {
@@ -422,31 +424,31 @@ pub fn frames(address: &Address, down: &Down) -> [Vec<u8>; 2] {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownNode {
-    pub id: crate::types::station::Id,
-    pub alias: Option<crate::types::netrom::Alias>,
+    pub id: station::Id,
+    pub alias: Option<netrom::Alias>,
     pub version: Option<String>,
     pub local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatLink {
-    pub id: crate::types::station::Id,
-    pub alias: Option<crate::types::netrom::Alias>,
+    pub id: station::Id,
+    pub alias: Option<netrom::Alias>,
     pub state: String,
 }
 
-fn station_id(id: &str) -> Result<crate::types::station::Id, Error> {
-    crate::types::station::Id::parse(id).map_err(malformed("node"))
+fn station_id(id: &str) -> Result<station::Id, Error> {
+    station::Id::parse(id).map_err(malformed("node"))
 }
 
-fn alias(alias: &str) -> Result<Option<crate::types::netrom::Alias>, Error> {
+fn alias(alias: &str) -> Result<Option<netrom::Alias>, Error> {
     if alias.is_empty() {
         return Ok(None);
     }
-    crate::types::netrom::Alias::parse(alias).map(Some).map_err(malformed("alias"))
+    netrom::Alias::parse(alias).map(Some).map_err(malformed("alias"))
 }
 
-fn alias_text(alias: Option<&crate::types::netrom::Alias>) -> String {
+fn alias_text(alias: Option<&netrom::Alias>) -> String {
     alias.map(ToString::to_string).unwrap_or_default()
 }
 
@@ -498,7 +500,7 @@ pub struct Conferences {
 }
 
 impl Conferences {
-    pub(super) fn new(channel: Channel) -> Self {
+    pub fn over(channel: Channel) -> Self {
         Self { client: v1::conferences_client::ConferencesClient::new(channel) }
     }
 
@@ -606,42 +608,6 @@ impl Conferences {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_said_line_crosses_the_wire_unchanged() {
-        let member = Member {
-            callsign: "KZ2X".into(),
-            node: Node::Seat(Seat(7)),
-            attributes: Attributes { name: "Dan".into(), ..Attributes::default() },
-        };
-        let down = Down {
-            at: Timestamp::constant(1_760_000_000, 0),
-            origin: Node::Here,
-            sequence: 3,
-            event: Event::Said {
-                topic: Topic::Chat(Room::new("General")),
-                from: member,
-                kind: Kind::Line,
-                text: "hello".into(),
-                to: None,
-            },
-        };
-        assert_eq!(Down::try_from(v1::Down::from(&down)).unwrap(), down);
-    }
-
-    #[test]
-    fn a_seat_is_no_origin() {
-        let member =
-            Member { callsign: "KZ2X".into(), node: Node::Here, attributes: Attributes::default() };
-        let down = Down {
-            at: Timestamp::constant(1_760_000_000, 0),
-            origin: Node::Seat(Seat(7)),
-            sequence: 3,
-            event: Event::Arrived { topic: Topic::Chat(Room::new("General")), member },
-        };
-        let refused = Down::try_from(v1::Down::from(&down)).unwrap_err();
-        assert!(matches!(refused, Error::Malformed("origin")));
-    }
-}
+mod properties;
+#[cfg(test)]
+mod tests;

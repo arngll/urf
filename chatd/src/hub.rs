@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
-pub use urf::station::conference::Seat as ClientId;
-use urf::station::conference::{
+pub use chatd_client::conference::Seat as ClientId;
+use chatd_client::conference::{
     Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
 };
 use urf::types::station;
@@ -534,7 +534,7 @@ impl Publisher {
     }
 
     pub(crate) fn send(&self, sent: &Sent) {
-        let _ = self.frames.send(urf::station::conference::frames(&sent.to, &sent.down));
+        let _ = self.frames.send(chatd_client::conference::frames(&sent.to, &sent.down));
     }
 }
 

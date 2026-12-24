@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use super::super::server::VERSION;
 use super::*;
+use crate::chat::protocol::{self, Frame};
 use crate::hub::ClientId;
 use crate::hub::listening::{self, Listener};
-use urf::chat::protocol::{self, Frame};
-use urf::station::conference::{Attributes, Kind, Node as Where};
+use chatd_client::conference::{Attributes, Kind, Node as Where};
 
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 

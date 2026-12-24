@@ -26,8 +26,8 @@ use crate::config::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
-use crate::convers::protocol::{Name, NotAName};
 use crate::packet::identity;
+use crate::types::convers::{Name, NotAName};
 use crate::types::message;
 use crate::types::netrom;
 use crate::types::station;

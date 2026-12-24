@@ -154,7 +154,7 @@ pub(crate) enum Kind {
     ConversAddress,
 }
 
-pub(crate) fn unavailable(kind: Kind) -> impl FnOnce(urf::station::Error) -> String {
+pub(crate) fn unavailable(kind: Kind) -> impl FnOnce(chatd_client::Error) -> String {
     move |e| {
         log::warn!("{kind}: {e}");
         format!("{kind} is not available.\n")
@@ -313,7 +313,7 @@ pub struct Handles {
 #[derive(Clone, Default)]
 pub struct ServiceHandles {
     pub forward: Option<urf::mail::forward::Handle>,
-    pub conferences: Option<urf::station::conference::Conferences>,
+    pub conferences: Option<chatd_client::conference::Conferences>,
     pub aprs: Option<urf::aprs::client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
 }
@@ -329,7 +329,7 @@ impl ServiceHandles {
     pub(crate) fn chat(
         &self,
         config: &urf::config::Config,
-    ) -> Option<urf::station::conference::Conferences> {
+    ) -> Option<chatd_client::conference::Conferences> {
         config.services.as_ref()?.chat.as_ref()?;
         self.conferences.clone()
     }
@@ -337,7 +337,7 @@ impl ServiceHandles {
     pub(crate) fn convers(
         &self,
         config: &urf::config::Config,
-    ) -> Option<urf::station::conference::Conferences> {
+    ) -> Option<chatd_client::conference::Conferences> {
         config.services.as_ref()?.convers.as_ref()?;
         self.conferences.clone()
     }
