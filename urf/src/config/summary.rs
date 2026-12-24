@@ -398,6 +398,53 @@ lsockemud {
     }
 
     #[test]
+    fn the_summary_lists_each_ports_neighbors_with_their_options_in_one_order() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+rose {
+    ax25 "KZ2X-9"
+    address "3100617001"
+    route "2080" via="KZ2Y-11" port="vhf"
+}
+reserve { address rose "3100617003"; }
+port "vhf" {
+    neighbor "KZ2Y-11" {
+        options {
+            nointerrupts
+            segment-unnegotiated
+            long-info-fields
+        }
+    }
+    neighbor "KZ2Z" via="KZ2W-1,KZ2W-2" mode="G3RUH9600 IL2PC" max-calls=254 {
+        options { message-per-packet; }
+    }
+}
+port "uhf" {
+    address "KZ2X-1"
+    neighbor "KZ2Z"
+}
+port "hf"
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "rose: KZ2X-9 at 3100617001, covers 3100617003",
+                "rose route 2080: via KZ2Y-11 on port vhf",
+                "reserve: rose 3100617003",
+                "neighbor KZ2Y-11: on port vhf, \
+                 options long-info-fields segment-unnegotiated nointerrupts",
+                "neighbor KZ2Z: on port vhf, via KZ2W-1,KZ2W-2, mode G3RUH9600 IL2PC, \
+                 max-calls 254, options message-per-packet",
+                "neighbor KZ2Z: on port uhf",
+                "tnc: not attached",
+            ]
+        );
+    }
+
+    #[test]
     fn a_rose_route_shows_the_digits_its_mask_counts() {
         let got = lines(
             r#"
