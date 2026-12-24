@@ -13,5 +13,6 @@ pub mod held;
 pub mod neighbor;
 #[cfg(test)]
 mod property_tests;
+pub mod qualified;
 pub mod route;
 pub mod state;
