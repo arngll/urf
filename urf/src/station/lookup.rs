@@ -6,13 +6,14 @@ use tonic::transport::Channel;
 use super::Error;
 use crate::dial::Address;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::Display, strum::EnumIter)]
 #[strum(serialize_all = "lowercase")]
 pub enum Service {
     Userd,
     Messagesd,
     Chatd,
     Packetd,
+    Webd,
 }
 
 impl From<Service> for v1::Service {
@@ -22,6 +23,7 @@ impl From<Service> for v1::Service {
             Service::Messagesd => Self::Messagesd,
             Service::Chatd => Self::Chatd,
             Service::Packetd => Self::Packetd,
+            Service::Webd => Self::Webd,
         }
     }
 }
@@ -36,6 +38,7 @@ impl TryFrom<v1::Service> for Service {
             v1::Service::Messagesd => Ok(Self::Messagesd),
             v1::Service::Chatd => Ok(Self::Chatd),
             v1::Service::Packetd => Ok(Self::Packetd),
+            v1::Service::Webd => Ok(Self::Webd),
         }
     }
 }

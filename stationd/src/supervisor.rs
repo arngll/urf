@@ -15,6 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+use crate::station_socket::{self, Station};
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
 use urf::dial::Address;
@@ -75,6 +76,7 @@ pub struct ServiceProgram {
     pub service: Service,
     pub path: PathBuf,
     pub stanza: String,
+    pub config: Option<PathBuf>,
     pub takes_descriptors: bool,
 }
 
@@ -148,6 +150,7 @@ impl Services {
         programs: Vec<ServiceProgram>,
         elsewhere: impl IntoIterator<Item = (Service, Address)>,
         telemetry: &TelemetryConfig,
+        station: Station,
     ) -> std::io::Result<Self> {
         let sockets = std::path::absolute(sockets)?;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&sockets)?;
@@ -169,13 +172,15 @@ impl Services {
         let programs = listening
             .into_iter()
             .map(|Listening { program, listener, .. }| {
-                let ServiceProgram { service, path, stanza, .. } = program;
+                let ServiceProgram { service, path, stanza, config, .. } = program;
                 let given = Given::Service(BoundService {
                     stanza,
+                    config,
                     passer: passers.get(&service).cloned(),
                     listener,
                     directory: directory.clone(),
                     environment: environment.clone(),
+                    station,
                 });
                 Program { name: service.to_string(), path, given }
             })
@@ -245,10 +250,12 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
 
 struct BoundService {
     stanza: String,
+    config: Option<PathBuf>,
     passer: Option<Passer>,
     listener: UnixListener,
     directory: Directory,
     environment: Environment,
+    station: Station,
 }
 
 struct Connected {
@@ -258,7 +265,7 @@ struct Connected {
 
 impl BoundService {
     fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Connected)> {
-        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
+        let (station, ended) = station_socket::service(&self.directory, self.station)?;
         let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
         let inherited = Inherited {
             station: station.into(),
@@ -267,7 +274,9 @@ impl BoundService {
         };
         command
             .stdin(Stdio::piped())
-            .envs(self.environment.iter().map(|(name, value)| (name, value)));
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
+            .env_remove("URF_CONFIG")
+            .envs(self.config.iter().map(|path| ("URF_CONFIG", path)));
         urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {

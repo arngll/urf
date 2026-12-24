@@ -469,6 +469,9 @@ session ends.  The services:
 - **`Lookup`**: the address of a service that the station runs
   ([supervision](supervision.md), "Finding a service").
 
+The station socket of a service has `Lookup` and `Station`, which says
+when the station started.  A service has no session, and so no `Tty`.
+
 ### 4.5 Outgoing calls
 
 A program run for a user never connects out as the station's callsign.

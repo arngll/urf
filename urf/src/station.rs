@@ -2,12 +2,15 @@
 
 pub(crate) mod descriptors;
 pub mod lookup;
+pub mod started;
 pub mod tty;
 
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use jiff::Timestamp;
+use station_api::v1;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint};
 
@@ -54,6 +57,11 @@ impl Socket {
 
     pub fn lookup(&self) -> lookup::Lookup {
         lookup::Lookup::new(self.channel.clone())
+    }
+
+    pub async fn started(&self) -> Result<Timestamp, Error> {
+        let mut client = v1::station_client::StationClient::new(self.channel.clone());
+        started::read(&client.started(v1::StartedRequest {}).await?.into_inner())
     }
 
     pub fn channel(&self) -> Channel {

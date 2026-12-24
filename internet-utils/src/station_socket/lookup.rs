@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use station_api::v1;
-use tonic::{Request, Response, Status};
+use strum::IntoEnumIterator;
+use tonic::{Code, Request, Response, Status};
 
 use urf::dial::Address;
-use urf::station::lookup::Service;
+use urf::station::Error;
+use urf::station::lookup::{Lookup, Service};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Directory {
     running: Arc<BTreeMap<Service, Address>>,
 }
@@ -21,6 +23,20 @@ impl FromIterator<(Service, Address)> for Directory {
 }
 
 impl Directory {
+    pub async fn found_by(lookup: &Lookup) -> Result<Self, Error> {
+        let mut running = BTreeMap::new();
+        for service in Service::iter() {
+            match lookup.find(service).await {
+                Ok(address) => {
+                    running.insert(service, address);
+                }
+                Err(Error::Status(status)) if status.code() == Code::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Self { running: Arc::new(running) })
+    }
+
     pub fn get(&self, service: Service) -> Option<&Address> {
         self.running.get(&service)
     }

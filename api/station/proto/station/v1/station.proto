@@ -5,6 +5,8 @@ syntax = "proto3";
 
 package station.v1;
 
+import "google/protobuf/timestamp.proto";
+
 service Tty {
   rpc Get(GetRequest) returns (Terminal);
   rpc SetMode(SetModeRequest) returns (Applied);
@@ -85,6 +87,7 @@ enum Service {
   SERVICE_MESSAGESD = 2;
   SERVICE_CHATD = 3;
   SERVICE_PACKETD = 4;
+  SERVICE_WEBD = 5;
 }
 
 message FindRequest {
@@ -93,4 +96,14 @@ message FindRequest {
 
 message FindReply {
   string address = 1;
+}
+
+service Station {
+  rpc Started(StartedRequest) returns (StartedReply);
+}
+
+message StartedRequest {}
+
+message StartedReply {
+  google.protobuf.Timestamp at = 1;
 }

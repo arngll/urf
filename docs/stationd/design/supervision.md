@@ -46,9 +46,10 @@ packetd's configuration and under `tnc` in the station's.
 A service begins with everything it needs to serve, so that nothing
 depends on which program happened to start first.
 
-- **Descriptor 3 is a connection to stationd**, the same station socket
-  that a program serving a caller has
-  ([session-manager](session-manager.md) 4.4).
+- **Descriptor 3 is a connection to stationd**, the station socket
+  ([session-manager](session-manager.md) 4.4).  On it a service can ask
+  for the address of another service (`Lookup`) and for when the station
+  started (`Station`).
 - **Descriptor 4 is the service's listening socket.**  The service
   accepts connections on it and does not bind an address for itself.
   `chatd` also publishes, on a second socket that it does bind.
@@ -65,6 +66,9 @@ depends on which program happened to start first.
   logs where stationd does.  Logging is set up before a service has any
   configuration, so its settings are in the environment, in the variables
   that `urf::telemetry` reads.
+- **`URF_CONFIG` is the path of the station's configuration**, for a
+  service whose work needs all of it and not one block.  Its
+  `ServiceProgram` says so.  For any other service the variable is not set.
 
 Every service does the same things with these, and `urf::service` does
 them.  `Service::started` takes the first two descriptors, reads the
@@ -231,7 +235,7 @@ stationd carries none of the traffic between them.
 
 The services that can be asked for are an enumeration, in the interface
 and in Rust (`urf::station::lookup::Service`): `userd`, `messagesd`,
-`chatd` and packetd's socket for its clients.  A misspelled name is
+`chatd`, `webd` and packetd's socket for its clients.  A misspelled name is
 therefore a compile error and not a failure at run time.  When the
 station does not run the service that is asked for, stationd refuses the
 request and the refusal says so.  A program can tell that apart from a
@@ -240,7 +244,11 @@ service that is running and does not answer.
 A program asks through `urf::station::Socket::lookup`.  stationd's side
 is `internet_utils::station_socket::Directory`, which is filled in once,
 before any program is started, because a service's address does not
-change while stationd runs.
+change while stationd runs.  A program that needs several services, or
+serves station sockets of its own, asks for all of them with
+`Directory::found_by`.
+stationd's side of a service's station socket is
+`stationd::station_socket`.
 
 The alternative was to give each program the address of every service in
 its environment.  Each program would then carry a list of everything any

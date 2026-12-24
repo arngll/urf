@@ -21,6 +21,7 @@ use anyhow::Context as _;
 
 use chatd_client::conference::Conferences;
 use stationd::handlers::Handlers;
+use stationd::station_socket::Station;
 use stationd::supervisor::{Program, ServiceProgram, Services, Supervisor};
 use urf::config::programs::CommandLine;
 use urf::config::summary::summary;
@@ -58,18 +59,20 @@ fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
     Ok(programs()?.join(program))
 }
 
-fn services(sc: &urf::config::Config) -> anyhow::Result<Services> {
+fn services(sc: &urf::config::Config, station: Station) -> anyhow::Result<Services> {
     let packetd = sc.tnc.as_ref().map(|tnc| (Service::Packetd, tnc.address.clone()));
     let userd = ServiceProgram {
         service: Service::Userd,
         path: beside("userd")?,
         stanza: sc.userd_stanza(),
+        config: None,
         takes_descriptors: false,
     };
     let messagesd = ServiceProgram {
         service: Service::Messagesd,
         path: beside("messagesd")?,
         stanza: sc.messagesd_stanza(),
+        config: None,
         takes_descriptors: false,
     };
     let sockets = sc.storage.socket_dir();
@@ -77,11 +80,17 @@ fn services(sc: &urf::config::Config) -> anyhow::Result<Services> {
         .chatd_stanza()
         .map(|stanza| {
             let (service, path) = (Service::Chatd, beside("chatd")?);
-            anyhow::Ok(ServiceProgram { service, path, stanza, takes_descriptors: true })
+            anyhow::Ok(ServiceProgram {
+                service,
+                path,
+                stanza,
+                config: None,
+                takes_descriptors: true,
+            })
         })
         .transpose()?;
     let programs = [userd, messagesd].into_iter().chain(chatd).collect();
-    Services::bind(&sockets, programs, packetd, &sc.telemetry)
+    Services::bind(&sockets, programs, packetd, &sc.telemetry, station)
         .with_context(|| format!("cannot make the services' sockets in {}", sockets.display()))
 }
 
@@ -173,7 +182,8 @@ async fn main() -> anyhow::Result<()> {
     let sockets = packetd_sockets(sc, &destinations)?;
     let packetd_and_its_modems = named(sc.programs.packetd_and_its_modems())?;
     let clients_of_packetd = named(sc.programs.clients_of_packetd())?;
-    let services = services(sc)?;
+    let started = jiff::Timestamp::now();
+    let services = services(sc, Station { started })?;
     let chatd = chatd(&services);
     let Services { directory, programs: services, .. } = services;
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -274,7 +284,7 @@ async fn main() -> anyhow::Result<()> {
             my_alias: sc.node_alias().copied(),
             config: Arc::new(sc.clone()),
             monitor_log,
-            started_at: jiff::Timestamp::now(),
+            started_at: started,
         };
         let aprs = aprs(sc);
         let bbs = urf::mail::BbsConfig::from_station_config(sc);
