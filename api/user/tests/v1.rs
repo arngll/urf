@@ -19,7 +19,7 @@ fn an_opened_session_names_its_caller_and_how_the_caller_arrived() {
         since: Some(SINCE),
         remote: "KZ2X-7".into(),
         port: "vhf0".into(),
-        terminal: true,
+        terminal: v1::Terminal::Holder.into(),
         number: Some(3),
         pid: Some(4242),
     });
@@ -66,6 +66,7 @@ fn every_other_request_names_the_session_by_number() {
         v1::TellRequest { number: 5, text: "hi".into() }.encode_to_vec(),
         [0x08, 5, 0x12, 2, b'h', b'i']
     );
+    assert_eq!(v1::HearRequest { number: 5 }.encode_to_vec(), [0x08, 5]);
     round_trip(&v1::CallPlacedRequest { number: 5, placed: Some(v1::Placed::default()) });
     assert_eq!(v1::CallEndedRequest { number: 5, call: 2 }.encode_to_vec(), [0x08, 5, 0x10, 2]);
 }

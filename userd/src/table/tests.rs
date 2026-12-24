@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use super::{Refused, TOLD, Table};
 use urf::transport::{Address, Protocol};
 use urf::types::station;
-use userd_client::sessions::{Number, Opening, Placed, Session};
+use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
 
 fn opening(caller: &str, pid: u32) -> Opening {
     Opening {
@@ -17,7 +17,7 @@ fn opening(caller: &str, pid: u32) -> Opening {
         since: Timestamp::constant(1_760_000_000, 0),
         remote: None,
         port: None,
-        terminal: true,
+        terminal: Terminal::Holder,
     }
 }
 
@@ -126,7 +126,8 @@ async fn a_session_is_told_something_or_the_reason_it_is_not_is_given() {
     let table = Table::spawn();
     let tell = async |to, text: &str| table.tell(number(to), text.to_owned()).await;
     let mut told = table.enter(opening("KZ2X", 100)).await.unwrap();
-    let _mute = table.enter(Opening { terminal: false, ..opening("N7LEM", 200) }).await.unwrap();
+    let _mute =
+        table.enter(Opening { terminal: Terminal::Absent, ..opening("N7LEM", 200) }).await.unwrap();
     assert_eq!(tell(1, "\n*** hello\n").await, Ok(()));
     assert_eq!(told.told().await.as_deref(), Some("\n*** hello\n"));
     assert_eq!(tell(2, "hello").await, Err(Refused::NoTerminal));
@@ -137,4 +138,58 @@ async fn a_session_is_told_something_or_the_reason_it_is_not_is_given() {
     assert_eq!(tell(1, "hello").await, Err(Refused::Behind));
     drop(told);
     assert_eq!(tell(1, "hello").await, Err(Refused::NoSession(number(1))));
+}
+
+fn served_by_its_program(caller: &str) -> Opening {
+    Opening { terminal: Terminal::Program, ..opening(caller, 100) }
+}
+
+#[tokio::test]
+async fn what_a_session_is_told_before_its_program_listens_waits_for_the_program() {
+    let table = Table::spawn();
+    let seat = table.enter(served_by_its_program("KZ2X")).await.unwrap();
+    for _ in 0..TOLD {
+        assert_eq!(table.tell(seat.number(), "early".to_owned()).await, Ok(()));
+    }
+    assert_eq!(table.tell(seat.number(), "late".to_owned()).await, Err(Refused::Behind));
+    let mut heard = table.hear(seat.number()).await.unwrap();
+    for _ in 0..TOLD {
+        assert_eq!(heard.recv().await.as_deref(), Some("early"));
+    }
+    assert_eq!(table.tell(seat.number(), "now".to_owned()).await, Ok(()));
+    assert_eq!(heard.recv().await.as_deref(), Some("now"));
+}
+
+#[tokio::test]
+async fn a_program_that_listens_again_takes_the_place_of_the_one_that_listened_before() {
+    let table = Table::spawn();
+    let seat = table.enter(served_by_its_program("KZ2X")).await.unwrap();
+    let mut first = table.hear(seat.number()).await.unwrap();
+    let mut second = table.hear(seat.number()).await.unwrap();
+    assert_eq!(first.recv().await, None);
+    assert_eq!(table.tell(seat.number(), "hello".to_owned()).await, Ok(()));
+    assert_eq!(second.recv().await.as_deref(), Some("hello"));
+    drop(second);
+    assert_eq!(table.tell(seat.number(), "hello".to_owned()).await, Err(Refused::Gone));
+}
+
+#[tokio::test]
+async fn a_hang_up_ends_what_the_program_hears_and_what_the_holder_does() {
+    let table = Table::spawn();
+    let mut seat = table.enter(served_by_its_program("KZ2X")).await.unwrap();
+    let mut heard = table.hear(seat.number()).await.unwrap();
+    table.hang_up(seat.number()).await.unwrap();
+    assert_eq!(heard.recv().await, None);
+    assert_eq!(seat.told().await, None);
+}
+
+#[tokio::test]
+async fn only_a_session_whose_program_has_the_terminal_is_heard() {
+    let table = Table::spawn();
+    let _held = table.enter(opening("KZ2X", 100)).await.unwrap();
+    let mute = Opening { terminal: Terminal::Absent, ..opening("N7LEM", 200) };
+    let _mute = table.enter(mute).await.unwrap();
+    assert_eq!(table.hear(number(1)).await.err(), Some(Refused::HeldElsewhere));
+    assert_eq!(table.hear(number(2)).await.err(), Some(Refused::NoTerminal));
+    assert_eq!(table.hear(number(3)).await.err(), Some(Refused::NoSession(number(3))));
 }

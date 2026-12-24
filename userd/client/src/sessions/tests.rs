@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use user_api::v1;
 
-use super::{Error, Number, Opening, Placed, Session};
+use super::{Error, Number, Opening, Placed, Session, Terminal};
 use urf::transport::{Address, Protocol};
 use urf::types::{port, station};
 
@@ -68,6 +68,7 @@ fn a_request_with_a_field_that_does_not_parse_is_refused_and_the_field_is_named(
         caller: "KZ2X".into(),
         protocol: v1::Protocol::Telnet.into(),
         since: Some(prost_types::Timestamp { seconds: 1, nanos: 0 }),
+        terminal: v1::Terminal::Absent.into(),
         ..v1::OpenRequest::default()
     };
     assert!(Opening::try_from(good.clone()).is_ok());
@@ -75,6 +76,7 @@ fn a_request_with_a_field_that_does_not_parse_is_refused_and_the_field_is_named(
         (v1::OpenRequest { caller: String::new(), ..good.clone() }, "a malformed caller"),
         (v1::OpenRequest { protocol: 0, ..good.clone() }, "a malformed protocol"),
         (v1::OpenRequest { since: None, ..good.clone() }, "a malformed session start"),
+        (v1::OpenRequest { terminal: 0, ..good.clone() }, "a malformed terminal"),
         (v1::OpenRequest { number: Some(0), ..good.clone() }, "a malformed session number"),
         (v1::OpenRequest { remote: "not one".into(), ..good }, "a malformed remote address"),
     ];
@@ -110,6 +112,8 @@ const PROTOCOLS: [Protocol; 7] = [
     Protocol::Http,
 ];
 
+const TERMINALS: [Terminal; 3] = [Terminal::Absent, Terminal::Holder, Terminal::Program];
+
 fn address() -> impl Strategy<Value = Address> {
     prop_oneof![
         "[A-Z]{1,2}[0-9][A-Z]{1,3}".prop_map(|call| Address::Station(id(&call))),
@@ -137,7 +141,7 @@ prop_compose! {
         since in since(),
         remote in proptest::option::of(address()),
         port in port(),
-        terminal in any::<bool>(),
+        terminal in select(TERMINALS.to_vec()),
     ) -> Opening {
         let number = number.and_then(Number::new);
         Opening { number, caller, protocol, service, pid, since, remote, port, terminal }
@@ -182,7 +186,7 @@ proptest! {
     #[test]
     fn any_opening_is_read_or_refused(
         (caller, remote, port) in any::<(String, String, String)>(),
-        (protocol, terminal) in (-1i32..16, any::<bool>()),
+        (protocol, terminal) in (-1i32..16, -1i32..8),
         (number, pid) in any::<(Option<u64>, Option<u32>)>(),
         since in proptest::option::of(any::<(i64, i32)>()),
     ) {

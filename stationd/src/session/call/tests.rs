@@ -163,7 +163,7 @@ fn opening(caller: &str) -> Opening {
         since: jiff::Timestamp::constant(1_760_000_000, 0),
         remote: None,
         port: None,
-        terminal: true,
+        terminal: userd_client::sessions::Terminal::Holder,
     }
 }
 

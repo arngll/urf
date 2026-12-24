@@ -70,7 +70,7 @@ pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessio
         since: jiff::Timestamp::constant(1_700_000_000, 0),
         remote: None,
         port: None,
-        terminal: true,
+        terminal: userd_client::sessions::Terminal::Holder,
     }
 }
 

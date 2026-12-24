@@ -8,7 +8,7 @@ use user_api::v1;
 
 use urf::transport::{Address, Protocol};
 use urf::types::station;
-use userd_client::sessions::{Error, Number, Opening, Placed, Sessions};
+use userd_client::sessions::{Error, Number, Opening, Placed, Sessions, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -22,7 +22,7 @@ fn opening(caller: &str) -> Opening {
         since: Timestamp::constant(1_760_000_000, 0),
         remote: None,
         port: None,
-        terminal: true,
+        terminal: Terminal::Holder,
     }
 }
 
@@ -117,11 +117,40 @@ async fn a_session_that_has_gone_or_has_no_terminal_is_not_told_and_the_reason_i
         refusal(sessions.tell(gone.seat.number(), "hello").await),
         (Code::NotFound, "there is no session 1".to_owned())
     );
-    let mute = Opening { terminal: false, ..opening("W1AW") };
+    let mute = Opening { terminal: Terminal::Absent, ..opening("W1AW") };
     let mute = sessions.open(&mute).await.unwrap();
     assert_eq!(
         refusal(sessions.tell(mute.seat.number(), "hello").await),
         (Code::FailedPrecondition, "the session has no terminal".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_program_has_the_terminal_is_heard_by_that_program_alone() {
+    let sessions = crate::test_util::sessions();
+    let opening = Opening { terminal: Terminal::Program, ..opening("KZ2X") };
+    let mut opened = sessions.open(&opening).await.unwrap();
+    let number = opened.seat.number();
+    sessions.tell(number, "early\n").await.unwrap();
+    let mut heard = sessions.seat(number).hear().await.unwrap();
+    sessions.tell(number, "late\n").await.unwrap();
+    assert_eq!(heard.next().await.unwrap().as_deref(), Some("early\n"));
+    assert_eq!(heard.next().await.unwrap().as_deref(), Some("late\n"));
+    opened.seat.hang_up().await.unwrap();
+    assert_eq!(heard.next().await.unwrap(), None);
+    assert_eq!(opened.told.next().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_session_whose_holder_has_the_terminal_is_not_heard_by_its_program() {
+    let sessions = crate::test_util::sessions();
+    let opened = sessions.open(&opening("KZ2X")).await.unwrap();
+    assert_eq!(
+        refusal(opened.seat.hear().await),
+        (
+            Code::FailedPrecondition,
+            "the program that holds the session has its terminal".to_owned()
+        )
     );
 }
 

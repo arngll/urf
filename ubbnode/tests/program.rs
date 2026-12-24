@@ -205,7 +205,7 @@ fn ubbnode_finds_userd_through_stationd_and_says_there_what_its_session_is_doing
         since: jiff::Timestamp::now(),
         remote: None,
         port: None,
-        terminal: true,
+        terminal: userd_client::sessions::Terminal::Holder,
     };
     let opened = runtime.block_on(sessions.open(&opening)).unwrap();
     let mut ubbnode = Ubbnode::started(dir.path(), station(dir.path()), Some(opened.seat.number()));

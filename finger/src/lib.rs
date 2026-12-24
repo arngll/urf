@@ -214,7 +214,7 @@ mod tests {
             since: jiff::Timestamp::UNIX_EPOCH,
             remote: None,
             port: None,
-            terminal: true,
+            terminal: userd_client::sessions::Terminal::Holder,
         };
         let _opened = sessions.open(&opening).await.unwrap();
         assert_eq!(
