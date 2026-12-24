@@ -19,3 +19,6 @@ pub fn inside(test: &str) -> bool {
     assert!(status.success(), "{test} in a user and network namespace: {status}");
     false
 }
+
+#[cfg(test)]
+mod tests;
