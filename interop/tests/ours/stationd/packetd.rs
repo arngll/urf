@@ -442,7 +442,7 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
-        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("N7LEM-2")
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).reserve_netrom("N7LEM-2")
     });
     let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
@@ -531,10 +531,10 @@ fn users_of_two_stations_with_a_chat_link_between_them_hear_each_other() {
     let mut stations = Stations::new(Bins::from_env());
     let modem = stations.ether(&["2m"]);
     let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
-        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("N7LEM-2")
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).reserve_netrom("N7LEM-2")
     });
     let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
-        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("VK2DOT-2")
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).reserve_netrom("VK2DOT-2")
     });
     let n7lem =
         stations.stationd_as("N7LEM", &a, "", &linked_chat("N7LEM-2", "LEMCHT", "VK2DOT-2"));
@@ -573,7 +573,7 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
-        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_own_address("N7LEM-2")
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).reserve_netrom("N7LEM-2")
     });
     let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_alias("DOTNOD")
@@ -615,7 +615,7 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     let modem = stations.ether(&["2m", "70cm"]);
     let a = stations.for_stationd("N7LEM", "2m", &modem, |s| {
         s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
-            .netrom_own_address("N7LEM-2")
+            .reserve_netrom("N7LEM-2")
             .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
     let b = stations.for_stationd("VK2DOT", "2m", &modem, |s| {

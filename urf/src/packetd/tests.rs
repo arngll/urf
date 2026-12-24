@@ -46,9 +46,9 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
 const WAIT: Duration = Duration::from_secs(10);
 
 fn listeners() -> Listeners {
-    let destinations =
-        crate::session::Destinations::from_config(&crate::config::testing::config()).unwrap();
-    Listeners::new(&id("N7LEM"), None, &destinations)
+    let config = crate::config::testing::config();
+    let destinations = crate::session::Destinations::from_config(&config).unwrap();
+    Listeners::new(&config, &destinations)
 }
 
 async fn serving(double: Double) -> (tempfile::TempDir, Sockets) {
@@ -70,8 +70,7 @@ fn bringing_up(sockets: Sockets) -> Protocol {
     let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
     let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
     let destinations = crate::session::Destinations::from_config(&config).unwrap();
-    let node = config.netrom.as_ref().map(|netrom| &netrom.id);
-    let listeners = Listeners::new(&config.station.id, node, &destinations);
+    let listeners = Listeners::new(&config, &destinations);
     let identity = identity(&config, &listeners);
     let monitor = broadcast::channel(4).0;
     Protocol::bring_up(sockets, listeners, identity, monitor)

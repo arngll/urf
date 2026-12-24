@@ -1999,7 +1999,6 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
-    own_address "N7LEM-5"
     route "VK2DOT" port="vhf" quality=200 inp3=#true
     route "G8BPQ-2" port="hf" quality=1
 }
@@ -2011,6 +2010,10 @@ rose {
 }
 arngll {
     address "N7LEM"
+}
+reserve {
+    address netrom "N7LEM-5"
+    address rose "3100555124"
 }
 port "vhf" {
     address "N7LEM-1"
@@ -2028,7 +2031,6 @@ port "hf" {}
         Some(identity::Netrom {
             id: id("N7LEM-3"),
             alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
-            addresses: [id("N7LEM-5")].into(),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),
@@ -2072,6 +2074,13 @@ port "hf" {}
     );
     assert_eq!(config.arngll, Some(crate::types::arngll::Address::parse("N7LEM").unwrap()));
     assert_eq!(
+        config.reserve,
+        identity::Reserve {
+            netrom: [id("N7LEM-5")].into(),
+            rose: [x121("3100555124")].into(),
+        }
+    );
+    assert_eq!(
         config.ports,
         vec![
             identity::Port {
@@ -2087,6 +2096,26 @@ port "hf" {}
                 neighbors: Vec::new(),
             },
         ]
+    );
+}
+
+#[test]
+fn a_reserved_address_is_not_the_nodes_and_has_a_node_of_its_protocol() {
+    let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
+    assert_eq!(
+        refused("netrom { id \"N7LEM-3\" }\nreserve { address netrom \"N7LEM-3\" }"),
+        "the netrom block and the reserve stanza are both configured at N7LEM-3"
+    );
+    assert_eq!(
+        refused(
+            "rose { ax25 \"N7LEM\"; address \"3100555123\" }\n\
+             reserve { address rose \"3100555123\" }"
+        ),
+        "the rose block and the reserve stanza are both configured at 3100555123"
+    );
+    assert_eq!(
+        refused("reserve { address netrom \"N7LEM-5\" }"),
+        "missing required parameter: netrom, which the reserve stanza needs for N7LEM-5"
     );
 }
 

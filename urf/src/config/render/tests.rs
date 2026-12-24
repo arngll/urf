@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use proptest::collection::vec;
+use proptest::collection::{btree_set, vec};
 use proptest::option;
 use proptest::prelude::*;
 use strum::IntoEnumIterator;
@@ -795,6 +795,7 @@ type Identity = (
     Option<identity::Rose>,
     Option<crate::types::arngll::Address>,
     Vec<identity::Port>,
+    identity::Reserve,
 );
 
 fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
@@ -822,7 +823,7 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
 -> impl Strategy<Value = BTreeSet<T>> {
     let every: Vec<T> = T::iter().collect();
     let most = every.len();
-    proptest::collection::btree_set(proptest::sample::select(every), 0..=most)
+    btree_set(proptest::sample::select(every), 0..=most)
 }
 
 fn rose_node() -> impl Strategy<Value = rose::Node> {
@@ -840,11 +841,8 @@ fn identity() -> BoxedStrategy<Identity> {
             inp3,
         },
     );
-    let addresses = proptest::collection::btree_set(any::<station::Id>(), 0..3);
-    let netrom =
-        (any::<station::Id>(), option::of(alias()), addresses, vec(netrom_route, 0..3)).prop_map(
-            |(id, alias, addresses, routes)| identity::Netrom { id, alias, addresses, routes },
-        );
+    let netrom = (any::<station::Id>(), option::of(alias()), vec(netrom_route, 0..3))
+        .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
     let rose = (rose_node(), vec(rose_route(), 0..3))
         .prop_map(|(node, routes)| identity::Rose { node, routes });
     let arngll =
@@ -878,7 +876,23 @@ fn identity() -> BoxedStrategy<Identity> {
             identity: PortIdentity { port, address, digipeat },
             neighbors,
         });
-    (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()
+    let reserve = (btree_set(any::<station::Id>(), 0..3), btree_set(x121(), 0..3));
+    (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3), reserve)
+        .prop_map(|(netrom, rose, arngll, ports, reserve)| {
+            let reserve = reservable(netrom.as_ref(), rose.as_ref(), reserve);
+            (netrom, rose, arngll, ports, reserve)
+        })
+        .boxed()
+}
+
+fn reservable(
+    netrom: Option<&identity::Netrom>,
+    rose: Option<&identity::Rose>,
+    (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<crate::types::rose::Address>),
+) -> identity::Reserve {
+    stations.retain(|address| netrom.is_some_and(|netrom| netrom.id != *address));
+    numbers.retain(|address| rose.is_some_and(|rose| !rose.node.is_at(*address)));
+    identity::Reserve { netrom: stations, rose: numbers }
 }
 
 fn station_config() -> BoxedStrategy<crate::config::Config> {
@@ -917,13 +931,14 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
             };
             let (storage, sockets, users, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
-            let (netrom, rose, arngll, ports) = identity;
+            let (netrom, rose, arngll, ports, reserve) = identity;
             crate::config::Config {
                 station,
                 netrom,
                 rose,
                 arngll,
                 ports,
+                reserve,
                 tls,
                 tnc,
                 services,

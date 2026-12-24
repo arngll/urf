@@ -318,7 +318,7 @@ impl Lsockemud {
             Station::new("KZ2X", &ether.at)
                 .port_with("vhf", "2m", timers.link)
                 .port("hf", "40m")
-                .netrom_own_address("KZ2X-2"),
+                .reserve_netrom("KZ2X-2"),
         );
         let packetd = Packetd::start(&bins, &dir, "kz2x", &station);
 

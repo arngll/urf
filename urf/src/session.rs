@@ -427,7 +427,6 @@ mod tests {
         config.netrom = Some(crate::packet::identity::Netrom {
             id: id("N7LEM-3"),
             alias: Some(alias("LEMHUB")),
-            addresses: Default::default(),
             routes: Vec::new(),
         });
         config.services.as_mut().unwrap().node = Some(
@@ -453,6 +452,18 @@ mod tests {
             [("N7LEM-1".to_string(), "LEMBBS".to_string(), 200)]
         );
         assert_eq!(config.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
+    }
+
+    #[test]
+    fn a_service_is_not_advertised_at_an_address_reserved_for_another_program() {
+        let mut config = configured();
+        config.reserve.netrom = [id("N7LEM-4")].into();
+        assert!(Destinations::from_config(&config).is_ok());
+        config.reserve.netrom = [id("N7LEM-1"), id("N7LEM-4")].into();
+        assert_eq!(
+            Destinations::from_config(&config).unwrap_err().to_string(),
+            "the reserve stanza and the BBS are both configured at N7LEM-1"
+        );
     }
 
     #[test]

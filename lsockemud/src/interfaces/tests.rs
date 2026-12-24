@@ -260,10 +260,11 @@ fn elsewhere(station: &Identity) -> Option<String> {
 }
 
 const NR0_ELSEWHERE: &str = "interface nr0 has the NET/ROM address KZ2X-2, which is not one of the \
-    station's; add `own_address \"KZ2X-2\"` to the `netrom` block of the station's configuration";
+    station's; add `address netrom \"KZ2X-2\"` to the `reserve` stanza of the station's \
+    configuration";
 
 const ROSE0_ELSEWHERE: &str = "interface rose0 has the ROSE address 3100123456, which is not one \
-    of the station's; add `address \"3100123456\"` to the `rose` block of the station's \
+    of the station's; add `address rose \"3100123456\"` to the `reserve` stanza of the station's \
     configuration";
 
 #[test]

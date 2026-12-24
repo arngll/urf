@@ -232,11 +232,7 @@ impl OnTheAir {
         serve_control(double.clone(), &control).await;
         serve_descriptors(double.clone(), &descriptors);
         let clients = serve_at(double).await;
-        let listeners = urf::packetd::Listeners::new(
-            &config.station.id,
-            config.netrom.as_ref().map(|netrom| &netrom.id),
-            &router.destinations,
-        );
+        let listeners = urf::packetd::Listeners::new(&config, &router.destinations);
         let _protocol = urf::packetd::Protocol::bring_up(
             urf::packetd::Sockets { control, clients, descriptors: Some(descriptors) },
             listeners.clone(),

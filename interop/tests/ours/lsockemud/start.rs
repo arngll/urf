@@ -46,8 +46,8 @@ fn lsockemud_refuses_a_netrom_interface_whose_address_the_station_is_not_configu
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
             "Error: interface nr0 has the NET/ROM address KZ2X-2, which is not one of the \
-             station's; add `own_address \"KZ2X-2\"` to the `netrom` block of the station's \
-             configuration\n"
+             station's; add `address netrom \"KZ2X-2\"` to the `reserve` stanza of the \
+             station's configuration\n"
         );
     }
 }
@@ -67,8 +67,8 @@ fn lsockemud_refuses_a_rose_interface_whose_address_the_station_is_not_configure
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
             "Error: interface rose0 has the ROSE address 3100123456, which is not one of the \
-             station's; add `address \"3100123456\"` to the `rose` block of the station's \
-             configuration\n"
+             station's; add `address rose \"3100123456\"` to the `reserve` stanza of the \
+             station's configuration\n"
         );
     }
 }

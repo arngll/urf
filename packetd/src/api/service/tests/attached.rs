@@ -65,8 +65,7 @@ impl Attachment {
         let text = format!("station {{ id \"KZ2X\" }}\n{configuration}");
         let config = urf::config::parse_kdl_station_config(&text).unwrap().into_config();
         let destinations = Destinations::from_config(&config).unwrap();
-        let netrom = config.netrom.as_ref().map(|netrom| &netrom.id);
-        let listeners = Listeners::new(&config.station.id, netrom, &destinations);
+        let listeners = Listeners::new(&config, &destinations);
         let (events, monitor) = broadcast::channel(64);
         let identity = urf::packetd::identity(&config, &listeners);
         let sockets =
@@ -257,8 +256,9 @@ async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
     let station = station_with(true, true);
     let at = station.serve().await;
     let client = client::registered(&at).await;
-    let identity = IDENTITY
-        .replace("alias", "own_address \"KZ2X-7\"\n    own_address \"KZXCHT-2\"\n    alias");
+    let identity = format!(
+        "{IDENTITY}reserve {{\n    address netrom \"KZ2X-7\"\n    address netrom \"KZXCHT-2\"\n}}\n"
+    );
     let attached = Attachment::to(&station, &at, &identity).await;
     let advertisement = |alias: &str| netrom::Advertisement {
         alias: Alias::new(alias).unwrap(),

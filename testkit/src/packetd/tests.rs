@@ -104,6 +104,17 @@ fn a_station_s_identity_and_routes_are_its_packetctl_file() {
 }
 
 #[test]
+fn a_station_with_a_netrom_block_reserves_addresses_for_other_programs() {
+    let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
+    let station = Station::new("N7LEM", &modem).reserve_netrom("N7LEM-2").reserve_netrom("N7LEM-5");
+    assert_eq!(station.to_packetctl(), "arngll {\n    address \"N7LEM\"\n}\n");
+    assert_eq!(
+        station.block(&Netrom::every(5).kdl()).to_packetctl(),
+        "arngll {\n    address \"N7LEM\"\n}\n\nnetrom {\n    id \"N7LEM\"\n}\n\nreserve {\n    address netrom \"N7LEM-2\"\n    address netrom \"N7LEM-5\"\n}\n"
+    );
+}
+
+#[test]
 fn a_rose_station_names_its_address_and_routes_to_packetctl() {
     let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
     let station = Station::new("VK2DOT", &modem)

@@ -162,15 +162,120 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
 }
 
 #[test]
-fn a_netrom_block_lists_the_stations_further_addresses_each_once() {
-    let node = |further: &str| {
-        let file = File::parse(&format!("netrom {{\n    id \"KZ2X-1\"\n{further}}}\n")).unwrap();
-        file.identity.station.netrom.unwrap().addresses
+fn the_reserve_stanza_gives_the_station_addresses_beside_the_nodes() {
+    let file = File::parse(
+        r#"
+netrom {
+    id "KZ2X-1"
+}
+rose {
+    ax25 "KZ2X-7"
+    address "3100123456"
+    address "3100123457"
+}
+reserve {
+    address netrom "kz2x-6"
+    address rose "3100123459"
+    address netrom "KZ2X-5"
+    address rose "3100123458"
+}
+"#,
+    )
+    .unwrap();
+    let station = file.identity.station;
+    assert_eq!(
+        station.netrom.unwrap(),
+        netrom::Node {
+            id: id("KZ2X-1"),
+            alias: None,
+            addresses: [id("KZ2X-5"), id("KZ2X-6")].into(),
+        }
+    );
+    assert_eq!(
+        station.rose.unwrap(),
+        rose::Node {
+            ax25: id("KZ2X-7"),
+            address: x121("3100123456"),
+            coverage: vec![x121("3100123457"), x121("3100123458"), x121("3100123459")],
+            far_ends: Default::default(),
+        }
+    );
+}
+
+#[test]
+fn a_reserve_stanza_that_cannot_be_one_is_refused_naming_what_is_wrong() {
+    let refused = |reserve: &str| {
+        let node = "netrom { id \"KZ2X-1\"; }\nrose { ax25 \"KZ2X-7\"; address \"3100123456\"; }\n";
+        File::parse(&format!("{node}reserve {{\n    {reserve}\n}}\n")).unwrap_err().to_string()
     };
-    assert_eq!(node(""), BTreeSet::new());
-    let further =
-        "    own_address \"kz2x-6\"\n    own_address \"KZ2X-5\"\n    own_address \"KZ2X-6\"\n";
-    assert_eq!(node(further), BTreeSet::from([id("KZ2X-5"), id("KZ2X-6")]));
+    assert_eq!(
+        refused(r#"address ax25 "KZ2X-6""#),
+        "configuration does not match the schema:\n  \
+         line 4: \"address ax25\" in reserve: an AX.25 address needs no reservation"
+    );
+    assert_eq!(
+        refused(r#"address tcp "KZ2X-6""#),
+        "configuration does not match the schema:\n  \
+         line 4: unknown address kind \"tcp\" in reserve; a reserve address is netrom or rose"
+    );
+    assert_eq!(
+        refused(r#"address "KZ2X-6""#),
+        "configuration does not match the schema:\n  \
+         line 4: unknown address kind \"KZ2X-6\" in reserve; a reserve address is netrom or rose"
+    );
+    assert_eq!(
+        refused("address netrom"),
+        "configuration does not match the schema:\n  \
+         line 4: \"address netrom\" in reserve takes 1 value, got 0"
+    );
+    assert_eq!(
+        refused(r#"address netrom "KZ2X-16""#),
+        "invalid value for reserve address netrom: 'KZ2X-16' (SSID out of range (0-15): 16)"
+    );
+    assert_eq!(
+        refused(r#"address rose "31001234""#),
+        "invalid value for reserve address rose: '31001234' (ROSE address must be 10 digits, got 8)"
+    );
+    assert_eq!(
+        refused(r#"address netrom "KZ2X-6"; address netrom "kz2x-6""#),
+        "invalid value for reserve address netrom: 'KZ2X-6' (listed twice)"
+    );
+    assert_eq!(
+        refused(r#"address rose "3100123458"; address rose "3100123458""#),
+        "invalid value for reserve address rose: '3100123458' (listed twice)"
+    );
+}
+
+#[test]
+fn an_address_of_the_nodes_own_is_not_reserved_as_well() {
+    let refused = |kdl: &str| File::parse(kdl).unwrap_err().to_string();
+    assert_eq!(
+        refused("netrom { id \"KZ2X-1\"; }\nreserve { address netrom \"KZ2X-1\"; }\n"),
+        "the netrom block and the reserve stanza are both configured at KZ2X-1"
+    );
+    for address in ["3100123456", "3100123457"] {
+        let rose = "rose { ax25 \"KZ2X-7\"; address \"3100123456\"; address \"3100123457\"; }";
+        assert_eq!(
+            refused(&format!("{rose}\nreserve {{ address rose \"{address}\"; }}\n")),
+            format!("the rose block and the reserve stanza are both configured at {address}")
+        );
+    }
+}
+
+#[test]
+fn an_address_is_reserved_only_beside_a_node_of_its_protocol() {
+    let refused = |kdl: &str| File::parse(kdl).unwrap_err().to_string();
+    assert_eq!(
+        refused(
+            "rose { ax25 \"KZ2X-7\"; address \"3100123456\"; }\n\
+             reserve { address netrom \"KZ2X-6\"; }\n"
+        ),
+        "missing required parameter: netrom, which the reserve stanza needs for KZ2X-6"
+    );
+    assert_eq!(
+        refused("netrom { id \"KZ2X-1\"; }\nreserve { address rose \"3100123458\"; }\n"),
+        "missing required parameter: rose, which the reserve stanza needs for 3100123458"
+    );
 }
 
 #[test]
@@ -507,7 +612,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
         },
         routes: vec![there.clone(), alternate.clone(), new.clone()],
     };
-    Identity::new(None, Some(&rose), None, &[]).apply(&control).await.unwrap();
+    Identity::new(None, Some(&rose), None, &[], &Reserve::default()).apply(&control).await.unwrap();
     let sent = |route: &rose::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
@@ -657,8 +762,8 @@ fn what_is_not_an_identity_is_refused_naming_it() {
         "invalid value for netrom route: '300' (a quality is 1 to 255)"
     );
     assert_eq!(
-        refused("netrom {\n    id \"KZ2X\"\n    own_address \"KZ2X-16\"\n}\n"),
-        "invalid value for netrom own_address: 'KZ2X-16' (not a callsign: SSID out of range (0-15): 16)"
+        refused("netrom {\n    id \"KZ2X\"\n    own_address \"KZ2X-5\"\n}\n"),
+        "configuration does not match the schema:\n  line 3: unknown key \"own_address\" in netrom"
     );
     assert_eq!(
         refused("rose {\n    ax25 \"KZ2X-7\"\n}\n"),

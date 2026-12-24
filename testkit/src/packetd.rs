@@ -266,7 +266,7 @@ pub struct Station {
     identities: Vec<(String, Vec<String>)>,
     netrom_routes: Vec<String>,
     netrom_alias: Option<String>,
-    netrom_own_addresses: Vec<String>,
+    reserved: Vec<String>,
     rose: Option<(String, String)>,
     rose_node: Option<String>,
     node: &'static str,
@@ -287,7 +287,7 @@ impl Station {
             identities: Vec::new(),
             netrom_routes: Vec::new(),
             netrom_alias: None,
-            netrom_own_addresses: Vec::new(),
+            reserved: Vec::new(),
             rose: None,
             rose_node: None,
             node: RETRIES_RESTART_ON_PROGRESS,
@@ -384,8 +384,8 @@ impl Station {
     }
 
     #[must_use]
-    pub fn netrom_own_address(mut self, address: &str) -> Self {
-        self.netrom_own_addresses.push(address.to_owned());
+    pub fn reserve_netrom(mut self, address: &str) -> Self {
+        self.reserved.push(address.to_owned());
         self
     }
 
@@ -422,8 +422,8 @@ impl Station {
                 .netrom_alias
                 .as_ref()
                 .map_or(String::new(), |alias| format!("    alias \"{alias}\"\n"));
-            let own = self.own_address_lines();
-            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{alias}{own}{routes}}}\n"));
+            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{alias}{routes}}}\n"));
+            out.push_str(&self.reserve());
         }
         if let Some((address, routes)) = &self.rose {
             let routes: String = routes
@@ -439,9 +439,14 @@ impl Station {
         out
     }
 
-    fn own_address_lines(&self) -> String {
-        let listed = self.netrom_own_addresses.iter();
-        listed.map(|address| format!("    own_address \"{address}\"\n")).collect()
+    fn reserve(&self) -> String {
+        if self.reserved.is_empty() {
+            return String::new();
+        }
+        let listed = self.reserved.iter();
+        let lines: String =
+            listed.map(|address| format!("    address netrom \"{address}\"\n")).collect();
+        format!("\nreserve {{\n{lines}}}\n")
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> Written {

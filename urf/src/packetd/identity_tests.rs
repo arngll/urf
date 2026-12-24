@@ -19,9 +19,7 @@ fn config(kdl: &str) -> Config {
 }
 
 fn listeners(config: &Config) -> super::Listeners {
-    let destinations = Destinations::from_config(config).unwrap();
-    let netrom = config.netrom.as_ref().map(|netrom| &netrom.id);
-    super::Listeners::new(&config.station.id, netrom, &destinations)
+    super::Listeners::new(config, &Destinations::from_config(config).unwrap())
 }
 
 fn stated(kdl: &str) -> Option<Identity> {
@@ -139,7 +137,9 @@ const SERVICES: &str = r#"
 netrom {
     id "N7LEM-3"
     alias "LEMNOD"
-    own_address "N7LEM-9"
+}
+reserve {
+    address netrom "N7LEM-9"
 }
 services {
     node { address ax25 "N7LEM-3" }
@@ -149,7 +149,7 @@ services {
 "#;
 
 #[test]
-fn the_identity_has_the_address_of_every_service_advertised_beside_those_configured() {
+fn the_identity_has_the_address_of_every_service_advertised_beside_those_reserved() {
     let node = stated(SERVICES).unwrap().station.netrom.unwrap();
     assert_eq!(node.id, id("N7LEM-3"));
     assert_eq!(node.addresses, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-9")].into());
@@ -164,6 +164,29 @@ fn every_netrom_name_listened_on_is_an_address_of_the_identitys() {
     let at: Vec<_> = names.iter().map(|name| name.whole_address().unwrap()).collect();
     assert_eq!(at, [id("N7LEM-1"), id("N7LEM-2"), id("N7LEM-3")]);
     assert!(names.iter().all(|name| name.is_at(&node.all_addresses())));
+}
+
+#[test]
+fn a_reserved_rose_address_is_the_stations_and_its_services_do_not_listen_there() {
+    let config = config(
+        r#"
+rose {
+    ax25 "N7LEM"
+    address "3100555123"
+    address "3100555124"
+}
+reserve {
+    address rose "3100555125"
+}
+"#,
+    );
+    let x121 = |digits| Address::parse(digits).unwrap();
+    let listeners = listeners(&config);
+    let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
+    assert_eq!(node.address, x121("3100555123"));
+    assert_eq!(node.coverage, [x121("3100555124"), x121("3100555125")]);
+    let at = |digits| rose::Name::new(rose::Station { address: x121(digits), ax25: id("N7LEM") });
+    assert_eq!(listeners.rose(&node), [at("3100555123"), at("3100555124")]);
 }
 
 #[test]

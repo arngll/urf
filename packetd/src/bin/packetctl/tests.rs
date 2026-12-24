@@ -79,8 +79,6 @@ packetd { address unix "/run/packetd-control/control.sock" }
 netrom {
     id "KZ2X-1"
     alias "KZ2X"
-    own_address "KZ2X-5"
-    own_address "KZ2X-6"
     route "W2XYZ" port="vhf" quality=192 inp3=#true
 }
 rose {
@@ -88,6 +86,11 @@ rose {
     address "3100123456"
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
+}
+reserve {
+    address netrom "KZ2X-6"
+    address netrom "KZ2X-5"
+    address rose "3100123458"
 }
 arngll {
     address "KZ2X"
@@ -99,7 +102,7 @@ port "vhf" {
 "#
         ),
         "netrom node KZ2X-1 alias KZ2X addresses KZ2X-5 KZ2X-6\n\
-         rose node KZ2X-7 at 3100-123456 3100-123457\n\
+         rose node KZ2X-7 at 3100-123456 3100-123457 3100-123458\n\
          arngll KZ2X\n\
          port vhf address KZ2X digipeat WIDE1-1 RELAY\n\
          neighbor W2XYZ port vhf netrom quality 192 inp3\n\
