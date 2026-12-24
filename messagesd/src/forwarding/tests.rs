@@ -270,7 +270,7 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
     let store = stores_at(&id("AB8PA")).messages;
     let id = forwarding
         .receive_message(
-            delivery(
+            &delivery(
                 message::Type::Personal,
                 "KD8XYZ",
                 "KD8QQQ",
@@ -362,7 +362,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
     let received = |r_line: &str, bid: &str| {
         let id = forwarding
             .receive_message(
-                delivery(
+                &delivery(
                     message::Type::Personal,
                     "KD8XYZ",
                     "KD8QQQ",
@@ -391,7 +391,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
 
     let id = forwarding
         .receive_message(
-            delivery(
+            &delivery(
                 message::Type::Personal,
                 "VK2DOT",
                 "N7LEM",
@@ -419,7 +419,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 
     let id = forwarding
         .receive_message(
-            delivery(
+            &delivery(
                 message::Type::Personal,
                 "VK2DOT",
                 "KZ2X",
@@ -452,7 +452,7 @@ fn receive_message_creates_in_store() {
     let store = stores_at(&id("KZ2X")).messages;
     let id = forwarding
         .receive_message(
-            delivery(
+            &delivery(
                 message::Type::Personal,
                 "VK2DOT",
                 "N7LEM",
@@ -479,7 +479,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
     let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
-            delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "KNOWN", "Weather", b"data"),
+            &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "KNOWN", "Weather", b"data"),
             &store,
             ts(100_000),
         )
@@ -553,7 +553,7 @@ fn receive_message_bid_dedup() {
     let store = stores_at(&id("KZ2X")).messages;
     forwarding
         .receive_message(
-            delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather", b"data"),
+            &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather", b"data"),
             &store,
             ts(100_000),
         )
@@ -561,7 +561,7 @@ fn receive_message_bid_dedup() {
 
     // Second message with same BID should fail
     let result = forwarding.receive_message(
-        delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
+        &delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
         &store,
         ts(100_000),
     );

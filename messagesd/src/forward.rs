@@ -204,7 +204,7 @@ impl ForwardTask {
     fn process(&mut self, cmd: Command) {
         match cmd {
             Command::ReceiveMessage { delivery, reply } => {
-                let _ = reply.send(self.receive(delivery));
+                let _ = reply.send(self.receive(&delivery));
             }
             Command::Dispositions { proposals, reply } => {
                 answer(reply, Ok(self.forwarding.dispositions(&proposals, &self.messages)));
@@ -251,12 +251,10 @@ impl ForwardTask {
         }
     }
 
-    fn receive(&mut self, delivery: Delivery) -> Result<message::Id, Rejection> {
-        let (from, dst, body) =
-            (delivery.from.clone(), delivery.dst.clone(), delivery.body.clone());
+    fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
         let msg_id = self.forwarding.receive_message(delivery, &self.messages, now)?;
-        if let Err(e) = self.learn(&from, &dst, &body, now) {
+        if let Err(e) = self.learn(&delivery.from, &delivery.dst, &delivery.body, now) {
             log::warn!("learning White Pages from message {msg_id}: {e}");
         }
         self.route_or_leave(msg_id);

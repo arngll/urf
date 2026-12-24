@@ -6249,7 +6249,6 @@ dependencies = [
  "messagesd-client",
  "nectar",
  "packet-api",
- "proptest",
  "rand 0.10.5",
  "rcgen",
  "russh",

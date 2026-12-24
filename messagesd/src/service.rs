@@ -38,8 +38,8 @@ pub(crate) struct Taking {
 }
 
 impl Taking {
-    fn accept(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
-        self.rules.accept(&self.store, &delivery, None, self.clock.now())
+    fn accept(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
+        self.rules.accept(&self.store, delivery, None, self.clock.now())
     }
 }
 

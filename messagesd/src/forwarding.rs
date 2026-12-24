@@ -258,12 +258,12 @@ impl Forwarding {
     /// BID is a duplicate or a filter rejects it.
     pub(crate) fn receive_message(
         &self,
-        delivery: Delivery,
+        delivery: &Delivery,
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<message::Id, Rejection> {
         let traveled = self.traveled(&delivery.body, now);
-        self.rules.accept(store, &delivery, traveled, now).map(Accepted::id)
+        self.rules.accept(store, delivery, traveled, now).map(Accepted::id)
     }
 
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {
