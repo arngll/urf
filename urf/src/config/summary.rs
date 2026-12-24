@@ -44,6 +44,7 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
         None => {}
     }
     out.extend(password_hash(&sc.station.password_hash));
+    out.extend(shutdown(sc.station.shutdown_grace));
     out
 }
 
@@ -84,6 +85,18 @@ fn password_hash(params: &argon2::Params) -> Option<String> {
             params.t_cost(),
             params.p_cost()
         )
+    })
+}
+
+fn shutdown(grace: std::time::Duration) -> Option<String> {
+    if grace == crate::config::DEFAULT_SHUTDOWN_GRACE {
+        return None;
+    }
+    Some(if grace.is_zero() {
+        "shutdown: does not wait for the sessions".to_owned()
+    } else {
+        let grace = crate::types::duration::friendly(grace);
+        format!("shutdown: waits up to {grace} for the sessions")
     })
 }
 

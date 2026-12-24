@@ -474,7 +474,10 @@ pub struct StationConfig {
     pub position: Option<Position>,
     pub password_hash: argon2::Params,
     pub max_data_wait: std::time::Duration,
+    pub shutdown_grace: std::time::Duration,
 }
+
+pub const DEFAULT_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl StationConfig {
     pub fn new(id: station::Id) -> Self {
@@ -486,6 +489,7 @@ impl StationConfig {
             position: None,
             password_hash: argon2::Params::DEFAULT,
             max_data_wait: std::time::Duration::from_millis(20),
+            shutdown_grace: DEFAULT_SHUTDOWN_GRACE,
         }
     }
 }

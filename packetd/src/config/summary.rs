@@ -31,7 +31,8 @@ impl Config {
 }
 
 fn node(node: &NodeConfig) -> String {
-    format!("node: max-links {}", node.max_links)
+    let within = urf::types::duration::friendly(node.disconnect_within);
+    format!("node: max-links {}, disconnects within {within}", node.max_links)
 }
 
 fn listen(address: &urf::listen::Listen) -> String {

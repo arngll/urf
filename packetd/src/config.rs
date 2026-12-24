@@ -111,6 +111,7 @@ pub(crate) struct NodeConfig {
     /// Maximum number of concurrent AX.25 links.  Default 1024.
     pub(crate) max_links: usize,
     pub(crate) retries_restart: RetriesRestart,
+    pub(crate) disconnect_within: Duration,
 }
 
 /// A name the operator gave something, shared by reference count so
@@ -172,6 +173,7 @@ macro_rules! shared_name {
 ///
 /// Zero is valid (digipeat-only node with no connected-mode links).
 pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
+pub(crate) const DEFAULT_DISCONNECT_WITHIN: Duration = Duration::from_secs(30);
 
 /// How long a neighbor that cannot be reached is passed over when the
 /// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
@@ -543,6 +545,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
             telemetry: false,
             max_links: DEFAULT_MAX_LINKS,
             retries_restart: RetriesRestart::default(),
+            disconnect_within: DEFAULT_DISCONNECT_WITHIN,
         });
     };
     parse_node_keys(block(node, "node")?).map_err(|e| e.under("node").into())
@@ -556,6 +559,8 @@ fn parse_node_keys(children: &kdl::KdlDocument) -> Result<NodeConfig, Invalid> {
             Some(true) => RetriesRestart::OnProgress,
             Some(false) | None => RetriesRestart::WhenRecovered,
         },
+        disconnect_within: kdl_duration(children, "disconnect-within")?
+            .unwrap_or(DEFAULT_DISCONNECT_WITHIN),
     })
 }
 

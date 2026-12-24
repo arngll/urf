@@ -16,6 +16,7 @@ static NODE: Section = Section {
         key("telemetry", Type::Value),
         key("max-links", Type::Value),
         key("n2-restarts-on-progress", Type::Value),
+        key("disconnect-within", Type::Value),
     ],
 };
 

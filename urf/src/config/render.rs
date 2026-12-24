@@ -171,6 +171,7 @@ fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
     children.extend(cfg.storage.sockets.as_deref().map(|dir| value("sockets", path(dir))));
     children.push(password_hash(&station.password_hash));
     children.push(duration("max_data_wait", station.max_data_wait));
+    children.push(duration("shutdown_grace", station.shutdown_grace));
     block("station", children)
 }
 
