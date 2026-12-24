@@ -109,6 +109,33 @@ async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
 }
 
 #[tokio::test]
+async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
+    let (messages, profiles, _) = test_stores();
+    let mail = || Mail {
+        messages: messages.clone(),
+        profiles: profiles.clone(),
+        forward: tests_support::forward_for(&messages),
+        config: test_config(),
+        clock: Clock::fixed(tests_support::NOW),
+    };
+    let new = |bbs: &Bbs| numbers(&bbs.select(&message::Selection::New).unwrap());
+    let sender = Bbs::new(who("N7LEM"), false, mail());
+
+    let sent = sender
+        .store(Outgoing::text(
+            message::Type::Personal,
+            urf::types::message::testing::station("K1ABC", ""),
+            "hello",
+            "body",
+        ))
+        .unwrap();
+
+    assert!(matches!(sent, SendResult::Saved(message::Id(1))), "{sent:?}");
+    assert_eq!(new(&sender), [] as [u32; 0]);
+    assert_eq!(new(&Bbs::new(who("K1ABC"), false, mail())), [1]);
+}
+
+#[tokio::test]
 async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let (mut bbs, store) = test_bbs("N7LEM");
     let answered = seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
@@ -128,7 +155,8 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
 
     assert_eq!(
         numbers(&bbs.select(&message::Selection::Sequence(Name::seen())).unwrap()),
-        [] as [u32; 0]
+        [5],
+        "only the copy that N7LEM sent"
     );
 }
 
@@ -685,25 +713,13 @@ async fn set_zip() {
 
 #[tokio::test]
 async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
-    let (bbs, _messages) = test_bbs("K1ABC");
+    let (bbs, messages) = test_bbs("K1ABC");
     for (to, subject) in
         [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
     {
-        bbs.store(Outgoing::text(
-            message::Type::Bulletin,
-            urf::types::message::testing::station(to, ""),
-            subject,
-            "body",
-        ))
-        .unwrap();
+        seed_message(&messages, message::Type::Bulletin, "W1AW", to, "", subject, "body");
     }
-    bbs.store(Outgoing::text(
-        message::Type::Personal,
-        urf::types::message::testing::station("K1ABC", ""),
-        "hello",
-        "body",
-    ))
-    .unwrap();
+    seed_message(&messages, message::Type::Personal, "W1AW", "K1ABC", "", "hello", "body");
 
     assert!(matches!(bbs.read(message::Id(1)).unwrap(), Read::Message(_)));
 

@@ -402,6 +402,8 @@ async fn list_commands() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "L").await, said("No messages.\n"));
     compose(&mut ui, 1, "VK2DOT", "Test", "body").await;
+    assert_eq!(say(&mut ui, "L").await, said("No messages.\n"), "what one sent is not new");
+    as_if_unread(&mut ui).await;
     let listed = say(&mut ui, "L").await;
     assert_eq!(
         listed,
@@ -447,10 +449,15 @@ async fn list_commands() {
     );
 }
 
+async fn as_if_unread(ui: &mut TextUi) {
+    say(ui, "MARK SEEN [all] /DELETE").await;
+}
+
 async fn three_bulletins(ui: &mut TextUi) {
     compose(ui, 1, "/bulletin WX", "Rain", "wx").await;
     compose(ui, 2, "/bulletin ALL", "Field Day", "all").await;
     compose(ui, 3, "/bulletin WX", "Snow", "wx").await;
+    as_if_unread(ui).await;
 }
 
 const RAIN: &str = "    1 B   N    N7LEM      WX         Rain\n";
