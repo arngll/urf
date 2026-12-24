@@ -2,16 +2,17 @@
 
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use interop::lsockemud::as_stationd_starts;
 use rax25_wire::{Reply, Request};
 use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType};
 use tempfile::TempDir;
-use testkit::packetd::Bins;
 use urf::dial::{Address, SocketPath};
 use urf::packet::double::{Double, serve_at, serve_control};
+use urf::service::testing::Stationd;
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(20);
@@ -39,28 +40,18 @@ pub struct Daemon {
     _directory: TempDir,
     path: PathBuf,
     child: Child,
+    _stationd: Stationd,
 }
 
 impl Daemon {
     pub fn start(packetd: &Packetd, interfaces: &str, ready: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("lsockemud.sock");
-        let config = directory.path().join("lsockemud.kdl");
-        let text = format!(
-            "daemon {{ address url \"{}\"; control unix \"{}\"; }}\nsocket \"{}\"\n{interfaces}",
-            packetd.address,
-            packetd.control.path().display(),
-            path.display()
-        );
-        std::fs::write(&config, text).unwrap();
-        let child = Command::new(Bins::from_env().bin("lsockemud"))
-            .arg(&config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("lsockemud starts");
-        let mut daemon = Self { _directory: directory, path, child };
+        let (mut command, stationd) =
+            as_stationd_starts(packetd.address.clone(), packetd.control.path(), &path, interfaces);
+        let child =
+            command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("lsockemud starts");
+        let mut daemon = Self { _directory: directory, path, child, _stationd: stationd };
         daemon.wait_until_up(ready);
         daemon
     }

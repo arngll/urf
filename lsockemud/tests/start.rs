@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: ISC
 
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+
+use urf::service::testing::Stationd;
+
+fn lsockemud() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lsockemud"));
+    command.env("RUST_LOG", "off");
+    command
+}
+
+fn started_with(stanza: &str) -> Output {
+    let mut command = lsockemud();
+    let packetd = "unix:/run/packetd/sessions.sock".parse().unwrap();
+    let _stationd = Stationd::starting(&mut command, stanza, packetd);
+    command.output().expect("lsockemud runs")
+}
 
 #[test]
 fn lsockemud_refuses_a_configuration_naming_an_interface_the_kernel_has() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("lsockemud.kdl");
-    let text = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "lo" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
-"#;
-    std::fs::write(&config, text).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_lsockemud"))
-        .arg("--check")
-        .arg(&config)
-        .output()
-        .expect("lsockemud runs");
+    let output = started_with(
+        r#"lsockemud {
+    control unix "/run/packetd-control/control.sock"
+    interface "lo" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+}
+"#,
+    );
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
     assert_eq!(
@@ -25,35 +36,19 @@ interface "lo" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
 }
 
 #[test]
-fn check_prints_what_lsockemud_would_serve_and_the_neighbors_with_their_options() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("lsockemud.kdl");
-    let text = r#"daemon {
-    address unix "/run/packetd/sessions.sock"
-    control unix "/run/packetd-control/control.sock"
-}
-socket "/run/lsockemud/lsockemud.sock"
-interface "axcheck0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
-interface "nrcheck0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
-user 1000 "KZ2X"
-neighbor "KZ2Y-5" { options { drop-first-datagram-octet; }; }
-neighbor "KZ2Z"
-"#;
-    std::fs::write(&config, text).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_lsockemud"))
-        .arg("--check")
-        .arg(&config)
-        .output()
-        .expect("lsockemud runs");
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-    assert_eq!(output.status.code(), Some(0));
-    let expected = "daemon: unix:/run/packetd/sessions.sock, \
-                    routes changed at unix:/run/packetd-control/control.sock\n\
-                    socket: /run/lsockemud/lsockemud.sock\n\
-                    interface axcheck0 0x41580000: ax25 KZ2X-1 on vhf\n\
-                    interface nrcheck0 0x41580001: netrom KZ2X-2 alias KZNODE\n\
-                    user 1000 KZ2X\n\
-                    neighbor KZ2Y-5 drop-first-datagram-octet\n\
-                    neighbor KZ2Z\n";
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+fn lsockemud_run_without_what_stationd_gives_it_says_that_stationd_starts_it() {
+    for arguments in [&[][..], &["/etc/urf/lsockemud.kdl"], &["--check"]] {
+        let output =
+            lsockemud().args(arguments).stdin(Stdio::null()).output().expect("lsockemud runs");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            said.lines().next(),
+            Some(
+                "Error: lsockemud is a service that stationd starts, for a configuration with an \
+                 lsockemud stanza"
+            )
+        );
+    }
 }

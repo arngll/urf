@@ -11,6 +11,8 @@ use proptest::option;
 use proptest::prelude::*;
 use strum::IntoEnumIterator;
 
+use crate::config::lsockemud::Addressing;
+use crate::config::lsockemud::tests::configurations;
 use crate::config::parse_kdl_station_config;
 use crate::config::programs::{CommandLine, Programs};
 use crate::config::services::{
@@ -573,15 +575,13 @@ fn programs() -> BoxedStrategy<Programs> {
         program(),
         program(),
         program(),
-        program(),
     )
-        .prop_map(|(modem, axinetd, packetd, aprsd, ipgated, lsockemud, kissemud)| Programs {
+        .prop_map(|(modem, axinetd, packetd, aprsd, ipgated, kissemud)| Programs {
             modem,
             axinetd,
             packetd,
             aprsd,
             ipgated,
-            lsockemud,
             kissemud,
         })
         .boxed()
@@ -909,7 +909,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
     );
     (
         station_stanza(),
-        identity(),
+        (identity(), option::of(configurations())),
         option::of(tls),
         option::of(
             (option::of(socket_path()), option::of(socket_path()), daemon_address()).prop_map(
@@ -931,7 +931,21 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
             };
             let (storage, sockets, users, messages) = kept;
             let tls = tls.or(presenting(services.as_ref()));
-            let (netrom, rose, arngll, ports, reserve) = identity;
+            let ((netrom, rose, arngll, ports, reserve), lsockemud) = identity;
+            let lsockemud = lsockemud.filter(|_| tnc.is_some()).map(|mut lsockemud| {
+                lsockemud.interfaces.retain(|interface| match interface.addressing {
+                    Addressing::Ax25 { .. } => true,
+                    Addressing::Netrom { id, .. } => {
+                        netrom.as_ref().is_some_and(|netrom| netrom.id != id)
+                            && !reserve.netrom.contains(&id)
+                    }
+                    Addressing::Rose { address } => {
+                        rose.as_ref().is_some_and(|rose| !rose.node.is_at(address))
+                            && !reserve.rose.contains(&address)
+                    }
+                });
+                lsockemud
+            });
             crate::config::Config {
                 station,
                 netrom,
@@ -939,6 +953,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                 arngll,
                 ports,
                 reserve,
+                lsockemud,
                 tls,
                 tnc,
                 services,

@@ -7,10 +7,10 @@ use urf::wire::station::Identity;
 use urf::wire::{self, netrom};
 
 use super::*;
-use crate::config::{Address, Addressing, Config};
+use crate::config::{Address, Addressing};
 use crate::linux::{Ifreq, Ioctl, State};
 use crate::socket::Privilege;
-use crate::testing::interfaces;
+use crate::testing::{configured, interfaces};
 
 fn names(found: Option<&Interface>) -> Option<(&str, u32)> {
     found.map(|interface| (interface.name.as_str(), interface.index.get()))
@@ -223,14 +223,11 @@ fn an_mtu_given_by_an_unprivileged_caller_is_eperm_whatever_it_is() {
 
 #[test]
 fn an_interface_named_as_one_of_the_kernels_is_shadowed() {
-    let config = Config::parse(
-        r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+    let interfaces = configured(
+        r#"interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
 interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
 "#,
-    )
-    .unwrap();
-    let interfaces = Interfaces::new(config.interfaces);
+    );
     assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
 }
 
@@ -302,13 +299,10 @@ fn a_rose_interface_at_any_other_address_is_named_with_the_line_to_add() {
 
 #[test]
 fn ax25_interfaces_need_no_address_of_the_stations() {
-    let config = Config::parse(
-        r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+    let ax25_only = configured(
+        r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 "#,
-    )
-    .unwrap();
-    let ax25_only = Interfaces::new(config.interfaces);
+    );
     assert!(!ax25_only.need_the_stations_addresses());
     assert_eq!(ax25_only.elsewhere(&station(None, None)), None);
     assert!(interfaces().need_the_stations_addresses());

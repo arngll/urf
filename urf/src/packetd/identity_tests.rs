@@ -190,6 +190,42 @@ reserve {
 }
 
 #[test]
+fn the_identity_has_the_addresses_of_lsockemuds_interfaces_and_no_service_listens_there() {
+    let config = config(
+        r#"
+netrom { id "N7LEM-3" }
+rose {
+    ax25 "N7LEM"
+    address "3100555123"
+}
+reserve {
+    address netrom "N7LEM-9"
+    address rose "3100555125"
+}
+tnc { address unix "/run/packetd/sessions.sock" }
+services {
+    chat { address ax25 "N7LEM-2"; address netrom "LEMCHT" }
+}
+lsockemud {
+    interface "ax0" { ax25 { port "vhf"; id "N7LEM-4" } }
+    interface "nr0" { netrom { id "N7LEM-5"; alias "LEMLNX" } }
+    interface "rose0" { rose { address "3100555126" } }
+}
+"#,
+    );
+    let x121 = |digits| Address::parse(digits).unwrap();
+    let listeners = listeners(&config);
+    let station = super::identity(&config, &listeners).unwrap().station;
+    let netrom = station.netrom.unwrap();
+    assert_eq!(netrom.id, id("N7LEM-3"));
+    assert_eq!(netrom.addresses, [id("N7LEM-2"), id("N7LEM-5"), id("N7LEM-9")].into());
+    let node = station.rose.unwrap();
+    assert_eq!(node.coverage, [x121("3100555125"), x121("3100555126")]);
+    let at = |digits| rose::Name::new(rose::Station { address: x121(digits), ax25: id("N7LEM") });
+    assert_eq!(listeners.rose(&node), [at("3100555123")]);
+}
+
+#[test]
 fn services_advertised_by_a_station_with_no_netrom_block_make_it_no_node() {
     let services = r#"
 port "vhf" { address "N7LEM-1" }

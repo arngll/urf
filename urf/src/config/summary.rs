@@ -433,6 +433,42 @@ programs {
     }
 
     #[test]
+    fn the_summary_lists_what_lsockemud_would_serve_and_the_neighbors_with_their_options() {
+        let got = lines(
+            r#"
+station { id "KZ2X" }
+netrom { id "KZ2X-3" }
+tnc { address unix "/run/packetd/sessions.sock" }
+programs {
+    kissemud "kissemud"
+}
+lsockemud {
+    interface "axcheck0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+    interface "nrcheck0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
+    user 1000 "KZ2X"
+    neighbor "KZ2Y-5" { options { drop-first-datagram-octet; }; }
+    neighbor "KZ2Z"
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: KZ2X",
+                "netrom: KZ2X-3",
+                "tnc: unix:/run/packetd/sessions.sock",
+                "starts kissemud: kissemud",
+                "starts lsockemud: serves /run/lsockemud/lsockemud.sock",
+                "lsockemud interface axcheck0: ax25 KZ2X-1 on vhf",
+                "lsockemud interface nrcheck0: netrom KZ2X-2 alias KZNODE",
+                "lsockemud user 1000 KZ2X",
+                "lsockemud neighbor KZ2Y-5 drop-first-datagram-octet",
+                "lsockemud neighbor KZ2Z",
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_says_how_long_a_shutdown_waits_when_it_is_not_a_minute() {
         let got = |line: &str| lines(&format!("station {{\n    id \"N7LEM\"\n    {line}\n}}\n"));
         assert_eq!(got("shutdown_grace \"60s\""), ["station: N7LEM", "tnc: not attached"]);

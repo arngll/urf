@@ -2075,10 +2075,7 @@ port "hf" {}
     assert_eq!(config.arngll, Some(crate::types::arngll::Address::parse("N7LEM").unwrap()));
     assert_eq!(
         config.reserve,
-        identity::Reserve {
-            netrom: [id("N7LEM-5")].into(),
-            rose: [x121("3100555124")].into(),
-        }
+        identity::Reserve { netrom: [id("N7LEM-5")].into(), rose: [x121("3100555124")].into() }
     );
     assert_eq!(
         config.ports,
@@ -2316,7 +2313,6 @@ programs {{
     axinetd "axinetd" "--listen" "/run/axinetd/udp0.sock" "--peer" "peers=192.0.2.1:10093"
     axinetd "axinetd" "--listen" "/run/axinetd/tcp.sock" "--tcp-connect" "kw1u=192.0.2.2:8772"
     packetd "/opt/urf/bin/packetd" "/etc/urf/packetd.kdl"
-    lsockemud "lsockemud" "/etc/urf/lsockemud.kdl"
 }}
 "#
     ));
@@ -2330,7 +2326,6 @@ programs {{
             packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
             aprsd: None,
             ipgated: None,
-            lsockemud: Some(command_line("lsockemud", &["/etc/urf/lsockemud.kdl"])),
             kissemud: Some(command_line("kissemud", &["/etc/urf/kissemud.kdl"])),
         }
     );
@@ -2342,7 +2337,6 @@ fn programs_are_listed_in_the_order_they_are_started_whatever_the_order_of_the_f
         r#"{TNC}
 programs {{
     kissemud "kissemud"
-    lsockemud "lsockemud"
     ipgated "ipgated"
     aprsd "aprsd"
     packetd "packetd"
@@ -2355,10 +2349,7 @@ programs {{
         programs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
     };
     assert_eq!(names(sc.programs.packetd_and_its_modems()), ["modem", "axinetd", "packetd"]);
-    assert_eq!(
-        names(sc.programs.clients_of_packetd()),
-        ["aprsd", "ipgated", "lsockemud", "kissemud"]
-    );
+    assert_eq!(names(sc.programs.clients_of_packetd()), ["aprsd", "ipgated", "kissemud"]);
 }
 
 #[test]
@@ -2368,13 +2359,99 @@ fn a_station_that_names_no_program_has_none_started() {
 
 #[test]
 fn packetd_and_its_clients_are_started_only_for_a_station_that_says_where_packetd_is() {
-    for program in ["packetd", "aprsd", "ipgated", "lsockemud", "kissemud"] {
+    for program in ["packetd", "aprsd", "ipgated", "kissemud"] {
         assert_eq!(
             value_error(&format!("programs {{ {program} \"{program}\" }}")),
             format!("missing tnc, which programs.{program} needs")
         );
     }
     accept("programs { modem \"timberwolf\"; axinetd \"axinetd\"; }");
+}
+
+const LSOCKEMUD: &str = r#"
+lsockemud {
+    interface "ax0" { ax25 { port "vhf"; id "N7LEM-3"; }; }
+    interface "nr0" { netrom { id "N7LEM-5"; alias "LEMLNX"; }; }
+    interface "rose0" { rose { address "3100617001"; }; }
+    user 1000 "N7LEM"
+}
+"#;
+
+#[test]
+fn a_station_with_an_lsockemud_stanza_has_its_interfaces_and_users() {
+    assert_eq!(accept(TNC).lsockemud, None);
+    let nodes = "netrom { id \"N7LEM-3\" }\nrose { ax25 \"N7LEM\"; address \"3100555123\" }";
+    let lsockemud = accept(&format!("{TNC}{nodes}{LSOCKEMUD}")).lsockemud.unwrap();
+    assert_eq!(lsockemud.socket, std::path::PathBuf::from("/run/lsockemud/lsockemud.sock"));
+    let interfaces: Vec<String> = lsockemud
+        .interfaces
+        .iter()
+        .map(|interface| format!("{} {}", interface.name, interface.addressing))
+        .collect();
+    assert_eq!(
+        interfaces,
+        ["ax0 ax25 N7LEM-3 on vhf", "nr0 netrom N7LEM-5 alias LEMLNX", "rose0 rose 3100617001"]
+    );
+    assert_eq!(lsockemud.users.len(), 1);
+}
+
+#[test]
+fn an_error_in_the_lsockemud_stanza_names_the_stanza() {
+    let refused =
+        |stanza: &str| parse(&format!("{TNC}lsockemud {{ {stanza} }}")).unwrap_err().to_string();
+    assert_eq!(
+        refused("interface \"nr0\" { netrom {} }"),
+        "the lsockemud stanza: missing interface netrom id"
+    );
+    assert_eq!(
+        refused("user 1000 \"N7LEM-16\""),
+        "the lsockemud stanza: user = \"N7LEM-16\": SSID out of range (0-15): 16"
+    );
+}
+
+#[test]
+fn lsockemud_is_started_only_for_a_station_that_says_where_packetd_is() {
+    assert_eq!(value_error("lsockemud {}"), "missing tnc, which lsockemud needs");
+}
+
+#[test]
+fn an_interface_of_lsockemuds_has_an_address_nothing_else_has_and_a_node_of_its_protocol() {
+    let nr0 = "lsockemud { interface \"nr0\" { netrom { id \"N7LEM-5\" } } }";
+    let rose0 = "lsockemud { interface \"rose0\" { rose { address \"3100617001\" } } }";
+    let refused = |rest: &str| parse(&format!("{TNC}{rest}")).unwrap_err().to_string();
+    assert_eq!(
+        refused(&format!("netrom {{ id \"N7LEM-5\" }}\n{nr0}")),
+        "the netrom block and lsockemud's interface nr0 are both configured at N7LEM-5"
+    );
+    assert_eq!(
+        refused(&format!("rose {{ ax25 \"N7LEM\"; address \"3100617001\" }}\n{rose0}")),
+        "the rose block and lsockemud's interface rose0 are both configured at 3100617001"
+    );
+    assert_eq!(
+        refused(&format!(
+            "netrom {{ id \"N7LEM-3\" }}\nreserve {{ address netrom \"N7LEM-5\" }}\n{nr0}"
+        )),
+        "the reserve stanza and lsockemud's interface nr0 are both configured at N7LEM-5"
+    );
+    assert_eq!(
+        refused(&format!(
+            "rose {{ ax25 \"N7LEM\"; address \"3100555123\" }}\n\
+             reserve {{ address rose \"3100617001\" }}\n{rose0}"
+        )),
+        "the reserve stanza and lsockemud's interface rose0 are both configured at 3100617001"
+    );
+    assert_eq!(
+        refused(&format!("port \"vhf\" {{ address \"N7LEM\" }}\n{nr0}")),
+        "missing required parameter: netrom, which lsockemud's interface nr0 needs for N7LEM-5"
+    );
+}
+
+#[test]
+fn a_station_that_leaves_its_identity_to_packetctl_may_have_a_netrom_interface() {
+    let config = accept(&format!(
+        "{TNC}lsockemud {{ interface \"nr0\" {{ netrom {{ id \"N7LEM-5\" }} }} }}"
+    ));
+    assert_eq!(config.lsockemud.unwrap().interfaces.len(), 1);
 }
 
 #[test]

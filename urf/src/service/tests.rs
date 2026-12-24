@@ -11,7 +11,8 @@ use station_api::v1;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
-use super::{Inherited, Service, pass, passing, stanza};
+use super::testing::Stationd;
+use super::{Inherited, Program, Service, pass, passing, stanza};
 use crate::dial::Address;
 use crate::handover::Record;
 use crate::kdl::kdl_str;
@@ -22,6 +23,8 @@ const CHILD: &str = "URF_SERVICE_CHILD";
 const TEST: &str = "service::tests::a_service_answers_on_the_socket_it_is_given_until_it_is_told_to_stop_or_stationd_goes";
 const PASSED_TEST: &str =
     "service::tests::a_service_that_takes_descriptors_is_passed_each_with_what_it_is_for";
+const PROGRAM_TEST: &str = "service::tests::a_program_with_no_socket_of_its_own_reads_its_block_and_runs_until_told_to_stop_or_stationd_goes";
+const SAID: &str = "URF_SERVICE_SAID";
 const WITHIN: Duration = Duration::from_secs(20);
 
 struct Answers(String);
@@ -77,7 +80,7 @@ fn start(test: &str, directory: &Path, passed: Option<OwnedFd>) -> Started {
         .stdin(Stdio::piped());
     let inherited = Inherited {
         station: theirs.into(),
-        listener: listener.try_clone().unwrap().into(),
+        listener: Some(listener.try_clone().unwrap().into()),
         passed,
     };
     pass(inherited, &mut command).unwrap();
@@ -154,6 +157,50 @@ async fn a_service_that_takes_descriptors_is_passed_each_with_what_it_is_for() {
     assert!(ended(started.child).await.success(), "a service whose stationd has gone");
 }
 
+async fn as_a_program_with_no_socket() {
+    let mut program = Program::started("testd").await.unwrap();
+    let packetd = program.station.lookup().find(lookup::Service::Packetd).await.unwrap();
+    let motto = kdl_str(&program.stanza, "motto").unwrap().unwrap();
+    std::fs::write(std::env::var_os(SAID).unwrap(), format!("{packetd} {motto}\n")).unwrap();
+    program.told_to_stop().await;
+}
+
+async fn start_program(directory: &Path) -> (Child, Stationd) {
+    let said = directory.join("said");
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([PROGRAM_TEST, "--exact", "--nocapture", "--test-threads", "1"])
+        .env(CHILD, "1")
+        .env(SAID, &said);
+    let packetd = Address::Unix("/run/packetd.sock".into());
+    let stationd = Stationd::starting(&mut command, "testd {\n    motto \"QRP\"\n}\n", packetd);
+    let child = command.spawn().unwrap();
+    let deadline = tokio::time::Instant::now() + WITHIN;
+    while std::fs::read_to_string(&said).unwrap_or_default() != "unix:/run/packetd.sock QRP\n" {
+        assert!(tokio::time::Instant::now() < deadline, "the program never said what it was given");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    (child, stationd)
+}
+
+#[tokio::test]
+async fn a_program_with_no_socket_of_its_own_reads_its_block_and_runs_until_told_to_stop_or_stationd_goes()
+ {
+    if std::env::var_os(CHILD).is_some() {
+        return as_a_program_with_no_socket().await;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let (told, _stationd) = start_program(directory.path()).await;
+    let pid = rustix::process::Pid::from_child(&told);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    assert!(ended(told).await.success(), "a program told to stop");
+
+    let directory = tempfile::tempdir().unwrap();
+    let (left, stationd) = start_program(directory.path()).await;
+    drop(stationd);
+    assert!(ended(left).await.success(), "a program whose stationd has gone");
+}
+
 #[test]
 fn the_stanza_is_the_contents_of_the_services_own_block() {
     let motto = |text| kdl_str(&stanza("testd", text).unwrap(), "motto").unwrap();
@@ -175,7 +222,7 @@ async fn a_service_that_does_not_exist_is_an_error_when_its_descriptors_were_fre
     let mut command = Command::new("/no/such/program");
     let (_passer, taken) = passing::pair().unwrap();
     let inherited =
-        Inherited { station: theirs.into(), listener: listener.into(), passed: Some(taken) };
+        Inherited { station: theirs.into(), listener: Some(listener.into()), passed: Some(taken) };
     pass(inherited, &mut command).unwrap();
     let error = command.spawn().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);

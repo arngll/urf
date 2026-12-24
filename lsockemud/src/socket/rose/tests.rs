@@ -58,12 +58,10 @@ const SIOCRSGL2CALL: u64 = 0x89e5;
 const SIOCRSGFACILITIES: u64 = 0x89e6;
 const SIOCAX25GETINFO: u64 = 0x89ed;
 
-const NO_ROSE: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+const NO_ROSE: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 "#;
 
-const TWO_ROSE: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+const TWO_ROSE: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "rose1" { rose { address "3100999999"; }; }
 interface "rose0" { rose { address "3100123456"; }; }
 "#;

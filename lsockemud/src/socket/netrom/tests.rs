@@ -57,14 +57,12 @@ const SO_ACCEPTCONN: i32 = 30;
 const SO_PROTOCOL: i32 = 38;
 const SO_DOMAIN: i32 = 39;
 
-const TWO_NODES: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+const TWO_NODES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr1" { netrom { id "KZ2X-3"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
 "#;
 
-const NO_NODE: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+const NO_NODE: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 "#;
 
 fn decide_for(

@@ -23,8 +23,7 @@ use addresses::{G4KLX, N0CALL};
 
 const GLANCE: Duration = Duration::from_millis(5);
 
-const CONFIG: &str = r#"daemon { address unix "/run/packetd/sessions.sock"; }
-interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
+const CONFIG: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
 interface "rose0" { rose { address "3100123456"; }; }
 interface "ax1" { ax25 { port "hf"; id "KZ2X-2"; }; }
@@ -71,7 +70,7 @@ pub(crate) fn identity() -> Identity {
 }
 
 pub(crate) fn configured(config: &str) -> Interfaces {
-    Interfaces::new(Config::parse(config).unwrap().interfaces)
+    Interfaces::new(Config::parse(&config.parse().unwrap()).unwrap().interfaces)
 }
 
 pub(crate) async fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {

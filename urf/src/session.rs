@@ -488,6 +488,28 @@ mod tests {
     }
 
     #[test]
+    fn a_service_is_not_advertised_at_the_address_of_an_interface_of_lsockemuds() {
+        let mut config = configured();
+        let interface = |address| config::lsockemud::Interface {
+            name: crate::types::interface::Name::parse("nr0").unwrap(),
+            addressing: config::lsockemud::Addressing::Netrom { id: id(address), alias: None },
+        };
+        let lsockemud = |address| config::lsockemud::Config {
+            socket: "/run/lsockemud/lsockemud.sock".into(),
+            interfaces: vec![interface(address)],
+            users: Vec::new(),
+            neighbors: Default::default(),
+        };
+        config.lsockemud = Some(lsockemud("N7LEM-4"));
+        assert!(Destinations::from_config(&config).is_ok());
+        config.lsockemud = Some(lsockemud("N7LEM-1"));
+        assert_eq!(
+            Destinations::from_config(&config).unwrap_err().to_string(),
+            "lsockemud's interface nr0 and the BBS are both configured at N7LEM-1"
+        );
+    }
+
+    #[test]
     fn a_caller_reaches_the_service_at_the_station_id_it_dialled() {
         let table = Destinations::from_config(&configured()).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Bbs);

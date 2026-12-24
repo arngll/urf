@@ -237,6 +237,25 @@ async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
 }
 
 #[tokio::test]
+async fn a_client_of_packetd_with_a_stanza_is_given_it_and_the_station_socket_and_no_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!(
+        "cat > given\n\
+         for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
+         echo end >> given\n{UNTIL_KILLED}"
+    );
+    let path = executable(dir.path(), "lsockemud", &body);
+    let services = bound(dir.path(), Vec::new());
+    let stanza = "lsockemud {\n    user 1000 KZ2X\n}\n".to_owned();
+    let mut supervisor = Supervisor::default();
+    supervisor.start_when(async {}, vec![services.client("lsockemud", path, stanza)]);
+    let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
+    assert_eq!(given, "lsockemud {\n    user 1000 KZ2X\n}\nsocket 3\nend\n");
+    assert_eq!(std::fs::read_dir(dir.path().join("sockets")).unwrap().count(), 0);
+    supervisor.stop().await;
+}
+
+#[tokio::test]
 async fn a_program_that_exits_is_started_again_with_the_same_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let body = "echo \"$@\" >> log\nexit 3";

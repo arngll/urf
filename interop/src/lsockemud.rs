@@ -13,7 +13,7 @@ use bytes::Bytes;
 use rax25_testkit::program;
 use rustix::process::{Pid, Signal, WaitOptions};
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
-use testkit::process::{ChildGuard, env_path, spawn_with};
+use testkit::process::{ChildGuard, env_path, spawn_command, spawn_with};
 use testkit::wait::{polled, tried_async};
 use testkit::{LogDir, log_dir, socket_at, write_file};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -24,6 +24,7 @@ use urf::dial;
 use urf::packet::{
     Arrival, Calls, Circuit, Closed, Control, Endpoint, Handle, Monitor, NotConnected, Received,
 };
+use urf::service::testing::Stationd;
 use urf::types::ax25::Frame;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
@@ -174,6 +175,7 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Lsockemud {
     pub lsockemud: ChildGuard,
+    _stationd: Stationd,
     pub packetd: Packetd,
     pub ether: Ether,
     pub socket: PathBuf,
@@ -323,27 +325,38 @@ impl Lsockemud {
         let packetd = Packetd::start(&bins, &dir, "kz2x", &station);
 
         let socket = socket_at(&dir, "lsockemud.sock");
-        let config = format!(
-            "daemon {{ address url \"{}\"; control unix \"{}\"; }}\nsocket \"{}\"\n{INTERFACES}{extra_config}",
-            packetd.sessions.url(),
-            packetd.control.display(),
-            socket.display()
+        let (mut command, stationd) = as_stationd_starts(
+            packetd.sessions.url().parse().unwrap(),
+            &packetd.control,
+            &socket,
+            &format!("{INTERFACES}{extra_config}"),
         );
-        let config = write_file(&dir, "lsockemud.kdl", &config);
-        let lsockemud = spawn_with(
-            &bins.bin("lsockemud"),
-            &[config.to_str().unwrap()],
-            &dir.join("lsockemud.log"),
-            &[("RUST_LOG", "lsockemud=debug")],
-        );
+        command.env("RUST_LOG", "lsockemud=debug");
+        let lsockemud = spawn_command(command, &dir.join("lsockemud.log"));
         lsockemud.says("lsockemud up", PATIENCE);
         lsockemud.says("packetd attached", PATIENCE);
 
         let etc_ax25 = libax25.join("etc/ax25");
         std::fs::create_dir_all(&etc_ax25).unwrap();
         std::fs::write(etc_ax25.join("axports"), AXPORTS).unwrap();
-        Self { lsockemud, packetd, ether, socket, libax25, bins, dir }
+        Self { lsockemud, _stationd: stationd, packetd, ether, socket, libax25, bins, dir }
     }
+}
+
+pub fn as_stationd_starts(
+    packetd: dial::Address,
+    control: &Path,
+    socket: &Path,
+    configured: &str,
+) -> (std::process::Command, Stationd) {
+    let stanza = format!(
+        "lsockemud {{\ncontrol unix \"{}\"\nsocket \"{}\"\n{configured}\n}}\n",
+        control.display(),
+        socket.display()
+    );
+    let mut command = std::process::Command::new(Bins::from_env().bin("lsockemud"));
+    let stationd = Stationd::starting(&mut command, &stanza, packetd);
+    (command, stationd)
 }
 
 fn with_a_node(station: Station) -> Station {

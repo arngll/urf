@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use std::process::{Command, Output};
+use std::process::Output;
 
-use testkit::packetd::Bins;
+use interop::lsockemud::as_stationd_starts;
 use tokio::runtime::Runtime;
 use urf::packet::double::{Double, serve_at};
 use urf::types::rose::Address;
@@ -17,21 +17,10 @@ fn refused_by_a_station_at(identity: Identity, interface: &str) -> Output {
     recorder.identity_as(identity);
     let address = packetd.block_on(serve_at(double));
     let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("lsockemud.kdl");
     let socket = directory.path().join("lsockemud.sock");
-    let text = format!(
-        r#"daemon {{ address url "{address}"; }}
-socket "{}"
-{interface}
-"#,
-        socket.display()
-    );
-    std::fs::write(&config, text).unwrap();
-    let output = Command::new(Bins::from_env().bin("lsockemud"))
-        .env("RUST_LOG", "off")
-        .arg(&config)
-        .output()
-        .expect("lsockemud runs");
+    let control = directory.path().join("control.sock");
+    let (mut command, _stationd) = as_stationd_starts(address, &control, &socket, interface);
+    let output = command.env("RUST_LOG", "off").output().expect("lsockemud runs");
     assert!(!socket.exists());
     output
 }
