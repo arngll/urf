@@ -16,12 +16,12 @@ use internet_utils::serve;
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
 use urf::config::Config;
-use urf::config::services::{self, TcpBinding, TlsConfig};
+use urf::config::services::{self, Bindings, ServicesConfig, TcpBinding, TlsConfig};
 use urf::port_file::Listeners;
 use urf::telemetry::TelemetryConfig;
 use urf::types::station;
 
-use crate::servers::Error;
+use crate::listening::Error;
 use crate::supervisor::{self, STOP};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,15 +38,43 @@ pub fn listeners(
     programs: &Path,
     certificate: Option<&TlsConfig>,
 ) -> Result<Vec<Listener>, Error> {
-    let finger = config.services.as_ref().and_then(|services| services.finger.as_ref());
-    let Some(finger) = finger else { return Ok(Vec::new()) };
-    finger
-        .tcp
-        .iter()
-        .map(|binding| {
-            Listener::new(Protocol::Finger, binding, finger.stanza(), programs, certificate)
+    let Some(services) = &config.services else { return Ok(Vec::new()) };
+    served(services)
+        .into_iter()
+        .flat_map(|Served { protocol, bindings, stanza }| {
+            bindings.iter().map(move |binding| {
+                Listener::new(protocol, binding, stanza.clone(), programs, certificate)
+            })
         })
         .collect()
+}
+
+struct Served<'a> {
+    protocol: Protocol,
+    bindings: &'a Bindings,
+    stanza: String,
+}
+
+fn served(services: &ServicesConfig) -> Vec<Served<'_>> {
+    let on = |protocol, bindings, stanza| Served { protocol, bindings, stanza };
+    let mail = services.bbs.as_ref().map(|bbs| &bbs.listeners);
+    let smtp = mail.and_then(|mail| mail.smtp.as_ref());
+    let pop3 = mail.and_then(|mail| mail.pop3.as_ref());
+    let nntp = mail.and_then(|mail| mail.nntp.as_ref());
+    let imap = mail.and_then(|mail| mail.imap.as_ref());
+    let ftp = mail.and_then(|mail| mail.ftp.as_ref());
+    [
+        smtp.map(|smtp| on(Protocol::Smtp, &smtp.tcp, smtp.stanza())),
+        pop3.map(|pop3| on(Protocol::Pop3, &pop3.tcp, pop3.stanza())),
+        nntp.map(|nntp| on(Protocol::Nntp, &nntp.tcp, nntp.stanza())),
+        imap.map(|imap| on(Protocol::Imap, &imap.tcp, imap.stanza())),
+        ftp.map(|ftp| on(Protocol::Ftp, &ftp.tcp, ftp.stanza())),
+        services.relay.as_ref().map(|relay| on(Protocol::Relay, &relay.tcp, relay.stanza())),
+        services.finger.as_ref().map(|finger| on(Protocol::Finger, &finger.tcp, finger.stanza())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 impl Listener {

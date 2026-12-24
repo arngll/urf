@@ -80,7 +80,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
 pub(crate) fn start(
     station: &Station<'_>,
     cancel: &CancellationToken,
-) -> (messagesd_client::forward::Handle, Vec<tokio::task::JoinHandle<()>>) {
+) -> Vec<tokio::task::JoinHandle<()>> {
     let sc = station.config;
     let my_id = sc.station.id;
     mheard::spawn_mheard_updater(station.monitor, station.mheard.clone(), cancel.child_token());
@@ -98,10 +98,10 @@ pub(crate) fn start(
         running.push(urf_isp::gateway::start_isp_gateway(
             isp.clone(),
             station.messagesd.messages.clone(),
-            forward.clone(),
+            forward,
             cancel.clone(),
         ));
         log::info!("ISP gateway started");
     }
-    (forward, running)
+    running
 }

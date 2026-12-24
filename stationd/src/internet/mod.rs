@@ -160,7 +160,7 @@ pub(crate) enum Error {
     #[error("cannot listen on {address}: {source}")]
     Bind { address: SocketAddr, source: std::io::Error },
     #[error(transparent)]
-    Tls(#[from] stationd::servers::Error),
+    Tls(#[from] stationd::listening::Error),
     #[error("SSH host key for {address}: {source}")]
     HostKey { address: SocketAddr, source: ssh::HostKeyError },
 }
@@ -185,12 +185,12 @@ impl Listen {
 
 pub(crate) async fn start(
     listens: &[Listen],
-    servers: &stationd::servers::Servers,
+    listening: &stationd::listening::Listening,
     offers: &async_channel::Sender<Offer>,
     listeners: &mut urf::port_file::Listeners,
 ) -> Result<(), Error> {
     for listen in listens {
-        let binding = servers.binding(&listen.binding())?;
+        let binding = listening.binding(&listen.binding())?;
         let address = binding.addr;
         let bound = internet_utils::serve::bind(binding, &listen.to_string())
             .await
@@ -202,7 +202,7 @@ pub(crate) async fn start(
                     service: service.clone(),
                     local: bound.local,
                     srp: *srp,
-                    auth: servers.users.auth.clone(),
+                    auth: listening.users.auth.clone(),
                     offers: offers.clone(),
                 };
                 telnet::run(bound, listener);
@@ -214,7 +214,7 @@ pub(crate) async fn start(
                     service: service.clone(),
                     local: bound.local,
                     operator: operator.clone(),
-                    auth: servers.users.auth.clone(),
+                    auth: listening.users.auth.clone(),
                     offers: offers.clone(),
                 };
                 ssh::run(bound, listener, key);

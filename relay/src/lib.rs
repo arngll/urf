@@ -33,7 +33,6 @@ use urf::types::station;
 
 use messagesd_client::forward::session as forward;
 
-use internet_utils::serve;
 use messagesd_client::forward::session::Link;
 use urf::circuit;
 use urf::types::circuit::Close;
@@ -81,32 +80,9 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     Ok(Mode::Pat { port, remote })
 }
 
-#[derive(Clone)]
 pub enum Login {
     Open,
     Checked(userd_client::auth::AuthService),
-}
-
-/// Start the relay server as a background tokio task.
-pub async fn start_relay_server(
-    binding: serve::Binding,
-    fallback_to_relay: bool,
-    login: Login,
-    packet: std::sync::Arc<urf::packetd::Protocol>,
-    forward: Option<messagesd_client::forward::Handle>,
-) -> Result<internet_utils::serve::Serving, io::Error> {
-    let bound = serve::bind(binding, "Relay").await?;
-
-    Ok(
-        bound.connections(move |stream, addr| {
-            let forward = forward.clone();
-            let login = login.clone();
-            let packet = packet.clone();
-            async move {
-                serve(stream, addr, fallback_to_relay, &login, &packet, forward.as_ref()).await
-            }
-        }),
-    )
 }
 
 /// Read one line from the framed stream, returning `None` on EOF or error.

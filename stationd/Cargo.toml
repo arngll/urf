@@ -25,14 +25,8 @@ internet-utils.workspace = true
 jiff = { workspace = true }
 async-trait = { workspace = true }
 urf.workspace = true
-urf-ftp.workspace = true
-urf-imap.workspace = true
 urf-isp.workspace = true
-urf-nntp.workspace = true
-urf-pop3.workspace = true
-urf-relay.workspace = true
 urf-sftp.workspace = true
-urf-smtp.workspace = true
 urf-telnet.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true

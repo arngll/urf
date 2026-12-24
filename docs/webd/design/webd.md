@@ -10,7 +10,7 @@ station's configuration has a `services.http` block.
 
 ## Why a service
 
-stationd starts a program for each finger connection
+stationd starts a program for each connection of most Internet protocols
 ([handlers](../../stationd/design/handlers.md)), and could do the same
 for HTTP.  A browser, however, opens several connections for one page and
 keeps them open for the next.  webmail remembers who has logged in from

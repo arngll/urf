@@ -66,19 +66,21 @@ The workspace's crates, from the bottom:
   message store as a tree of files.
 * `imap`, `nntp`, `pop3`: the servers that give Internet mail clients
   and newsreaders the messages in the station's store, and `smtp`, the
-  server that takes mail from them.  stationd runs them in its own
-  process.
+  server that takes mail from them.  Each is a program that serves one
+  connection, and stationd starts it when the connection arrives.
 * `ftp`, `sftp`: the servers that give a client the message store as
-  read-only files.  stationd runs both, `sftp` over its SSH.
-* `finger`: the program that serves one finger connection.  stationd
-  starts it when the connection arrives.
+  read-only files.  `ftp` is a program that stationd starts for each
+  connection, and stationd serves `sftp` itself, over its SSH.
+* `finger`: the program that serves one finger connection, started in the
+  same way.
 * `term`: the program that answers one call over the air for a program
   that reads and writes a terminal or a socket.  stationd starts it for
   a `spawn` service.
 * `isp`: the gateway that exchanges the station's mail with an Internet
   provider by SMTP and POP3, which stationd runs too.
 * `relay`: the FBB relay port, where a client forwards mail to the
-  station or calls out through it.  It too runs in stationd's process.
+  station or calls out through it.  It too is a program that stationd
+  starts for each connection.
 * `chatd`: the service that has the chat and CONVERS conferences: who is
   in each, their links to other nodes, and the hub that publishes what is
   said.  stationd starts it.  `chatd/client` is the library by which the
@@ -100,8 +102,9 @@ The workspace's crates, from the bottom:
   live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, starts the
-  modem, `axinetd`, packetd and the services, calls the forwarding partners, and hosts the
-  beacons, the Internet mail servers and the ttylink operator port.
+  modem, `axinetd`, packetd and the services, calls the forwarding
+  partners, starts a program for each connection to an Internet mail
+  server, and hosts the beacons and the ttylink operator port.
 * `webd`: the web server: the status and administration pages, webmail
   and the web terminal.  stationd starts it and passes it each HTTP
   connection.
@@ -233,7 +236,7 @@ hierarchical addressing, and several experimental/new programs.
 The BBS/Node/Chat application provides an FBB/BPQ-like interface
 for interactive users, and also supports FBB-style batch
 message transfer.  We support "DIDADIT" file transfers, and
-stationd's FTP and SFTP servers can be used to download
+the station's FTP and SFTP servers can be used to download
 message, file, and bulletin data over the Internet.
 
 A caller at the station's TTY Link address talks keyboard to

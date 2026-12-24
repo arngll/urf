@@ -2,10 +2,11 @@
 
 Many programs read and write a station's messages.  A caller of the BBS
 reads and sends them in an `ubbnode` of their own.  The web pages do the
-same in `webd`, and the Internet mail and news servers, the sessions that
-call forwarding partners and the gateway to an Internet provider do it in
-stationd.  `messagesd` is the one program that has the message store
-open, and all of these ask it.  It is a service that stationd starts
+same in `webd`, and each connection to an Internet mail or news server has
+a program of its own that does.  The sessions that call forwarding
+partners and the gateway to an Internet provider do it in stationd.
+`messagesd` is the one program that has the message store open, and all
+of these ask it.  It is a service that stationd starts
 ([supervision](../../stationd/design/supervision.md)).
 
 The alternative is for every program to open the database files, which

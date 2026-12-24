@@ -9,7 +9,6 @@ use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
 
-use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use userd_client::auth;
@@ -18,23 +17,6 @@ use super::article;
 use super::groups;
 use super::session::{ArticleParts, GroupList, Listing, Posting, Response, Session};
 use super::wildmat::Wildmat;
-
-/// Start the NNTP server as a background tokio task.
-pub async fn start_nntp_server(
-    binding: serve::Binding,
-    auth: auth::AuthService,
-    node_id: station::Id,
-    messages: messagesd_client::message::Handle,
-    forward: Option<messagesd_client::forward::Handle>,
-) -> Result<internet_utils::serve::Serving, std::io::Error> {
-    Ok(serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
-        let auth = auth.clone();
-        let node_id = node_id;
-        let messages = messages.clone();
-        let forward = forward.clone();
-        async move { serve(stream, &auth, &node_id, &messages, forward.as_ref()).await }
-    }))
-}
 
 pub const UNAVAILABLE: &str = "400 Service not available";
 

@@ -39,21 +39,6 @@ use userd_client::auth;
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
 
-/// Start the IMAP server as a background tokio task.
-pub async fn start_imap_server(
-    binding: serve::Binding,
-    auth: auth::AuthService,
-    node_id: station::Id,
-    messages: messagesd_client::message::Handle,
-) -> Result<internet_utils::serve::Serving, std::io::Error> {
-    Ok(serve::bind(binding, "IMAP").await?.connections(move |stream, _addr| {
-        let auth = auth.clone();
-        let node_id = node_id;
-        let messages = messages.clone();
-        async move { serve(stream, &auth, &node_id, &messages).await }
-    }))
-}
-
 pub const UNAVAILABLE: &str = "* BYE Service not available";
 
 #[derive(Debug, thiserror::Error)]

@@ -179,15 +179,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unftp-core = "0.1"
 unicode-width = "0.2"
 urf = { path = "urf" }
-urf-ftp = { path = "ftp" }
-urf-imap = { path = "imap" }
 urf-isp = { path = "isp" }
-urf-nntp = { path = "nntp" }
-urf-pop3 = { path = "pop3" }
 urf-protocol = { path = "urf/protocol" }
-urf-relay = { path = "relay" }
 urf-sftp = { path = "sftp" }
-urf-smtp = { path = "smtp" }
 urf-telnet = { path = "telnet" }
 urf-term = { path = "urf/term" }
 user-api = { path = "api/user" }

@@ -337,26 +337,9 @@ use winnow::prelude::*;
 use urf::types::message;
 use urf::types::station;
 
-use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use userd_client::auth;
-
-/// Start the SMTP server as a background tokio task.
-pub async fn start_smtp_server(
-    binding: serve::Binding,
-    auth: auth::AuthService,
-    node_id: station::Id,
-    forward: Option<messagesd_client::forward::Handle>,
-    isp_gateway: bool,
-) -> Result<internet_utils::serve::Serving, std::io::Error> {
-    Ok(serve::bind(binding, "SMTP").await?.connections(move |stream, _addr| {
-        let auth = auth.clone();
-        let node_id = node_id;
-        let forward = forward.clone();
-        async move { serve(stream, &auth, &node_id, forward.as_ref(), isp_gateway).await }
-    }))
-}
 
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")

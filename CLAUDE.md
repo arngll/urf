@@ -150,10 +150,11 @@ is and may depend on.
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
-| `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, the Internet listeners and mail forwarding.  It links the ten crates below, from `internet-utils` to `relay` |
+| `stationd` | The station daemon: sessions, telnet and SSH terminals, talk, the Internet listeners and mail forwarding.  It links `internet-utils`, `telnet`, `sftp` and `isp` below, and starts the programs `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger` and `term` |
 | `internet-utils` | What the Internet's servers share: serving, TLS, what stationd gives a program it starts for a connection, RFC 822 messages, the message store as files |
-| `telnet`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `sftp` | The server for each protocol; the packages are `urf-telnet`, `urf-imap` and so on |
-| `isp`, `relay` | The gateway to an Internet mail provider and the FBB relay port; the packages are `urf-isp` and `urf-relay` |
+| `telnet`, `sftp` | The server for each protocol, which runs in stationd; the packages are `urf-telnet` and `urf-sftp` |
+| `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay` | The program that serves one connection of each protocol, which stationd starts; `relay` is the FBB relay port.  The packages are `urf-imap`, `urf-nntp` and so on |
+| `isp` | The gateway to an Internet mail provider, which runs in stationd; the package is `urf-isp` |
 | `chatd` (+ `client`) | The service that has the chat and CONVERS conferences, their links, and the hub that publishes them |
 | `userd` (+ `client`) | The service that keeps the station's users, their profiles and the White Pages, and knows who is connected |
 | `finger` | The program that serves one finger connection, which stationd starts; the package is `urf-finger` |

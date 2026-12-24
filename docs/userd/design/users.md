@@ -17,10 +17,11 @@ the answers: who is sysop, and who may transmit.  The sessions that
 ## Why one program
 
 Several programs log users in or read their profiles: `ubbnode` for the
-node and the BBS, stationd for telnet, SSH and the mail servers, `webd`
-for the web pages, and `finger`.  Each of them could open the databases with the
-SQLite library, which allows several processes to write one file.  Then
-each of those programs would run with access to every user's password
+node and the BBS, stationd for telnet and SSH, `webd` for the web pages,
+and the programs that serve the mail protocols, FTP, the relay port and
+finger.  Each of them could open the databases with the SQLite library,
+which allows several processes to write one file.  Then each of those
+programs would run with access to every user's password
 hash and SRP verifier, and most of them read what strangers send.  Each
 would also need to know where the files are and what their tables look
 like.

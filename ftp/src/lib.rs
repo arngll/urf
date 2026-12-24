@@ -28,7 +28,6 @@ use libunftp::options::{Binder, FtpsRequired};
 use libunftp::{Server, ServerBuilder};
 use rand::seq::IteratorRandom;
 use tokio::net::{TcpSocket, TcpStream};
-use tokio_util::either::Either;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use unftp_core::auth::{
@@ -340,29 +339,7 @@ impl StorageBackend<User> for Storage {
     }
 }
 
-// ── Server spawn ─────────────────────────────────────────────────
-
-/// Start the FTP server, returning a handle to the spawned task.
-pub async fn start_ftp_server(
-    binding: internet_utils::serve::Binding,
-    passive_ports: (u16, u16),
-    auth: auth::AuthService,
-    node_id: station::Id,
-    messages: message::Handle,
-) -> Result<internet_utils::serve::Serving, io::Error> {
-    let internet_utils::serve::Binding { addr, cancel, tls } = binding;
-    let binding = internet_utils::serve::Binding { addr, cancel, tls: None };
-    let bound = internet_utils::serve::bind(binding, "FTP").await?;
-    Ok(bound.connections(move |stream, _addr| {
-        let (auth, messages, tls) = (auth.clone(), messages.clone(), tls.clone());
-        async move {
-            let Either::Left(stream) = stream else {
-                return Err(io::Error::other("no FTP over TLS"));
-            };
-            serve(stream, tls.as_ref(), passive_ports, auth, node_id, messages).await
-        }
-    }))
-}
+// ── Server ───────────────────────────────────────────────────────
 
 pub const UNAVAILABLE: &str = "421 Service not available, closing control connection.";
 

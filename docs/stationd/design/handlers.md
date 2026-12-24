@@ -10,7 +10,9 @@ tools.
 This document says what stationd gives a handler and what each side
 does.  It is written so that a handler can be written from it alone, in
 any language.  A handler in Rust can use `internet_utils::handler`,
-which does the common part.  `finger` is the example to read.
+which does the common part.  The handlers are `smtp`, `pop3`, `nntp`,
+`imap`, `ftp`, `relay` and `finger`.  `finger` is the shortest and the
+first to read, and "The handlers" below says what each one needs.
 
 ## The problem
 
@@ -95,9 +97,79 @@ The text is written from the configuration that stationd parsed.  It has
 been checked, and a setting with a default is there even if the file
 leaves it out.
 
-A handler asks the station's services for whatever else it needs.
-`finger` asks `userd` who is connected and for a user's profile, and
-finds it through the station socket.
+A handler that needs a setting from another block reads the station's
+configuration from the file that `URF_CONFIG` names, with the same parser
+as stationd (`urf::config`).  The file is read when the connection
+arrives, so a change to it is seen by the next connection, although the
+stanza and the listeners stay as they were when stationd started.
+
+What is not a setting comes from the station's services.  `finger` asks
+`userd` who is connected and for a user's profile, and finds it through
+the station socket.
+
+## The handlers
+
+| Program | Its stanza holds | It reads from `URF_CONFIG` | It calls |
+|---|---|---|---|
+| `smtp` | the addresses | whether the station has an Internet mail gateway (`isp`) | `userd`, `messagesd` |
+| `pop3` | the addresses | nothing | `userd`, `messagesd` |
+| `nntp` | the addresses | nothing | `userd`, `messagesd` |
+| `imap` | the addresses | nothing | `userd`, `messagesd` |
+| `ftp` | the addresses, and the range of passive ports | nothing | `userd`, `messagesd` |
+| `relay` | the addresses, `authenticate` and `fallback_to_relay` | the forwarding partners | `messagesd`, `userd` if it checks passwords, and packetd |
+| `finger` | the addresses | nothing | `userd` |
+
+`smtp` needs to know of the gateway because it accepts mail for an
+Internet address only if there is one to send it.  `relay` runs a
+forwarding session with the client, and the settings of that session are
+in the partner's `forward_remote` block.  `messagesd` knows the partners
+too, and routes what `smtp` and `nntp` hand it without being told of them.
+
+`relay` attaches to packetd as a client of its own, as `ubbnode` does,
+and places a call for a client that logs in to the PAT gateway.  When
+that client leaves, `relay` waits until packetd has taken the last of the
+data and the disconnect before it exits, because its attachment ends with
+it.  A station without packetd still has the relay, and a gateway login is
+told that no packetd is attached.
+
+### When a service is away
+
+stationd holds the socket of each service open while the service is down
+([supervision](supervision.md)), so connecting to one proves nothing.
+`smtp`, `pop3`, `nntp`, `imap` and `ftp` therefore ask `userd` and
+`messagesd` one small question each before they greet the client
+(`internet_utils::services`).  If either fails to answer within five
+seconds, the handler sends its protocol's reply for a service that is not
+available, closes the connection, and logs the reason.  The replies are
+`421` in SMTP and FTP, `-ERR` in POP3, `* BYE` in IMAP and `400` in NNTP.
+`smtp` does the same if it cannot read the file that `URF_CONFIG` names,
+and `relay`, which has no such reply, hangs up.
+
+`relay` asks `userd` the question if it checks passwords, and hangs up
+without a word if there is no answer.  If `messagesd` is away it hangs up
+once the client has logged in to forward mail.  A gateway login needs no
+messages and goes on.
+
+### FTP's passive ports
+
+A client in passive mode opens a second connection for each file or
+listing, to a port that the server names.  The range these ports come from
+is `passive_ports` in the `ftp` block.  Every client has an `ftp` process
+of its own, and all of them share the range without knowing of each
+other.
+
+For each transfer the process picks a port of the range at random, binds
+it and listens on it.  If another process has the port, the kernel refuses
+it, and the next port up is tried, from the end of the range to its
+beginning, until one is free or all have been tried.  The process listens
+as part of the attempt because on Linux two sockets with `SO_REUSEADDR`
+may both bind one port, and only the second to listen is refused.  Without
+`SO_REUSEADDR` a port would be of no use for a minute after each transfer,
+while its last connection is in the TIME-WAIT state.
+
+A client may say `QUIT` while a file is still being sent.  `ftp` stays
+until the transfer is complete.  It stays for up to five minutes if the
+client opened a data connection and gave no command to use it.
 
 ## TLS
 

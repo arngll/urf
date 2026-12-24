@@ -281,26 +281,10 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use urf::types::station;
 
-use internet_utils::serve;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use urf::store::StoreError;
 use userd_client::auth;
-
-/// Start the POP3 server as a background tokio task.
-pub async fn start_pop3_server(
-    binding: serve::Binding,
-    auth: auth::AuthService,
-    node_id: station::Id,
-    messages: messagesd_client::message::Handle,
-) -> Result<internet_utils::serve::Serving, std::io::Error> {
-    Ok(serve::bind(binding, "POP3").await?.connections(move |stream, _addr| {
-        let auth = auth.clone();
-        let node_id = node_id;
-        let messages = messages.clone();
-        async move { serve(stream, &auth, &node_id, &messages).await }
-    }))
-}
 
 pub const UNAVAILABLE: &str = "-ERR [SYS/TEMP] Service not available";
 

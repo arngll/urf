@@ -13,11 +13,11 @@ divided as follows:
 
 - stationd manages sessions and has every Internet protocol listener:
   telnet, SSH and SFTP, HTTP, SMTP, POP3, IMAP, NNTP, FTP, finger and
-  the rest.  It serves them itself, except for two.  For finger it starts
-  a program for each connection ([handlers](handlers.md)), and it passes
-  each HTTP connection to `webd`, which serves the pages and runs the web
-  terminal ([webd](../../webd/design/webd.md)).  Its configuration is the
-  station's.
+  the rest.  It serves telnet, SSH and SFTP itself.  It passes each HTTP
+  connection to `webd`, which serves the pages and runs the web terminal
+  ([webd](../../webd/design/webd.md)).  For every other protocol it starts
+  a program for each connection ([handlers](handlers.md)).  Its
+  configuration is the station's.
 - stationd treats packetd and the host's IP stack as two parallel
   implementations of protocols.  packet.v1 is to packetd what BSD
   sockets are to the kernel.  stationd listens and accepts on each the
@@ -431,8 +431,8 @@ terminal.  All other shared state and station services are in stationd.
 | outgoing calls for a session | the session's ubbnode (4.5) | — |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, web terminal) | `webd` ([webd](../../webd/design/webd.md)) | — |
-| SMTP, POP3, IMAP, NNTP, FTP, relay, SFTP | stationd | — |
-| finger | `finger`, one process per connection ([handlers](handlers.md)) | — |
+| SMTP, POP3, IMAP, NNTP, FTP, relay, finger | `smtp`, `pop3`, `imap`, `nntp`, `ftp`, `relay` and `finger`, one process per connection ([handlers](handlers.md)) | — |
+| SFTP | stationd | — |
 | the ttylink operator port | stationd (4.8) | — |
 | messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
 | identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
@@ -552,8 +552,8 @@ terminal behaves and how long the circuit's packets are
 | `urf-term` | in stationd, one per `tty` session, controlled by `Tty`; in `webd`, for a web terminal; in ubbnode, for a call handed to it |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
 | attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which `internet_utils::session` and `term` share |
-| the Internet servers, `isp/` | stationd, which runs `imap/`, `nntp/`, `pop3/`, `smtp/`, `ftp/`, `isp/` and `relay/` in its own process |
-| finger (`finger/`) | a program that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
+| the Internet mail gateway (`isp/`) | stationd, in-process |
+| SMTP, POP3, IMAP, NNTP, FTP, the relay port and finger (`smtp/`, `pop3/`, `imap/`, `nntp/`, `ftp/`, `relay/`, `finger/`) | programs that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web server (`webd/`) | a service; stationd's side, which passes it each connection, is `stationd/src/web.rs` |
 | the web terminal (`webd/src/terminal.rs`, `ws_io.rs`) | `webd`; each WebSocket is a session that spawns ubbnode ([http-terminal](../../webd/design/http-terminal.md)) |
 | SFTP (`sftp/`) | stationd's SSH, in-process, with the messages from `messagesd` |

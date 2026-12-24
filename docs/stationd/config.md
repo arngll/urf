@@ -390,7 +390,7 @@ refused, with a note that it belongs under `services`.
 | `services.convers` | block | The CONVERS conference, which `chatd` runs. |
 | `services.aprs` | block | The APRS daemon, aprsd, that the node's APRS pages and commands read. |
 | `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
-| `services.relay` | block | The FBB relay port. |
+| `services.relay` | block | The FBB relay port.  stationd starts the program `relay`, which must be beside its own, for each connection. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
 | `services.gateway` | blocks | `gateway "NAME" { … }`, a callsign that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
 
@@ -511,13 +511,13 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.filters` | block | none | Message filters; below. |
 | `services.bbs.autofwd` | block | none | Automatic route selection; below. |
 | `services.bbs.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
-| `services.bbs.smtp` | block | none | An SMTP listener; the listener keys. |
-| `services.bbs.pop3` | block | none | A POP3 listener; the listener keys. |
-| `services.bbs.nntp` | block | none | An NNTP listener; the listener keys. |
-| `services.bbs.imap` | block | none | An IMAP listener; the listener keys. |
-| `services.bbs.ftp` | block | none | An FTP listener. |
+| `services.bbs.smtp` | block | none | An SMTP listener; the listener keys.  stationd starts the program `smtp`, which must be beside its own, for each connection. |
+| `services.bbs.pop3` | block | none | A POP3 listener; the listener keys.  stationd starts the program `pop3`, which must be beside its own, for each connection. |
+| `services.bbs.nntp` | block | none | An NNTP listener; the listener keys.  stationd starts the program `nntp`, which must be beside its own, for each connection. |
+| `services.bbs.imap` | block | none | An IMAP listener; the listener keys.  stationd starts the program `imap`, which must be beside its own, for each connection. |
+| `services.bbs.ftp` | block | none | An FTP listener.  stationd starts the program `ftp`, which must be beside its own, for each connection. |
 | `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS).  Until it has, no user name or password is taken.  A file or listing is sent only over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
-| `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
+| `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The lowest and the highest port for passive data connections, shared by all FTP clients.  Each transfer in progress takes one port, so the range limits how many can run at once. |
 | `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
 | `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
 

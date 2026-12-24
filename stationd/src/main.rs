@@ -19,11 +19,14 @@ use anyhow::Context as _;
 
 use chatd_client::conference::Conferences;
 use stationd::handlers::Handlers;
+use stationd::listening::Listening;
 use stationd::station_socket::Station;
-use stationd::supervisor::{Program, ServiceProgram, Services, Supervisor};
+use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
 use urf::config::programs::CommandLine;
+use urf::config::services::Bindings;
 use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
+use urf::port_file::Listeners;
 use urf::session::Destinations;
 use urf::station::lookup::Service;
 
@@ -161,6 +164,21 @@ async fn until_packetd_answers(packetd: &urf::packetd::Protocol) {
     }
 }
 
+async fn serve_http(
+    listening: &Listening,
+    bindings: &Bindings,
+    webd: &Passer,
+    listeners: &mut Listeners,
+) -> Result<(), stationd::listening::Error> {
+    for binding in bindings.iter() {
+        match stationd::web::serve(listening.binding(binding)?, webd.clone()).await {
+            Ok(serving) => listeners.add("http", serving.local),
+            Err(e) => log::error!("http server on {} failed to start: {e}", binding.addr),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
@@ -223,24 +241,20 @@ async fn main() -> anyhow::Result<()> {
         messagesd: &messagesd,
         monitor: &monitor,
     };
-    let (forward, running) = services::start(&station, &cancel);
+    let running = services::start(&station, &cancel);
     let mut handlers = Handlers::new(
         stationd::handlers::Station { id: my_id, config: config_path.clone() },
         directory.clone(),
         &sc.telemetry,
         cancel.child_token(),
     );
-    let manager = internet_utils::session::Manager::new(
-        config_path,
-        sessions.clone(),
-        directory.clone(),
-        GRACE,
-    );
+    let manager =
+        internet_utils::session::Manager::new(config_path, sessions, directory.clone(), GRACE);
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         users.auth.clone(),
         mheard.clone(),
-        messagesd.clone(),
+        messagesd,
         manager,
         router::Settings {
             ubbnode: beside("ubbnode")?,
@@ -259,33 +273,18 @@ async fn main() -> anyhow::Result<()> {
         .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
         .transpose()
         .context("TLS configuration error")?;
-    let servers = stationd::servers::Servers {
-        my_id,
-        users,
-        messagesd,
-        sessions,
-        packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
-        forward: Some(forward),
-        tls,
-        gateway: sc.isp.is_some(),
-        cancel: cancel.clone(),
-    };
-    let mut listeners = urf::port_file::Listeners::default();
+    let listening = Listening { users, tls, cancel: cancel.clone() };
+    let mut listeners = Listeners::default();
     let listens = internet::listens(sc, destinations.ttylink());
-    internet::start(&listens, &servers, &offers, &mut listeners).await?;
+    internet::start(&listens, &listening, &offers, &mut listeners).await?;
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
-    let offered = sc.services.clone().unwrap_or_default();
-    servers.start(&offered, &mut listeners).await?;
     let handled = stationd::handlers::listeners(sc, &programs()?, certificate.as_ref())?;
     handlers.start(handled, &mut listeners).await?;
-    if let Some((http, webd)) = offered.http.as_ref().zip(webd) {
-        servers
-            .serve("http", &http.tcp, &mut listeners, |binding| {
-                stationd::web::serve(binding, webd.clone())
-            })
-            .await?;
+    let http = sc.services.as_ref().and_then(|services| services.http.as_ref());
+    if let Some((http, webd)) = http.zip(webd) {
+        serve_http(&listening, &http.tcp, &webd, &mut listeners).await?;
     }
 
     listeners.publish(invocation.port_file.as_deref())?;
