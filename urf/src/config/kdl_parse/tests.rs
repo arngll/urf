@@ -28,7 +28,7 @@ fn the_station_stanza_takes_a_source_for_links_this_node_places() {
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(cfg.station.id, station::Id::parse("N7LEM").unwrap());
     assert_eq!(
-        cfg.services.unwrap().node.unwrap().ax25_callsign(),
+        cfg.services.unwrap().node.unwrap().ax25_address(),
         Some(&station::Id::parse("N7LEM-5").unwrap())
     );
 }

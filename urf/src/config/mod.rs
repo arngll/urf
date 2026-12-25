@@ -1142,8 +1142,8 @@ impl Config {
 
     /// The callsign the node answers on over AX.25, which is also the
     /// source of a call it places for a caller.
-    pub fn node_ax25_callsign(&self) -> Option<&station::Id> {
-        self.services.as_ref()?.node.as_ref()?.ax25_callsign()
+    pub fn node_ax25_address(&self) -> Option<&station::Id> {
+        self.services.as_ref()?.node.as_ref()?.ax25_address()
     }
 }
 
@@ -1272,11 +1272,11 @@ mod config_tests {
     }
 
     #[test]
-    fn the_node_answers_over_ax25_on_the_first_callsign_its_service_names() {
+    fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
         use services::{Address, NodeService, Ports, ServicesConfig};
         let id = |text: &str| station::Id::parse(text).unwrap();
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
-        assert_eq!(sc.node_ax25_callsign(), None);
+        assert_eq!(sc.node_ax25_address(), None);
         sc.services = Some(ServicesConfig {
             node: Some(
                 NodeService::new(vec![
@@ -1291,7 +1291,7 @@ mod config_tests {
             ),
             ..ServicesConfig::default()
         });
-        assert_eq!(sc.node_ax25_callsign(), Some(&id("N7LEM-3")));
+        assert_eq!(sc.node_ax25_address(), Some(&id("N7LEM-3")));
     }
 }
 

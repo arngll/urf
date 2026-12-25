@@ -195,7 +195,7 @@ impl NodeService {
         &self.address
     }
 
-    pub(crate) fn ax25_callsign(&self) -> Option<&station::Id> {
+    pub(crate) fn ax25_address(&self) -> Option<&station::Id> {
         self.address.iter().find_map(|address| match address {
             Address::Ax25 { id, .. } => Some(id),
             _ => None,

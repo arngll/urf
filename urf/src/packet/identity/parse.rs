@@ -170,7 +170,7 @@ fn named_string<'a>(node: &'a KdlNode, key: &str, name: &str) -> Result<&'a str,
 }
 
 fn station_id_of(key: &str, text: &str) -> Result<station::Id, Refused> {
-    station::Id::parse(text).map_err(|e| invalid(key, text, format!("not a callsign: {e}")))
+    station::Id::parse(text).map_err(|e| invalid(key, text, format!("not an address: {e}")))
 }
 
 fn kdl_station_id(doc: &KdlDocument, key: &str) -> Result<Option<station::Id>, Refused> {
@@ -343,10 +343,13 @@ pub(crate) fn port(node: &KdlNode) -> Result<Port, Refused> {
     port.address = kdl_station_id(doc, "address")?;
     for digipeat in nodes_named(doc, "digipeat") {
         for entry in digipeat.entries() {
-            let text = entry
-                .value()
-                .as_string()
-                .ok_or_else(|| invalid(&key, entry.value(), "a digipeat address is a callsign"))?;
+            let text = entry.value().as_string().ok_or_else(|| {
+                invalid(
+                    &key,
+                    entry.value(),
+                    "a digipeat address is a callsign, with or without an SSID",
+                )
+            })?;
             port.digipeat.push(station_id_of(&format!("{key} digipeat"), text)?);
         }
     }

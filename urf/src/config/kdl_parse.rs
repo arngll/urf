@@ -100,7 +100,7 @@ fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) 
 }
 
 fn station_id_of(key: &str, s: &str) -> Result<station::Id, ConfigError> {
-    station::Id::parse(s).map_err(|e| invalid(key, s, format!("not a callsign: {e}")))
+    station::Id::parse(s).map_err(|e| invalid(key, s, format!("not an address: {e}")))
 }
 
 /// The items of a comma-separated list, trimmed, with empty ones dropped.
@@ -629,7 +629,7 @@ fn parse_gateway_service(
         .filter(|e| e.name().is_none())
         .filter_map(|e| e.value().as_string())
         .collect();
-    let callsign = |text: &str| station_id_of("gateway call", text);
+    let address = |text: &str| station_id_of("gateway call", text);
     let call = match positional.as_slice() {
         ["ax25", dst] => {
             let port = node
@@ -643,11 +643,11 @@ fn parse_gateway_service(
             };
             GatewayCall::Ax25 {
                 port: port_of("gateway call ax25 port", &port)?,
-                dst: callsign(dst)?,
+                dst: address(dst)?,
                 via,
             }
         }
-        ["netrom", dst] => GatewayCall::Netrom { dst: callsign(dst)? },
+        ["netrom", dst] => GatewayCall::Netrom { dst: address(dst)? },
         _ => {
             return Err(ConfigError::Missing(format!("services > gateway \"{name}\" > call")));
         }
