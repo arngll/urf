@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use messagesd_client::message::{self, Requester};
+use messagesd_client::message::{self, LIST_LIMIT, Requester};
 use urf::mail;
 use urf::store::StoreError;
-use urf::types::message::{self as types, Area, Header, Id, Name};
+use urf::types::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 use urf::types::station;
 
 /// Why a message file is not served at a path.
@@ -32,88 +32,76 @@ impl From<StoreError> for NotServed {
 
 /// The header of the message that a file path names, if the path and the
 /// requester are allowed to read it.
-pub(crate) fn header_at(
+fn header_at(
     messages: &message::Handle,
-    filed: Filed<'_>,
+    name: &Name,
     requester: Requester,
 ) -> Result<Header, NotServed> {
-    let number = mail::file::number(filed.file()).ok_or(NotServed::NoSuchFile)?;
-    let area = match filed {
-        Filed::Bulletin { category, .. } => {
-            Area::addressed_to(&category.into()).ok_or(NotServed::NoSuchFile)?
-        }
-        Filed::Personal { .. } => Area::of_user(user(&requester)?),
-        Filed::Sent { .. } => Area::sent_by(user(&requester)?),
+    let header = messages.get_named(name, requester)?.ok_or(NotServed::NoSuchFile)?;
+    let user = requester.callsign();
+    let in_own_area = user.is_some_and(|user| name.area == Area::of_user(user));
+    let in_sent_area = user.is_some_and(|user| name.area == Area::sent_by(user));
+    let served = match header.msg_type {
+        Type::Bulletin => true,
+        Type::Personal => in_own_area || in_sent_area,
+        Type::Traffic => in_sent_area,
     };
-    let hdr =
-        messages.get_named(&Name { area, number }, requester)?.ok_or(NotServed::NoSuchFile)?;
-    let belongs = match filed {
-        Filed::Bulletin { category, .. } => {
-            hdr.msg_type == types::Type::Bulletin && hdr.dst.names(category)
-        }
-        Filed::Personal { .. } => hdr.msg_type == types::Type::Personal,
-        Filed::Sent { .. } => true,
-    };
-    if belongs { Ok(hdr) } else { Err(NotServed::NotYours) }
-}
-
-fn user(requester: &Requester) -> Result<&station::Callsign, NotServed> {
-    requester.callsign().ok_or(NotServed::NotYours)
+    if served { Ok(header) } else { Err(NotServed::NotYours) }
 }
 
 /// A virtual path, broken into its logical parts.
 #[derive(Debug, PartialEq, Eq)]
-pub enum VPath<'a> {
+enum VPath {
     Root,
-    Bulletins,
-    BulletinCategory(&'a str),
-    Personal,
-    Sent,
-    Message(Filed<'a>),
+    Area(Area),
+    Message(Name),
     NotFound,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Filed<'a> {
-    Bulletin { category: &'a str, file: &'a str },
-    Personal { file: &'a str },
-    Sent { file: &'a str },
-}
-
-impl<'a> Filed<'a> {
-    pub(crate) fn file(self) -> &'a str {
-        match self {
-            Self::Bulletin { file, .. } | Self::Personal { file } | Self::Sent { file } => file,
-        }
-    }
-}
-
-pub fn classify_path(path: &Path) -> VPath<'_> {
-    let mut components: Vec<&str> = path
+fn classify_path(path: &Path) -> VPath {
+    let components: Vec<&str> = path
         .components()
         .filter_map(|c| match c {
             std::path::Component::Normal(s) => s.to_str(),
-            std::path::Component::RootDir => None,
             _ => None,
         })
         .collect();
+    let area = |levels: &[&str]| format!("/{}", levels.join("/")).parse::<Area>().ok();
 
-    // Remove trailing empty component from paths like "/bulletins/"
-    if components.last() == Some(&"") {
-        components.pop();
-    }
+    let classified = match components.as_slice() {
+        [] => Some(VPath::Root),
+        [levels @ .., file] if !levels.is_empty() => match mail::file::number(file) {
+            Some(number) => area(levels).map(|area| VPath::Message(Name { area, number })),
+            None => area(&components).map(VPath::Area),
+        },
+        levels => area(levels).map(VPath::Area),
+    };
+    classified.unwrap_or(VPath::NotFound)
+}
 
-    match components.as_slice() {
-        [] => VPath::Root,
-        ["bulletins"] => VPath::Bulletins,
-        ["bulletins", cat] => VPath::BulletinCategory(cat),
-        ["bulletins", category, file] => VPath::Message(Filed::Bulletin { category, file }),
-        ["personal"] => VPath::Personal,
-        ["personal", file] => VPath::Message(Filed::Personal { file }),
-        ["sent"] => VPath::Sent,
-        ["sent", file] => VPath::Message(Filed::Sent { file }),
-        _ => VPath::NotFound,
+#[derive(Debug)]
+enum Directory<'a> {
+    Own(&'a station::Callsign),
+    SentBy(&'a station::Callsign),
+    Bulletins(Recipient),
+}
+
+fn directory_of<'a>(
+    messages: &message::Handle,
+    area: &Area,
+    requester: &'a Requester,
+) -> Result<Option<Directory<'a>>, StoreError> {
+    if let Some(user) = requester.callsign() {
+        if *area == Area::of_user(user) {
+            return Ok(Some(Directory::Own(user)));
+        }
+        if *area == Area::sent_by(user) {
+            return Ok(Some(Directory::SentBy(user)));
+        }
     }
+    let mut categories = messages.categories(None)?.into_iter().map(|category| category.name);
+    let category = categories.find(|name| Area::addressed_to(name).as_ref() == Some(area));
+    Ok(category.map(Directory::Bulletins))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,8 +117,8 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn dir(name: impl Into<String>) -> Self {
-        Self { name: name.into(), kind: Kind::Dir }
+    fn dir(area: &Area) -> Self {
+        Self { name: area.levels().last().unwrap_or_default().to_owned(), kind: Kind::Dir }
     }
 
     fn file(types::Entry { name, header }: &types::Entry) -> Self {
@@ -150,12 +138,12 @@ pub fn stat(
     requester: Requester,
 ) -> Result<Kind, NotServed> {
     match classify_path(path) {
-        VPath::Root
-        | VPath::Bulletins
-        | VPath::BulletinCategory(_)
-        | VPath::Personal
-        | VPath::Sent => Ok(Kind::Dir),
-        VPath::Message(filed) => Ok(Kind::file(&header_at(messages, filed, requester)?)),
+        VPath::Root => Ok(Kind::Dir),
+        VPath::Area(area) => match directory_of(messages, &area, &requester)? {
+            Some(_) => Ok(Kind::Dir),
+            None => Err(NotServed::NoSuchFile),
+        },
+        VPath::Message(name) => Ok(Kind::file(&header_at(messages, &name, requester)?)),
         VPath::NotFound => Err(NotServed::NoSuchFile),
     }
 }
@@ -165,24 +153,42 @@ pub fn list(
     path: &Path,
     requester: Requester,
 ) -> Result<Vec<Entry>, NotServed> {
-    let entries = match classify_path(path) {
-        VPath::Root => {
-            let own: &[&str] =
-                if requester.callsign().is_some() { &["personal", "sent"] } else { &[] };
-            return Ok(["bulletins"].iter().chain(own).map(|name| Entry::dir(*name)).collect());
-        }
-        VPath::Bulletins => {
-            let categories = messages.categories(None)?;
-            return Ok(categories.into_iter().map(|c| Entry::dir(c.name.to_string())).collect());
-        }
-        VPath::BulletinCategory(category) => {
-            messages.list_bulletins(category, Id(0), message::LIST_LIMIT)?
-        }
-        VPath::Personal => messages.list_for_user(user(&requester)?, Id(0), message::LIST_LIMIT)?,
-        VPath::Sent => messages.list_sent(user(&requester)?, Id(0), message::LIST_LIMIT)?,
+    let area = match classify_path(path) {
+        VPath::Root => return list_root(messages, requester),
+        VPath::Area(area) => area,
         VPath::Message(_) | VPath::NotFound => return Err(NotServed::NotADirectory),
     };
-    Ok(entries.iter().map(Entry::file).collect())
+    let directory = directory_of(messages, &area, &requester)?.ok_or(NotServed::NotADirectory)?;
+    match directory {
+        Directory::Own(user) => list_own(messages, user),
+        Directory::SentBy(user) => Ok(files(&messages.list_sent(user, Id(0), LIST_LIMIT)?)),
+        Directory::Bulletins(category) => {
+            Ok(files(&messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT)?))
+        }
+    }
+}
+
+fn list_root(messages: &message::Handle, requester: Requester) -> Result<Vec<Entry>, NotServed> {
+    let own = requester.callsign().map(Area::of_user);
+    let categories = messages.categories(None)?;
+    let bulletin_areas = categories
+        .iter()
+        .filter_map(|category| Area::addressed_to(&category.name))
+        .filter(|area| own.as_ref() != Some(area));
+    Ok(own.iter().cloned().chain(bulletin_areas).map(|area| Entry::dir(&area)).collect())
+}
+
+fn list_own(messages: &message::Handle, user: &station::Callsign) -> Result<Vec<Entry>, NotServed> {
+    let mut filed = messages.list_for_user(user, Id(0), LIST_LIMIT)?;
+    filed.extend(messages.list_bulletins(user.as_str(), Id(0), LIST_LIMIT)?);
+    filed.sort_by_key(|entry| entry.name.number);
+    let mut entries = vec![Entry::dir(&Area::sent_by(user))];
+    entries.extend(files(&filed));
+    Ok(entries)
+}
+
+fn files(filed: &[types::Entry]) -> Vec<Entry> {
+    filed.iter().map(Entry::file).collect()
 }
 
 pub fn contents(
@@ -191,10 +197,10 @@ pub fn contents(
     requester: Requester,
     node_id: &station::Id,
 ) -> Result<Vec<u8>, NotServed> {
-    let VPath::Message(filed) = classify_path(path) else {
+    let VPath::Message(name) = classify_path(path) else {
         return Err(NotServed::NoSuchFile);
     };
-    let hdr = header_at(messages, filed, requester)?;
+    let hdr = header_at(messages, &name, requester)?;
     let body = messages.read_body(hdr.id, requester)?;
     Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
 }

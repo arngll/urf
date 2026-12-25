@@ -156,6 +156,10 @@ impl Area {
         Some(Self { top: Level::new(to)?, under: Vec::new() })
     }
 
+    pub fn levels(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.top).chain(&self.under).map(|Level(name)| name.as_str())
+    }
+
     pub fn owner(&self) -> Option<&str> {
         (!self.under.is_empty()).then_some(self.top.0.as_str())
     }
@@ -185,8 +189,8 @@ impl FromStr for Area {
 
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut path = format!("/{}", self.top.0);
-        for Level(name) in &self.under {
+        let mut path = String::new();
+        for name in self.levels() {
             path.push('/');
             path.push_str(name);
         }

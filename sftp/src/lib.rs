@@ -7,13 +7,12 @@
 //!
 //! ```text
 //! /                           root
-//! /bulletins/                 bulletin categories
-//! /bulletins/<CATEGORY>/      bulletins in category
-//! /bulletins/<CATEGORY>/<id>_<subject>.txt
-//! /personal/                  personal messages for logged-in user
-//! /personal/<id>_<subject>.txt
-//! /sent/                      messages the logged-in user sent
-//! /sent/<id>_<subject>.txt
+//! /<CATEGORY>/                bulletins in category
+//! /<CATEGORY>/<id>_<subject>.txt
+//! /<CALLSIGN>/                personal messages for logged-in user
+//! /<CALLSIGN>/<id>_<subject>.txt
+//! /<CALLSIGN>/SENT/           messages the logged-in user sent
+//! /<CALLSIGN>/SENT/<id>_<subject>.txt
 //! ```
 
 use std::collections::HashMap;

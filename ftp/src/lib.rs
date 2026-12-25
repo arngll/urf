@@ -8,13 +8,12 @@
 //!
 //! ```text
 //! /                           root
-//! /bulletins/                 bulletin categories
-//! /bulletins/<CATEGORY>/      bulletins in category
-//! /bulletins/<CATEGORY>/<id>_<subject>.txt
-//! /personal/                  personal messages for logged-in user
-//! /personal/<id>_<subject>.txt
-//! /sent/                      messages the logged-in user sent
-//! /sent/<id>_<subject>.txt
+//! /<CATEGORY>/                bulletins in category
+//! /<CATEGORY>/<id>_<subject>.txt
+//! /<CALLSIGN>/                personal messages for logged-in user
+//! /<CALLSIGN>/<id>_<subject>.txt
+//! /<CALLSIGN>/SENT/           messages the logged-in user sent
+//! /<CALLSIGN>/SENT/<id>_<subject>.txt
 //! ```
 
 use std::fmt::{self, Debug, Display, Formatter};
@@ -338,16 +337,10 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<()> {
-        match files::classify_path(path.as_ref()) {
-            files::VPath::Root
-            | files::VPath::Bulletins
-            | files::VPath::BulletinCategory(_)
-            | files::VPath::Personal
-            | files::VPath::Sent => Ok(()),
-            _ => Err(storage::Error::new(
-                storage::ErrorKind::PermanentDirectoryNotAvailable,
-                "not a directory",
-            )),
+        match files::stat(&self.messages, path.as_ref(), self.requester) {
+            Ok(files::Kind::Dir) => Ok(()),
+            Err(error @ files::NotServed::Store(_)) => Err(refused(error)),
+            Ok(files::Kind::File { .. }) | Err(_) => Err(refused(files::NotServed::NotADirectory)),
         }
     }
 }
