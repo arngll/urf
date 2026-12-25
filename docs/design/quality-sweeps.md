@@ -7,18 +7,26 @@ commit.
 
 ## Partitions
 
-As the tree was for `usrv-6so` (2026-09); the paths are that tree's.
+The partitions are by subject.  Where the code of a subject is in one
+place, the list names it.
 
-1. Application core: `src/apps/session/`, `node/`, `bbs/`, the TTY,
-   commands and formatting, auth, terminals, the session router.
-2. Application protocols: HTTP, webmail, webconfig, mail admin, SMTP,
-   POP3, IMAP, NNTP, FTP/SFTP, finger, RHP, the ISP gateway,
-   forwarding, relay, UPnP, radio, chat, CONVERS.
-3. Mail, store, types, identity: `src/mail/`, `src/store/`,
-   `src/types/`, `src/identity/`.
-4. Core, config, protocol, binaries: `src/core/`, `src/config/`,
-   `src/protocol/`, `noded/`, `ttylinkd/`, `tools/`, and the docs
-   where they describe code.
+1. Application core: sessions (`ubbnode/src/session/`), the node
+   (`ubbnode/src/node/`), the BBS (`ubbnode/src/bbs/`), the TTY
+   (`urf/term/`), commands and formatting, auth, terminals, the session
+   router (`stationd/src/router.rs`).
+2. Application protocols: HTTP, webmail, webconfig and mail admin
+   (`webd/`), SMTP (`smtp/`), POP3 (`pop3/`), IMAP (`imap/`), NNTP
+   (`nntp/`), FTP (`ftp/`), SFTP (`sftp/`), finger (`finger/`), the ISP
+   gateway (`isp/`), forwarding, relay (`relay/`), chat and CONVERS
+   (`chatd/`).
+3. Mail, stores, types, identity (`userd/src/identity/`).
+4. The station's configuration (`urf/src/config/`), TTY-Link
+   (`stationd/src/ttylink/`), `tools/`, and the docs where they describe
+   code.
+
+These four do not cover the whole workspace.  packetd, timberwolf,
+lsockemud, librax25, aprsd, kissemud and ipgated, for example, are in
+none of them.
 
 ## Lenses
 
