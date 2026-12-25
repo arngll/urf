@@ -287,6 +287,29 @@ async fn programs_and_services_are_stopped_in_the_reverse_of_the_order_they_star
     assert_eq!(log, "ipgated\naprsd\nuserd\npacketd\naxinetd\nmodem\n");
 }
 
+#[test]
+fn a_modem_has_longer_to_stop_than_any_other_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = |name| operated(dir.path(), name, &[], UNTIL_KILLED).stop_limit;
+    assert_eq!(limit("modem"), 25 * S);
+    assert_eq!(["axinetd", "packetd", "aprsd"].map(limit), [5 * S; 3]);
+    let services = bound(dir.path(), vec![script(dir.path(), Service::Userd, UNTIL_KILLED)]);
+    assert_eq!(services.programs[0].stop_limit, 5 * S);
+}
+
+#[tokio::test]
+async fn a_program_that_does_not_stop_is_killed_at_its_own_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = format!("trap 'echo asked >> log' TERM\necho up > modem.up\n{UNTIL_KILLED}");
+    let modem = operated(dir.path(), "modem", &[], &body);
+    let supervisor = started(vec![Program { stop_limit: S, ..modem }]);
+    holds(dir.path().join("modem.up"), |text| text == "up\n").await;
+    let asked = Instant::now();
+    supervisor.stop().await;
+    assert!((S..5 * S).contains(&asked.elapsed()), "{:?}", asked.elapsed());
+    assert_eq!(std::fs::read_to_string(dir.path().join("log")).unwrap(), "asked\n");
+}
+
 #[tokio::test]
 async fn one_service_is_stopped_before_the_others_and_is_not_started_again() {
     let dir = tempfile::tempdir().unwrap();
