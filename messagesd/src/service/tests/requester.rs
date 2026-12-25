@@ -678,7 +678,7 @@ fn a_message_to_an_internet_address_is_stored_when_the_station_has_a_gateway() {
 
 #[test]
 fn a_request_that_does_not_say_who_it_is_for_is_refused_as_malformed() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let header = messages.get_header(Request::new(v1::GetHeaderRequest { id: 1, requester: None }));
     assert_eq!(refused(runtime.block_on(header)), "requester: is absent");
@@ -703,7 +703,7 @@ fn a_request_that_does_not_say_who_it_is_for_is_refused_as_malformed() {
 
 #[test]
 fn a_request_about_a_message_that_it_does_not_name_is_refused_as_malformed() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let requester = Some(wire::requester(Requester::Station));
     let body = v1::ReadBodyRequest { message: None, requester: requester.clone() };

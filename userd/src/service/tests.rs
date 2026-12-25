@@ -2,7 +2,7 @@
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use tonic::{Code, Request, Status};
+use tonic::Request;
 use urf::crypto::srp;
 use urf::mail::message;
 use urf::mail::user::testing::NOW;
@@ -10,6 +10,7 @@ use urf::mail::user::{Change, Known, Profile, Query, Said, Source};
 use urf::mail::wp::{Record, Type, UpdateInfo};
 use urf::station;
 use urf::station::testing::who;
+use urf::stationd::testing::serving::{Raw, raw, refused};
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;
@@ -19,9 +20,9 @@ use user_api::v1::white_pages_client::WhitePagesClient;
 
 use super::accounts::Accounts;
 use crate::identity::{CHALLENGE_TTL, Local, store};
-use crate::test_util::password_hash;
+use crate::test_util::{password_hash, socket};
+use userd_client::Client;
 use userd_client::auth::Role;
-use userd_client::{Client, wire};
 
 fn accounts() -> Accounts {
     let identity = Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1));
@@ -142,30 +143,9 @@ async fn a_user_with_no_password_is_given_no_challenge() {
     assert_eq!(reply, v1::ChallengeReply { challenge: None });
 }
 
-struct Raw {
-    runtime: tokio::runtime::Runtime,
-    channel: tonic::transport::Channel,
-}
-
-fn raw() -> Raw {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let socket = crate::test_util::socket();
-    let channel = runtime.block_on(async {
-        socket.set_nonblocking(true).unwrap();
-        urf::dial::over(tokio::net::UnixStream::from_std(socket).unwrap())
-    });
-    Raw { runtime, channel }
-}
-
-fn refused<T: std::fmt::Debug>(reply: Result<T, Status>) -> String {
-    let status = reply.unwrap_err();
-    assert_eq!(status.code(), Code::InvalidArgument, "{status:?}");
-    status.message().to_owned()
-}
-
 #[test]
 fn a_malformed_request_about_an_account_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut accounts = AccountsClient::new(channel);
     let nobody = || "not a call".to_owned();
     let not_a_callsign = "callsign: \"not a call\" is not a callsign";
@@ -185,7 +165,7 @@ fn a_malformed_request_about_an_account_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_a_profile_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut profiles = ProfilesClient::new(channel);
     let change = || v1::ChangeProfileRequest { callsign: "KZ2X".into(), ..Default::default() };
     for (request, why) in [
@@ -218,7 +198,7 @@ fn a_malformed_request_about_a_profile_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_white_pages_update_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut white_pages = WhitePagesClient::new(channel);
     let update = v1::UpdateRequest {
         callsign: "KZ2X".into(),

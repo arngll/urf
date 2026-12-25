@@ -7,17 +7,18 @@ use messages_api::v1;
 use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
 use store::Requester;
-use tonic::{Code, Request, Status};
+use tonic::Request;
 use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::mail::message::sequence::Name;
 use urf::mail::message::testing::{area, name, new_message, selected};
 use urf::mail::message::{self, Selection};
 use urf::station;
 use urf::station::testing::who;
+use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf::store::StoreError;
 
 use crate::store::message::Lifetimes;
-use crate::test_util::{Served, served};
+use crate::test_util::{Served, served, socket};
 
 mod forward;
 mod listings;
@@ -419,34 +420,13 @@ fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
     assert_eq!(messages.message_count().unwrap(), 2);
 }
 
-struct Raw {
-    runtime: tokio::runtime::Runtime,
-    channel: tonic::transport::Channel,
-}
-
-fn raw() -> Raw {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let socket = crate::test_util::socket();
-    let channel = runtime.block_on(async {
-        socket.set_nonblocking(true).unwrap();
-        urf::dial::over(tokio::net::UnixStream::from_std(socket).unwrap())
-    });
-    Raw { runtime, channel }
-}
-
-fn refused<T: std::fmt::Debug>(reply: Result<T, Status>) -> String {
-    let status = reply.unwrap_err();
-    assert_eq!(status.code(), Code::InvalidArgument, "{status:?}");
-    status.message().to_owned()
-}
-
 fn wire_note() -> v1::CreateRequest {
     wire::create(note("VK2DOT", "Lunch"), "noon", &[])
 }
 
 #[test]
 fn a_malformed_message_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let cases: [(v1::CreateRequest, &str); 6] = [
         (v1::CreateRequest { r#type: 0, ..wire_note() }, "type: is absent"),
@@ -477,7 +457,7 @@ fn a_malformed_message_is_refused_with_the_field_at_fault() {
 fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     use v1::list_headers_request::Which as Headers;
     use v1::list_request::Which;
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let listed = |which| v1::ListRequest { which };
     let selected =
@@ -548,7 +528,7 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
     let all = v1::Selected {
@@ -596,7 +576,7 @@ fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut queue = v1::queue_client::QueueClient::new(channel);
     let listed = runtime.block_on(queue.list(Request::new(v1::QueueListRequest { which: None })));
     assert_eq!(refused(listed), "which: is absent");
@@ -613,7 +593,7 @@ fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_the_history_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut history = v1::history_client::HistoryClient::new(channel);
     let hops = v1::SetHopsRequest { dst: "WW".into(), partner: "W1AW".into(), hops: 256 };
     let hops = runtime.block_on(history.set_hops(Request::new(hops)));

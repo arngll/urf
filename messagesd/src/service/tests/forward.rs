@@ -18,14 +18,13 @@ use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
-use urf::stationd::testing::serving;
+use urf::stationd::testing::serving::{self, Raw, raw, refused};
 use urf::time::Clock;
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::session::TxEntry;
 
-use super::{Raw, raw, refused};
 use crate::service::Taking;
-use crate::test_util::{Served, served, served_with, stores};
+use crate::test_util::{Served, served, served_with, socket, stores};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "forward: messagesd: the station is shutting down";
@@ -241,7 +240,7 @@ fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given(
 
 #[test]
 fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let absent = runtime.block_on(messages.submit(Request::new(v1::SubmitRequest::default())));
     assert_eq!(refused(absent), "delivery: is absent");
@@ -252,7 +251,7 @@ fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw();
+    let Raw { runtime, channel } = raw(socket());
     let mut forward = v1::forward_client::ForwardClient::new(channel);
     let partner = || "?".to_owned();
     let not_a_partner = "partner: \"?\" is not an address";

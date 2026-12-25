@@ -4,10 +4,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread::JoinHandle;
 
 use rustix::event::{PollFd, PollFlags};
+use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnixListenerStream;
+use tonic::transport::Channel;
 use tonic::transport::server::Router;
+use tonic::{Code, Status};
 
 pub fn over_a_pair(name: &str, router: impl FnOnce() -> Router + Send + 'static) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("a socket pair");
@@ -40,6 +43,29 @@ fn on_a_thread(name: &str, serving: impl Future<Output = ()> + Send + 'static) -
         .name(name.to_owned())
         .spawn(move || runtime.block_on(serving))
         .expect("a thread for the service")
+}
+
+pub struct Raw {
+    pub runtime: Runtime,
+    pub channel: Channel,
+}
+
+pub fn raw(socket: UnixStream) -> Raw {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime for the calls");
+    let channel = runtime.block_on(async {
+        socket.set_nonblocking(true).expect("a nonblocking socket");
+        crate::dial::over(tokio::net::UnixStream::from_std(socket).expect("a tokio socket"))
+    });
+    Raw { runtime, channel }
+}
+
+pub fn refused<T: std::fmt::Debug>(reply: Result<T, Status>) -> String {
+    let status = reply.expect_err("a refusal");
+    assert_eq!(status.code(), Code::InvalidArgument, "{status:?}");
+    status.message().to_owned()
 }
 
 pub struct Listening {
