@@ -2,14 +2,21 @@
 
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
-use super::bridge;
-use crate::codec::TelnetStream;
+use super::{arrives, bridge};
+use crate::codec::{self, TelnetStream};
+use internet_utils::handler::testing::Station;
 use urf::circuit::{Circuit, Close, Received, Terminal, pair};
+use urf::station;
+use urf::station::testing::{id, who};
+use urf::telemetry::testing::{keep_warnings, warnings_about};
+use userd_client::auth::AuthService;
 
 const IAC: u8 = 0xFF;
 const WILL: u8 = 0xFB;
@@ -187,4 +194,117 @@ async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let caller = Unwritable { typed: vec![IAC, WILL, SGA] };
     bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new()).await;
     assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+}
+
+const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\r\n";
+
+struct Login {
+    caller: DuplexStream,
+    arriving: JoinHandle<Result<Option<(station::Id, bool)>, codec::Error>>,
+}
+
+impl Login {
+    async fn begun(auth: &AuthService, srp: bool) -> Self {
+        let (mut caller, station) = tokio::io::duplex(1024);
+        let auth = auth.clone();
+        let arriving = tokio::spawn(async move {
+            let mut telnet = TelnetStream::new(station);
+            arrives(&mut telnet, &auth, srp).await
+        });
+        let greeting = heard(&mut caller, 12).await;
+        assert_eq!(greeting, *b"\xFF\xFB\x01\xFF\xFB\x03user: ");
+        Self { caller, arriving }
+    }
+
+    async fn is_told(&mut self, typed: &str) {
+        self.caller.write_all(typed.as_bytes()).await.unwrap();
+    }
+
+    async fn says(&mut self, until: &str) -> String {
+        let mut said = Vec::new();
+        while !said.ends_with(until.as_bytes()) {
+            said.push(self.caller.read_u8().await.unwrap());
+        }
+        String::from_utf8(said).unwrap()
+    }
+
+    async fn rest(&mut self) -> String {
+        let mut said = String::new();
+        self.caller.read_to_string(&mut said).await.unwrap();
+        said
+    }
+
+    async fn arrived(self) -> Option<(station::Id, bool)> {
+        self.arriving.await.unwrap().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn userd_is_asked_once_about_a_caller_before_the_password_is_asked_for() {
+    let (station, mut asked) = Station::running().withholding(&[]);
+    let auth = &station.users.auth;
+    auth.set_password(&who("KZ2X"), "hunter2").await.unwrap();
+    let mut proved = Login::begun(auth, false).await;
+    proved.is_told("kz2x\rhunter2\r").await;
+    assert_eq!(proved.arrived().await, Some((id("KZ2X"), true)));
+    let mut unproved = Login::begun(auth, false).await;
+    unproved.is_told("w1aw\r").await;
+    assert_eq!(unproved.arrived().await, Some((id("W1AW"), false)));
+    let asked: Vec<_> = std::iter::from_fn(|| asked.try_recv().ok()).collect();
+    assert_eq!(asked, ["SetPassword", "Describe", "LogIn", "Describe"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_told_to_call_again_when_userd_does_not_describe_them_within_five_seconds() {
+    keep_warnings();
+    let (station, _asked) = Station::running().withholding(&["Describe"]);
+    let mut login = Login::begun(&station.users.auth, false).await;
+    let typed = Instant::now();
+    login.is_told("g4klx\r").await;
+    assert_eq!(login.rest().await, format!("g4klx\r\n{UNCHECKED}"));
+    assert_eq!(typed.elapsed(), Duration::from_secs(5));
+    assert_eq!(login.arrived().await, None);
+    assert_eq!(warnings_about("G4KLX"), ["G4KLX is turned away: userd did not answer within 5s"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_told_to_call_again_when_userd_gives_no_challenge_within_five_seconds() {
+    let (station, _asked) = Station::running().withholding(&["Challenge"]);
+    let mut login = Login::begun(&station.users.auth, true).await;
+    let typed = Instant::now();
+    login.is_told("kz2x\r").await;
+    assert_eq!(login.rest().await, format!("kz2x\r\n{UNCHECKED}"));
+    assert_eq!(typed.elapsed(), Duration::from_secs(5));
+    assert_eq!(login.arrived().await, None);
+}
+
+#[tokio::test]
+async fn a_caller_is_told_to_call_again_when_userd_does_not_check_the_password_in_five_seconds() {
+    let (station, _asked) = Station::running().withholding(&["LogIn"]);
+    station.users.auth.set_password(&who("KZ2X"), "hunter2").await.unwrap();
+    let mut login = Login::begun(&station.users.auth, false).await;
+    login.is_told("kz2x\r").await;
+    assert_eq!(login.says("password: ").await, "kz2x\r\npassword: ");
+    tokio::time::pause();
+    let typed = Instant::now();
+    login.is_told("hunter2\r").await;
+    assert_eq!(login.rest().await, format!("\r\n{UNCHECKED}"));
+    assert_eq!(typed.elapsed().as_secs(), 5);
+    assert_eq!(login.arrived().await, None);
+}
+
+#[tokio::test]
+async fn a_caller_is_told_to_call_again_when_userd_does_not_check_the_proof_in_five_seconds() {
+    let (station, _asked) = Station::running().withholding(&["Prove"]);
+    station.users.auth.set_password(&who("KZ2X"), "hunter2").await.unwrap();
+    let mut login = Login::begun(&station.users.auth, true).await;
+    login.is_told("kz2x\r").await;
+    assert_eq!(login.says("SRP ").await, "kz2x\r\nSRP ");
+    login.says("\r\n").await;
+    tokio::time::pause();
+    let typed = Instant::now();
+    login.is_told("00 00\r").await;
+    assert_eq!(login.rest().await, format!("\r\n{UNCHECKED}"));
+    assert_eq!(typed.elapsed().as_secs(), 5);
+    assert_eq!(login.arrived().await, None);
 }

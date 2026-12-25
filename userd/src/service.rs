@@ -7,6 +7,7 @@ use urf::service::well_formed;
 use urf::station;
 use urf::store::StoreError;
 use urf::time::Clock;
+use user_api::v1;
 use user_api::v1::accounts_server::AccountsServer;
 use user_api::v1::profiles_server::ProfilesServer;
 use user_api::v1::sessions_server::SessionsServer;
@@ -36,11 +37,19 @@ pub(crate) fn router_over(
     clock: Clock,
 ) -> Router {
     let Stores { identity: _, profiles, wp, numbers } = stores;
+    let accounts = accounts_over(identity, password_hash);
     Server::builder()
         .add_service(SessionsServer::new(Sessions { table: Table::spawn(numbers) }))
-        .add_service(AccountsServer::new(accounts::Accounts { identity, password_hash }))
+        .add_service(accounts)
         .add_service(ProfilesServer::new(profiles::Profiles { store: profiles, clock }))
         .add_service(WhitePagesServer::new(white_pages::WhitePages { store: wp }))
+}
+
+pub(crate) fn accounts_over(
+    identity: Local,
+    password_hash: Params,
+) -> AccountsServer<impl v1::accounts_server::Accounts> {
+    AccountsServer::new(accounts::Accounts { identity, password_hash })
 }
 
 fn callsign(text: &str) -> Result<station::Callsign, Status> {

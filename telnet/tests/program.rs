@@ -4,6 +4,7 @@ use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use tokio::io::AsyncWriteExt as _;
 use urf::station::testing::who;
+use urf::stationd::lookup::Service;
 use userd_client::auth::Flags;
 
 const SERVICES: &str = r#"services {
@@ -89,6 +90,18 @@ async fn a_barred_user_who_has_no_password_is_told_so_and_hung_up_on() {
     let mut telnet = telnet(&station, "HI", false).await;
     telnet.is_told("w1aw\r").await;
     assert_eq!(telnet.rest().await, "w1aw\r\nW1AW is not allowed here.\r\n");
+    assert!(telnet.ended().await.success());
+}
+
+#[tokio::test]
+async fn a_caller_is_told_to_call_again_and_hung_up_on_when_userd_is_not_there() {
+    let station = running().await.away(Service::Userd);
+    let mut telnet = telnet(&station, "HI", false).await;
+    telnet.is_told("w1aw\r").await;
+    assert_eq!(
+        telnet.rest().await,
+        "w1aw\r\nThe station cannot check who you are right now. Call again later.\r\n"
+    );
     assert!(telnet.ended().await.success());
 }
 

@@ -29,4 +29,5 @@ jiff.workspace = true
 russh-sftp.workspace = true
 tempfile.workspace = true
 testkit-cargo.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

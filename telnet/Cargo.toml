@@ -35,4 +35,5 @@ userd-client.workspace = true
 internet-utils = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 rand.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

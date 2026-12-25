@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
 use urf::mail::user::testing::NOW;
@@ -15,8 +16,11 @@ use userd_client::Client;
 use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
 
+mod withholding;
+
 use crate::identity::{Local, Params};
 use crate::store::Stores;
+use withholding::Withholding;
 
 pub fn password_hash() -> Params {
     Params::new(8, 1, 1, None).expect("the least work factor")
@@ -97,6 +101,19 @@ fn serve(identity: Local, stores: Stores) -> UnixStream {
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
     let stores = opened(storage);
     Listening::on("userd", listener, move || crate::router(stores, password_hash(), clock()))
+}
+
+pub fn withholding(
+    listener: UnixListener,
+    withheld: &'static [&'static str],
+) -> (Listening, mpsc::UnboundedReceiver<String>) {
+    let (asking, asked) = mpsc::unbounded_channel();
+    let accounts = crate::service::accounts_over(Local::new(in_memory().identity), password_hash());
+    let withholding = Withholding { service: accounts, withheld, asking };
+    let listening = Listening::on("userd", listener, move || {
+        tonic::transport::Server::builder().add_service(withholding)
+    });
+    (listening, asked)
 }
 
 pub struct TestStation {

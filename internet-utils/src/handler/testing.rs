@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -12,9 +13,11 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{Given, Protocol};
+use crate::answering::Answering;
 use crate::session::Manager;
 use crate::station_socket;
 use urf::config::MailConfig;
@@ -33,7 +36,7 @@ pub struct Station {
     pub messagesd: messagesd_client::Client,
     running: BTreeMap<Service, Address>,
     config: PathBuf,
-    _services: [Listening; 2],
+    services: Vec<Listening>,
     dir: TempDir,
 }
 
@@ -65,7 +68,7 @@ impl Station {
             messagesd: messagesd_client::Client::at(&messages_at).expect("a client of messagesd"),
             running: [(Service::Userd, users_at), (Service::Messagesd, messages_at)].into(),
             config: dir.path().join("station.kdl"),
-            _services: [userd, messagesd],
+            services: vec![userd, messagesd],
             dir,
         };
         station.configured("")
@@ -90,21 +93,39 @@ impl Station {
         self.with(service, nobody)
     }
 
+    #[must_use]
+    pub fn withholding(
+        mut self,
+        withheld: &'static [&'static str],
+    ) -> (Self, mpsc::UnboundedReceiver<String>) {
+        let path = self.dir.path().join("withholding.sock");
+        let (userd, asked) = userd::test_util::withholding(bound(&path), withheld);
+        self.services.push(userd);
+        let address = Address::Unix(path);
+        self.users = userd_client::Client::at(&address).expect("a client of userd");
+        (self.with(Service::Userd, address), asked)
+    }
+
+    fn directory(&self) -> station_socket::Directory {
+        self.running.clone().into_iter().collect()
+    }
+
     pub fn sessions(&self) -> Sessions {
         Sessions::at(&self.running[&Service::Userd])
     }
 
     pub fn manager(&self) -> Manager {
-        let directory = self.running.clone().into_iter().collect();
-        Manager::new(self.config.clone(), self.sessions(), directory, GRACE)
+        Manager::new(self.config.clone(), self.sessions(), self.directory(), GRACE)
     }
 
-    pub async fn starts(&self, program: &str, protocol: Protocol, stanza: &str) -> Program {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
-        let local = listener.local_addr().expect("the listener's address");
-        let client = TcpStream::connect(local).await.expect("a connection");
-        let (connection, remote) = listener.accept().await.expect("the connection");
-        let given = Given {
+    pub fn given(
+        &self,
+        protocol: Protocol,
+        stanza: &str,
+        remote: SocketAddr,
+        local: SocketAddr,
+    ) -> Given {
+        Given {
             protocol,
             station: id("N7LEM"),
             remote,
@@ -112,11 +133,26 @@ impl Station {
             config: self.config.clone(),
             stanza: stanza.to_owned(),
             tls: None,
-        };
+        }
+    }
+
+    pub fn answering(&self, given: &Given) -> Answering {
+        let config = urf::config::load(&given.config).expect("the station's configuration");
+        let programs = self.dir.path().to_owned();
+        Answering::new(&config, given, self.directory(), programs, CancellationToken::new())
+            .expect("what answers a caller")
+    }
+
+    pub async fn starts(&self, program: &str, protocol: Protocol, stanza: &str) -> Program {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
+        let local = listener.local_addr().expect("the listener's address");
+        let client = TcpStream::connect(local).await.expect("a connection");
+        let (connection, remote) = listener.accept().await.expect("the connection");
+        let given = self.given(protocol, stanza, remote, local);
         let (ours, theirs) = UnixStream::pair().expect("a socket pair");
         let ended = CancellationToken::new();
-        let directory: station_socket::Directory = self.running.clone().into_iter().collect();
-        let router = tonic::transport::Server::builder().add_service(LookupServer::new(directory));
+        let router =
+            tonic::transport::Server::builder().add_service(LookupServer::new(self.directory()));
         station_socket::serve(router, ours, ended.clone()).expect("the station socket");
         let mut command = Command::new(program);
         let connection = blocking(connection);

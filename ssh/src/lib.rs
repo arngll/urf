@@ -299,3 +299,6 @@ impl russh::server::Handler for Caller {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
