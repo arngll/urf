@@ -2200,6 +2200,19 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
 }
 
 #[test]
+fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
+    let kdl = r#"
+station { id "N7LEM-1"; storage "/var/lib/urf" }
+isp { smtp_host "smtp.example.net"; account_name "me"; account_pass "pw" }
+"#;
+    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    assert_eq!(
+        config.messagesd_stanza(),
+        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    isp_gateway #true\n}\n"
+    );
+}
+
+#[test]
 fn messagesd_is_given_the_rules_of_the_bbs_and_none_of_its_listeners() {
     let kdl = r#"
 station { id "N7LEM-1"; storage "/var/lib/urf" }

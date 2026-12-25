@@ -14,9 +14,17 @@ fn a_stanza_names_the_station_and_where_the_files_are() {
             id: station::Id::parse("N7LEM-1").unwrap(),
             storage: "/var/lib/station".into(),
             packet_logs: None,
+            isp_gateway: false,
             mail: None,
         }
     );
+}
+
+#[test]
+fn a_stanza_says_whether_the_station_has_an_internet_gateway() {
+    let station = "id \"N7LEM\"\nstorage \"/srv/mail\"\n";
+    assert!(parsed(&format!("{station}isp_gateway #true\n")).unwrap().isp_gateway);
+    assert!(!parsed(&format!("{station}isp_gateway #false\n")).unwrap().isp_gateway);
 }
 
 #[test]

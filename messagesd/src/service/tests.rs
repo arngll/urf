@@ -18,6 +18,7 @@ use urf::types::station::testing::who;
 use crate::test_util::{Served, served};
 
 mod forward;
+mod requester;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 250_000_000);
 

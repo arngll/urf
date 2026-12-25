@@ -9,7 +9,7 @@ use prost::Message as _;
 use tonic::Code;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
-use urf::types::message::testing::{entry, selected};
+use urf::types::message::testing::{entry, name, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 
@@ -321,6 +321,44 @@ fn a_mark_reads_back_as_it_was_and_one_left_out_is_refused() {
     );
 }
 
+fn requesters() -> [Requester; 4] {
+    let kz2x = station::testing::who("KZ2X");
+    [Requester::User(kz2x), Requester::Sysop(kz2x), Requester::Anonymous, Requester::Station]
+}
+
+#[test]
+fn a_requester_reads_back_as_it_was_and_one_left_out_is_refused() {
+    for sent in requesters() {
+        assert_eq!(read_requester(Some(over_the_wire(&requester(sent)))), Ok(sent));
+    }
+    assert_eq!(read_requester(None).unwrap_err().to_string(), "requester: is absent");
+    let nobody = v1::Requester { requester: None };
+    assert_eq!(read_requester(Some(nobody)).unwrap_err().to_string(), "requester: is absent");
+    let unknown = v1::Requester { requester: Some(v1::requester::Requester::User("?".into())) };
+    assert_eq!(
+        read_requester(Some(unknown)).unwrap_err().to_string(),
+        "requester.user: \"?\" is not a callsign"
+    );
+}
+
+#[test]
+fn a_scope_reads_back_as_it_was() {
+    for requester in requesters() {
+        for killed in [false, true] {
+            let sent = Scope { requester, killed };
+            assert_eq!(read_scope(over_the_wire(&scope(&sent))), Ok(sent));
+        }
+    }
+}
+
+#[test]
+fn a_reference_to_a_message_reads_back_as_it_was_and_one_left_out_is_refused() {
+    for sent in [Reference::Id(message::Id(7)), Reference::Name(name("KZ2X.SENT/7"))] {
+        assert_eq!(read_reference(Some(over_the_wire(&reference(&sent)))), Ok(sent));
+    }
+    assert_eq!(read_reference(None).unwrap_err().to_string(), "message: is absent");
+}
+
 #[test]
 fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
@@ -343,6 +381,9 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
     let three = message::Id(3);
     for (refused, code) in [
         (StoreError::NotFound(three), Code::NotFound),
+        (StoreError::NoneAt(name("KZ2X.SENT/7")), Code::NotFound),
+        (StoreError::NotYours(three), Code::PermissionDenied),
+        (StoreError::WrongState(three), Code::FailedPrecondition),
         (StoreError::NoAttachment { id: three, index: 2 }, Code::NotFound),
         (StoreError::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
         (StoreError::DuplicateBid(bid), Code::AlreadyExists),
