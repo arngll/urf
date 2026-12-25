@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use urf::station;
+use urf::store::error::StoreError;
 use urf_mail::message;
 
 use super::super::Handle;
@@ -409,6 +410,14 @@ impl<T> Outcome<T> {
     }
 }
 
+fn send_queue(store: &Handle) -> Result<BTreeSet<(String, u32)>, StoreError> {
+    store.db.read(|conn| {
+        let mut stmt = conn.prepare_cached("SELECT remote_id, msg_id FROM send_queue")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    })
+}
+
 fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
     prop_assert_eq!(store.all_headers().unwrap(), model.headers(|_| true));
     prop_assert_eq!(store.next_id().unwrap(), message::Id(model.next_id()));
@@ -433,10 +442,7 @@ fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
             .map(|(&id, _)| message::Id(id))
             .collect::<Vec<_>>()
     );
-    prop_assert_eq!(
-        store.queued().unwrap(),
-        model.queue.iter().map(|(_, id)| message::Id(*id)).collect()
-    );
+    prop_assert_eq!(&send_queue(store).unwrap(), &model.queue);
     for r in 0..REMOTES.len() {
         let mut pending = store.pending_for_remote(&remote(r)).unwrap();
         pending.sort();

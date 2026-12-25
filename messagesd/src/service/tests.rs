@@ -295,7 +295,6 @@ async fn a_message_waits_for_a_partner_until_it_is_sent() {
 
     stores.messages.enqueue_and_mark_routed(id, vec![w1aw], NOW).unwrap();
     assert_eq!(stores.messages.unrouted().unwrap(), []);
-    assert_eq!(stores.messages.queued().unwrap(), std::collections::HashSet::from([id]));
     assert_eq!(messages.pending_for_remote(&w1aw).await.unwrap(), [id]);
 
     assert_eq!(stores.messages.unroute_unsent().unwrap(), [id]);

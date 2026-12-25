@@ -779,6 +779,26 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
 }
 
 #[test]
+fn messages_expire_and_are_reported_when_the_forwarding_queue_cannot_be_read() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = message_store::Handle::open(&path, &id("KZ2X")).unwrap();
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
+    hdr.created = ts(1000);
+    let unread = store.create_message(hdr, "are you there").unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("DROP TABLE send_queue;").unwrap();
+    let config =
+        HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
+
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
+
+    assert_eq!((result.expired, result.non_delivery_reports), (1, 1));
+    assert!(store.get_header(unread).unwrap().unwrap().killed);
+}
+
+#[test]
 fn an_expired_message_that_cannot_be_killed_is_reported_once_and_only_when_it_is_killed() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
     let dir = TempDir::new().unwrap();
