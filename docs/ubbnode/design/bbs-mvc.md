@@ -41,12 +41,17 @@ The BBS is divided into a model and the views of it.
     and ask as that sysop.
 
 A view keeps only what its own session needs.  For the interactive BBS
-that is `bbs::session::Bbs`: the user, and the message being composed
-between `SEND` and the end of its body.  Whether the user is the sysop is
-not kept there.  It is read from the session's `Proven` when a request is
-made, so a user who proves to be the sysop while in the BBS is the sysop
-from the next command on.  Webmail keeps nothing between requests: the
-session cookie says who is asking, and each request names that user.
+that is `bbs::session::Bbs`, which has the user and the handles, and the
+message being composed between `SEND` and the end of its body.  `SEND`
+puts the message it begins in the session's state, which the session
+lends to each command as it runs it, and `TextUi` takes it from there and
+collects the subject and the body.  A command awaits the stores, so what
+it changes belongs to the session and is not behind a lock.  Whether the
+user is the sysop is not kept in `Bbs` either.  It is read from the
+session's `Proven` when a request is made, so a user who proves to be the
+sysop while in the BBS is the sysop from the next command on.  Webmail
+keeps nothing between requests: the session cookie says who is asking,
+and each request names that user.
 
 ## Parse, Don't Validate — Applied to Arguments
 

@@ -102,7 +102,7 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
 
 async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
     let msg_count = state.messagesd.messages.message_count()?;
-    let user_count = state.users.profiles.profile_count()?;
+    let user_count = state.users.profiles.profile_count().await?;
     let next_id = state.messagesd.messages.next_id()?;
     Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
@@ -269,7 +269,7 @@ async fn handle_msg_attachment(
 }
 
 async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let profiles = state.users.profiles.all_profiles()?;
+    let profiles = state.users.profiles.all_profiles().await?;
     let mut users: Vec<pages::UserListEntry> = profiles
         .into_iter()
         .map(|p| pages::UserListEntry {
@@ -294,7 +294,8 @@ async fn handle_user_detail(
     let p = state
         .users
         .profiles
-        .get(&operator)?
+        .get(&operator)
+        .await?
         .ok_or_else(|| Error::not_found(format!("User {operator}"), "/mail-admin/users"))?;
     let user = pages::UserDetail {
         call: p.call,
@@ -347,7 +348,7 @@ async fn handle_user_save(
         page_len: Some(form.page_len),
         expert: Some(form.expert.is_some()),
     };
-    state.users.profiles.change(&operator, &change)?;
+    state.users.profiles.change(&operator, &change).await?;
     if form.sysop.is_some() {
         state.users.auth.grant(&operator, Role::Sysop).await?;
     } else {
@@ -407,7 +408,7 @@ async fn handle_fwd_detail(
 }
 
 async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let all_records = state.users.wp.all_records()?;
+    let all_records = state.users.wp.all_records().await?;
     let mut records: Vec<pages::WpListEntry> = all_records
         .into_iter()
         .map(|r| pages::WpListEntry {
@@ -428,7 +429,7 @@ async fn handle_wp_detail(
     State(state): State<HttpState>,
     Path(call): Path<station::Callsign>,
 ) -> Page {
-    let r = Some(state.users.wp.lookup(&call))
+    let r = Some(state.users.wp.lookup(&call).await)
         .transpose()?
         .flatten()
         .ok_or_else(|| Error::not_found(format!("WP record {call}"), "/mail-admin/wp"))?;

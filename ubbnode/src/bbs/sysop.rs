@@ -2,8 +2,6 @@
 
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
-use std::sync::{Arc, Mutex};
-
 use async_trait::async_trait;
 
 use crate::definitions::Binding;
@@ -92,7 +90,7 @@ impl Bound for BbsSysopCommands {
 }
 
 async fn forward_now(
-    forward: messagesd_client::forward::Handle,
+    forward: &messagesd_client::forward::Handle,
     partner: &station::Id,
 ) -> Result<Evaluated, Diagnostic> {
     let said = match forward.forward_now(partner).await {
@@ -106,7 +104,7 @@ async fn forward_now(
 }
 
 async fn queue_for(
-    forward: messagesd_client::forward::Handle,
+    forward: &messagesd_client::forward::Handle,
     partner: &station::Id,
     chosen: Vec<(message::Name, Option<message::Id>)>,
 ) -> Result<Evaluated, Diagnostic> {
@@ -148,45 +146,29 @@ fn shown(held: Result<Holding, StoreError>, name: &message::Name) -> Result<Stri
 
 #[async_trait]
 impl Commands for BbsSysopCommands {
-    type Context = Arc<Mutex<Bbs>>;
+    type Context = Bbs;
 
     async fn run(
         self,
-        context: &mut Self::Context,
+        bbs: &mut Self::Context,
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let requester = bbs().requester(state.proven);
+        let requester = bbs.requester(state.proven);
         match self {
-            Self::Hold(which) => {
-                let bbs = bbs();
-                each_chosen(&bbs, &which, requester, |name| {
-                    shown(bbs.mail.messages.hold_message(name.clone(), requester), name)
-                })
-            }
-            Self::Unhold(which) => {
-                let bbs = bbs();
-                each_chosen(&bbs, &which, requester, |name| {
-                    shown(bbs.mail.messages.unhold_message(name.clone(), requester), name)
-                })
-            }
-            Self::ForwardNow(partner) => {
-                let forward = bbs().mail.forward.clone();
-                forward_now(forward, &partner).await
-            }
-            Self::Reroute => {
-                let forward = bbs().mail.forward.clone();
-                Ok(Evaluated::text(match forward.reroute().await {
-                    Ok(_) => "Ok\n".to_owned(),
-                    Err(e) => format!("*** REROUTEMSGS: {e}\n"),
-                }))
-            }
+            Self::Hold(which) => each_chosen(bbs, &which, requester, |name| {
+                shown(bbs.mail.messages.hold_message(name.clone(), requester), name)
+            }),
+            Self::Unhold(which) => each_chosen(bbs, &which, requester, |name| {
+                shown(bbs.mail.messages.unhold_message(name.clone(), requester), name)
+            }),
+            Self::ForwardNow(partner) => forward_now(&bbs.mail.forward, &partner).await,
+            Self::Reroute => Ok(Evaluated::text(match bbs.mail.forward.reroute().await {
+                Ok(_) => "Ok\n".to_owned(),
+                Err(e) => format!("*** REROUTEMSGS: {e}\n"),
+            })),
             Self::QueueFor(partner, which) => {
-                let (forward, chosen) = {
-                    let bbs = bbs();
-                    (bbs.mail.forward.clone(), chosen_ids(&bbs, &which, requester)?)
-                };
-                queue_for(forward, &partner, chosen).await
+                let chosen = chosen_ids(bbs, &which, requester)?;
+                queue_for(&bbs.mail.forward, &partner, chosen).await
             }
         }
     }

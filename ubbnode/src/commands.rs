@@ -66,15 +66,18 @@ pub(crate) fn cmd_mheard_ext(
     entries.unwrap_or_default()
 }
 
-pub(crate) fn cmd_wp(wp: &userd_client::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
+pub(crate) async fn cmd_wp(
+    wp: &userd_client::wp::Handle,
+    call: Option<&station::Callsign>,
+) -> WpResult {
     let Some(call) = call else {
-        let record_count = wp.record_count().unwrap_or_else(|e| {
+        let record_count = wp.record_count().await.unwrap_or_else(|e| {
             log::error!("WP record_count error: {e}");
             0
         });
         return WpResult::Summary { record_count };
     };
-    let found = wp.lookup(call).unwrap_or_else(|e| {
+    let found = wp.lookup(call).await.unwrap_or_else(|e| {
         log::error!("WP lookup error: {e}");
         None
     });

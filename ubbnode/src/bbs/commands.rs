@@ -9,10 +9,9 @@
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
 
 use super::format;
-use super::session::{Bbs, Placed, Taken};
+use super::session::{Bbs, Composition, Placed, Taken};
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
@@ -443,15 +442,18 @@ fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnosti
     }
 }
 
-fn send(
-    bbs: &mut Bbs,
+async fn send(
+    bbs: &Bbs,
+    composing: &mut Option<Composition>,
     kind: message::Type,
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
     if matches!(dst, message::Destination::Email(_)) && !bbs.mail.config.isp_gateway {
         return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned()));
     }
-    Ok(match bbs.compose(kind, dst).map_err(|e| store_error(&e))? {
+    let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
+    *composing = Some(composition);
+    Ok(match placed {
         Some(placed) => Evaluated::text(placed_note(&placed)),
         None => Evaluated::nothing(),
     })
@@ -519,25 +521,38 @@ pub(super) fn each_chosen(
     Ok(Evaluated::text(out))
 }
 
-fn reply(bbs: &mut Bbs, which: &Selection, requester: Requester) -> Result<Evaluated, Diagnostic> {
+async fn reply(
+    bbs: &Bbs,
+    composing: &mut Option<Composition>,
+    which: &Selection,
+    requester: Requester,
+) -> Result<Evaluated, Diagnostic> {
     let Some(name) = chosen(bbs, which, requester)?.into_iter().next() else {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     };
-    let said = match bbs.reply_to(&name, requester).map_err(|e| store_error(&e))? {
-        Taken::Got((composing, placed)) => format!(
-            "{}Reply to {} -- Subject: {}\n",
-            placed.as_ref().map(placed_note).unwrap_or_default(),
-            composing.dst,
-            composing.subject.unwrap_or_default()
-        ),
+    let said = match bbs.reply_to(&name, requester).await.map_err(|e| store_error(&e))? {
+        Taken::Got((composition, placed)) => {
+            let said = format!(
+                "{}Reply to {} -- Subject: {}\n",
+                placed.as_ref().map(placed_note).unwrap_or_default(),
+                composition.dst,
+                composition.subject.as_deref().unwrap_or_default()
+            );
+            *composing = Some(composition);
+            said
+        }
         Taken::NotFound => "No such message.\n".to_owned(),
         Taken::NotYours => "That message is not yours.\n".to_owned(),
     };
     Ok(Evaluated::text(said))
 }
 
-fn change_profile(bbs: &Bbs, change: &user::Change, said: &str) -> Result<Evaluated, Diagnostic> {
-    bbs.mail.profiles.change(bbs.user(), change).map_err(|e| store_error(&e))?;
+async fn change_profile(
+    bbs: &Bbs,
+    change: &user::Change,
+    said: &str,
+) -> Result<Evaluated, Diagnostic> {
+    bbs.mail.profiles.change(bbs.user(), change).await.map_err(|e| store_error(&e))?;
     Ok(Evaluated::text(said.to_owned()))
 }
 
@@ -578,25 +593,27 @@ fn ask_operator(bbs: &Bbs) -> Evaluated {
     }
 }
 
-fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
+async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     use urf::mail::user::Query;
-    let by = |query: Query| bbs.mail.profiles.known_by(&query).map_err(|e| store_error(&e));
+    let profiles = &bbs.mail.profiles;
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
         Lookup::Operator(operator) => (
-            bbs.mail
-                .profiles
-                .known(&operator)
-                .map_err(|e| store_error(&e))?
-                .map_or_else(Vec::new, |one| vec![one]),
+            profiles.known(&operator).await.map(|known| known.into_iter().collect()),
             "Nobody here by that name",
         ),
-        Lookup::At(bbs_call) => {
-            (by(Query::HomeBbs(bbs_call))?, "Nobody here whose home BBS is that")
+        Lookup::At(bbs_call) => (
+            profiles.known_by(&Query::HomeBbs(bbs_call)).await,
+            "Nobody here whose home BBS is that",
+        ),
+        Lookup::Zip(zip) => {
+            (profiles.known_by(&Query::Zip(zip)).await, "Nobody here in that postal code")
         }
-        Lookup::Zip(zip) => (by(Query::Zip(zip))?, "Nobody here in that postal code"),
-        Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
+        Lookup::Home(area) => {
+            (profiles.known_by(&Query::Area(area)).await, "Nobody here in that area")
+        }
     };
+    let found: Vec<user::Known> = found.map_err(|e| store_error(&e))?;
     if found.is_empty() {
         return Ok(Evaluated::text(format!("{nobody}.\n")));
     }
@@ -651,18 +668,19 @@ fn download(
 }
 
 impl BbsCommands {
-    fn perform(
+    async fn perform(
         self,
-        bbs: &mut Bbs,
+        bbs: &Bbs,
         requester: Requester,
         here: &mut message::Area,
+        composing: &mut Option<Composition>,
         listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
-            Self::Send { kind, dst } => send(bbs, kind, dst),
+            Self::Send { kind, dst } => send(bbs, composing, kind, dst).await,
             Self::Read { which } => each_chosen(bbs, &which, requester, |name| {
                 let read = bbs.read(name, requester).map_err(|e| store_error(&e))?;
                 Ok(format::format_message(&read))
@@ -729,7 +747,7 @@ impl BbsCommands {
                 }
                 Ok(Evaluated::text(out))
             }
-            Self::Reply { which } => reply(bbs, &which, requester),
+            Self::Reply { which } => reply(bbs, composing, &which, requester).await,
             Self::Copy { which, to } => {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| {
                     Ok(match bbs.copy_to(name, &to, requester) {
@@ -743,7 +761,7 @@ impl BbsCommands {
                     })
                 })
             }
-            Self::Info(lookup) => look_up(bbs, lookup),
+            Self::Info(lookup) => look_up(bbs, lookup).await,
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Within(name) => {
                 Ok(Evaluated::value(Value::MsgList(Selection::Area(name.of(bbs.user())))))
@@ -768,31 +786,40 @@ impl BbsCommands {
             ))),
             Self::Name(Some(name)) => {
                 let change = user::Change { name: Some(name), ..user::Change::default() };
-                change_profile(bbs, &change, "Name updated.\n")
+                change_profile(bbs, &change, "Name updated.\n").await
             }
             Self::Name(None) => {
-                Ok(current("Name", &bbs.profile().map_err(|e| store_error(&e))?.name))
+                Ok(current("Name", &bbs.profile().await.map_err(|e| store_error(&e))?.name))
             }
             Self::HomeBbs(Some(home)) => {
                 let change = user::Change { homebbs: Some(Some(home)), ..user::Change::default() };
-                change_profile(bbs, &change, "HomeBBS updated.\n")
+                change_profile(bbs, &change, "HomeBBS updated.\n").await
             }
             Self::HomeBbs(None) => Ok(current(
                 "HomeBBS",
-                bbs.profile().map_err(|e| store_error(&e))?.homebbs.as_deref().unwrap_or_default(),
+                bbs.profile()
+                    .await
+                    .map_err(|e| store_error(&e))?
+                    .homebbs
+                    .as_deref()
+                    .unwrap_or_default(),
             )),
             Self::Qth(Some(qth)) => {
                 let change = user::Change { qth: Some(qth), ..user::Change::default() };
-                change_profile(bbs, &change, "QTH updated.\n")
+                change_profile(bbs, &change, "QTH updated.\n").await
             }
-            Self::Qth(None) => Ok(current("QTH", &bbs.profile().map_err(|e| store_error(&e))?.qth)),
+            Self::Qth(None) => {
+                Ok(current("QTH", &bbs.profile().await.map_err(|e| store_error(&e))?.qth))
+            }
             Self::Zip(Some(zip)) => {
                 let change = user::Change { zip: Some(zip), ..user::Change::default() };
-                change_profile(bbs, &change, "ZIP updated.\n")
+                change_profile(bbs, &change, "ZIP updated.\n").await
             }
-            Self::Zip(None) => Ok(current("ZIP", &bbs.profile().map_err(|e| store_error(&e))?.zip)),
+            Self::Zip(None) => {
+                Ok(current("ZIP", &bbs.profile().await.map_err(|e| store_error(&e))?.zip))
+            }
             Self::Profile => Ok(Evaluated::text(format::format_profile(
-                &bbs.profile().map_err(|e| store_error(&e))?,
+                &bbs.profile().await.map_err(|e| store_error(&e))?,
             ))),
             Self::Download { file } => download(bbs, here, &file, requester),
             Self::Upload => Ok(Evaluated {
@@ -891,17 +918,14 @@ impl Bound for BbsCommands {
 }
 
 pub(crate) struct BbsContext {
-    bbs: Arc<Mutex<Bbs>>,
+    bbs: Bbs,
     auth: AuthService,
     area: message::Area,
 }
 
 impl BbsContext {
-    pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, auth: AuthService) -> Self {
-        let area = {
-            let bbs = bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            message::Area::of_user(bbs.user())
-        };
+    pub(crate) fn new(bbs: Bbs, auth: AuthService) -> Self {
+        let area = message::Area::of_user(bbs.user());
         Self { bbs, auth, area }
     }
 }
@@ -920,11 +944,7 @@ impl Commands for BbsCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         if let Self::SetPassword(password) = &self {
-            let operator = {
-                let bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                *bbs.user()
-            };
-            context.auth.set_password(&operator, password).await.map_err(|e| {
+            context.auth.set_password(context.bbs.user(), password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }
@@ -935,9 +955,9 @@ impl Commands for BbsCommands {
             },
             _ => Vec::new(),
         };
-        let mut bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let requester = bbs.requester(state.proven);
-        self.perform(&mut bbs, requester, &mut context.area, &listed)
+        let requester = context.bbs.requester(state.proven);
+        self.perform(&context.bbs, requester, &mut context.area, &mut state.composing, &listed)
+            .await
     }
 }
 

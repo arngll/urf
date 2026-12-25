@@ -92,7 +92,7 @@ impl Commands for WpCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let Self::Lookup { call } = self;
-        Ok(Evaluated::text(commands::cmd_wp(&context.wp, call.as_ref()).format()))
+        Ok(Evaluated::text(commands::cmd_wp(&context.wp, call.as_ref()).await.format()))
     }
 }
 

@@ -10,7 +10,7 @@ use crate::r_line;
 use crate::wp::message::parse_wp_message;
 
 /// Update WhitePages from a received message's sender.
-pub(super) fn update_wp_from_message(
+pub(super) async fn update_wp_from_message(
     wp: &wp::Handle,
     from: &message::Sender,
     body: &[u8],
@@ -27,18 +27,19 @@ pub(super) fn update_wp_from_message(
             }
             _ => (None, now),
         };
-        update_home_bbs(wp, &sender, urf::mail::wp::Type::Guessed, homebbs, at)?;
+        update_home_bbs(wp, &sender, urf::mail::wp::Type::Guessed, homebbs, at).await?;
     }
     for hop in r_line::read(body).iter().filter(|hop| taken(hop, r_line::HOP_AHEAD_DAYS)) {
         if let Some(bbs) = urf::mail::wp::callsign(hop.callsign()) {
             let homebbs = Some(hop.bbs.clone());
-            update_home_bbs(wp, &bbs, urf::mail::wp::Type::Inferred, homebbs, hop.at.min(now))?;
+            update_home_bbs(wp, &bbs, urf::mail::wp::Type::Inferred, homebbs, hop.at.min(now))
+                .await?;
         }
     }
     Ok(())
 }
 
-fn update_home_bbs(
+async fn update_home_bbs(
     wp: &wp::Handle,
     call: &station::Callsign,
     wp_type: urf::mail::wp::Type,
@@ -46,7 +47,7 @@ fn update_home_bbs(
     at: Timestamp,
 ) -> Result<(), StoreError> {
     let info = urf::mail::wp::UpdateInfo { homebbs, ..Default::default() };
-    told_or_unreachable(call, wp.update(call, wp_type, &info, at))
+    told_or_unreachable(call, wp.update(call, wp_type, &info, at).await)
 }
 
 fn told_or_unreachable(
@@ -61,7 +62,7 @@ fn told_or_unreachable(
     Ok(())
 }
 
-pub(super) fn take_wp_updates(
+pub(super) async fn take_wp_updates(
     wp: &wp::Handle,
     body: &[u8],
     now: Timestamp,
@@ -75,7 +76,10 @@ pub(super) fn take_wp_updates(
             zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
         };
         let at = entry.timestamp.unwrap_or(now);
-        told_or_unreachable(&entry.callsign, wp.update(&entry.callsign, entry.wp_type, &info, at))?;
+        told_or_unreachable(
+            &entry.callsign,
+            wp.update(&entry.callsign, entry.wp_type, &info, at).await,
+        )?;
     }
     Ok(())
 }

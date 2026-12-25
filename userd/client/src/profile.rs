@@ -29,12 +29,16 @@ impl Handle {
         wp::Handle::new(self.calls.clone())
     }
 
-    pub fn change(&self, operator: &station::Callsign, change: &Change) -> Result<(), StoreError> {
+    pub async fn change(
+        &self,
+        operator: &station::Callsign,
+        change: &Change,
+    ) -> Result<(), StoreError> {
         let request = wire::change(operator, change);
-        self.profiles.run(|mut client| async move { client.change(request).await }).map(drop)
+        self.profiles.ask(|mut client| async move { client.change(request).await }).await.map(drop)
     }
 
-    pub fn record_login(
+    pub async fn record_login(
         &self,
         operator: &station::Callsign,
         now: Timestamp,
@@ -43,12 +47,16 @@ impl Handle {
             callsign: operator.to_string(),
             now: Some(time::wire_timestamp(now)),
         };
-        self.profiles.run(|mut client| async move { client.record_login(request).await }).map(drop)
+        self.profiles
+            .ask(|mut client| async move { client.record_login(request).await })
+            .await
+            .map(drop)
     }
 
-    pub fn get(&self, operator: &station::Callsign) -> Result<Option<Profile>, StoreError> {
+    pub async fn get(&self, operator: &station::Callsign) -> Result<Option<Profile>, StoreError> {
         let request = v1::GetProfileRequest { callsign: operator.to_string() };
-        let reply = self.profiles.run(|mut client| async move { client.get(request).await })?;
+        let reply =
+            self.profiles.ask(|mut client| async move { client.get(request).await }).await?;
         reply
             .profile
             .map(wire::read_profile)
@@ -56,23 +64,25 @@ impl Handle {
             .map_err(|malformed| wire::unreadable(&malformed))
     }
 
-    pub fn profile_count(&self) -> Result<usize, StoreError> {
+    pub async fn profile_count(&self) -> Result<usize, StoreError> {
         let request = v1::CountProfilesRequest {};
-        let reply = self.profiles.run(|mut client| async move { client.count(request).await })?;
+        let reply =
+            self.profiles.ask(|mut client| async move { client.count(request).await }).await?;
         wire::read_count("count", reply.count).map_err(|malformed| wire::unreadable(&malformed))
     }
 
-    pub fn all_profiles(&self) -> Result<Vec<Profile>, StoreError> {
+    pub async fn all_profiles(&self) -> Result<Vec<Profile>, StoreError> {
         let request = v1::ListProfilesRequest {};
-        let reply = self.profiles.run(|mut client| async move { client.list(request).await })?;
+        let reply =
+            self.profiles.ask(|mut client| async move { client.list(request).await }).await?;
         let profiles: Result<_, _> = reply.profiles.into_iter().map(wire::read_profile).collect();
         profiles.map_err(|malformed| wire::unreadable(&malformed))
     }
 
-    pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
+    pub async fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
         let request = v1::FindKnownRequest { callsign: operator.to_string() };
         let reply =
-            self.profiles.run(|mut client| async move { client.find_known(request).await })?;
+            self.profiles.ask(|mut client| async move { client.find_known(request).await }).await?;
         reply
             .known
             .map(wire::read_known)
@@ -80,17 +90,17 @@ impl Handle {
             .map_err(|malformed| wire::unreadable(&malformed))
     }
 
-    pub fn home_bbs(
+    pub async fn home_bbs(
         &self,
         operator: &station::Callsign,
     ) -> Result<Option<Said<message::At>>, StoreError> {
-        Ok(self.known(operator)?.and_then(|known| known.homebbs))
+        Ok(self.known(operator).await?.and_then(|known| known.homebbs))
     }
 
-    pub fn known_by(&self, query: &Query) -> Result<Vec<Known>, StoreError> {
+    pub async fn known_by(&self, query: &Query) -> Result<Vec<Known>, StoreError> {
         let request = v1::KnownByRequest { query: Some(wire::query(query)) };
         let reply =
-            self.profiles.run(|mut client| async move { client.known_by(request).await })?;
+            self.profiles.ask(|mut client| async move { client.known_by(request).await }).await?;
         let known: Result<_, _> = reply.known.into_iter().map(wire::read_known).collect();
         known.map_err(|malformed| wire::unreadable(&malformed))
     }

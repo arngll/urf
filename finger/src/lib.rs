@@ -133,6 +133,7 @@ async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<String
             let profile = state
                 .profiles
                 .get(operator)
+                .await
                 .inspect_err(|e| log::error!("Finger {addr}: profile store: {e}"))
                 .ok()?;
             let online =

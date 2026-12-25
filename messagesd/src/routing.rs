@@ -118,7 +118,7 @@ impl Partner {
     }
 }
 
-pub trait History {
+pub trait History: Sync {
     fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id>;
 }
 
@@ -139,7 +139,7 @@ impl Routes {
         }
     }
 
-    pub fn for_message(
+    pub async fn for_message(
         &self,
         msg: &message::Header,
         profiles: Option<&profile::Handle>,
@@ -153,7 +153,7 @@ impl Routes {
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
         let Some(profiles) = profiles else { return Ok(taken) };
-        let home = profiles.home_bbs(&to_call)?;
+        let home = profiles.home_bbs(&to_call).await?;
         let area = home.and_then(|home| Address::of_message(&home.value, self.continents));
         let Some(area) = area else { return Ok(taken) };
         Ok(self.decide(msg.msg_type, to, Some(&area), history))

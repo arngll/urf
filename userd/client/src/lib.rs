@@ -12,6 +12,7 @@ use std::time::Duration;
 
 pub use unanswered::{Unanswered, unless_answered};
 
+use tonic::transport::Channel;
 use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
 use urf::store::StoreError;
@@ -39,6 +40,10 @@ impl Client {
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
         Ok(Self::calling(Calls::over(THREAD, stream, WITHIN)?))
+    }
+
+    pub fn on_this_runtime(channel: Channel) -> Self {
+        Self::calling(Calls::on_this_runtime(channel, WITHIN))
     }
 
     fn calling(calls: Calls) -> Self {

@@ -117,7 +117,7 @@ fn chat_mode_factory(
         let id = state.id;
         let greeting = greeting(&config, &id);
         Box::pin(async move {
-            let (name, qth) = name_and_qth(&profiles, &id);
+            let (name, qth) = name_and_qth(&profiles, &id).await;
             let attributes =
                 chatd_client::conference::Attributes { name, qth, personal: String::new() };
             let mode = ChatMode::join(conferences, Joining { caller: id, attributes, greeting })
@@ -128,11 +128,11 @@ fn chat_mode_factory(
     })
 }
 
-fn name_and_qth(
+async fn name_and_qth(
     profiles: &userd_client::profile::Handle,
     id: &urf::station::Id,
 ) -> (String, String) {
-    let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
+    let profile = profiles.get(id.operator()).await.unwrap_or_else(|e| {
         log::warn!("Chat {id}: reading the caller's profile: {e}");
         None
     });

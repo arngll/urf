@@ -121,7 +121,7 @@ impl Forwarding {
     }
 
     /// Route a newly created message, consulting profiles and WP.
-    pub(crate) fn route_new_message_with_profiles(
+    pub(crate) async fn route_new_message_with_profiles(
         &self,
         msg: &message::Header,
         profiles: Option<&profile::Handle>,
@@ -129,7 +129,7 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Vec<station::Id>, StoreError> {
-        let remote_ids = self.routes.for_message(msg, profiles, history)?;
+        let remote_ids = self.routes.for_message(msg, profiles, history).await?;
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not

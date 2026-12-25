@@ -14,13 +14,13 @@ use userd_client::wp;
 pub async fn run_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
     let mut ticks = super::periodic::Ticks::every(Duration::from_secs(60), cancel);
     while ticks.next().await {
-        run_housekeeping(&wp, clock.now());
+        run_housekeeping(&wp, clock.now()).await;
     }
 }
 
 /// Run one round of White Pages housekeeping.
-fn run_housekeeping(wp: &wp::Handle, now: jiff::Timestamp) {
-    if let Err(e) = wp.housekeeping(now) {
+async fn run_housekeeping(wp: &wp::Handle, now: jiff::Timestamp) {
+    if let Err(e) = wp.housekeeping(now).await {
         log::error!("WP housekeeping: {e}");
     }
 }

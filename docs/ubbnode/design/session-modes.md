@@ -145,7 +145,7 @@ state intact.
 // BBS → Node → BBS:
 // BbsMode sits in the cache while NodeMode runs.
 // On re-entry, BbsMode resumes with its TextUi intact, and
-// with it the Bbs that has the user and any message being composed.
+// with it the Bbs that has the user.
 
 // BBS → DIDADIT → BBS:
 // The transfer ends with Leave::Back.  Session looks up the
@@ -250,6 +250,7 @@ struct State {
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
+    composing: Option<Composition>, // the message that SEND began
 }
 ```
 
@@ -285,10 +286,11 @@ Mode::Gateway(name) => return gateway(config, name, caller),
 
 ### Relationship to existing BBS MVC
 
-The BBS is the *reference* for this pattern.  `Bbs` has the user, the
-message being composed, and the dependencies that the commands use (the
-clients of the message and profile stores, the forward handle, the BBS
-configuration and a clock).  It returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
+The BBS is the *reference* for this pattern.  `Bbs` has the user and the
+dependencies that the commands use (the clients of the message and
+profile stores, the forward handle, the BBS configuration and a clock).
+The message that `SEND` begins is in the session's `State`.  `Bbs`
+returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
 produces `Response` values.  `LineMode<TextUi>` implements `Mode` and
 handles IO via the session's `Tty`.
 

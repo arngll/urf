@@ -4,8 +4,8 @@
 //!
 //! - **Model**: the message and profile stores
 //!   (`messagesd_client::message::Handle` and `userd_client::profile::Handle`).
-//! - **Session**: [`Bbs`], which holds the user of one session, the message
-//!   being composed and the store handles.
+//! - **Session**: [`Bbs`], which holds the user of one session and the store
+//!   handles.
 //! - **View**: [`TextUi`], which reads commands from an interactive
 //!   session, asks the model for each one on behalf of the user, and renders
 //!   the results as text.  The commands are FBB's, and are read from their
@@ -21,11 +21,10 @@ mod session;
 pub(crate) mod sysop;
 
 use messagesd_client::message::{Holding, KillResult, Read};
+pub(crate) use session::Composition;
 #[cfg(test)]
 use session::Mail;
-use session::{Bbs, Composition, SendResult};
-
-use std::sync::{Arc, Mutex, MutexGuard};
+use session::{Bbs, SendResult};
 
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
@@ -127,11 +126,11 @@ enum Stage {
 
 /// Interactive text UI for BBS sessions.
 ///
-/// Owns a [`Bbs`], which it shares with the operations on its
+/// Owns a [`Bbs`], and gives a clone of it to the operations on its
 /// command stack.  A line is matched against the UI's own commands first,
 /// and then against the stack.
 pub(crate) struct TextUi {
-    bbs: Arc<Mutex<Bbs>>,
+    bbs: Bbs,
     own: Definitions,
     stack: CommandStack,
     has_sysop_commands: bool,
@@ -157,7 +156,6 @@ impl Caller {
 
 impl TextUi {
     pub(crate) fn new(bbs: Bbs, auth: userd_client::auth::AuthService, caller: Caller) -> Self {
-        let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
         Self {
@@ -179,10 +177,6 @@ impl TextUi {
         }
     }
 
-    fn bbs(&self) -> MutexGuard<'_, Bbs> {
-        self.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     pub(crate) fn offer(&self) -> Offer {
         self.caller.offer()
     }
@@ -192,8 +186,8 @@ impl TextUi {
     /// one before proposing.
     pub(crate) fn prompt(&self) -> String {
         match self.caller {
-            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().user()),
-            Caller::User => format!("{} BBS> ", self.bbs().user()),
+            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs.user()),
+            Caller::User => format!("{} BBS> ", self.bbs.user()),
         }
     }
 
@@ -204,7 +198,7 @@ impl TextUi {
     /// forwarding.
     pub(crate) fn welcome(&self, proven: Proven) -> String {
         let sid = self.caller.offer().sid.line();
-        let bbs = self.bbs();
+        let bbs = &self.bbs;
         let total = bbs.mail.messages.message_count().unwrap_or(0);
         let new_count = bbs.mail.messages.count_new_for(bbs.user()).unwrap_or(0);
         let sysop = if proven.sysop() { " [Sysop]" } else { "" };
@@ -251,8 +245,7 @@ impl TextUi {
             },
             Err(Diagnostic::Unknown(_)) => {
                 let responses = self.stack.dispatch(line, session).await;
-                let composition = self.bbs().take_composition();
-                if let Some(composition) = composition {
+                if let Some(composition) = session.composing.take() {
                     self.collect = Some(Composer::new(composition));
                 }
                 responses
@@ -273,16 +266,9 @@ impl TextUi {
         subject: &str,
         body: &str,
     ) -> Vec<Response> {
-        let (stored, forward) = {
-            let bbs = self.bbs();
-            (
-                bbs.store(composition.kind, composition.dst.clone(), subject, body),
-                bbs.mail.forward.clone(),
-            )
-        };
-        match stored {
+        match self.bbs.store(composition.kind, composition.dst.clone(), subject, body) {
             Ok(result) => {
-                if let Err(e) = forward.route_pending().await {
+                if let Err(e) = self.bbs.mail.forward.route_pending().await {
                     log::warn!("BBS: message stored but the forward task did not answer: {e}");
                 }
                 vec![Response::Output(format::format_send_result(&result))]

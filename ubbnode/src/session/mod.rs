@@ -27,6 +27,8 @@ use userd_client::sessions::{Seat, Sessions};
 
 use urf_term::Tty;
 
+use crate::bbs::Composition;
+
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///
 /// Each mode (Node, BBS, Chat, Gateway and so on) has its own command loop,
@@ -204,6 +206,8 @@ pub(crate) struct State {
     /// set one.
     pub paclen: Paclen,
     pub idle_timeout: Duration,
+    /// The message being composed, from SEND until its body is done.
+    pub composing: Option<Composition>,
 }
 
 impl State {
@@ -223,6 +227,7 @@ impl State {
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
+            composing: None,
         }
     }
 

@@ -271,9 +271,9 @@ async fn handle_login_submit(
     match unless_answered(operator, checked).await {
         Ok(Ok(userd_client::auth::Login { sysop })) => {
             let login = Login { sysop };
+            let _ = state.profiles.record_login(&operator, state.clock.now()).await;
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
-                let _ = state.profiles.record_login(&operator, state.clock.now());
                 store.create(&operator, login)
             } else {
                 return pages::page_login(node_id, Some("Internal server error")).into_response();

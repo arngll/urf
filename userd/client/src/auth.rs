@@ -3,7 +3,7 @@
 //! Design: [users](/docs/userd/design/users.md)
 
 use tonic::transport::Channel;
-use urf::calls::{Calls, Service, WITHIN};
+use urf::calls::{Calls, Service};
 use urf::station;
 use urf::store::StoreError;
 use user_api::v1;
@@ -87,10 +87,6 @@ impl AuthService {
     pub(crate) fn new(calls: Calls) -> Self {
         let client = AccountsClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
         Self { accounts: Service::new(calls, client, wire::failed) }
-    }
-
-    pub fn on_this_runtime(channel: Channel) -> Self {
-        Self::new(Calls::on_this_runtime(channel, WITHIN))
     }
 
     pub async fn log_in(

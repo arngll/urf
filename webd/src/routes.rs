@@ -141,7 +141,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
 }
 
 async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
-    let mut records = state.users.wp.all_records().map_err(|e| {
+    let mut records = state.users.wp.all_records().await.map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
     })?;
@@ -154,7 +154,7 @@ async fn handle_profiles(
     State(state): State<HttpState>,
 ) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let mut all_profiles = state.users.profiles.all_profiles().map_err(|e| {
+    let mut all_profiles = state.users.profiles.all_profiles().await.map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
     })?;

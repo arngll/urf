@@ -82,25 +82,19 @@ impl Setup {
 }
 
 pub fn start(setup: Setup) -> std::io::Result<Handle> {
-    let (commands, mut received) = mpsc::channel(FORWARD_CMD_CAPACITY);
-    let mut task = ForwardTask::new(setup);
-    std::thread::Builder::new().name(THREAD.to_owned()).spawn(move || {
-        while let Some(command) = received.blocking_recv() {
-            task.process(command);
-        }
-    })?;
+    let (commands, received) = mpsc::channel(FORWARD_CMD_CAPACITY);
+    let task = ForwardTask::new(setup);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    std::thread::Builder::new()
+        .name(THREAD.to_owned())
+        .spawn(move || runtime.block_on(task.run(received)))?;
     Ok(Handle::new(commands))
 }
 
 #[cfg(any(test, feature = "test-util"))]
 pub fn spawn(setup: Setup) -> Handle {
-    let (commands, mut received) = mpsc::channel(FORWARD_CMD_CAPACITY);
-    let mut task = ForwardTask::new(setup);
-    tokio::spawn(async move {
-        while let Some(command) = received.recv().await {
-            task.process(command);
-        }
-    });
+    let (commands, received) = mpsc::channel(FORWARD_CMD_CAPACITY);
+    tokio::spawn(ForwardTask::new(setup).run(received));
     Handle::new(commands)
 }
 
@@ -163,23 +157,29 @@ impl ForwardTask {
         }
     }
 
-    fn housekeep(&mut self, now: Timestamp) -> HousekeepingResult {
+    async fn run(mut self, mut received: mpsc::Receiver<Command>) {
+        while let Some(command) = received.recv().await {
+            self.process(command).await;
+        }
+    }
+
+    async fn housekeep(&mut self, now: Timestamp) -> HousekeepingResult {
         let result = self.forwarding.run_housekeeping(&self.messages, &self.hk_config, now);
         if let Err(e) = self.hadr.discard_stale(now, STALE_AFTER) {
             log::error!("Housekeeping: discarding stale forwarding history: {e}");
         }
-        self.broadcast_white_pages(now);
+        self.broadcast_white_pages(now).await;
         result
     }
 
-    fn broadcast_white_pages(&mut self, now: Timestamp) {
+    async fn broadcast_white_pages(&mut self, now: Timestamp) {
         let Some(wp_config) = &self.wp_config else {
             return;
         };
         if wp_config.broadcast_to.is_empty() {
             return;
         }
-        let body = match broadcast::composed(&self.wp, broadcast::BROADCAST_AGE, now) {
+        let body = match broadcast::composed(&self.wp, broadcast::BROADCAST_AGE, now).await {
             Ok(Some(body)) => body,
             Ok(None) => return,
             Err(e) => {
@@ -199,9 +199,9 @@ impl ForwardTask {
             }
         }
         for id in created {
-            self.route_or_leave(id);
+            self.route_or_leave(id).await;
         }
-        if let Err(e) = self.wp.clear_changed() {
+        if let Err(e) = self.wp.clear_changed().await {
             log::error!("Housekeeping: clearing the White Pages changed flags: {e}");
         }
     }
@@ -210,18 +210,18 @@ impl ForwardTask {
         self.forwarding.partner_id(&remote).copied().unwrap_or(remote)
     }
 
-    fn process(&mut self, cmd: Command) {
+    async fn process(&mut self, cmd: Command) {
         match cmd {
             Command::ReceiveMessage { delivery, reply } => {
-                let _ = reply.send(self.receive(&delivery));
+                let _ = reply.send(self.receive(&delivery).await);
             }
             Command::Dispositions { proposals, reply } => {
                 answer(reply, Ok(self.forwarding.dispositions(&proposals, &self.messages)));
             }
-            Command::RoutePending { reply } => answer(reply, self.route_pending()),
-            Command::Reroute { reply } => answer(reply, self.reroute()),
+            Command::RoutePending { reply } => answer(reply, self.route_pending().await),
+            Command::Reroute { reply } => answer(reply, self.reroute().await),
             Command::RunHousekeeping { reply } => {
-                answer(reply, Ok(self.housekeep(self.clock.now())));
+                answer(reply, Ok(self.housekeep(self.clock.now()).await));
             }
             Command::Partners { reply } => answer(reply, self.forwarding.partners(&self.messages)),
             Command::PlaceCalls { reply } => answer(reply, Ok(self.placed_by())),
@@ -264,17 +264,17 @@ impl ForwardTask {
         }
     }
 
-    fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
+    async fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
         let msg_id = self.forwarding.receive_message(delivery, &self.messages, now)?;
-        if let Err(e) = self.learn(&delivery.from, &delivery.dst, &delivery.body, now) {
+        if let Err(e) = self.learn(&delivery.from, &delivery.dst, &delivery.body, now).await {
             log::warn!("learning White Pages from message {msg_id}: {e}");
         }
-        self.route_or_leave(msg_id);
+        self.route_or_leave(msg_id).await;
         Ok(msg_id)
     }
 
-    fn learn(
+    async fn learn(
         &self,
         from: &message::Originator,
         dst: &message::Destination,
@@ -286,9 +286,9 @@ impl ForwardTask {
         else {
             return Ok(());
         };
-        learn::update_wp_from_message(&self.wp, from, body, self.forwarding.horizon(), now)?;
+        learn::update_wp_from_message(&self.wp, from, body, self.forwarding.horizon(), now).await?;
         if self.wp_config.is_some() && to.is("WP") {
-            learn::take_wp_updates(&self.wp, body, now)?;
+            learn::take_wp_updates(&self.wp, body, now).await?;
         }
         Ok(())
     }
@@ -377,9 +377,9 @@ impl ForwardTask {
         Ok(Queuing::Queued(queued))
     }
 
-    fn reroute(&self) -> Result<usize, StoreError> {
+    async fn reroute(&self) -> Result<usize, StoreError> {
         let unsent = self.messages.unroute_unsent()?;
-        self.route_pending()?;
+        self.route_pending().await?;
         Ok(unsent.len())
     }
 
@@ -389,12 +389,12 @@ impl ForwardTask {
     /// Both stationd's timer and [`Command::RoutePending`]
     /// end up here, so a message reaches its partners even if whatever
     /// stored it did not ask for it to be routed.
-    fn route_pending(&self) -> Result<usize, StoreError> {
+    async fn route_pending(&self) -> Result<usize, StoreError> {
         let pending = self.messages.unrouted()?;
         let started = Instant::now();
         let mut unanswered = None;
         for msg_id in &pending {
-            match self.route(*msg_id) {
+            match self.route(*msg_id).await {
                 Err(e @ StoreError::Userd(_)) => {
                     unanswered.get_or_insert(e);
                     if started.elapsed() >= USERD_WITHIN {
@@ -414,25 +414,28 @@ impl ForwardTask {
         Ok(pending.len())
     }
 
-    fn route_or_leave(&self, msg_id: message::Id) {
-        if let Err(e) = self.route(msg_id) {
+    async fn route_or_leave(&self, msg_id: message::Id) {
+        if let Err(e) = self.route(msg_id).await {
             log::error!("Forward: message {msg_id} is not routed yet: {e}");
         }
     }
 
     /// Route a newly received message to forward partners.
-    fn route(&self, msg_id: message::Id) -> Result<(), StoreError> {
+    async fn route(&self, msg_id: message::Id) -> Result<(), StoreError> {
         let Some(hdr) = self.messages.get_header(msg_id)? else { return Ok(()) };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
         let history: Option<&dyn History> = self.autofwd.enabled.then_some(&history);
-        let queued = self.forwarding.route_new_message_with_profiles(
-            &hdr,
-            Some(&self.profiles),
-            history,
-            &self.messages,
-            now,
-        )?;
+        let queued = self
+            .forwarding
+            .route_new_message_with_profiles(
+                &hdr,
+                Some(&self.profiles),
+                history,
+                &self.messages,
+                now,
+            )
+            .await?;
         for remote in queued {
             if self.forwarding.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
                 self.run_queue(remote)?;

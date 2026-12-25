@@ -336,9 +336,6 @@ the client's own, through `urf::calls`, which `messagesd-client` uses too.
 Both clients read and write times, counts and callsigns with the functions
 of `urf::time` and `urf::packet::wire`.
 
-The methods of `AuthService` are asynchronous.  They are called while
-someone is arriving or logging in, by programs that serve others at the
-same time, so a caller that waits for `userd` must not hold a thread of
-its runtime.  Those of `profile::Handle` and `wp::Handle` are ordinary
-functions that hold the caller's thread until the reply comes, and can be
-called from code that is not asynchronous.
+The methods of all three handles are asynchronous.  The programs that
+call them serve others at the same time, so a caller that waits for
+`userd` must not hold a thread of its runtime.

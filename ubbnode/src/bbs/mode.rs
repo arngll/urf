@@ -51,7 +51,7 @@ pub(crate) fn factory(
                     Caller::User
                 }
             };
-            let _ = mail.profiles.record_login(id.operator(), mail.clock.now());
+            let _ = mail.profiles.record_login(id.operator(), mail.clock.now()).await;
             let bbs = Bbs::new(*id.operator(), mail);
             Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, caller))) as Box<dyn Mode>)
         })

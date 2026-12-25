@@ -19,17 +19,16 @@ pub(crate) struct Mail {
     pub(super) clock: Clock,
 }
 
+#[derive(Clone)]
 pub(crate) struct Bbs {
     /// Callsign of the logged-in user.
     user: station::Callsign,
-    /// The message being composed, from SEND until its body is done.
-    composing: Option<Composition>,
     pub(super) mail: Mail,
 }
 
 impl Bbs {
     pub(super) fn new(user: station::Callsign, mail: Mail) -> Self {
-        Self { user, composing: None, mail }
+        Self { user, mail }
     }
 
     /// The callsign of the logged-in user.
@@ -69,18 +68,17 @@ impl Bbs {
 
     /// Begin composing a message of the kind and to the destination that
     /// SEND gave.  The subject and body follow line by line.
-    pub(super) fn compose(
-        &mut self,
+    pub(super) async fn compose(
+        &self,
         kind: message::Type,
         dst: message::Destination,
-    ) -> Result<Option<Placed>, StoreError> {
-        let (dst, placed) = self.placed(kind, dst)?;
-        self.composing = Some(Composition { kind, dst, subject: None });
-        Ok(placed)
+    ) -> Result<(Composition, Option<Placed>), StoreError> {
+        let (dst, placed) = self.placed(kind, dst).await?;
+        Ok((Composition { kind, dst, subject: None }, placed))
     }
 
-    pub(super) fn reply_to(
-        &mut self,
+    pub(super) async fn reply_to(
+        &self,
         name: &message::Name,
         requester: Requester,
     ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
@@ -92,10 +90,9 @@ impl Bbs {
         };
         self.mark_read(name, requester);
         let subject = prefixed(&header.subject, "Re:");
-        let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into())?;
+        let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
             Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
-        self.composing = Some(composition.clone());
         Ok(Taken::Got((composition, placed)))
     }
 
@@ -123,7 +120,7 @@ impl Bbs {
         }
     }
 
-    fn placed(
+    async fn placed(
         &self,
         kind: message::Type,
         dst: message::Destination,
@@ -133,15 +130,10 @@ impl Bbs {
         else {
             return Ok((dst, None));
         };
-        let Some(home) = self.mail.profiles.home_bbs(&call)? else { return Ok((dst, None)) };
+        let Some(home) = self.mail.profiles.home_bbs(&call).await? else { return Ok((dst, None)) };
         let placed = Placed { at: home.value, from: home.source };
         let to = to.clone();
         Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
-    }
-
-    /// Take the composition that SEND began.
-    pub(super) fn take_composition(&mut self) -> Option<Composition> {
-        self.composing.take()
     }
 
     pub(super) fn store(
@@ -180,8 +172,8 @@ impl Bbs {
     }
 
     /// Retrieve the user's profile.
-    pub(super) fn profile(&self) -> Result<user::Profile, StoreError> {
-        let profile = self.mail.profiles.get(&self.user)?;
+    pub(super) async fn profile(&self) -> Result<user::Profile, StoreError> {
+        let profile = self.mail.profiles.get(&self.user).await?;
         Ok(profile.unwrap_or_else(|| user::Profile::new(&self.user, self.now())))
     }
 

@@ -16,12 +16,12 @@ const BROADCAST_LIMIT: usize = 100_000;
 /// The maximum age of a change that a broadcast includes.
 pub const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
 
-pub fn composed(
+pub async fn composed(
     wp: &Handle,
     max_age: SignedDuration,
     now: Timestamp,
 ) -> Result<Option<String>, StoreError> {
-    Ok(create_broadcast(wp.all_records()?.iter(), max_age, now))
+    Ok(create_broadcast(wp.all_records().await?.iter(), max_age, now))
 }
 
 fn said_or_unknown(text: &str) -> &str {
