@@ -158,6 +158,18 @@ mod tests {
         }
     }
 
+    struct Refusing;
+
+    #[tonic::async_trait]
+    impl Station for Refusing {
+        async fn started(
+            &self,
+            _: Request<v1::StartedRequest>,
+        ) -> Result<Response<v1::StartedReply>, Status> {
+            Err(Status::unavailable("the station is shutting down"))
+        }
+    }
+
     fn router() -> Router {
         Server::builder().add_service(StationServer::new(Started))
     }
@@ -182,6 +194,44 @@ mod tests {
         let stream = serving::over_a_pair("station", router);
         let calls = Calls::over("station-calls", stream, WITHIN).unwrap();
         assert_eq!(when_started(&calls).unwrap(), STARTED);
+    }
+
+    fn failed(error: &Error) -> StoreError {
+        StoreError::Userd(error.to_string())
+    }
+
+    fn station(router: fn() -> Router) -> Service<StationClient<Channel>> {
+        let stream = serving::over_a_pair("station", router);
+        let calls = Calls::over("station-calls", stream, WITHIN).unwrap();
+        let client = StationClient::new(calls.channel());
+        Service::new(calls, client, failed)
+    }
+
+    #[test]
+    fn a_call_to_a_service_returns_the_message_it_replies_with() {
+        let station = station(router);
+        let asked = v1::StartedRequest {};
+        let reply = station.run(|mut client| async move { client.started(asked).await });
+        assert_eq!(reply.unwrap(), STARTED);
+    }
+
+    #[tokio::test]
+    async fn a_call_to_a_service_can_be_awaited() {
+        let station = station(router);
+        let asked = v1::StartedRequest {};
+        let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
+        assert_eq!(reply.unwrap(), STARTED);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_a_service_refuses_is_the_error_that_its_client_makes_of_it() {
+        let refusing = || Server::builder().add_service(StationServer::new(Refusing));
+        let station = station(refusing);
+        let asked = v1::StartedRequest {};
+        let ran = station.run(|mut client| async move { client.started(asked).await });
+        assert_eq!(ran.unwrap_err().to_string(), "userd: the station is shutting down");
+        let awaited = station.ask(|mut client| async move { client.started(asked).await }).await;
+        assert_eq!(awaited.unwrap_err().to_string(), "userd: the station is shutting down");
     }
 
     #[test]
