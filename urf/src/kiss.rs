@@ -151,7 +151,6 @@ mod tests {
     mod properties {
         use super::*;
         use proptest::collection::vec;
-        use proptest::prelude::*;
         use tokio_util::codec::Decoder;
 
         fn kiss(raw: &[u8]) -> Result<Vec<u8>, ()> {
