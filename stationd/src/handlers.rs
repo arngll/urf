@@ -20,12 +20,12 @@ use urf::station;
 use urf::telemetry::TelemetryConfig;
 use urf_config::destinations::{Destinations, Listening, Service};
 use urf_config::listener::{self, Serves};
-use urf_config::services::{self, Bindings, Destination, ServicesConfig, TcpBinding, TlsConfig};
+use urf_config::services::{Bindings, Destination, ServicesConfig, TcpBinding, TlsConfig};
 use urf_config::{Config, Transmit};
 
 use crate::command::{self, Process};
 use crate::host_key;
-use crate::listening::Error;
+use crate::listening::{Error, load};
 
 const ENDS_WITHIN: Duration = Duration::from_secs(12);
 
@@ -153,13 +153,7 @@ impl Listener {
         programs: &Path,
         certificate: Option<&TlsConfig>,
     ) -> Result<Self, Error> {
-        let files = match &binding.tls {
-            None => None,
-            Some(services::Tls::Own(own)) => Some(own),
-            Some(services::Tls::Station) => {
-                Some(certificate.ok_or(Error::NoStationCertificate(binding.addr))?)
-            }
-        };
+        let files = internet_utils::tls::presented(&binding, certificate)?;
         Ok(Self {
             name,
             protocol,
@@ -171,10 +165,10 @@ impl Listener {
     }
 
     fn presentable(&self) -> Result<(), Error> {
-        let Some(Tls { files, .. }) = &self.tls else { return Ok(()) };
-        internet_utils::tls::load_from_pem(&files.cert, &files.key)
-            .map(|_| ())
-            .map_err(|e| Error::Tls { addr: self.addr, why: e.to_string() })
+        if let Some(Tls { files, .. }) = &self.tls {
+            load(self.addr, files)?;
+        }
+        Ok(())
     }
 }
 

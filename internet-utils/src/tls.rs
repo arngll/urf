@@ -7,6 +7,7 @@
 //! [`tokio_rustls::TlsAcceptor`] is cloneable and shared across all servers.
 
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
-use urf_config::services::TlsConfig;
+use urf_config::services::{self, TcpBinding, TlsConfig};
 
 /// Errors arising from TLS configuration.
 #[derive(Debug, thiserror::Error)]
@@ -191,6 +192,21 @@ pub fn files(tls: Option<&urf_config::Tls>, directory: &Path) -> Option<TlsConfi
             TlsConfig { cert: directory.join("tls-cert.pem"), key: directory.join("tls-key.pem") }
         }
     })
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}: tls asks for the station's certificate, and the station has none")]
+pub struct NoStationCertificate(SocketAddr);
+
+pub fn presented<'a>(
+    binding: &'a TcpBinding,
+    station: Option<&'a TlsConfig>,
+) -> Result<Option<&'a TlsConfig>, NoStationCertificate> {
+    match &binding.tls {
+        None => Ok(None),
+        Some(services::Tls::Own(own)) => Ok(Some(own)),
+        Some(services::Tls::Station) => station.map(Some).ok_or(NoStationCertificate(binding.addr)),
+    }
 }
 
 pub fn certificate(

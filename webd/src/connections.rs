@@ -23,12 +23,11 @@ use tower::ServiceBuilder;
 use tower_http::timeout::RequestBodyTimeoutLayer;
 
 use internet_utils::serve;
-use internet_utils::tls::{self, HandshakeError, TlsError, TlsState};
+use internet_utils::tls::{self, HandshakeError, NoStationCertificate, TlsError, TlsState};
 use internet_utils::web::{NotAScheme, Scheme};
 use urf::handover::Record;
 use urf::service::passing::Passed;
 use urf_config::Config;
-use urf_config::services::Tls;
 
 use in_flight::InFlight;
 
@@ -47,8 +46,8 @@ const HTTP1: &[u8] = b"http/1.1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CertificateError {
-    #[error("{0}: tls asks for the station's certificate, and the station has none")]
-    NoStationCertificate(SocketAddr),
+    #[error(transparent)]
+    NoStationCertificate(#[from] NoStationCertificate),
     #[error("the certificate for {address}")]
     Unreadable { address: SocketAddr, source: TlsError },
 }
@@ -66,21 +65,16 @@ impl Certificates {
     pub fn load(config: &Config) -> Result<Self, CertificateError> {
         let station = tls::files(config.tls.as_ref(), &config.storage.socket_dir());
         let http = config.services.as_ref().and_then(|services| services.http.as_ref());
-        http.into_iter()
-            .flat_map(|http| http.tcp.iter())
-            .filter_map(|binding| Some((binding.addr, binding.tls.as_ref()?)))
-            .map(|(address, tls)| {
-                let files = match tls {
-                    Tls::Own(own) => own,
-                    Tls::Station => {
-                        station.as_ref().ok_or(CertificateError::NoStationCertificate(address))?
-                    }
-                };
+        let mut certificates = Vec::new();
+        for binding in http.into_iter().flat_map(|http| http.tcp.iter()) {
+            let address = binding.addr;
+            if let Some(files) = tls::presented(binding, station.as_ref())? {
                 let presented = tls::load_from_pem(&files.cert, &files.key)
                     .map_err(|source| CertificateError::Unreadable { address, source })?;
-                Ok((address, presented))
-            })
-            .collect()
+                certificates.push((address, presented));
+            }
+        }
+        Ok(certificates.into_iter().collect())
     }
 }
 

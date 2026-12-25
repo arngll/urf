@@ -436,12 +436,11 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         chatd,
     ));
 
-    let tls = certificate
-        .as_ref()
-        .map(|files| internet_utils::tls::load_from_pem(&files.cert, &files.key))
-        .transpose()
-        .context("TLS configuration error")?;
-    let listening = Listening { tls, cancel: arriving.clone() };
+    if let Some(files) = &certificate {
+        internet_utils::tls::load_from_pem(&files.cert, &files.key)
+            .context("TLS configuration error")?;
+    }
+    let listening = Listening { certificate, cancel: arriving.clone() };
     let mut listeners = Listeners::default();
     if let Some(packetd) = &packetd {
         packetd.listen(router);
