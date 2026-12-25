@@ -36,11 +36,11 @@ service Accounts {
 
 service Profiles {
   rpc Get(GetProfileRequest) returns (GetProfileReply);
-  rpc GetOrCreate(GetOrCreateProfileRequest) returns (GetOrCreateProfileReply);
-  rpc Put(PutProfileRequest) returns (PutProfileReply);
+  rpc Change(ChangeProfileRequest) returns (ChangeProfileReply);
   rpc RecordLogin(RecordLoginRequest) returns (RecordLoginReply);
   rpc List(ListProfilesRequest) returns (ListProfilesReply);
   rpc Count(CountProfilesRequest) returns (CountProfilesReply);
+  rpc FindKnown(FindKnownRequest) returns (FindKnownReply);
   rpc KnownBy(KnownByRequest) returns (KnownByReply);
 }
 
@@ -332,20 +332,16 @@ message GetProfileReply {
   optional Profile profile = 1;
 }
 
-message GetOrCreateProfileRequest {
+message ChangeProfileRequest {
   string callsign = 1;
-  google.protobuf.Timestamp now = 2;
+  optional string name = 2;
+  optional string homebbs = 3;
+  optional string qth = 4;
+  optional string zip = 5;
+  optional uint32 page_length = 6;
 }
 
-message GetOrCreateProfileReply {
-  Profile profile = 1;
-}
-
-message PutProfileRequest {
-  Profile profile = 1;
-}
-
-message PutProfileReply {}
+message ChangeProfileReply {}
 
 message RecordLoginRequest {
   string callsign = 1;
@@ -366,6 +362,14 @@ message CountProfilesReply {
   uint64 count = 1;
 }
 
+message FindKnownRequest {
+  string callsign = 1;
+}
+
+message FindKnownReply {
+  optional Known known = 1;
+}
+
 message KnownByRequest {
   oneof query {
     string homebbs = 1;
@@ -384,13 +388,17 @@ enum Source {
   SOURCE_WHITE_PAGES = 2;
 }
 
+message Said {
+  string value = 1;
+  Source source = 2;
+}
+
 message Known {
   string callsign = 1;
-  string name = 2;
-  string homebbs = 3;
-  string qth = 4;
-  string zip = 5;
-  Source source = 6;
+  optional Said name = 2;
+  optional Said homebbs = 3;
+  optional Said qth = 4;
+  optional Said zip = 5;
 }
 
 enum Authority {

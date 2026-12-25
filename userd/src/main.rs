@@ -4,6 +4,7 @@ use anyhow::Context as _;
 
 use urf::service::Service;
 use urf::types::station;
+use urf::types::time::Clock;
 use userd::command::{self, Command};
 use userd::config::Config;
 use userd::store::Stores;
@@ -41,7 +42,7 @@ async fn serve() -> anyhow::Result<()> {
     let stores = Stores::open(&storage)
         .with_context(|| format!("cannot open the stores in {}", storage.display()))?;
     log::info!("userd is up; its stores are in {}", storage.display());
-    service.serve(userd::router(stores, password_hash)).await?;
+    service.serve(userd::router(stores, password_hash, Clock::system())).await?;
     Ok(())
 }
 

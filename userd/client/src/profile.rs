@@ -5,8 +5,8 @@ use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
 use urf::store::StoreError;
-use urf::types::user::{Known, Profile, Query};
-use urf::types::{message, station};
+use urf::types::station;
+use urf::types::user::{Change, Known, Profile, Query};
 use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 
@@ -42,23 +42,9 @@ impl Handle {
         wp::Handle::new(self.calls.clone())
     }
 
-    pub fn put(&self, profile: &Profile) -> Result<(), StoreError> {
-        let request = v1::PutProfileRequest { profile: Some(wire::profile(profile)) };
-        self.profiles(|mut client| async move { client.put(request).await }).map(drop)
-    }
-
-    pub fn get_or_create(
-        &self,
-        operator: &station::Callsign,
-        now: Timestamp,
-    ) -> Result<Profile, StoreError> {
-        let request = v1::GetOrCreateProfileRequest {
-            callsign: operator.to_string(),
-            now: Some(wire::timestamp(now)),
-        };
-        let reply =
-            self.profiles(|mut client| async move { client.get_or_create(request).await })?;
-        wire::required_profile(reply.profile).map_err(|malformed| wire::unreadable(&malformed))
+    pub fn change(&self, operator: &station::Callsign, change: &Change) -> Result<(), StoreError> {
+        let request = wire::change(operator, change);
+        self.profiles(|mut client| async move { client.change(request).await }).map(drop)
     }
 
     pub fn record_login(
@@ -96,11 +82,14 @@ impl Handle {
         profiles.map_err(|malformed| wire::unreadable(&malformed))
     }
 
-    pub fn lookup_homebbs(
-        &self,
-        operator: &station::Callsign,
-    ) -> Result<Option<message::At>, StoreError> {
-        Ok(self.get(operator)?.and_then(|profile| profile.homebbs))
+    pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
+        let request = v1::FindKnownRequest { callsign: operator.to_string() };
+        let reply = self.profiles(|mut client| async move { client.find_known(request).await })?;
+        reply
+            .known
+            .map(wire::read_known)
+            .transpose()
+            .map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub fn known_by(&self, query: &Query) -> Result<Vec<Known>, StoreError> {

@@ -6,6 +6,7 @@ use tonic::transport::server::Router;
 use urf::service::well_formed;
 use urf::store::StoreError;
 use urf::types::station;
+use urf::types::time::Clock;
 use user_api::v1::accounts_server::AccountsServer;
 use user_api::v1::profiles_server::ProfilesServer;
 use user_api::v1::sessions_server::SessionsServer;
@@ -24,16 +25,21 @@ mod white_pages;
 #[cfg(test)]
 mod tests;
 
-pub fn router(stores: Stores, password_hash: Params) -> Router {
-    router_over(Local::new(stores.identity.clone()), stores, password_hash)
+pub fn router(stores: Stores, password_hash: Params, clock: Clock) -> Router {
+    router_over(Local::new(stores.identity.clone()), stores, password_hash, clock)
 }
 
-pub(crate) fn router_over(identity: Local, stores: Stores, password_hash: Params) -> Router {
+pub(crate) fn router_over(
+    identity: Local,
+    stores: Stores,
+    password_hash: Params,
+    clock: Clock,
+) -> Router {
     let Stores { identity: _, profiles, wp, numbers } = stores;
     Server::builder()
         .add_service(SessionsServer::new(Sessions { table: Table::spawn(numbers) }))
         .add_service(AccountsServer::new(accounts::Accounts { identity, password_hash }))
-        .add_service(ProfilesServer::new(profiles::Profiles { store: profiles }))
+        .add_service(ProfilesServer::new(profiles::Profiles { store: profiles, clock }))
         .add_service(WhitePagesServer::new(white_pages::WhitePages { store: wp }))
 }
 

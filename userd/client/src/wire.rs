@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use urf::calls;
 use urf::store::StoreError;
-use urf::types::user::{Known, Profile, Query, Source};
+use urf::types::user::{Change, Known, Profile, Query, Said, Source};
 use urf::types::wp::{Record, Type, UpdateInfo};
 use urf::types::{message, station, time};
 use urf::wire::{Malformed, moment};
@@ -181,9 +181,25 @@ pub(crate) fn read_profile(profile: v1::Profile) -> Result<Profile, Malformed> {
     })
 }
 
-pub fn required_profile(profile: Option<v1::Profile>) -> Result<Profile, Malformed> {
-    let profile = profile.ok_or_else(|| Malformed::absent("profile"))?;
-    read_profile(profile).map_err(|e| e.within("profile"))
+pub(crate) fn change(operator: &station::Callsign, change: &Change) -> v1::ChangeProfileRequest {
+    v1::ChangeProfileRequest {
+        callsign: operator.to_string(),
+        name: change.name.clone(),
+        homebbs: change.homebbs.as_ref().map(|home| at(home.as_ref())),
+        qth: change.qth.clone(),
+        zip: change.zip.clone(),
+        page_length: change.page_len.map(u32::from),
+    }
+}
+
+pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malformed> {
+    Ok(Change {
+        name: request.name,
+        homebbs: request.homebbs.map(|text| read_home(&text)).transpose()?,
+        qth: request.qth,
+        zip: request.zip,
+        page_len: request.page_length.map(|n| read_u16("page_length", n)).transpose()?,
+    })
 }
 
 pub(crate) fn query(query: &Query) -> v1::known_by_request::Query {
@@ -204,34 +220,49 @@ pub fn read_query(query: Option<v1::known_by_request::Query>) -> Result<Query, M
     }
 }
 
-pub fn known(known: &Known) -> v1::Known {
-    let source = match known.source {
+fn said(said: &Said<String>) -> v1::Said {
+    let source = match said.source {
         Source::Profile => v1::Source::Profile,
         Source::WhitePages => v1::Source::WhitePages,
     };
+    v1::Said { value: said.value.clone(), source: source.into() }
+}
+
+fn read_said(field: &str, said: Option<v1::Said>) -> Result<Option<Said<String>>, Malformed> {
+    let Some(said) = said else { return Ok(None) };
+    let source = match said.source() {
+        v1::Source::Unspecified => return Err(Malformed::absent("source").within(field)),
+        v1::Source::Profile => Source::Profile,
+        v1::Source::WhitePages => Source::WhitePages,
+    };
+    Ok(Some(Said { value: said.value, source }))
+}
+
+pub fn known(known: &Known) -> v1::Known {
+    let homebbs = known
+        .homebbs
+        .as_ref()
+        .map(|home| Said { value: home.value.to_string(), source: home.source });
     v1::Known {
         callsign: known.call.to_string(),
-        name: known.name.clone(),
-        homebbs: at(known.homebbs.as_ref()),
-        qth: known.qth.clone(),
-        zip: known.zip.clone(),
-        source: source.into(),
+        name: known.name.as_ref().map(said),
+        homebbs: homebbs.as_ref().map(said),
+        qth: known.qth.as_ref().map(said),
+        zip: known.zip.as_ref().map(said),
     }
 }
 
 pub(crate) fn read_known(known: v1::Known) -> Result<Known, Malformed> {
-    let source = match known.source() {
-        v1::Source::Unspecified => return Err(Malformed::absent("source")),
-        v1::Source::Profile => Source::Profile,
-        v1::Source::WhitePages => Source::WhitePages,
+    let homebbs = match read_said("homebbs", known.homebbs)? {
+        Some(Said { value, source }) => Some(Said { value: read_at("homebbs", &value)?, source }),
+        None => None,
     };
     Ok(Known {
         call: read_callsign("callsign", &known.callsign)?,
-        name: known.name,
-        homebbs: read_home(&known.homebbs)?,
-        qth: known.qth,
-        zip: known.zip,
-        source,
+        name: read_said("name", known.name)?,
+        homebbs,
+        qth: read_said("qth", known.qth)?,
+        zip: read_said("zip", known.zip)?,
     })
 }
 

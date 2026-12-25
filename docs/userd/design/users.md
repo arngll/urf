@@ -55,8 +55,9 @@ hash has a password, and a row with a salt and verifier can answer SRP.
 `profiles_node.db` holds the profiles and the White Pages, and one number
 from which the sessions are numbered ([sessions](sessions.md), "When
 userd restarts").  The profiles and the White Pages are in one file
-because the sysop's searches by home BBS and postal code read both.  How
-a White Pages record is updated and promoted is described in
+because a user's change is written to both in one transaction, and what
+is known of a callsign is read from both.  How a White Pages record is
+updated and promoted is described in
 [white-pages](../../ubbnode/design/white-pages.md).
 
 A profile has the user's name, home BBS, location and postal code,
@@ -119,12 +120,43 @@ user's authorized keys, one to a line, as OpenSSH writes them.
 
 ### Profiles
 
-`Get` answers with a user's profile, if there is one.  `GetOrCreate`
-makes a new one if there is none, and `Put` replaces the whole profile.
-`RecordLogin` notes the time of a connection and counts it.  `List` and
-`Count` cover every profile.  `KnownBy` finds the stations whose home
-BBS has a given name, lies in a given area, or is in a given postal
-code, and looks in the profiles and the White Pages together.
+`Get` answers with a user's profile, if there is one.  `RecordLogin`
+notes the time of a connection and counts it.  `List` and `Count` cover
+every profile.
+
+`Change` changes one user's profile.  The request gives any of the name,
+the home BBS, the location, the postal code and the page length, and
+`userd` leaves the fields that are not given as they are.  A field given
+as empty is cleared, which is not the same as a field left out.  If the
+user has no profile, `userd` makes one.  No program reads a profile,
+edits it and writes it back, so two sessions that change different
+fields at the same time both keep their change.
+
+`userd` also offers the change to the user's White Pages record as
+something the user said, dated by `userd`'s own clock.  The record takes
+it by the rules in [white-pages](../../ubbnode/design/white-pages.md).
+What the user says replaces both copies of a field, a field given as
+empty leaves the record's field alone, and a record that is newer than
+the change refuses it and only counts the sighting.  The White Pages
+have no page length, so a change that gives nothing else is not offered
+to them.  The profile and the record are written in one transaction.  If
+the record cannot be read or written, the profile does not change
+either, and the request fails.
+
+`FindKnown` answers what the station knows of one callsign: the name,
+the home BBS, the location and the postal code.  Each field comes from
+the user's own profile if the profile has it, and otherwise from the
+White Pages, and the answer says for each which of the two it was.  A
+field that neither has is absent, and a callsign of which neither says
+anything has no answer.  For example, if KZ2X has given a name and no
+home BBS, and the White Pages have heard that KZ2X's home BBS is W1AW,
+the answer is the name from the profile and W1AW from the White Pages.
+
+`KnownBy` finds the stations whose home BBS has a given name, lies in a
+given area, or is in a given postal code.  It searches the answers that
+`FindKnown` would give, so a station whose profile names one home BBS is
+not found under another that the White Pages have for it.  In the store,
+both requests select from the same query over the two tables.
 
 ### WhitePages
 

@@ -153,7 +153,7 @@ fn do_all_records(conn: &Reader<'_>) -> Result<Vec<wp::Record>, StoreError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_update(
+pub(in crate::store) fn do_update(
     conn: &Transaction<'_>,
     call: station::Callsign,
     wp_type: wp::Type,

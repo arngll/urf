@@ -2,6 +2,7 @@
 
 use tonic::{Request, Response, Status};
 use urf::service::well_formed;
+use urf::types::time::Clock;
 use urf::wire::moment;
 use user_api::v1;
 use userd_client::wire;
@@ -11,6 +12,7 @@ use crate::store::profile::Handle;
 
 pub(super) struct Profiles {
     pub(super) store: Handle,
+    pub(super) clock: Clock,
 }
 
 #[tonic::async_trait]
@@ -24,25 +26,16 @@ impl v1::profiles_server::Profiles for Profiles {
         Ok(Response::new(v1::GetProfileReply { profile: profile.as_ref().map(wire::profile) }))
     }
 
-    async fn get_or_create(
+    async fn change(
         &self,
-        request: Request<v1::GetOrCreateProfileRequest>,
-    ) -> Result<Response<v1::GetOrCreateProfileReply>, Status> {
-        let v1::GetOrCreateProfileRequest { callsign: operator, now } = request.into_inner();
-        let operator = callsign(&operator)?;
-        let now = well_formed(moment("now", now))?;
-        let profile = asked(&self.store, move |store| store.get_or_create(&operator, now)).await?;
-        let profile = Some(wire::profile(&profile));
-        Ok(Response::new(v1::GetOrCreateProfileReply { profile }))
-    }
-
-    async fn put(
-        &self,
-        request: Request<v1::PutProfileRequest>,
-    ) -> Result<Response<v1::PutProfileReply>, Status> {
-        let profile = well_formed(wire::required_profile(request.into_inner().profile))?;
-        asked(&self.store, move |store| store.put(profile)).await?;
-        Ok(Response::new(v1::PutProfileReply {}))
+        request: Request<v1::ChangeProfileRequest>,
+    ) -> Result<Response<v1::ChangeProfileReply>, Status> {
+        let request = request.into_inner();
+        let operator = callsign(&request.callsign)?;
+        let change = well_formed(wire::read_change(request))?;
+        let now = self.clock.now();
+        asked(&self.store, move |store| store.change(&operator, change, now)).await?;
+        Ok(Response::new(v1::ChangeProfileReply {}))
     }
 
     async fn record_login(
@@ -71,6 +64,15 @@ impl v1::profiles_server::Profiles for Profiles {
     ) -> Result<Response<v1::CountProfilesReply>, Status> {
         let count = asked(&self.store, Handle::profile_count).await?;
         Ok(Response::new(v1::CountProfilesReply { count: wire::count(count) }))
+    }
+
+    async fn find_known(
+        &self,
+        request: Request<v1::FindKnownRequest>,
+    ) -> Result<Response<v1::FindKnownReply>, Status> {
+        let operator = callsign(&request.into_inner().callsign)?;
+        let known = asked(&self.store, move |store| store.known(&operator)).await?;
+        Ok(Response::new(v1::FindKnownReply { known: known.as_ref().map(wire::known) }))
     }
 
     async fn known_by(

@@ -10,10 +10,9 @@ use urf::store::actor::Reader;
 use urf::store::column_usize;
 
 use urf::types::user;
+use urf::types::wp;
 
 use urf::types::message;
-
-use urf::types::netrom;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -24,6 +23,7 @@ use urf::store::parse_db_timestamp;
 use urf::types::user::Query;
 
 use crate::store::schema;
+use crate::store::wp::do_update;
 use urf::store::actor::DbActor;
 
 /// Handle to the SQLite profile store.
@@ -53,19 +53,14 @@ impl Handle {
 }
 
 impl Handle {
-    /// Insert or update a profile.
-    pub fn put(&self, profile: user::Profile) -> Result<(), StoreError> {
-        self.db.write(move |conn| upsert_profile(conn, &profile))
-    }
-
-    /// Retrieve the profile for `operator`, creating a default if absent.
-    pub fn get_or_create(
+    pub fn change(
         &self,
         operator: &station::Callsign,
+        change: user::Change,
         now: Timestamp,
-    ) -> Result<user::Profile, StoreError> {
+    ) -> Result<(), StoreError> {
         let operator = *operator;
-        self.db.write(move |conn| do_get_or_create(conn, &operator, now))
+        self.db.write(move |conn| do_change(conn, &operator, change, now))
     }
 
     /// Record a login event for `operator` (creates the profile if missing).
@@ -112,6 +107,11 @@ impl Handle {
         operator: &station::Callsign,
     ) -> Result<Option<message::At>, StoreError> {
         self.get(operator).map(|profile| profile.and_then(|profile| profile.homebbs))
+    }
+
+    pub fn known(&self, operator: &station::Callsign) -> Result<Option<user::Known>, StoreError> {
+        let operator = *operator;
+        self.db.read(move |conn| do_known(conn, &operator))
     }
 
     pub fn known_by(&self, query: &Query) -> Result<Vec<user::Known>, StoreError> {
@@ -200,49 +200,108 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
     Ok(())
 }
 
-fn clause<'a>(query: &'a Query, homebbs: &str, zip: &str) -> (String, &'a str) {
-    match query {
-        Query::HomeBbs(call) => {
-            (format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE ?1 || '.%')"), call.as_str())
-        }
-        Query::Area(area) => {
-            (format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE '%.' || ?1)"), area.as_str())
-        }
-        Query::Zip(code) => (format!("{zip} = ?1 COLLATE NOCASE"), code.as_str()),
+fn do_change(
+    conn: &Transaction<'_>,
+    operator: &station::Callsign,
+    change: user::Change,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let user::Change { name, homebbs, qth, zip, page_len } = change;
+    let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
+    let offered = wp::UpdateInfo {
+        name: name.clone(),
+        homebbs: homebbs.clone().flatten(),
+        qth: qth.clone(),
+        zip: zip.clone(),
+    };
+
+    let old = do_get_or_create(conn, operator, now)?;
+    let new = user::Profile {
+        name: name.unwrap_or(old.name),
+        homebbs: homebbs.unwrap_or(old.homebbs),
+        qth: qth.unwrap_or(old.qth),
+        zip: zip.unwrap_or(old.zip),
+        page_len: page_len.unwrap_or(old.page_len),
+        ..old
+    };
+    upsert_profile(conn, &new)?;
+    if anything_offered {
+        do_update(conn, *operator, wp::Type::User, &offered, now)?;
     }
+    Ok(())
+}
+
+const KNOWN: &str = "\
+    SELECT p.call AS call, \
+        iif(p.name = '', ifnull(w.name, ''), p.name) AS name, \
+        p.name = '' AS name_heard, \
+        iif(p.homebbs = '', \
+            ifnull(iif(w.first_homebbs = '', w.second_homebbs, w.first_homebbs), ''), \
+            p.homebbs) AS homebbs, \
+        p.homebbs = '' AS homebbs_heard, \
+        iif(p.qth = '', ifnull(w.first_qth, ''), p.qth) AS qth, \
+        p.qth = '' AS qth_heard, \
+        iif(p.zip = '', ifnull(w.first_zip, ''), p.zip) AS zip, \
+        p.zip = '' AS zip_heard \
+    FROM profiles p LEFT JOIN wp_records w ON w.callsign = p.call \
+    UNION ALL \
+    SELECT callsign, name, 1, iif(first_homebbs = '', second_homebbs, first_homebbs), 1, \
+        first_qth, 1, first_zip, 1 \
+    FROM wp_records WHERE callsign NOT IN (SELECT call FROM profiles)";
+
+fn do_known(
+    conn: &Reader<'_>,
+    operator: &station::Callsign,
+) -> rusqlite::Result<Option<user::Known>> {
+    let sql =
+        format!("SELECT * FROM ({KNOWN}) WHERE call = ?1 AND name || homebbs || qth || zip <> ''");
+    conn.prepare_cached(&sql)?.query_row(params![operator.as_str()], row_to_known).optional()
 }
 
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, StoreError> {
-    let (profiled, value) = clause(query, "homebbs", "zip");
-    let (heard, _) = clause(query, "first_homebbs", "first_zip");
-    let sql = format!(
-        "SELECT call, name, homebbs, qth, zip, 0 FROM profiles WHERE {profiled} \
-         UNION ALL \
-         SELECT callsign, name, first_homebbs, first_qth, first_zip, 1 FROM wp_records \
-         WHERE {heard} AND callsign NOT IN (SELECT call FROM profiles WHERE {profiled}) \
-         ORDER BY 1"
-    );
+    let (matches, value) = match query {
+        Query::HomeBbs(call) => {
+            ("(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?1 || '.%')", call.as_str())
+        }
+        Query::Area(area) => {
+            ("(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE '%.' || ?1)", area.as_str())
+        }
+        Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", code.as_str()),
+    };
+    let sql = format!("SELECT * FROM ({KNOWN}) WHERE {matches} ORDER BY call");
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(params![value], row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
-    let call: String = row.get(0)?;
+    let call: String = row.get("call")?;
     let call = station::Callsign::new(&call)
         .map_err(|e| urf::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
+    let homebbs = said(row, "homebbs", "homebbs_heard")?.and_then(|home| {
+        let value = message::At::new(&home.value)?;
+        Some(user::Said { value, source: home.source })
+    });
     Ok(user::Known {
         call,
-        name: row.get(1)?,
-        homebbs: message::At::new(&row.get::<_, String>(2)?),
-        qth: row.get(3)?,
-        zip: row.get(4)?,
-        source: if row.get::<_, bool>(5)? {
-            user::Source::WhitePages
-        } else {
-            user::Source::Profile
-        },
+        name: said(row, "name", "name_heard")?,
+        homebbs,
+        qth: said(row, "qth", "qth_heard")?,
+        zip: said(row, "zip", "zip_heard")?,
     })
+}
+
+fn said(
+    row: &rusqlite::Row<'_>,
+    field: &str,
+    heard: &str,
+) -> rusqlite::Result<Option<user::Said<String>>> {
+    let value: String = row.get(field)?;
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let source = if row.get(heard)? { user::Source::WhitePages } else { user::Source::Profile };
+    Ok(Some(user::Said { value, source }))
 }
 
 fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<user::Profile>, StoreError> {
@@ -251,28 +310,6 @@ fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<user::Profile>, StoreError> 
     let rows = stmt.query_map([], row_to_profile)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
-pub fn seed_station(
-    profiles: &Handle,
-    operator: &station::Callsign,
-    alias: Option<&netrom::Alias>,
-    locator: &str,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    let mut profile = profiles.get_or_create(operator, now)?;
-    if profile.name.is_empty()
-        && let Some(alias) = alias
-    {
-        profile.name = alias.to_string();
-    }
-    if profile.homebbs.is_none() {
-        profile.homebbs = Some(operator.into());
-    }
-    if profile.qth.is_empty() {
-        profile.qth = locator.to_owned();
-    }
-    profiles.put(profile)
 }
 
 #[cfg(test)]

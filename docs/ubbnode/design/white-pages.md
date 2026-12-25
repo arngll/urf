@@ -85,7 +85,8 @@ The station keeps White Pages of its own whatever that setting says.  It
 records the sender of a received message as seen, and learns from the R:
 lines where the sender and the BBSs the message passed are
 ([r-lines](../../messagesd/design/r-lines.md)).  It records a user's own name, home BBS, QTH
-and postal code.  Housekeeping promotes secondary copies, routing looks
+and postal code when the user or the sysop changes them in the user's
+profile ([users](../../userd/design/users.md)).  Housekeeping promotes secondary copies, routing looks
 up a home BBS, and the `WP` and `I` commands and the web page show the
 records.
 
@@ -121,9 +122,12 @@ database:
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.
 `userd::store::profile::Handle::white_pages` returns the White Pages
-handle on it.  An `I` lookup by home BBS, area or ZIP (`Bbs::known_by`)
-can therefore be one query: a `UNION ALL` of the matching profiles with
-the matching White Pages records, leaving out a record when a matching
-profile names the same station, in callsign order.  What a station said
-about itself in its profile is used in preference to what was heard
-about it.
+handle on it.  An `I` lookup, whether of a callsign (`Bbs::known`) or by
+home BBS, area or ZIP (`Bbs::known_by`), can therefore be one query over
+both tables.  The query makes one row for each station that has a
+profile or a record, and takes each field from the profile if the
+profile has it, and otherwise from the record's primary copy.  What a
+station said about itself in its profile is thus used in preference to
+what was heard about it, one field at a time.  A lookup of a callsign
+picks that station's row, and the other lookups pick the rows whose home
+BBS or postal code matches, in callsign order.

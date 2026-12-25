@@ -9,6 +9,8 @@ use rand::rngs::StdRng;
 use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
 use urf::station::testing::serving::{self, Listening};
+use urf::types::time::Clock;
+use urf::types::user::testing::NOW;
 use userd_client::Client;
 use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
@@ -20,6 +22,10 @@ pub fn password_hash() -> Params {
     Params::new(8, 1, 1, None).expect("the least work factor")
 }
 
+fn clock() -> Clock {
+    Clock::fixed(NOW)
+}
+
 fn opened(storage: &Path) -> Stores {
     Stores::open(storage).expect("the stores")
 }
@@ -29,7 +35,7 @@ fn in_memory() -> Stores {
 }
 
 pub fn router() -> Router {
-    crate::router(in_memory(), password_hash())
+    crate::router(in_memory(), password_hash(), clock())
 }
 
 pub fn sessions() -> Sessions {
@@ -63,7 +69,8 @@ pub fn simulated(seed: u64) -> Simulated {
     let identity = Local::with_rng(stores.identity.clone(), StdRng::seed_from_u64(seed));
     let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
     let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-    let router = crate::service::router_over(identity.clone(), stores.clone(), password_hash());
+    let router =
+        crate::service::router_over(identity.clone(), stores.clone(), password_hash(), clock());
     tokio::spawn(router.serve_with_incoming(incoming));
     Simulated {
         client: Client::over(serve(identity, stores)).expect("a client over the socket"),
@@ -83,13 +90,13 @@ pub fn socket() -> UnixStream {
 
 fn serve(identity: Local, stores: Stores) -> UnixStream {
     serving::over_a_pair("userd", move || {
-        crate::service::router_over(identity, stores, password_hash())
+        crate::service::router_over(identity, stores, password_hash(), clock())
     })
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
     let stores = opened(storage);
-    Listening::on("userd", listener, move || crate::router(stores, password_hash()))
+    Listening::on("userd", listener, move || crate::router(stores, password_hash(), clock()))
 }
 
 pub struct TestStation {

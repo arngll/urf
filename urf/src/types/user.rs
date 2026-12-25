@@ -42,10 +42,6 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn is_blank(&self) -> bool {
-        self.name.is_empty() && self.homebbs.is_none() && self.qth.is_empty() && self.zip.is_empty()
-    }
-
     /// Create a new profile with defaults.
     pub fn new(operator: &station::Callsign, now: Timestamp) -> Self {
         Self {
@@ -63,6 +59,15 @@ impl Profile {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub name: Option<String>,
+    pub homebbs: Option<Option<message::At>>,
+    pub qth: Option<String>,
+    pub zip: Option<String>,
+    pub page_len: Option<u16>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Query {
     HomeBbs(message::At),
@@ -73,10 +78,15 @@ pub enum Query {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
     pub call: station::Callsign,
-    pub name: String,
-    pub homebbs: Option<message::At>,
-    pub qth: String,
-    pub zip: String,
+    pub name: Option<Said<String>>,
+    pub homebbs: Option<Said<message::At>>,
+    pub qth: Option<Said<String>>,
+    pub zip: Option<Said<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said<T> {
+    pub value: T,
     pub source: Source,
 }
 
@@ -84,32 +94,6 @@ pub struct Known {
 pub enum Source {
     Profile,
     WhitePages,
-}
-
-impl From<Profile> for Known {
-    fn from(profile: Profile) -> Self {
-        Self {
-            call: profile.call,
-            name: profile.name,
-            homebbs: profile.homebbs,
-            qth: profile.qth,
-            zip: profile.zip,
-            source: Source::Profile,
-        }
-    }
-}
-
-impl From<crate::types::wp::Record> for Known {
-    fn from(record: crate::types::wp::Record) -> Self {
-        Self {
-            call: record.callsign,
-            name: record.name,
-            homebbs: record.first_homebbs,
-            qth: record.first_qth,
-            zip: record.first_zip,
-            source: Source::WhitePages,
-        }
-    }
 }
 
 #[cfg(any(test, feature = "test-util"))]
