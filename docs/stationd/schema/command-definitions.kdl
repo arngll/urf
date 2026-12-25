@@ -2,7 +2,7 @@
 // language (kdl-org/kdl, SCHEMA-SPEC.md).  A definitions file is a
 // sequence of `command` nodes and `abbrev` nodes.
 //
-// Design: docs/design/command-definitions.md
+// Design: docs/ubbnode/design/command-definitions.md
 
 document {
     info {
