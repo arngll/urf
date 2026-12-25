@@ -18,6 +18,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 use urf::station::testing::{id, who};
 use urf::telemetry::testing::{keep_warnings, warnings_about};
+use userd::identity::totp::Secret;
+use userd::test_util::Served;
 use userd_client::auth::AuthService;
 
 use urf::rose;
@@ -309,8 +311,8 @@ fn said(responses: &[Response]) -> String {
 }
 
 async fn answered(ui: &mut TextUi, line: &str, state: &mut State) -> Vec<Response> {
-    let Some(token) = ui.to_collect() else { panic!("PASSWORD left no challenge to answer") };
-    ui.proving(line, state, token).await
+    let Some(asked) = ui.to_collect() else { panic!("PASSWORD left no challenge to answer") };
+    ui.proving(line, state, &asked).await
 }
 
 #[tokio::test]
@@ -329,7 +331,7 @@ const UNCHECKED: &str = "The station cannot check who you are right now. Call ag
 #[tokio::test(start_paused = true)]
 async fn a_caller_is_told_they_cannot_be_checked_when_no_challenge_comes_within_five_seconds() {
     keep_warnings();
-    let (users, _asked) = userd::test_util::client_withholding(&["Challenge"]);
+    let (users, _asked) = userd::test_util::client_withholding(&["Describe"]);
     let mut ui = make_ui_asking(users.auth);
     let mut state = test_state();
     state.id = id("G4KLX-7");
@@ -421,6 +423,107 @@ async fn a_line_that_is_no_proof_at_all_proves_nothing() {
 
     assert_eq!(said(&responses), "SRP FAIL\n");
     assert!(!state.proven.sysop());
+}
+
+fn has_secret(users: &Served, call: &str) {
+    let secret = Secret::from(*b"12345678901234567890");
+    users.stores.identity.set_totp(&who(call), &secret).unwrap();
+}
+
+async fn told(ui: &mut TextUi, line: &str, state: &mut State) -> String {
+    said(&ui.process_line(line, state).await)
+}
+
+#[tokio::test]
+async fn a_sysop_with_a_secret_is_asked_for_a_code_and_gets_the_commands_a_password_gets() {
+    let users = userd::test_util::served();
+    let auth = users.client.auth.clone();
+    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+
+    let mut by_password = make_ui_asking(auth.clone());
+    let mut state = test_state();
+    let before = told(&mut by_password, "?", &mut state).await;
+    let challenge = told(&mut by_password, "PASSWORD", &mut state).await;
+    let answer = prove(&challenge, "N7LEM", "hunter2");
+    answered(&mut by_password, &answer, &mut state).await;
+    let sysops = told(&mut by_password, "?", &mut state).await;
+    assert_ne!(sysops, before);
+
+    has_secret(&users, "N7LEM");
+    let mut by_code = make_ui_asking(auth);
+    let mut state = test_state();
+    assert_eq!(told(&mut by_code, "PASSWORD", &mut state).await, "TOTP\n");
+    assert_eq!(
+        answered(&mut by_code, "921300", &mut state).await,
+        [Response::Output("TOTP OK\n".into()), Response::Output("Ok\n".into())]
+    );
+    assert_eq!(state.proven, crate::session::Proven::Sysop);
+    assert_eq!(told(&mut by_code, "?", &mut state).await, sysops);
+}
+
+#[tokio::test]
+async fn a_code_proves_the_callsign_of_a_user_who_is_not_sysop_and_grants_nothing() {
+    let users = userd::test_util::served();
+    has_secret(&users, "N7LEM");
+    let mut ui = make_ui_asking(users.client.auth);
+    let mut state = test_state();
+    assert_eq!(told(&mut ui, "PASSWORD", &mut state).await, "TOTP\n");
+    let responses = answered(&mut ui, "921300", &mut state).await;
+    assert_eq!(responses, [Response::Output("TOTP OK\n".into())]);
+    assert_eq!(state.proven, crate::session::Proven::Callsign);
+}
+
+#[tokio::test]
+async fn a_code_that_was_used_proves_nothing_in_another_session() {
+    let users = userd::test_util::served();
+    has_secret(&users, "N7LEM");
+    let auth = users.client.auth;
+    let mut first = make_ui_asking(auth.clone());
+    let mut state = test_state();
+    first.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&answered(&mut first, "921300", &mut state).await), "TOTP OK\n");
+
+    let mut second = make_ui_asking(auth);
+    let mut state = test_state();
+    second.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&answered(&mut second, "921300", &mut state).await), "TOTP FAIL\n");
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_the_code_proves_nothing() {
+    let users = userd::test_util::served();
+    has_secret(&users, "N7LEM");
+    let mut ui = make_ui_asking(users.client.auth);
+    let mut state = test_state();
+    ui.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&answered(&mut ui, "136087", &mut state).await), "TOTP FAIL\n");
+    ui.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&answered(&mut ui, "hunter2", &mut state).await), "TOTP FAIL\n");
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
+    assert!(ui.to_collect().is_none());
+}
+
+#[tokio::test]
+async fn a_caller_is_told_they_cannot_be_checked_when_the_code_is_not_within_five_seconds() {
+    keep_warnings();
+    let users = userd::test_util::served_withholding(&["CheckCode"]);
+    has_secret(&users, "VK2DOT");
+    let mut ui = make_ui_asking(users.client.auth);
+    let mut state = test_state();
+    state.id = id("VK2DOT-4");
+    assert_eq!(told(&mut ui, "PASSWORD", &mut state).await, "TOTP\n");
+    tokio::time::pause();
+    let typed = Instant::now();
+    let responses = answered(&mut ui, "921300", &mut state).await;
+    assert_eq!(said(&responses), UNCHECKED);
+    assert_eq!(typed.elapsed().as_secs(), 5);
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
+    assert_eq!(
+        warnings_about("VK2DOT-4"),
+        ["VK2DOT-4 cannot be checked: userd did not answer within 5s"]
+    );
 }
 
 #[tokio::test]

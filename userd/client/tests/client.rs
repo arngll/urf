@@ -12,7 +12,8 @@ use urf::mail::{message, user, wp};
 use urf::station::testing::who;
 use urf::store::StoreError;
 use urf::transport::Protocol;
-use userd::test_util::{listening, served};
+use userd::identity::totp::Secret;
+use userd::test_util::{Served, listening, served};
 use userd_client::Client;
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::sessions::{Opened, Opening, Terminal};
@@ -102,6 +103,22 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     let (a_pub, m1, _) = answer(&challenge, "hunter3");
     assert_eq!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap(), None);
     assert_eq!(auth.challenge(&who("W1AW")).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_one_time_password_is_accepted_once_and_says_whether_the_caller_is_sysop() {
+    let Served { client: Client { auth, .. }, stores } = served();
+    assert!(!auth.describe(&who("K1ABC")).await.unwrap().has_totp);
+    assert_eq!(auth.check_code(&who("K1ABC"), "276857".parse().unwrap()).await.unwrap(), None);
+
+    stores.identity.set_totp(&who("K1ABC"), &Secret::from(*b"12345678901234567890")).unwrap();
+    assert!(auth.describe(&who("K1ABC")).await.unwrap().has_totp);
+    let checked =
+        async |code: &str| auth.check_code(&who("K1ABC"), code.parse().unwrap()).await.unwrap();
+    assert_eq!(checked("276857").await, Some(Login { sysop: false }));
+    assert_eq!(checked("276857").await, None);
+    auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
+    assert_eq!(checked("921300").await, Some(Login { sysop: true }));
 }
 
 #[tokio::test]
@@ -217,6 +234,7 @@ async fn nobody_gets_in(client: &Client) {
     let refused = [
         auth.log_in("TEST", &who("K1ABC"), "hunter2").await.map(drop),
         auth.challenge(&who("K1ABC")).await.map(drop),
+        auth.check_code(&who("K1ABC"), "921300".parse().unwrap()).await.map(drop),
         auth.describe(&who("K1ABC")).await.map(drop),
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),

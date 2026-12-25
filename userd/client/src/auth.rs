@@ -233,4 +233,17 @@ mod tests {
         assert_eq!("SYSOP".parse::<Role>().ok(), None);
         assert_eq!("operator".parse::<Role>().ok(), None);
     }
+
+    #[test]
+    fn a_code_is_six_digits_and_keeps_its_leading_zeros() {
+        assert_eq!("081804".parse::<Code>().unwrap().to_string(), "081804");
+        assert_eq!("000000".parse::<Code>().unwrap().to_string(), "000000");
+        assert_eq!(Code::of(1_094_081_804).to_string(), "081804");
+        assert_eq!("81804".parse::<Code>(), Err(NotACode));
+        assert_eq!("0081804".parse::<Code>(), Err(NotACode));
+        assert_eq!("081 804".parse::<Code>(), Err(NotACode));
+        assert_eq!("+81804".parse::<Code>(), Err(NotACode));
+        assert_eq!("08180x".parse::<Code>(), Err(NotACode));
+        assert_eq!("".parse::<Code>(), Err(NotACode));
+    }
 }

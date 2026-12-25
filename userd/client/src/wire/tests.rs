@@ -173,6 +173,18 @@ proptest! {
     }
 
     #[test]
+    fn every_code_reads_back_as_it_was(sent in (0u32..1_000_000).prop_map(Code::of)) {
+        prop_assert_eq!(read_code(&sent.to_string()), Ok(sent));
+    }
+
+    #[test]
+    fn any_text_is_a_code_or_is_refused(text in ".{0,8}") {
+        if let Ok(code) = read_code(&text) {
+            prop_assert_eq!(code.to_string(), text);
+        }
+    }
+
+    #[test]
     fn no_bytes_that_decode_panic_a_reader(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
         if let Ok(message) = v1::Profile::decode(bytes.as_slice()) {
             let _ = read_profile(message);

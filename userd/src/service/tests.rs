@@ -10,6 +10,7 @@ use urf::mail::wp::{Record, Type, UpdateInfo};
 use urf::station;
 use urf::station::testing::who;
 use urf::stationd::testing::serving::{Raw, raw, refused};
+use urf::time::Clock;
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;
@@ -19,14 +20,19 @@ use user_api::v1::white_pages_client::WhitePagesClient;
 use userd_client::srp;
 
 use super::accounts::Accounts;
+use crate::identity::totp::Secret;
 use crate::identity::{CHALLENGE_TTL, Local, store};
 use crate::test_util::{password_hash, socket};
 use userd_client::Client;
 use userd_client::auth::Role;
 
 fn accounts() -> Accounts {
-    let identity = Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1));
-    Accounts { identity, password_hash: password_hash() }
+    accounts_in(store::Handle::in_memory())
+}
+
+fn accounts_in(store: store::Handle) -> Accounts {
+    let identity = Local::with_rng(store, StdRng::seed_from_u64(1));
+    Accounts { identity, password_hash: password_hash(), clock: Clock::fixed(NOW) }
 }
 
 async fn has_password(accounts: &Accounts, callsign: &str, password: &str) {
@@ -143,6 +149,24 @@ async fn a_user_with_no_password_is_given_no_challenge() {
     assert_eq!(reply, v1::ChallengeReply { challenge: None });
 }
 
+#[tokio::test]
+async fn a_code_is_answered_once_with_the_roles_of_the_user_who_gave_it() {
+    let store = store::Handle::in_memory();
+    store.set_totp(&who("K1ABC"), &Secret::from(*b"12345678901234567890")).unwrap();
+    let accounts = accounts_in(store);
+    let sysop = v1::GrantRequest { callsign: "K1ABC".into(), role: v1::Role::Sysop.into() };
+    accounts.grant(Request::new(sysop)).await.unwrap();
+    let checked = async |callsign: &str, code: &str| {
+        let request = v1::CheckCodeRequest { callsign: callsign.into(), code: code.into() };
+        accounts.check_code(Request::new(request)).await.unwrap().into_inner().accepted
+    };
+    assert_eq!(checked("K1ABC", "136087").await, None, "the code of the step after the next");
+    assert_eq!(checked("W1AW", "921300").await, None, "W1AW has no secret");
+    let sysop = Some(v1::Accepted { roles: vec![v1::Role::Sysop as i32] });
+    assert_eq!(checked("K1ABC", "921300").await, sysop);
+    assert_eq!(checked("K1ABC", "921300").await, None, "a code is used once");
+}
+
 #[test]
 fn a_malformed_request_about_an_account_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
@@ -155,6 +179,13 @@ fn a_malformed_request_about_an_account_is_refused_with_the_field_at_fault() {
     assert_eq!(refused(runtime.block_on(accounts.challenge(request))), not_a_callsign);
     let request = v1::SetPasswordRequest { callsign: nobody(), password: "x".into() };
     assert_eq!(refused(runtime.block_on(accounts.set_password(request))), not_a_callsign);
+    let request = v1::CheckCodeRequest { callsign: nobody(), code: "921300".into() };
+    assert_eq!(refused(runtime.block_on(accounts.check_code(request))), not_a_callsign);
+    let request = v1::CheckCodeRequest { callsign: "KZ2X".into(), code: "92130".into() };
+    assert_eq!(
+        refused(runtime.block_on(accounts.check_code(request))),
+        "code: \"92130\" is not six digits"
+    );
     let request = v1::GrantRequest { callsign: "KZ2X".into(), role: 0 };
     assert_eq!(refused(runtime.block_on(accounts.grant(request))), "role: is absent");
     let request = v1::RevokeRequest { callsign: "KZ2X".into(), role: 9 };

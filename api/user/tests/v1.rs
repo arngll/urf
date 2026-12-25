@@ -108,6 +108,24 @@ fn a_challenge_is_answered_by_its_token_and_a_proof_has_a_key_only_when_there_is
 }
 
 #[test]
+fn a_code_is_sent_with_its_leading_zeros_and_is_answered_with_roles_or_with_nothing() {
+    assert_eq!(
+        v1::CheckCodeRequest { callsign: "KZ2X".into(), code: "081804".into() }.encode_to_vec(),
+        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 6, b'0', b'8', b'1', b'8', b'0', b'4']
+    );
+    let accepted =
+        v1::CheckCodeReply { accepted: Some(v1::Accepted { roles: vec![v1::Role::Sysop.into()] }) };
+    assert_eq!(accepted.encode_to_vec(), [0x0a, 3, 0x0a, 1, 1]);
+    assert_eq!(v1::CheckCodeReply { accepted: None }.encode_to_vec(), Vec::<u8>::new());
+}
+
+#[test]
+fn a_description_says_whether_the_user_has_a_totp_secret() {
+    let described = v1::DescribeReply { has_totp: true, ..v1::DescribeReply::default() };
+    assert_eq!(described.encode_to_vec(), [0x20, 1]);
+}
+
+#[test]
 fn a_profile_and_a_white_pages_record_keep_every_field() {
     round_trip(&v1::GetProfileReply {
         profile: Some(v1::Profile {

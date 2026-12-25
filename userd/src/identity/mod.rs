@@ -4,6 +4,7 @@
 
 pub mod local;
 pub mod store;
+pub mod totp;
 
 use rand::CryptoRng;
 

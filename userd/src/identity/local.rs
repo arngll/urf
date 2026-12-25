@@ -214,7 +214,9 @@ mod loom_models;
 mod tests {
     use super::*;
     use crate::identity::add_sysop;
+    use crate::identity::totp::Secret;
     use crate::test_util::password_hash;
+    use jiff::Timestamp;
 
     fn local() -> Local {
         Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1))
@@ -350,6 +352,87 @@ mod tests {
 
         tokio::time::advance(CHALLENGE_TTL).await;
         assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
+    }
+
+    const NOW: Timestamp = Timestamp::constant(1_111_111_111, 0);
+    const THIS_STEP: &str = "050471";
+    const NEXT_STEP: &str = "266759";
+
+    fn rfc_secret() -> Secret {
+        Secret::from(*b"12345678901234567890")
+    }
+
+    fn checked(local: &Local, call: &str, code: &str) -> Verified {
+        local.check_code(&who(call), code.parse().unwrap(), NOW).unwrap()
+    }
+
+    #[test]
+    fn a_code_proves_the_user_whose_secret_it_is_from_and_only_once() {
+        let local = local();
+        assert!(!local.has_totp(&who("K1ABC")).unwrap());
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed, "K1ABC has no secret");
+
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert!(local.has_totp(&who("k1abc")).unwrap());
+        assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
+        assert_eq!(checked(&local, "W1AW", THIS_STEP), Verified::Failed);
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed);
+
+        local.grant(&who("K1ABC"), Role::Sysop).unwrap();
+        assert_eq!(checked(&local, "K1ABC", NEXT_STEP), Verified::Authenticated { sysop: true });
+        assert_eq!(checked(&local, "K1ABC", NEXT_STEP), Verified::Failed);
+    }
+
+    #[test]
+    fn a_disabled_user_is_refused_and_their_code_is_not_used_up() {
+        let local = local();
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Disabled);
+        local.set_flags(&who("K1ABC"), Flags::empty()).unwrap();
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+    }
+
+    #[test]
+    fn a_new_secret_replaces_the_old_one_and_a_removed_one_proves_nothing() {
+        let local = local();
+        let replaced = Secret::random(&mut StdRng::seed_from_u64(5));
+        local.store.set_totp(&who("K1ABC"), &replaced).unwrap();
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(
+            checked(&local, "K1ABC", THIS_STEP),
+            Verified::Authenticated { sysop: false },
+            "no code of a new secret has been used"
+        );
+        local.store.remove_totp(&who("K1ABC")).unwrap();
+        assert!(!local.has_totp(&who("K1ABC")).unwrap());
+        assert_eq!(checked(&local, "K1ABC", NEXT_STEP), Verified::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_password_and_a_secret_are_set_and_cleared_apart() {
+        let local = local();
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert!(!local.has_password(&who("K1ABC")).unwrap());
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        local.set_password(&password_hash(), &who("K1ABC"), "").await.unwrap();
+        assert!(local.has_totp(&who("K1ABC")).unwrap());
+    }
+
+    #[test]
+    fn a_code_accepted_by_one_program_is_used_up_for_every_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let one = Local::new(store::Handle::open(&path).unwrap());
+        one.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&one, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        let two = Local::new(store::Handle::open(&path).unwrap());
+        assert_eq!(checked(&two, "K1ABC", THIS_STEP), Verified::Failed);
+        assert_eq!(checked(&two, "K1ABC", NEXT_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(checked(&one, "K1ABC", NEXT_STEP), Verified::Failed);
     }
 
     #[tokio::test]
