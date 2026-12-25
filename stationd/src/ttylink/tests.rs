@@ -13,7 +13,7 @@ use urf_config::services::Address;
 use urf_config::ttylink::{Operator, TtyLink};
 
 use super::{Call, Port};
-use stationd_session::tty::Terminal;
+use stationd_session::tty::{Terminal, attach};
 
 pub(super) fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()
@@ -142,6 +142,39 @@ async fn a_caller_hanging_up_tells_the_operator_and_frees_the_slot() {
     call.circuit.disconnect();
     operator.hears(b"*** N0CALL disconnected\r\n").await;
     let _next = answered(&port, &mut operator, "W1AW").await;
+}
+
+#[tokio::test]
+async fn the_operator_reads_the_line_a_caller_sent_just_before_hanging_up() {
+    let port = port(1);
+    let mut operator = operator(&port).await;
+    let (ours, theirs) = pair(32);
+    ours.send(Bytes::from_static(b"73\r")).await.unwrap();
+    ours.disconnect();
+    let attached = attach(theirs, radio());
+    attached.hung_up.cancelled().await;
+    let answered = port.slots.answer(attached.writer.clone()).await.unwrap();
+    let call = Call { caller: id("N0CALL"), protocol: Protocol::Ax25 };
+    port.talk(call, attached, answered).await;
+    let heard = "\x07*** TTY-Link call from N0CALL by AX.25 at 2026-10-16 18:05Z\r\n\
+                 73\r\n\
+                 *** N0CALL disconnected\r\n";
+    operator.hears(heard.as_bytes()).await;
+}
+
+#[tokio::test]
+async fn a_caller_reads_the_line_the_operator_sent_just_before_hanging_up() {
+    let port = port(1);
+    let (ours, theirs) = pair(32);
+    let mut end = End { circuit: ours, heard: Vec::new() };
+    let operator = port.open(theirs).await.unwrap();
+    let mut call = answered(&port, &mut end, "N0CALL").await;
+    end.types("73\r").await;
+    end.circuit.disconnect();
+    operator.attached.hung_up.cancelled().await;
+    operator.operate().await;
+    call.hears(b"73\r*** The operator has left.\r").await;
+    call.is_hung_up().await;
 }
 
 #[tokio::test]
