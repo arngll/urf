@@ -171,7 +171,7 @@ mod tests {
 
     use super::*;
 
-    use crate::calls::{Calls, Placed};
+    use crate::calls::{Calls, Placed, Transmit, sources};
     use crate::session::mock_io::MockIo;
     use crate::test_util::test_state;
     use urf::circuit::Circuit;
@@ -413,9 +413,15 @@ mod tests {
         let sessions = userd::test_util::sessions();
         let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
         let (answered, mut calls) = mpsc::channel(1);
-        let packet = urf::packetd::testing::Double::answering(answered).protocol();
-        let (from, src) = (id("KZ2X-7"), Ok(id("KZ2X-8")));
-        let calling = Calls::new(from, src, std::sync::Arc::new(packet), Some(opened.seat.clone()));
+        let packet = urf::packetd::testing::Double {
+            status: Some(urf::transport::Status::default()),
+            ..urf::packetd::testing::Double::answering(answered)
+        }
+        .protocol();
+        let from = id("KZ2X-7");
+        let sources = sources(from, Transmit::Proved, &std::collections::BTreeSet::new());
+        let seat = Some(opened.seat.clone());
+        let calling = Calls::new(from, sources, std::sync::Arc::new(packet), seat);
         let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
         let mut mode = GatewayMode::new(calling.place(to).await.unwrap());
         let _far = calls.recv().await.unwrap();

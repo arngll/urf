@@ -100,12 +100,14 @@ impl TestStation {
     /// Build [`Handles`](crate::session::mode::Handles)
     /// from this test station.
     pub(crate) fn handles(&self) -> crate::session::mode::Handles {
+        let own = std::collections::BTreeSet::new();
+        let sources = crate::calls::sources(self.my_id, crate::calls::Transmit::Proved, &own);
         crate::session::mode::Handles {
             packet: self.packet.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
-            calls: crate::calls::Calls::new(self.my_id, Ok(self.my_id), self.packet.clone(), None),
+            calls: crate::calls::Calls::new(self.my_id, sources, self.packet.clone(), None),
         }
     }
 
