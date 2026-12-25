@@ -196,7 +196,11 @@ impl urf::session::Router for Router {
     async fn route(&self, call: Box<dyn Ringing>) {
         let info = call.info().clone();
         let Some(id) = info.caller() else {
-            log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
+            log::warn!(
+                "{} called {}: no AX.25 address to run a session for",
+                info.remote,
+                info.local
+            );
             return;
         };
         let protocol = info.protocol;
