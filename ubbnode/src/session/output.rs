@@ -8,6 +8,8 @@ use std::time::Duration;
 use urf::circuit::{Outbound, Outgoing};
 use urf_term::{Error, Tty};
 
+use super::State;
+
 const POLL: Duration = Duration::from_millis(500);
 pub(super) const QUIET: Duration = Duration::from_millis(500);
 
@@ -15,6 +17,13 @@ enum Step {
     Moved,
     Taken,
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivered {
+    Yes,
+    Unknown,
+    Idle,
 }
 
 pub(crate) struct Output {
@@ -46,6 +55,23 @@ impl Output {
             Step::Unknown => {
                 self.settled = true;
                 std::future::pending().await
+            }
+        }
+    }
+
+    pub(crate) async fn delivered(mut self, state: &mut State) -> Delivered {
+        loop {
+            let idle_deadline = state.idle_deadline();
+            tokio::select! {
+                step = self.step() => match step {
+                    Step::Moved => state.touch(),
+                    Step::Taken => {
+                        state.touch();
+                        return Delivered::Yes;
+                    }
+                    Step::Unknown => return Delivered::Unknown,
+                },
+                () = tokio::time::sleep_until(idle_deadline) => return Delivered::Idle,
             }
         }
     }

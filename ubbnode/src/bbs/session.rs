@@ -62,13 +62,13 @@ impl Bbs {
         name: &message::Name,
         requester: Requester,
     ) -> Result<Read, Error> {
-        let read = self.mail.messages.read(name, requester).await?;
-        if matches!(read, Read::Message(_))
-            && let Err(e) = self.mail.messages.mark_shown(name, self.now(), requester).await
-        {
+        self.mail.messages.read(name, requester).await
+    }
+
+    pub(super) async fn mark_shown(&self, name: &message::Name, requester: Requester) {
+        if let Err(e) = self.mail.messages.mark_shown(name, self.now(), requester).await {
             log::warn!("marking message {name} read by {}: {e}", self.user);
         }
-        Ok(read)
     }
 
     /// Begin composing a message of the kind and to the destination that

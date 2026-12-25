@@ -456,6 +456,22 @@ the diagnostic is `*** [version]: gives a word, not a command`.
 **Print** renders the value, or the innermost diagnostic, then the
 prompt.  A command with no value prints nothing.
 
+`READ` returns the text of several messages, and Print sends them one at a
+time.  After each it waits until the text has reached the user, and only
+then asks `messagesd` to mark that message read and seen
+([messages](../../messagesd/design/messages.md)).  Over a circuit that
+`ubbnode` has, the text has reached the user when the user's station has
+acknowledged all of it, which is as near as the protocol comes to saying
+that it is on their screen.  In a session relayed by `telnet`, `ssh` or
+`webd` it is when that program has handed the text to the caller's
+connection.  If the circuit ends or the session goes idle before that, the
+message stays new, so a caller who loses the link in the third of forty
+messages finds the third and all after it still new on the next call.  The
+wait costs one exchange with the user's station for each message.  A
+message that `READ` could not show, because it is killed or belongs to
+someone else, is not marked, and neither is one that `READ` returned as the
+argument of another command.
+
 Each definition also produces a help entry, such as `L[IST]`, listed
 under its category with its `help` text.
 

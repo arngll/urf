@@ -77,6 +77,7 @@ struct Remote<I, O, C> {
     parent_edited_to: u64,
     received: u64,
     written: u64,
+    write_failed: bool,
 }
 
 impl<I, O, C> Remote<I, O, C>
@@ -156,7 +157,15 @@ where
     async fn write(&mut self, data: &[u8]) {
         if self.output.write_all(data).await.is_ok() && self.output.flush().await.is_ok() {
             self.written += u64::try_from(data.len()).unwrap_or(u64::MAX);
+        } else {
+            self.write_failed = true;
         }
+    }
+
+    async fn drain(&mut self) -> Result<(), Error> {
+        let flushed = self.output.flush().await;
+        self.control.drain(self.written).await?;
+        if self.write_failed || flushed.is_err() { Err(Error::Disconnected) } else { Ok(()) }
     }
 
     async fn change(&mut self, change: Change) {
@@ -183,9 +192,9 @@ where
             Cmd::SetMode(mode) => self.change(Change::Mode(mode)).await,
             Cmd::SetEcho(echo) => self.change(Change::Echo(echo)).await,
             Cmd::Flush(done) => {
-                let _ = self.output.flush().await;
-                let _ = self.control.drain(self.written).await;
-                let _ = done.send(());
+                if self.drain().await.is_ok() {
+                    let _ = done.send(());
+                }
             }
             Cmd::Apply(change, done) => {
                 self.change(change).await;
@@ -269,6 +278,7 @@ where
         parent_edited_to: 0,
         received: 0,
         written: 0,
+        write_failed: false,
     };
     tokio::spawn(remote.run(cmd_rx, read_rx));
     Tty::new(TtyReader { cmd_tx: cmd_tx.clone(), read_tx, pending: None }, TtyWriter { cmd_tx })

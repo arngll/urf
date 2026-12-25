@@ -31,7 +31,7 @@ use userd_client::sessions::{Seat, Sessions};
 use urf_term::Tty;
 
 use crate::bbs::Composition;
-pub(crate) use output::Output;
+pub(crate) use output::{Delivered, Output};
 
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///

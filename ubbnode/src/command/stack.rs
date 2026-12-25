@@ -24,6 +24,7 @@ use crate::definitions::Command;
 use crate::definitions::Diagnostic;
 use crate::definitions::HelpEntry;
 use crate::definitions::Invocation;
+use crate::definitions::Part;
 use crate::definitions::Value;
 use crate::definitions::ValueType;
 use crate::definitions::listing;
@@ -396,7 +397,7 @@ fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
         Ok(Evaluated { value, control }) => {
             let mut out = Vec::new();
             if let Some(value) = value {
-                out.push(Response::Output(printed(&value)));
+                out.extend(said(value));
             }
             match control {
                 Control::Stay => {}
@@ -407,6 +408,17 @@ fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
         }
         Err(shown) => vec![Response::Output(format!("{shown}\n"))],
     }
+}
+
+fn said(value: Value) -> Vec<Response> {
+    let Value::Parts(parts) = value else {
+        return vec![Response::Output(printed(&value))];
+    };
+    let said = |Part { text, message }| match message {
+        Some(name) => Response::Message(name, text),
+        None => Response::Output(text),
+    };
+    parts.into_iter().map(said).collect()
 }
 
 impl Defined for CommandStack {

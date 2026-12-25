@@ -54,6 +54,7 @@ use async_trait::async_trait;
 use commands::{BbsCommands, BbsContext};
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
+use urf_mail::message;
 
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -306,6 +307,10 @@ impl LineUi for TextUi {
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {
         Self::process_line(self, line, state).await
+    }
+
+    async fn shown(&mut self, name: &message::Name, state: &State) {
+        self.bbs.mark_shown(name, self.bbs.requester(state.proven)).await;
     }
 
     fn to_collect(&mut self) -> Option<Composer> {

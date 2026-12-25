@@ -124,7 +124,8 @@ are in `messagesd/src/store/message/permission.rs`:
   the body does not mark it.  The interface asks for the mark with
   `Mark`, once it has shown the message, because only the interface
   knows that it did: an IMAP client may fetch a body without reading it
-  (`BODY.PEEK`).
+  (`BODY.PEEK`), and a caller's link may fail with the text still on its
+  way.
 
 A refusal says which: there is no such message, the message is not this
 user's, or the message is not in a state the request applies to (already

@@ -18,6 +18,7 @@ use crate::command::eval::Evaluated;
 use crate::definitions::DateSpec;
 use crate::definitions::Diagnostic;
 use crate::definitions::Invocation;
+use crate::definitions::Part;
 use crate::definitions::Value;
 use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
@@ -28,7 +29,7 @@ use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::message::{
-    Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
+    Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
 use urf::station;
 use urf_mail::message;
@@ -504,24 +505,34 @@ pub(super) async fn chosen_all(
     Ok(all)
 }
 
-pub(super) async fn each_chosen<F>(
+pub(super) async fn each_chosen<F, P>(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
     one: impl Fn(message::Name) -> F,
 ) -> Result<Evaluated, Diagnostic>
 where
-    F: Future<Output = Result<String, Diagnostic>>,
+    F: Future<Output = Result<P, Diagnostic>>,
+    P: Into<Part>,
 {
     let chosen = chosen_all(bbs, which, requester).await?;
     if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
-    let mut out = String::new();
+    let mut parts = Vec::new();
     for name in chosen {
-        out.push_str(&one(name).await?);
+        add(&mut parts, one(name).await?.into());
     }
-    Ok(Evaluated::text(out))
+    Ok(Evaluated::value(Value::Parts(parts)))
+}
+
+fn add(parts: &mut Vec<Part>, part: Part) {
+    match parts.last_mut() {
+        Some(last) if last.message.is_none() && part.message.is_none() => {
+            last.text.push_str(&part.text);
+        }
+        _ => parts.push(part),
+    }
 }
 
 async fn reply(
@@ -689,7 +700,9 @@ impl BbsCommands {
             Self::Read { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     let read = bbs.read(&name, requester).await.map_err(|e| store_error(&e))?;
-                    Ok(format::format_message(&read))
+                    let text = format::format_message(&read);
+                    let shows_body = matches!(&read, Read::Message(read) if !read.header.killed);
+                    Ok(Part { text, message: shows_body.then_some(name) })
                 })
                 .await
             }

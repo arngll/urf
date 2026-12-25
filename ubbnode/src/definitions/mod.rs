@@ -61,6 +61,19 @@ pub(crate) enum Value {
     Area(message::TypedArea),
     Bool(bool),
     Command(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub text: String,
+    pub message: Option<message::Name>,
+}
+
+impl From<String> for Part {
+    fn from(text: String) -> Self {
+        Self { text, message: None }
+    }
 }
 
 /// What a value must satisfy beyond its type.
@@ -450,6 +463,7 @@ impl fmt::Display for Value {
             Self::Bool(true) => f.write_str("yes"),
             Self::Bool(false) => f.write_str("no"),
             Self::Command(name) => f.write_str(name),
+            Self::Parts(parts) => parts.iter().try_for_each(|part| f.write_str(&part.text)),
         }
     }
 }
@@ -460,7 +474,7 @@ impl Value {
         match self {
             Self::Int(_) => ValueType::Int,
             Self::Word(_) => ValueType::Word,
-            Self::Text(_) => ValueType::Text,
+            Self::Text(_) | Self::Parts(_) => ValueType::Text,
             Self::Station(_) => ValueType::Station,
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) | Self::Numbers(_) => ValueType::MsgList,
@@ -490,6 +504,7 @@ impl Value {
             Self::Numbers(numbers) => {
                 Self::MsgList(message::Selection::Numbered(vec![numbers.placed(current, user)]))
             }
+            Self::Parts(_) => Self::Text(self.to_string()),
             value => value,
         }
     }

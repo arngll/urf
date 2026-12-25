@@ -333,7 +333,8 @@ handles IO via the session's `Tty`.
 The node and the BBS are the two line-oriented modes, and one driver
 runs both: `command::line::LineMode<U: LineUi>`.  The driver writes the
 prompt, reads a line until the session is idle (when it sends `Timeout`
-and the session ends), sends each `Response`, says goodbye on
+and the session ends), sends each `Response`, tells the UI (`shown`) when a
+`Response::Message` has reached the user, says goodbye on
 `Response::Disconnect`, and collects further lines after a command that
 asked for them.  It says goodbye with the station ID that the node's
 prompt shows, so a session whose prompt is `N7LEM > ` ends with

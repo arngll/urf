@@ -3,8 +3,9 @@
 use async_trait::async_trait;
 
 use crate::command::stack::CommandStack;
-use crate::session::State;
 use crate::session::mode::{Leave, Mode, Next};
+use crate::session::{Delivered, State};
+use urf_mail::message;
 use urf_term::Tty;
 
 /// Responses produced by a text UI for the caller to handle.
@@ -12,6 +13,7 @@ use urf_term::Tty;
 pub(crate) enum Response {
     /// Text to send to the user.
     Output(String),
+    Message(message::Name, String),
     /// End the session (BYE / QUIT).
     Disconnect,
     /// Switch to another session mode.
@@ -41,6 +43,10 @@ pub(crate) trait LineUi: Send {
     fn prompt(&self, state: &State) -> String;
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response>;
+
+    async fn shown(&mut self, name: &message::Name, state: &State) {
+        let _ = (name, state);
+    }
 
     fn to_collect(&mut self) -> Option<Self::Collect>;
 
@@ -76,7 +82,7 @@ impl<U: LineUi> LineMode<U> {
     async fn say(
         &mut self,
         tty: &mut Tty,
-        state: &State,
+        state: &mut State,
         responses: Vec<Response>,
     ) -> Result<(), Option<Leave>> {
         for resp in responses {
@@ -84,6 +90,20 @@ impl<U: LineUi> LineMode<U> {
                 Response::Output(text) => {
                     if tty.send(&text).await.is_err() {
                         return Err(None);
+                    }
+                }
+                Response::Message(name, text) => {
+                    if tty.send(&text).await.is_err() {
+                        return Err(None);
+                    }
+                    match state.output(tty).delivered(state).await {
+                        Delivered::Yes => self.ui.shown(&name, state).await,
+                        Delivered::Unknown => log::debug!("line mode: {name} may not have arrived"),
+                        Delivered::Idle => {
+                            tty.timed_out().await;
+                            log::debug!("line mode: idle timeout while sending {name}");
+                            return Err(None);
+                        }
                     }
                 }
                 Response::Disconnect => {
