@@ -93,8 +93,9 @@ correctly.
 joins the reader to one demod thread.  The audio goes through a bounded
 channel that holds 4 chunks, which provides backpressure.  Each `Chunk` has
 its samples as an `Arc<[f32]>`, so the audio is not copied for each
-subscriber, and says whether the tracker was muted when it was read.  In
-the other direction the link has a flag, `data_detected`, which the demod
+subscriber, and says whether the tracker was muted when it was read.  The
+samples of a chunk read while it was muted are zeros (see "The channel's own
+transmission" below).  In the other direction the link has a flag, `data_detected`, which the demod
 thread sets after each chunk (see "Detecting data" below).
 
 **Demod threads** receive audio chunks from the reader, run the pipeline,
@@ -112,6 +113,35 @@ chunks it was sent and none is lost.  The loom model
 For each channel, `main.rs` opens the card's input and output once, with
 the widest channel count, and spawns one reader thread and one demod
 thread per modulation.
+
+### The channel's own transmission
+
+A radio may play its transmit audio back to the sound card while it
+transmits, and so may the card itself.  The demodulators would decode it, and
+packetd would receive the station's own frames as if another station had sent
+them.  On a half-duplex channel the reader therefore gives the demodulators
+silence in place of what it reads while the transmitter is keyed.
+
+The TX thread says that the transmitter is keyed with one flag, the one that
+mutes `DcdTracker` (see "Model" in [channel-access](channel-access.md)).  The
+reader reads it once for each chunk and uses the answer both for the tracker
+and for the chunk, so carrier detect and the demodulators cannot disagree
+about what was the channel's own.
+
+The demodulators get silence, and not nothing, because they count samples to
+tell whether two of them heard the same frame.  Decoding the audio and
+discarding the frames afterwards would leave the end of the transmission in
+the deframers, to be joined to what is heard next.  A closed squelch gives
+the demodulators the same silence, so it is nothing new to them.
+
+A full-duplex channel listens while it transmits, on another frequency, and
+reports every frame that it hears.
+
+Audio reaches the reader up to a period of the sound card after it was
+recorded.  The first chunk that is read after the radio has unkeyed can
+therefore still hold the end of the transmission.  That is normally TXTAIL,
+but on a card with a long period it could be a whole short frame, which would
+be reported.
 
 ### The period of the sound card
 
@@ -289,7 +319,7 @@ or the RF channel is otherwise busy."  DCD is therefore asserted
 whenever there is energy above the ambient level, whether or not it can
 be decoded, and whenever a demodulator detects data, whatever its level.
 The channel's own transmission never counts, because the tracker is muted
-while it lasts, and the demodulators forget what they heard of it.
+while it lasts, and the demodulators do not hear it.
 
 This definition is wider than that of C2a.1 in AX.25 2.2, where busy means
 "the detection of a valid modem synchronization sequence, HDLC Flags or HDLC
@@ -477,11 +507,10 @@ energy detection has none of this delay.  `slot-time` is 100 ms by default,
 which is longer.  With a slot shorter than about 80 ms, the channel can
 still read clear in the slot after a station has begun to transmit.
 
-The channel's own transmission reaches the demodulators as well.  After each
-chunk that was read while the tracker was muted, the demod thread has its
-receiver forget the transitions it has recorded.  Such a chunk is thus never
-reported as data, and the first transitions counted after the transmission
-are those of another station.
+After each chunk that was read while the tracker was muted, the demod thread
+has its receiver forget the transitions it has recorded.  Such a chunk is
+thus never reported as data, and the first transitions counted after the
+transmission are those of another station.
 
 #### What it covers
 
@@ -610,7 +639,13 @@ events, and the client has to handle this.
   for a minute of noise, for a closed squelch, and for a tone and a voice
   above the noise floor.  Two tests run the reader and a demod thread
   together: one that a frame below the noise gives one assert and one
-  deassert edge, and one that the channel's own transmission gives none.
+  deassert edge, and one that the channel's own transmission gives neither an
+  edge nor a frame.
+- **Own transmission** (`timberwolf/src/rx_thread/tests/keyed.rs`): the
+  demodulators get silence for the chunks that were read while the radio was
+  keyed, and a half-duplex channel reports the frame that answers its
+  transmission but not the transmission, while a full-duplex channel reports
+  both.
 
 ### Tests of a sound card that stops
 

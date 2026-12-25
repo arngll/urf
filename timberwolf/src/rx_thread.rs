@@ -65,6 +65,13 @@ pub struct Chunk {
     muted: bool,
 }
 
+impl Chunk {
+    fn read(samples: &[f32], muted: bool) -> Self {
+        let samples = if muted { vec![0.0; samples.len()].into() } else { samples.into() };
+        Self { samples, muted }
+    }
+}
+
 pub struct ReaderEnd {
     audio: channel::Sender<Chunk>,
     data_detected: Arc<AtomicBool>,
@@ -318,7 +325,7 @@ pub fn run_reader(
         }
 
         // Send the audio to every demodulator thread.
-        let chunk = Chunk { samples: samples.into(), muted: is_muted };
+        let chunk = Chunk::read(samples, is_muted);
         for end in demodulators {
             let _ = end.audio.send(chunk.clone());
         }

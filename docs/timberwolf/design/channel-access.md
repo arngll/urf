@@ -104,7 +104,10 @@ Assumptions:
   carrier.  In timberwolf the reader thread mutes `DcdTracker` while the
   channel's PTT is keyed, as Dire Wolf mutes its demodulator input
   (demod.c `demod_mute_input`).  If a carrier was heard before key-up,
-  its hold time still runs out as usual.
+  its hold time still runs out as usual.  The demodulators are given
+  silence for the same time, so the station does not receive its own frames
+  either (see "The channel's own transmission" in
+  [dcd-streaming](dcd-streaming.md)).
 
   The mute has a flag of its own, separate from the reported PTT flag.
   The TX thread sets the mute flag before the radio keys, and clears it
