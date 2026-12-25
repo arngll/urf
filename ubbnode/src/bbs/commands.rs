@@ -417,13 +417,13 @@ fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
 
 /// The BBS named by `@ bbs` after SEND's station, if there is one.
 fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
-    match bound.text_opt("route")? {
-        None => Ok(None),
-        Some(route) => match route.trim().strip_prefix('@') {
-            Some(at) => Ok(message::At::new(at)),
-            None => Err(Diagnostic::Usage(bound.verb.usage())),
-        },
-    }
+    let Some(route) = bound.text_opt("route")? else { return Ok(None) };
+    let route = route.trim();
+    let at = route.strip_prefix('@').ok_or_else(|| Diagnostic::Usage(bound.verb.usage()))?;
+    message::At::new(at).map(Some).ok_or_else(|| Diagnostic::Malformed {
+        verb: bound.verb.name.clone(),
+        what: format!("{route:?} does not name a BBS"),
+    })
 }
 
 fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnostic> {

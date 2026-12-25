@@ -345,6 +345,12 @@ the message is not there rather than listing nothing.  A range is the
 messages there are in it, since an area's numbers have gaps where messages
 were removed.
 
+`SEND` takes the station or category, and after an `@` the BBS that the
+message goes to.  An `@` with nothing after it, or with more than one word,
+names no BBS, and `SEND` refuses the line and begins no message: `*** SEND:
+"@ no am" does not name a BBS`.  Taking the message without its route would
+file it here, where the sender did not mean it to stay.
+
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
 `RM` and `KM` (`docs/Archive/onair-audit.md`).
