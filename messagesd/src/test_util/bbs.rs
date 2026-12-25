@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 use messagesd_client::message;
 use urf::mail::BbsConfig;
@@ -52,20 +54,13 @@ fn queued_for(messages: &message::Handle, ids: &[Id]) -> messagesd_client::forwa
     messagesd_client::forward::Queuing::Queued(queued)
 }
 
-fn routed(messages: &message::Handle) -> usize {
-    let unrouted = messages.unrouted().unwrap_or_default();
-    for id in &unrouted {
-        let to_w1aw = messages
-            .get_header(*id, message::Requester::Station)
-            .ok()
-            .flatten()
-            .is_some_and(|header| header.dst.columns().to.eq_ignore_ascii_case("W1AW"));
-        let remotes = if to_w1aw { vec![w1aw()] } else { Vec::new() };
-        let _ = messages.enqueue_and_mark_routed(
-            *id,
-            &remotes,
-            jiff::Timestamp::constant(1_700_000_000, 0),
-        );
+fn routed(messages: &message::Handle, considered: &mut HashSet<Id>) -> usize {
+    let mut unrouted = messages.all_headers().unwrap_or_default();
+    unrouted.retain(|header| considered.insert(header.id));
+    for header in &unrouted {
+        if header.dst.columns().to.eq_ignore_ascii_case("W1AW") {
+            let _ = messages.enqueue_for_remotes(header.id, &[w1aw()], NOW);
+        }
     }
     unrouted.len()
 }
@@ -76,26 +71,31 @@ async fn scheduling(
 ) {
     use messagesd_client::forward::Command;
     use urf_forward::fbb::proposal::Disposition;
+    let mut considered = HashSet::new();
     while let Some(command) = received_commands.recv().await {
         match command {
             Command::ReceiveMessage { delivery, reply } => {
                 let _ = reply.send(super::stored(&messages, delivery));
             }
             Command::Dispositions { proposals, reply } => {
+                let stored = messages.all_headers().unwrap_or_default();
                 let decided = proposals
                     .iter()
-                    .map(|proposal| match messages.has_bid(proposal.bid()) {
-                        Ok(true) => Disposition::Reject,
-                        _ => Disposition::Accept,
+                    .map(|proposal| {
+                        if stored.iter().any(|header| header.bid == *proposal.bid()) {
+                            Disposition::Reject
+                        } else {
+                            Disposition::Accept
+                        }
                     })
                     .collect();
                 let _ = reply.send(Ok(decided));
             }
             Command::RoutePending { reply } => {
-                let _ = reply.send(Ok(routed(&messages)));
+                let _ = reply.send(Ok(routed(&messages, &mut considered)));
             }
             Command::Reroute { reply } => {
-                let _ = reply.send(Ok(routed(&messages)));
+                let _ = reply.send(Ok(routed(&messages, &mut considered)));
             }
             Command::TxQueue { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));

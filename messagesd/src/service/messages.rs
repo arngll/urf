@@ -7,7 +7,7 @@ use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
-use messagesd_client::message::{Lifetimes, Reference, Scope};
+use messagesd_client::message::{Reference, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
@@ -28,7 +28,6 @@ enum Listing {
     PersonalTo { callsign: station::Callsign, after: message::Id, limit: usize },
     BulletinsTo { category: String, after: message::Id, limit: usize },
     SentBy { callsign: station::Callsign, after: message::Id, limit: usize },
-    Expired(Lifetimes),
     Selected(Selection, Scope),
 }
 
@@ -50,9 +49,6 @@ impl Listing {
                 after: message::Id(after),
                 limit: wire::read_count("sent_by.limit", limit)?,
             },
-            Which::Expired(lifetimes) => {
-                Self::Expired(wire::read_lifetimes(lifetimes).map_err(|e| e.within("expired"))?)
-            }
             Which::Selected(selected) => {
                 let (which, scope) =
                     wire::read_selected(selected).map_err(|e| e.within("selected"))?;
@@ -70,7 +66,6 @@ impl Listing {
                 store.list_bulletins(category, *after, *limit)
             }
             Self::SentBy { callsign, after, limit } => store.list_sent(callsign, *after, *limit),
-            Self::Expired(lifetimes) => store.expired(lifetimes),
             Self::Selected(which, scope) => store.select(which, scope, now),
         }
     }
@@ -364,15 +359,6 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(wire::traffic(asked(&self.store, Handle::traffic).await?)))
     }
 
-    async fn knows_bid(
-        &self,
-        request: Request<v1::KnowsBidRequest>,
-    ) -> Result<Response<v1::KnowsBidReply>, Status> {
-        let bid = well_formed(wire::read_bid(&request.into_inner().bid))?;
-        let known = asked(&self.store, move |store| store.has_bid(&bid)).await?;
-        Ok(Response::new(v1::KnowsBidReply { known }))
-    }
-
     async fn get_next_id(
         &self,
         _: Request<v1::GetNextIdRequest>,
@@ -388,20 +374,5 @@ impl v1::messages_server::Messages for Messages {
         let id = message::Id(request.into_inner().id);
         asked(&self.store, move |store| store.set_next_id(id)).await?;
         Ok(Response::new(v1::SetNextIdReply {}))
-    }
-
-    async fn purge(
-        &self,
-        request: Request<v1::PurgeRequest>,
-    ) -> Result<Response<v1::PurgeReply>, Status> {
-        let v1::PurgeRequest { now, bid_age } = request.into_inner();
-        let now = well_formed(moment("now", now))?;
-        let bid_age = well_formed(wire::read_age("bid_age", bid_age))?;
-        let (purged, expired) =
-            asked(&self.store, move |store| store.run_housekeeping(bid_age, now)).await?;
-        Ok(Response::new(v1::PurgeReply {
-            purged: wire::ids(&purged),
-            bids_expired: wire::count(expired),
-        }))
     }
 }

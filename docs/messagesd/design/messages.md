@@ -163,40 +163,34 @@ not the user may read the messages, so that a command given a range such as
 
 `List` answers with a stream of messages, each with its header and the
 area and number it is listed under, and the request says which: those to
-a user, those of a bulletin category, those a user sent, those whose
-lifetime has passed, or those that a BBS user's selection picks out.  A
-selection has a scope, which says who it is for and whether it is of
-killed messages or of the others, and it holds only what that user may
-read.  An age in it, such as older than ten days, is measured by
-`messagesd`'s clock.  `List` is one request because the answer is always
-the same thing, a list of messages in order.  It is a stream because the
-list has no fixed bound.  `ListHeaders` answers in the same way for a
-program that has no use for the area, such as one that goes through the
-bulletins to publish them: with the bulletins stored since a time or
-after a serial, or with every message.  `Search` is for the sysop's web
-page, which shows one page of the matches and needs to know how many
-there are in all.
+a user, those of a bulletin category, those a user sent, or those that a
+BBS user's selection picks out.  A selection has a scope, which says who
+it is for and whether it is of killed messages or of the others, and it
+holds only what that user may read.  An age in it, such as older than
+ten days, is measured by `messagesd`'s clock.  `List` is one request
+because the answer is always the same thing, a list of messages in order.
+It is a stream because the list has no fixed bound.  `ListHeaders`
+answers in the same way for a program that has no use for the area, such
+as one that goes through the bulletins to publish them: with the bulletins
+stored since a time or after a serial, or with every message.  `Search`
+is for the sysop's web page, which shows one page of the matches and needs
+to know how many there are in all.
 
 `Mark` changes the state of one message: killed or not, held or not,
 read or not, or delivered.  `KillEach` kills a set of messages together.
 It passes over one that is already gone, and kills none of them if one
-is not the user's to kill.  `Purge` removes what was killed and the BIDs
-that are older than a given age.  `MarkSequence` adds messages to a
-user's sequences of one name or takes them out, and `ListSequences` says
-which sequences a user has; [sequences](sequences.md) describes them.
+is not the user's to kill.  `MarkSequence` adds messages to a user's
+sequences of one name or takes them out, and `ListSequences` says which
+sequences a user has; [sequences](sequences.md) describes them.
 `CountUnread`, `ListUnreadRecipients`, `ListCategories` and
 `CountTraffic` answer from the whole store without sending the headers.
-`KnowsBid` says whether a message offered to the station has been here
-before.  `GetNextId` and `SetNextId` read and raise the serial the next
-message will get.
+`GetNextId` and `SetNextId` read and raise the serial the next message
+will get.
 
 **`Queue`** is about messages waiting to be forwarded.  `List` answers
-with the serials of the messages waiting for one partner, of every
-message queued, of those not yet routed, or of the email that has not
-been handed to the gateway.  `Enqueue` queues a message for some
-partners, and can mark it routed in the same transaction.
-`UnrouteUnsent` puts back what is still queued, so that it is routed
-again.
+with the serials of the messages waiting for one partner, or of the email
+that has not been handed to the gateway.  `Enqueue` queues a message for
+some partners.
 
 **`Forward`** is about the forwarding partners.  A session with a partner
 uses most of it.  `GetOffer` says what to offer the partner, and that a
@@ -212,11 +206,12 @@ stationd opens it once, each partner to call comes down one stream, and
 what became of the call goes back up the other.  `ListPartners`,
 `GetPartner`, `QueueFor`, `ForwardNow` and `Reroute` are the sysop's.
 
-**`History`** is about the forwarding history.  `Record` adds the outcome
-of a forwarding session, `SetHops` records how far away a partner is,
-`SelectPartner` names the partner that has done best for a destination,
-`DiscardStale` forgets partners not heard of lately, and `List` answers
-with everything for the sysop's `FWDSTAT`.
+**`History`** is about the forwarding history.  `SetHops` records how far
+away a partner is, and `List` answers with everything for the sysop's
+`FWDSTAT`.  The rest of the history is `messagesd`'s own work.  It adds
+the outcome of a session when `EndSession` reports one, asks which
+partner has done best for a destination when routing finds several, and
+forgets partners not heard of lately when it does the housekeeping.
 
 **`Control`** is about `messagesd` itself, and stationd uses it when the
 station shuts down ([supervision](../../stationd/design/supervision.md)).
@@ -241,7 +236,9 @@ message is refused for one of three reasons: there is no such message,
 the message is not this user's, or the message is not in a state that
 the request applies to, such as one to be held that is held already.
 The store has methods that its own tests need, to lose a body or to set
-the time a message was read, and these cannot be asked for.
+the time a message was read, and these cannot be asked for.  Neither can
+what only the forward task does with the stores, such as finding the
+messages whose lifetime has passed and removing those that were killed.
 
 ### The size of a message
 

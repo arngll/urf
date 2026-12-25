@@ -13,12 +13,11 @@
 
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use messagesd_client::forward::{
     Call, Called, Command, FORWARD_CMD_CAPACITY, Handle, HousekeepingResult, Queued, Queuing,
     Rejection, Reply,
 };
-use messagesd_client::hadr::STALE_AFTER;
 use tokio::sync::{mpsc, oneshot};
 use urf::config::{AutofwdConfig, WpConfig};
 use urf::mail::Delivery;
@@ -43,6 +42,9 @@ mod tests;
 
 const THREAD: &str = "forward";
 const CALLS: usize = 16;
+
+/// Default staleness threshold for discarding old HADR entries.
+const STALE_AFTER: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 pub struct Setup {
     pub(crate) clock: Clock,

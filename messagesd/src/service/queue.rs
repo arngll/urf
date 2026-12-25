@@ -16,8 +16,6 @@ pub(super) struct Queue {
 }
 
 enum Waiting {
-    Queued,
-    Unrouted,
     For(station::Id),
     Email(Option<message::At>),
 }
@@ -25,8 +23,6 @@ enum Waiting {
 impl Waiting {
     fn read(which: Option<Which>) -> Result<Self, Malformed> {
         Ok(match which.ok_or_else(|| Malformed::absent("which"))? {
-            Which::Queued(v1::Queued {}) => Self::Queued,
-            Which::Unrouted(v1::Unrouted {}) => Self::Unrouted,
             Which::PendingFor(partner) => Self::For(wire::read_partner("pending_for", &partner)?),
             Which::UnforwardedEmail(v1::UnforwardedEmail { relay }) => Self::Email(
                 relay.map(|at| wire::read_at("unforwarded_email.relay", &at)).transpose()?,
@@ -36,12 +32,6 @@ impl Waiting {
 
     fn list(&self, store: &Handle) -> Result<Vec<message::Id>, StoreError> {
         match self {
-            Self::Queued => {
-                let mut queued: Vec<_> = store.queued()?.into_iter().collect();
-                queued.sort_unstable();
-                Ok(queued)
-            }
-            Self::Unrouted => store.unrouted(),
             Self::For(partner) => store.pending_for_remote(partner),
             Self::Email(relay) => store.unforwarded_email(relay.as_ref()),
         }
@@ -63,26 +53,11 @@ impl v1::queue_server::Queue for Queue {
         &self,
         request: Request<v1::EnqueueRequest>,
     ) -> Result<Response<v1::EnqueueReply>, Status> {
-        let v1::EnqueueRequest { id, partners, now, routed } = request.into_inner();
+        let v1::EnqueueRequest { id, partners, now } = request.into_inner();
         let id = message::Id(id);
         let partners = well_formed(wire::read_partners("partners", &partners))?;
         let now = well_formed(moment("now", now))?;
-        asked(&self.store, move |store| {
-            if routed {
-                store.enqueue_and_mark_routed(id, partners, now)
-            } else {
-                store.enqueue_for_remotes(id, partners, now)
-            }
-        })
-        .await?;
+        asked(&self.store, move |store| store.enqueue_for_remotes(id, partners, now)).await?;
         Ok(Response::new(v1::EnqueueReply {}))
-    }
-
-    async fn unroute_unsent(
-        &self,
-        _: Request<v1::UnrouteUnsentRequest>,
-    ) -> Result<Response<v1::UnrouteUnsentReply>, Status> {
-        let ids = asked(&self.store, Handle::unroute_unsent).await?;
-        Ok(Response::new(v1::UnrouteUnsentReply { ids: wire::ids(&ids) }))
     }
 }

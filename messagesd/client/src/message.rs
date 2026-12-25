@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashSet;
-
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
@@ -50,17 +48,6 @@ pub struct Sequence {
 pub struct Found {
     pub total: usize,
     pub entries: Vec<message::Entry>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lifetimes {
-    pub personal: Timestamp,
-    pub traffic: Timestamp,
-    pub bulletin: Timestamp,
-    pub bulletin_from: Vec<(String, Timestamp)>,
-    pub bulletin_to: Vec<(String, Timestamp)>,
-    pub bulletin_at: Vec<(String, Timestamp)>,
-    pub future: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -373,20 +360,6 @@ impl Handle {
         self.messages(|mut client| async move { client.kill_each(request).await }).map(drop)
     }
 
-    pub fn run_housekeeping(
-        &self,
-        bid_max_age: SignedDuration,
-        now: Timestamp,
-    ) -> Result<(Vec<message::Id>, usize), StoreError> {
-        let request = v1::PurgeRequest {
-            now: Some(wire::timestamp(now)),
-            bid_age: Some(wire::age(bid_max_age)),
-        };
-        let reply = self.messages(|mut client| async move { client.purge(request).await })?;
-        let expired = wire::replied(wire::read_count("bids_expired", reply.bids_expired))?;
-        Ok((wire::read_ids(reply.purged), expired))
-    }
-
     pub fn get_header(
         &self,
         id: message::Id,
@@ -573,10 +546,6 @@ impl Handle {
         self.headers(Headers::BulletinsSince(v1::BulletinsSince { created }))
     }
 
-    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Entry>, StoreError> {
-        self.list(Which::Expired(wire::lifetimes(lifetimes)))
-    }
-
     pub fn select(
         &self,
         which: &message::Selection,
@@ -663,12 +632,6 @@ impl Handle {
         Ok(traffic.total() - traffic.killed)
     }
 
-    pub fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
-        let request = v1::KnowsBidRequest { bid: bid.to_string() };
-        let reply = self.messages(|mut client| async move { client.knows_bid(request).await })?;
-        Ok(reply.known)
-    }
-
     pub fn next_id(&self) -> Result<message::Id, StoreError> {
         let request = v1::GetNextIdRequest {};
         let reply = self.messages(|mut client| async move { client.get_next_id(request).await })?;
@@ -686,14 +649,6 @@ impl Handle {
         Ok(wire::read_ids(reply.ids))
     }
 
-    pub fn queued(&self) -> Result<HashSet<message::Id>, StoreError> {
-        Ok(self.waiting(Waiting::Queued(v1::Queued {}))?.into_iter().collect())
-    }
-
-    pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
-        self.waiting(Waiting::Unrouted(v1::Unrouted {}))
-    }
-
     pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
         self.waiting(Waiting::PendingFor(remote.to_string()))
     }
@@ -706,43 +661,17 @@ impl Handle {
         self.waiting(Waiting::UnforwardedEmail(v1::UnforwardedEmail { relay }))
     }
 
-    fn enqueue(
-        &self,
-        id: message::Id,
-        partners: &[station::Id],
-        now: Timestamp,
-        routed: bool,
-    ) -> Result<(), StoreError> {
-        let request = v1::EnqueueRequest {
-            id: id.0,
-            partners: partners.iter().map(ToString::to_string).collect(),
-            now: Some(wire::timestamp(now)),
-            routed,
-        };
-        self.queue(|mut client| async move { client.enqueue(request).await }).map(drop)
-    }
-
     pub fn enqueue_for_remotes(
         &self,
         id: message::Id,
         remotes: &[station::Id],
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        self.enqueue(id, remotes, now, false)
-    }
-
-    pub fn enqueue_and_mark_routed(
-        &self,
-        id: message::Id,
-        remotes: &[station::Id],
-        now: Timestamp,
-    ) -> Result<(), StoreError> {
-        self.enqueue(id, remotes, now, true)
-    }
-
-    pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
-        let request = v1::UnrouteUnsentRequest {};
-        let reply = self.queue(|mut client| async move { client.unroute_unsent(request).await })?;
-        Ok(wire::read_ids(reply.ids))
+        let request = v1::EnqueueRequest {
+            id: id.0,
+            partners: remotes.iter().map(ToString::to_string).collect(),
+            now: Some(wire::timestamp(now)),
+        };
+        self.queue(|mut client| async move { client.enqueue(request).await }).map(drop)
     }
 }

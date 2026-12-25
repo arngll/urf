@@ -16,7 +16,7 @@ use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::schema::MESSAGE_SCHEMA;
 use messagesd_client::message::{
-    Category, Found, Lifetimes, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
+    Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
 use urf::store::actor::{DbActor, Reader};
 use urf::store::error::StoreError;
@@ -52,6 +52,17 @@ pub enum Marking {
     Read(Timestamp),
     Unread,
     Deliver,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lifetimes {
+    pub personal: Timestamp,
+    pub traffic: Timestamp,
+    pub bulletin: Timestamp,
+    pub bulletin_from: Vec<(String, Timestamp)>,
+    pub bulletin_to: Vec<(String, Timestamp)>,
+    pub bulletin_at: Vec<(String, Timestamp)>,
+    pub future: Timestamp,
 }
 
 impl Handle {

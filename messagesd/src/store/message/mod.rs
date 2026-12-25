@@ -9,4 +9,4 @@ pub mod handle;
 mod permission;
 mod selection;
 
-pub use handle::{Handle, Marking};
+pub use handle::{Handle, Lifetimes, Marking};

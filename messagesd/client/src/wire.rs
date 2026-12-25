@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use messages_api::v1;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -15,9 +15,7 @@ use urf::types::{station, time};
 use urf::wire::{Malformed, length, moment, octet, span};
 
 use crate::LARGEST;
-use crate::message::{
-    Category, Lifetimes, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
-};
+use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};
 
 pub mod forward;
 
@@ -28,17 +26,6 @@ pub const DOMAIN: &str = "messages.v1";
 
 pub fn timestamp(at: Timestamp) -> prost_types::Timestamp {
     time::wire_timestamp(at)
-}
-
-pub fn age(age: SignedDuration) -> prost_types::Duration {
-    prost_types::Duration { seconds: age.as_secs(), nanos: age.subsec_nanos() }
-}
-
-pub fn read_age(
-    field: &str,
-    age: Option<prost_types::Duration>,
-) -> Result<SignedDuration, Malformed> {
-    SignedDuration::try_from(length(field, age)?).map_err(|why| Malformed::new(field, why))
 }
 
 fn read_moment(
@@ -544,50 +531,6 @@ pub(crate) fn read_sequence(sequence: &v1::Sequence) -> Result<Sequence, Malform
     })
 }
 
-fn named(lifetimes: &[(String, Timestamp)]) -> Vec<v1::NamedLifetime> {
-    lifetimes
-        .iter()
-        .map(|(name, created)| v1::NamedLifetime {
-            name: name.clone(),
-            created: Some(timestamp(*created)),
-        })
-        .collect()
-}
-
-fn read_named(
-    field: &str,
-    lifetimes: Vec<v1::NamedLifetime>,
-) -> Result<Vec<(String, Timestamp)>, Malformed> {
-    lifetimes
-        .into_iter()
-        .map(|v1::NamedLifetime { name, created }| Ok((name, moment(field, created)?)))
-        .collect()
-}
-
-pub fn lifetimes(lifetimes: &Lifetimes) -> v1::Lifetimes {
-    v1::Lifetimes {
-        personal: Some(timestamp(lifetimes.personal)),
-        traffic: Some(timestamp(lifetimes.traffic)),
-        bulletin: Some(timestamp(lifetimes.bulletin)),
-        bulletin_from: named(&lifetimes.bulletin_from),
-        bulletin_to: named(&lifetimes.bulletin_to),
-        bulletin_at: named(&lifetimes.bulletin_at),
-        future: Some(timestamp(lifetimes.future)),
-    }
-}
-
-pub fn read_lifetimes(lifetimes: v1::Lifetimes) -> Result<Lifetimes, Malformed> {
-    Ok(Lifetimes {
-        personal: moment("personal", lifetimes.personal)?,
-        traffic: moment("traffic", lifetimes.traffic)?,
-        bulletin: moment("bulletin", lifetimes.bulletin)?,
-        bulletin_from: read_named("bulletin_from.created", lifetimes.bulletin_from)?,
-        bulletin_to: read_named("bulletin_to.created", lifetimes.bulletin_to)?,
-        bulletin_at: read_named("bulletin_at.created", lifetimes.bulletin_at)?,
-        future: moment("future", lifetimes.future)?,
-    })
-}
-
 pub fn category(category: &Category) -> v1::Category {
     v1::Category {
         name: category.name.to_string(),
@@ -628,15 +571,6 @@ pub(crate) fn read_traffic(reply: &v1::CountTrafficReply) -> Result<Traffic, Mal
     })
 }
 
-pub fn outcome(outcome: Outcome) -> v1::record_request::Outcome {
-    match outcome {
-        Outcome::Delivered { rtt, bytes } => {
-            v1::record_request::Outcome::Delivered(delivered(rtt, bytes))
-        }
-        Outcome::Failed { rtt } => v1::record_request::Outcome::Failed(failed_after(rtt)),
-    }
-}
-
 fn delivered(rtt: Duration, bytes: u64) -> v1::DeliveredOutcome {
     v1::DeliveredOutcome { round_trip: Some(span(rtt)), bytes }
 }
@@ -654,13 +588,6 @@ fn read_delivered(delivered: &v1::DeliveredOutcome) -> Result<Outcome, Malformed
 
 fn read_failed(failed: &v1::FailedOutcome) -> Result<Outcome, Malformed> {
     Ok(Outcome::Failed { rtt: length("failed.round_trip", failed.round_trip)? })
-}
-
-pub fn read_outcome(outcome: Option<v1::record_request::Outcome>) -> Result<Outcome, Malformed> {
-    match outcome.ok_or_else(|| Malformed::absent("outcome"))? {
-        v1::record_request::Outcome::Delivered(delivered) => read_delivered(&delivered),
-        v1::record_request::Outcome::Failed(failed) => read_failed(&failed),
-    }
 }
 
 pub fn history(history: &DestinationHistory) -> v1::DestinationHistory {

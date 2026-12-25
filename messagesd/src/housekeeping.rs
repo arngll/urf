@@ -9,10 +9,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
-use messagesd_client::message as message_store;
 use urf::config::{LifetimeOverride, MailConfig};
 use urf::types::message;
 
+use crate::store::message as message_store;
 use crate::sysop;
 
 /// Configuration for housekeeping lifetimes.
