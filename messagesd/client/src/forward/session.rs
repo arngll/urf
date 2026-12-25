@@ -3,10 +3,9 @@
 use bytes::Bytes;
 use tokio::time::Duration;
 
-use crate::forward::Error as ForwardError;
-
 use crate::forward::Gone;
 use crate::forward::Handle as ForwardHandle;
+use crate::forward::Rejection;
 use crate::fwd_history::Outcome;
 use urf::circuit;
 use urf::circuit::Circuit;
@@ -30,7 +29,9 @@ pub enum Error {
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
-    Forward(#[from] ForwardError),
+    Forward(#[from] crate::Error),
+    #[error(transparent)]
+    Refused(#[from] Rejection),
     #[error("protocol error: {0}")]
     Session(#[from] urf_forward::session::Error),
     #[error(transparent)]
@@ -476,7 +477,7 @@ mod tests {
 
         assert_eq!(heard, b"FS +\r");
         assert!(closed);
-        assert_eq!(end, Err("forward: messagesd: the station is shutting down".to_owned()));
+        assert_eq!(end, Err("messagesd: the station is shutting down".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]

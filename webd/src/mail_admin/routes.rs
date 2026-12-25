@@ -14,7 +14,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 
 use messagesd_client::Refusal;
-use messagesd_client::forward::{self, Partner};
+use messagesd_client::forward::Partner;
 use messagesd_client::message::Requester;
 use userd_client::{Unanswered, unless_answered};
 
@@ -36,8 +36,6 @@ enum Error {
     Users(#[from] userd_client::Error),
     #[error(transparent)]
     Unanswered(#[from] Unanswered),
-    #[error("{0}")]
-    Forward(#[from] forward::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{what} not found")]
@@ -61,7 +59,7 @@ impl IntoResponse for Error {
                 },
             )
                 .into_response(),
-            Self::Messages(e) | Self::Forward(forward::Error::Store(e)) => {
+            Self::Messages(e) => {
                 log::error!("mail admin: {self}");
                 crate::messages_unread(e).into_response()
             }
@@ -70,11 +68,7 @@ impl IntoResponse for Error {
                 crate::users_unread(e).into_response()
             }
             Self::Unanswered(Unanswered) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            Self::Forward(forward::Error::Gone) => {
-                log::error!("mail admin: {self}");
-                StatusCode::SERVICE_UNAVAILABLE.into_response()
-            }
-            Self::Forward(forward::Error::Rejected(_)) | Self::Io(_) => {
+            Self::Io(_) => {
                 log::error!("mail admin: {self}");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
@@ -554,13 +548,9 @@ mod tests {
     #[test]
     fn a_service_that_does_not_answer_is_a_503() {
         let no_reply = || urf::calls::Error::NoReply(urf::calls::WITHIN);
-        let messagesd = || messagesd_client::Error::Call(no_reply());
-        let gone = forward::Error::Gone;
         let failed = [
-            Error::Messages(messagesd()),
+            Error::Messages(messagesd_client::Error::Call(no_reply())),
             Error::Users(userd_client::Error::Call(no_reply())),
-            Error::Forward(forward::Error::Store(messagesd())),
-            Error::Forward(gone),
         ];
         for error in failed {
             let what = error.to_string();

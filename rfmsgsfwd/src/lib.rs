@@ -26,7 +26,7 @@ use script::{Script, parse_script};
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("asking messagesd what to send: {0}")]
-    Queue(#[from] messagesd_client::forward::Error),
+    Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
 }
@@ -84,7 +84,7 @@ async fn dial(
     fwd: &Handle,
     remote: &station::Id,
     endpoint: Endpoint,
-) -> Result<Option<(Circuit, Vec<TxEntry>, Ledger)>, messagesd_client::forward::Error> {
+) -> Result<Option<(Circuit, Vec<TxEntry>, Ledger)>, messagesd_client::Error> {
     let dst = endpoint.to_string();
     let tx_queue = fwd.tx_queue(remote).await?;
     let ledger = Ledger::open(&tx_queue);

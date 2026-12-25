@@ -295,9 +295,9 @@ async fn deliver_inbound(
             log::info!("ISP: delivered inbound message #{msg_id}");
             ServerCopy::Delete
         }
-        Err(forward::Error::Rejected(
+        Err(
             refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
-        )) => {
+        ) => {
             log::warn!("ISP: inbound message rejected: {refusal}");
             ServerCopy::Delete
         }

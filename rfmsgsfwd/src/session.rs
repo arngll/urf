@@ -14,7 +14,6 @@ use tokio::time::{Duration, Instant, sleep};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use messagesd_client::forward::Error as QueueError;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
 use messagesd_client::forward::session::Completion;
@@ -63,7 +62,7 @@ pub(crate) async fn run_forward_session(
     endpoint: Endpoint,
     partner: Arc<ForwardRemoteConfig>,
     now: Timestamp,
-) -> Result<(), QueueError> {
+) -> Result<(), messagesd_client::Error> {
     let remote = partner.id;
     let dst = endpoint.to_string();
     let Some((mut circuit, mut tx_queue, ledger)) = dial(&packet, &fwd, &remote, endpoint).await?

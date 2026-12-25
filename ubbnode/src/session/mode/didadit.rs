@@ -32,7 +32,7 @@ enum Failed {
     #[error(transparent)]
     Store(#[from] Error),
     #[error(transparent)]
-    Forward(#[from] messagesd_client::forward::Error),
+    Forward(#[from] messagesd_client::forward::Rejection),
     #[error("{0}")]
     Protocol(String),
 }

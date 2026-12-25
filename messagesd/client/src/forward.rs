@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: ISC
 
-//! Forward task command types and handle.
-//!
-//! The [`Handle`] wraps a command channel to the forward task.  The
-//! task itself is in messagesd (`messagesd::forward`).
+//! The [`Handle`] to the forward task.  The task itself is in
+//! messagesd (`messagesd::forward`).
 
 pub mod abtp;
-mod bridge;
 pub mod session;
-
-pub(crate) use bridge::spawn;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 
+use messages_api::v1;
+use messages_api::v1::control_client::ControlClient;
+use messages_api::v1::forward_client::ForwardClient;
 use tokio::sync::{mpsc, oneshot};
+use tokio_stream::StreamExt;
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::Streaming;
+use tonic::transport::Channel;
 
+use urf::calls::{Calls, Service};
 use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
 use urf::station;
@@ -29,10 +32,14 @@ use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
 use urf_mail::message;
 
+use crate::Error;
+use crate::delivery::Accepted;
 use crate::fwd_history::Outcome;
+use crate::wire;
+use crate::wire::forward as codec;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Rejection<E = crate::Error> {
+pub enum Rejection<E = Error> {
     #[error("rejected by filter")]
     Filtered,
     #[error("duplicate BID: {0}")]
@@ -75,10 +82,10 @@ pub struct Partner {
     pub queued: usize,
 }
 
-impl From<crate::Error> for Rejection {
-    fn from(e: crate::Error) -> Self {
+impl From<Error> for Rejection {
+    fn from(e: Error) -> Self {
         match e {
-            crate::Error::Refused(crate::Refusal::DuplicateBid(bid)) => Self::DuplicateBid(bid),
+            Error::Refused(crate::Refusal::DuplicateBid(bid)) => Self::DuplicateBid(bid),
             other => Self::Store(other),
         }
     }
@@ -108,87 +115,6 @@ impl std::fmt::Display for HousekeepingResult {
     }
 }
 
-/// Channel capacity for forward commands.
-pub const FORWARD_CMD_CAPACITY: usize = 64;
-
-pub type Reply<T> = oneshot::Sender<Result<T, crate::Error>>;
-
-/// Commands sent to the forward task.
-#[derive(Debug)]
-pub enum Command {
-    /// Receive a message from a forward partner and store it.
-    ReceiveMessage {
-        delivery: Delivery,
-        reply: oneshot::Sender<Result<message::Id, Rejection>>,
-    },
-    /// Decide which of a partner's proposals to accept.
-    Dispositions {
-        proposals: Vec<Proposal>,
-        reply: Reply<Vec<Disposition>>,
-    },
-    /// Route every message that has not yet been considered.
-    RoutePending {
-        reply: Reply<usize>,
-    },
-    /// Confirm successful delivery of a message to a remote.
-    ConfirmSent {
-        msg_id: message::Id,
-        remote: station::Id,
-        reply: Reply<()>,
-    },
-    /// Run housekeeping immediately and return result stats.
-    RunHousekeeping {
-        reply: Reply<HousekeepingResult>,
-    },
-    Partners {
-        reply: Reply<Vec<(station::Id, Partner)>>,
-    },
-    Partner {
-        remote: station::Id,
-        reply: Reply<Option<Partner>>,
-    },
-    TxQueue {
-        remote: station::Id,
-        reply: Reply<Vec<TxEntry>>,
-    },
-    Reached {
-        remote: station::Id,
-        reply: Reply<()>,
-    },
-    SessionEnded {
-        remote: station::Id,
-        destinations: Vec<message::At>,
-        outcome: Outcome,
-        reply: Reply<()>,
-    },
-    Offer {
-        remote: station::Id,
-        reply: Reply<Option<Offer>>,
-    },
-    ForwardNow {
-        remote: station::Id,
-        reply: Reply<Called>,
-    },
-    RunQueue {
-        remote: station::Id,
-        reply: Reply<()>,
-    },
-    PlaceCalls {
-        reply: Reply<mpsc::Receiver<Call>>,
-    },
-    QueueFor {
-        remote: station::Id,
-        msg_ids: Vec<message::Id>,
-        reply: Reply<Queuing>,
-    },
-    Reroute {
-        reply: Reply<usize>,
-    },
-    StopForwarding {
-        reply: Reply<()>,
-    },
-}
-
 #[derive(Debug)]
 pub struct Call {
     pub remote: station::Id,
@@ -215,25 +141,22 @@ pub enum Queued {
     NotFound(message::Id),
 }
 
-/// Cloneable handle for sending commands to the forward task.
+/// Cloneable handle to the forward task.
 #[derive(Clone)]
 pub struct Handle {
-    tx: mpsc::Sender<Command>,
+    calls: Calls,
+    forward: Service<ForwardClient<Channel>, Error>,
+    partners: Arc<[Arc<ForwardRemoteConfig>]>,
 }
 
 impl Handle {
-    /// Create a handle from a command channel sender.
-    pub fn new(tx: mpsc::Sender<Command>) -> Self {
-        Self { tx }
-    }
-
-    async fn ask<T>(
-        &self,
-        command: impl FnOnce(oneshot::Sender<T>) -> Command,
-    ) -> Result<T, Error> {
-        let (reply, answer) = oneshot::channel();
-        self.tx.send(command(reply)).await.map_err(|_| Error::Gone)?;
-        answer.await.map_err(|_| Error::Gone)
+    pub(crate) fn new(calls: Calls, partners: &[ForwardRemoteConfig]) -> Self {
+        let client = ForwardClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+        Self {
+            calls: calls.clone(),
+            forward: Service::new(calls, client, wire::failed),
+            partners: partners.iter().cloned().map(Arc::new).collect(),
+        }
     }
 
     /// Tell the task that a message was put in the store, so that it
@@ -247,24 +170,31 @@ impl Handle {
     /// has been considered, so one stored while the daemon was down is
     /// picked up when it comes back.
     pub async fn route_pending(&self) -> Result<usize, Error> {
-        Ok(self.ask(|reply| Command::RoutePending { reply }).await??)
+        let request = v1::RoutePendingRequest {};
+        let reply = self
+            .forward
+            .ask(|mut client| async move { client.route_pending(request).await })
+            .await?;
+        wire::replied(wire::read_count("routed", reply.routed))
     }
 
     /// Receive a forwarded message from a remote station.
-    pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, Error> {
-        self.ask(|reply| Command::ReceiveMessage { delivery, reply })
-            .await?
-            .map_err(Error::Rejected)
+    pub async fn receive_message(&self, delivery: Delivery) -> Result<message::Id, Rejection> {
+        codec::within_largest(&delivery).map_err(Error::from)?;
+        let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
+        let reply =
+            self.forward.ask(|mut client| async move { client.receive(request).await }).await?;
+        wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
     }
 
-    pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
+    pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Rejection> {
         let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
         match self.receive_message(delivery).await {
             Ok(msg_id) => {
                 log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {dst}");
                 Ok(())
             }
-            Err(Error::Rejected(refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)))) => {
+            Err(refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_))) => {
                 log::info!("Forward[{remote}]: store refused: {refusal}");
                 Ok(())
             }
@@ -275,7 +205,11 @@ impl Handle {
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
     pub async fn dispositions(&self, proposals: Vec<Proposal>) -> Result<Vec<Disposition>, Error> {
-        Ok(self.ask(|reply| Command::Dispositions { proposals, reply }).await??)
+        let request =
+            v1::DecideRequest { proposals: proposals.iter().map(codec::proposal).collect() };
+        let reply =
+            self.forward.ask(|mut client| async move { client.decide(request).await }).await?;
+        wire::replied(reply.dispositions.into_iter().map(codec::read_disposition).collect())
     }
 
     /// Confirm successful delivery of a message to a remote.
@@ -284,28 +218,57 @@ impl Handle {
         msg_id: message::Id,
         remote: station::Id,
     ) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::ConfirmSent { msg_id, remote, reply }).await??)
+        let request = v1::ConfirmSentRequest { id: msg_id.0, partner: remote.to_string() };
+        self.forward
+            .ask(|mut client| async move { client.confirm_sent(request).await })
+            .await
+            .map(drop)
     }
 
     /// Run housekeeping and return its counts.
     pub async fn run_housekeeping(&self) -> Result<HousekeepingResult, Error> {
-        Ok(self.ask(|reply| Command::RunHousekeeping { reply }).await??)
+        let request = v1::RunHousekeepingRequest {};
+        let mut client = self.forward.client();
+        let asked =
+            self.calls.ask_without_limit(async move { client.run_housekeeping(request).await });
+        let reply = asked.await.map_err(wire::failed)?;
+        wire::replied(codec::read_housekept(reply.get_ref()))
     }
 
     pub async fn partners(&self) -> Result<Vec<(station::Id, Partner)>, Error> {
-        Ok(self.ask(|reply| Command::Partners { reply }).await??)
+        let request = v1::ListPartnersRequest {};
+        let reply = self
+            .forward
+            .ask(|mut client| async move { client.list_partners(request).await })
+            .await?;
+        reply.partners.iter().filter_map(|listed| self.configured(listed).transpose()).collect()
     }
 
     pub async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, Error> {
-        Ok(self.ask(|reply| Command::Partner { remote: *remote, reply }).await??)
+        let request = v1::GetPartnerRequest { partner: remote.to_string() };
+        let reply =
+            self.forward.ask(|mut client| async move { client.get_partner(request).await }).await?;
+        let Some(listed) = reply.partner else { return Ok(None) };
+        Ok(self.configured(&listed)?.map(|(_, partner)| partner))
     }
 
     pub async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, Error> {
-        Ok(self.ask(|reply| Command::TxQueue { remote: *remote, reply }).await??)
+        let request = v1::ListOutgoingRequest { partner: remote.to_string() };
+        let mut client = self.forward.client();
+        let listed: Result<Vec<_>, _> = self
+            .calls
+            .ask(async move { client.list_outgoing(request).await?.into_inner().collect().await })
+            .await;
+        let listed = listed.map_err(wire::failed)?;
+        wire::replied(listed.into_iter().map(codec::read_outgoing).collect())
     }
 
     pub async fn reached(&self, remote: &station::Id) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::Reached { remote: *remote, reply }).await??)
+        let request = v1::NoteReachedRequest { partner: remote.to_string() };
+        self.forward
+            .ask(|mut client| async move { client.note_reached(request).await })
+            .await
+            .map(drop)
     }
 
     pub async fn session_ended(
@@ -314,26 +277,53 @@ impl Handle {
         destinations: Vec<message::At>,
         outcome: Outcome,
     ) -> Result<(), Error> {
-        let remote = *remote;
-        Ok(self
-            .ask(|reply| Command::SessionEnded { remote, destinations, outcome, reply })
-            .await??)
+        let request = codec::session_ended(remote, &destinations, outcome);
+        self.forward
+            .ask(|mut client| async move { client.end_session(request).await })
+            .await
+            .map(drop)
     }
 
     pub async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, Error> {
-        Ok(self.ask(|reply| Command::Offer { remote: *remote, reply }).await??)
+        let request = v1::GetOfferRequest { partner: remote.to_string() };
+        let reply =
+            self.forward.ask(|mut client| async move { client.get_offer(request).await }).await?;
+        wire::replied(reply.offer.map(codec::read_offer).transpose())
     }
 
     pub async fn forward_now(&self, remote: &station::Id) -> Result<Called, Error> {
-        Ok(self.ask(|reply| Command::ForwardNow { remote: *remote, reply }).await??)
+        let request = v1::ForwardNowRequest { partner: remote.to_string() };
+        let reply =
+            self.forward.ask(|mut client| async move { client.forward_now(request).await }).await?;
+        wire::replied(codec::read_called(reply.outcome()))
     }
 
     pub async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::RunQueue { remote: *remote, reply }).await??)
+        let request = v1::RunQueueRequest { partner: remote.to_string() };
+        self.forward
+            .ask(|mut client| async move { client.run_queue(request).await })
+            .await
+            .map(drop)
     }
 
     pub async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {
-        Ok(self.ask(|reply| Command::PlaceCalls { reply }).await??)
+        let (outcomes, placed) = mpsc::channel(1);
+        let to_place = self
+            .forward
+            .ask(|mut client| async move { client.place_calls(ReceiverStream::new(placed)).await })
+            .await?;
+        let (calls, placing) = mpsc::channel(1);
+        let handle = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = calls.closed() => {}
+                relayed = relay(to_place, &outcomes, &calls) => if let Err(e) = relayed {
+                    log::warn!("the calls to place have ended: {e}");
+                },
+            }
+            drop(handle);
+        });
+        Ok(placing)
     }
 
     pub async fn queue_for(
@@ -341,48 +331,62 @@ impl Handle {
         remote: &station::Id,
         msg_ids: Vec<message::Id>,
     ) -> Result<Queuing, Error> {
-        Ok(self.ask(|reply| Command::QueueFor { remote: *remote, msg_ids, reply }).await??)
+        let request = codec::queue_for(remote, &msg_ids);
+        let reply =
+            self.forward.ask(|mut client| async move { client.queue_for(request).await }).await?;
+        wire::replied(codec::read_queuing(reply))
     }
 
     pub async fn reroute(&self) -> Result<usize, Error> {
-        Ok(self.ask(|reply| Command::Reroute { reply }).await??)
+        let request = v1::RerouteRequest {};
+        let reply =
+            self.forward.ask(|mut client| async move { client.reroute(request).await }).await?;
+        wire::replied(wire::read_count("routed", reply.routed))
     }
 
     pub async fn stop_forwarding(&self) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::StopForwarding { reply }).await??)
+        let mut client = ControlClient::new(self.calls.channel());
+        let asked = self
+            .calls
+            .ask(async move { client.stop_forwarding(v1::StopForwardingRequest {}).await });
+        asked.await.map(drop).map_err(wire::failed)
     }
 
     pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, Error> {
         Ok(self.offer(remote).await?.is_some())
     }
+
+    fn configured(&self, listed: &v1::Partner) -> Result<Option<(station::Id, Partner)>, Error> {
+        let id = wire::replied(wire::read_partner("partner", &listed.partner))?;
+        let queued = wire::replied(wire::read_count("queued", listed.queued))?;
+        let config = self.partners.iter().find(|config| config.id == id);
+        Ok(config.map(|config| (id, Partner { config: config.clone(), queued })))
+    }
 }
 
-/// Why a request to the forward task failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The command channel is closed, because the task panicked or was
-    /// shut down.
-    #[error("forward task gone")]
-    Gone,
-    /// The task rejected the operation (e.g. duplicate BID).
-    #[error("forward: {0}")]
-    Rejected(Rejection),
-    #[error("forward: {0}")]
-    Store(#[from] crate::Error),
+async fn relay(
+    mut to_place: Streaming<v1::CallToPlace>,
+    outcomes: &mpsc::Sender<v1::PlacedCall>,
+    calls: &mpsc::Sender<Call>,
+) -> Result<(), Error> {
+    while let Some(call) = to_place.message().await.map_err(wire::error)? {
+        let remote = wire::replied(wire::read_partner("partner", &call.partner))?;
+        let (reply, placed) = oneshot::channel();
+        if calls.send(Call { remote, reply }).await.is_err() {
+            return Ok(());
+        }
+        let called = placed.await.unwrap_or(Called::Failed);
+        let outcome = v1::PlacedCall { outcome: codec::called(called).into() };
+        if outcomes.send(outcome).await.is_err() {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn dropped_channel_produces_forward_gone() {
-        let (tx, rx) = mpsc::channel(1);
-        let handle = Handle::new(tx);
-        drop(rx);
-        let err = handle.partners().await.unwrap_err();
-        assert!(matches!(err, Error::Gone), "expected Error::Gone, got: {err:?}");
-    }
 
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
@@ -407,13 +411,9 @@ mod tests {
         assert_eq!(Gone::HungUp.to_string(), "the partner hung up");
     }
 
-    #[tokio::test]
-    async fn forward_error_display() {
-        assert_eq!(Error::Gone.to_string(), "forward task gone");
-        assert_eq!(
-            Error::Rejected(Rejection::DuplicateBid(urf_mail::message::Bid::new("X").unwrap()))
-                .to_string(),
-            "forward: duplicate BID: X"
-        );
+    #[test]
+    fn why_a_message_was_refused_reads_as_a_reason() {
+        let known = message::Bid::new("X").unwrap();
+        assert_eq!(Rejection::<Error>::DuplicateBid(known).to_string(), "duplicate BID: X");
     }
 }

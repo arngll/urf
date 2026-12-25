@@ -61,7 +61,7 @@ impl Client {
     }
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
-        forward::spawn(&self.calls, partners)
+        forward::Handle::new(self.calls.clone(), partners)
     }
 
     pub async fn quiesce(&self) -> Result<(), Error> {

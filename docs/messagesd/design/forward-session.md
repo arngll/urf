@@ -31,8 +31,9 @@ us, the BBS session it reaches is a ubbnode process.  All of them ask
 |------------------|-------------------------------------------|
 | Forwarding and the queue | `messagesd/src/forwarding.rs`     |
 | Forward task     | `messagesd/src/forward.rs`                |
+| The forward task's own handle | `messagesd/src/forward/handle.rs` |
 | The requests as served | `messagesd/src/service/forward.rs`  |
-| Command types and handle | `messagesd/client/src/forward.rs` |
+| The programs' handle | `messagesd/client/src/forward.rs` |
 | Session runner   | `messagesd/client/src/forward/session.rs` |
 | Partners' timers | `stationd/src/forward/timers.rs`          |
 | The periodic requests | `stationd/src/forward/schedule.rs`   |
@@ -81,36 +82,37 @@ on a machine without a battery clock until the network sets the time.
 Housekeeping keeps such a message.  It expires like any other once the
 clock has passed the end of its lifetime.
 
-### Command-Driven Triggers
+### Requests to the Forward Task
 
-The forward task responds to the commands in
-`messagesd_client::forward::Command`:
+The rest of what the forward task does, it does when it is asked.  Each
+of these requests is a method of the handle by which a program asks
+([ForwardHandle Interface](#forwardhandle-interface)):
 
-- `ReceiveMessage`: store an inbound forwarded message.
-- `Dispositions`: decide which of a partner's proposals to accept.
-- `RoutePending`: route the messages not yet considered.
-- `ConfirmSent`: mark a message as delivered to a partner.
-- `RunHousekeeping`: run housekeeping now.
-- `ForwardNow`: call a partner at once, for the sysop's `FWD <partner>
+- `receive_message`: store an inbound forwarded message.
+- `dispositions`: decide which of a partner's proposals to accept.
+- `route_pending`: route the messages not yet considered.
+- `confirm_sent`: mark a message as delivered to a partner.
+- `run_housekeeping`: run housekeeping now.
+- `forward_now`: call a partner at once, for the sysop's `FWD <partner>
   NOW`.  This ignores the partner's interval, queue and enabled flag, as
   LinBPQ's menu command does (`StartForwarding`, `BBSUtilities.c`
   7770-7800), but does nothing if a session to the partner is still
   running.  A timer tick or a new message does not start a second one
   either.
-- `QueueFor`: queue messages for a partner by hand, for the sysop's `FWD
+- `queue_for`: queue messages for a partner by hand, for the sysop's `FWD
   <partner> SEND <msglist>`.
-- `Reroute`: route again every message routed and not yet sent, for the
+- `reroute`: route again every message routed and not yet sent, for the
   sysop's `REROUTEMSGS`.
-- `RunQueue`: a partner's timer has run out.  A call is asked for if
+- `run_queue`: a partner's timer has run out.  A call is asked for if
   something can be sent to the partner or a reverse call is due.
-- `PlaceCalls`: stationd asks for the calls to place, and gets each as
+- `place_calls`: stationd asks for the calls to place, and gets each as
   it is wanted (see below).
-- `TxQueue`: give a session the messages waiting for its partner.
-- `StopForwarding`: call no partner from now on.  stationd sends it as
+- `tx_queue`: give a session the messages waiting for its partner.
+- `stop_forwarding`: call no partner from now on.  stationd sends it as
   the station shuts down.  Messages are still routed and queued, and a
   session that has begun goes on.
-- `Reached`, `SessionEnded`: what a session reports back.
-- `Offer`, `Partners`, `Partner`: what the BBS and the
+- `reached`, `session_ended`: what a session reports back.
+- `offer`, `partners`, `partner`: what the BBS and the
   admin pages ask about partners.
 
 ## Connection Flow
@@ -146,7 +148,7 @@ seconds, the call has failed and the messages stay queued.  When
 `messagesd` restarts the stream ends, and stationd asks again after five
 seconds.  If two programs ask, the calls go to the one that asked last.
 
-`StopForwarding` ends that stream and is not undone while `messagesd`
+`stop_forwarding` ends that stream and is not undone while `messagesd`
 runs.  After it, a partner's queue is run without a call being asked for,
 `FWD <partner> NOW` is told that the call failed, and a program that asks
 for the calls to place gets a stream that ends at once
@@ -189,19 +191,33 @@ take the time from `urf_forward::fbb::BBS_IDLE_TIME`.
 ## ForwardHandle Interface
 
 `messagesd_client::forward::Handle`, which the session code imports as
-`ForwardHandle`, is a cloneable wrapper around a command channel.
-Outside `messagesd`, `messagesd_client::Client::forward` makes one whose
-commands become requests to the service, and a request that `messagesd`
-does not answer within thirty seconds fails.  Inside it, and in tests
-that run everything in one process, the forward task reads the commands
-itself.  Every method reports a failure.
+`ForwardHandle`, is how a program asks the forward task for something.
+`messagesd_client::Client::forward` makes one, given the partners that the
+program's configuration names, and a clone of it asks over the same
+connection.  Each method makes one request of `messagesd`'s `Forward`
+service, except `stop_forwarding`, which is a request of `Control`, and
+returns what the service replied.  A request that is not answered within
+thirty seconds fails, except that housekeeping may take as long as it
+needs.  A failure is a `messagesd_client::Error`, the same as from the
+handles to the message store and to the forwarding history.
+`receive_message` and `store` fail with a `Rejection` instead, which says
+whether the message was refused, and why, or whether `messagesd` could not
+be asked or could not store it.
+
+Inside `messagesd` the service passes each request to the forward task
+through a handle of the task's own (`messagesd/src/forward/handle.rs`),
+which has a method for each request and sends it down the channel that the
+task reads.  The task answers in the terms of the stores and of routing,
+and `messagesd/src/status.rs` turns its errors into gRPC statuses.  The
+tests of other programs ask a `messagesd` that is served inside the test
+(`messagesd::test_util::served`), with its stores in memory.
 
 `receive_message(delivery)`, `route_pending()`, `confirm_sent(msg_id,
 remote)`, `run_housekeeping()`, `run_queue(remote)`, `place_calls()`,
 `stop_forwarding()`, `reached(remote)`, `session_ended(remote,
-destinations, outcome)` and `offer(remote)` each send the command of that
-name.  A station is a partner (`is_partner(remote)`) if it has an offer.
-The rest return more:
+destinations, outcome)` and `offer(remote)` do what is said of them above.
+A station is a partner (`is_partner(remote)`) if it has an offer.  Of the
+rest:
 
 - `dispositions(proposals)`: a BID the store knows is declined, and one
   it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
@@ -408,7 +424,7 @@ It carries out each action through a handle:
    and the state machine emits `FwdAction::MarkForwarded { msg_id }` for
    each body sent.
 3. The session runner calls `fwd.confirm_sent(msg_id, remote)`.
-4. The forward task receives `Command::ConfirmSent` and calls
+4. The forward task is asked to confirm the message, and calls
    `messages.confirm_sent(msg_id, &remote, now)`, which updates the
    store.
 

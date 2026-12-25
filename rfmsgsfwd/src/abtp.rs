@@ -36,7 +36,7 @@ pub(crate) async fn run_abtp_session(
     packet: Arc<urf::packetd::Protocol>,
     fwd: messagesd_client::forward::Handle,
     call: Call,
-) -> Result<(), messagesd_client::forward::Error> {
+) -> Result<(), messagesd_client::Error> {
     let Call { remote, endpoint, caller } = call;
     let dst = endpoint.to_string();
     let Some((mut circuit, tx_queue, mut ledger)) = dial(&packet, &fwd, &remote, endpoint).await?
@@ -160,7 +160,7 @@ enum Error {
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
-    Forward(#[from] messagesd_client::forward::Error),
+    Forward(#[from] messagesd_client::Error),
 }
 
 #[cfg(test)]
