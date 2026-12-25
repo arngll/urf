@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use unicode_width::UnicodeWidthChar;
-use urf::mail::message::{Destination, Entry};
+use urf_mail::message::{Destination, Entry};
 
 /// A list of message headers as the BBS shows it, or "No messages."
 pub(crate) fn message_list(entries: &[Entry]) -> String {
@@ -55,8 +55,8 @@ mod tests {
 
     #[test]
     fn a_listing_shows_the_number_in_its_area_and_whom_each_message_is_to() {
-        use urf::mail::message::testing::{NOW, entry, header};
-        use urf::mail::message::{Header, Type};
+        use urf_mail::message::testing::{NOW, entry, header};
+        use urf_mail::message::{Header, Type};
         let letter = header(1041, Type::Personal, "N7LEM", "K1ABC", "Hi", NOW);
         let email = Header {
             dst: Destination::Email("John.Doe@example.com".parse().unwrap()),

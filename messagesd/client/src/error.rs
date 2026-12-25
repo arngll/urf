@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use urf::mail::message;
 use urf::store::StoreError;
+use urf_mail::message;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

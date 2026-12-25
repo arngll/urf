@@ -23,9 +23,9 @@ use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
 use messagesd_client::message::Requester;
-use urf::mail::message;
-use urf::mail::message::Selection;
 use urf::station;
+use urf_mail::message;
+use urf_mail::message::Selection;
 
 use super::commands::{chosen_all, each_chosen, store_error};
 use super::session::Bbs;

@@ -505,7 +505,7 @@ fn filters(f: &crate::MailFilterConfig) -> KdlNode {
             FilterResult::Reject => "R",
             FilterResult::Hold => "H",
         };
-        let msg_type = filter.msg_type.map_or('*', urf::mail::message::Type::as_char);
+        let msg_type = filter.msg_type.map_or('*', urf_mail::message::Type::as_char);
         let mut b = vec![value("action", action), value("msg_type", msg_type.to_string())];
         for (name, pattern) in
             [("from", &filter.from), ("at", &filter.at), ("to", &filter.to), ("bid", &filter.bid)]

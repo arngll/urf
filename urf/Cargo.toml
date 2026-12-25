@@ -76,7 +76,6 @@ full = [
     "dep:urf-term",
     "dep:station-api",
     "dep:prost-types",
-    "dep:sha2-11",
 ]
 # Fixtures for other crates' tests.
 test-util = ["dep:proptest", "rustix?/event"]
@@ -109,7 +108,6 @@ rusqlite = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true, features = ["net", "stdio"] }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
-sha2-11 = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 strum.workspace = true
 thiserror.workspace = true

@@ -14,8 +14,8 @@ use urf::store::column_usize;
 use jiff::Timestamp;
 
 use rusqlite::{OptionalExtension, Transaction, params};
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 use userd_client::wp;
 
 use urf::store::error::StoreError;

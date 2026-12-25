@@ -4,8 +4,8 @@ use std::path::Path;
 
 use messagesd_client::Error;
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
-use urf::mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 use urf::station;
+use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]
@@ -214,8 +214,8 @@ pub async fn contents(
 #[cfg(test)]
 mod tests {
     use testkit::files::{filed, stored};
-    use urf::mail::message::Type;
-    use urf::mail::message::testing::{area, name};
+    use urf_mail::message::Type;
+    use urf_mail::message::testing::{area, name};
 
     use super::*;
 

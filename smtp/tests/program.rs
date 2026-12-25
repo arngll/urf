@@ -3,9 +3,9 @@
 use internet_utils::handler::Protocol;
 use messagesd_client::message::Requester;
 use testkit::stationd::{Program, Station};
-use urf::mail::message;
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
+use urf_mail::message;
 
 const STANZA: &str = "smtp {\n    address \"tcp\" \"127.0.0.1\" 25\n}\n";
 const LOGIN: &str = "EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n";

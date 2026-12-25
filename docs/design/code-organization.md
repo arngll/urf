@@ -311,12 +311,11 @@ What the programs share is in libraries, each with one subject:
   station, such as which service each address reaches and the identity
   that stationd gives packetd.  It depends on `urf`, and `urf` does not
   depend on it.
-- `urf-mail` has what the programs that handle mail share: a delivery
-  and its attachments, hierarchical addresses, the names of the files
-  that messages are served as, and ABTP's keys and passwords.  It
-  depends on `urf`.  The types of a message are in `urf::mail`, because
-  `urf::store::StoreError` names a message by its number, its place or
-  its BID.
+- `urf-mail` has what the programs that handle mail share: the types of
+  a message, e-mail addresses, a delivery and its attachments,
+  hierarchical addresses, the names of the files that messages are
+  served as, and ABTP's keys and passwords.  It depends on `urf`, and
+  nothing in `urf` names a message.
 - `urf-term`, the terminal discipline, as above.
 - What the Internet protocol programs share (message headers, the line
   reader and writer, TLS and serving), in a crate called
@@ -463,18 +462,19 @@ as the attachment to packetd is `urf::packetd`.
 This is about what other crates' tests build on, and not about `urf`'s
 own tests, which stay beside the code they test.  A shared type or
 interface in `urf` has a module `testing` beside it, behind the feature
-`test-util`: `station` and `mail::message` have the values that tests
-start from, `circuit` has a circuit that reads what the test
-sends it, `packetd` has an attachment that answers as the test chooses,
-and `stationd` serves a station socket in the test.  The
+`test-util`: `station` has the values that tests start from, `circuit`
+has a circuit that reads what the test sends it, `packetd` has an
+attachment that answers as the test chooses, and `stationd` serves a
+station socket in the test.  The
 `testing` modules of the types also hold their `Arbitrary`
 implementations, which could not be in another crate, because proptest
 owns the trait and only the crate that owns `station::Id` may implement
 it.  `urf-config` has a module `testing` in the same way, with the
-station configurations that tests start from.  `packet::double`, which four crates' tests attach to, stands in for
-packetd itself.  A service's own test helpers are in the service's
-crate, and what only live tests need, such as running a test in a
-network namespace of its own, is in `testkit`.
+station configurations that tests start from, and `message` in
+`urf-mail` has one with messages.  `packet::double`, which four crates'
+tests attach to, stands in for packetd itself.  A service's own test
+helpers are in the service's crate, and what only live tests need, such
+as running a test in a network namespace of its own, is in `testkit`.
 
 A helper that runs a program's code in the test is in `testkit` too when
 the crate it would stand beside is not that program's.  A server's test

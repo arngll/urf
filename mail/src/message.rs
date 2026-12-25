@@ -14,13 +14,13 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2_11::{Digest, Sha256};
 use std::fmt;
+use urf::packet::wire::Malformed;
+use urf::station;
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
-use crate::mail::email;
-use crate::packet::wire::Malformed;
-use crate::station;
+use crate::email;
 
 mod area;
 

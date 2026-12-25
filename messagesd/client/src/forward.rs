@@ -20,7 +20,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
-use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf_config::ForwardRemoteConfig;
@@ -29,6 +28,7 @@ use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use crate::fwd_history::Outcome;
 
@@ -400,7 +400,7 @@ mod tests {
         Delivery {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::mail::message::testing::station("VK2DOT", ""),
+            dst: urf_mail::message::testing::station("VK2DOT", ""),
             bid: message::Bid::new("BID456"),
             subject: "Hi".into(),
             body: bytes::Bytes::from_static(b"body"),
@@ -449,7 +449,7 @@ mod tests {
     async fn forward_error_display() {
         assert_eq!(Error::Gone.to_string(), "forward task gone");
         assert_eq!(
-            Error::Rejected(Rejection::DuplicateBid(urf::mail::message::Bid::new("X").unwrap()))
+            Error::Rejected(Rejection::DuplicateBid(urf_mail::message::Bid::new("X").unwrap()))
                 .to_string(),
             "forward: duplicate BID: X"
         );

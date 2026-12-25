@@ -11,13 +11,13 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
-use urf::mail::message;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use crate::Error;
 use crate::delivery::Accepted;

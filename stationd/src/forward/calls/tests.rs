@@ -55,7 +55,7 @@ async fn messagesd(
                 let _ = reply.send(Ok(vec![tx_entry(1, "BID1", "VK2DOT", b"hello")]));
             }
             Command::SessionEnded { remote, destinations, outcome, reply } => {
-                assert_eq!(destinations, [urf::mail::message::At::new("NOAM").unwrap()]);
+                assert_eq!(destinations, [urf_mail::message::At::new("NOAM").unwrap()]);
                 assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
                 failed.send(remote).unwrap();
                 let _ = reply.send(Ok(()));

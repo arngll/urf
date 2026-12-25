@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
-use urf::mail::message::testing::NOW;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
 use urf_config::MailConfig;
+use urf_mail::message::testing::NOW;
 
 use crate::Station;
 use crate::store::Stores;
@@ -93,7 +93,7 @@ pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) ->
 pub async fn stored(
     messages: &message::Handle,
     delivery: urf_mail::Delivery,
-) -> Result<urf::mail::message::Id, messagesd_client::forward::Rejection> {
+) -> Result<urf_mail::message::Id, messagesd_client::forward::Rejection> {
     messages.submit(delivery).await.map(Accepted::id)
 }
 

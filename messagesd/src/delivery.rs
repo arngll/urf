@@ -3,9 +3,9 @@
 use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
-use urf::mail::message;
 use urf::station;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
+use urf_mail::message;
 use urf_mail::{Attachment, Delivery};
 
 use crate::filters::{self, what_to_do};

@@ -6,11 +6,11 @@
 
 use wildmatch::WildMatch;
 
-use urf::mail::message;
 use urf::station;
 use urf_config::FbbFilterConfig;
 use urf_config::FilterResult;
 use urf_config::MailFilterConfig;
+use urf_mail::message;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {

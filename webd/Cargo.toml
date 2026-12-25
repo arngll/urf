@@ -57,4 +57,5 @@ tokio-tungstenite = "0.30"
 tower = { workspace = true, features = ["util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

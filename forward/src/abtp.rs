@@ -50,9 +50,9 @@ use crate::abtp::session::Action;
 use crate::abtp::session::Transfer;
 use crate::fbb::proposal;
 use crate::session::TxEntry;
-use urf::mail::message;
 use urf_mail::Delivery;
 use urf_mail::abtp::Key;
+use urf_mail::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Envelope {
@@ -353,8 +353,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: urf::mail::message::At::new("NOAM"),
-                bid: urf::mail::message::Bid::new("12345_N7LEM").unwrap(),
+                at_bbs: urf_mail::message::At::new("NOAM"),
+                bid: urf_mail::message::Bid::new("12345_N7LEM").unwrap(),
             },
             subject: "Test message".into(),
         }

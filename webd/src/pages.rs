@@ -12,13 +12,13 @@ use maud::{Html, html};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
-use urf::mail::message;
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
 use urf::station;
 use urf::store::mheard;
 use urf::transport::Status;
+use urf_mail::message;
 use userd_client::sessions::Session;
 use userd_client::{profile, wp};
 
@@ -370,7 +370,7 @@ mod tests {
         to: &str,
         subject: &str,
     ) -> message::Header {
-        urf::mail::message::testing::header(
+        urf_mail::message::testing::header(
             id,
             msg_type,
             from,

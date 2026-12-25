@@ -12,10 +12,10 @@ use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 use urf::calls::{Calls, Service};
-use urf::mail::message;
 use urf::station;
 use urf::time;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use crate::Error;
 use crate::delivery::Accepted;

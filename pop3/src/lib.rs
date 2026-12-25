@@ -12,7 +12,7 @@
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
 
-use urf::mail::message;
+use urf_mail::message;
 
 /// POP3 session states.
 #[derive(Debug, PartialEq)]
@@ -650,7 +650,7 @@ mod tests {
     async fn a_station_with_one_message_for_k1abc() -> (testkit::messagesd::TestStation, message::Id)
     {
         let (station, _cancel) = testkit::messagesd::spawn_station();
-        let header = urf::mail::message::testing::new_message(
+        let header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             "K1ABC",

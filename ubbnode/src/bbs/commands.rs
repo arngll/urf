@@ -30,9 +30,9 @@ use async_trait::async_trait;
 use messagesd_client::message::{
     Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
 };
-use urf::mail::message;
-use urf::mail::message::{Selection, TypedArea, sequence};
 use urf::station;
+use urf_mail::message;
+use urf_mail::message::{Selection, TypedArea, sequence};
 use userd_client::auth::AuthService;
 use userd_client::profile;
 
@@ -985,8 +985,8 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::definitions::Definitions;
-    use urf::mail::message::testing::{area, selected};
     use urf::station::testing::who;
+    use urf_mail::message::testing::{area, selected};
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 
@@ -1124,14 +1124,14 @@ mod tests {
             bound("SB wx @ noam"),
             BbsCommands::Send {
                 kind: message::Type::Bulletin,
-                dst: urf::mail::message::testing::station("WX", "NOAM"),
+                dst: urf_mail::message::testing::station("WX", "NOAM"),
             }
         );
         assert_eq!(
             bound("s vk2dot"),
             BbsCommands::Send {
                 kind: message::Type::Personal,
-                dst: urf::mail::message::testing::station("VK2DOT", "")
+                dst: urf_mail::message::testing::station("VK2DOT", "")
             }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));

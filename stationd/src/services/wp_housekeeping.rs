@@ -29,8 +29,8 @@ async fn run_housekeeping(wp: &wp::Handle, now: jiff::Timestamp) {
 mod tests {
     use super::*;
     use jiff::{SignedDuration, Timestamp};
-    use urf::mail::message;
     use urf::station;
+    use urf_mail::message;
     use userd::store::wp::logic::PROMOTE_THRESHOLD;
 
     fn info(homebbs: &str) -> wp::UpdateInfo {

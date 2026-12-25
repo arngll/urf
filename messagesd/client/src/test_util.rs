@@ -5,7 +5,7 @@ use urf::station;
 #[derive(Debug, Default)]
 pub struct Recorded {
     pub delivered: Vec<urf_mail::Delivery>,
-    pub confirmed: Vec<(urf::mail::message::Id, station::Id)>,
+    pub confirmed: Vec<(urf_mail::message::Id, station::Id)>,
 }
 
 impl Recorded {
@@ -21,7 +21,7 @@ pub fn recording_forward(
     offer: Option<&'static str>,
     mut store: impl FnMut(
         &urf_mail::Delivery,
-    ) -> Result<urf::mail::message::Id, crate::forward::Rejection>
+    ) -> Result<urf_mail::message::Id, crate::forward::Rejection>
     + Send
     + 'static,
 ) -> (crate::forward::Handle, tokio::task::JoinHandle<Recorded>) {

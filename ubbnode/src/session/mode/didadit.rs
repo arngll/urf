@@ -4,11 +4,11 @@ use log::{info, warn};
 
 use messagesd_client::Error;
 use messagesd_client::message::Requester;
-use urf::mail::message;
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use super::{Leave, MailHandles, Mode};
 use crate::session::State;
@@ -177,9 +177,9 @@ mod tests {
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
-    use urf::mail::message;
     use urf::station;
     use urf_forward::didadit::session::Action;
+    use urf_mail::message;
     use urf_term::NetworkHandle;
 
     struct Wire(mpsc::UnboundedSender<Vec<u8>>);
@@ -219,7 +219,7 @@ mod tests {
             Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: urf::mail::message::testing::station("VK2DOT", ""),
+                dst: urf_mail::message::testing::station("VK2DOT", ""),
                 bid: message::Bid::new("DIDAF4EGJ5QK"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),
@@ -254,7 +254,7 @@ mod tests {
     async fn downloading() -> Downloading {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let messages = ts.messagesd.messages.clone();
-        let new = urf::mail::message::testing::new_message(
+        let new = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "VK2DOT",
             "N7LEM",
@@ -282,7 +282,7 @@ mod tests {
         let mut tty = urf_term::Tty::new(reader, writer);
         let mut state =
             State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions());
-        let name = urf::mail::message::testing::name("N7LEM/1");
+        let name = urf_mail::message::testing::name("N7LEM/1");
         let transfer = Transfer::Download { message: name.clone(), file: "1_Notes.txt".to_owned() };
         let mut mode = DidaditMode::new(mail, transfer);
         let sending = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });

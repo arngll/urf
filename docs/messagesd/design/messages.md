@@ -275,10 +275,10 @@ would have been put together in memory before anything was stored.
 `messagesd-client` (`messagesd/client`) is the library that other
 programs use.  A `Client` has two handles, `messages` and `hadr`, and
 `Client::forward` makes a third for forwarding from the partners'
-configuration.  Their methods take and return the types in `urf::mail`
-and `urf-mail` and the library's own, such as those of the forwarding
-history (`messagesd_client::fwd_history`).  `Client::quiesce` belongs to
-no handle, because it concerns the whole service.
+configuration.  Their methods take and return the types in `urf-mail` and
+the library's own, such as those of the forwarding history
+(`messagesd_client::fwd_history`).  `Client::quiesce` belongs to no
+handle, because it concerns the whole service.
 
 There are two types of error.  `urf::store::StoreError` is what every
 store and every client of one reports when the store itself has failed:

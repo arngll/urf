@@ -4,12 +4,12 @@
 //!
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
-use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
 use urf_mail::ha::{Address, Continents};
+use urf_mail::message;
 use userd_client::profile;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -286,16 +286,16 @@ impl Routes {
 mod tests {
     use super::*;
     use jiff::Timestamp;
-    use urf::mail::message;
     use urf::station;
     use urf::station::testing::who;
+    use urf_mail::message;
     use userd_client::profile::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            dst: urf::mail::message::testing::station(to, at),
+            dst: urf_mail::message::testing::station(to, at),
             body_length: 10,
-            ..urf::mail::message::testing::header(
+            ..urf_mail::message::testing::header(
                 1,
                 msg_type,
                 from,

@@ -25,12 +25,12 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::sync::CancellationToken;
-use urf::mail::message;
 use urf::station;
 use urf_config::IspConfig;
 use urf_config::Pop3Account;
 use urf_config::Security;
 use urf_config::SmtpAccount;
+use urf_mail::message;
 
 use super::pop3_client::{
     Action as Pop3Action, Client as Pop3Client, ReceivedEmail, ServerCopy, State as Pop3State,
@@ -561,7 +561,7 @@ mod tests {
             messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"))
                 .client
                 .messages;
-        let mut header = urf::mail::message::testing::new_message(
+        let mut header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",
@@ -601,7 +601,7 @@ mod tests {
                 .client
                 .messages;
         let map = urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
-        let mut new = urf::mail::message::testing::new_message(
+        let mut new = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",
@@ -891,7 +891,7 @@ mod tests {
     async fn confirmed_after(script: Vec<Step>) -> Vec<(message::Id, station::Id)> {
         let (port, served) = server(script).await;
         let messages = messagesd::test_util::served().client.messages;
-        let mut header = urf::mail::message::testing::new_message(
+        let mut header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
             "N7LEM",

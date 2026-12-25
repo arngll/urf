@@ -4,8 +4,8 @@
 
 use super::session::Listing;
 use internet_utils::rfc822;
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 
 /// Format article headers only.
 pub(crate) fn format_headers(
@@ -94,7 +94,7 @@ mod tests {
     fn make_header(id: message::Id, category: &str) -> message::Header {
         message::Header {
             body_length: 120,
-            ..urf::mail::message::testing::header(
+            ..urf_mail::message::testing::header(
                 id.0,
                 message::Type::Bulletin,
                 "N7LEM",

@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 
-use urf::mail::message;
+use crate::message;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {

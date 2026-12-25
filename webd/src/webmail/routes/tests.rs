@@ -17,7 +17,7 @@ async fn webmail_station(
 ) -> (testkit::messagesd::TestStation, Router, String) {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
-        let mut header = urf::mail::message::testing::new_message(
+        let mut header = urf_mail::message::testing::new_message(
             msg_type,
             "N7LEM",
             to,

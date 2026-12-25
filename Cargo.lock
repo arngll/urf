@@ -2800,6 +2800,7 @@ dependencies = [
  "tonic-health",
  "urf",
  "urf-forward",
+ "urf-mail",
  "urf-protocol",
  "urf-term",
  "userd",
@@ -6350,6 +6351,7 @@ dependencies = [
  "urf-config",
  "urf-forward",
  "urf-isp",
+ "urf-mail",
  "urf-term",
  "user-api",
  "userd",
@@ -6541,6 +6543,7 @@ dependencies = [
  "tonic-health",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -7396,7 +7399,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "station-api",
  "strsim 0.11.1",
  "strum",
@@ -7448,6 +7450,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "urf",
+ "urf-mail",
  "userd",
  "userd-client",
  "winnow 1.0.5",
@@ -7502,6 +7505,7 @@ dependencies = [
  "unftp-core",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -7524,6 +7528,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "urf",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -7569,6 +7574,8 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "strum",
  "thiserror 2.0.21",
  "urf",
  "winnow 1.0.5",
@@ -7611,6 +7618,7 @@ dependencies = [
  "testkit",
  "tokio",
  "urf",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -7639,6 +7647,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -7671,6 +7680,7 @@ dependencies = [
  "tokio",
  "urf",
  "urf-config",
+ "urf-mail",
 ]
 
 [[package]]
@@ -7715,6 +7725,7 @@ dependencies = [
  "tokio-util",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd-client",
 ]
 
@@ -7802,6 +7813,7 @@ dependencies = [
  "tonic",
  "urf",
  "urf-config",
+ "urf-mail",
  "user-api",
  "userd-client",
 ]
@@ -7827,6 +7839,7 @@ dependencies = [
  "tokio",
  "tonic",
  "urf",
+ "urf-mail",
  "user-api",
  "userd",
 ]

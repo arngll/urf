@@ -6,10 +6,10 @@ use messagesd_client::message::{
     Attached, DeliverResult, Holding, KillResult, MessageContent, Read, Requester, Scope,
     SequenceMark, UnkillResult,
 };
-use urf::mail::message::Type;
-use urf::mail::message::testing::{NOW as STATION_NOW, area};
 use urf::station::testing::id;
 use urf_mail::Delivery;
+use urf_mail::message::Type;
+use urf_mail::message::testing::{NOW as STATION_NOW, area};
 
 use super::*;
 use crate::Station;
@@ -67,7 +67,7 @@ impl One {
                 size: 3,
             }],
             body_length: 4,
-            ..urf::mail::message::testing::header(1, kind, "W1AW", "KZ2X", "Lunch", NOW)
+            ..urf_mail::message::testing::header(1, kind, "W1AW", "KZ2X", "Lunch", NOW)
         }
     }
 

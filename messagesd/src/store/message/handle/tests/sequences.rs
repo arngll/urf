@@ -6,8 +6,8 @@ use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
 use messagesd_client::message::{Requester, Scope, Sequence, SequenceMark};
-use urf::mail::message::testing::{NOW, name, new_message, selected};
 use urf::station::testing::who;
+use urf_mail::message::testing::{NOW, name, new_message, selected};
 
 fn reader(call: &str) -> Scope {
     Scope { requester: Requester::User(who(call)), killed: false }
@@ -48,7 +48,7 @@ fn members(store: &Handle, name: Name, scope: &Scope) -> Vec<u32> {
 }
 
 fn sequence(area: &str, name: Name, members: usize) -> Sequence {
-    Sequence { area: urf::mail::message::testing::area(area), name, members }
+    Sequence { area: urf_mail::message::testing::area(area), name, members }
 }
 
 fn rows(store: &Handle) -> Vec<(String, String, String, u32)> {

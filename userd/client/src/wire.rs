@@ -2,11 +2,11 @@
 
 use jiff::Timestamp;
 use urf::calls;
-use urf::mail::message;
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
+use urf_mail::message;
 use user_api::v1;
 
 use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Token};

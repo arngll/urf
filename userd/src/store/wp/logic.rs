@@ -117,7 +117,7 @@ pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::mail::message;
+    use urf_mail::message;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()

@@ -4,9 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use messagesd_client::fwd_history::Outcome;
-use urf::mail::message;
 use urf::station;
 use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
+use urf_mail::message;
 
 use super::Stores;
 
@@ -27,7 +27,7 @@ fn write_rounds(dir: &Path, writer: usize) {
         let call = station(round % STATIONS);
         let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 1 };
         stores.hadr.record_fwd("WW", &partner(round % PARTNERS), delivered, at(round)).unwrap();
-        let new = urf::mail::message::testing::new_message(
+        let new = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             call.as_str(),

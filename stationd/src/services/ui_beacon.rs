@@ -16,9 +16,9 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message as message_store;
-use urf::mail::message;
 use urf::station;
 use urf_config::MailBeaconConfig;
+use urf_mail::message;
 
 use super::beacon::{Ui, send};
 
@@ -77,7 +77,7 @@ fn at_bbs(dst: &message::Destination) -> String {
 /// ```text
 /// Mail for: G8BPQ M0ABC VK2DOT
 /// ```
-pub(crate) fn format_mail_for_beacon(callsigns: &[urf::mail::message::Recipient]) -> Vec<u8> {
+pub(crate) fn format_mail_for_beacon(callsigns: &[urf_mail::message::Recipient]) -> Vec<u8> {
     if callsigns.is_empty() {
         return Vec::new();
     }
@@ -148,27 +148,22 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use std::collections::BTreeMap;
-    use urf::mail::message::{Header, Type};
     use urf::port;
     use urf::transport::Port;
+    use urf_mail::message::{Header, Type};
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         // 2024-03-04 16:00:00 UTC
         let created = Timestamp::constant(1_709_568_000, 0);
         let mut header =
-            urf::mail::message::testing::header(id, msg_type, from, to, subject, created);
+            urf_mail::message::testing::header(id, msg_type, from, to, subject, created);
         header.body_length = 100;
         header
     }
 
-    fn make_message(
-        msg_type: Type,
-        from: &str,
-        to: &str,
-        subject: &str,
-    ) -> urf::mail::message::New {
+    fn make_message(msg_type: Type, from: &str, to: &str, subject: &str) -> urf_mail::message::New {
         let created = Timestamp::constant(1_709_568_000, 0);
-        urf::mail::message::testing::new_message(msg_type, from, to, subject, created)
+        urf_mail::message::testing::new_message(msg_type, from, to, subject, created)
     }
 
     #[test]
@@ -227,7 +222,7 @@ mod tests {
     #[test]
     fn a_header_line_has_the_type_of_a_read_message_and_the_first_label_of_its_bbs() {
         let mut hdr = make_header(5, Type::Personal, "A", "B", "Subject");
-        hdr.dst = urf::mail::message::testing::station("B", "N7LEM.#NCA.CA.USA.NOAM");
+        hdr.dst = urf_mail::message::testing::station("B", "N7LEM.#NCA.CA.USA.NOAM");
         hdr.read_at = Some(hdr.created);
         assert_eq!(
             String::from_utf8(format_header_beacon(&[hdr])).unwrap(),

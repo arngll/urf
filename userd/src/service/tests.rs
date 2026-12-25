@@ -3,11 +3,11 @@
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tonic::Request;
-use urf::mail::message;
 use urf::station;
 use urf::station::testing::who;
 use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf::time::Clock;
+use urf_mail::message;
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;

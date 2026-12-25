@@ -39,3 +39,4 @@ proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }

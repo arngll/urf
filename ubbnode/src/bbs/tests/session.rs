@@ -2,11 +2,11 @@
 
 use messagesd::test_util::served_with;
 use messagesd_client::message as store;
-use urf::mail::message::Selection;
-use urf::mail::message::Type::{Bulletin, Personal, Traffic};
-use urf::mail::message::sequence::Name;
-use urf::mail::message::testing::{self, name, new_message, station as to};
 use urf_config::{MailConfig, MailFilterConfig};
+use urf_mail::message::Selection;
+use urf_mail::message::Type::{Bulletin, Personal, Traffic};
+use urf_mail::message::sequence::Name;
+use urf_mail::message::testing::{self, name, new_message, station as to};
 use userd_client::profile;
 
 use super::*;

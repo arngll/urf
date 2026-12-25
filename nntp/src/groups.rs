@@ -6,7 +6,7 @@
 //! (e.g. "bbs.wx") and vice versa.
 
 use messagesd_client::message::Category;
-use urf::mail::message::{self, Area, Recipient};
+use urf_mail::message::{self, Area, Recipient};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Group {
@@ -74,7 +74,7 @@ pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use urf::mail::message::testing::area;
+    use urf_mail::message::testing::area;
 
     use super::*;
 
@@ -82,7 +82,7 @@ mod tests {
     fn only_a_live_bulletin_is_an_article() {
         let header = |msg_type, killed| message::Header {
             killed,
-            ..urf::mail::message::testing::header(
+            ..urf_mail::message::testing::header(
                 1,
                 msg_type,
                 "W1AW",

@@ -19,13 +19,13 @@ use messagesd_client::Error;
 use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
-use urf::mail::message;
-use urf::mail::message::sequence;
 use urf::station;
 use urf::store::actor::{DbActor, Reader};
 use urf::store::error::StoreError;
 use urf::store::error::corrupt;
 use urf::store::{column_usize, param_usize, parse_db_timestamp};
+use urf_mail::message;
+use urf_mail::message::sequence;
 
 const BIDS_RECORDED: i64 = 1;
 

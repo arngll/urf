@@ -2,7 +2,7 @@
 
 use messagesd_client::Error;
 use messagesd_client::message::Requester;
-use urf::mail::message::{Area, Header, Type};
+use urf_mail::message::{Area, Header, Type};
 
 use super::Marking;
 
@@ -69,8 +69,8 @@ fn applies(in_state: bool, header: &Header) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use urf::mail::message::testing::{NOW, header};
     use urf::station::testing::who;
+    use urf_mail::message::testing::{NOW, header};
 
     use super::*;
 

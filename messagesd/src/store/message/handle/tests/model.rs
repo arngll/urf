@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 
 use super::super::Handle;
 use messagesd_client::Error;

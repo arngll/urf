@@ -13,7 +13,7 @@
 
 use jiff::Timestamp;
 
-use urf::mail::message;
+use urf_mail::message;
 
 use urf::station;
 

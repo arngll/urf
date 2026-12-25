@@ -3,12 +3,12 @@
 use std::io::Write;
 use std::path::Path;
 
-use urf::mail::message;
 use urf_forward::fbb::lzhuf;
 use urf_forward::fbb::proposal;
 use urf_forward::fbb::proposal::Kind;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::transfer;
+use urf_mail::message;
 
 use interop::stationd as support;
 use support::*;
@@ -115,8 +115,8 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
                 msg_type: message::Type::Personal,
                 from: "W1AW".into(),
                 to: "K1ABC".into(),
-                at_bbs: urf::mail::message::At::new("N7LEM"),
-                bid: urf::mail::message::Bid::new("1_W1AW").unwrap(),
+                at_bbs: urf_mail::message::At::new("N7LEM"),
+                bid: urf_mail::message::Bid::new("1_W1AW").unwrap(),
             },
             size: body.len(),
         });

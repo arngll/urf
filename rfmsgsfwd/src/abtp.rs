@@ -167,10 +167,10 @@ mod tests {
 
     use urf::circuit::Received;
     use urf::circuit::pair;
-    use urf::mail::message;
     use urf_forward::abtp::Inbound;
     use urf_forward::abtp::handshake;
     use urf_forward::abtp::inbound;
+    use urf_mail::message;
     use userd_client::srp;
 
     fn id(s: &str) -> station::Id {

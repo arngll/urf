@@ -4,8 +4,8 @@ use base64::Engine;
 use proptest::prelude::*;
 
 use super::{Response, Session};
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 
 #[derive(Debug, Clone)]
 enum Op {

@@ -32,4 +32,5 @@ messagesd-client = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-mail.workspace = true
 userd = { workspace = true, features = ["test-util"] }

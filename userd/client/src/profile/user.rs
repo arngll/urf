@@ -9,7 +9,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use urf::mail::message;
+use urf_mail::message;
 
 use urf::station;
 

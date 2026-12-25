@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message::{self as message_store, Requester};
 use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
-use urf::mail::message;
 use urf::packetd::ProtocolError;
 use urf::port::Ports;
 use urf::session::{Established, Info, Ringing, Router};
@@ -24,6 +23,7 @@ use urf::time::Clock;
 use urf::transport::{Address, Called, CircuitId, Endpoint, Protocol};
 use urf_config::services::{AbtpService, Address as ServiceAddress, ServicesConfig};
 use urf_config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
+use urf_mail::message;
 
 const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
 const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);
@@ -616,7 +616,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
         let new = message::New {
             msg_type: message::Type::Personal,
             from: station.id.operator().as_str().into(),
-            dst: urf::mail::message::testing::station(&post.to, peer.operator().as_str()),
+            dst: urf_mail::message::testing::station(&post.to, peer.operator().as_str()),
             subject: post.subject,
             created: Timestamp::constant(1_700_000_000, 0),
             ..Default::default()

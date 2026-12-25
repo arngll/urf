@@ -17,11 +17,13 @@ services = [
     "dep:tokio-util",
     "dep:tonic",
     "dep:urf-config",
+    "dep:urf-mail",
     "dep:userd",
     "dep:userd-client",
     "urf/full",
     "urf/test-util",
     "urf-config/test-util",
+    "urf-mail/test-util",
 ]
 
 [dependencies]
@@ -41,6 +43,7 @@ station-api = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true }
 urf-config = { workspace = true, optional = true }
+urf-mail = { workspace = true, optional = true }
 userd = { workspace = true, features = ["test-util"], optional = true }
 userd-client = { workspace = true, optional = true }
 

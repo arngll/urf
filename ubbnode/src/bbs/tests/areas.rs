@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::mail::message::Type::{Bulletin, Personal};
+use urf_mail::message::Type::{Bulletin, Personal};
 
 const HEADER: &str = "   ID Typ Stat From       To         Subject\n";
 const RAIN: &str = "    1 B   N    W1AW       WX         Rain\n";
@@ -21,7 +21,7 @@ async fn arrives(
     to: &str,
     subject: &str,
 ) {
-    let new = urf::mail::message::testing::new_message(
+    let new = urf_mail::message::testing::new_message(
         kind,
         from,
         to,
@@ -405,7 +405,7 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
         vec![
             Response::Output(format!("Sending {file} over DIDADIT.\n")),
             Response::Transition(Next::Didadit(Box::new(Transfer::Download {
-                message: urf::mail::message::testing::name(message),
+                message: urf_mail::message::testing::name(message),
                 file: file.to_owned(),
             }))),
         ]

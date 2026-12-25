@@ -5,9 +5,9 @@ use std::num::{NonZeroU32, ParseIntError};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use urf::station::Callsign;
 
 use super::{Destination, Header, NotAList, Originator, Recipient};
-use crate::station::Callsign;
 
 const SENT: &str = "SENT";
 
@@ -393,9 +393,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::mail::message::testing::{NOW, area, entry, header, name, station};
-    use crate::mail::message::{Destination, Selection, Type};
-    use crate::station::testing::who;
+    use crate::message::testing::{NOW, area, entry, header, name, station};
+    use crate::message::{Destination, Selection, Type};
+    use urf::station::testing::who;
 
     fn number(n: u32) -> Number {
         Number::new(n).unwrap()

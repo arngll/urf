@@ -11,7 +11,6 @@ use crate::fwd_history::Outcome;
 use urf::circuit;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
-use urf::mail::message;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::HANGUP_WAIT;
@@ -24,6 +23,7 @@ use urf_forward::session::FwdAction;
 use urf_forward::session::LinePhase;
 use urf_forward::session::Transition;
 use urf_forward::session::TxEntry;
+use urf_mail::message;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -290,11 +290,11 @@ mod tests {
     use crate::forward::Rejection;
     use urf::circuit::Close;
     use urf::circuit::pair;
-    use urf::mail::message;
     use urf::store::StoreError;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
+    use urf_mail::message;
 
     fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
         crate::test_util::recording_forward(None, |_| Ok(message::Id(2)))
@@ -529,7 +529,7 @@ mod tests {
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
         let mut entry =
             urf_forward::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
-        entry.proposal.header.at_bbs = urf::mail::message::At::new(at_bbs);
+        entry.proposal.header.at_bbs = urf_mail::message::At::new(at_bbs);
         entry.proposal.size = size;
         entry
     }

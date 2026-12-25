@@ -22,7 +22,6 @@
     "ubbnode/src/mail/**"
   ],
   "urf": [
-    "urf/src/mail/**",
     "urf/src/station.rs",
     "urf/src/station/testing.rs",
     "urf/src/netrom.rs",

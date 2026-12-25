@@ -7,10 +7,10 @@ use messages_api::v1;
 use proptest::prelude::*;
 use prost::Message as _;
 use tonic::Code;
-use urf::mail::message::testing::{self, entry, name, selected};
-use urf::mail::message::{self, Selection};
 use urf::station;
 use urf::store::StoreError;
+use urf_mail::message::testing::{self, entry, name, selected};
+use urf_mail::message::{self, Selection};
 
 use super::*;
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
@@ -39,7 +39,7 @@ fn status() -> impl Strategy<Value = message::Status> {
     ])
 }
 
-fn email() -> impl Strategy<Value = urf::mail::email::Address> {
+fn email() -> impl Strategy<Value = urf_mail::email::Address> {
     "[a-z]{1,8}@[a-z]{1,8}\\.org".prop_map(|text| text.parse().unwrap())
 }
 
@@ -250,13 +250,13 @@ fn an_entry_without_a_place_or_a_header_is_refused() {
 }
 
 fn lunch() -> message::Header {
-    urf::mail::message::testing::header(
+    urf_mail::message::testing::header(
         1,
         message::Type::Personal,
         "KZ2X",
         "VK2DOT",
         "Lunch",
-        urf::mail::message::testing::NOW,
+        urf_mail::message::testing::NOW,
     )
 }
 

@@ -7,8 +7,10 @@
 
 pub mod abtp;
 mod delivery;
+pub mod email;
 pub mod file;
 pub mod ha;
+pub mod message;
 
 pub use delivery::Attachment;
 pub use delivery::Delivery;

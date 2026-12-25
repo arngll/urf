@@ -9,12 +9,12 @@ use messagesd_client::wire;
 use messagesd_client::{Error, LARGEST, message as store};
 use store::Requester;
 use tonic::Request;
-use urf::mail::message::sequence::Name;
-use urf::mail::message::testing::{area, name, new_message, selected};
-use urf::mail::message::{self, Selection};
 use urf::station;
 use urf::station::testing::who;
 use urf::stationd::testing::serving::{Raw, raw, refused};
+use urf_mail::message::sequence::Name;
+use urf_mail::message::testing::{area, name, new_message, selected};
+use urf_mail::message::{self, Selection};
 
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served, socket};
@@ -51,7 +51,7 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
         size: data.len(),
     };
     let new = message::New {
-        dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),
+        dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
         bid: message::Bid::new("77_KZ2X"),
         attachments: vec![descriptor.clone()],
         held: true,
@@ -80,7 +80,7 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
             id,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),
+            dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
             bid: message::Bid::new("77_KZ2X").unwrap(),
             subject: "Lunch".into(),
             body_length: 12,

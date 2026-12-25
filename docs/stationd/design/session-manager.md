@@ -510,10 +510,10 @@ commands and formatting what is heard is in those modes.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That is the
-heard list, which both open, as `webd` does (`urf::store::mheard`), and
-the types of a message and its parts (`urf::mail`).  The FBB, B1/B2,
-ABTP and DIDADIT protocols are in a library of their own,
-`urf-forward`.  What only stationd uses is in stationd: the partners'
+heard list, which both open, as `webd` does (`urf::store::mheard`).  The
+types of a message and its parts are in a library of their own,
+`urf-mail`, and the FBB, B1/B2, ABTP and DIDADIT protocols are in
+another, `urf-forward`.  What only stationd uses is in stationd: the partners'
 timers and the starting of `rfmsgsfwd` (`stationd/src/forward/`), and
 the slots of TTY-Link (`stationd/src/ttylink/`).  The rules about messages are in `messagesd`:
 filters, routing, R: lines, expiry, the White Pages messages and the

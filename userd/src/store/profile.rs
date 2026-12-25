@@ -9,7 +9,7 @@ use std::path::Path;
 use urf::store::actor::Reader;
 use urf::store::column_usize;
 
-use urf::mail::message;
+use urf_mail::message;
 use userd_client::profile::Query;
 use userd_client::{profile, wp};
 

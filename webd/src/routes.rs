@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use messagesd_client::message::{Requester, Scope};
-use urf::mail::message;
+use urf_mail::message;
 
 use super::HttpState;
 use super::aprs_pages;
@@ -783,7 +783,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let created = jiff::Timestamp::constant(1_700_000_000, 0);
         let new = |kind, from, to, subject| {
-            urf::mail::message::testing::new_message(kind, from, to, subject, created)
+            urf_mail::message::testing::new_message(kind, from, to, subject, created)
         };
         let messages = &ts.messagesd.messages;
         let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");

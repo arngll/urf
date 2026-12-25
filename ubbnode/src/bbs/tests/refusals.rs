@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use urf::mail::message::Selection;
-use urf::mail::message::testing::{new_message, selected};
+use urf_mail::message::Selection;
+use urf_mail::message::testing::{new_message, selected};
 
 use super::*;
 use crate::bbs::sysop::BbsSysopCommands;

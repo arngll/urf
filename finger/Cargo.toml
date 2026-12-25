@@ -27,4 +27,5 @@ winnow.workspace = true
 [dev-dependencies]
 jiff.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-mail.workspace = true
 userd = { workspace = true, features = ["test-util"] }

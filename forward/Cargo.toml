@@ -10,7 +10,7 @@ description = "The protocols in which BBSes forward mail: FBB with B1 and B2, DI
 workspace = true
 
 [features]
-test-util = ["urf/test-util"]
+test-util = ["urf/test-util", "urf-mail/test-util"]
 fuzz = []
 
 [dependencies]

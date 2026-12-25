@@ -21,7 +21,6 @@ use crate::{
     Security, TimeBand, Transmit, listener, ttylink,
 };
 use urf::ax25::wire::Path;
-use urf::mail::message;
 use urf::netrom::routing::Quality;
 use urf::packet::identity;
 use urf::packet::link::{Framing, Mode, Modulation};
@@ -32,6 +31,7 @@ use urf::rose::testing::max_calls;
 use urf::station;
 use urf::station::wire::{NeighborOptions, PortIdentity};
 use urf::{ax25, netrom, port, rose};
+use urf_mail::message;
 use urf_mail::{abtp, ha};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;

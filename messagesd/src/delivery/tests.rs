@@ -13,7 +13,7 @@ fn note(body: &'static [u8]) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
         from: "N7LEM".into(),
-        dst: urf::mail::message::testing::station("VK2DOT", ""),
+        dst: urf_mail::message::testing::station("VK2DOT", ""),
         bid: message::Bid::new("12_N7LEM"),
         subject: "Offer".into(),
         body: Bytes::from_static(body),
@@ -76,7 +76,7 @@ fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
         (message::Type::Personal, "KZ2X/3"),
     ] {
         let store = store();
-        let dst = urf::mail::message::testing::station(to, "");
+        let dst = urf_mail::message::testing::station(to, "");
         let addressed = Delivery { msg_type, dst, ..note(b"hi") };
         let refused = rules.accept(&store, &addressed, None, NOW);
         assert!(matches!(refused, Err(Rejection::Filtered)), "{to}: {refused:?}");

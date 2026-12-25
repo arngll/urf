@@ -2,7 +2,7 @@
 
 use super::*;
 use jiff::Timestamp;
-use urf::mail::message;
+use urf_mail::message;
 
 fn at(secs: i64) -> Timestamp {
     Timestamp::from_second(secs).unwrap()
@@ -13,7 +13,7 @@ fn test_store() -> Handle {
 }
 
 fn make_message(to: &str, mt: message::Type) -> message::New {
-    urf::mail::message::testing::new_message(
+    urf_mail::message::testing::new_message(
         mt,
         "N7LEM",
         to,
@@ -40,7 +40,7 @@ fn new_message_all_attrs_false() {
 fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let store = test_store();
     let mut header = make_message("WX", message::Type::Bulletin);
-    header.bid = urf::mail::message::Bid::new("1_N7LEM");
+    header.bid = urf_mail::message::Bid::new("1_N7LEM");
     let first = store.create_message(header.clone(), "first").unwrap();
 
     let err = store.create_message(header, "second").unwrap_err();
@@ -49,7 +49,7 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     assert!(matches!(err, Error::DuplicateBid(bid) if bid.as_str() == "1_N7LEM"));
     assert_eq!(store.message_count().unwrap(), 1);
     let mut again = make_message("WX", message::Type::Bulletin);
-    again.bid = urf::mail::message::Bid::new("2_N7LEM");
+    again.bid = urf_mail::message::Bid::new("2_N7LEM");
     assert_eq!(store.create_message(again, "third").unwrap(), message::Id(first.0 + 1));
 }
 
@@ -624,7 +624,7 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     );
     assert_eq!(
         store.get_header(message::Id(3)).unwrap().unwrap().dst,
-        urf::mail::message::testing::station("N7LEM", "NOAM")
+        urf_mail::message::testing::station("N7LEM", "NOAM")
     );
 }
 

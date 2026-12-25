@@ -32,3 +32,4 @@ testkit = { workspace = true, features = ["services"] }
 testkit-cargo.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }

@@ -7,10 +7,10 @@ use tokio::net::TcpStream;
 
 use internet_utils::handler::Protocol;
 use testkit::stationd::{Program, Station};
-use urf::mail::message::Type;
-use urf::mail::message::testing::{NOW, new_message};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
+use urf_mail::message::Type;
+use urf_mail::message::testing::{NOW, new_message};
 
 async fn ftp(station: &Station, passive_ports: &str) -> Program {
     let stanza = format!(

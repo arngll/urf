@@ -14,7 +14,6 @@ use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
 use tonic::Request;
-use urf::mail::message;
 use urf::station;
 use urf::stationd::testing::serving::{self, Raw, raw, refused};
 use urf::time::Clock;
@@ -22,6 +21,7 @@ use urf_config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use crate::service::Taking;
 use crate::test_util::{Served, served, served_with, socket, stores};
@@ -218,7 +218,7 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
     let Served { client, .. } = served_with(MailConfig { filters, ..Default::default() });
     let messages = &client.messages;
     let to = |to: &str, bid: &str, body: &'static [u8]| Delivery {
-        dst: urf::mail::message::testing::station(to, ""),
+        dst: urf_mail::message::testing::station(to, ""),
         body: Bytes::from_static(body),
         ..delivery(bid)
     };
@@ -228,7 +228,7 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
         Accepted::Stored(message::Id(1))
     );
     let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
-    assert_eq!((kept.created, kept.held), (urf::mail::message::testing::NOW, false));
+    assert_eq!((kept.created, kept.held), (urf_mail::message::testing::NOW, false));
     assert_eq!(
         messages.submit(to("N7LEM", "2_X", b"spam")).await.unwrap(),
         Accepted::Held(message::Id(2))

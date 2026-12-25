@@ -6,9 +6,9 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_mail::message;
 use userd_client::wp::{self, Handle};
 
 const BROADCAST_LIMIT: usize = 100_000;
@@ -229,7 +229,7 @@ mod tests {
             message::New {
                 msg_type: message::Type::Bulletin,
                 from: "N7LEM".into(),
-                dst: urf::mail::message::testing::station("WP", "W1AW"),
+                dst: urf_mail::message::testing::station("WP", "W1AW"),
                 subject: "WP Update".into(),
                 created: ts(1000),
                 ..Default::default()

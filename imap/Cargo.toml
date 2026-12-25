@@ -29,6 +29,7 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+urf-mail.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
@@ -36,4 +37,5 @@ messagesd = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

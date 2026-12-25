@@ -3,10 +3,10 @@
 use jiff::Timestamp;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
-use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
+use urf_mail::message;
 use user_api::v1;
 use user_api::v1::white_pages_client::WhitePagesClient;
 

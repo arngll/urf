@@ -50,4 +50,5 @@ testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

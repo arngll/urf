@@ -9,8 +9,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
-use urf::mail::message;
 use urf_config::{LifetimeOverride, MailConfig};
+use urf_mail::message;
 
 use crate::store::message as message_store;
 use crate::sysop;
@@ -182,7 +182,7 @@ mod tests {
     }
 
     fn make_header(id: message::Id, mt: message::Type, created: Timestamp) -> message::Header {
-        urf::mail::message::testing::header(id.0, mt, "N7LEM", "VK2DOT", "Test", created)
+        urf_mail::message::testing::header(id.0, mt, "N7LEM", "VK2DOT", "Test", created)
     }
 
     fn expire_in_store(
@@ -525,11 +525,11 @@ mod tests {
 
         // Bulletin to WX, 45 days old — within 60-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
-        h1.dst = urf::mail::message::testing::station("WX", "");
+        h1.dst = urf_mail::message::testing::station("WX", "");
 
         // Bulletin to ALLUSA, 45 days old — exceeds default 30 days
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(45));
-        h2.dst = urf::mail::message::testing::station("ALLUSA", "");
+        h2.dst = urf_mail::message::testing::station("ALLUSA", "");
 
         let expired = expire_in_store(&[h1, h2], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "WX message should be kept (60-day override)");
@@ -550,11 +550,11 @@ mod tests {
 
         // Bulletin at ARRL, 100 days old — within 120-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(100));
-        h1.dst = urf::mail::message::testing::station("VK2DOT", "ARRL");
+        h1.dst = urf_mail::message::testing::station("VK2DOT", "ARRL");
 
         // Bulletin at WW, 100 days old — exceeds default 30 days
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(100));
-        h2.dst = urf::mail::message::testing::station("VK2DOT", "WW");
+        h2.dst = urf_mail::message::testing::station("VK2DOT", "WW");
 
         let expired = expire_in_store(&[h1, h2], &queued(&[]), &config, now).ids;
         assert_eq!(expired, vec![message::Id(2)], "ARRL message should be kept (120-day override)");
@@ -579,7 +579,7 @@ mod tests {
         // lifetime_from (10 days) should take priority over lifetime_to (90 days)
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(15));
         h.from = "N7LEM".into();
-        h.dst = urf::mail::message::testing::station("WX", "");
+        h.dst = urf_mail::message::testing::station("WX", "");
 
         let expired = expire_in_store(&[h], &queued(&[]), &config, now).ids;
         assert_eq!(
@@ -648,7 +648,7 @@ mod tests {
 
         // Unforwarded bulletin to WX, 45 days old
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
-        h.dst = urf::mail::message::testing::station("WX", "");
+        h.dst = urf_mail::message::testing::station("WX", "");
         // Default state is already unforwarded (no forwarded_at) = BNF
 
         let expired = expire_in_store(&[h], &queued(&[]), &config, now).ids;

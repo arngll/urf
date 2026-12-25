@@ -27,3 +27,4 @@ urf-config.workspace = true
 [dev-dependencies]
 testkit = { workspace = true, features = ["services"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }

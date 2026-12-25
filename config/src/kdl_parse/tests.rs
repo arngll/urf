@@ -1893,7 +1893,7 @@ fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
     use crate::{WpAddress, WpConfig};
-    use urf::mail::message::At;
+    use urf_mail::message::At;
 
     let config = parse(
         "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
@@ -1981,7 +1981,7 @@ fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
 #[test]
 fn an_at_call_is_a_bbs_by_name_or_the_start_of_one() {
     let at = |text: &str| text.parse::<crate::AtCall>();
-    assert_eq!(at("w1aw"), Ok(crate::AtCall::Named(urf::mail::message::At::new("W1AW").unwrap())));
+    assert_eq!(at("w1aw"), Ok(crate::AtCall::Named(urf_mail::message::At::new("W1AW").unwrap())));
     assert_eq!(at("vk2*"), Ok(crate::AtCall::Prefix("VK2".into())));
     assert_eq!(at("vk2*").unwrap().to_string(), "VK2*");
     assert_eq!(at("two words"), Err(crate::NotAnAtCall("two words".into())));

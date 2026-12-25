@@ -36,4 +36,5 @@ tokio = { workspace = true, features = ["test-util"] }
 tonic.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 urf-forward = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }
 userd-client.workspace = true

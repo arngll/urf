@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::Requester;
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 
 use super::*;
 use crate::session::Proven;
@@ -247,7 +247,7 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     let composition = left_to_compose(&mut ui);
     assert_eq!(
         (composition.kind, &composition.dst),
-        (message::Type::Personal, &urf::mail::message::testing::station("VK2DOT", ""))
+        (message::Type::Personal, &urf_mail::message::testing::station("VK2DOT", ""))
     );
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
@@ -262,12 +262,12 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     say(&mut ui, "SB WX @ NOAM").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Bulletin, urf::mail::message::testing::station("WX", "NOAM"))
+        (message::Type::Bulletin, urf_mail::message::testing::station("WX", "NOAM"))
     );
     say(&mut ui, "st w1aw @noam").await;
     assert_eq!(
         header(&left_to_compose(&mut ui)),
-        (message::Type::Traffic, urf::mail::message::testing::station("W1AW", "NOAM"))
+        (message::Type::Traffic, urf_mail::message::testing::station("W1AW", "NOAM"))
     );
     say(&mut ui, "SP VK2DOT").await;
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Personal);
@@ -299,12 +299,12 @@ async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
     assert_eq!(
         left_to_compose(&mut ui).dst,
-        urf::mail::message::testing::station("VK2DOT", "VK2AAA")
+        urf_mail::message::testing::station("VK2DOT", "VK2AAA")
     );
     say(&mut ui, "SP VK2DOT @ VK2BBB").await;
     assert_eq!(
         left_to_compose(&mut ui).dst,
-        urf::mail::message::testing::station("VK2DOT", "VK2BBB"),
+        urf_mail::message::testing::station("VK2DOT", "VK2BBB"),
         "an @ the sender gave stands"
     );
 }
@@ -314,7 +314,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
     let mut ui = make_text_ui();
     say(&mut ui, "HOMEBBS KZ2X").await;
     assert_eq!(say(&mut ui, "SP N7LEM").await, said("Address @KZ2X added from HomeBBS\n"));
-    assert_eq!(left_to_compose(&mut ui).dst, urf::mail::message::testing::station("N7LEM", "KZ2X"));
+    assert_eq!(left_to_compose(&mut ui).dst, urf_mail::message::testing::station("N7LEM", "KZ2X"));
 }
 
 #[tokio::test]
@@ -326,7 +326,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
             message::New {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: urf::mail::message::testing::station("N7LEM", ""),
+                dst: urf_mail::message::testing::station("N7LEM", ""),
                 subject: "Hello".into(),
                 ..Default::default()
             },
@@ -341,7 +341,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     );
     assert_eq!(
         left_to_compose(&mut ui).dst,
-        urf::mail::message::testing::station("VK2DOT", "VK2AAA")
+        urf_mail::message::testing::station("VK2DOT", "VK2AAA")
     );
 }
 
@@ -745,7 +745,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        dst: urf::mail::message::testing::station("K1ABC", ""),
+        dst: urf_mail::message::testing::station("K1ABC", ""),
         subject: "Theirs".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
@@ -911,7 +911,7 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
     say(&mut ui, "SP user@example.com").await;
     assert_eq!(
         left_to_compose(&mut ui).dst,
-        urf::mail::message::testing::station("USER", "EXAMPLE.COM")
+        urf_mail::message::testing::station("USER", "EXAMPLE.COM")
     );
 }
 
@@ -1019,7 +1019,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
 
     let sent = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
     assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
-    assert_eq!(sent.dst, urf::mail::message::testing::station("VK2DOT", ""));
+    assert_eq!(sent.dst, urf_mail::message::testing::station("VK2DOT", ""));
     assert_eq!(messages.read_body(message::Id(1), Requester::Station).await.unwrap(), "1900 local");
 
     assert_eq!(

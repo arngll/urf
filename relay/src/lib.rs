@@ -389,9 +389,9 @@ mod tests {
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::codec::LinesCodec;
-    use urf::mail::message;
     use urf::packetd::Protocol;
     use urf_forward::fbb::transfer;
+    use urf_mail::message;
 
     fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
         messagesd_client::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0

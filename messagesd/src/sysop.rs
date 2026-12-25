@@ -2,9 +2,9 @@
 
 use jiff::Timestamp;
 
-use urf::mail::message;
 use urf::station;
 use urf_config::MailConfig;
+use urf_mail::message;
 
 pub const SYSTEM: &str = "SYSTEM";
 

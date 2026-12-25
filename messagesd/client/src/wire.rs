@@ -7,11 +7,11 @@ use messages_api::v1;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
 use urf::calls;
-use urf::mail::message::{self, Selection};
 use urf::packet::wire::{Malformed, length, moment, octet, optional_moment, span};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
+use urf_mail::message::{self, Selection};
 
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};

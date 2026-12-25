@@ -28,11 +28,11 @@ use crate::{
     LifetimeOverride, MailConfig, RelayConfig,
 };
 use urf::convers::{Name, NotAName};
-use urf::mail::message;
 use urf::netrom;
 use urf::packet::identity;
 use urf::port;
 use urf::station;
+use urf_mail::message;
 
 use crate::ConfigError;
 use urf::kdl::{

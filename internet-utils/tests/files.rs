@@ -5,8 +5,8 @@ use std::path::Path;
 use internet_utils::files::{Entry, Kind, NotServed, contents, list, stat};
 use messagesd_client::message::{self, Requester};
 use testkit::files::{filed, stored};
-use urf::mail::message::{Id, Type};
 use urf::station;
+use urf_mail::message::{Id, Type};
 
 async fn seeded() -> message::Handle {
     let store = filed().await;

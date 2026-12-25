@@ -254,7 +254,7 @@ mod tests {
         let mut profile = profile::Profile::new(&who("G8BPQ"), at);
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
-        profile.homebbs = urf::mail::message::At::new("G8BPQ");
+        profile.homebbs = urf_mail::message::At::new("G8BPQ");
         profile.last_connected = Some(at);
         assert_eq!(
             format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),

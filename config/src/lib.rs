@@ -34,10 +34,10 @@ use std::time::Duration;
 use kdl::KdlDocument;
 use thiserror::Error;
 pub(crate) use urf::geo::Position;
-use urf::mail::message;
 use urf::packet::identity;
 use urf::port;
 use urf::station;
+use urf_mail::message;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -373,7 +373,7 @@ pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 /// whose name begins with a prefix (`VK*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtCall {
-    Named(urf::mail::message::At),
+    Named(urf_mail::message::At),
     Prefix(String),
 }
 
@@ -388,7 +388,7 @@ impl std::str::FromStr for AtCall {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text.split_once('*') {
             Some((start, _)) => Ok(Self::Prefix(start.to_ascii_uppercase())),
-            None => urf::mail::message::At::new(text)
+            None => urf_mail::message::At::new(text)
                 .map(Self::Named)
                 .ok_or_else(|| NotAnAtCall(text.to_owned())),
         }
@@ -415,7 +415,7 @@ pub struct ForwardRemoteConfig {
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
-    pub to_calls: Vec<urf::mail::message::Recipient>,
+    pub to_calls: Vec<urf_mail::message::Recipient>,
     /// BBSs to forward AT, by name or by prefix.
     pub at_calls: Vec<AtCall>,
     /// Hierarchical address patterns for bulletins.

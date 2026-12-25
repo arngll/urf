@@ -9,12 +9,12 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
-use urf::mail::message;
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::{self, Endpoint};
 use urf_config::{ForwardRemoteConfig, MailConfig};
+use urf_mail::message;
 
 use super::calls;
 use super::in_process::InProcess;

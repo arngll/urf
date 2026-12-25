@@ -18,8 +18,7 @@
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
-//! - [`mail`], [`packetd`]: the types of a message; and the station's
-//!   attachment to packetd.
+//! - [`packetd`]: the station's attachment to packetd.
 //! - [`stationd`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
@@ -81,8 +80,6 @@ pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
 
-#[cfg(feature = "full")]
-pub mod mail;
 #[cfg(feature = "full")]
 pub mod packetd;
 

@@ -19,8 +19,8 @@ use urf::store::StoreError;
 use userd_client::{Unanswered, unless_answered};
 
 use crate::HttpState;
-use urf::mail::message;
 use urf::station;
+use urf_mail::message;
 use userd_client::auth::{Flags, Role};
 use userd_client::profile::Change;
 

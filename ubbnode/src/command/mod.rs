@@ -18,9 +18,9 @@ use urf::netrom::routing;
 
 use jiff::Timestamp;
 use messagesd_client::fwd_history;
-use urf::mail::message;
 use urf::port;
 use urf::station;
+use urf_mail::message;
 
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]

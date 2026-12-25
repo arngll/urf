@@ -7,7 +7,7 @@
 
 use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
-use urf::mail::message;
+use urf_mail::message;
 use userd_client::profile;
 
 use super::{Holding, KillResult, Read, SendResult};
@@ -133,7 +133,7 @@ pub(crate) fn format_known(found: &[profile::Known]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::mail::message::testing::{NOW, header, name};
+    use urf_mail::message::testing::{NOW, header, name};
 
     #[test]
     fn message_not_found() {
@@ -145,8 +145,8 @@ mod tests {
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
             let header = message::Header {
-                dst: urf::mail::message::testing::station("KD8QQQ", at),
-                ..urf::mail::message::testing::header(
+                dst: urf_mail::message::testing::station("KD8QQQ", at),
+                ..urf_mail::message::testing::header(
                     1,
                     message::Type::Personal,
                     "KD8XYZ",

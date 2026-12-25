@@ -24,9 +24,9 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
-use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_mail::message;
 use urf_mail::prefixed;
 use userd_client::{Unanswered, unless_answered};
 

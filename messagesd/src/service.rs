@@ -14,10 +14,10 @@ use messagesd_client::{LARGEST, wire};
 use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
-use urf::mail::message;
 use urf::service::well_formed;
 use urf::time::Clock;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 use crate::delivery::Rules;
 use crate::store::{self, Stores};

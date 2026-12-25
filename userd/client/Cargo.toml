@@ -26,6 +26,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tonic.workspace = true
 urf.workspace = true
+urf-mail.workspace = true
 user-api.workspace = true
 
 [dev-dependencies]
