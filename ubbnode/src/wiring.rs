@@ -4,7 +4,7 @@
 //! services.
 
 use crate::{bbs, node, session};
-use urf::store::mheard;
+use urf::stationd::heard;
 
 use session::mode::{
     AppModeFactory, AppModeFuture, AppModes, Handles, Kind, ServiceHandles, StationView,
@@ -23,7 +23,7 @@ pub fn app_modes(
     handles: &Handles,
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
-    mheard: &mheard::Handle,
+    mheard: &heard::List,
     services: &ServiceHandles,
 ) -> AppModes {
     let mut modes = AppModes::new();

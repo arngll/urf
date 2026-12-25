@@ -8,32 +8,20 @@ use futures_util::Stream;
 use station_api::v1;
 use station_api::v1::attach_request::Said;
 use station_api::v1::tty_link_server::{TtyLink, TtyLinkServer};
-use tokio::net::UnixListener;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::{Call, Port};
 use internet_utils::session::internet_terminal;
 use internet_utils::ttylink::Party;
 use urf::circuit::{Circuit, Reader, Received, Sender, Terminal, pair};
-use urf::listen::Bound;
 use urf::packet::wire::Malformed;
 use urf::service::well_formed;
 
 const CIRCUIT_QUEUE: usize = 32;
 
 pub(crate) fn serve(path: &Path, port: Port) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let listener = Bound::Unix(UnixListener::bind(path)?, path.to_owned());
     let router = tonic::transport::Server::builder().add_service(TtyLinkServer::new(port));
-    tokio::spawn(async move {
-        if let Err(e) = router.serve_with_incoming(listener.incoming()).await {
-            log::error!("TTY-Link's socket: {e}");
-        }
-    });
-    Ok(())
+    stationd::sockets::serve(path, router)
 }
 
 fn who(first: Option<v1::AttachRequest>) -> Result<Party, Malformed> {

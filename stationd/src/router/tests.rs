@@ -32,7 +32,7 @@ struct Station {
     config: urf_config::Config,
     router: Router,
     sessions: Sessions,
-    mheard: urf::store::mheard::Handle,
+    mheard: crate::mheard::Handle,
     users: userd_client::Client,
 }
 
@@ -46,7 +46,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     config.storage.sqlite_data_dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
     config.storage.data_dir = directory.path().to_owned();
-    let mheard = urf::store::mheard::Handle::open_in(
+    let mheard = crate::mheard::Handle::open_in(
         &config.storage.sqlite_data_dir,
         config.heard().map(|heard| heard.keep),
     )
@@ -217,7 +217,7 @@ struct OnTheAir {
     dir: tempfile::TempDir,
     packetd: Recorder,
     sessions: Sessions,
-    mheard: urf::store::mheard::Handle,
+    mheard: crate::mheard::Handle,
     _directory: tempfile::TempDir,
     _protocol: urf::packetd::Protocol,
 }

@@ -2,7 +2,7 @@
 
 //! The embedded SQL schema of the heard-stations store.
 
-pub const MHEARD_SCHEMA: &str = "
+pub(super) const MHEARD_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mheard (
     port        TEXT    NOT NULL,
     station     TEXT    NOT NULL,

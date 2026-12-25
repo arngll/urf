@@ -14,7 +14,7 @@ use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
 use urf::session::Ringing;
 use urf::station;
-use urf::store::mheard;
+use urf::stationd::heard;
 use urf::transport::{Address, Protocol};
 use urf_config::destinations::{Destinations, Service};
 use urf_config::services::Attach;
@@ -49,7 +49,7 @@ pub(crate) struct Router {
     destinations: Destinations<crate::ttylink::Port>,
     chatd: Option<Chatd>,
     auth: AuthService,
-    mheard: urf::store::mheard::Handle,
+    mheard: crate::mheard::Handle,
     server: Server,
     settings: Settings,
 }
@@ -71,7 +71,7 @@ impl Router {
     pub(crate) fn new(
         destinations: Destinations<crate::ttylink::Port>,
         auth: AuthService,
-        mheard: urf::store::mheard::Handle,
+        mheard: crate::mheard::Handle,
         server: Server,
         settings: Settings,
         chatd: Option<Chatd>,
@@ -156,10 +156,10 @@ impl Router {
     }
 
     fn heard(&self, caller: station::Id, port: Option<urf::port::Name>) {
-        let heard = mheard::Heard {
+        let heard = heard::Heard {
             id: caller,
             port,
-            mode: mheard::Mode::Connected,
+            mode: heard::Mode::Connected,
             timestamp: jiff::Timestamp::now(),
             digis: Vec::new(),
             frequency: None,

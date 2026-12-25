@@ -26,7 +26,7 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
     }
 }
 
-fn heard_at(entry: &urf::store::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
+fn heard_at(entry: &urf::stationd::heard::Entry, tz: &jiff::tz::TimeZone) -> String {
     entry.last_heard.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
@@ -231,7 +231,10 @@ impl ResponseFormat for command::DumpData {
         let _ = writeln!(out, "Call: {}", urf::netrom::label(&self.node_id, self.alias.as_ref()));
         let _ = writeln!(out, "Sessions: {}", self.session_count);
         let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
-        let _ = writeln!(out, "MHeard: {}", self.mheard_count);
+        let _ = match self.mheard_count {
+            Some(count) => writeln!(out, "MHeard: {count}"),
+            None => writeln!(out, "MHeard: not available"),
+        };
         let _ = writeln!(out, "packetd: {}", self.packetd);
 
         out.push_str("\n--- Active Sessions ---\n");
@@ -557,13 +560,13 @@ mod tests {
         assert_eq!(urf::duration::elapsed(jiff::SignedDuration::from_secs(-100)), "00:00:00");
     }
 
-    fn mheard_entry(call: &str, port: &str) -> urf::store::mheard::Entry {
-        urf::store::mheard::Entry {
+    fn mheard_entry(call: &str, port: &str) -> urf::stationd::heard::Entry {
+        urf::stationd::heard::Entry {
             id: id(call),
             port: Some(urf::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
-            mode: urf::store::mheard::Mode::Packet,
+            mode: urf::stationd::heard::Mode::Packet,
             digis: vec![],
             frequency: None,
             locator: None,

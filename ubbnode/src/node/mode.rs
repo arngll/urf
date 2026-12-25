@@ -38,7 +38,7 @@ pub(crate) fn factory(
     handles: &Handles,
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
-    mheard: &urf::store::mheard::Handle,
+    mheard: &urf::stationd::heard::List,
     services: &ServiceHandles,
 ) -> AppModeFactory {
     let wired = Wired {
@@ -67,7 +67,7 @@ pub(crate) fn factory(
 struct Wired {
     station: StationView,
     handles: Handles,
-    mheard: urf::store::mheard::Handle,
+    mheard: urf::stationd::heard::List,
     wp: userd_client::wp::Handle,
     hadr: messagesd_client::hadr::Handle,
     forward: Option<messagesd_client::forward::Handle>,

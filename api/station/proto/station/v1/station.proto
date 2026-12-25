@@ -90,6 +90,7 @@ enum Service {
   SERVICE_PACKETD = 4;
   SERVICE_WEBD = 5;
   SERVICE_TTYLINK = 6;
+  SERVICE_HEARD = 7;
 }
 
 message FindRequest {
@@ -108,6 +109,37 @@ message StartedRequest {}
 
 message StartedReply {
   google.protobuf.Timestamp at = 1;
+}
+
+service Heard {
+  rpc List(ListHeardRequest) returns (ListHeardReply);
+}
+
+enum HeardMode {
+  HEARD_MODE_UNSPECIFIED = 0;
+  HEARD_MODE_CONNECTED = 1;
+  HEARD_MODE_HEARD = 2;
+  HEARD_MODE_PACKET = 3;
+  HEARD_MODE_MONITOR = 4;
+}
+
+message ListHeardRequest {
+  optional string port = 1;
+}
+
+message ListHeardReply {
+  repeated HeardStation stations = 1;
+}
+
+message HeardStation {
+  string id = 1;
+  optional string port = 2;
+  uint32 count = 3;
+  google.protobuf.Timestamp last_heard = 4;
+  HeardMode mode = 5;
+  repeated string digis = 6;
+  optional string frequency = 7;
+  optional string locator = 8;
 }
 
 service TtyLink {

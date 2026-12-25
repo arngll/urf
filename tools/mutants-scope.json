@@ -47,6 +47,7 @@
     "urf/src/circuit.rs",
     "urf/src/convers.rs",
     "urf/src/geo.rs",
+    "urf/src/stationd/heard.rs",
     "urf/src/store/**"
   ],
   "urf-forward": [

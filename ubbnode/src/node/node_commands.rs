@@ -53,7 +53,7 @@ pub(crate) struct NodeHandles {
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: Sessions,
-    pub mheard: urf::store::mheard::Handle,
+    pub mheard: urf::stationd::heard::List,
 }
 
 /// The node's own operations, one variant for each that its definitions
@@ -249,7 +249,7 @@ impl NodeCommands {
                     handles.my_alias.as_ref(),
                     &handles.monitor_log,
                     &listed,
-                    &handles.mheard,
+                    commands::cmd_mheard_ext(&handles.mheard, None).await.as_deref(),
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
                 ))),
                 Err(e) => Ok(Evaluated::text(format!("*** DUMP: {e}\n"))),

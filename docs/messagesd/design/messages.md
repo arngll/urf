@@ -10,9 +10,9 @@ of these ask it.  It is a service that stationd starts
 ([supervision](../../stationd/design/supervision.md)).
 
 The alternative is for every program to open the database files, which
-SQLite permits, and the heard list is shared that way
+SQLite permits
 ([session-manager](../../stationd/design/session-manager.md), section
-3).  For messages it has two costs.  The schema becomes an agreement
+3).  It has two costs.  The schema becomes an agreement
 among all the programs, so a change to it has to be made in every one at
 the same moment.  And no program sees every change, so nothing can act
 on the arrival of a message unless it looks for one.  With one owner the

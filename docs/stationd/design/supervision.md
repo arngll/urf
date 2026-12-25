@@ -370,9 +370,9 @@ stationd carries none of the traffic between them.
 
 The services that can be asked for are an enumeration, in the interface
 and in Rust (`urf::stationd::lookup::Service`): `userd`, `messagesd`,
-`chatd`, `webd`, packetd's socket for its clients, and the socket on
-which stationd serves TTY-Link ([session-manager](session-manager.md)
-4.8).  A misspelled name is therefore a compile error and not a failure
+`chatd`, `webd`, packetd's socket for its clients, and the sockets on
+which stationd serves the heard list ([session-manager](session-manager.md)
+4.3) and TTY-Link (4.8).  A misspelled name is therefore a compile error and not a failure
 at run time.  When the station does not run the service that is asked
 for, stationd refuses the request and the refusal says so.  A program
 can tell that apart from a service that is running and does not answer.

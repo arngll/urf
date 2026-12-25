@@ -59,7 +59,7 @@ pub struct HttpState {
     pub packetd: Arc<urf::packetd::Protocol>,
     pub sessions: userd_client::sessions::Sessions,
     pub users: userd_client::Client,
-    pub mheard: urf::store::mheard::Handle,
+    pub mheard: urf::stationd::heard::List,
     pub messagesd: messagesd_client::Client,
     pub aprs: Option<aprsd_client::Client>,
     pub chat: Option<chatd_client::conference::Conferences>,

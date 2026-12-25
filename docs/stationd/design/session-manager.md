@@ -47,10 +47,9 @@ runs is decided in one place for every caller, however they arrive
 
 ## 3. SQLite and several processes
 
-stationd and every ubbnode have the heard list open at the same time.
-The other databases each have one owner, `userd` for the identities, the
-profiles and the White Pages
-([users](../../userd/design/users.md)) and `messagesd` for the messages
+Each database has one owner: stationd for the heard list, `userd` for the
+identities, the profiles and the White Pages
+([users](../../userd/design/users.md)), and `messagesd` for the messages
 and the forwarding history
 ([messages](../../messagesd/design/messages.md)).  Even so, `userd` may
 be running when the operator adds a sysop with `userd add-sysop` or gives
@@ -460,13 +459,17 @@ unit, which `KillMode=process` changes.  That setting is for a station
 whose packetd has a unit of its own.  When stationd starts packetd, the
 whole unit has to stop with stationd, because the next stationd starts
 another packetd.)  A session
-whose stationd has gone in that way continues at the node and the BBS, which need
-only packetd and the stores, and in a program that `term` runs, which
-needs only packetd.  It cannot reach forwarding or the conferences,
-because `messagesd` and `chatd` stop with stationd,
+whose stationd has gone in that way continues at the node, which needs
+only packetd, and in a program that `term` runs, which
+needs only packetd.  It cannot reach the messages, forwarding or the
+conferences, because `messagesd` and `chatd` stop with stationd,
 and it is no longer in `userd`'s list, because stationd held its entry.
-A new
-stationd does not take the old sessions over.
+Nor can it ask for the heard list, which stationd has: `MHEARD` and its
+variants answer `The heard list is not available.`, `DUMP` shows the
+number of stations heard as `not available`, and the reason is in
+ubbnode's log.  A new
+stationd does not take the old sessions over, but it serves the heard
+list at the same address, so `MHEARD` works in them again.
 
 ### 4.2 ubbnode, the per-session program
 
@@ -475,8 +478,8 @@ station socket on descriptor 3 and the caller in the environment (4.6).
 Its session is a call handed to it on standard input (4.1.2), or is
 relayed on standard input and output (4.1.1).  It:
 
-- opens the heard list directly, which SQLite allows many processes to
-  do at once (section 3);
+- asks stationd for the heard list, on one port or on all of them, at the
+  address `Lookup` gives (4.3);
 - finds `messagesd` through `Lookup` (4.4) and asks it for the
   messages, the forwarding history, and whatever a forwarding session
   needs;
@@ -518,7 +521,7 @@ terminal.  All other shared state and station services are in stationd.
 | the ttylink slots | stationd (4.8) | — |
 | messages, mail filters and routing, the forwarding queue and history, housekeeping | `messagesd` | `messagesd-client`, at the address `Lookup` gives |
 | identities, profiles, White Pages | `userd` | `userd-client`, at the address `Lookup` gives |
-| the heard list | an SQLite file | opened directly by every process |
+| the heard list | stationd | `urf::stationd::heard`, at the address `Lookup` gives |
 | monitor and routing tables | packetd | packet.v1, read directly |
 
 One address carries two kinds of caller.  Another node calling the chat
@@ -527,14 +530,26 @@ link goes to `chatd`, and the user gets a ubbnode in chat or CONVERS mode
 ([conferences](../../chatd/design/conferences.md)).  Reading slash
 commands and formatting what is heard is in those modes.
 
+stationd is the only program that opens the heard list.  It records each
+station heard, trims the list, and answers for it on `heard.sock`, in the
+directory of the services' sockets.  The interface is the service `Heard`
+of `api/station`, whose one request asks for the newest entries on one
+port or on every port, up to the number that the configuration says to
+keep.  It is not on the station socket itself, because the parent that
+serves a session's station socket may be `telnet`, `ssh` or `webd`, which
+do not have the list.  `Lookup` gives its address, as it does for
+TTY-Link's socket (4.8), and ubbnode and `webd` ask stationd directly.
+
 What both stationd and ubbnode use is in `urf`, because programs never
-depend on programs ([layering](../../design/layering.md)).  That is the
-heard list, which both open, as `webd` does (`urf::store::mheard`).  The
+depend on programs ([layering](../../design/layering.md)).  That
+includes an entry of the heard list and the client that asks for the
+list, which `webd` uses too (`urf::stationd::heard`).  The
 types of a message and its parts are in a library of their own,
 `urf-mail`, and the FBB, B1/B2, ABTP and DIDADIT protocols are in
 another, `urf-forward`.  What only stationd uses is in stationd: the partners'
-timers and the starting of `rfmsgsfwd` (`stationd/src/forward/`), and
-the slots of TTY-Link (`stationd/src/ttylink/`).  The rules about messages are in `messagesd`:
+timers and the starting of `rfmsgsfwd` (`stationd/src/forward/`),
+the slots of TTY-Link (`stationd/src/ttylink/`), and the database of the
+heard list (`stationd/src/mheard.rs`).  The rules about messages are in `messagesd`:
 filters, routing, R: lines, expiry, the White Pages messages and the
 forwarding queue ([messages](../../messagesd/design/messages.md)).  The
 requests that the BBS and the web mail make of it are in

@@ -10,8 +10,8 @@
 //!
 //! The process runs that one session in the mode that stationd names (node,
 //! BBS, chat, CONVERS, ABTP or gateway), and exits when the session ends.
-//! It asks userd who the caller is and messagesd for the mail, opens the
-//! heard list itself, and reads the monitor and routing tables from
+//! It asks userd who the caller is, messagesd for the mail and stationd
+//! for the heard list, and reads the monitor and routing tables from
 //! packetd, through which it also places calls.  It uses the station
 //! socket to find userd, messagesd and packetd, to take part in the
 //! conferences, and to reach forwarding.

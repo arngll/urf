@@ -6,13 +6,13 @@ use urf::monitor::wire::{Event, Heard, Station};
 
 pub fn spawn_mheard_updater(
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,
-    mheard: urf::store::mheard::Handle,
+    mheard: crate::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     urf::monitor::subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard));
 }
 
-struct ToHeard(urf::store::mheard::Handle);
+struct ToHeard(crate::mheard::Handle);
 
 impl urf::monitor::Sink for ToHeard {
     async fn take(&mut self, event: Event) -> urf::monitor::Flow {
@@ -26,14 +26,14 @@ impl urf::monitor::Sink for ToHeard {
     }
 }
 
-fn heard(station: &Heard) -> Option<urf::store::mheard::Heard> {
+fn heard(station: &Heard) -> Option<urf::stationd::heard::Heard> {
     let Station::Ax25(id) = station.station else {
         return None;
     };
-    Some(urf::store::mheard::Heard {
+    Some(urf::stationd::heard::Heard {
         id,
         port: Some(station.port.clone()),
-        mode: urf::store::mheard::Mode::Packet,
+        mode: urf::stationd::heard::Mode::Packet,
         timestamp: station.at,
         digis: station.via.iter().map(|hop| hop.id).collect(),
         frequency: None,
@@ -65,10 +65,10 @@ mod tests {
         };
         assert_eq!(
             heard(&event),
-            Some(urf::store::mheard::Heard {
+            Some(urf::stationd::heard::Heard {
                 id: id("W1AW"),
                 port: Some(urf::port::Name::parse("vhf0").unwrap()),
-                mode: urf::store::mheard::Mode::Packet,
+                mode: urf::stationd::heard::Mode::Packet,
                 timestamp: at,
                 digis: vec![id("RELAY"), id("WIDE2-1")],
                 frequency: None,

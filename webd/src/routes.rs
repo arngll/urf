@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use messagesd_client::message::{Requester, Scope};
+use urf::stationd::heard::Entry;
 use urf_mail::message;
 
 use super::HttpState;
@@ -99,16 +100,16 @@ async fn handle_users(State(state): State<HttpState>) -> Result<Html, StatusCode
     Ok(pages::page_users(call, &sessions))
 }
 
-fn heard(state: &HttpState) -> Result<Vec<urf::store::mheard::Entry>, StatusCode> {
-    state.mheard.all_entries().map_err(|e| {
-        log::error!("store error: {e}");
-        crate::unread(&e)
+async fn heard(state: &HttpState) -> Result<Vec<Entry>, StatusCode> {
+    state.mheard.entries(None).await.map_err(|e| {
+        log::error!("asking for the heard list: {e}");
+        StatusCode::SERVICE_UNAVAILABLE
     })
 }
 
 async fn handle_mheard(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let heard = heard(&state)?;
+    let heard = heard(&state).await?;
     Ok(pages::page_mheard(call, &heard, state.clock.now()))
 }
 
@@ -462,7 +463,7 @@ async fn handle_api_users(
 async fn handle_api_mheard(
     State(state): State<HttpState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let all_entries: Vec<serde_json::Value> = heard(&state)?
+    let all_entries: Vec<serde_json::Value> = heard(&state).await?
         .into_iter()
         .map(|entry| {
             serde_json::json!({

@@ -663,7 +663,7 @@ Lines include tests.
 | `ax25` | 123 | The monitored `Frame` and its `Hop` | packetd, lsockemud, kissemud, `urf::wire`, the monitor | `urf::monitor` |
 | `circuit` | 136 | `Received`, `Close`, `Reason`, `Reset`, `Loss` | stationd, ubbnode, `urf::circuit`, `urf::packetd`, `urf::mail` | `urf::circuit` |
 | `message`, `ha`, `wp`, `user`, `fwd_history`, `abtp`, `email` | 1,339, 420, 258, 178, 85, 112, 90 | BBS messages, hierarchical addresses, White Pages entries, user profiles, forwarding history, ABTP keys, e-mail addresses | stationd, ubbnode, `urf::mail`, `urf::store`, `urf::config` | `urf::mail` |
-| `mheard` | 115 | Entries of the heard list | stationd, ubbnode, `urf::store` | With the store that keeps the list |
+| `mheard` | 115 | Entries of the heard list | stationd, ubbnode, `urf::store` | `urf::stationd::heard`, with the request for the list; the store that keeps it is stationd's |
 | `aprs`, `geo` | 693, 60 | APRS stations and their wire text; positions | aprsd, stationd, `urf::aprs` | `aprsd-client`, and a position in `urf::geo` |
 | `crypto` | 327 | SRP | `urf::identity`, `urf::mail`, stationd, ubbnode | `urf::auth` |
 | `time`, `duration` | 105, 54 | The injected `Clock` and the timestamp formats; elapsed time as text | stationd, ubbnode, aprsd, `urf::wire` | Shared, under a name that says what they are |

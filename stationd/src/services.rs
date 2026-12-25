@@ -24,7 +24,7 @@ pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf_config::Config,
     pub(crate) packet: Arc<urf::packetd::Protocol>,
     pub(crate) users: &'a userd_client::Client,
-    pub(crate) mheard: &'a urf::store::mheard::Handle,
+    pub(crate) mheard: &'a crate::mheard::Handle,
     pub(crate) messagesd: &'a messagesd_client::Client,
     pub(crate) monitor: &'a broadcast::Sender<Event>,
     pub(crate) directory: &'a Directory,

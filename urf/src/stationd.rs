@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 pub(crate) mod descriptors;
+pub mod heard;
 pub mod lookup;
 pub mod started;
 pub mod tty;
@@ -27,6 +28,8 @@ pub enum Error {
     Transport(#[from] tonic::transport::Error),
     #[error("stationd: {0}")]
     Status(#[from] tonic::Status),
+    #[error("stationd: {0}")]
+    Call(#[from] crate::calls::Error),
     #[error("stationd sent a malformed {0}")]
     Malformed(&'static str),
 }

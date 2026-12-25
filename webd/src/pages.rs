@@ -16,7 +16,7 @@ use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
 use urf::station;
-use urf::store::mheard;
+use urf::stationd::heard::Entry;
 use urf::transport::Status;
 use urf_mail::message;
 use userd_client::sessions::Session;
@@ -68,7 +68,7 @@ pub(crate) fn page_users(call: &station::Id, sessions: &[Session]) -> Html {
     layout::page("Users", call, &body)
 }
 
-pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timestamp) -> Html {
+pub(crate) fn page_mheard(call: &station::Id, all: &[Entry], now: Timestamp) -> Html {
     let body = html! {
         h2 { "MHeard (" (all.len()) ")" }
         table {

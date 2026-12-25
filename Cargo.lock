@@ -6339,6 +6339,7 @@ dependencies = [
  "packet-api",
  "rand 0.10.5",
  "rfmsgsfwd",
+ "rusqlite",
  "ssh-key",
  "station-api",
  "tempfile",
@@ -6356,6 +6357,7 @@ dependencies = [
  "user-api",
  "userd",
  "userd-client",
+ "winnow 1.0.5",
 ]
 
 [[package]]

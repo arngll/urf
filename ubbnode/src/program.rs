@@ -11,6 +11,7 @@ use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, St
 use crate::terminal::{self, Terminal};
 use chatd_client::conference::Conferences;
 use urf::station;
+use urf::stationd::heard;
 use urf::stationd::lookup::Service;
 use urf::stationd::variables::{
     AUTHENTICATED, CONFIG, HANDED, MAY_TRANSMIT, PROTOCOL, REMOTE_USER, SESSION,
@@ -185,10 +186,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         crate::calls::sources(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
     let socket = urf::stationd::Socket::inherited().await?;
 
-    let mheard = urf::store::mheard::Handle::open_in(
-        &config.storage.sqlite_data_dir,
-        config.heard().map(|heard| heard.keep),
-    )?;
+    let mheard = heard::List::at(&socket.lookup().find(Service::Heard).await?);
     let userd = socket.lookup().find(Service::Userd).await?;
     let sessions = Sessions::at(&userd);
     let users = userd_client::Client::at(&userd);

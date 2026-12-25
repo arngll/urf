@@ -61,6 +61,8 @@ async fn state(
     let messagesd =
         directory.get(lookup::Service::Messagesd).context("the station runs no messagesd")?;
     let messagesd = messagesd_client::Client::at(messagesd);
+    let heard =
+        directory.get(lookup::Service::Heard).context("the station serves no heard list")?;
     let partners = config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
     let chat = config.services.as_ref().and_then(|services| services.chat.as_ref());
     let monitor_log = MonitorLog::new(MONITOR_LOG_CAPACITY);
@@ -69,10 +71,7 @@ async fn state(
         packetd: Arc::new(packetd(&directory, &monitor_log, stopping)),
         sessions: sessions.clone(),
         users: userd_client::Client::at(userd),
-        mheard: urf::store::mheard::Handle::open_in(
-            &config.storage.sqlite_data_dir,
-            config.heard().map(|heard| heard.keep),
-        )?,
+        mheard: urf::stationd::heard::List::at(heard),
         forward: Some(messagesd.forward(partners)),
         messagesd,
         aprs: aprs(&config),

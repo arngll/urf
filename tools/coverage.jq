@@ -85,7 +85,7 @@ def complete_trees:
    "mail/src/abtp.rs",
    "mail/src/abtp/testing.rs",
    "mail/src/email.rs",
-   "urf/src/store/mheard/entry.rs",
+   "urf/src/stationd/heard.rs",
    "aprsd/client/src/lib.rs",
    "aprsd/client/src/wire.rs",
    "urf/src/geo.rs",

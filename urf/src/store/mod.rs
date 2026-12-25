@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 //! What the SQLite stores share: the actor that owns a connection, the
-//! error a store returns, the schema versioning, and the location of a
-//! store's database file.
+//! error a store returns, and the location of a store's database file.
 
 pub mod actor;
 pub mod error;
-pub mod mheard;
-pub mod schema;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
-
-#[cfg(test)]
-mod processes_tests;
 
 pub use error::StoreError;
 

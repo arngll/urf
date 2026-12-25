@@ -3,7 +3,7 @@
 //! The commands that show the station's tables, which bind
 //! `definitions/station.kdl` to StationCommands.  PORTS lists packetd's
 //! ports, and lists none while packetd is not attached.  The MHEARD
-//! commands read the heard-stations store.  NODES, ROUTES and LINKS read
+//! commands read stationd's heard list.  NODES, ROUTES and LINKS read
 //! packetd, which owns the routing tables and the live circuits.  The node
 //! only reads those, so the sysop has no ROUTES SET, LOCK or CLEAR here.
 //!
@@ -45,7 +45,7 @@ pub(crate) struct StationHandles {
     pub clock: urf::time::Clock,
     pub timezone: jiff::tz::TimeZone,
     pub packet: Arc<urf::packetd::Protocol>,
-    pub mheard: urf::store::mheard::Handle,
+    pub mheard: urf::stationd::heard::List,
 }
 
 /// The timezone in which a heard list is shown.
@@ -118,10 +118,10 @@ fn port_of(bound: &Invocation<'_>) -> Result<Option<port::Num>, Diagnostic> {
     Ok(bound.int_opt("port")?.and_then(|n| port::Num::new(u16::try_from(n).ok()?)))
 }
 
-fn heard_on(
+async fn heard_on(
     context: &StationHandles,
     port: Option<port::Num>,
-) -> Result<Vec<urf::store::mheard::Entry>, String> {
+) -> Result<Vec<urf::stationd::heard::Entry>, String> {
     let ports = context.packet.ports();
     let named = match port {
         None => None,
@@ -130,7 +130,9 @@ fn heard_on(
                 .ok_or_else(|| format!("*** there is no port {num}\n"))?,
         ),
     };
-    Ok(commands::cmd_mheard_ext(&context.mheard, named))
+    commands::cmd_mheard_ext(&context.mheard, named)
+        .await
+        .ok_or_else(|| "The heard list is not available.\n".to_owned())
 }
 
 fn heard(
@@ -176,14 +178,14 @@ impl Commands for StationCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Ports => Ok(Evaluated::text(ports_listing(&context.packet.ports()))),
-            Self::Heard { port } => Ok(Evaluated::text(match heard_on(context, port) {
+            Self::Heard { port } => Ok(Evaluated::text(match heard_on(context, port).await {
                 Ok(entries) => {
                     command::MheardDisplay { entries, now: context.clock.now() }.format()
                 }
                 Err(said) => said,
             })),
             Self::HeardSince { clock, verbose, port } => {
-                let entries = match heard_on(context, port) {
+                let entries = match heard_on(context, port).await {
                     Ok(entries) => entries,
                     Err(said) => return Ok(Evaluated::text(said)),
                 };

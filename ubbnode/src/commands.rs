@@ -39,7 +39,7 @@ use crate::command::WpRecord;
 use crate::command::WpResult;
 use userd_client::sessions::Session;
 
-use urf::store::mheard as mheard_store;
+use urf::stationd::heard;
 
 pub(crate) fn cmd_info(
     node_id: &station::Id,
@@ -55,15 +55,12 @@ pub(crate) fn cmd_info(
     }
 }
 
-pub(crate) fn cmd_mheard_ext(
-    mheard: &mheard_store::Handle,
+pub(crate) async fn cmd_mheard_ext(
+    mheard: &heard::List,
     port_filter: Option<&urf::port::Name>,
-) -> Vec<urf::store::mheard::Entry> {
-    let entries = match port_filter {
-        Some(port) => mheard.entries_for_port(port),
-        None => mheard.all_entries(),
-    };
-    entries.unwrap_or_default()
+) -> Option<Vec<heard::Entry>> {
+    let entries = mheard.entries(port_filter).await;
+    entries.inspect_err(|e| log::warn!("cannot read the heard list: {e}")).ok()
 }
 
 pub(crate) async fn cmd_wp(
@@ -122,7 +119,7 @@ pub(crate) fn cmd_dump(
     alias: Option<&urf::netrom::Alias>,
     monitor_log: &urf::monitor::MonitorLog,
     sessions: &[Session],
-    mheard: &mheard_store::Handle,
+    mheard: Option<&[heard::Entry]>,
     packetd: urf::packetd::Attachment,
 ) -> DumpData {
     let session_entries = sessions
@@ -138,7 +135,7 @@ pub(crate) fn cmd_dump(
         alias: alias.cloned(),
         session_count: sessions.len(),
         monitor_log: monitor_log.len(),
-        mheard_count: mheard.count().unwrap_or(0),
+        mheard_count: mheard.map(<[_]>::len),
         sessions: session_entries,
         packetd,
     }

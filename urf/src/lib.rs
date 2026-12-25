@@ -13,14 +13,13 @@
 //!   dialing a tonic service, the session interface's terms, the
 //!   packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
-//! - [`store`]: the SQLite actor and what every store shares, with the
-//!   MHEARD store.
+//! - [`store`]: the SQLite actor and what every store shares.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
 //! - [`packetd`]: the station's attachment to packetd.
 //! - [`stationd`]: the client of the station socket that stationd gives
-//!   each program it spawns.
+//!   each program it spawns, and of the heard list.
 //! - [`service`]: what every service that stationd runs does the same way.
 //! - [`calls`]: a service's client's calls, made from a thread of its own.
 //! - `fuzz`: the fuzz targets' entry points (feature `fuzz`).

@@ -128,7 +128,7 @@ pub struct TestStation {
     pub my_id: urf::station::Id,
     pub config: Arc<urf_config::Config>,
     pub users: Client,
-    pub mheard: urf::store::mheard::Handle,
+    pub mheard: urf::stationd::heard::List,
 }
 
 pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
@@ -140,11 +140,7 @@ pub fn spawn_station_with_config(
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
     let station = TestStation {
         my_id: config.station.id,
-        mheard: urf::store::mheard::Handle::open_in(
-            &config.storage.sqlite_data_dir,
-            config.heard().map(|heard| heard.keep),
-        )
-        .expect("the heard list"),
+        mheard: urf::stationd::testing::heard::list_of(Vec::new()),
         users: served().client,
         config: Arc::new(config),
     };

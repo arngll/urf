@@ -13,9 +13,6 @@
 //! Timestamps are stored as RFC 3339 strings (e.g. `2026-03-04T14:30:00+00:00`),
 //! which are naturally orderable by SQLite's text comparison.
 
-use crate::store::actor::Reader;
-
-use crate::store::param_usize;
 use std::path::Path;
 use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator::{delimited, separated};
@@ -23,31 +20,29 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{any, take_while};
 
-use crate::port;
-use crate::station;
-use crate::store::{column_usize, db_path};
 use jiff::Timestamp;
 use rusqlite::{Transaction, params};
 
-use crate::store::actor::DbActor;
-use crate::store::error::StoreError;
-use crate::store::error::corrupt;
-use crate::store::schema;
+use urf::port;
+use urf::station;
+use urf::stationd::heard::{Entry, Heard, Mode};
+use urf::store::actor::{DbActor, Reader};
+use urf::store::error::{StoreError, corrupt};
+use urf::store::{db_path, param_usize};
 
-mod entry;
-
-pub use entry::{Entry, Heard, Mode};
+mod schema;
+pub(crate) mod socket;
 
 /// How many stations to remember and show if the station's configuration
 /// does not say.
-pub const KEEP: usize = 500;
+pub(crate) const KEEP: usize = 500;
 
 /// Cloneable handle to the SQLite MHeard store.
 ///
 /// Cloning shares the same underlying actor thread and database connection.
 /// All operations take `&self` because the actor serializes access.
 #[derive(Clone)]
-pub struct Handle {
+pub(crate) struct Handle {
     db: DbActor,
     keep: usize,
 }
@@ -55,12 +50,12 @@ pub struct Handle {
 impl Handle {
     /// Open an MHeard store backed by SQLite at `path`, remembering
     /// `keep` stations.
-    pub fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
+    pub(crate) fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
         let db = DbActor::open_losing_last_commits(path, schema::MHEARD_SCHEMA, "mheard-store")?;
         Ok(Self { db, keep })
     }
 
-    pub fn open_in(dir: &Path, keep: Option<usize>) -> Result<Self, StoreError> {
+    pub(crate) fn open_in(dir: &Path, keep: Option<usize>) -> Result<Self, StoreError> {
         let path = db_path(dir, "mheard.db")?;
         Self::open(&path, keep.unwrap_or(KEEP))
     }
@@ -72,14 +67,14 @@ impl Handle {
     /// locator.  Otherwise, inserts a new entry.  Nothing is deleted here:
     /// a read returns only the newest `keep` entries, and
     /// [`trim`](Handle::trim) deletes the rest later.
-    pub fn update(&self, heard: &Heard) -> Result<(), StoreError> {
+    pub(crate) fn update(&self, heard: &Heard) -> Result<(), StoreError> {
         let heard = heard.clone();
         self.db.write(move |conn| do_update(conn, &heard))
     }
 
     /// Load the newest `keep` entries for a specific port, most recently
     /// heard first.
-    pub fn entries_for_port(&self, port: &port::Name) -> Result<Vec<Entry>, StoreError> {
+    pub(crate) fn entries_for_port(&self, port: &port::Name) -> Result<Vec<Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
         self.db.read(move |conn| Ok(do_entries_for_port(conn, &port, keep)?))
@@ -87,12 +82,12 @@ impl Handle {
 
     /// Load the newest `keep` entries across all ports, most recently
     /// heard first.
-    pub fn all_entries(&self) -> Result<Vec<Entry>, StoreError> {
+    pub(crate) fn all_entries(&self) -> Result<Vec<Entry>, StoreError> {
         let keep = self.keep;
         self.db.read(move |conn| Ok(do_all_entries(conn, keep)?))
     }
 
-    pub fn trim(&self) -> Result<usize, StoreError> {
+    pub(crate) fn trim(&self) -> Result<usize, StoreError> {
         let keep = self.keep;
         self.db.write(move |conn| {
             let trimmed = conn
@@ -107,11 +102,12 @@ impl Handle {
     }
 
     /// Return the total number of stored entries.
-    pub fn count(&self) -> Result<usize, StoreError> {
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
             Ok(conn
                 .prepare_cached("SELECT COUNT(*) FROM mheard")?
-                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))?)
+                .query_row([], |row| row.get::<_, i64>(0).and_then(urf::store::column_usize))?)
         })
     }
 }
@@ -125,7 +121,7 @@ fn do_update(conn: &Transaction<'_>, heard: &Heard) -> Result<(), StoreError> {
     let station = heard.id.to_string();
     let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
     let mode = String::from(heard.mode.as_char());
-    let timestamp = crate::store::db_timestamp(heard.timestamp);
+    let timestamp = urf::store::db_timestamp(heard.timestamp);
     let (frequency, locator) =
         (heard.frequency.as_deref().unwrap_or(""), heard.locator.as_deref().unwrap_or(""));
     // Try to update existing entry first (same port, station, mode).
@@ -279,7 +275,7 @@ mod tests {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(1000))).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, call("N7LEM"));
         assert_eq!(entries[0].count, 1);
@@ -294,7 +290,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(2000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(3000))).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 3);
         assert_eq!(entries[0].last_heard, ts(3000));
@@ -306,7 +302,7 @@ mod tests {
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(1000))).unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Connected, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries.len(), 2);
     }
 
@@ -318,11 +314,11 @@ mod tests {
         store.update(&heard("vhf0", "CC3CC", Mode::Packet, ts(3000))).unwrap();
 
         assert_eq!(
-            store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap().len(),
+            store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap().len(),
             2
         );
         assert_eq!(
-            store.entries_for_port(&crate::port::Name::parse("vhf1").unwrap()).unwrap().len(),
+            store.entries_for_port(&urf::port::Name::parse("vhf1").unwrap()).unwrap().len(),
             1
         );
     }
@@ -348,7 +344,7 @@ mod tests {
         store.update(&heard("vhf0", "BB2BB", Mode::Packet, ts(3000))).unwrap();
         store.update(&heard("vhf0", "CC3CC", Mode::Packet, ts(2000))).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries[0].id, call("BB2BB")); // most recent
         assert_eq!(entries[1].id, call("CC3CC"));
         assert_eq!(entries[2].id, call("AA1AA")); // oldest
@@ -362,10 +358,10 @@ mod tests {
         store.update(&h).unwrap();
 
         assert_eq!(
-            store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap(),
+            store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap(),
             vec![Entry {
                 id: call("N7LEM"),
-                port: Some(crate::port::Name::parse("vhf0").unwrap()),
+                port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 count: 1,
                 last_heard: ts(1000),
                 mode: Mode::Packet,
@@ -380,7 +376,7 @@ mod tests {
     fn a_station_heard_with_no_frequency_or_locator_reads_back_with_none() {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", Mode::Heard, ts(1000))).unwrap();
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!((entries[0].frequency.as_deref(), entries[0].locator.as_deref()), (None, None));
     }
 
@@ -392,7 +388,7 @@ mod tests {
         h.locator = Some("FN20".into());
         store.update(&h).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries[0].frequency.as_deref(), Some("14.076500"));
         assert_eq!(entries[0].locator.as_deref(), Some("FN20"));
         assert_eq!(entries[0].mode, Mode::Heard);
@@ -411,7 +407,7 @@ mod tests {
         h2.locator = Some("EM48".into());
         store.update(&h2).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].count, 2);
         assert_eq!(entries[0].frequency.as_deref(), Some("7.038"));
@@ -439,7 +435,7 @@ mod tests {
         let when = "2026-03-04T14:30:00Z".parse::<Timestamp>().unwrap();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, when)).unwrap();
 
-        let entries = store.entries_for_port(&crate::port::Name::parse("vhf0").unwrap()).unwrap();
+        let entries = store.entries_for_port(&urf::port::Name::parse("vhf0").unwrap()).unwrap();
         assert_eq!(entries[0].last_heard, when);
     }
 
@@ -454,7 +450,7 @@ mod tests {
         assert_eq!(store.count().unwrap(), 15, "nothing is deleted as a station is heard");
 
         let shown: Vec<String> = store
-            .entries_for_port(&crate::port::Name::parse("vhf0").unwrap())
+            .entries_for_port(&urf::port::Name::parse("vhf0").unwrap())
             .unwrap()
             .iter()
             .map(|e| e.id.to_string())

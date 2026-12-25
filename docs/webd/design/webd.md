@@ -163,7 +163,7 @@ directly.
 | the chat rooms, and saying a line in one | `chatd` |
 | packetd's status, and the frames that the monitor page shows | packetd, to which `webd` attaches itself |
 | the APRS stations | `aprsd`, at `services.aprs.address` |
-| the heard list | its database, which every program opens for itself |
+| the heard list | stationd, at the address that `Lookup` gives (`Heard`) |
 | when the station started | stationd, on the station socket (`Station`) |
 
 The time that the station started is asked for once.  It cannot change
@@ -181,10 +181,6 @@ login page says that nobody can log in now.  The sysop's page about a user
 asks for the user's account and keys under the same limit.  The clients
 connect again by themselves, so the pages work again when the service
 does.
-
-If the station keeps its databases in memory (`station.storage` is
-`":memory:"`), the heard list that `webd` opens is its own and stays
-empty, as it does in `ubbnode`.
 
 ## Stopping
 

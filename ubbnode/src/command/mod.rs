@@ -49,7 +49,7 @@ pub(crate) struct InfoData {
 /// computed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MheardDisplay {
-    pub entries: Vec<urf::store::mheard::Entry>,
+    pub entries: Vec<urf::stationd::heard::Entry>,
     pub now: Timestamp,
 }
 
@@ -144,7 +144,7 @@ pub(crate) struct DumpData {
     /// Monitor log entry count.
     pub monitor_log: usize,
     /// MHeard entry count.
-    pub mheard_count: usize,
+    pub mheard_count: Option<usize>,
     /// Active session summaries.
     pub sessions: Vec<DumpSessionEntry>,
     pub packetd: urf::packetd::Attachment,
@@ -227,7 +227,7 @@ pub(crate) struct FwdStatData {
 #[derive(Debug, Clone)]
 pub(crate) struct MheardExtDisplay {
     /// The MHeard entries to format.
-    pub entries: Vec<urf::store::mheard::Entry>,
+    pub entries: Vec<urf::stationd::heard::Entry>,
     /// Timezone for display.
     pub tz: jiff::tz::TimeZone,
     /// Whether to show verbose details (packet count, digipeater path).
