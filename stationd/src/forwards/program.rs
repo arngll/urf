@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, FutureExt};
-use tokio::process::{Child, Command};
-use tokio_util::sync::{CancellationToken, DropGuard};
+use tokio_util::sync::CancellationToken;
 
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
@@ -19,7 +18,8 @@ use urf::station;
 use urf::telemetry::TelemetryConfig;
 
 use super::{Ended, Program};
-use crate::supervisor::{self, STOP};
+use crate::command::{self, Process};
+use crate::supervisor::STOP;
 
 pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -39,13 +39,8 @@ pub struct Rfmsgsfwd {
     stanzas: HashMap<station::Id, String>,
     directory: Directory,
     packet: Arc<Protocol>,
-    environment: supervisor::Environment,
+    environment: command::Environment,
     longest: Duration,
-}
-
-struct Process {
-    child: Child,
-    _station: DropGuard,
 }
 
 impl Rfmsgsfwd {
@@ -56,8 +51,7 @@ impl Rfmsgsfwd {
             .iter()
             .map(|partner| (partner.id, mail.rfmsgsfwd_stanza(partner)))
             .collect();
-        let environment =
-            supervisor::environment(telemetry, |name| std::env::var_os(name).is_some());
+        let environment = command::environment(telemetry, |name| std::env::var_os(name).is_some());
         Self { path, station, stanzas, directory, packet, environment, longest }
     }
 
@@ -66,27 +60,16 @@ impl Rfmsgsfwd {
             .stanzas
             .get(partner)
             .ok_or_else(|| io::Error::other(format!("{partner} is not configured")))?;
-        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
-        let mut command = Command::new(&self.path);
-        for (name, _) in std::env::vars_os() {
-            if name.as_encoded_bytes().starts_with(b"URF_") {
-                command.env_remove(name);
-            }
-        }
+        let mut command = command::new(&self.path, &self.environment);
         command
             .arg(partner.to_string())
             .stdin(Stdio::null())
-            .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .env_remove("OTEL_SERVICE_NAME")
             .env("URF_STATION", self.station.to_string())
-            .env("URF_STANZA", stanza)
-            .process_group(0)
-            .kill_on_drop(true);
+            .env("URF_STANZA", stanza);
         if let Some(client) = self.packet.client() {
             command.env("URF_PACKETD_CLIENT", hex::encode(client));
         }
-        urf::stationd::pass(station.into(), command.as_std_mut())?;
-        Ok(Process { child: command.spawn()?, _station: ended })
+        command::spawn(command, &self.directory)
     }
 }
 

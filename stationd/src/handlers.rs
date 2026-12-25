@@ -8,9 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
-use tokio_util::sync::{CancellationToken, DropGuard};
+use tokio_util::sync::CancellationToken;
 
 use internet_utils::handler::{Given, Protocol, Tls};
 use internet_utils::serve;
@@ -24,9 +23,9 @@ use urf::session::{Destinations, Listening, Service};
 use urf::station;
 use urf::telemetry::TelemetryConfig;
 
+use crate::command::{self, Process};
 use crate::host_key;
 use crate::listening::Error;
-use crate::supervisor;
 
 const ENDS_WITHIN: Duration = Duration::from_secs(12);
 
@@ -221,8 +220,7 @@ impl Handlers {
         telemetry: &TelemetryConfig,
         arriving: CancellationToken,
     ) -> Self {
-        let environment =
-            supervisor::environment(telemetry, |name| std::env::var_os(name).is_some());
+        let environment = command::environment(telemetry, |name| std::env::var_os(name).is_some());
         let launcher = Arc::new(Launcher { station, directory, environment });
         Self { launcher, arriving, stopping: CancellationToken::new(), accepting: Vec::new() }
     }
@@ -277,12 +275,7 @@ impl Handlers {
 struct Launcher {
     station: Station,
     directory: Directory,
-    environment: supervisor::Environment,
-}
-
-struct Process {
-    child: Child,
-    _station: DropGuard,
+    environment: command::Environment,
 }
 
 impl Launcher {
@@ -296,23 +289,12 @@ impl Launcher {
         let stream = stream.into_std()?;
         stream.set_nonblocking(false)?;
         let connection = OwnedFd::from(stream);
-        let (station, ended) = crate::station_socket::lookup(&self.directory)?;
-        let mut command = Command::new(&listener.program);
-        for (name, _) in std::env::vars_os() {
-            if name.as_encoded_bytes().starts_with(b"URF_") {
-                command.env_remove(name);
-            }
-        }
+        let mut command = command::new(&listener.program, &self.environment);
         command
             .stdin(Stdio::from(connection.try_clone()?))
             .stdout(Stdio::from(connection))
-            .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .env_remove("OTEL_SERVICE_NAME")
-            .envs(given.variables())
-            .process_group(0)
-            .kill_on_drop(true);
-        urf::stationd::pass(station.into(), command.as_std_mut())?;
-        Ok(Process { child: command.spawn()?, _station: ended })
+            .envs(given.variables());
+        command::spawn(command, &self.directory)
     }
 }
 

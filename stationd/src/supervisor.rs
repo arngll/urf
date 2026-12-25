@@ -14,6 +14,7 @@ use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+use crate::command::{self, Environment};
 use crate::sockets::Locked;
 use crate::station_socket::{self, Station};
 use internet_utils::station_socket::Directory;
@@ -172,7 +173,7 @@ impl Services {
             .filter(|listening| listening.program.takes_descriptors)
             .map(|listening| (listening.program.service, Passer::default()))
             .collect();
-        let environment = environment(telemetry, |name| std::env::var_os(name).is_some());
+        let environment = command::environment(telemetry, |name| std::env::var_os(name).is_some());
         let programs = listening
             .into_iter()
             .map(|Listening { program, listener, .. }| {
@@ -264,19 +265,6 @@ impl Supervisor {
     }
 }
 
-pub(crate) type Environment = Vec<(&'static str, String)>;
-
-pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> Environment {
-    [
-        ("RUST_LOG", Some(&telemetry.log_filter)),
-        ("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.otlp_endpoint.as_ref()),
-    ]
-    .into_iter()
-    .filter(|(name, _)| !set(name))
-    .filter_map(|(name, value)| Some((name, value?.clone())))
-    .collect()
-}
-
 struct Answering {
     service: Service,
     listener: UnixListener,
@@ -298,17 +286,13 @@ struct Connected {
 }
 
 impl Attached {
-    fn spawn(&self, command: &mut Command) -> std::io::Result<(Child, Connected)> {
+    fn spawn(&self, mut command: Command) -> std::io::Result<(Child, Connected)> {
         let (station, ended) = station_socket::service(&self.directory, self.station)?;
         let (passing, passed) = self.passer.as_ref().map(Passer::open).transpose()?.unzip();
         let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
         let inherited =
             Inherited { station: station.into(), listener: listener.map(Into::into), passed };
-        command
-            .stdin(Stdio::piped())
-            .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .env_remove("URF_CONFIG")
-            .envs(self.config.iter().map(|path| ("URF_CONFIG", path)));
+        command.stdin(Stdio::piped()).envs(self.config.iter().map(|path| ("URF_CONFIG", path)));
         urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
@@ -361,14 +345,14 @@ impl Program {
 
     fn launch(&self) -> std::io::Result<Process> {
         let Self { name, path, given, .. } = self;
-        let mut command = Command::new(path);
-        command.env_remove("OTEL_SERVICE_NAME").process_group(0).kill_on_drop(true);
         let (child, connected) = match given {
             Given::Arguments(arguments) => {
+                let mut command = command::new(path, &[]);
                 (command.args(arguments).stdin(Stdio::null()).spawn()?, None)
             }
             Given::Attached(attached) => {
-                let (child, connected) = attached.spawn(&mut command)?;
+                let (child, connected) =
+                    attached.spawn(command::new(path, &attached.environment))?;
                 (child, Some(connected))
             }
         };

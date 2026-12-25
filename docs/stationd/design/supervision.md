@@ -78,6 +78,12 @@ depends on which program happened to start first.
   `webd`.  Its `ServiceProgram` says so.  For any other service the
   variable is not set.
 
+A variable whose name begins with `URF_` says something about the one
+program it was set for.  If stationd was itself started with such a
+variable, it does not pass it on to a service, to lsockemud, to a
+program with its own configuration, to a handler or to `rfmsgsfwd`.
+`stationd::command` makes the command for all of them.
+
 lsockemud is given descriptor 3, its block and its logging, and no other
 descriptor.  Its service socket is of a kind that carries messages, at a
 path that programs outside the station know, so it binds that socket
