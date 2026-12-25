@@ -2741,7 +2741,7 @@ indications), and the router owns the timers.  Model:
   window it asks for; the router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
   AwaitingAccept has no timer (ukza-831.96.61).
-- **References.**  `docs/netrom1.pdf` defines the six frames and what
+- **References.**  `docs/packetd/netrom1.pdf` defines the six frames and what
   each means, and no more; where it is silent the circuit follows a
   reference implementation, and the model's header names which, with
   file and line (ukza-831.96.68).  A connect acknowledgment forgets
@@ -2764,7 +2764,7 @@ indications), and the router owns the timers.  Model:
   running while choked and clearing the choke is LinBPQ's
   (`L4Code.c:677-685`, `1273`); Linux clears the choke on T4
   (`nr_timer.c:167-176`), JNOS2 on tchoke (`nr4subr.c:250-252`), and
-  XNet on BSYDelay (`docs/specs/xnet-manual-v138.pdf`, 4.3.14.3.1),
+  XNet on BSYDelay (`docs/packetd/specs/xnet-manual-v138.pdf`, 4.3.14.3.1),
   each 180 s by default.  The N2 bound on NAK-driven resends in a
   row is packetd's own choice, against the class of
   linux-netdev/mod-orphan PR 8; Linux (`nr_in.c:186-188`,

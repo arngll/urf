@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (stable), tonic/prost (gRPC), tokio (contained to modem adapter), crossbeam (inter-thread channels), kdl (config), cargo-nextest (testing).
 
-**Spec:** `docs/design/ax25-netrom-architecture.md`
+**Spec:** `docs/packetd/design/ax25-netrom-architecture.md`
 
 **Conventions:**
 - VCS: jj (colocated with git). `jj describe -m "msg"`, `jj bookmark set main -r @`, `jj new`.
