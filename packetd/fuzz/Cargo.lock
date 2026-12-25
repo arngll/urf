@@ -256,6 +256,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipnet"
+version = "2.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+
+[[package]]
 name = "jobserver"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -425,6 +431,7 @@ dependencies = [
  "bytes",
  "crc",
  "flate2",
+ "ipnet",
  "ocb3",
  "strum",
  "thiserror",
@@ -707,6 +714,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "bitfield-struct",
+ "bitflags",
  "bytes",
  "loom",
  "num_enum",
