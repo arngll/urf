@@ -2,9 +2,8 @@
 
 use messages_api::v1;
 use messages_api::v1::history_client::HistoryClient;
-use tonic::Status;
 use tonic::transport::Channel;
-use urf::calls::Calls;
+use urf::calls::{Calls, Service};
 use urf::mail::fwd_history::DestinationHistory;
 use urf::station;
 use urf::store::StoreError;
@@ -13,24 +12,13 @@ use crate::wire;
 
 #[derive(Clone)]
 pub struct Handle {
-    calls: Calls,
+    history: Service<HistoryClient<Channel>>,
 }
 
 impl Handle {
     pub(crate) fn new(calls: Calls) -> Self {
-        Self { calls }
-    }
-
-    fn history<T, F>(&self, call: impl FnOnce(HistoryClient<Channel>) -> F) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
-    {
-        let client = HistoryClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls
-            .run(call(client))
-            .map_err(|error| wire::failed(&error))
-            .map(tonic::Response::into_inner)
+        let client = HistoryClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+        Self { history: Service::new(calls, client, wire::failed) }
     }
 
     pub fn update_hops(
@@ -44,12 +32,12 @@ impl Handle {
             partner: partner.to_string(),
             hops: u32::from(hops),
         };
-        self.history(|mut client| async move { client.set_hops(request).await }).map(drop)
+        self.history.run(|mut client| async move { client.set_hops(request).await }).map(drop)
     }
 
     pub fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
         let request = v1::HistoryListRequest {};
-        let reply = self.history(|mut client| async move { client.list(request).await })?;
+        let reply = self.history.run(|mut client| async move { client.list(request).await })?;
         wire::replied(reply.destinations.into_iter().map(wire::read_history).collect())
     }
 }

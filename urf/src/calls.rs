@@ -6,11 +6,11 @@ use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
-use tonic::Status;
 use tonic::transport::Channel;
+use tonic::{Response, Status};
 
 use crate::dial::{self, Address};
-use crate::store::actor;
+use crate::store::{StoreError, actor};
 
 pub const WITHIN: Duration = Duration::from_secs(30);
 
@@ -118,6 +118,41 @@ impl Calls {
     }
 }
 
+#[derive(Clone)]
+pub struct Service<C> {
+    calls: Calls,
+    client: C,
+    failed: fn(&Error) -> StoreError,
+}
+
+impl<C: Clone> Service<C> {
+    pub fn new(calls: Calls, client: C, failed: fn(&Error) -> StoreError) -> Self {
+        Self { calls, client, failed }
+    }
+
+    pub fn client(&self) -> C {
+        self.client.clone()
+    }
+
+    pub fn run<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
+    {
+        let reply = self.calls.run(call(self.client()));
+        reply.map(Response::into_inner).map_err(|error| (self.failed)(&error))
+    }
+
+    pub async fn ask<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
+    {
+        let reply = self.calls.ask(call(self.client())).await;
+        reply.map(Response::into_inner).map_err(|error| (self.failed)(&error))
+    }
+}
+
 fn answered<T>(
     answer: Result<Result<T, Status>, tokio::time::error::Elapsed>,
     within: Duration,
@@ -136,9 +171,9 @@ mod tests {
     use station_api::v1;
     use station_api::v1::station_client::StationClient;
     use station_api::v1::station_server::{Station, StationServer};
+    use tonic::Request;
     use tonic::transport::Server;
     use tonic::transport::server::Router;
-    use tonic::{Request, Response};
 
     use super::*;
     use crate::stationd::testing::serving::{self, Listening};

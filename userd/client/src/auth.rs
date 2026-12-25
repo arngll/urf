@@ -2,9 +2,8 @@
 
 //! Design: [users](/docs/userd/design/users.md)
 
-use tonic::Status;
 use tonic::transport::Channel;
-use urf::calls::{Calls, WITHIN};
+use urf::calls::{Calls, Service, WITHIN};
 use urf::station;
 use urf::store::StoreError;
 use user_api::v1;
@@ -75,7 +74,7 @@ impl Account {
 
 #[derive(Clone)]
 pub struct AuthService {
-    calls: Calls,
+    accounts: Service<AccountsClient<Channel>>,
 }
 
 impl std::fmt::Debug for AuthService {
@@ -86,28 +85,12 @@ impl std::fmt::Debug for AuthService {
 
 impl AuthService {
     pub(crate) fn new(calls: Calls) -> Self {
-        Self { calls }
+        let client = AccountsClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+        Self { accounts: Service::new(calls, client, wire::failed) }
     }
 
     pub fn on_this_runtime(channel: Channel) -> Self {
         Self::new(Calls::on_this_runtime(channel, WITHIN))
-    }
-
-    async fn accounts<T, F>(
-        &self,
-        call: impl FnOnce(AccountsClient<Channel>) -> F,
-    ) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
-    {
-        let client =
-            AccountsClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls
-            .ask(call(client))
-            .await
-            .map_err(|error| wire::failed(&error))
-            .map(tonic::Response::into_inner)
     }
 
     pub async fn log_in(
@@ -118,7 +101,8 @@ impl AuthService {
     ) -> Result<Result<Login, Refused>, StoreError> {
         let request =
             v1::LogInRequest { callsign: operator.to_string(), password: password.to_owned() };
-        let reply = self.accounts(|mut client| async move { client.log_in(request).await }).await?;
+        let reply =
+            self.accounts.ask(|mut client| async move { client.log_in(request).await }).await?;
         let answered = wire::read_login(reply).map_err(|malformed| wire::unreadable(&malformed))?;
         match answered {
             Ok(_) => log::info!("{service}: auth success for {operator}"),
@@ -131,7 +115,7 @@ impl AuthService {
     pub async fn describe(&self, operator: &station::Callsign) -> Result<Account, StoreError> {
         let request = v1::DescribeRequest { callsign: operator.to_string() };
         let reply =
-            self.accounts(|mut client| async move { client.describe(request).await }).await?;
+            self.accounts.ask(|mut client| async move { client.describe(request).await }).await?;
         Ok(Account {
             has_password: reply.has_password,
             roles: wire::read_roles(&reply.roles)
@@ -147,12 +131,13 @@ impl AuthService {
     ) -> Result<Option<Challenge>, StoreError> {
         let request = v1::ChallengeRequest { callsign: operator.to_string() };
         let reply =
-            self.accounts(|mut client| async move { client.challenge(request).await }).await?;
+            self.accounts.ask(|mut client| async move { client.challenge(request).await }).await?;
         Ok(reply.challenge.map(wire::read_challenge))
     }
 
     async fn prove(&self, request: v1::ProveRequest) -> Result<Option<v1::Proven>, StoreError> {
-        let reply = self.accounts(|mut client| async move { client.prove(request).await }).await?;
+        let reply =
+            self.accounts.ask(|mut client| async move { client.prove(request).await }).await?;
         Ok(reply.proven)
     }
 
@@ -184,7 +169,8 @@ impl AuthService {
     ) -> Result<(), StoreError> {
         let request =
             v1::SetPasswordRequest { callsign: operator.to_string(), password: plain.to_owned() };
-        self.accounts(|mut client| async move { client.set_password(request).await })
+        self.accounts
+            .ask(|mut client| async move { client.set_password(request).await })
             .await
             .map(drop)
     }
@@ -192,7 +178,7 @@ impl AuthService {
     pub async fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, StoreError> {
         let request = v1::SshKeysRequest { callsign: operator.to_string() };
         let reply =
-            self.accounts(|mut client| async move { client.ssh_keys(request).await }).await?;
+            self.accounts.ask(|mut client| async move { client.ssh_keys(request).await }).await?;
         Ok(reply.keys)
     }
 
@@ -203,7 +189,8 @@ impl AuthService {
     ) -> Result<(), StoreError> {
         let request =
             v1::SetSshKeysRequest { callsign: operator.to_string(), keys: keys.to_owned() };
-        self.accounts(|mut client| async move { client.set_ssh_keys(request).await })
+        self.accounts
+            .ask(|mut client| async move { client.set_ssh_keys(request).await })
             .await
             .map(drop)
     }
@@ -219,19 +206,22 @@ impl AuthService {
     ) -> Result<(), StoreError> {
         let request =
             v1::SetFlagsRequest { callsign: operator.to_string(), flags: wire::flags(flags) };
-        self.accounts(|mut client| async move { client.set_flags(request).await }).await.map(drop)
+        self.accounts
+            .ask(|mut client| async move { client.set_flags(request).await })
+            .await
+            .map(drop)
     }
 
     pub async fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
         let request =
             v1::GrantRequest { callsign: operator.to_string(), role: wire::role(role).into() };
-        self.accounts(|mut client| async move { client.grant(request).await }).await.map(drop)
+        self.accounts.ask(|mut client| async move { client.grant(request).await }).await.map(drop)
     }
 
     pub async fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
         let request =
             v1::RevokeRequest { callsign: operator.to_string(), role: wire::role(role).into() };
-        self.accounts(|mut client| async move { client.revoke(request).await }).await.map(drop)
+        self.accounts.ask(|mut client| async move { client.revoke(request).await }).await.map(drop)
     }
 }
 

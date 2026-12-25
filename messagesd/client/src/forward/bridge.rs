@@ -7,9 +7,9 @@ use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::forward_client::ForwardClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
+use tonic::Streaming;
 use tonic::transport::Channel;
-use tonic::{Response, Status, Streaming};
-use urf::calls::Calls;
+use urf::calls::{Calls, Service};
 use urf::config::ForwardRemoteConfig;
 use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
@@ -31,13 +31,18 @@ use crate::wire::forward as codec;
 #[derive(Clone)]
 struct Bridge {
     calls: Calls,
+    forward: Service<ForwardClient<Channel>>,
     partners: Arc<[Arc<ForwardRemoteConfig>]>,
 }
 
 pub(crate) fn spawn(calls: &Calls, partners: &[ForwardRemoteConfig]) -> Handle {
     let (commands, mut received) = mpsc::channel(FORWARD_CMD_CAPACITY);
-    let bridge =
-        Bridge { calls: calls.clone(), partners: partners.iter().cloned().map(Arc::new).collect() };
+    let client = ForwardClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+    let bridge = Bridge {
+        calls: calls.clone(),
+        forward: Service::new(calls.clone(), client, wire::failed),
+        partners: partners.iter().cloned().map(Arc::new).collect(),
+    };
     calls.spawn(async move {
         while let Some(command) = received.recv().await {
             tokio::spawn(bridge.clone().serve(command));
@@ -51,22 +56,6 @@ async fn answer<T>(reply: Reply<T>, asked: impl Future<Output = Result<T, StoreE
 }
 
 impl Bridge {
-    fn client(&self) -> ForwardClient<Channel> {
-        ForwardClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX)
-    }
-
-    async fn ask<T, F>(
-        &self,
-        call: impl FnOnce(ForwardClient<Channel>) -> F,
-    ) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
-    {
-        let asked = self.calls.ask(call(self.client())).await;
-        asked.map(Response::into_inner).map_err(|error| wire::failed(&error))
-    }
-
     async fn serve(self, command: Command) {
         match command {
             Command::ReceiveMessage { delivery, reply } => {
@@ -102,33 +91,38 @@ impl Bridge {
     async fn receive(&self, delivery: Delivery) -> Result<message::Id, Rejection> {
         codec::within_largest(&delivery)?;
         let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
-        let reply = self.ask(|mut client| async move { client.receive(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.receive(request).await }).await?;
         wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
     }
 
     async fn dispositions(&self, proposals: &[Proposal]) -> Result<Vec<Disposition>, StoreError> {
         let request =
             v1::DecideRequest { proposals: proposals.iter().map(codec::proposal).collect() };
-        let reply = self.ask(|mut client| async move { client.decide(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.decide(request).await }).await?;
         wire::replied(reply.dispositions.into_iter().map(codec::read_disposition).collect())
     }
 
     async fn route_pending(&self) -> Result<usize, StoreError> {
         let request = v1::RoutePendingRequest {};
-        let reply =
-            self.ask(|mut client| async move { client.route_pending(request).await }).await?;
+        let reply = self
+            .forward
+            .ask(|mut client| async move { client.route_pending(request).await })
+            .await?;
         wire::replied(wire::read_count("routed", reply.routed))
     }
 
     async fn reroute(&self) -> Result<usize, StoreError> {
         let request = v1::RerouteRequest {};
-        let reply = self.ask(|mut client| async move { client.reroute(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.reroute(request).await }).await?;
         wire::replied(wire::read_count("routed", reply.routed))
     }
 
     async fn run_housekeeping(&self) -> Result<HousekeepingResult, StoreError> {
         let request = v1::RunHousekeepingRequest {};
-        let mut client = self.client();
+        let mut client = self.forward.client();
         let asked =
             self.calls.ask_without_limit(async move { client.run_housekeeping(request).await });
         let reply = asked.await.map_err(|error| wire::failed(&error))?;
@@ -147,27 +141,31 @@ impl Bridge {
 
     async fn list_partners(&self) -> Result<Vec<(station::Id, Partner)>, StoreError> {
         let request = v1::ListPartnersRequest {};
-        let reply =
-            self.ask(|mut client| async move { client.list_partners(request).await }).await?;
+        let reply = self
+            .forward
+            .ask(|mut client| async move { client.list_partners(request).await })
+            .await?;
         reply.partners.iter().filter_map(|listed| self.configured(listed).transpose()).collect()
     }
 
     async fn partner(&self, remote: station::Id) -> Result<Option<Partner>, StoreError> {
         let request = v1::GetPartnerRequest { partner: remote.to_string() };
-        let reply = self.ask(|mut client| async move { client.get_partner(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.get_partner(request).await }).await?;
         let Some(listed) = reply.partner else { return Ok(None) };
         Ok(self.configured(&listed)?.map(|(_, partner)| partner))
     }
 
     async fn offer(&self, remote: station::Id) -> Result<Option<Offer>, StoreError> {
         let request = v1::GetOfferRequest { partner: remote.to_string() };
-        let reply = self.ask(|mut client| async move { client.get_offer(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.get_offer(request).await }).await?;
         wire::replied(reply.offer.map(codec::read_offer).transpose())
     }
 
     async fn tx_queue(&self, remote: station::Id) -> Result<Vec<TxEntry>, StoreError> {
         let request = v1::ListOutgoingRequest { partner: remote.to_string() };
-        let mut client = self.client();
+        let mut client = self.forward.client();
         let listed = self.calls.ask(async move {
             let mut listing = client.list_outgoing(request).await?.into_inner();
             let mut listed = Vec::new();
@@ -182,12 +180,18 @@ impl Bridge {
 
     async fn confirm_sent(&self, id: message::Id, remote: station::Id) -> Result<(), StoreError> {
         let request = v1::ConfirmSentRequest { id: id.0, partner: remote.to_string() };
-        self.ask(|mut client| async move { client.confirm_sent(request).await }).await.map(drop)
+        self.forward
+            .ask(|mut client| async move { client.confirm_sent(request).await })
+            .await
+            .map(drop)
     }
 
     async fn reached(&self, remote: station::Id) -> Result<(), StoreError> {
         let request = v1::NoteReachedRequest { partner: remote.to_string() };
-        self.ask(|mut client| async move { client.note_reached(request).await }).await.map(drop)
+        self.forward
+            .ask(|mut client| async move { client.note_reached(request).await })
+            .await
+            .map(drop)
     }
 
     async fn session_ended(
@@ -197,7 +201,10 @@ impl Bridge {
         outcome: Outcome,
     ) -> Result<(), StoreError> {
         let request = codec::session_ended(&remote, destinations, outcome);
-        self.ask(|mut client| async move { client.end_session(request).await }).await.map(drop)
+        self.forward
+            .ask(|mut client| async move { client.end_session(request).await })
+            .await
+            .map(drop)
     }
 
     async fn queue_for(
@@ -206,19 +213,24 @@ impl Bridge {
         messages: &[message::Id],
     ) -> Result<Queuing, StoreError> {
         let request = codec::queue_for(&remote, messages);
-        let reply = self.ask(|mut client| async move { client.queue_for(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.queue_for(request).await }).await?;
         wire::replied(codec::read_queuing(reply))
     }
 
     async fn forward_now(&self, remote: station::Id) -> Result<Called, StoreError> {
         let request = v1::ForwardNowRequest { partner: remote.to_string() };
-        let reply = self.ask(|mut client| async move { client.forward_now(request).await }).await?;
+        let reply =
+            self.forward.ask(|mut client| async move { client.forward_now(request).await }).await?;
         wire::replied(codec::read_called(reply.outcome()))
     }
 
     async fn run_queue(&self, remote: station::Id) -> Result<(), StoreError> {
         let request = v1::RunQueueRequest { partner: remote.to_string() };
-        self.ask(|mut client| async move { client.run_queue(request).await }).await.map(drop)
+        self.forward
+            .ask(|mut client| async move { client.run_queue(request).await })
+            .await
+            .map(drop)
     }
 
     async fn stop_forwarding(&self) -> Result<(), StoreError> {
@@ -232,6 +244,7 @@ impl Bridge {
     async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, StoreError> {
         let (outcomes, placed) = mpsc::channel(1);
         let to_place = self
+            .forward
             .ask(|mut client| async move { client.place_calls(ReceiverStream::new(placed)).await })
             .await?;
         let (calls, placing) = mpsc::channel(1);

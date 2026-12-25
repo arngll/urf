@@ -10,7 +10,7 @@ use messages_api::v1::queue_client::QueueClient;
 use messages_api::v1::queue_list_request::Which as Waiting;
 use tonic::transport::Channel;
 use tonic::{Status, Streaming};
-use urf::calls::Calls;
+use urf::calls::{Calls, Service};
 use urf::mail::Delivery;
 use urf::mail::message;
 use urf::station;
@@ -171,39 +171,19 @@ pub enum DeliverResult {
 #[derive(Clone)]
 pub struct Handle {
     calls: Calls,
+    messages: Service<MessagesClient<Channel>>,
+    queue: Service<QueueClient<Channel>>,
 }
 
 impl Handle {
     pub(crate) fn new(calls: Calls) -> Self {
-        Self { calls }
-    }
-
-    fn messages<T, F>(
-        &self,
-        call: impl FnOnce(MessagesClient<Channel>) -> F,
-    ) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
-    {
-        let client =
-            MessagesClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls
-            .run(call(client))
-            .map_err(|error| wire::failed(&error))
-            .map(tonic::Response::into_inner)
-    }
-
-    fn queue<T, F>(&self, call: impl FnOnce(QueueClient<Channel>) -> F) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<tonic::Response<T>, Status>> + Send + 'static,
-    {
-        let client = QueueClient::new(self.calls.channel()).max_decoding_message_size(usize::MAX);
-        self.calls
-            .run(call(client))
-            .map_err(|error| wire::failed(&error))
-            .map(tonic::Response::into_inner)
+        let messages = MessagesClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+        let queue = QueueClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
+        Self {
+            messages: Service::new(calls.clone(), messages, wire::failed),
+            queue: Service::new(calls.clone(), queue, wire::failed),
+            calls,
+        }
     }
 
     pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, StoreError> {
@@ -218,14 +198,14 @@ impl Handle {
     ) -> Result<message::Id, StoreError> {
         wire::within_largest(body, attachment_data)?;
         let request = wire::create(new, body, attachment_data);
-        let reply = self.messages(|mut client| async move { client.create(request).await })?;
+        let reply = self.messages.run(|mut client| async move { client.create(request).await })?;
         Ok(message::Id(reply.id))
     }
 
     pub fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
         wire::forward::within_largest(&delivery)?;
         let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
-        let reply = self.messages(|mut client| async move { client.submit(request).await })?;
+        let reply = self.messages.run(|mut client| async move { client.submit(request).await })?;
         wire::replied(wire::forward::read_verdict(reply.verdict))?
     }
 
@@ -235,7 +215,7 @@ impl Handle {
             mark: Some(mark),
             requester: Some(wire::requester(requester)),
         };
-        self.messages(|mut client| async move { client.mark(request).await }).map(drop)
+        self.messages.run(|mut client| async move { client.mark(request).await }).map(drop)
     }
 
     pub fn kill_message(
@@ -358,7 +338,7 @@ impl Handle {
             ids: wire::ids(ids),
             requester: Some(wire::requester(requester)),
         };
-        self.messages(|mut client| async move { client.kill_each(request).await }).map(drop)
+        self.messages.run(|mut client| async move { client.kill_each(request).await }).map(drop)
     }
 
     pub fn get_header(
@@ -368,7 +348,8 @@ impl Handle {
     ) -> Result<Option<message::Header>, StoreError> {
         let request =
             v1::GetHeaderRequest { id: id.0, requester: Some(wire::requester(requester)) };
-        let reply = self.messages(|mut client| async move { client.get_header(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.get_header(request).await })?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
@@ -382,13 +363,15 @@ impl Handle {
             number: name.number.get(),
             requester: Some(wire::requester(requester)),
         };
-        let reply = self.messages(|mut client| async move { client.find_header(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.find_header(request).await })?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
     pub fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
         let request = v1::ListPlacesRequest { id: id.0 };
-        let reply = self.messages(|mut client| async move { client.list_places(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.list_places(request).await })?;
         wire::replied(reply.places.iter().map(wire::read_place).collect())
     }
 
@@ -401,7 +384,8 @@ impl Handle {
             numbers: Some(wire::numbers(numbers)),
             requester: Some(wire::requester(requester)),
         };
-        let reply = self.messages(|mut client| async move { client.find_places(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.find_places(request).await })?;
         wire::replied(reply.places.iter().map(wire::read_place).collect())
     }
 
@@ -414,7 +398,8 @@ impl Handle {
             message: Some(wire::reference(&which.into())),
             requester: Some(wire::requester(requester)),
         };
-        let reply = self.messages(|mut client| async move { client.read_body(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.read_body(request).await })?;
         Ok(reply.body)
     }
 
@@ -430,7 +415,7 @@ impl Handle {
             requester: Some(wire::requester(requester)),
         };
         let reply =
-            self.messages(|mut client| async move { client.read_attachment(request).await })?;
+            self.messages.run(|mut client| async move { client.read_attachment(request).await })?;
         Ok(reply.data)
     }
 
@@ -568,14 +553,14 @@ impl Handle {
             mark: wire::sequence_mark(mark).into(),
         };
         let reply =
-            self.messages(|mut client| async move { client.mark_sequence(request).await })?;
+            self.messages.run(|mut client| async move { client.mark_sequence(request).await })?;
         wire::replied(wire::read_count("changed", reply.changed))
     }
 
     pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
         let request = v1::ListSequencesRequest { operator: operator.to_string() };
         let reply =
-            self.messages(|mut client| async move { client.list_sequences(request).await })?;
+            self.messages.run(|mut client| async move { client.list_sequences(request).await })?;
         wire::replied(reply.sequences.iter().map(wire::read_sequence).collect())
     }
 
@@ -589,7 +574,7 @@ impl Handle {
             skip: wire::count(skip),
             take: wire::count(take),
         };
-        let reply = self.messages(|mut client| async move { client.search(request).await })?;
+        let reply = self.messages.run(|mut client| async move { client.search(request).await })?;
         let entries = reply.entries.into_iter().map(wire::read_entry).collect();
         Ok(Found {
             total: wire::replied(wire::read_count("total", reply.total))?,
@@ -600,14 +585,15 @@ impl Handle {
     pub fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
         let request = v1::CountUnreadRequest { callsign: call.to_string() };
         let reply =
-            self.messages(|mut client| async move { client.count_unread(request).await })?;
+            self.messages.run(|mut client| async move { client.count_unread(request).await })?;
         wire::replied(wire::read_count("count", reply.count))
     }
 
     pub fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
         let request = v1::ListUnreadRecipientsRequest {};
         let reply = self
-            .messages(|mut client| async move { client.list_unread_recipients(request).await })?;
+            .messages
+            .run(|mut client| async move { client.list_unread_recipients(request).await })?;
         Ok(reply.recipients.into_iter().map(message::Recipient::from).collect())
     }
 
@@ -617,14 +603,14 @@ impl Handle {
     ) -> Result<Vec<Category>, StoreError> {
         let request = v1::ListCategoriesRequest { operator: operator.map(ToString::to_string) };
         let reply =
-            self.messages(|mut client| async move { client.list_categories(request).await })?;
+            self.messages.run(|mut client| async move { client.list_categories(request).await })?;
         wire::replied(reply.categories.into_iter().map(wire::read_category).collect())
     }
 
     pub fn traffic(&self) -> Result<Traffic, StoreError> {
         let request = v1::CountTrafficRequest {};
         let reply =
-            self.messages(|mut client| async move { client.count_traffic(request).await })?;
+            self.messages.run(|mut client| async move { client.count_traffic(request).await })?;
         wire::replied(wire::read_traffic(&reply))
     }
 
@@ -635,18 +621,19 @@ impl Handle {
 
     pub fn next_id(&self) -> Result<message::Id, StoreError> {
         let request = v1::GetNextIdRequest {};
-        let reply = self.messages(|mut client| async move { client.get_next_id(request).await })?;
+        let reply =
+            self.messages.run(|mut client| async move { client.get_next_id(request).await })?;
         Ok(message::Id(reply.id))
     }
 
     pub fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
         let request = v1::SetNextIdRequest { id: id.0 };
-        self.messages(|mut client| async move { client.set_next_id(request).await }).map(drop)
+        self.messages.run(|mut client| async move { client.set_next_id(request).await }).map(drop)
     }
 
     fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, StoreError> {
         let request = v1::QueueListRequest { which: Some(which) };
-        let reply = self.queue(|mut client| async move { client.list(request).await })?;
+        let reply = self.queue.run(|mut client| async move { client.list(request).await })?;
         Ok(wire::read_ids(reply.ids))
     }
 
@@ -673,6 +660,6 @@ impl Handle {
             partners: remotes.iter().map(ToString::to_string).collect(),
             now: Some(wire::timestamp(now)),
         };
-        self.queue(|mut client| async move { client.enqueue(request).await }).map(drop)
+        self.queue.run(|mut client| async move { client.enqueue(request).await }).map(drop)
     }
 }
