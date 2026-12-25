@@ -1061,6 +1061,21 @@ mod selection_tests {
     }
 
     #[test]
+    fn an_at_is_at_the_bbs_whose_callsign_it_starts_with_whatever_ssid_or_area_follows() {
+        let is_at_n7lem =
+            |text| At::new(text).unwrap().is_at_bbs(&station::Callsign::new("N7LEM").unwrap());
+        assert!(is_at_n7lem("N7LEM"));
+        assert!(is_at_n7lem("n7lem-7"));
+        assert!(is_at_n7lem("N7LEM.CT.USA.NOAM"));
+        assert!(is_at_n7lem("N7LEM-1.NSW.AUS.OC"));
+        assert!(!is_at_n7lem("N7LE"));
+        assert!(!is_at_n7lem("N7LEMX"));
+        assert!(!is_at_n7lem("W1AW.N7LEM.USA"));
+        assert!(!is_at_n7lem("#DEUTSCH"));
+        assert!(!is_at_n7lem("."));
+    }
+
+    #[test]
     fn a_selection_kills_when_some_part_of_it_names_killed_messages() {
         let killed = || Box::new(Selection::Status(Status::Killed));
         let all = || Box::new(Selection::All);

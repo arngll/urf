@@ -879,6 +879,82 @@ mod tests {
         assert_eq!(sent(&routes, &personal("N7LEM", "W1AW.CT.USA")).await, ["G8BPQ"]);
     }
 
+    fn at_n7lem() -> Settings {
+        Settings { local: Some(id("N7LEM-1")), ..here("N7LEM.CT.USA.NOAM") }
+    }
+
+    fn takes_the_world(call: &str) -> ForwardRemoteConfig {
+        ForwardRemoteConfig { ha_patterns: vec!["WW".into()], ..make_partner(call) }
+    }
+
+    #[tokio::test]
+    async fn a_personal_message_at_our_hierarchical_address_goes_to_no_partner() {
+        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+
+        assert!(sent(&routes, &personal("KZ2X", "N7LEM.CT.USA.NOAM")).await.is_empty());
+        assert_eq!(sent(&routes, &personal("KZ2X", "W1AW.CT.USA.NOAM")).await, ["VK2DOT"]);
+    }
+
+    #[tokio::test]
+    async fn a_personal_message_at_our_bare_callsign_goes_to_no_partner() {
+        let by_call = ForwardRemoteConfig { to_calls: vec!["KZ2X".into()], ..make_partner("W1AW") };
+        let by_start =
+            ForwardRemoteConfig { at_calls: vec!["N*".parse().unwrap()], ..make_partner("VK2DOT") };
+        let routes = Routes::new(&[by_call, by_start], &at_n7lem());
+
+        assert!(sent(&routes, &personal("KZ2X", "N7LEM")).await.is_empty());
+        assert_eq!(sent(&routes, &personal("KZ2X", "N1AA")).await, ["W1AW"]);
+        assert_eq!(sent(&routes, &personal("K1ABC", "N1AA")).await, ["VK2DOT"]);
+    }
+
+    #[tokio::test]
+    async fn a_message_at_our_callsign_with_an_ssid_goes_to_no_partner() {
+        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+
+        assert!(sent(&routes, &personal("KZ2X", "N7LEM-1.CT.USA.NOAM")).await.is_empty());
+        assert!(sent(&routes, &personal("KZ2X", "N7LEM-7.CT.USA.NOAM")).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_at_our_callsign_in_another_area_goes_to_no_partner() {
+        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+
+        assert!(sent(&routes, &personal("KZ2X", "N7LEM.NSW.AUS.OC")).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn traffic_at_our_hierarchical_address_goes_to_no_partner() {
+        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let traffic = |at: &str| make_header(message::Type::Traffic, "K1ABC", "06111", at);
+
+        assert!(sent(&routes, &traffic("N7LEM.CT.USA.NOAM")).await.is_empty());
+        assert_eq!(sent(&routes, &traffic("W1AW.CT.USA.NOAM")).await, ["VK2DOT"]);
+    }
+
+    #[tokio::test]
+    async fn a_bulletin_at_our_bbs_goes_to_no_partner() {
+        let partner =
+            ForwardRemoteConfig { to_calls: vec!["ALL".into()], ..takes_the_world("VK2DOT") };
+        let routes = Routes::new(&[partner], &at_n7lem());
+
+        assert!(sent(&routes, &bulletin("N7LEM")).await.is_empty());
+        assert!(sent(&routes, &bulletin("N7LEM.CT.USA.NOAM")).await.is_empty());
+        assert!(sent(&routes, &bulletin("N7LEM.NSW.AUS.OC")).await.is_empty());
+        assert_eq!(sent(&routes, &bulletin("CT.USA.NOAM")).await, ["VK2DOT"]);
+    }
+
+    #[tokio::test]
+    async fn a_message_for_a_user_whose_home_bbs_is_ours_goes_to_no_partner() {
+        let profiles = make_profile_store();
+        at_home_at(&profiles, "N7LEM.CT.USA.NOAM").await;
+        let routes = Routes::new(&[takes_the_world("VK2DOT")], &at_n7lem());
+        let msg = make_header(message::Type::Personal, "K1ABC", "N7LEM", "");
+
+        let result = routes.for_message(&msg, Some(&profiles), None).await.unwrap();
+
+        assert_eq!(result, vec![]);
+    }
+
     mod laws {
         use super::*;
         use proptest::prelude::*;
@@ -1006,6 +1082,22 @@ mod tests {
                     local.as_ref().is_none_or(|local| !chosen.contains(local)),
                     "{chosen:?} includes {local:?}"
                 );
+            }
+
+            #[test]
+            fn a_message_at_the_local_bbs_goes_to_no_partner(
+                partners in prop::collection::vec(partner(), 0..6),
+                settings in settings(),
+                local in station(),
+                area in prop::sample::select(vec!["", "-7", ".WW", ".CT.USA", ".NSW.AUS.OC"]),
+                to in prop::sample::select(CALLS),
+                msg in header(),
+                history in any::<bool>(),
+            ) {
+                let settings = Settings { local: Some(local), ..settings };
+                let at = format!("{}{area}", local.callsign());
+                let msg = make_header(msg.msg_type, "KD8XYZ", to, &at);
+                prop_assert_eq!(routed(&partners, &settings, &msg, history), vec![]);
             }
 
             #[test]

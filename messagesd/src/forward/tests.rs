@@ -624,8 +624,11 @@ async fn connected(sessions: &Sessions, caller: &str) -> Opened {
 }
 
 fn telling(sessions: &Sessions) -> Scheduled {
-    let partner =
-        ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(id("W1AW")) };
+    let partner = ForwardRemoteConfig {
+        fwd_interval: None,
+        ha_patterns: vec!["WW".into()],
+        ..ForwardRemoteConfig::new(id("W1AW"))
+    };
     let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
     let users = userd::test_util::served().client;
     scheduled(Setup { sessions: sessions.clone(), ..setup(forwarding, users) })
@@ -645,6 +648,23 @@ async fn the_addressee_of_a_message_from_a_partner_is_told_of_it() {
     let lunch = delivery(message::Type::Personal, "KZ2X", "", "BID1", "Lunch", b"noon");
     forward.receive_message(lunch).await.unwrap().unwrap();
 
+    assert_eq!(
+        next_told(&mut kz2x).await.as_deref(),
+        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n")
+    );
+}
+
+#[tokio::test]
+async fn the_addressee_of_a_message_at_our_hierarchical_address_is_told_of_it() {
+    let sessions = userd::test_util::sessions();
+    let mut kz2x = connected(&sessions, "KZ2X-7").await;
+    let Scheduled { forward, messages, .. } = telling(&sessions);
+
+    let personal = message::Type::Personal;
+    let lunch = delivery(personal, "KZ2X", "N7LEM.CT.USA.NOAM", "BID1", "Lunch", b"noon");
+    forward.receive_message(lunch).await.unwrap().unwrap();
+
+    assert_eq!(messages.pending_for_remote(&id("W1AW")).unwrap(), []);
     assert_eq!(
         next_told(&mut kz2x).await.as_deref(),
         Some("\n*** N7LEM: new message from VK2DOT: Lunch\n")
