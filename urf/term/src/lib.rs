@@ -70,7 +70,7 @@ pub enum Mode {
 pub enum EchoPolicy {
     /// Echo each character as processed.
     Character,
-    /// Echo the complete line when CR is received.
+    /// Echo the complete line when CR or LF is received.
     Line,
 }
 
@@ -164,7 +164,7 @@ impl Read {
 impl TtyReader {
     /// Read from the TTY.
     ///
-    /// In cooked mode: pends until CR completes a line; returns
+    /// In cooked mode: pends until CR or LF completes a line; returns
     /// `Read::Line`.  `max_size` caps line length.
     ///
     /// In raw mode: pends until at least one byte is available;
@@ -327,6 +327,7 @@ async fn run(
     let mut state = TtyState {
         line_buf: Vec::with_capacity(256),
         input: BytesMut::new(),
+        taken_since_cr: None,
         mode: config.mode,
         echo: config.echo,
         line_ending: config.line_ending,
@@ -353,6 +354,9 @@ async fn run(
                     do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, max_size).await;
                 if let Ok(read) = &result {
                     state.read += read.counted();
+                }
+                if let Ok(Read::Raw(bytes)) = &result {
+                    state.taken_since_cr = state.taken_since_cr.map(|taken| taken + bytes.len());
                 }
                 let _ = reply.send(result);
             }
@@ -381,10 +385,11 @@ struct TtyState {
     line_buf: Vec<u8>,
     /// Received bytes no read has consumed, exactly as they arrived.
     /// Input is processed on demand: a cooked read edits only the bytes it
-    /// takes, up to the CR that ends its line, and a raw read takes them
+    /// takes, up to the CR or LF that ends its line, and a raw read takes them
     /// unprocessed.  A mode switch discards nothing; it decides only how
     /// the next read takes the input.
     input: BytesMut,
+    taken_since_cr: Option<usize>,
     mode: Mode,
     echo: Option<EchoPolicy>,
     line_ending: LineEnding,
@@ -476,7 +481,7 @@ async fn read_cooked(
 
 /// The outcome of a cooked read's editing.
 enum Edited {
-    /// A CR completed this line.
+    /// A CR or LF completed this line.
     Line(Vec<u8>),
     /// The line grew past the read's `max_size`.
     TooLong,
@@ -499,18 +504,25 @@ async fn echo_line(state: &TtyState, network: &mut impl NetworkHandle, line: &[u
 }
 
 /// Edit input into the current line, taking bytes from `input` only
-/// until the CR that completes it.  The bytes behind that CR are not
-/// this read's: they stay in `input`, unprocessed, for whatever read
-/// comes next, cooked or raw.  Returns the echo for the bytes taken.
+/// until the CR or LF that completes it.  The bytes behind that CR or LF
+/// are not this read's: they stay in `input`, unprocessed, for whatever
+/// read comes next, cooked or raw.  Returns the echo for the bytes taken.
 fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
     let mut echo = Vec::new();
     let mut taken = 0;
     let mut edited = Edited::Short;
     for &byte in state.input.iter() {
         taken += 1;
+        let follows_cr = state.taken_since_cr.take() == Some(0);
+        if follows_cr && byte == b'\n' {
+            continue;
+        }
         process_byte(&mut state.line_buf, byte, &mut echo, state.line_ending, state.charset);
-        if byte == b'\r' {
-            let line = extract_line(&mut state.line_buf).expect("a CR completes the line");
+        if matches!(byte, b'\r' | b'\n') {
+            if byte == b'\r' {
+                state.taken_since_cr = Some(0);
+            }
+            let line = extract_line(&mut state.line_buf).expect("a CR or LF completes the line");
             edited = Edited::Line(line);
             break;
         }
@@ -525,7 +537,7 @@ fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
 
 /// Process a single input byte for line editing.
 ///
-/// Mutates `buf` and appends echo bytes.  On CR, appends `\n` to `buf`
+/// Mutates `buf` and appends echo bytes.  On CR or LF, appends `\n` to `buf`
 /// as a line-complete sentinel (see [`extract_line`]).
 pub fn process_byte(
     buf: &mut Vec<u8>,
@@ -551,13 +563,13 @@ pub fn process_byte(
         }
         // ^W — kill word.
         0x17 => erase_word(buf, echo, charset),
-        // CR — line complete.
-        0x0D => {
+        // CR, LF — line complete.
+        0x0D | 0x0A => {
             echo.extend_from_slice(line_ending.as_bytes());
             buf.push(b'\n');
         }
-        // LF, NUL — ignore.
-        0x0A | 0x00 => {}
+        // NUL — ignore.
+        0x00 => {}
         // Everything else — append.
         _ => {
             buf.push(byte);
@@ -714,6 +726,8 @@ async fn handle_inline_cmd(
             input.extend_from_slice(&data);
             input.extend_from_slice(&state.input);
             state.input = input;
+            state.taken_since_cr =
+                state.taken_since_cr.and_then(|taken| taken.checked_sub(data.len()));
             InlineResult::Continue
         }
         Cmd::SetMode(m) => set_mode(state, network, m).await,

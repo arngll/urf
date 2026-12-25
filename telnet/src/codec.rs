@@ -193,7 +193,7 @@ pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
     /// Whether the server is responsible for echoing input back.
     pub echo: bool,
-    /// Accumulates characters until a CR completes the line.
+    /// Accumulates characters until a CR or LF completes the line.
     pub line_buf: Vec<u8>,
 }
 
@@ -282,7 +282,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         Ok(())
     }
 
-    /// Read a single line from the telnet client (CR-terminated).
+    /// Read a single line from the telnet client (CR- or LF-terminated).
     ///
     /// Characters are echoed back to the client when echo is active.
     /// Backspace (0x08, 0x7F) erases the last character.
@@ -339,7 +339,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
     /// Process a single telnet character: accumulate, echo, handle editing.
     ///
     /// Delegates line editing to `urf_term::process_byte` and sends echo bytes
-    /// via the telnet writer.  Returns `Some(line)` when CR is received,
+    /// via the telnet writer.  Returns `Some(line)` when CR or LF is received,
     /// completing the line.
     async fn typed(&mut self, ch: u8, echo: bool) -> Result<Option<String>, Error> {
         // Enforce max line length — silently ignore appends beyond the
@@ -363,7 +363,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             self.write_raw(&echo_buf).await?;
         }
 
-        // process_byte appends \n as a line-complete sentinel on CR.
+        // process_byte appends \n as a line-complete sentinel on CR or LF.
         if self.line_buf.last() == Some(&b'\n') {
             let line_len = self.line_buf.len() - 1;
             let line = String::from_utf8_lossy(&self.line_buf[..line_len]).to_string();

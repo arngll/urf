@@ -77,8 +77,9 @@ the first.  If a read future is dropped, the reader keeps its reply
 receiver, and the next call to `read` resumes that read instead of
 sending another.
 
-Line editing (backspace, ^U, ^W, tab expansion, CR detection) is the
-TTY's cooked-mode behavior and is implemented directly in the task.
+Line editing (backspace, ^U, ^W, tab expansion, finding the end of a
+line) is the TTY's cooked-mode behavior and is implemented directly in
+the task.
 
 ## TTY State
 
@@ -90,12 +91,17 @@ The TTY task owns:
   is drained as raw data.
 - **`input: BytesMut`**: received bytes that no read has consumed,
   exactly as they arrived.  Input is processed **on demand**.  A cooked
-  read removes and edits bytes only up to the CR that ends its own line.
-  A raw read returns them unchanged.  Bytes after a completed line are
-  not edited, echoed or discarded until a later read consumes them.  **A
-  mode switch never discards input**.  It changes only how the next read
-  processes it, so a command line and the binary data that the command
-  starts can arrive in one frame.
+  read removes and edits bytes only up to the CR or LF that ends its own
+  line.  A raw read returns them unchanged.  Bytes after a completed line
+  are not edited, echoed or discarded until a later read consumes them.
+  **A mode switch never discards input**.  It changes only how the next
+  read processes it, so a command line and the binary data that the
+  command starts can arrive in one frame.
+- **`taken_since_cr: Option<usize>`**: how many bytes raw reads have
+  taken since the CR that ended the last cooked line, or `None` if there
+  is no such CR or a cooked read has taken another byte since.  While it
+  is zero, an LF that a cooked read takes is the second half of a CR LF
+  pair (see Line Editing).
 - **`mode: Mode`**: cooked or raw.
 - **`echo: Option<EchoPolicy>`**: character, line, or none.
 - **`line_ending: LineEnding`**: output line ending convention (fixed
@@ -119,7 +125,7 @@ slow to read, the transport's sends will await.
 ```rust
 pub enum Mode {
     /// Line editing active.  `read` returns `Read::Line(Bytes)`
-    /// when CR completes a line.  Output via `write_str` has
+    /// when CR or LF completes a line.  Output via `write_str` has
     /// line-ending conversion applied.
     Cooked,
     /// Pass-through.  `read` returns `Read::Raw(Bytes)` with
@@ -149,7 +155,7 @@ The TTY's buffers persist across mode transitions:
   `line_buf` first, then `input` (untouched), then pulls new data
   from the channel.
 - **Raw → cooked**: the next cooked read edits `input` byte by byte,
-  then data from the channel, until a CR completes its line.
+  then data from the channel, until a CR or LF completes its line.
 - **Raw overflow**: when a raw read receives more bytes than `max_size`,
   the excess stays in `input`, unprocessed, for the next read, whatever
   its mode.
@@ -160,7 +166,7 @@ The TTY's buffers persist across mode transitions:
 pub enum EchoPolicy {
     /// Echo each character as processed.
     Character,
-    /// Echo the complete line when CR is received.
+    /// Echo the complete line when CR or LF is received.
     Line,
 }
 ```
@@ -183,13 +189,13 @@ The TTY accumulates the echo for each byte as it edits the line, and
 sends it to the network in a single batch once it has processed the
 current chunk.
 
-CR echo uses the configured `LineEnding`, not a hardcoded `\r\n`, so a
-line echoed over telnet or SSH ends in CRLF, as the session's own output
-does.
+The echo of the CR or LF that ends a line is the configured
+`LineEnding`, not a hardcoded `\r\n`, so a line echoed over telnet or
+SSH ends in CRLF, as the session's own output does.
 
 ### Line echo
 
-Per-character echo is suppressed.  When CR completes a line, the
+Per-character echo is suppressed.  When CR or LF completes a line, the
 TTY writes the line, and then the configured line ending, to the
 network *before* returning the line to the session.
 
@@ -220,7 +226,7 @@ pub enum Error {
 impl TtyReader {
     /// Read from the TTY.
     ///
-    /// In cooked mode, pends until CR completes a line; returns
+    /// In cooked mode, pends until CR or LF completes a line; returns
     /// `Read::Line` with the line content (without terminator).
     /// The `max_size` parameter caps the maximum line length; if
     /// exceeded, returns `Error::LineTooLong`.
@@ -238,7 +244,8 @@ impl TtyReader {
     /// the session reads bytes, then decides they belong to a
     /// different handler.  The bytes go back into `input`, in front:
     /// a cooked read edits them, a raw read returns them as they
-    /// are.  A line pushed back is terminated as input is, with CR.
+    /// are.  A line pushed back is terminated as input is, with CR
+    /// or LF.
     async fn unread(&mut self, bytes: Bytes)
         -> Result<(), Error>;
 }
@@ -322,8 +329,8 @@ program that runs one calls it.
 2. TTY task receives the read command.
 3. Enter read loop:
    a. Take bytes from `input` one at a time through line editing
-      (backspace, ^U, ^W, tab, CR, NUL/LF stripping), accumulating
-      echo.  **Stop at the CR that completes the line**.  The bytes
+      (backspace, ^U, ^W, tab, CR, LF, NUL stripping), accumulating
+      echo.  **Stop at the CR or LF that completes the line**.  The bytes
       after it belong to later reads and stay in `input`,
       unprocessed.  Send the echo for the bytes taken (character
       mode).  If a line completed, return it (echoing it in line
@@ -435,8 +442,8 @@ line ending convention:
 | WebSocket | LF                 | Browser convention           |
 
 This applies only in cooked mode.  Raw mode sends bytes unmodified.  On
-input, the web terminal converts the browser's `\n` to `\r`, because the
-line editor ends a line at CR.
+input, the web terminal converts the browser's `\n` to `\r`, which ends
+a line in the line editor as it does from a radio caller.
 
 ## Line Editing (Cooked Mode)
 
@@ -451,8 +458,25 @@ When in cooked mode, the TTY processes input bytes one at a time:
 | ^W (0x17)    | Erase last word from `line_buf`.              |
 | Tab (0x09)   | Append tab to `line_buf`.                     |
 | CR (0x0D)    | Append `\n` to `line_buf` (line complete).    |
-| LF (0x0A)    | Ignored.                                      |
+| LF (0x0A)    | As CR, but ignored straight after a CR.       |
 | NUL (0x00)   | Ignored.                                      |
+
+Callers do not agree on what ends a line.  A terminal and a radio caller
+send CR, some programs send CR LF, and an SSH client that has asked for
+no pseudo-terminal sends the LF of whatever it was given to read.  Each
+of the three ends one line.  The LF of a CR LF pair is dropped by the
+cooked read after the one that the CR completed, so the line is returned
+without waiting to see what follows the CR, and the pair may be split
+between two chunks.  An LF that follows anything else, another LF
+included, ends a line of its own, which is empty if nothing came before
+it.
+
+The LF of a pair is dropped only if it is the first byte taken after the
+CR.  A raw read returns that LF as data, as it returns every other byte,
+and the next LF then ends a line.  `unread` undoes the taking of the
+bytes it puts back.  If a session reads the LF raw and puts it back, as
+the node does with what a caller typed while a call was being placed, the
+LF is once more the first byte after the CR.
 
 The TTY does not trim trailing whitespace from extracted lines, because
 trailing spaces or tabs are content.  The session may strip them if its
@@ -468,7 +492,8 @@ Echo is generated per-byte:
 | ^U           | BSP-SP-BSP × visual width.   | None.     |
 | ^W           | BSP-SP-BSP × visual width.   | None.     |
 | Tab          | Spaces to next 8-col stop.   | None.     |
-| CR           | Configured line ending.      | Line + ending. |
+| CR or LF     | Configured line ending.      | Line + ending. |
+| LF of CR LF  | None.                        | None.     |
 
 Tab stops are at 8-column boundaries.  Backspace over a tab erases
 the correct number of visual columns, not just one.
@@ -488,7 +513,11 @@ program on a pseudo-terminal therefore reads one line for each that the
 caller ends, because the terminal turns the CR into a newline, and a
 program on a socket reads the CR.  The LF or NUL is dropped even if it
 arrives in a later read than its CR, or after the login that the CR
-completed.  An LF or NUL that follows no CR is passed on.
+completed.  An LF or NUL that follows no CR is passed on, and such an LF
+ends a line at the login prompt and in cooked mode.  The one exception is
+an LF straight after a CR LF pair.  The pair reached the line editor as a
+CR, so the editor takes that LF for the second half of the pair and drops
+it.
 
 When a program puts its TTY in raw mode, `telnet` asks the client to send
 binary (RFC 856).  From the client's `WILL BINARY` to its `WONT BINARY`

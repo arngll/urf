@@ -174,10 +174,9 @@ station depends on:
 
 * **A host line ends with CR.**  CR is what ends a line on the air, and
   it is what we send.  A conference host reaches a station the way a
-  person does, and one that reads the circuit as a terminal would, taking
-  CR for the end of a line and ignoring LF, would never read a greeting
-  that ended in LF.  The task itself accepts CR, LF or both from the
-  far end.
+  person does, and one that takes only CR for the end of a line would
+  never read a greeting that ended in LF.  The task itself accepts CR,
+  LF or both from the far end.
 * **Each end greets the other.**  A link greets the far end as it comes
   up, and a host that is greeted answers with its own name, once.
   Without the answer, only one of the two learns who it is talking to,
