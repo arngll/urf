@@ -24,7 +24,8 @@ A **partner**'s configuration says what it wants:
 | `hierarchical_address` | where the partner itself is |
 | `personal_only` | it takes no bulletins |
 
-The station's own configuration says where the station is
+The station's own configuration says what its callsign is (the callsign
+of `messagesd`'s `id`), where the station is
 (`services.bbs.hierarchical_address`), whether continents are named by
 four letters (`four_char_continents`), and whether a personal message
 may go to more than one partner (`forward_personal_to_many`).
@@ -54,6 +55,24 @@ form before anything is compared, so `EU` and `EURO` are the same area.
 The continent of a country is found through ISO 3166.
 
 ## What routing decides
+
+**A message at this BBS stays here.**  The first element of an `@BBS` is
+the callsign of a BBS, and when that callsign is ours the message has
+arrived, so no partner is offered it.  At N7LEM, a personal message to
+`KZ2X @ N7LEM.CT.USA.NOAM` is for a user of this BBS, and it stays here
+even though the route of a partner that takes `WW` holds its address.
+Only the callsign is compared.  The message is still for this BBS when
+the callsign stands alone, when it has an SSID, and when the areas after
+it are not the ones in our own address, because a callsign belongs to
+one station wherever the sender believes that station to be.  The kind
+of message makes no difference: a bulletin or traffic at our callsign
+stays here too.  This is decided before any of the rules below, so a
+partner whose `to_calls` names the recipient is not offered the message
+either.  When KZ2X is connected, they are told of the message
+([messages](messages.md)).
+
+The rules in the rest of this section are for messages at other BBSs and
+for messages with no `@BBS`.
 
 **A bulletin floods** when it has reached the area it is addressed to,
 that is, when its address holds ours.  A bulletin to a local
@@ -105,11 +124,12 @@ those selects a partner, `messagesd` asks `userd` what is known of the
 recipient, and routes the message again with the home BBS in the answer.
 That is the one in the recipient's own profile or, if the profile has
 none, the one in the White Pages
-([users](../../userd/design/users.md)).  If no partner takes mail for
-the home BBS that the profile gives, the White Pages are not tried
-instead, because the recipient has said where their mail goes.  A reply
-is such a message.  The White Pages can say where its recipient is, because
-they learned it from the R: lines of the message being answered
+([users](../../userd/design/users.md)).  If the home BBS is this one,
+the message stays here.  If no partner takes mail for the home BBS that
+the profile gives, the White Pages are not tried instead, because the
+recipient has said where their mail goes.  A reply is such a message.
+The White Pages can say where its recipient is, because they learned it
+from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
 
 The BBS fills in that `@BBS` when the message is sent, as LinBPQ's
@@ -139,6 +159,7 @@ taking `EU`, `DB0FOO` at `DB0FOO.DEU.EU` taking `EU`, and `W1AW` at
 | bulletin `@WW` | G8BPQ, DB0FOO, W1AW | the world holds every partner |
 | personal `@W1AW.CT.USA` | W1AW | its `@BBS` names the partner |
 | personal `@VE3XYZ.ON.CAN` | W1AW | only its route, `WW`, holds North America |
+| personal `@GB7XXX.GBR.EU` | nobody | its `@BBS` is this BBS |
 
 ## Choosing among equals: HADR
 

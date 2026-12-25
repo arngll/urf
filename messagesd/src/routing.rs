@@ -131,6 +131,7 @@ pub trait History: Sync {
 }
 
 pub struct Routes {
+    local: Option<station::Id>,
     partners: Vec<Partner>,
     here: Address,
     continents: Continents,
@@ -140,6 +141,7 @@ pub struct Routes {
 impl Routes {
     pub fn new(partners: &[ForwardRemoteConfig], settings: &Settings) -> Self {
         Self {
+            local: settings.local,
             partners: partners.iter().filter_map(|p| Partner::of(p, settings)).collect(),
             here: settings.hierarchical_address.clone().unwrap_or_else(Address::world),
             continents: settings.continents,
@@ -154,27 +156,35 @@ impl Routes {
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
         let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
-        let area = at.as_deref().and_then(|at| Address::of_message(at, self.continents));
-        let taken = self.decide(msg.msg_type, to, area.as_ref(), history);
+        let taken = self.decide(msg.msg_type, to, at.as_ref(), history);
         if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
             return Ok(taken);
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
         let Some(profiles) = profiles else { return Ok(taken) };
-        let home = profiles.home_bbs(&to_call).await?;
-        let area = home.and_then(|home| Address::of_message(&home.value, self.continents));
-        let Some(area) = area else { return Ok(taken) };
-        Ok(self.decide(msg.msg_type, to, Some(&area), history))
+        let Some(home) = profiles.home_bbs(&to_call).await? else { return Ok(taken) };
+        Ok(self.decide(msg.msg_type, to, Some(&home.value), history))
     }
 
     fn decide(
         &self,
         msg_type: message::Type,
         to: &message::Recipient,
-        area: Option<&Address>,
+        at: Option<&message::At>,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
-        let message = Addressed { to, area, bbs: area.map_or("", Address::at_bbs), kind: msg_type };
+        if let (Some(at), Some(local)) = (at, &self.local)
+            && at.is_at_bbs(local.operator())
+        {
+            return Vec::new();
+        }
+        let area = at.and_then(|at| Address::of_message(at, self.continents));
+        let message = Addressed {
+            to,
+            area: area.as_ref(),
+            bbs: area.as_ref().map_or("", Address::at_bbs),
+            kind: msg_type,
+        };
         if self.floods(&message) {
             self.everyone_in_the_area(&message)
         } else {

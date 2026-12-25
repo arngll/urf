@@ -161,6 +161,14 @@ impl At {
     pub fn is_named(&self, name: &str) -> bool {
         self.0.eq_ignore_ascii_case(name)
     }
+
+    pub fn is_at_bbs(&self, bbs: &station::Callsign) -> bool {
+        self.0
+            .split('.')
+            .next()
+            .and_then(|first| station::Id::parse(first).ok())
+            .is_some_and(|id| id.operator() == bbs)
+    }
 }
 
 impl std::ops::Deref for At {

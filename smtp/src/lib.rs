@@ -311,18 +311,11 @@ fn recipient(
         message::Destination::Email(_) if !isp_gateway => {
             Err("550 Internet mail is not configured on this BBS".to_owned())
         }
-        message::Destination::Station { to, at: Some(at) } if here(&at, node_id) => {
+        message::Destination::Station { to, at: Some(at) } if at.is_at_bbs(node_id.operator()) => {
             Ok(message::Destination::Station { to, at: None })
         }
         dst => Ok(dst),
     }
-}
-
-fn here(at: &message::At, node_id: &station::Id) -> bool {
-    at.split('.')
-        .next()
-        .and_then(|first| station::Id::parse(first).ok())
-        .is_some_and(|bbs| bbs.operator() == node_id.operator())
 }
 
 // --- Server wiring ---
