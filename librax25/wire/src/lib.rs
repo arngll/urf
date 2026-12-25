@@ -18,10 +18,10 @@ mod tests;
 pub use head::Head;
 pub use message::Error;
 pub use name::{Family, Kind, Name, NameError};
-pub use owner::{Owner, owner};
+pub use owner::{Owner, SOCK_PACKET, SOCK_TYPE_MASK, owner};
 pub use reply::{Reply, ReplyHead};
 pub use request::{Call, Interrupted, Request};
-pub use time::Monotonic;
+pub use time::{Monotonic, monotonic};
 
 pub const SOCKET_PATH: &str = "/run/lsockemud/lsockemud.sock";
 pub const SOCKET_VARIABLE_CSTR: &CStr = c"RAX25_SOCKET";

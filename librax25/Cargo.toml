@@ -16,7 +16,7 @@ crate-type = ["cdylib", "staticlib"]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 libc.workspace = true
 rax25-wire = { path = "wire" }
-rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
+rustix = { version = "1", features = ["fs", "process", "termios"] }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use rustix::time::{ClockId, clock_gettime};
+
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -14,4 +16,9 @@ impl Monotonic {
         let total = seconds.saturating_mul(NANOSECONDS_PER_SECOND).saturating_add(nanoseconds);
         Self { nanoseconds: total }
     }
+}
+
+pub fn monotonic() -> Monotonic {
+    let now = clock_gettime(ClockId::Monotonic);
+    Monotonic::from_timespec(now.tv_sec, now.tv_nsec)
 }

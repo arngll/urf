@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use packet_api::v1::ErrorReason;
+use rax25_wire::ioctl;
 use rustix::io::Errno;
 use urf::interface;
 use urf::packet::calls::Cause;
@@ -25,8 +26,8 @@ pub(crate) mod rose;
 const NAME_SIZE: usize = libc::IFNAMSIZ;
 const UNION: usize = NAME_SIZE;
 const SA_DATA: usize = UNION + size_of::<libc::sa_family_t>();
-const AX25_ADDRESS: usize = 7;
-const ROSE_ADDRESS: usize = 5;
+const AX25_ADDRESS: usize = size_of::<ioctl::ax25::Address>();
+const ROSE_ADDRESS: usize = size_of::<ioctl::rose::Address>();
 const RESERVED_SSID_BITS: u8 = 0x60;
 
 const UP_AND_RUNNING: i16 = (libc::IFF_UP | libc::IFF_RUNNING) as i16;
@@ -35,7 +36,6 @@ const NETROM_FLAGS: i16 = libc::IFF_NOARP as i16;
 const ROSE_FLAGS: i16 = libc::IFF_NOARP as i16;
 
 const INT: usize = size_of::<libc::c_int>();
-const SIOCPROTOPRIVATE: u64 = 0x89e0;
 const SOMAXCONN: u32 = 4096;
 
 const AX25_MTU: u32 = 256;

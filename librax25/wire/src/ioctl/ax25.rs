@@ -4,60 +4,60 @@ use libc::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, sa_family_t};
 
 use super::{SIOCPROTOPRIVATE, Shape, copied_in, copied_out};
 
-const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
-const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
-const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
-const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
-const SIOCAX25OPTRT: u64 = SIOCPROTOPRIVATE + 7;
-const SIOCAX25CTLCON: u64 = SIOCPROTOPRIVATE + 8;
-const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
+pub const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
+pub const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
+pub const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
+pub const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
+pub const SIOCAX25OPTRT: u64 = SIOCPROTOPRIVATE + 7;
+pub const SIOCAX25CTLCON: u64 = SIOCPROTOPRIVATE + 8;
+pub const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
 const SIOCAX25ADDFWD: u64 = SIOCPROTOPRIVATE + 10;
 const SIOCAX25DELFWD: u64 = SIOCPROTOPRIVATE + 11;
-const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
+pub const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
 
-pub(super) const MAX_DIGIS: usize = 8;
+pub const MAX_DIGIS: usize = 8;
 
 #[repr(C)]
-pub(super) struct Address {
+pub struct Address {
     call: [c_char; 7],
 }
 
 #[repr(C)]
-struct Sockaddr {
-    family: sa_family_t,
-    call: Address,
-    ndigis: c_int,
+pub struct Sockaddr {
+    pub family: sa_family_t,
+    pub call: Address,
+    pub ndigis: c_int,
 }
 
 #[repr(C)]
-struct Routes {
-    port_addr: Address,
-    dest_addr: Address,
-    digi_count: c_uchar,
-    digi_addr: [Address; MAX_DIGIS],
+pub struct Routes {
+    pub port_addr: Address,
+    pub dest_addr: Address,
+    pub digi_count: c_uchar,
+    pub digi_addr: [Address; MAX_DIGIS],
 }
 
 #[repr(C)]
-struct RouteOpt {
-    port_addr: Address,
-    dest_addr: Address,
-    cmd: c_int,
-    arg: c_int,
+pub struct RouteOpt {
+    pub port_addr: Address,
+    pub dest_addr: Address,
+    pub cmd: c_int,
+    pub arg: c_int,
 }
 
 #[repr(C)]
-struct Ctl {
-    port_addr: Address,
-    source_addr: Address,
-    dest_addr: Address,
-    cmd: c_uint,
-    arg: c_ulong,
-    digi_count: c_uchar,
-    digi_addr: [Address; MAX_DIGIS],
+pub struct Ctl {
+    pub port_addr: Address,
+    pub source_addr: Address,
+    pub dest_addr: Address,
+    pub cmd: c_uint,
+    pub arg: c_ulong,
+    pub digi_count: c_uchar,
+    pub digi_addr: [Address; MAX_DIGIS],
 }
 
 #[repr(C)]
-struct InfoDeprecated {
+pub struct InfoDeprecated {
     n2: c_uint,
     n2count: c_uint,
     t1: c_uint,

@@ -2,8 +2,8 @@
 
 use crate::{Family, Kind};
 
-const SOCK_TYPE_MASK: i32 = 0xf;
-const SOCK_PACKET: i32 = 10;
+pub const SOCK_TYPE_MASK: i32 = 0xf;
+pub const SOCK_PACKET: i32 = 10;
 const ETH_P_AX25: i32 = (libc::ETH_P_AX25 as u16).to_be() as i32;
 const ETH_P_ALL: i32 = (libc::ETH_P_ALL as u16).to_be() as i32;
 

@@ -10,7 +10,7 @@ use packet_api::v1;
 use rax25_testkit::socket::{
     Message, PATIENCE, name_of, receive, send, send_attaching, set_receive_timeout,
 };
-use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request};
+use rax25_wire::{Call, Family, Interrupted, Kind, Monotonic, Name, Reply, Request, monotonic};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
@@ -26,7 +26,6 @@ use urf::station::testing::id;
 
 use super::*;
 use crate::associations;
-use crate::clock;
 use crate::config::{Neighbors, User};
 use crate::linux::ax25::FULL;
 use crate::names;
@@ -333,7 +332,7 @@ fn host(
         packetd,
         control,
         charge: Charge::measure(FULL).unwrap(),
-        clock: clock::monotonic,
+        clock: monotonic,
     }
 }
 

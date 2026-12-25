@@ -281,7 +281,7 @@ program may as well use that.
 | Crate | What it is |
 |---|---|
 | `librax25` (library `rax25`) | A library, `librax25.so` and `librax25.a`, that defines the C library functions a program calls, for programs linked with it or started with it preloaded |
-| `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them |
+| `librax25/wire` (`rax25-wire`) | The messages librax25 and lsockemud exchange and the socket names, read from bytes and written as them; the numbers of Linux's ioctls and the layouts of their arguments, which both programs read |
 | `lsockemud` | The daemon. It is a client of packet.v1 through `urf::packet`, a module of the workspace's core library, as kissemud (a TNC emulator) and ipgated (IP over packet radio) are. It depends on `urf`, `urf-protocol`, `packet-api` and `rax25-wire` and on no other program |
 
 `rax25-wire` is a crate of its own because lsockemud cannot depend on

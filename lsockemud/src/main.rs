@@ -2,7 +2,6 @@
 
 mod associations;
 mod circuit;
-mod clock;
 mod config;
 mod datagram;
 mod files;
@@ -21,6 +20,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context;
+use rax25_wire::monotonic;
 use tokio::sync::watch;
 use urf::packet;
 use urf::service::Program;
@@ -109,7 +109,7 @@ async fn run(
         packetd: packetd.clone(),
         control: at.control.as_ref().map(control),
         charge,
-        clock: clock::monotonic,
+        clock: monotonic,
     };
     let table = serve::start(socket, host, interfaces, packetd)
         .with_context(|| format!("serving {shown}"))?;

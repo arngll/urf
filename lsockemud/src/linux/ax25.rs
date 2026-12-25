@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::mem::offset_of;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use libc::c_long;
+use rax25_wire::ioctl;
+use rax25_wire::ioctl::ax25::{
+    MAX_DIGIS, SIOCAX25ADDUID, SIOCAX25CTLCON, SIOCAX25DELUID, SIOCAX25GETINFO, SIOCAX25GETINFOOLD,
+    SIOCAX25GETUID, SIOCAX25NOUID, SIOCAX25OPTRT,
+};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::ax25::wire::{
@@ -20,8 +26,7 @@ use urf::station::codec::{DecodeError, WireId};
 
 use super::option::{Named, Options};
 use super::{
-    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
-    option_int, u32_at,
+    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
 };
 use crate::associations::{Change, Policy};
 use crate::config::User;
@@ -29,10 +34,10 @@ use crate::config::User;
 pub(crate) const SOL_AX25: i32 = 257;
 
 const AF_AX25: u16 = libc::AF_AX25 as u16;
-pub(crate) const ADDRESS: usize = 7;
-pub(crate) const CALL: usize = 2;
-pub(crate) const NDIGIS: usize = 12;
-pub(crate) const SOCKADDR: usize = 16;
+pub(crate) const ADDRESS: usize = size_of::<ioctl::ax25::Address>();
+pub(crate) const CALL: usize = offset_of!(ioctl::ax25::Sockaddr, call);
+pub(crate) const NDIGIS: usize = offset_of!(ioctl::ax25::Sockaddr, ndigis);
+pub(crate) const SOCKADDR: usize = size_of::<ioctl::ax25::Sockaddr>();
 const OLD_FULL: usize = SOCKADDR + 6 * ADDRESS;
 pub(crate) const FULL: usize = SOCKADDR + 8 * ADDRESS;
 const NULL: [u8; ADDRESS] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00];
@@ -58,36 +63,30 @@ const WINDOW_MOD8: u32 = 7;
 const WINDOW_MOD128: u32 = 63;
 const PACLEN_MIN: u32 = 16;
 
-const SIOCAX25GETUID: u64 = SIOCPROTOPRIVATE;
-const SIOCAX25ADDUID: u64 = SIOCPROTOPRIVATE + 1;
-const SIOCAX25DELUID: u64 = SIOCPROTOPRIVATE + 2;
-const SIOCAX25NOUID: u64 = SIOCPROTOPRIVATE + 3;
-const SIOCAX25OPTRT: u64 = SIOCPROTOPRIVATE + 7;
-const SIOCAX25CTLCON: u64 = SIOCPROTOPRIVATE + 8;
-const SIOCAX25GETINFOOLD: u64 = SIOCPROTOPRIVATE + 9;
-const SIOCAX25GETINFO: u64 = SIOCPROTOPRIVATE + 13;
-const INFO_DEPRECATED_WORDS: usize = 13;
+const INFO_DEPRECATED_WORDS: usize = size_of::<ioctl::ax25::InfoDeprecated>() / INT;
 const UNREPORTED: u32 = 0;
 const ROUND_TRIPS_PER_T1: u32 = 2;
 
-pub(crate) const MAX_DIGIS: usize = 8;
 const NO_UID: u32 = u32::MAX;
-const ROUTE_PORT: usize = 0;
-const ROUTE_DESTINATION: usize = ROUTE_PORT + ADDRESS;
-const ROUTE_COUNT: usize = ROUTE_DESTINATION + ADDRESS;
-const ROUTE_DIGIPEATERS: usize = ROUTE_COUNT + 1;
-const ROUTES_STRUCT: usize = ROUTE_DIGIPEATERS + MAX_DIGIS * ADDRESS;
-const OPTION_COMMAND: usize = 16;
-const OPTION_ARGUMENT: usize = OPTION_COMMAND + INT;
-const ROUTE_OPTION_STRUCT: usize = OPTION_ARGUMENT + INT;
+const ROUTE_PORT: usize = offset_of!(ioctl::ax25::Routes, port_addr);
+const ROUTE_DESTINATION: usize = offset_of!(ioctl::ax25::Routes, dest_addr);
+const ROUTE_COUNT: usize = offset_of!(ioctl::ax25::Routes, digi_count);
+const ROUTE_DIGIPEATERS: usize = offset_of!(ioctl::ax25::Routes, digi_addr);
+const ROUTES_STRUCT: usize = size_of::<ioctl::ax25::Routes>();
+const OPTION_PORT: usize = offset_of!(ioctl::ax25::RouteOpt, port_addr);
+const OPTION_DESTINATION: usize = offset_of!(ioctl::ax25::RouteOpt, dest_addr);
+const OPTION_COMMAND: usize = offset_of!(ioctl::ax25::RouteOpt, cmd);
+const OPTION_ARGUMENT: usize = offset_of!(ioctl::ax25::RouteOpt, arg);
+const ROUTE_OPTION_STRUCT: usize = size_of::<ioctl::ax25::RouteOpt>();
 const AX25_SET_RT_IPMODE: i32 = 2;
-const CONTROL_SOURCE: usize = ADDRESS;
-const CONTROL_DESTINATION: usize = CONTROL_SOURCE + ADDRESS;
-const CONTROL_COMMAND: usize = 24;
-const CONTROL_ARGUMENT: usize = 32;
-const CONTROL_COUNT: usize = CONTROL_ARGUMENT + size_of::<u64>();
-const CONTROL_DIGIPEATERS: usize = CONTROL_COUNT + 1;
-const CONTROL_STRUCT: usize = 104;
+const CONTROL_PORT: usize = offset_of!(ioctl::ax25::Ctl, port_addr);
+const CONTROL_SOURCE: usize = offset_of!(ioctl::ax25::Ctl, source_addr);
+const CONTROL_DESTINATION: usize = offset_of!(ioctl::ax25::Ctl, dest_addr);
+const CONTROL_COMMAND: usize = offset_of!(ioctl::ax25::Ctl, cmd);
+const CONTROL_ARGUMENT: usize = offset_of!(ioctl::ax25::Ctl, arg);
+const CONTROL_COUNT: usize = offset_of!(ioctl::ax25::Ctl, digi_count);
+const CONTROL_DIGIPEATERS: usize = offset_of!(ioctl::ax25::Ctl, digi_addr);
+const CONTROL_STRUCT: usize = size_of::<ioctl::ax25::Ctl>();
 
 const DEFAULT_WINDOW: Window = Window(Bounded::new(2).unwrap());
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(10).unwrap());
@@ -737,8 +736,8 @@ fn route_option(argument: &[u8]) -> Result<Admin, Errno> {
         return Err(Errno::INVAL);
     }
     let mode = ip_mode(u32_at(option, OPTION_ARGUMENT).cast_signed())?;
-    let port = address_at(option, ROUTE_PORT)?;
-    Ok(Admin::RouteOption { port, destination: address_at(option, ROUTE_DESTINATION)?, mode })
+    let port = address_at(option, OPTION_PORT)?;
+    Ok(Admin::RouteOption { port, destination: address_at(option, OPTION_DESTINATION)?, mode })
 }
 
 fn control(argument: &[u8]) -> Result<Control, Errno> {
@@ -748,7 +747,7 @@ fn control(argument: &[u8]) -> Result<Control, Errno> {
     value.copy_from_slice(&control[CONTROL_ARGUMENT..CONTROL_COUNT]);
     let action = action(u32_at(control, CONTROL_COMMAND), u64::from_ne_bytes(value))?;
     Ok(Control {
-        port: address_at(control, ROUTE_PORT)?,
+        port: address_at(control, CONTROL_PORT)?,
         source: address_at(control, CONTROL_SOURCE)?,
         destination: address_at(control, CONTROL_DESTINATION)?,
         digipeaters: digipeaters(&control[CONTROL_DIGIPEATERS..], count)?,

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use std::mem::offset_of;
 use std::num::NonZeroU32;
 
+use rax25_wire::ioctl;
+use rax25_wire::ioctl::netrom::SIOCNRDECOBS;
 use rustix::io::Errno;
 use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
@@ -14,8 +17,7 @@ use urf::station;
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
 use super::option::Named;
 use super::{
-    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
-    option_int, u32_at,
+    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
 };
 
 pub(crate) const SOL_NETROM: i32 = 259;
@@ -36,16 +38,15 @@ const DEFAULT_T4: Seconds = Seconds(NonZeroU32::new(180).unwrap());
 const DEFAULT_IDLE: Minutes = Minutes(0);
 pub(crate) const DEFAULT_WINDOW: u32 = 4;
 
-const SIOCNRDECOBS: u64 = SIOCPROTOPRIVATE + 2;
 const NETROM_NEIGH: i32 = 0;
 const NETROM_NODE: i32 = 1;
-const ROUTE_KIND: usize = 0;
-const ROUTE_CALLSIGN: usize = ROUTE_KIND + INT;
-const ROUTE_DEVICE: usize = ROUTE_CALLSIGN + ADDRESS;
-const ROUTE_QUALITY: usize = 28;
-const ROUTE_NDIGIS: usize = 52;
-const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + INT;
-const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
+const ROUTE_KIND: usize = offset_of!(ioctl::netrom::Route, kind);
+const ROUTE_CALLSIGN: usize = offset_of!(ioctl::netrom::Route, callsign);
+const ROUTE_DEVICE: usize = offset_of!(ioctl::netrom::Route, device);
+const ROUTE_QUALITY: usize = offset_of!(ioctl::netrom::Route, quality);
+const ROUTE_NDIGIS: usize = offset_of!(ioctl::netrom::Route, ndigis);
+const ROUTE_DIGIPEATERS: usize = offset_of!(ioctl::netrom::Route, digipeaters);
+const ROUTE_STRUCT: usize = size_of::<ioctl::netrom::Route>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sockaddr {

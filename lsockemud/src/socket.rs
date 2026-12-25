@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use rax25_wire::{Call, Family, Kind, Monotonic, Owner, Reply};
+use rax25_wire::{Call, Family, Kind, Monotonic, Owner, Reply, SOCK_TYPE_MASK};
 use rustix::io::Errno;
 use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
@@ -37,7 +37,6 @@ mod table;
 pub(crate) use handle::{Accepted, Asking, Command, ControlReply, Handle};
 pub(crate) use table::Table;
 
-const SOCK_TYPE_MASK: i32 = 0xf;
 const SOCK_MAX: i32 = 11;
 const SOCK_FLAGS: i32 = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
 const MAX_ERRNO: i32 = 4095;

@@ -4,9 +4,9 @@ use libc::ifreq;
 
 use crate::Family;
 
-mod ax25;
-mod netrom;
-mod rose;
+pub mod ax25;
+pub mod netrom;
+pub mod rose;
 
 pub const TIOCOUTQ: u64 = 0x5411;
 pub const TIOCINQ: u64 = 0x541b;

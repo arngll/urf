@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::mem::offset_of;
 use std::num::NonZeroU32;
 
+use rax25_wire::ioctl;
+use rax25_wire::ioctl::rose::{
+    MAX_DIGIS, SIOCRSACCEPT, SIOCRSCLRRT, SIOCRSGCAUSE, SIOCRSGFACILITIES, SIOCRSGL2CALL,
+    SIOCRSSCAUSE, SIOCRSSL2CALL,
+};
 use rustix::io::Errno;
 use urf::ax25::wire::Path as Digipeaters;
 use urf::packet;
@@ -14,7 +20,7 @@ use urf::station;
 use super::ax25::{self, ADDRESS, Device, Slot, address_at, digipeaters};
 use super::option::Named;
 use super::{
-    INT, Minutes, OptionLength, SIOCPROTOPRIVATE, Seconds, ax25_address, errno_of, errno_of_local,
+    INT, Minutes, OptionLength, ROSE_ADDRESS, Seconds, ax25_address, errno_of, errno_of_local,
     option_int,
 };
 
@@ -22,14 +28,12 @@ pub(crate) const SOL_ROSE: i32 = 260;
 
 const AF_ROSE: u16 = libc::AF_ROSE as u16;
 const FAMILY: usize = 2;
-const ROSE_ADDRESS: usize = 5;
 const CALL: usize = FAMILY + ROSE_ADDRESS;
 const NDIGIS: usize = 16;
 const DIGIPEATERS: usize = 20;
 const SOCKADDR: usize = 28;
 const FULL: usize = 64;
 const SHORT_DIGIS: i32 = 1;
-const ROSE_MAX_DIGIS: u32 = 6;
 
 const ROSE_DEFER: i32 = 1;
 const ROSE_T1: i32 = 2;
@@ -39,35 +43,26 @@ const ROSE_IDLE: i32 = 5;
 const ROSE_QBITINCL: i32 = 6;
 const ROSE_HOLDBACK: i32 = 7;
 
-const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
-const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
-const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
-const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
-const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
-const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
-const SIOCRSGFACILITIES: u64 = SIOCPROTOPRIVATE + 6;
+const ROUTE_ADDRESS: usize = offset_of!(ioctl::rose::Route, address);
+const ROUTE_MASK: usize = offset_of!(ioctl::rose::Route, mask);
+const ROUTE_NEIGHBOR: usize = offset_of!(ioctl::rose::Route, neighbor);
+const ROUTE_DEVICE: usize = offset_of!(ioctl::rose::Route, device);
+const ROUTE_NDIGIS: usize = offset_of!(ioctl::rose::Route, ndigis);
+const ROUTE_DIGIPEATERS: usize = offset_of!(ioctl::rose::Route, digipeaters);
+const ROUTE_STRUCT: usize = size_of::<ioctl::rose::Route>();
 
-const ROUTE_ADDRESS: usize = 0;
-const ROUTE_MASK: usize = 6;
-const ROUTE_NEIGHBOR: usize = ROUTE_MASK + 2;
-const ROUTE_DEVICE: usize = ROUTE_NEIGHBOR + ADDRESS;
-const ROUTE_NDIGIS: usize = ROUTE_DEVICE + libc::IFNAMSIZ;
-const ROUTE_DIGIPEATERS: usize = ROUTE_NDIGIS + 1;
-const ROUTE_STRUCT: usize = ROUTE_DIGIPEATERS + ax25::MAX_DIGIS * ADDRESS;
-
-const SOURCE_ADDRESS: usize = 0;
-const DEST_ADDRESS: usize = SOURCE_ADDRESS + ROSE_ADDRESS;
-const SOURCE_CALL: usize = DEST_ADDRESS + ROSE_ADDRESS;
-const DEST_CALL: usize = SOURCE_CALL + ADDRESS;
-const SOURCE_NDIGIS: usize = DEST_CALL + ADDRESS;
-const DEST_NDIGIS: usize = SOURCE_NDIGIS + 1;
-const SOURCE_DIGIPEATERS: usize = DEST_NDIGIS + 1;
-const DEST_DIGIPEATERS: usize = SOURCE_DIGIPEATERS + ROSE_MAX_DIGIS as usize * ADDRESS;
-const DIGIPEATERS_END: usize = DEST_DIGIPEATERS + ROSE_MAX_DIGIS as usize * ADDRESS;
-const RANDOM_NUMBER: usize = DIGIPEATERS_END.next_multiple_of(INT);
-const FAIL_ADDRESS: usize = RANDOM_NUMBER + INT;
-const FAIL_CALL: usize = FAIL_ADDRESS + ROSE_ADDRESS;
-const FACILITIES_STRUCT: usize = FAIL_CALL + ADDRESS;
+const SOURCE_ADDRESS: usize = offset_of!(ioctl::rose::Facilities, source_address);
+const DEST_ADDRESS: usize = offset_of!(ioctl::rose::Facilities, dest_address);
+const SOURCE_CALL: usize = offset_of!(ioctl::rose::Facilities, source_call);
+const DEST_CALL: usize = offset_of!(ioctl::rose::Facilities, dest_call);
+const SOURCE_NDIGIS: usize = offset_of!(ioctl::rose::Facilities, source_ndigis);
+const DEST_NDIGIS: usize = offset_of!(ioctl::rose::Facilities, dest_ndigis);
+const SOURCE_DIGIPEATERS: usize = offset_of!(ioctl::rose::Facilities, source_digipeaters);
+const DEST_DIGIPEATERS: usize = offset_of!(ioctl::rose::Facilities, dest_digipeaters);
+const RANDOM_NUMBER: usize = offset_of!(ioctl::rose::Facilities, random_number);
+const FAIL_ADDRESS: usize = offset_of!(ioctl::rose::Facilities, fail_address);
+const FAIL_CALL: usize = offset_of!(ioctl::rose::Facilities, fail_call);
+const FACILITIES_STRUCT: usize = size_of::<ioctl::rose::Facilities>();
 
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(200).unwrap());
 const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(180).unwrap());
@@ -268,7 +263,7 @@ impl Facilities {
         octets[SOURCE_NDIGIS] = local.digipeaters.len() as u8;
         octets[DEST_NDIGIS] = remote.digipeaters.len() as u8;
         write_digipeaters(&mut octets[SOURCE_DIGIPEATERS..DEST_DIGIPEATERS], &local.digipeaters);
-        write_digipeaters(&mut octets[DEST_DIGIPEATERS..DIGIPEATERS_END], &remote.digipeaters);
+        write_digipeaters(&mut octets[DEST_DIGIPEATERS..RANDOM_NUMBER], &remote.digipeaters);
         let random_number = random_number.map_or(0, u32::from);
         octets[RANDOM_NUMBER..FAIL_ADDRESS].copy_from_slice(&random_number.to_ne_bytes());
         if let Some(Station { address, ax25 }) = failed_at {
@@ -295,11 +290,11 @@ fn count(octets: &[u8]) -> Result<usize, Errno> {
     if octets.len() == SOCKADDR && ndigis > SHORT_DIGIS {
         return Err(Errno::INVAL);
     }
-    let ndigis = ndigis.cast_unsigned();
-    if ndigis > ROSE_MAX_DIGIS {
+    let ndigis = ndigis.cast_unsigned() as usize;
+    if ndigis > MAX_DIGIS {
         return Err(Errno::INVAL);
     }
-    Ok(ndigis as usize)
+    Ok(ndigis)
 }
 
 fn rose_address_at(octets: &[u8], at: usize) -> Result<Address, Errno> {

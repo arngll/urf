@@ -5,6 +5,7 @@ use std::ffi::CStr;
 use libc::{
     c_char, c_int, c_uchar, c_uint, c_void, size_t, sockaddr, socklen_t, ssize_t, timespec,
 };
+use rax25_wire::SOCK_PACKET;
 
 use super::{AXMON_FRAMED_NONE, AXMON_MASK_ALL, Monitor, ready};
 use crate::descriptor::Descriptor;
@@ -16,7 +17,6 @@ use crate::ports::ax25::shell::port_named;
 use crate::receive::recvfrom;
 use crate::socket::{bind, socket};
 
-const SOCK_PACKET: c_int = 10;
 const MILLISECONDS_PER_SECOND: c_int = 1_000;
 const NANOSECONDS_PER_MILLISECOND: c_int = 1_000_000;
 

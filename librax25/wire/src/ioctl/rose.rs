@@ -5,29 +5,29 @@ use libc::{IFNAMSIZ, c_char, c_uchar, c_uint, c_ushort};
 use super::ax25;
 use super::{NOTHING, SIOCPROTOPRIVATE, Shape, copied_in, copied_out};
 
-const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
-const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
-const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
-const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
-const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
-const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
-const SIOCRSGFACILITIES: u64 = SIOCPROTOPRIVATE + 6;
+pub const SIOCRSGCAUSE: u64 = SIOCPROTOPRIVATE;
+pub const SIOCRSSCAUSE: u64 = SIOCPROTOPRIVATE + 1;
+pub const SIOCRSSL2CALL: u64 = SIOCPROTOPRIVATE + 2;
+pub const SIOCRSACCEPT: u64 = SIOCPROTOPRIVATE + 3;
+pub const SIOCRSCLRRT: u64 = SIOCPROTOPRIVATE + 4;
+pub const SIOCRSGL2CALL: u64 = SIOCPROTOPRIVATE + 5;
+pub const SIOCRSGFACILITIES: u64 = SIOCPROTOPRIVATE + 6;
 
-const MAX_DIGIS: usize = 6;
+pub const MAX_DIGIS: usize = 6;
 
 #[repr(C)]
-struct Address {
+pub struct Address {
     addr: [c_char; 5],
 }
 
 #[repr(C)]
-struct Route {
-    address: Address,
-    mask: c_ushort,
-    neighbor: ax25::Address,
-    device: [c_char; IFNAMSIZ],
-    ndigis: c_uchar,
-    digipeaters: [ax25::Address; ax25::MAX_DIGIS],
+pub struct Route {
+    pub address: Address,
+    pub mask: c_ushort,
+    pub neighbor: ax25::Address,
+    pub device: [c_char; IFNAMSIZ],
+    pub ndigis: c_uchar,
+    pub digipeaters: [ax25::Address; ax25::MAX_DIGIS],
 }
 
 #[repr(C)]
@@ -37,18 +37,18 @@ struct Cause {
 }
 
 #[repr(C)]
-struct Facilities {
-    source_address: Address,
-    dest_address: Address,
-    source_call: ax25::Address,
-    dest_call: ax25::Address,
-    source_ndigis: c_uchar,
-    dest_ndigis: c_uchar,
-    source_digipeaters: [ax25::Address; MAX_DIGIS],
-    dest_digipeaters: [ax25::Address; MAX_DIGIS],
-    random_number: c_uint,
-    fail_address: Address,
-    fail_call: ax25::Address,
+pub struct Facilities {
+    pub source_address: Address,
+    pub dest_address: Address,
+    pub source_call: ax25::Address,
+    pub dest_call: ax25::Address,
+    pub source_ndigis: c_uchar,
+    pub dest_ndigis: c_uchar,
+    pub source_digipeaters: [ax25::Address; MAX_DIGIS],
+    pub dest_digipeaters: [ax25::Address; MAX_DIGIS],
+    pub random_number: c_uint,
+    pub fail_address: Address,
+    pub fail_call: ax25::Address,
 }
 
 pub(super) fn shape(request: u64) -> Option<Shape> {

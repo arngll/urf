@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use rax25_wire::{Call, Kind, Reply};
+use rax25_wire::{Call, Kind, Reply, SOCK_PACKET};
 use rustix::io::Errno;
 use urf::ax25;
 use urf::monitor::Frame;
@@ -14,8 +14,6 @@ use crate::interfaces::{Index, Interface, Interfaces};
 use crate::linux::packet::{
     self, AF_PACKET, ETH_P_ALL, ETH_P_AX25, Membership, Sockaddr, SockaddrLl, SockaddrPkt,
 };
-
-const SOCK_PACKET: i32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Type {
