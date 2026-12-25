@@ -590,7 +590,38 @@ mod tests {
 
     #[test]
     fn a_line_feed_or_nul_that_follows_no_carriage_return_is_kept() {
-        assert_eq!(typed(&[b"\n\0a\nb\0\r\n\n\r\0\0"]), b"\n\0a\nb\0\r\n\r\0");
+        assert_eq!(typed(&[b"\n\0a\nb\0\r\n\r\0\0"]), b"\n\0a\nb\0\r\r\0");
+    }
+
+    #[test]
+    fn a_line_feed_straight_after_a_pair_is_read_as_a_carriage_return() {
+        assert_eq!(typed(&[b"a\r\n\nb"]), b"a\r\rb");
+        assert_eq!(typed(&[b"a\r\0\nb"]), b"a\r\rb");
+    }
+
+    #[test]
+    fn each_line_feed_of_a_run_after_a_pair_is_read_as_a_carriage_return() {
+        assert_eq!(typed(&[b"a\r\n\n\n\nb\nc"]), b"a\r\r\r\rb\nc");
+    }
+
+    #[test]
+    fn a_line_feed_after_a_pair_is_read_as_a_carriage_return_in_a_later_read() {
+        assert_eq!(typed(&[b"a\r", b"\n", b"\n"]), b"a\r\r");
+        assert_eq!(typed(&[&[b'a', b'\r', b'\n', IAC, NOP, b'\n']]), b"a\r\r");
+    }
+
+    #[test]
+    fn a_line_feed_after_a_pair_and_another_octet_is_kept() {
+        assert_eq!(typed(&[b"\r\n\0\n"]), b"\r\0\n");
+        assert_eq!(typed(&[&[b'\r', b'\n', IAC, IAC, b'\n']]), [b'\r', IAC, b'\n']);
+    }
+
+    #[test]
+    fn a_line_feed_sent_as_binary_after_a_pair_is_kept() {
+        assert_eq!(
+            typed_when_asked_for_binary(&[&[b'\r', b'\n', IAC, WILL, BINARY, b'\n', b'\n']]),
+            b"\r\n\n"
+        );
     }
 
     #[test]
@@ -823,18 +854,21 @@ mod tests {
             #![proptest_config(ProptestConfig::with_cases(1024))]
 
             #[test]
-            fn data_with_a_nul_after_each_cr_and_its_iacs_doubled_decodes_to_itself(
+            fn data_with_a_nul_after_each_cr_decodes_to_itself_but_for_the_lfs_straight_after_one(
                 data in data(),
             ) {
                 let mut sent = Vec::new();
+                let mut read = Vec::new();
                 for &octet in &data {
                     match octet {
                         b'\r' => sent.extend([b'\r', 0]),
                         IAC => sent.extend([IAC, IAC]),
                         _ => sent.push(octet),
                     }
+                    let after_cr = read.last() == Some(&b'\r');
+                    read.push(if after_cr && octet == b'\n' { b'\r' } else { octet });
                 }
-                prop_assert_eq!(events(&[&sent]), characters(data));
+                prop_assert_eq!(events(&[&sent]), characters(read));
             }
 
             #[test]
