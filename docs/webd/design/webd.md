@@ -53,14 +53,20 @@ that the station does not answer, and can try again.
 the socket itself.  Each connection is then opened in a task of its own,
 which for HTTPS means the TLS handshake.  A handshake may take ten
 seconds, and one that fails or stalls holds up no other connection.
-When the connection is ready, hyper serves HTTP on it
-(`connections::serve_http1`) and passes each request to the pages, which
-are an axum router.
+When the connection is ready, hyper serves HTTP on it and passes each
+request to the pages, which are an axum router.
 
-`webd` speaks HTTP/1 only.  Browsers use HTTP/2 only over TLS, and only if
-the server offers it in the handshake, which `webd` does not.  Nor could
-hyper limit how long an HTTP/2 client goes without a request: it can ping
-the client, but a client that asks for nothing still answers.
+`webd` speaks HTTP/1 and HTTP/2, and the TLS handshake decides which one a
+connection uses.  `webd` offers `h2` and `http/1.1`, in that order of
+preference (`Certificates`).  A connection whose browser offers `h2` is
+served HTTP/2 (`connections::serve_http2`).  Any other is served HTTP/1
+(`connections::serve_http1`), including one whose client names no protocol
+in the handshake.  The station's other servers offer no protocol.
+
+A connection without TLS is always HTTP/1.  No browser uses HTTP/2 without
+TLS, and `webd` does not look for the bytes with which such a client would
+begin.  A reverse proxy must therefore speak HTTP/1 to an address of
+`services.http` that has no TLS.
 
 At most 1024 connections are served at once (`connections::MOST`).  One
 that arrives over that number is closed and logged.  A connection counts
@@ -95,9 +101,11 @@ pass without another piece of it (`connections::BODY_TIMEOUT`).  The limit
 is on each wait and not on the whole body, so a large upload over a slow
 link finishes as long as it keeps moving.  When the minute passes, the page
 is told that the body could not be read, and answers the browser with that
-error.  hyper then closes the connection, because the rest of the body never
-came.  If a page answers without reading the body, hyper closes the
-connection in the same way, without waiting for what is missing.
+error.  Over HTTP/1 hyper then closes the connection, because the rest of
+the body never came.  If a page answers without reading the body, hyper
+closes the connection in the same way, without waiting for what is missing.
+Over HTTP/2 it ends only the stream of that request, and the other requests
+on the connection go on.
 
 Neither limit applies to the time that a page takes to answer.  Nor do they
 apply to a WebSocket: the connection is then no longer HTTP, and a sysop may

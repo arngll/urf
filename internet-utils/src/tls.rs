@@ -101,6 +101,13 @@ impl TlsState {
     pub fn acceptor(&self) -> &TlsAcceptor {
         &self.acceptor
     }
+
+    #[must_use]
+    pub fn offering(&self, protocols: &[&[u8]]) -> Self {
+        let mut config = ServerConfig::clone(self.acceptor.config());
+        config.alpn_protocols = protocols.iter().map(|protocol| protocol.to_vec()).collect();
+        Self { acceptor: TlsAcceptor::from(Arc::new(config)) }
+    }
 }
 
 /// Load a certificate chain and private key from PEM files.

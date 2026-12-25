@@ -19,7 +19,7 @@ chatd-client.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 hex.workspace = true
-hyper.workspace = true
+hyper = { workspace = true, features = ["http2"] }
 hyper-util = { workspace = true, features = ["service"] }
 internet-utils.workspace = true
 jiff.workspace = true

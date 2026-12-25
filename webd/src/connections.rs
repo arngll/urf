@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use axum::extract::ConnectInfo;
 use axum::{Extension, Router};
-use hyper::server::conn::http1;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper::server::conn::{http1, http2};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
@@ -36,6 +36,9 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 
 const READY: usize = 16;
 
+const HTTP2: &[u8] = b"h2";
+const HTTP1: &[u8] = b"http/1.1";
+
 #[derive(Debug, thiserror::Error)]
 pub enum CertificateError {
     #[error("{0}: tls asks for the station's certificate, and the station has none")]
@@ -48,7 +51,8 @@ pub struct Certificates(Vec<(SocketAddr, TlsState)>);
 
 impl FromIterator<(SocketAddr, TlsState)> for Certificates {
     fn from_iter<I: IntoIterator<Item = (SocketAddr, TlsState)>>(presented: I) -> Self {
-        Self(presented.into_iter().collect())
+        let presented = presented.into_iter();
+        Self(presented.map(|(at, tls)| (at, tls.offering(&[HTTP2, HTTP1]))).collect())
     }
 }
 
@@ -112,6 +116,25 @@ pub(crate) struct Connection {
     _place: OwnedSemaphorePermit,
 }
 
+impl Connection {
+    pub(crate) async fn serve(
+        self,
+        arrived: Arrived,
+        router: Router,
+        stopping: CancellationToken,
+    ) -> hyper::Result<()> {
+        let agreed = match &self.stream {
+            Either::Left(_) => None,
+            Either::Right(secured) => secured.get_ref().1.alpn_protocol(),
+        };
+        if agreed == Some(HTTP2) {
+            serve_http2(self, arrived, router, stopping).await
+        } else {
+            serve_http1(self, arrived, router, stopping).await
+        }
+    }
+}
+
 impl AsyncRead for Connection {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -169,7 +192,11 @@ impl Connections {
     }
 }
 
-pub(crate) async fn serve_http1<I>(
+fn pages(router: Router, arrived: Arrived) -> Router {
+    router.layer(RequestBodyTimeoutLayer::new(BODY_TIMEOUT)).layer(Extension(ConnectInfo(arrived)))
+}
+
+async fn serve_http1<I>(
     stream: I,
     arrived: Arrived,
     router: Router,
@@ -178,14 +205,32 @@ pub(crate) async fn serve_http1<I>(
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let router = router
-        .layer(RequestBodyTimeoutLayer::new(BODY_TIMEOUT))
-        .layer(Extension(ConnectInfo(arrived)));
+    let service = TowerToHyperService::new(pages(router, arrived));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEAD_TIMEOUT)
-        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
+        .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
+    let mut connection = pin!(connection);
+    tokio::select! {
+        served = connection.as_mut() => return served,
+        () = stopping.cancelled() => connection.as_mut().graceful_shutdown(),
+    }
+    connection.await
+}
+
+async fn serve_http2<I>(
+    stream: I,
+    arrived: Arrived,
+    router: Router,
+    stopping: CancellationToken,
+) -> hyper::Result<()>
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = TowerToHyperService::new(pages(router, arrived));
+    let connection =
+        http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(stream), service);
     let mut connection = pin!(connection);
     tokio::select! {
         served = connection.as_mut() => return served,

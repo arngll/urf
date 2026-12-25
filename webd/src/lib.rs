@@ -33,7 +33,7 @@ use tokio_util::task::TaskTracker;
 
 use urf::station;
 
-use connections::{Connections, serve_http1};
+use connections::Connections;
 
 pub(crate) const SOFTWARE: &str = concat!("webd ", env!("CARGO_PKG_VERSION"));
 
@@ -113,7 +113,7 @@ pub async fn serve(state: HttpState, mut connections: Connections, cancel: Cance
         let router = router.clone();
         let cancel = cancel.clone();
         serving.spawn(async move {
-            if let Err(e) = serve_http1(connection, arrived, router, cancel).await {
+            if let Err(e) = connection.serve(arrived, router, cancel).await {
                 log::debug!("HTTP: {}: {e}", arrived.remote);
             }
         });
