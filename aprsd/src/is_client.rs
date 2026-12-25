@@ -201,11 +201,18 @@ async fn relay(
 
 #[cfg(test)]
 mod tests {
+    use tokio::net::TcpListener;
+    use tokio::time::Instant;
+    use urf::telemetry::testing::{keep_warnings, warnings_about};
+
     use super::*;
 
-    #[tokio::test]
-    async fn a_line_that_is_not_utf_8_is_passed_on_and_the_next_one_follows_it() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    const LOGGED_IN: &[u8] = b"# aprsc 2.1.14\r\n\
+          # logresp N0CALL unverified, server T2TEST\r\n\
+          KZ2X>APRS,TCPIP*:>hello\r\n";
+
+    async fn a_server() -> (TcpListener, IsClientConfig) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config = IsClientConfig {
             host: "127.0.0.1".to_owned(),
             port: listener.local_addr().unwrap().port(),
@@ -213,6 +220,17 @@ mod tests {
             passcode: None,
             filter: String::new(),
         };
+        (listener, config)
+    }
+
+    async fn dialed_again(listener: &TcpListener) -> TcpStream {
+        let accepted = tokio::time::timeout(Duration::from_secs(3600), listener.accept()).await;
+        accepted.expect("the client dials again").unwrap().0
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_not_utf_8_is_passed_on_and_the_next_one_follows_it() {
+        let (listener, config) = a_server().await;
         let (inbound, mut lines) = mpsc::channel(2);
         let (_outbound, outbound_rx) = mpsc::channel(1);
         spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
@@ -228,6 +246,87 @@ mod tests {
             .unwrap();
         assert_eq!(lines.recv().await.as_deref(), Some(&b"W1AW>APRS,TCPIP*:>caf\xE9"[..]));
         assert_eq!(lines.recv().await.as_deref(), Some(&b"KZ2X>APRS,TCPIP*:>hello"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_server_silent_for_two_minutes_is_logged_and_dialed_again() {
+        keep_warnings();
+        let (listener, config) = a_server().await;
+        let server = format!("127.0.0.1:{}", config.port);
+        let (inbound, mut lines) = mpsc::channel(2);
+        let (_outbound, outbound_rx) = mpsc::channel(1);
+        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
+        let (mut silent, _) = listener.accept().await.unwrap();
+        let start = Instant::now();
+        silent.write_all(LOGGED_IN).await.unwrap();
+        lines.recv().await.unwrap();
+        tokio::time::pause();
+        let _again = dialed_again(&listener).await;
+        let took = start.elapsed().as_secs();
+        assert!((125..=130).contains(&took), "two minutes, then the first wait to redial: {took}");
+        assert_eq!(
+            warnings_about(&server),
+            [format!("APRS-IS: connection to {server} ended: the server has sent nothing for 2m")]
+        );
+    }
+
+    #[tokio::test]
+    async fn what_the_station_sends_does_not_hide_that_the_server_is_silent() {
+        let (listener, config) = a_server().await;
+        let (inbound, mut lines) = mpsc::channel(2);
+        let (outbound, outbound_rx) = mpsc::channel(1);
+        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
+        let (mut silent, _) = listener.accept().await.unwrap();
+        let start = Instant::now();
+        silent.write_all(LOGGED_IN).await.unwrap();
+        lines.recv().await.unwrap();
+        tokio::time::pause();
+        tokio::spawn(async move {
+            while outbound.send(Bytes::from_static(b"N0CALL>APBPQR:>73")).await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(50)).await;
+            }
+        });
+        let _again = dialed_again(&listener).await;
+        let took = start.elapsed().as_secs();
+        assert!((125..=130).contains(&took), "two minutes, then the first wait to redial: {took}");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_sends_only_its_comments_is_kept() {
+        let (listener, config) = a_server().await;
+        let (inbound, mut lines) = mpsc::channel(2);
+        let (_outbound, outbound_rx) = mpsc::channel(1);
+        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
+        let (mut server, _) = listener.accept().await.unwrap();
+        server.write_all(LOGGED_IN).await.unwrap();
+        lines.recv().await.unwrap();
+        tokio::time::pause();
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            server.write_all(b"# aprsc 2.1.14\r\n").await.unwrap();
+        }
+        server.write_all(b"W1AW>APRS,TCPIP*:>still here\r\n").await.unwrap();
+        assert_eq!(lines.recv().await.as_deref(), Some(&b"W1AW>APRS,TCPIP*:>still here"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_answer_the_login_within_two_minutes_is_dialed_again() {
+        keep_warnings();
+        let (listener, config) = a_server().await;
+        let server = format!("127.0.0.1:{}", config.port);
+        let (inbound, _lines) = mpsc::channel(2);
+        let (_outbound, outbound_rx) = mpsc::channel(1);
+        let start = Instant::now();
+        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
+        let (_silent, _) = listener.accept().await.unwrap();
+        tokio::time::pause();
+        let _again = dialed_again(&listener).await;
+        let took = start.elapsed().as_secs();
+        assert!((125..=130).contains(&took), "two minutes, then the first wait to redial: {took}");
+        assert_eq!(
+            warnings_about(&server),
+            [format!("APRS-IS: connection to {server} failed: the server has sent nothing for 2m")]
+        );
     }
 
     #[test]
