@@ -7,7 +7,7 @@
 //!
 //! AFSK is demodulated by several paths at once, which share their
 //! conditioning stages.  Decoded frames are deduplicated across all paths
-//! by the receiver.
+//! and all of the channel's receivers.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -20,7 +20,7 @@ use twaudio::iq_adapter::IqAdapter;
 use twmodem::afsk::Decimation;
 use twmodem::afsk::correlator::Detector;
 use twmodem::channel::Samples;
-use twmodem::channel::receive::Receiver;
+use twmodem::channel::receive::{Receiver, Receptions};
 use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, Discriminator, PathSpec, TimingSpec};
 
@@ -89,6 +89,13 @@ fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<
     audio_rx.iter()
 }
 
+pub struct Receiving {
+    pub channel_id: String,
+    pub framings: Vec<config::Framing>,
+    pub stream: StreamConfig,
+    pub receptions: Receptions,
+}
+
 /// Run the demodulator thread for one channel and one modulation.
 ///
 /// This runs on a dedicated OS thread (not async).  It receives audio
@@ -96,22 +103,22 @@ fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<
 /// frames to the broadcast channel.  A separate TX thread for the channel
 /// handles transmission.
 pub fn run_channel(
-    channel_id: &str,
+    channel: &Receiving,
     modulation: &config::ModulationConfig,
-    framings: &[config::Framing],
-    stream: StreamConfig,
     audio_rx: &channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: &Arc<Mutex<ChannelTelemetry>>,
 ) {
+    let Receiving { channel_id, framings, stream, receptions } = channel;
     let sr = stream.sample_rate as f32;
 
-    let mut receiver = match modulation {
+    let receiver = match modulation {
         config::ModulationConfig::Afsk1200(paths) if !paths.is_empty() => {
             Receiver::afsk(&afsk_paths_to_specs(paths, sr), sr, framings)
         }
         _ => Receiver::new(modulation.modem(), sr, framings),
     };
+    let mut receiver = receiver.sharing(receptions.clone());
     // I/Q adapter: converts real audio to complex baseband.
     let mut iq = match modulation {
         config::ModulationConfig::Qpsk(psk) | config::ModulationConfig::Oqpsk(psk) => {
@@ -122,7 +129,7 @@ pub fn run_channel(
     let audio_channels = modulation.audio_channels();
     let mut first_channel = Vec::new();
     let heard_as = modulation.modulation_type();
-    let mut emitter = FrameEmitter::new(channel_id.to_owned(), frame_tx, shared_telemetry.clone());
+    let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
     for chunk in chunks(audio_rx) {
         let audio = stream.channels.narrow(audio_channels, &chunk, &mut first_channel);

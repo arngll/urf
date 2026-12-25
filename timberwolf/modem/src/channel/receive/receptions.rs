@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 
@@ -26,30 +27,34 @@ impl Reception {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Receptions {
-    recent: VecDeque<Reception>,
-}
+#[derive(Clone, Default)]
+pub struct Receptions(Arc<Mutex<Recent>>);
 
 impl Receptions {
-    pub(super) fn report(&mut self, mut events: Vec<Event>) -> Vec<Event> {
+    pub(super) fn report(&self, mut events: Vec<Event>) -> Vec<Event> {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         events.retain(|event| match event {
-            Event::Decoded { payload, samples, .. } => self.is_new(payload, samples),
+            Event::Decoded { payload, samples, .. } => recent.is_new(payload, samples),
             Event::Rejected(_) => true,
         });
         events
     }
+}
 
+#[derive(Default)]
+struct Recent(VecDeque<Reception>);
+
+impl Recent {
     fn is_new(&mut self, payload: &Bytes, samples: &Range<u64>) -> bool {
-        let known = self.recent.iter_mut().find(|reception| reception.includes(payload, samples));
+        let known = self.0.iter_mut().find(|reception| reception.includes(payload, samples));
         if let Some(reception) = known {
             reception.widen(samples);
             return false;
         }
-        if self.recent.len() == REMEMBERED {
-            self.recent.pop_front();
+        if self.0.len() == REMEMBERED {
+            self.0.pop_front();
         }
-        self.recent.push_back(Reception { payload: payload.clone(), samples: samples.clone() });
+        self.0.push_back(Reception { payload: payload.clone(), samples: samples.clone() });
         true
     }
 }
@@ -69,8 +74,7 @@ mod tests {
     }
 
     fn reported(decodes: Vec<Event>) -> Vec<Result<Vec<u8>, Framing>> {
-        let mut receptions = Receptions::default();
-        receptions.report(decodes).into_iter().map(Event::outcome).collect()
+        Receptions::default().report(decodes).into_iter().map(Event::outcome).collect()
     }
 
     #[test]
@@ -124,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_copy_is_known_after_as_many_other_receptions_as_the_longest_frame_can_overlap() {
-        let mut receptions = Receptions::default();
+        let receptions = Receptions::default();
         assert_eq!(receptions.report(vec![decoded(b"long", 0..39424)]).len(), 1);
         for index in 0..308 {
             let start = 128 * index;

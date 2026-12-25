@@ -168,8 +168,28 @@ bit stuffing can lengthen by a fifth, and the shortest that it accepts
 takes 16 octets with one flag, so just over 300 frames at most fit
 beside the longest.
 
-Each modulation of a channel has a receiver of its own, and decodes by
-two receivers are not compared.
+A channel has a receiver for each entry of its modulation block, and may
+list a modulation more than once with different parameters, because one
+set of AFSK paths decodes what another misses.  Several receivers may
+then decode the same transmission.  All receivers of a channel therefore
+share one record of the receptions already reported (`Receptions`, which
+`Receiver::sharing` gives to a receiver), and a transmission is reported
+once, by the receiver that decodes it first.  Which one that is depends
+on how the threads are scheduled, and so do the reported modulation and
+correction count when the receivers differ in them.
+
+Positions in the samples can be compared between receivers because the
+channel's reader sends every chunk of audio to every demodulator thread,
+so all of them count the same samples.  They are not at the same place
+at the same moment, since each has a queue of a few chunks, but the
+comparison does not use the time of a decode.  Nor does it need a limit
+on how far apart two decodes may lie.  The receivers' filters delay a
+frame by different amounts, but these differ by a few bits at most, as
+they do between the paths of one receiver, and the shortest frame has 120
+bits, so two decodes of one transmission always overlap.  Two
+transmissions of the same frame never do.  The queues let one receiver be
+some 6000 samples ahead of another, in which only a few dozen frames fit,
+so the record of 512 is long enough for a channel as well.
 
 The framing codecs are in the twl2 crate, and twmodem depends on twl2 to
 combine them with the signal processing.  twmodem does not depend on

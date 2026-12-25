@@ -31,6 +31,7 @@ use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
 use twaudio::backend::{AudioBackend, AudioInput, AudioOutput};
 use twaudio::cpal_backend::CpalBackend;
+use twmodem::channel::receive::Receptions;
 
 /// Per-channel shared state accessible by the gRPC service.
 pub struct ChannelHandle {
@@ -366,28 +367,31 @@ async fn main() -> Result<()> {
             rx_threads.push(handle);
         }
 
+        let receiving = Arc::new(rx_thread::Receiving {
+            channel_id: ch.id.clone(),
+            framings: ch.framings.clone(),
+            stream,
+            receptions: Receptions::default(),
+        });
         for (modulation, audio_rx) in ch.modulations.iter().zip(audio_rxs) {
-            let channel_id = ch.id.clone();
+            let receiving = Arc::clone(&receiving);
             let modulation = modulation.clone();
-            let framings = ch.framings.clone();
             let frame_broadcast = frame_tx.clone();
             let telem = telem.clone();
 
             tracing::info!(
                 channel = %ch.id,
                 modulation = ?modulation,
-                framings = ?framings,
+                framings = ?ch.framings,
                 "starting demod thread",
             );
 
             let handle = std::thread::Builder::new()
-                .name(format!("{}-{:?}", channel_id, modulation))
+                .name(format!("{}-{:?}", ch.id, modulation))
                 .spawn(move || {
                     rx_thread::run_channel(
-                        &channel_id,
+                        &receiving,
                         &modulation,
-                        &framings,
-                        stream,
                         &audio_rx,
                         frame_broadcast,
                         &telem,

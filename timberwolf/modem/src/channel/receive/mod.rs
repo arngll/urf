@@ -8,6 +8,7 @@ mod receptions;
 
 pub use differential::Differential;
 pub use psk::Psk;
+pub use receptions::Receptions;
 
 use std::ops::Range;
 
@@ -18,7 +19,6 @@ use crate::nrzi::NrziDecoder;
 use crate::pipeline::{PathSpec, Pipeline, afsk_diversity_specs};
 use clock::SampleClock;
 use frames::Frames;
-use receptions::Receptions;
 
 const LONGEST_SLICE: usize = 1024;
 
@@ -66,6 +66,11 @@ impl Receiver {
 
     fn reporting(demodulator: Demodulator) -> Self {
         Self { demodulator, receptions: Receptions::default() }
+    }
+
+    #[must_use]
+    pub fn sharing(self, receptions: Receptions) -> Self {
+        Self { receptions, ..self }
     }
 
     pub fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
