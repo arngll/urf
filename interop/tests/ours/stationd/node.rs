@@ -177,7 +177,7 @@ fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
         alice.say("Noon at the club?");
         alice.say("/EX");
         let sent = alice.hears("K1ABC BBS>")?;
-        if !sent.contains("Message W1AW/1 saved.") {
+        if !sent.contains("Message SENT/1 saved.") {
             return Err(format!("sent: {sent:?}"));
         }
         alice.say("l [from k1abc]");

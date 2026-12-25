@@ -54,7 +54,7 @@ fn a_partner_is_called_for_what_waited_before_and_after_messagesd_was_killed() {
     against(&child, || {
         let mut k1abc = in_the_bbs(port, "K1ABC")?;
         let said = send(&mut k1abc, "vk3xx @ w9bpq", "Lunch")?;
-        if !said.contains("Message VK3XX/1 saved.") {
+        if !said.contains("Message SENT/1 saved.") {
             return Err(format!("sent: {said:?}"));
         }
         kill(pids(&child, "messagesd")[0])?;
@@ -64,7 +64,7 @@ fn a_partner_is_called_for_what_waited_before_and_after_messagesd_was_killed() {
 
         for (to, subject, answer) in [
             ("spam", "Buy now", "Message rejected by filter."),
-            ("vk3xx @ w9bpq", "Supper", "Message VK3XX/2 saved."),
+            ("vk3xx @ w9bpq", "Supper", "Message SENT/2 saved."),
         ] {
             let said = send(&mut k1abc, to, subject)?;
             if !said.contains(answer) {
@@ -97,7 +97,7 @@ fn a_message_is_read_after_the_messagesd_that_stored_it_dies_and_is_started_agai
         k1abc.say("Noon at the club?");
         k1abc.say("/EX");
         let sent = k1abc.hears("K1ABC BBS>")?;
-        if !sent.contains("Message W1AW/1 saved.") {
+        if !sent.contains("Message SENT/1 saved.") {
             return Err(format!("sent: {sent:?}"));
         }
 

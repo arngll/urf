@@ -315,7 +315,7 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
     ours.expect("/EX", WITHIN);
     ours.say("Posted on N7LEM.");
     ours.say("/EX");
-    ours.expect("Message VK3XX/1 saved.\r\nK1ABC BBS>", WITHIN);
+    ours.expect("Message SENT/1 saved.\r\nK1ABC BBS>", WITHIN);
 
     let mut theirs = network.operator();
     theirs.say("BBS");

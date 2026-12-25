@@ -127,7 +127,7 @@ fn stationd_answers_each_internet_protocol_it_is_configured_for() {
     );
     assert_eq!(heard(ports.relay, b"W1AW\r\n", "\r\n"), "Password :\r\n");
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    assert_eq!(runtime.block_on(sftp_listing(ports.ssh)), ["bulletins", "personal"]);
+    assert_eq!(runtime.block_on(sftp_listing(ports.ssh)), ["bulletins", "personal", "sent"]);
     let page = heard(
         ports.http,
         b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -389,7 +389,11 @@ async fn an_ftp_binding_with_tls_lists_only_over_tls_by_pasv_and_by_epsv() {
         let mut listing = String::new();
         let mut data = connector.connect(name.clone(), data).await.unwrap();
         data.read_to_string(&mut listing).await.unwrap();
-        assert_eq!(listing.lines().collect::<Vec<_>>(), ["bulletins", "personal"], "{command}");
+        assert_eq!(
+            listing.lines().collect::<Vec<_>>(),
+            ["bulletins", "personal", "sent"],
+            "{command}"
+        );
         assert_eq!(ftp.reply().await.split(' ').next(), Some("226"), "{command}");
     }
 }

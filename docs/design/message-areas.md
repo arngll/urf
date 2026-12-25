@@ -3,10 +3,8 @@
 Status: the owner chose this on 2026-12-24 and 2026-12-25 (see
 "Decided").  Decisions 1 to 6 are built (urf-knn.68.72), after
 [sequences](../messagesd/design/sequences.md), which gave each user
-sequences in each area.  Decisions 7 and 8, of 2026-12-25, are not built
-yet (urf-knn.68.74): as built, a message is in one area only, its number
-is a column of its header, and a sent area holds only mail to the
-Internet.  The text below describes the design with all eight.
+sequences in each area, and so are decisions 7 and 8, of 2026-12-25
+(urf-knn.68.74).
 
 ## What there was
 
