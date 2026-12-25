@@ -4,7 +4,7 @@ use std::net::Ipv6Addr;
 
 use crate::ip::checksum;
 
-pub const ICMPV6: u8 = 58;
+pub(crate) const ICMPV6: u8 = 58;
 const HEADER: usize = 40;
 const VERSION: u8 = 6;
 const HOP_BY_HOP: u8 = 0;
@@ -21,45 +21,46 @@ const FLOW_BITS: u32 = 20;
 const CLASS_BITS: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FlowLabel(u32);
+pub(crate) struct FlowLabel(u32);
 
 impl FlowLabel {
     const MOST: u32 = (1 << FLOW_BITS) - 1;
 
-    pub fn new(label: u32) -> Option<Self> {
+    #[cfg(test)]
+    pub(crate) fn new(label: u32) -> Option<Self> {
         (label <= Self::MOST).then_some(Self(label))
     }
 
-    pub fn from_low_bits(bits: u32) -> Self {
+    pub(crate) fn from_low_bits(bits: u32) -> Self {
         Self(bits & Self::MOST)
     }
 
-    pub fn get(self) -> u32 {
+    pub(crate) fn get(self) -> u32 {
         self.0
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Header {
-    pub traffic_class: u8,
-    pub flow_label: FlowLabel,
-    pub next_header: u8,
-    pub hop_limit: u8,
-    pub src: Ipv6Addr,
-    pub dst: Ipv6Addr,
+pub(crate) struct Header {
+    pub(crate) traffic_class: u8,
+    pub(crate) flow_label: FlowLabel,
+    pub(crate) next_header: u8,
+    pub(crate) hop_limit: u8,
+    pub(crate) src: Ipv6Addr,
+    pub(crate) dst: Ipv6Addr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Packet<'a> {
-    pub src: Ipv6Addr,
-    pub dst: Ipv6Addr,
-    pub hop_limit: u8,
-    pub protocol: u8,
-    pub upper: &'a [u8],
+pub(crate) struct Packet<'a> {
+    pub(crate) src: Ipv6Addr,
+    pub(crate) dst: Ipv6Addr,
+    pub(crate) hop_limit: u8,
+    pub(crate) protocol: u8,
+    pub(crate) upper: &'a [u8],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("IPv6 packet too short: {0} bytes")]
     TooShort(usize),
     #[error("IP version {0}, not 6")]
@@ -67,12 +68,12 @@ pub enum Error {
 }
 
 impl Packet<'_> {
-    pub fn sums(&self) -> bool {
+    pub(crate) fn sums(&self) -> bool {
         upper_checksum(self.src, self.dst, self.protocol, self.upper) == 0
     }
 }
 
-pub fn header(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
+pub(crate) fn header(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
     let short = || Error::TooShort(bytes.len());
     let (fixed, rest) = bytes.split_first_chunk::<8>().ok_or_else(short)?;
     let (src, rest) = rest.split_first_chunk::<16>().ok_or_else(short)?;
@@ -94,7 +95,7 @@ pub fn header(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
     Ok((header, payload))
 }
 
-pub fn parse(bytes: &[u8]) -> Result<Packet<'_>, Error> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Packet<'_>, Error> {
     let (header, payload) = header(bytes)?;
     let (protocol, upper) =
         upper_layer(header.next_header, payload).ok_or(Error::TooShort(bytes.len()))?;
@@ -130,14 +131,20 @@ fn upper_layer(mut next: u8, mut rest: &[u8]) -> Option<(u8, &[u8])> {
     Some((next, rest))
 }
 
-pub fn write(src: Ipv6Addr, dst: Ipv6Addr, hop_limit: u8, protocol: u8, upper: &[u8]) -> Vec<u8> {
+pub(crate) fn write(
+    src: Ipv6Addr,
+    dst: Ipv6Addr,
+    hop_limit: u8,
+    protocol: u8,
+    upper: &[u8],
+) -> Vec<u8> {
     let flow_label = FlowLabel(0);
     let header =
         Header { traffic_class: 0, flow_label, next_header: protocol, hop_limit, src, dst };
     write_header(&header, upper)
 }
 
-pub fn write_header(header: &Header, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn write_header(header: &Header, payload: &[u8]) -> Vec<u8> {
     let payload = &payload[..payload.len().min(MOST)];
     let length = u16::try_from(payload.len()).unwrap_or(u16::MAX).to_be_bytes();
     let class = u32::from(header.traffic_class);
@@ -147,7 +154,7 @@ pub fn write_header(header: &Header, payload: &[u8]) -> Vec<u8> {
     [&fixed[..], &header.src.octets(), &header.dst.octets(), payload].concat()
 }
 
-pub fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: &[u8]) -> u16 {
+pub(crate) fn upper_checksum(src: Ipv6Addr, dst: Ipv6Addr, protocol: u8, upper: &[u8]) -> u16 {
     let length = u32::try_from(upper.len()).unwrap_or(u32::MAX).to_be_bytes();
     checksum::internet(&[&src.octets(), &dst.octets(), &length, &[0, 0, 0, protocol], upper])
 }
@@ -160,7 +167,7 @@ const MINIMUM_MTU: usize = 1280;
 const ICMP_HEADER: usize = 8;
 const HOP_LIMIT: u8 = 64;
 
-pub fn address_unreachable(from: Ipv6Addr, packet: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn address_unreachable(from: Ipv6Addr, packet: &[u8]) -> Option<Vec<u8>> {
     let invoking = parse(packet).ok()?;
     if !answerable(&invoking) {
         return None;

@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use urf::arngll::Address;
 use urf::arngll::wire::Destination;
-use urf::ip::ipv6;
 
 use super::{Unpacked, compress, compress_header, decompress, unpack};
+use crate::ip::ipv6;
 
 const FRAG1: u8 = 0b1100_0000;
 const FRAGN: u8 = 0b1110_0000;

@@ -455,7 +455,8 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | `hosts` | The host entries of NET/ROM and ROSE, and which hosts are unreachable, without IO |
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry packets, which are idle |
 | `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
-| `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `urf::ip::igmp` and `urf::ip::mld` read |
+| `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `ip::igmp` and `ip::mld` read |
+| `ip`, `arp` | IPv6, neighbor discovery, IGMP and MLD, and the ICMP errors that say a host is unreachable; ARP as it is written over ARNGLL and over Ethernet.  The IPv4 header and ARP over AX.25 are read by `urf::ip` and `urf::arp`, because the monitor reads them too |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `lines` | The circuits of `ax25` and `rose` as tasks: each carries packets both ways between one circuit and the interface, which sends on one circuit to a station and only reads any other |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
@@ -1089,10 +1090,11 @@ not yet run, and whether a RATS switch passes call user data on.
   the headers themselves, so the first run on each system has to confirm
   them.
 
-  IPv6, ICMPv6 and neighbor discovery are urf's own codecs, beside `ip`,
-  `arp` and `igmp`.  The reason is that `smoltcp`'s `wire` module writes
-  the link-layer address option only in the forms for Ethernet and IEEE
-  802.15.4, and not as the sixteen octets that hold a HAM-64 address.
+  IPv6, ICMPv6 and neighbor discovery are ipgated's own codecs, in its
+  `ip` module beside `igmp`.  The reason is that `smoltcp`'s `wire`
+  module writes the link-layer address option only in the forms for
+  Ethernet and IEEE 802.15.4, and not as the sixteen octets that hold a
+  HAM-64 address.
   Its 6LoWPAN is written for IEEE 802.15.4's addresses too.  An extended
   address can stand for a HAM-64 one through the ARNCE EUI-64 form, but
   ipgated compresses with its own code, next to resolution's addresses,

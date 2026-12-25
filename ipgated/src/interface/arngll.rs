@@ -7,7 +7,6 @@ use std::time::Instant;
 use bytes::Bytes;
 use urf::arngll::Address;
 use urf::arngll::wire::Destination;
-use urf::ip::Membership;
 use urf::packet::Handle;
 use urf::packet::link::Port;
 
@@ -17,6 +16,8 @@ use crate::config::{self, Encapsulation};
 use crate::ethernet::{self, Addresses, Bound, Frame, Kind, Tap};
 use crate::fib;
 use crate::groups::Groups;
+use crate::ip::Membership;
+use crate::ip::nd::{ADVERTISEMENT, SOLICITATION};
 use crate::resolve::{self, Resolve};
 use crate::sixlowpan::fragment::Reassembly;
 
@@ -27,8 +28,6 @@ const IPV6: u32 = 5;
 const IPV6_MTU: u32 = 1280;
 const LOWPAN: u32 = 6;
 const LOWPAN_FLOOR: u32 = 50;
-const SOLICITATION: u8 = 135;
-const ADVERTISEMENT: u8 = 136;
 
 pub(super) trait Family: Carried + resolve::Family<Address> + Version {
     fn carriage(protocol: Option<u32>, largest: u32, plain: bool) -> Option<(u32, Under)>;
@@ -92,8 +91,9 @@ impl Family for Ipv4Addr {
         _everyone: bool,
         payload: &[u8],
     ) -> Option<Vec<u8>> {
-        let heard = urf::arp::parse_arngll(payload).ok()?;
-        let written = urf::arp::encode_ethernet(&ethernet::to_ethernet(&mut tap.stations, &heard));
+        let heard = crate::arp::parse_arngll(payload).ok()?;
+        let written =
+            crate::arp::encode_ethernet(&ethernet::to_ethernet(&mut tap.stations, &heard));
         let request = heard.operation == urf::arp::Operation::Request;
         let destination = if request { ethernet::Address::BROADCAST } else { tap.own };
         Some(Frame::write(destination, tap.stations.of(heard.sender_hardware), Kind::Arp, &written))
@@ -104,7 +104,7 @@ impl Family for Ipv4Addr {
         stations: &Addresses<Address>,
         frame: &Frame<'_>,
     ) -> Result<(), Why> {
-        let asked = urf::arp::parse_ethernet(frame.payload).map_err(|_| Why::Unreadable)?;
+        let asked = crate::arp::parse_ethernet(frame.payload).map_err(|_| Why::Unreadable)?;
         let on_air = ethernet::to_link(stations, &asked).ok_or(Why::Unrouted)?;
         let to = match stations.bound(frame.destination) {
             Bound::Station(to) => Destination::Station(to),
@@ -128,7 +128,7 @@ impl Family for Ipv4Addr {
             return Vec::new();
         }
         let length = usize::from(packet.first().map_or(0, |first| first & 0x0F)) * 4;
-        urf::ip::igmp::parse(packet.get(length..).unwrap_or_default()).unwrap_or_default()
+        crate::ip::igmp::parse(packet.get(length..).unwrap_or_default()).unwrap_or_default()
     }
 
     fn kernels_own(_packet: &[u8]) -> bool {
@@ -152,9 +152,9 @@ impl Family for Ipv6Addr {
     const KIND: Kind = Kind::Ipv6;
 
     fn for_tun(packet: Bytes) -> Option<Bytes> {
-        let stripped = urf::ip::nd::relink(&packet, |link| match link {
-            urf::ip::nd::LinkLayer::Station(_) => None,
-            urf::ip::nd::LinkLayer::Ethernet(_) => Some(link),
+        let stripped = crate::ip::nd::relink(&packet, |link| match link {
+            crate::ip::nd::LinkLayer::Station(_) => None,
+            crate::ip::nd::LinkLayer::Ethernet(_) => Some(link),
         });
         stripped.ok().map(Bytes::from)
     }
@@ -201,13 +201,13 @@ impl Family for Ipv6Addr {
     }
 
     fn memberships(packet: &[u8]) -> Vec<Membership<Self>> {
-        let Ok(packet) = urf::ip::ipv6::parse(packet) else { return Vec::new() };
-        urf::ip::mld::parse(&packet).unwrap_or_default()
+        let Ok(packet) = crate::ip::ipv6::parse(packet) else { return Vec::new() };
+        crate::ip::mld::parse(&packet).unwrap_or_default()
     }
 
     fn kernels_own(packet: &[u8]) -> bool {
-        urf::ip::ipv6::parse(packet).is_ok_and(|packet| {
-            packet.protocol == urf::ip::ipv6::ICMPV6
+        crate::ip::ipv6::parse(packet).is_ok_and(|packet| {
+            packet.protocol == crate::ip::ipv6::ICMPV6
                 && packet
                     .upper
                     .first()

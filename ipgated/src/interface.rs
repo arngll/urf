@@ -174,7 +174,7 @@ impl Version for Ipv6Addr {
     const FAMILY: fib::Family = fib::Family::Ipv6;
 
     fn destination(packet: &[u8]) -> Option<Self> {
-        urf::ip::ipv6::parse(packet).ok().map(|packet| packet.dst)
+        crate::ip::ipv6::parse(packet).ok().map(|packet| packet.dst)
     }
 
     fn of(address: IpAddr) -> Option<Self> {

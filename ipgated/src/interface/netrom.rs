@@ -33,7 +33,7 @@ impl Netrom {
     }
 
     async fn framed_arp(&mut self, shell: &mut impl Services, payload: &[u8]) {
-        let Ok(asked) = urf::arp::parse_ethernet(payload) else {
+        let Ok(asked) = crate::arp::parse_ethernet(payload) else {
             return shell.count(Why::Unreadable);
         };
         let Some(answer) = self.tap.as_mut().and_then(|tap| tap.answer(&asked)) else {

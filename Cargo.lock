@@ -2814,11 +2814,13 @@ dependencies = [
  "rustix 1.1.6",
  "smoltcp",
  "testkit",
+ "thiserror 2.0.21",
  "tokio",
  "tonic",
  "tracing",
  "tun-rs",
  "urf",
+ "winnow 1.0.5",
 ]
 
 [[package]]

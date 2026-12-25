@@ -8,17 +8,15 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use urf::arngll::wire::{Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::arngll::{self, Address, Group, Protocol};
-use urf::ip::nd::{self, Advertisement, Message, Solicitation};
 use urf::packet::link::Port;
 use urf::packet::{Endpoint, Handle};
 use urf::{arp, port};
 
 use crate::config;
+use crate::ip::nd::{self, Advertisement, Message, Solicitation};
 use crate::resolve;
 
 const ALL_NODES: Ipv6Addr = Ipv6Addr::new(0xFF02, 0, 0, 0, 0, 0, 0, 1);
-const SOLICITED_NODE: u128 = 0xFF02_0000_0000_0000_0000_0001_FF00_0000;
-const SOLICITED_NODE_BITS: u128 = 0xFF_FFFF;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard<V> {
@@ -82,7 +80,7 @@ impl Carried for Ipv4Addr {
 
     fn ask(local: Address, target: Self, from: Self) -> (Destination, Bytes) {
         let request = resolve::request(local, from, target);
-        (Destination::AllStations, Bytes::from(urf::arp::encode_arngll(&request)))
+        (Destination::AllStations, Bytes::from(crate::arp::encode_arngll(&request)))
     }
 
     fn answer(
@@ -92,7 +90,7 @@ impl Carried for Ipv4Addr {
     ) -> Option<(Destination, Bytes)> {
         let asker = asker?;
         let reply = resolve::reply_to(local, target, asker);
-        Some((Destination::Station(asker.1), Bytes::from(urf::arp::encode_arngll(&reply))))
+        Some((Destination::Station(asker.1), Bytes::from(crate::arp::encode_arngll(&reply))))
     }
 
     fn read(received: Received) -> Heard<Self> {
@@ -103,7 +101,7 @@ impl Carried for Ipv4Addr {
         if Self::is(&payload) {
             return Heard::Packet { from, everyone, packet: payload };
         }
-        let Ok(arp) = urf::arp::parse_arngll(&payload) else { return Heard::Unreadable };
+        let Ok(arp) = crate::arp::parse_arngll(&payload) else { return Heard::Unreadable };
         Heard::Neighbor { heard: arp.into(), from, everyone, payload }
     }
 }
@@ -156,7 +154,7 @@ impl Carried for Ipv6Addr {
     }
 
     fn classify(from: Address, everyone: bool, payload: Bytes) -> Heard<Self> {
-        let Ok(packet) = urf::ip::ipv6::parse(&payload) else {
+        let Ok(packet) = crate::ip::ipv6::parse(&payload) else {
             return Heard::Unreadable;
         };
         match nd::parse(&packet) {
@@ -171,7 +169,7 @@ impl Carried for Ipv6Addr {
 }
 
 pub(crate) fn solicited_node(of: Ipv6Addr) -> Ipv6Addr {
-    Ipv6Addr::from(SOLICITED_NODE | (u128::from(of) & SOLICITED_NODE_BITS))
+    Ipv6Addr::from(nd::SOLICITED_NODE | (u128::from(of) & nd::SOLICITED_NODE_BITS))
 }
 
 fn neighbor(
@@ -362,7 +360,7 @@ impl<V: Carried> Side<V> {
 
 impl Side<Ipv4Addr> {
     pub(crate) fn arp(&self, to: Destination, packet: &arp::Packet<Address>) {
-        self.transmit(to, &Bytes::from(urf::arp::encode_arngll(packet)));
+        self.transmit(to, &Bytes::from(crate::arp::encode_arngll(packet)));
     }
 }
 

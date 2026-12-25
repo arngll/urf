@@ -2,11 +2,12 @@
 
 use std::net::Ipv6Addr;
 
-use crate::arngll::{Address, HamAddr};
+use urf::arngll::{Address, HamAddr};
+
 use crate::ip::ipv6::{self, ICMPV6, Packet};
 
-const SOLICITATION: u8 = 135;
-const ADVERTISEMENT: u8 = 136;
+pub(crate) const SOLICITATION: u8 = 135;
+pub(crate) const ADVERTISEMENT: u8 = 136;
 const HOP_LIMIT: u8 = 255;
 const FIXED: usize = 24;
 const SOURCE_LINK: u8 = 1;
@@ -21,38 +22,38 @@ const ROUTER_SOLICITATION: u8 = 133;
 const ROUTER_ADVERTISEMENT: u8 = 134;
 const REDIRECT: u8 = 137;
 const ETHERNET_UNITS: u8 = 1;
-const SOLICITED_NODE: u128 = 0xFF02_0000_0000_0000_0000_0001_FF00_0000;
-const SOLICITED_NODE_BITS: u128 = 0xFF_FFFF;
+pub(crate) const SOLICITED_NODE: u128 = 0xFF02_0000_0000_0000_0000_0001_FF00_0000;
+pub(crate) const SOLICITED_NODE_BITS: u128 = 0xFF_FFFF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Solicitation {
-    pub target: Ipv6Addr,
-    pub link: Option<Address>,
+pub(crate) struct Solicitation {
+    pub(crate) target: Ipv6Addr,
+    pub(crate) link: Option<Address>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Advertisement {
-    pub target: Ipv6Addr,
-    pub router: bool,
-    pub solicited: bool,
-    pub overrides: bool,
-    pub link: Option<Address>,
+pub(crate) struct Advertisement {
+    pub(crate) target: Ipv6Addr,
+    pub(crate) router: bool,
+    pub(crate) solicited: bool,
+    pub(crate) overrides: bool,
+    pub(crate) link: Option<Address>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Message {
+pub(crate) enum Message {
     Solicitation(Solicitation),
     Advertisement(Advertisement),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkLayer {
+pub(crate) enum LinkLayer {
     Ethernet([u8; 6]),
     Station(Address),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("neighbor discovery message too short: {0} bytes")]
     TooShort(usize),
     #[error("neighbor discovery hop limit {0}, not 255")]
@@ -73,7 +74,7 @@ pub enum Error {
     SolicitedToGroup,
 }
 
-pub fn parse(packet: &Packet<'_>) -> Result<Option<Message>, Error> {
+pub(crate) fn parse(packet: &Packet<'_>) -> Result<Option<Message>, Error> {
     if packet.protocol != ICMPV6
         || !packet.upper.first().is_some_and(|kind| [SOLICITATION, ADVERTISEMENT].contains(kind))
     {
@@ -160,7 +161,7 @@ fn advertisement(
     Ok(Message::Advertisement(Advertisement { target, router, solicited, overrides, link }))
 }
 
-pub fn write(src: Ipv6Addr, dst: Ipv6Addr, message: &Message) -> Vec<u8> {
+pub(crate) fn write(src: Ipv6Addr, dst: Ipv6Addr, message: &Message) -> Vec<u8> {
     let (kind, flags, target, option, link) = match message {
         Message::Solicitation(s) => (SOLICITATION, 0, s.target, SOURCE_LINK, s.link),
         Message::Advertisement(a) => (ADVERTISEMENT, flags(a), a.target, TARGET_LINK, a.link),
@@ -174,7 +175,7 @@ pub fn write(src: Ipv6Addr, dst: Ipv6Addr, message: &Message) -> Vec<u8> {
     ipv6::write(src, dst, HOP_LIMIT, ICMPV6, &icmp)
 }
 
-pub fn relink(
+pub(crate) fn relink(
     packet: &[u8],
     mut swap: impl FnMut(LinkLayer) -> Option<LinkLayer>,
 ) -> Result<Vec<u8>, Error> {

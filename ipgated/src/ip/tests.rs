@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::Ipv4Addr;
+
+use proptest::prelude::*;
+use urf::ip::parse;
+
+use super::host_unreachable;
+
+pub(crate) fn sealed(src: &str, dst: &str, hop_limit: u8, message: &[u8]) -> Vec<u8> {
+    let at = |text: &str| text.parse::<std::net::Ipv6Addr>().unwrap();
+    let (src, dst) = (at(src).octets(), at(dst).octets());
+    let length = u32::try_from(message.len()).unwrap().to_be_bytes();
+    let mut summed = [&src[..], &dst[..], &length[..], &[0, 0, 0, 58], message].concat();
+    if summed.len() % 2 == 1 {
+        summed.push(0);
+    }
+    let mut sum: u32 = summed.chunks(2).map(|w| u32::from(w[0]) << 8 | u32::from(w[1])).sum();
+    while sum > 0xFFFF {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    let mut message = message.to_vec();
+    message[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+    let payload = u16::try_from(message.len()).unwrap().to_be_bytes();
+    [&[0x60, 0, 0, 0, payload[0], payload[1], 58, hop_limit][..], &src, &dst, &message].concat()
+}
+
+const UDP_TO_44_1_2_3: [u8; 29] = [
+    0x45, 0x00, 0x00, 0x1D, 0x00, 0x01, 0x00, 0x00, 0x40, 0x11, 0x12, 0x34, 44, 0, 0, 5, 44, 1, 2,
+    3, 0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00, b'x',
+];
+
+#[test]
+fn an_unreachable_host_is_answered_as_rfc_792_has_it() {
+    let expected = [
+        0x45, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x22, 0xC0, 0x2C, 0x00, 0x00,
+        0x01, 0x2C, 0x00, 0x00, 0x05, 0x03, 0x01, 0xDB, 0x1A, 0x00, 0x00, 0x00, 0x00, 0x45, 0x00,
+        0x00, 0x1D, 0x00, 0x01, 0x00, 0x00, 0x40, 0x11, 0x12, 0x34, 0x2C, 0x00, 0x00, 0x05, 0x2C,
+        0x01, 0x02, 0x03, 0x30, 0x39, 0x00, 0x35, 0x00, 0x09, 0x00, 0x00,
+    ];
+    let from = Ipv4Addr::new(44, 0, 0, 1);
+    assert_eq!(host_unreachable(from, &UDP_TO_44_1_2_3), Some(expected.to_vec()));
+}
+
+#[test]
+fn a_packet_shorter_than_its_header_gets_no_reply() {
+    assert_eq!(host_unreachable(Ipv4Addr::new(44, 0, 0, 1), &UDP_TO_44_1_2_3[..19]), None);
+}
+
+#[test]
+fn an_icmp_error_a_broadcast_or_a_later_fragment_gets_no_reply() {
+    let from = Ipv4Addr::new(44, 0, 0, 1);
+    let altered = |at: usize, value: u8| {
+        let mut packet = UDP_TO_44_1_2_3;
+        packet[at] = value;
+        packet
+    };
+    let mut icmp_error = altered(9, 1);
+    icmp_error[20] = 3;
+    assert_eq!(host_unreachable(from, &icmp_error), None, "an ICMP error");
+    let mut echo = altered(9, 1);
+    echo[20] = 8;
+    assert!(host_unreachable(from, &echo).is_some(), "an echo request is answered");
+    let mut broadcast = UDP_TO_44_1_2_3;
+    broadcast[16..20].copy_from_slice(&[255, 255, 255, 255]);
+    assert_eq!(host_unreachable(from, &broadcast), None, "a broadcast");
+    let mut multicast = UDP_TO_44_1_2_3;
+    multicast[16..20].copy_from_slice(&[224, 0, 0, 9]);
+    assert_eq!(host_unreachable(from, &multicast), None, "a multicast");
+    assert_eq!(host_unreachable(from, &altered(7, 1)), None, "a later fragment");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_octets_get_a_well_formed_reply_or_none(bytes in proptest::collection::vec(any::<u8>(), 0..80)) {
+        if let Some(reply) = host_unreachable(Ipv4Addr::new(44, 0, 0, 1), &bytes) {
+            let header = parse(&reply).unwrap();
+            prop_assert_eq!(usize::from(header.length), reply.len());
+            prop_assert_eq!(header.protocol, 1);
+        }
+    }
+}

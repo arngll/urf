@@ -17,11 +17,13 @@ kdl.workspace = true
 opentelemetry.workspace = true
 packet-api.workspace = true
 rustix = { workspace = true, features = ["fs", "net"] }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tonic.workspace = true
 tracing.workspace = true
 tun-rs = { version = "2.8.21", default-features = false, features = ["async"] }
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
+winnow.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util.workspace = true

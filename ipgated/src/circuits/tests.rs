@@ -21,7 +21,7 @@ fn packet(mark: u8) -> Bytes {
 }
 
 fn unreachable(mark: u8) -> Action<station::Id> {
-    Action::Unreachable(Some(urf::ip::host_unreachable(NEXT, &packet(mark)).unwrap()))
+    Action::Unreachable(Some(crate::ip::host_unreachable(NEXT, &packet(mark)).unwrap()))
 }
 
 fn w1aw() -> station::Id {

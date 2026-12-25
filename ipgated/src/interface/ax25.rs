@@ -71,7 +71,8 @@ impl Ax25 {
             let actions = self.resolve.heard(shell.now(), &addresses(&ours), heard.into());
             return self.act(shell, actions).await;
         };
-        let written = urf::arp::encode_ethernet(&ethernet::to_ethernet(&mut tap.stations, &heard));
+        let written =
+            crate::arp::encode_ethernet(&ethernet::to_ethernet(&mut tap.stations, &heard));
         let everyone = heard.operation == Operation::Request;
         self.write_from(shell, (heard.sender_hardware, everyone), Kind::Arp, &written).await;
     }
@@ -105,7 +106,7 @@ impl Ax25 {
         payload: &[u8],
     ) {
         let Some(tap) = &mut self.tap else { return };
-        let Ok(asked) = urf::arp::parse_ethernet(payload) else {
+        let Ok(asked) = crate::arp::parse_ethernet(payload) else {
             return shell.count(Why::Unreadable);
         };
         if let Some(answer) = tap.answer(&asked) {

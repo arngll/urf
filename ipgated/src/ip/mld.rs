@@ -16,14 +16,14 @@ const SOURCE: usize = 16;
 const WORD: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("MLD message too short: {0} bytes")]
     TooShort(usize),
     #[error("MLD checksum does not match")]
     Checksum,
 }
 
-pub fn parse(packet: &Packet<'_>) -> Result<Vec<Membership<Ipv6Addr>>, Error> {
+pub(crate) fn parse(packet: &Packet<'_>) -> Result<Vec<Membership<Ipv6Addr>>, Error> {
     let message = packet.upper;
     let (ICMPV6, Some(&kind @ (V1_REPORT | V1_DONE | V2_REPORT))) =
         (packet.protocol, message.first())

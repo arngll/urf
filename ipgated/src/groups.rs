@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use urf::ip::Membership;
+use crate::ip::Membership;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Groups<A>(BTreeSet<A>);

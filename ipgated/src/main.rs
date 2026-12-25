@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod arngll;
+mod arp;
 mod ax25;
 mod circuits;
 mod config;
@@ -10,6 +11,7 @@ mod fib;
 mod groups;
 mod hosts;
 mod interface;
+mod ip;
 mod lines;
 mod netrom;
 mod resolve;

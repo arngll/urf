@@ -2,9 +2,8 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use urf::ip::Membership;
-
 use super::*;
+use crate::ip::Membership;
 
 const MDNS: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const SSDP: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 250);

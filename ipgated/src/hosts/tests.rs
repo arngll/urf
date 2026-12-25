@@ -21,7 +21,7 @@ fn packet(to: Ipv4Addr) -> Bytes {
 }
 
 fn unreachable(to: Ipv4Addr) -> Action<station::Id> {
-    Action::Unreachable(Some(urf::ip::host_unreachable(to, &packet(to)).unwrap()))
+    Action::Unreachable(Some(crate::ip::host_unreachable(to, &packet(to)).unwrap()))
 }
 
 fn hosts() -> Hosts<station::Id> {

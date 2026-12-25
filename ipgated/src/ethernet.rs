@@ -7,9 +7,10 @@ use bytes::Bytes;
 
 use urf::arngll::{self, Eui48, HamAddr};
 use urf::arp;
-use urf::ip::nd::{self, LinkLayer};
 use urf::rose;
 use urf::station;
+
+use crate::ip::nd::{self, LinkLayer};
 
 const ASSIGNED: u8 = 0x06;
 const GROUP_BIT: u8 = 0x01;
@@ -194,7 +195,7 @@ impl<S: Station> Tap<S> {
             target_hardware: Some(asked.sender_hardware),
             target: asked.sender,
         };
-        let written = urf::arp::encode_ethernet(&told);
+        let written = crate::arp::encode_ethernet(&told);
         Some(Frame::write(Address(asked.sender_hardware), mac, Kind::Arp, &written))
     }
 

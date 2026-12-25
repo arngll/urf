@@ -18,14 +18,14 @@ const RECORD: usize = 8;
 const WORD: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
+pub(crate) enum Error {
     #[error("IGMP message too short: {0} bytes")]
     TooShort(usize),
     #[error("IGMP checksum does not match")]
     Checksum,
 }
 
-pub fn parse(message: &[u8]) -> Result<Vec<Membership<Ipv4Addr>>, Error> {
+pub(crate) fn parse(message: &[u8]) -> Result<Vec<Membership<Ipv4Addr>>, Error> {
     let header: &[u8; HEADER] = message.first_chunk().ok_or(Error::TooShort(message.len()))?;
     if checksum::internet(&[message]) != 0 {
         return Err(Error::Checksum);

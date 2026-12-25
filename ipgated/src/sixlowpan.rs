@@ -4,8 +4,8 @@ use std::net::Ipv6Addr;
 
 use urf::arngll::Address;
 use urf::arngll::wire::Destination;
-use urf::ip::ipv6::{self, FlowLabel, Header};
 
+use crate::ip::ipv6::{self, FlowLabel, Header};
 use crate::resolve;
 
 pub(crate) mod fragment;
