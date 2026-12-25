@@ -21,9 +21,10 @@
 use std::io;
 use std::net::SocketAddr;
 
+use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio_util::codec::{Framed, LinesCodec};
+use tokio_util::codec::{Decoder, Framed};
 
 use urf::types::port;
 use urf::types::station;
@@ -41,6 +42,8 @@ use urf::types::circuit::Received;
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
+
+const CHUNK: usize = 4096;
 
 /// What a relay login asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,8 +88,46 @@ pub enum Login {
     Checked(userd_client::auth::AuthService),
 }
 
+#[derive(Debug, Default)]
+struct Lines {
+    after_cr: bool,
+}
+
+impl Lines {
+    fn drop_lf_of_pair(&mut self, buf: &mut BytesMut) {
+        let Some(&first) = buf.first() else {
+            return;
+        };
+        if self.after_cr && first == b'\n' {
+            buf.advance(1);
+        }
+        self.after_cr = false;
+    }
+}
+
+impl Decoder for Lines {
+    type Item = String;
+    type Error = io::Error;
+
+    fn decode(&mut self, buf: &mut BytesMut) -> io::Result<Option<String>> {
+        self.drop_lf_of_pair(buf);
+        let end = buf.iter().position(|octet| matches!(octet, b'\r' | b'\n'));
+        if end.unwrap_or(buf.len()) > MAX_LINE_LEN {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the line is too long"));
+        }
+        let Some(end) = end else {
+            return Ok(None);
+        };
+        let line = buf.split_to(end);
+        self.after_cr = buf.get_u8() == b'\r';
+        let line = String::from_utf8(line.to_vec())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        Ok(Some(line))
+    }
+}
+
 /// Read one line from the framed stream, returning `None` on EOF or error.
-async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, LinesCodec>) -> Option<String> {
+async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Option<String> {
     match framed.next().await {
         Some(Ok(line)) => Some(line),
         _ => None,
@@ -95,23 +136,32 @@ async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, LinesCodec>) -> 
 
 struct Wire<S> {
     io: S,
-    held: bytes::BytesMut,
+    held: BytesMut,
+    lines: Lines,
+}
+
+impl<S> Wire<S> {
+    fn after_login(framed: Framed<S, Lines>) -> Self {
+        let parts = framed.into_parts();
+        Self { io: parts.io, held: parts.read_buf, lines: parts.codec }
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
     async fn recv(&mut self) -> Result<Received, circuit::Error> {
-        if !self.held.is_empty() {
-            return Ok(Received::Data(self.held.split().freeze()));
-        }
-        let mut chunk = vec![0u8; 4096];
-        match self.io.read(&mut chunk).await {
-            Ok(0) => Ok(Received::Closed(Close::normal())),
-            Ok(n) => {
-                chunk.truncate(n);
-                Ok(Received::Data(bytes::Bytes::from(chunk)))
+        loop {
+            self.lines.drop_lf_of_pair(&mut self.held);
+            if !self.held.is_empty() {
+                return Ok(Received::Data(self.held.split().freeze()));
             }
-            Err(e) => {
-                Ok(Received::Closed(Close { reason: Reason::LinkFailure, detail: e.to_string() }))
+            self.held.reserve(CHUNK);
+            match self.io.read_buf(&mut self.held).await {
+                Ok(0) => return Ok(Received::Closed(Close::normal())),
+                Ok(_) => {}
+                Err(e) => {
+                    let detail = e.to_string();
+                    return Ok(Received::Closed(Close { reason: Reason::LinkFailure, detail }));
+                }
             }
         }
     }
@@ -134,7 +184,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     packet: &urf::packetd::Protocol,
     forward: Option<&messagesd_client::forward::Handle>,
 ) -> io::Result<()> {
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+    let mut framed = Framed::new(stream, Lines::default());
 
     let Some(callsign_str) = read_line(&mut framed).await else { return Ok(()) };
     let callsign_str = callsign_str.trim().to_string();
@@ -204,7 +254,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
 }
 
 async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    mut framed: Framed<S, LinesCodec>,
+    mut framed: Framed<S, Lines>,
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
@@ -231,40 +281,32 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
             return Ok(());
         }
     };
-    let parts = framed.into_parts();
-    let mut stream = parts.io;
-    stream.write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
+    framed.get_mut().write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
     let mut circuit = established.circuit;
-    if !parts.read_buf.is_empty() && circuit.send(parts.read_buf.freeze()).await.is_err() {
-        return Ok(());
-    }
-    let joined = join(stream, &mut circuit).await;
+    let joined = join(Wire::after_login(framed), &mut circuit).await;
     circuit.hang_up().await;
     joined
 }
 
 async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    stream: S,
+    mut client: Wire<S>,
     circuit: &mut urf::circuit::Circuit,
 ) -> io::Result<()> {
-    use urf::types::circuit::Received;
-    let (mut from_client, mut to_client) = tokio::io::split(stream);
-    let mut buf = vec![0u8; 4096];
     loop {
         tokio::select! {
-            read = from_client.read(&mut buf) => match read {
-                Ok(0) | Err(_) => return Ok(()),
-                Ok(n) => {
-                    if circuit.send(bytes::Bytes::copy_from_slice(&buf[..n])).await.is_err() {
-                        return Ok(());
-                    }
+            typed = client.recv() => {
+                let Ok(Received::Data(data)) = typed else {
+                    return Ok(());
+                };
+                if circuit.send(data).await.is_err() {
+                    return Ok(());
                 }
-            },
+            }
             received = circuit.recv() => match received {
-                Ok(Received::Data(data)) => to_client.write_all(&data).await?,
+                Ok(Received::Data(data)) => client.io.write_all(&data).await?,
                 Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
                 Ok(Received::Closed(_)) | Err(_) => {
-                    to_client.shutdown().await?;
+                    client.io.shutdown().await?;
                     return Ok(());
                 }
             },
@@ -278,7 +320,7 @@ async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
 /// the caller's SID, then runs the answering side of the forward
 /// session.  The relay always disconnects after the FBB session ends.
 async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    mut framed: Framed<S, LinesCodec>,
+    mut framed: Framed<S, Lines>,
     addr: SocketAddr,
     remote_call: &station::Id,
     forward: Option<&messagesd_client::forward::Handle>,
@@ -294,8 +336,8 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         None => None,
     };
     let offer = offer.unwrap_or_else(|| Offer::to(None));
-    send_line(&mut framed, &offer.sid.line()).await?;
-    send_line(&mut framed, ">").await?;
+    send_line(framed.get_mut(), &offer.sid.line()).await?;
+    send_line(framed.get_mut(), ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
     let their_sid = async {
@@ -320,8 +362,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         }
     };
 
-    let parts = framed.into_parts();
-    let mut wire = Wire { io: parts.io, held: parts.read_buf };
+    let mut wire = Wire::after_login(framed);
     let Some(forward) = forward else {
         log::info!("Relay {addr}: {remote_call}: no BBS here to forward with; saying FQ");
         wire.send(bytes::Bytes::from_static(b"FQ\r")).await.map_err(io::Error::other)?;
@@ -335,12 +376,9 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     Ok(())
 }
 
-/// Send a line followed by `\r\n` over the framed connection.
-async fn send_line<S: AsyncWrite + Unpin>(
-    framed: &mut Framed<S, LinesCodec>,
-    line: &str,
-) -> io::Result<()> {
-    framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
+/// Send a line followed by `\r\n`.
+async fn send_line<S: AsyncWrite + Unpin>(io: &mut S, line: &str) -> io::Result<()> {
+    io.write_all(format!("{line}\r\n").as_bytes()).await
 }
 
 #[cfg(test)]
@@ -350,6 +388,7 @@ mod tests {
 
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
+    use tokio_util::codec::LinesCodec;
     use urf::packetd::Protocol;
     use urf::types::message;
     use urf_forward::fbb::transfer;
@@ -588,9 +627,9 @@ mod tests {
         let (near, far) = tokio::io::duplex(1024);
         let caller = tokio::spawn(async move {
             let mut framed = Framed::new(far, LinesCodec::new());
-            while read_line(&mut framed).await.is_some() {}
+            while framed.next().await.is_some() {}
         });
-        let framed = Framed::new(near, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(near, Lines::default());
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let call = station::Id::parse("VK2DOT").unwrap();
         let t0 = tokio::time::Instant::now();
@@ -615,10 +654,10 @@ mod tests {
         let caller = tokio::spawn(async move {
             let stream = TcpStream::connect(local_addr).await.unwrap();
             let mut framed = Framed::new(stream, LinesCodec::new());
-            read_line(&mut framed).await.unwrap()
+            framed.next().await.unwrap().unwrap()
         });
         let (stream, addr) = listener.accept().await.unwrap();
-        let framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(stream, Lines::default());
         let call = station::Id::parse("VK2DOT").unwrap();
 
         tokio::time::timeout(
@@ -667,12 +706,12 @@ mod tests {
             let stream = TcpStream::connect(local_addr).await.unwrap();
             let mut framed = Framed::new(stream, LinesCodec::new());
             assert_eq!(
-                read_line(&mut framed).await.unwrap(),
+                framed.next().await.unwrap().unwrap(),
                 format!("[ubb-{}-FHB$]", env!("CARGO_PKG_VERSION"))
             );
-            assert_eq!(read_line(&mut framed).await.unwrap(), ">");
-            send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
-            send_line(&mut framed, "FF").await.unwrap();
+            assert_eq!(framed.next().await.unwrap().unwrap(), ">");
+            send_line(framed.get_mut(), "[FBB-7.00-FHB$]").await.unwrap();
+            send_line(framed.get_mut(), "FF").await.unwrap();
             let parts = framed.into_parts();
             let mut stream = parts.io;
             let mut heard = parts.read_buf.to_vec();
@@ -685,7 +724,7 @@ mod tests {
             assert_eq!(heard, b"FQ\r");
         });
         let (stream, addr) = listener.accept().await.unwrap();
-        let framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let framed = Framed::new(stream, Lines::default());
         let call = station::Id::parse("VK2DOT").unwrap();
 
         tokio::time::timeout(

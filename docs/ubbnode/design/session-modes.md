@@ -353,7 +353,16 @@ IAC, and authenticates by callsign and password.  After that it is a
 transparent byte pipe (LoginState=2, "Data.  FBB is binary").  The relay
 never interprets commands, because it is a transport and not a mode.
 
-stationd's relay port (`relay/src/lib.rs`) does the same:
+BPQ32 ends each line of the login at its CR.  When it is the caller, it
+ends its own lines with CR alone, or with CR LF if its connect command says
+`NEEDLF` or `TELNET`.  stationd's relay port reads the callsign, the
+password and the caller's SID as lines that end in CR, LF or CR LF, and
+answers a line that ends in CR without waiting for what follows it.  If the
+LF of a pair arrives after that, it is dropped, so it is neither an empty
+password nor the first byte sent to a gateway's station.
+
+In other respects stationd's relay port (`relay/src/lib.rs`) does the
+same as BPQ32's:
 
 - Normally, once the caller has logged in, the relay exchanges SIDs with
   it and runs the answering side of the forward session
