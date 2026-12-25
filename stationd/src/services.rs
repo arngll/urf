@@ -2,9 +2,9 @@
 
 pub(crate) mod beacon;
 pub(crate) mod heard;
-pub(crate) mod mail_timer;
 pub(crate) mod mheard;
 pub(crate) mod periodic;
+pub(crate) mod wp_housekeeping;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -107,7 +107,7 @@ pub(crate) fn start(
     let (forward, forwarding) = forward(station, arriving, cancel);
     beacons(station, &my_id, arriving);
     if sc.mail().is_some() {
-        tokio::spawn(mail_timer::run_mail_timer(
+        tokio::spawn(wp_housekeeping::run_timer(
             station.users.wp.clone(),
             urf::time::Clock::system(),
             cancel.child_token(),

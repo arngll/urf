@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Periodic mail maintenance.
+//! Periodic White Pages housekeeping.
 //!
-//! Runs White Pages housekeeping every 60 seconds.
+//! Runs every 60 seconds.
 
 use std::time::Duration;
 
@@ -10,16 +10,16 @@ use tokio_util::sync::CancellationToken;
 use urf::time::Clock;
 use userd_client::wp;
 
-/// Run the mail maintenance timer task.
-pub async fn run_mail_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
+/// Run the White Pages housekeeping timer task.
+pub async fn run_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
     let mut ticks = super::periodic::Ticks::every(Duration::from_secs(60), cancel);
     while ticks.next().await {
-        run_mail_maintenance(&wp, clock.now());
+        run_housekeeping(&wp, clock.now());
     }
 }
 
-/// Run one round of mail maintenance.
-fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
+/// Run one round of White Pages housekeeping.
+fn run_housekeeping(wp: &wp::Handle, now: jiff::Timestamp) {
     if let Err(e) = wp.housekeeping(now) {
         log::error!("WP housekeeping: {e}");
     }
@@ -43,7 +43,7 @@ mod tests {
     }
 
     #[test]
-    fn maintenance_promotes_by_the_time_it_is_given() {
+    fn housekeeping_promotes_by_the_time_it_is_given() {
         let store = userd::test_util::served().client.wp;
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
@@ -52,10 +52,10 @@ mod tests {
             .unwrap();
         store.update(&n7lem, types::Type::Inferred, &info("VK2DOT"), heard).unwrap();
 
-        run_mail_maintenance(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1));
+        run_housekeeping(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1));
         assert_eq!(store.lookup_homebbs(&n7lem).unwrap().as_deref(), Some("W1AW"));
 
-        run_mail_maintenance(&store, heard + PROMOTE_THRESHOLD);
+        run_housekeeping(&store, heard + PROMOTE_THRESHOLD);
         assert_eq!(store.lookup_homebbs(&n7lem).unwrap().as_deref(), Some("VK2DOT"));
     }
 }
