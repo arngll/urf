@@ -129,6 +129,9 @@ pub struct Transmitting {
 /// anti-hogging limit, T107, of AX.25 2.2, which does not specify a value.
 const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
+const LATENCY_ALLOWANCE: Duration = Duration::from_millis(500);
+const LONGEST_BURST: Duration = ANTI_HOGGING_LIMIT.saturating_sub(LATENCY_ALLOWANCE);
+
 /// The devices that a channel transmits with, and how it gets access to the
 /// channel.
 pub struct Transmitter {
@@ -318,8 +321,8 @@ impl<'a> Burst<'a> {
             None => None,
             Some(request) => {
                 let _ = request.reply.send(TxResult::Error(format!(
-                    "frame is longer than the {:?} transmission limit",
-                    ANTI_HOGGING_LIMIT
+                    "frame takes longer to send than the {:?} that a transmission may carry",
+                    LONGEST_BURST
                 )));
                 None
             }
@@ -364,7 +367,7 @@ impl<'a> Burst<'a> {
             + self.frames.iter().map(Vec::len).sum::<usize>()
             + frame.len()
             + self.tail.len();
-        self.encoder.air.airtime(bits.next_multiple_of(8)) <= ANTI_HOGGING_LIMIT
+        self.encoder.air.airtime(bits.next_multiple_of(8)) <= LONGEST_BURST
     }
 
     fn audio(&mut self) -> Vec<f32> {
