@@ -55,6 +55,7 @@ impl Interface {
         let mut usb = self.usb();
         usb.opened.push(path.to_owned());
         anyhow::ensure!(!usb.unplugged, "no such file");
+        usb.keyed = true;
         Ok(Box::new(Port { interface: self.clone(), times_unplugged: usb.times_unplugged }))
     }
 }
@@ -118,6 +119,25 @@ fn logged(f: impl FnOnce()) -> Vec<(Level, String)> {
     let log = Log::default();
     tracing::subscriber::with_default(log.clone(), f);
     std::mem::take(&mut *log.0.lock().unwrap())
+}
+
+#[test]
+fn a_port_opened_at_start_up_leaves_the_radio_unkeyed() {
+    let interface = Interface::default();
+    let _ptt = interface.ptt();
+    assert!(!interface.is_keyed());
+}
+
+#[test]
+fn a_port_that_cannot_be_unkeyed_at_start_up_is_not_used() {
+    let interface = Interface::default();
+    let unplugged_once_open = interface.clone();
+    let opened = SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| {
+        let port = unplugged_once_open.open(path);
+        unplugged_once_open.unplug();
+        port
+    });
+    assert_eq!(opened.err().unwrap().to_string(), "no such device");
 }
 
 #[test]
