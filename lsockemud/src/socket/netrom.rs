@@ -512,7 +512,7 @@ fn added(
 ) -> Result<Administered, Errno> {
     let port = route_port_named(device, interfaces)?;
     let Route::Neighbor(neighbor) = route else { return Err(Errno::OPNOTSUPP) };
-    let Neighbor { callsign: address, quality, digipeaters: via } = neighbor;
+    let Neighbor { address, quality, digipeaters: via } = neighbor;
     Ok(Administered::Route(Change::AddNetrom { port, address, via, quality }))
 }
 

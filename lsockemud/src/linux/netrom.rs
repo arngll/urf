@@ -107,7 +107,7 @@ pub(crate) enum Route<N> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
-    pub(crate) callsign: station::Id,
+    pub(crate) address: station::Id,
     pub(crate) quality: Quality,
     pub(crate) digipeaters: Path,
 }
@@ -240,7 +240,7 @@ fn kind(route: &[u8; ROUTE_STRUCT]) -> Result<Kind, Errno> {
 fn neighbor(route: &[u8; ROUTE_STRUCT], digipeaters: Path) -> Result<Neighbor, Errno> {
     let quality = u8::try_from(u32_at(route, ROUTE_QUALITY)).ok().and_then(Quality::new);
     Ok(Neighbor {
-        callsign: address_at(route, ROUTE_CALLSIGN)?,
+        address: address_at(route, ROUTE_CALLSIGN)?,
         quality: quality.ok_or(Errno::INVAL)?,
         digipeaters,
     })

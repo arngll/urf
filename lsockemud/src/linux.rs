@@ -132,8 +132,8 @@ impl Ifreq {
     pub(crate) fn hardware_address(&self) -> Option<Address> {
         let family = libc::sa_family_t::from_ne_bytes([self.0[UNION], self.0[UNION + 1]]);
         match family {
-            libc::ARPHRD_AX25 => self.callsign().map(Address::Ax25),
-            libc::ARPHRD_NETROM => self.callsign().map(Address::Netrom),
+            libc::ARPHRD_AX25 => self.address().map(Address::Ax25),
+            libc::ARPHRD_NETROM => self.address().map(Address::Netrom),
             libc::ARPHRD_ROSE => {
                 let digits = self.0[SA_DATA..SA_DATA + ROSE_ADDRESS].try_into().ok()?;
                 urf::rose::Address::from_bytes(digits).ok().map(Address::Rose)
@@ -183,7 +183,7 @@ impl Ifreq {
         [self.0[UNION], self.0[UNION + 1], self.0[UNION + 2], self.0[UNION + 3]]
     }
 
-    fn callsign(&self) -> Option<station::Id> {
+    fn address(&self) -> Option<station::Id> {
         let octets = self.0[SA_DATA..SA_DATA + AX25_ADDRESS].try_into().ok()?;
         ax25::address(octets).ok()
     }

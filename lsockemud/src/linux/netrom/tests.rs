@@ -412,10 +412,10 @@ fn siocaddrt_siocdelrt_and_siocnrdecobs_are_the_superusers_and_any_other_request
 }
 
 #[test]
-fn a_neighbor_added_is_its_callsign_quality_and_digipeaters_on_the_device_named() {
+fn a_neighbor_added_is_its_address_quality_and_digipeaters_on_the_device_named() {
     let given = nr_route(&neighbor_on_ax0());
     let neighbor = Neighbor {
-        callsign: id("N0CALL-7"),
+        address: id("N0CALL-7"),
         quality: Quality::new(192).unwrap(),
         digipeaters: urf::ax25::wire::Path::new(vec![id("G4KLX")]).unwrap(),
     };
