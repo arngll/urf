@@ -41,6 +41,8 @@
     "urf/src/arp.rs",
     "urf/src/crypto.rs",
     "urf/src/crypto/srp.rs",
+    "urf/src/monitor.rs",
+    "urf/src/monitor/testing.rs",
     "urf/src/store/**",
     "urf/src/types/**"
   ],

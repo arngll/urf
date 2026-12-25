@@ -2,11 +2,11 @@
 
 use bytes::Bytes;
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
+use urf::monitor::Frame;
 use urf::netrom::codec::frame::Frame as NetromFrame;
 use urf::rose::codec::facility::Facilities;
 use urf::rose::codec::packet::{Packet, PacketBody};
 use urf::station::Id;
-use urf::types::ax25::Frame;
 use urf_protocol::ax25::{ControlField, Pid};
 use urf_protocol::netrom::Opcode;
 

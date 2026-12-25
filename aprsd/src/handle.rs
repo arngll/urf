@@ -3,8 +3,8 @@
 use aprsd::igate::ReceiveOnly;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
+use urf::monitor::wire::Observed;
 use urf::types::aprs::Station;
-use urf::wire::monitor::Observed;
 
 pub(crate) const COMMANDS: usize = 64;
 

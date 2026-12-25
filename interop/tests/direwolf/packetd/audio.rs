@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use interop::packetd::station;
-use urf::wire::link::{Framing, Mode, Modulation};
+use urf::packet::link::{Framing, Mode, Modulation};
 
 use crate::packetd::frames::ui;
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};

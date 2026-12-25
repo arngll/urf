@@ -4,11 +4,11 @@ use tokio::net::UnixStream;
 use tokio::sync::watch;
 use urf::dial;
 use urf::listen::Socket;
+use urf::packet::wire::OptionRefused;
 use urf::packet::{
     Arrival, Circuit, Closed, Control, Dialing, Error, Gone, Handle, NotConnected, Received, Rung,
     Unsent,
 };
-use urf::wire::OptionRefused;
 
 use super::*;
 
@@ -570,7 +570,7 @@ async fn a_call_whose_answer_packetd_refuses_rings_on_and_can_be_answered_again(
 
 #[tokio::test]
 async fn the_monitor_gives_the_frames_asked_for_and_goes_on_after_the_connection_is_lost() {
-    use urf::wire::monitor::{Ax25Filter, Direction, Event, Frame, Watch, Watched};
+    use urf::monitor::wire::{Ax25Filter, Direction, Event, Frame, Watch, Watched};
     let station = station();
     let cable = Cable::to(&station).await;
     let client = cable.registered().await;
@@ -626,7 +626,7 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
     };
     client.send(packet.clone()).await.unwrap();
     assert_eq!(station.sends().await, (id("APRS"), UnnumberedKind::Ui));
-    let frame = urf::types::ax25::Frame {
+    let frame = urf::monitor::Frame {
         src: id("N7LEM"),
         dst: id("W1AW"),
         via: Vec::new(),
@@ -708,7 +708,7 @@ async fn a_client_reads_what_packetd_is_and_what_it_holds() {
 
 #[tokio::test]
 async fn a_monitor_let_go_of_stops_watching() {
-    use urf::wire::monitor::{Watch, Watched};
+    use urf::monitor::wire::{Watch, Watched};
     let station = station();
     let client = station.client().await;
     let watch = Watch {

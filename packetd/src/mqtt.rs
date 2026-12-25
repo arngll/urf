@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
+use urf::monitor::wire::{Frame, How, Observed};
 use urf::retry::Backoff;
 use urf::station;
-use urf::wire::monitor::{Frame, How, Observed};
 
 use crate::config::MqttConfig;
 use crate::monitor;
@@ -155,7 +155,7 @@ fn publish_frame(client: &AsyncClient, node: station::Id, passed: &monitor::Pass
 }
 
 fn trace_of(
-    frame: &urf::types::ax25::Frame,
+    frame: &urf::monitor::Frame,
     port: String,
     direction: Direction,
     at_unix_ms: i64,

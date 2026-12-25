@@ -96,9 +96,9 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
         let address = crate::rose::Address::parse_str(digits).unwrap();
         rose::wire::Party { address, ax25 }
     };
-    let link = crate::wire::link::Link {
+    let link = crate::packet::link::Link {
         port: port::Name::parse("vhf").unwrap(),
-        medium: crate::wire::link::Medium::Wire,
+        medium: crate::packet::link::Medium::Wire,
         bit_rate: 1200,
         largest_frame: 330,
     };

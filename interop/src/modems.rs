@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use testkit::packetd::{Address, Bins};
 use testkit::{ChildGuard, socket_at};
-use urf::wire::link::{Framing, Mode};
+use urf::packet::link::{Framing, Mode};
 
 use crate::guest::{Guest, Program};
 

@@ -8,11 +8,11 @@ use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{NotConnected, Setting};
-use urf::packet::{self, Gone};
+use urf::packet::calls::Cause;
+use urf::packet::wire::{Bounded, Local};
+use urf::packet::{self, Gone, status};
 use urf::station;
 use urf::station::testing::id;
-use urf::wire::calls::Cause;
-use urf::wire::{Bounded, Local, status};
 
 use super::*;
 use crate::linux::ax25::Device;

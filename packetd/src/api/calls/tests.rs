@@ -3,10 +3,10 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use urf::packet::calls::Netrom;
+use urf::packet::wire::Found;
 use urf::station::testing::id;
 use urf::station::wire::Instance;
-use urf::wire::Found;
-use urf::wire::calls::Netrom;
 use urf::{ax25, netrom};
 
 use super::*;

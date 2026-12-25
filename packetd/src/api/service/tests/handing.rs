@@ -7,8 +7,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tonic::transport::Channel;
 use urf::handover;
+use urf::packet::calls::HandedCall;
 use urf::packet::{Error, Gone, Handed, Handle, NotConnected, Received, Rung};
-use urf::wire::calls::HandedCall;
 
 use super::client::{disconnected, here, n7lem, ring, soon};
 use super::*;

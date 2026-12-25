@@ -5,7 +5,7 @@ use urf_protocol::ax25::Pid;
 
 use crate::session::{Loss, Received};
 
-pub(crate) use urf::wire::LARGEST_PACKET;
+pub(crate) use urf::packet::wire::LARGEST_PACKET;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Piece {

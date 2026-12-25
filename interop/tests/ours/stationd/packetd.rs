@@ -9,10 +9,10 @@ use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
 use urf::ax25;
+use urf::packet::calls::Ax25;
+use urf::packet::wire::Settings;
 use urf::packet::{Circuit, Handle, Received};
 use urf::station;
-use urf::wire::Settings;
-use urf::wire::calls::Ax25;
 
 fn rose_node(
     address: &'static str,

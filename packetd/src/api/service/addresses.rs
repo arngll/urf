@@ -4,10 +4,11 @@ use packet_api::v1::ErrorReason;
 use tonic::Status;
 use urf::netrom;
 use urf::netrom::Addresses;
+use urf::packet::calls::{Endpoint, Netrom, Rose};
+use urf::packet::status;
+use urf::packet::wire::{Local, Malformed};
 use urf::rose::Address;
 use urf::station::Pattern;
-use urf::wire::calls::{Endpoint, Netrom, Rose};
-use urf::wire::{Local, Malformed, status};
 
 use super::{Binds, Live, Service};
 use crate::api::Number;

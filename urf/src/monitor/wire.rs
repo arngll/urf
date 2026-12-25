@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: ISC
 
+mod frame;
+
 use bytes::Bytes;
 use packet_api::v1;
 
-pub use super::frame::Seen;
-use super::link::{Mode, Reception};
-use super::{
-    Malformed, each, known, moment, octet, optional, port_name, port_names, required, wires,
-};
 use crate::arngll;
 use crate::arngll::wire as relay;
+use crate::monitor::Hop;
+use crate::packet::link::{Mode, Reception};
+use crate::packet::wire::{
+    Malformed, each, known, moment, octet, optional, port_name, port_names, required, wires,
+};
 use crate::station;
-use crate::types::ax25::Hop;
 use crate::{port, time};
+pub use frame::Seen;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

@@ -7,12 +7,12 @@ use rustix::io::Errno;
 use tokio::sync::watch;
 use urf::ax25;
 use urf::packet;
+use urf::packet::calls::Ax25;
 use urf::packet::double::{Double, serve_at};
+use urf::packet::link::{Link, Medium};
+use urf::packet::wire::{Settings, Via};
 use urf::port;
 use urf::station::testing::id;
-use urf::wire::calls::Ax25;
-use urf::wire::link::{Link, Medium};
-use urf::wire::{Settings, Via};
 
 use super::*;
 use crate::socket::ax25::{Name, Ports, Role};

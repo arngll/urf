@@ -6,8 +6,8 @@ use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
 use urf::arngll;
 use urf::arngll::testing::ham;
 use urf::arngll::{Address, Group, Protocol};
-use urf::types::ax25::Hop;
-use urf::wire::link::Reception;
+use urf::monitor::Hop;
+use urf::packet::link::Reception;
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
@@ -30,7 +30,7 @@ pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::wire::S
     }
 }
 
-pub(super) fn raw(frame: urf::types::ax25::Frame) -> ax25::wire::SendRaw {
+pub(super) fn raw(frame: urf::monitor::Frame) -> ax25::wire::SendRaw {
     ax25::wire::SendRaw { port: vhf_port(), frame, mode: None }
 }
 
@@ -220,7 +220,7 @@ async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_re
     let (client, other) = (station.registered().await, station.registered().await);
     station.bind_ax25(&client, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
     station.bind_ax25(&other, ax25("K1ABC")).await.unwrap();
-    let frame = |from: &str, hops: &[(&str, bool)]| urf::types::ax25::Frame {
+    let frame = |from: &str, hops: &[(&str, bool)]| urf::monitor::Frame {
         src: id(from),
         dst: id("W1AW"),
         via: hops.iter().map(|&(hop, repeated)| Hop { id: id(hop), repeated }).collect(),
@@ -357,7 +357,7 @@ async fn a_raw_frame_is_sent_by_the_client_whose_name_takes_its_pid() {
     let (one, two) = (station.registered().await, station.registered().await);
     station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
     station.bind_ax25(&two, listing("KZ2X-7", &[0xCC])).await.unwrap();
-    let frame = |control, pid| urf::types::ax25::Frame {
+    let frame = |control, pid| urf::monitor::Frame {
         src: id("KZ2X-7"),
         dst: id("N7LEM"),
         via: vec![],
@@ -374,7 +374,7 @@ async fn a_raw_frame_is_sent_by_the_client_whose_name_takes_its_pid() {
         nr: Seq::new(0, Modulus::Mod8).unwrap(),
         poll_final: PollFinal::Final(Final::Final),
     };
-    let rr = urf::types::ax25::Frame { info: Bytes::new(), ..frame(rr, None) };
+    let rr = urf::monitor::Frame { info: Bytes::new(), ..frame(rr, None) };
 
     let refused = station.sends_raw(&one, raw(ui.clone())).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::SourceNotBound);

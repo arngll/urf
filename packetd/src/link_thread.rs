@@ -22,7 +22,7 @@ use protocol::timers::{Attempt, TimerChange};
 use urf::ax25;
 use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
-use urf::wire::Bounded;
+use urf::packet::wire::Bounded;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
@@ -108,7 +108,7 @@ pub(crate) struct LinkThread {
     /// Port identifier for transmit routing through the switch.
     /// Port name cached at construction to avoid Arc lookup on every log.
     port_name: crate::port::Name,
-    mode: Option<urf::wire::link::Mode>,
+    mode: Option<urf::packet::link::Mode>,
     /// AX.25 link state machine.
     link: Link,
     /// Link context (params, RTT estimator, version override).
@@ -559,7 +559,7 @@ impl LinkThread {
         &mut self,
         session: session::Attachment,
         frame: Addressed,
-        settings: &urf::wire::Settings<urf::ax25::wire::Setting>,
+        settings: &urf::packet::wire::Settings<urf::ax25::wire::Setting>,
     ) {
         self.ctx.ask(|params| switch::tuned(params, settings));
         self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);

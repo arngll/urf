@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
-use urf::wire::monitor::Observed;
+use urf::monitor::wire::Observed;
 
 use interop::packetd as support;
 use support::ax25_listen;

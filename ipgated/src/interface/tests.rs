@@ -12,12 +12,12 @@ use tokio::sync::watch;
 use urf::arp::{Operation, Packet};
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
+use urf::packet::calls::{Ax25, Bind};
 use urf::packet::double::{Double, Recorder, serve_at, serve_on};
 use urf::port;
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
 use crate::config::{self, Mode};
@@ -369,9 +369,9 @@ async fn each_packet_that_packetd_says_it_dropped_is_counted() {
 async fn the_mtu_is_the_ports_largest_ui_field_and_follows_it() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     assert_eq!(running.kernel.mtu(), Some(330));
-    let port = urf::wire::link::Port {
+    let port = urf::packet::link::Port {
         name: vhf(),
-        offers: urf::wire::link::Offers::Wire,
+        offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 256,
         arngll_protocol: None,
@@ -494,9 +494,9 @@ fn established() -> ax25::wire::Established {
             compression: false,
         },
         largest_packet: 32_639,
-        link: urf::wire::link::Link {
+        link: urf::packet::link::Link {
             port: vhf(),
-            medium: urf::wire::link::Medium::Wire,
+            medium: urf::packet::link::Medium::Wire,
             bit_rate: 1200,
             largest_frame: 256,
         },
@@ -830,10 +830,10 @@ fn ar4() -> config::Interface {
     }
 }
 
-fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::wire::link::Port {
-    urf::wire::link::Port {
+fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::packet::link::Port {
+    urf::packet::link::Port {
         name: port::Name::parse("uhf").unwrap(),
-        offers: urf::wire::link::Offers::Wire,
+        offers: urf::packet::link::Offers::Wire,
         bit_rate: 9600,
         largest_frame,
         arngll_protocol: urf::arngll::Protocol::new(protocol),

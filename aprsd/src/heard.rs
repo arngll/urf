@@ -2,9 +2,9 @@
 
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use urf::monitor::wire::Event;
+use urf::packet::calls::Ax25;
 use urf::packet::{Endpoint, Monitor};
-use urf::wire::calls::Ax25;
-use urf::wire::monitor::Event;
 
 use crate::handle::Handle;
 

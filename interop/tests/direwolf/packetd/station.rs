@@ -5,10 +5,10 @@ use std::time::Duration;
 use testkit::polled;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
-use urf::types::ax25::Frame;
-use urf::wire::calls::Ax25;
-use urf::wire::link::Mode;
-use urf::wire::monitor::Observed;
+use urf::monitor::Frame;
+use urf::monitor::wire::Observed;
+use urf::packet::calls::Ax25;
+use urf::packet::link::Mode;
 
 use crate::packetd::agw::Agw;
 use crate::packetd::direwolf::logged;

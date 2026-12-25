@@ -26,7 +26,7 @@ use winnow::combinator::seq;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 use crate::station::codec::{DecodeError, WireId, subfield};
 use crate::station::{self, Ssid};
 use urf_protocol::netrom::Opcode;
@@ -48,7 +48,7 @@ pub struct NodeAddress {
 impl NodeAddress {
     /// The seven bytes of a node address, as every NET/ROM parser reads
     /// them.  The caller's error type reports a short read.
-    pub fn parser<'a, E: wire::Error<'a, DecodeError>>(input: &mut Input<'a>) -> Result<Self, E> {
+    pub fn parser<'a, E: codec::Error<'a, DecodeError>>(input: &mut Input<'a>) -> Result<Self, E> {
         let (call, sb) = subfield(input)?;
         Ok(NodeAddress {
             id: station::Id::new(call, Ssid::try_from(sb.ssid()).unwrap_or_default()),
@@ -495,7 +495,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     /// Reached only when a header byte is needed and none is left, so the
     /// whole input is the length to report.
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {

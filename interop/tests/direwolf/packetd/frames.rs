@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::ax25::Frame;
-use urf::wire::link::Mode;
-use urf::wire::monitor::{How, Observed};
+use urf::monitor::Frame;
+use urf::monitor::wire::{How, Observed};
+use urf::packet::link::Mode;
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
 use interop::packetd::station;

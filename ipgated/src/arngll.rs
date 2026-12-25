@@ -9,8 +9,8 @@ use tokio::sync::{mpsc, watch};
 use urf::arngll::wire::{Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::arngll::{self, Address, Group, Protocol};
 use urf::ip::nd::{self, Advertisement, Message, Solicitation};
+use urf::packet::link::Port;
 use urf::packet::{Endpoint, Handle};
-use urf::wire::link::Port;
 use urf::{arp, port};
 
 use crate::config;

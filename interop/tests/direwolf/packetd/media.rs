@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use testkit::packetd::Bins;
-use urf::wire::link::{Framing, Mode, Modulation};
+use urf::packet::link::{Framing, Mode, Modulation};
 
 use crate::packetd::agw::Agw;
 use crate::packetd::direwolf::{Direwolf, logged};

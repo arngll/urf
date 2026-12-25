@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 use internet_utils::station_socket::Directory;
 use stationd::forwards;
 use stationd::forwards::program::{self, Rfmsgsfwd};
+use urf::monitor::wire::Event;
 use urf::station;
-use urf::wire::monitor::Event;
 
 pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,

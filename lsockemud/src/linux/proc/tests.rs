@@ -10,12 +10,12 @@ use urf::ax25::wire::{Effective, NeighborLink, Version};
 use urf::netrom::Alias;
 use urf::netrom::routing::{Obsolescence, Quality, Word};
 use urf::netrom::wire::NeighborSettings;
+use urf::packet::wire::{Bounded, Via};
 use urf::rose::Address;
 use urf::rose::codec::packet::Lci;
 use urf::rose::wire::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
 use urf::station::testing::id;
 use urf::station::wire::{Neighbor, NeighborOptions};
-use urf::wire::{Bounded, Via};
 use urf_protocol::ax25::Modulus;
 
 use super::*;

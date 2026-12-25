@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
+use urf::packet::calls::Never;
 use urf::packet::{Calls, Circuit, Received, Writer};
-use urf::wire::calls::Never;
 
 const ORDERS: usize = 8;
 

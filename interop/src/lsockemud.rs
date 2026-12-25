@@ -20,8 +20,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use urf::dial;
+use urf::monitor::wire::{Ax25Filter, Direction, Event, Watch, Watched};
+use urf::monitor::{self, Frame};
 use urf::netrom::Alias;
 use urf::netrom::routing::Quality;
+use urf::packet::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
+use urf::packet::wire::Settings;
 use urf::packet::{
     Arrival, Calls, Circuit, Closed, Control, Endpoint, Handle, Monitor, NotConnected, Received,
 };
@@ -29,10 +33,6 @@ use urf::rose::codec::packet::{Kind, Unread};
 use urf::service::testing::Stationd;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions};
-use urf::types::ax25::Frame;
-use urf::wire::Settings;
-use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
-use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
 use urf::{ax25, netrom, port, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
@@ -722,7 +722,7 @@ pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
     let control = control(at);
     let route = rose::wire::Route {
         prefix: x121(address),
-        digits: urf::wire::Bounded::new(10).unwrap(),
+        digits: urf::packet::wire::Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
         port: port::Name::parse("vhf").unwrap(),
     };
@@ -1000,7 +1000,7 @@ impl Heard {
                 .expect("a frame is heard in time")
                 .expect("packetd goes on monitoring");
             if let Event::Observed(observed) = event
-                && let monitor::Frame::Ax25(seen) = observed.frame
+                && let monitor::wire::Frame::Ax25(seen) = observed.frame
             {
                 return seen.frame;
             }

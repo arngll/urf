@@ -21,7 +21,7 @@ pub(crate) struct TestStation {
     pub started_at: Timestamp,
     /// The interface to packetd, which is a test double.
     pub packet: Arc<urf::packetd::Protocol>,
-    pub monitor_tx: tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
+    pub monitor_tx: tokio::sync::broadcast::Sender<urf::monitor::wire::Event>,
     pub sessions: userd_client::sessions::Sessions,
 }
 

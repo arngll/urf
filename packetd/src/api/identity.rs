@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use tonic::Status;
 use urf::netrom::Alias;
+use urf::packet::wire::Malformed;
 use urf::station;
-use urf::wire::Malformed;
 use urf::{netrom, rose};
 
 use crate::identity::{Identity, NetromNode, PortIdentity, RoseNode};

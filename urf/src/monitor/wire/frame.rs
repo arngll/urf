@@ -5,9 +5,9 @@ use urf_protocol::ax25::{
     ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 
-use super::{Malformed, each, octet, required, wires};
 use crate::ax25::wire::{modulus, wire_modulus};
-use crate::types::ax25::Frame;
+use crate::monitor::Frame;
+use crate::packet::wire::{Malformed, each, octet, required, wires};
 
 fn seq(field: &str, n: u32, modulus: Modulus) -> Result<Seq, Malformed> {
     u8::try_from(n).ok().and_then(|n| Seq::new(n, modulus)).ok_or_else(|| {

@@ -1603,7 +1603,7 @@ mod properties {
 
     use super::*;
     use crate::ax25::codec::strategy;
-    use crate::types::ax25::testing::any_frame;
+    use crate::monitor::testing::any_frame;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
@@ -1639,7 +1639,7 @@ mod properties {
         #[test]
         fn an_interface_frame_parses_back_at_its_modulus(given in any_frame()) {
             let pid = given.pid.unwrap_or(Pid::NoLayer3);
-            let given = types::ax25::Frame {
+            let given = monitor::Frame {
                 pid: given.carries_information().then_some(pid),
                 ..given
             };
@@ -1649,7 +1649,7 @@ mod properties {
             };
             let octets = Frame::from(&given).encode();
             prop_assert_eq!(
-                Frame::parse_with_modulus(&octets, modulus).map(types::ax25::Frame::from),
+                Frame::parse_with_modulus(&octets, modulus).map(monitor::Frame::from),
                 Ok(given)
             );
         }
@@ -1805,7 +1805,7 @@ const N0CALL_LAST: [u8; 7] = [0x9C, 0x60, 0x86, 0x82, 0x98, 0x98, 0x61];
 
 #[test]
 fn a_ui_frame_is_written_as_its_addresses_control_pid_and_information() {
-    let given = types::ax25::Frame {
+    let given = monitor::Frame {
         src: id("KZ2X-1"),
         dst: id("BEACON"),
         via: vec![
@@ -1843,8 +1843,8 @@ fn a_modulo_128_i_frame_is_read_with_its_hops_numbers_pid_and_information() {
     .concat();
     let read = Frame::parse_with_modulus(&octets, Modulus::Mod128).unwrap();
     assert_eq!(
-        types::ax25::Frame::from(read),
-        types::ax25::Frame {
+        monitor::Frame::from(read),
+        monitor::Frame {
             src: id("KZ2X-1"),
             dst: id("W1AW-5"),
             via: vec![Hop { id: id("G4KLX"), repeated: true }],

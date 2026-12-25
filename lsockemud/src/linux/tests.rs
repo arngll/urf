@@ -6,10 +6,10 @@ use proptest::prelude::*;
 use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
 use tonic::Status;
-use urf::packet::{self, Gone};
+use urf::packet::wire::{Bounded, Local, Malformed};
+use urf::packet::{self, Gone, status};
 use urf::rose;
 use urf::station::testing::id;
-use urf::wire::{Bounded, Local, Malformed, status};
 use urf::{interface, port};
 
 use super::*;
@@ -382,8 +382,8 @@ fn each_reason_packetd_ends_a_circuit_for_itself_is_the_error_left_pending() {
 
 #[test]
 fn a_circuit_lost_with_packetd_leaves_enetdown_pending() {
+    use urf::packet::calls::Rose;
     use urf::packet::{Closed, Gone};
-    use urf::wire::calls::Rose;
     let lost: Closed<Rose> = Closed::Gone(Gone::Ended);
     assert_eq!(pending_error(&lost, |_| None), Some(Errno::NETDOWN));
 }

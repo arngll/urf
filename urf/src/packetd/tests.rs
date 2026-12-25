@@ -381,7 +381,7 @@ async fn a_call_the_router_leaves_is_rejected_and_not_answered() {
     assert_eq!(station.packetd.answers(), []);
 }
 
-async fn handed_over(call: Box<dyn Ringing>) -> (Handle, Rung<crate::wire::calls::Ax25>) {
+async fn handed_over(call: Box<dyn Ringing>) -> (Handle, Rung<crate::packet::calls::Ax25>) {
     let connection = soon(call.hand()).await.unwrap();
     let (client, handed) = soon(Handle::handed(connection)).await.unwrap();
     let Handed::Ax25(rung) = handed else { panic!("{handed:?} is not an AX.25 call") };
@@ -396,7 +396,7 @@ async fn a_call_is_handed_over_and_answered_by_whoever_has_its_connection() {
     let (_client, mut rung) = handed_over(station.ringing().await).await;
     assert_eq!(rung.caller(), &ax25_caller());
     assert_eq!((station.packetd.answers(), station.packetd.rejects()), (vec![], vec![]));
-    soon(rung.answer(crate::wire::Settings::default())).await.unwrap();
+    soon(rung.answer(crate::packet::wire::Settings::default())).await.unwrap();
 }
 
 #[tokio::test]
@@ -502,7 +502,7 @@ async fn a_station_with_no_packetd_has_none_to_quiesce() {
 }
 
 async fn took(
-    call: crate::wire::calls::HandedCall,
+    call: crate::packet::calls::HandedCall,
     packetd: &Recorder,
     double: Double,
 ) -> handed::Call {

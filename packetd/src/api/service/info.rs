@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::ax25::segment::SegmentSession;
+use urf::packet::calls::{Ax25, Netrom, Offered, Rose};
+use urf::packet::link::Port;
 use urf::station::wire::Info;
-use urf::wire::calls::{Ax25, Netrom, Offered, Rose};
-use urf::wire::link::Port;
 
 use super::{KEEPALIVE, STREAM_WINDOW, Service};
 use crate::api::outbox::QUEUED;

@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 
 use crate::ax25::wire::NeighborLinked;
+use crate::packet::calls::{HandedCall, Protocol, Ring, Ringing};
+use crate::packet::link::{Link, Medium};
+use crate::packet::wire::Via;
 use crate::rose::Address;
 use crate::rose::wire::Station;
 use crate::station::testing::id;
 use crate::station::wire::Identity;
-use crate::wire::Via;
-use crate::wire::calls::{HandedCall, Protocol, Ring, Ringing};
-use crate::wire::link::{Link, Medium};
 use crate::{ax25, netrom, port, rose};
 
 const RINGING: Bytes = Bytes::from_static(b"ringing");

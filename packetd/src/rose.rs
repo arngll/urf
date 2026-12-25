@@ -51,6 +51,7 @@ use protocol::timers::TimerChange;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use urf::ax25;
+use urf::packet::wire::Settings;
 use urf::rose::codec::facility::{Facilities, Failed, Party};
 use urf::rose::codec::packet::{
     Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
@@ -60,7 +61,6 @@ use urf::rose::wire::{
 };
 use urf::rose::{self, Address, MaxCalls};
 use urf::station;
-use urf::wire::Settings;
 use urf_protocol::seq::Mod8;
 
 use crate::listener::{Incoming, NotTaken};
@@ -2506,7 +2506,7 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
         OptionName::HoldBack => Some(Setting::HoldBack(params.hold_back)),
         OptionName::Paclen => u32::try_from(params.paclen.get())
             .ok()
-            .and_then(urf::wire::Bounded::new)
+            .and_then(urf::packet::wire::Bounded::new)
             .map(Setting::Paclen),
         OptionName::Unspecified => None,
     }

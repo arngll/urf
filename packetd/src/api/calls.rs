@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use urf::wire::calls::{
+use urf::packet::calls::{
     Circuit, CircuitStatus, Connected, Dialed, DialedStatus, Outcome, Ringing, RingingStatus,
 };
 

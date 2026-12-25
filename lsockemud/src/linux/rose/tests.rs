@@ -5,13 +5,13 @@ use std::time::Duration;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
+use urf::packet::calls::{Cause as Failure, Rose};
+use urf::packet::wire::{Bounded, Local};
 use urf::packet::{self, Gone};
 use urf::rose::testing::rose_address;
 use urf::rose::wire::{Cleared, Party, Setting, Station};
 use urf::station;
 use urf::station::testing::id;
-use urf::wire::calls::{Cause as Failure, Rose};
-use urf::wire::{Bounded, Local};
 
 use super::*;
 use crate::linux::ax25::Device;

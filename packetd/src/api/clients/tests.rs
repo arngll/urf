@@ -2,7 +2,7 @@
 
 use futures_util::FutureExt;
 use tonic::metadata::{BinaryMetadataValue, MetadataMap};
-use urf::wire::calls::{Ax25, Circuit, Ringing};
+use urf::packet::calls::{Ax25, Circuit, Ringing};
 
 use super::super::descriptor::Key;
 use super::*;

@@ -139,10 +139,10 @@ config parsing, and the orchestration logic.
 #### Wire Parsing
 
 Every parser of a frame in the protocol crate and in `urf` is a [winnow](https://docs.rs/winnow)
-parser.  The conventions, which `urf::codec::wire` restates for the
+parser.  The conventions, which `urf::codec` restates for the
 code:
 
-- **Input.**  Bytes are parsed through `wire::Input<'a>`, an alias for
+- **Input.**  Bytes are parsed through `codec::Input<'a>`, an alias for
   `winnow::stream::LocatingSlice<&'a [u8]>`.  The stream knows how far
   it has read, so a parser that must say where a frame stopped short,
   or how long the frame was, asks the stream rather than being handed

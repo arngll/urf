@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::calls::{Ax25, Circuit};
+use urf::packet::calls::{Ax25, Circuit};
 
 use super::*;
 

@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use urf::ax25;
 use urf::packet::Closed;
+use urf::packet::calls::{Bind, Cause, Rose};
+use urf::packet::wire::{Bounded, Settings};
 use urf::rose::wire::{Dial, Digipeaters, Name};
-use urf::wire::calls::{Bind, Cause, Rose};
-use urf::wire::{Bounded, Settings};
 
 use interop::packetd as support;
 use support::ax25_listen;

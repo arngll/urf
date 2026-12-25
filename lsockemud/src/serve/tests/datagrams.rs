@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
-use urf::types::ax25::Hop;
+use urf::monitor::Hop;
 
 use super::*;
 use crate::config::Erratum;

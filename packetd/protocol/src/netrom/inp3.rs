@@ -54,7 +54,7 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use urf::codec::wire::{self, Input};
+use urf::codec::{self, Input};
 use urf::station;
 use urf::station::codec::DecodeError;
 
@@ -310,7 +310,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     /// Reached only when a byte of a RIF is wanted and none is left:
     /// this is where.
     fn from_input(input: &Input<'a>) -> Self {
-        Self::Truncated(wire::at(input))
+        Self::Truncated(codec::at(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -322,7 +322,7 @@ impl<'a> ParserError<Input<'a>> for Error {
 /// the zero byte.  A RIP cut short in its fixed part is named by
 /// where it starts, and so is a node that is not a callsign.
 fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
-    let at = wire::at(input);
+    let at = codec::at(input);
     let (node, hops, ticks) = (token::take(7usize), binary::u8, binary::be_u16)
         .parse_next(input)
         .map_err(|_: Error| Error::Truncated(at))?;
@@ -342,7 +342,7 @@ fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
 /// A length under two, or past the end, is a bad option, named by
 /// where it is.
 fn option(input: &mut Input<'_>) -> Result<Option<RipOption>, Error> {
-    let at = wire::at(input);
+    let at = codec::at(input);
     let len = binary::u8.parse_next(input)?;
     if len == 0 {
         return Ok(None);
@@ -455,9 +455,9 @@ fn message(input: &mut Input<'_>) -> Result<RttMessage, NotRtt> {
         srtt: terminated(stamp, b' '),
         last: terminated(stamp, b' '),
         id: terminated(stamp, b' '),
-        alias: wire::array::<6, _>.try_map(Alias::try_from),
+        alias: codec::array::<6, _>.try_map(Alias::try_from),
         _: token::take(13usize),
-        software: wire::array::<9, _>,
+        software: codec::array::<9, _>,
         flags: token::take(20usize).and_then(Flags::parser),
     }}
     .parse_next(input)

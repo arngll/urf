@@ -10,9 +10,9 @@ use std::time::Duration;
 use urf::arngll::HamAddr;
 use urf::arngll::testing::ham;
 use urf::ax25::codec::{Frame, Unnumbered};
+use urf::packet::link::{Framing, Modulation};
 use urf::station::testing::id;
 use urf::station::wire::{NeighborOptions, Step};
-use urf::wire::link::{Framing, Modulation};
 use urf_protocol::ax25::ControlField;
 use urf_protocol::ax25::Final;
 use urf_protocol::ax25::Modulus;
@@ -2898,9 +2898,9 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         number: VHF,
         modem: "tw".into(),
         channel: "2m".into(),
-        medium: crate::config::Medium::Radio(urf::wire::link::Mode {
-            modulation: urf::wire::link::Modulation::Afsk1200,
-            framing: urf::wire::link::Framing::Hdlc,
+        medium: crate::config::Medium::Radio(urf::packet::link::Mode {
+            modulation: urf::packet::link::Modulation::Afsk1200,
+            framing: urf::packet::link::Framing::Hdlc,
         }),
         ax25: crate::config::Ax25Params::default(),
         netrom: crate::config::PortNetrom::default(),
@@ -2945,8 +2945,8 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
     assert!(repeated.path_complete());
 }
 
-fn bounded<const LEAST: u32, const MOST: u32>(n: u32) -> urf::wire::Bounded<LEAST, MOST> {
-    urf::wire::Bounded::new(n).unwrap()
+fn bounded<const LEAST: u32, const MOST: u32>(n: u32) -> urf::packet::wire::Bounded<LEAST, MOST> {
+    urf::packet::wire::Bounded::new(n).unwrap()
 }
 
 #[test]
@@ -3103,7 +3103,7 @@ fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
 
 #[test]
 fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
-    use urf::wire::monitor::Frame as Seen;
+    use urf::monitor::wire::Frame as Seen;
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key: LinkKey = LinkKey::between(VHF, "N7LEM", "NJ7P");
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();

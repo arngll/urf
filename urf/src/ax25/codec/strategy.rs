@@ -7,7 +7,7 @@ use urf_protocol::seq::Seq;
 
 use super::xid::{Classes, HdlcOptions, XidParams};
 use super::{Body, CommandResponse, Frame, Path, Unnumbered, poll_final};
-use crate::codec::wire::Input;
+use crate::codec::Input;
 use crate::station::codec::testing::wire_id;
 
 /// Either modulus.

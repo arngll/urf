@@ -177,9 +177,9 @@ mod tests {
     use crate::test_util::{spawn_station, test_state};
     use urf::station;
 
-    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::types::ax25::Frame {
+    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::monitor::Frame {
         use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
-        urf::types::ax25::Frame {
+        urf::monitor::Frame {
             src: station::Id::parse(src).unwrap(),
             dst: station::Id::parse(dst).unwrap(),
             via: Vec::new(),
@@ -194,7 +194,7 @@ mod tests {
 
     #[tokio::test]
     async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
-        use urf::wire::monitor::{Event, Frame, How, Observed, Seen};
+        use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
 
         let (ts, _cancel) = spawn_station();
         let monitor = ts.handles().monitor_tx.clone();

@@ -3,9 +3,9 @@
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
 use urf::ax25;
+use urf::monitor::Frame;
+use urf::monitor::wire::{Direction, Frame as Monitored, Observed, Watch, Watched};
 use urf::station;
-use urf::types::ax25::Frame;
-use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
 use urf::{interface, port};
 
 use super::{Frames, SocketLevel};

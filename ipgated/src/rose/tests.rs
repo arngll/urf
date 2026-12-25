@@ -6,14 +6,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use urf::ax25::wire::NeighborLinked;
+use urf::packet::calls::{Bind, Rose};
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::packet::link::{Link, Medium};
 use urf::port;
 use urf::rose::wire::{Digipeaters, Identifiers, Path, Station, UserData};
 use urf::rose::{self, Address};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::wire::calls::{Bind, Rose};
-use urf::wire::link::{Link, Medium};
 
 use super::*;
 
@@ -107,7 +107,7 @@ async fn a_connect_calls_ip_at_the_address_with_user_data_0xcc() {
         destination: there(),
         called: Some(id("IP")),
         via: Digipeaters::DIRECT,
-        options: urf::wire::Settings::default(),
+        options: urf::packet::wire::Settings::default(),
         user_data: ip(),
     };
     let connects = recorder.rose_connects();

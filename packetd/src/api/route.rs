@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::ax25::wire::{ClientPid, Dial, Path};
+use urf::packet::link::Mode;
 use urf::station;
-use urf::wire::link::Mode;
 
 use crate::identity::Neighbor;
 use crate::port;
@@ -13,7 +13,7 @@ use crate::switch::{self, CallRefused, LinkKey};
 pub(crate) struct Port {
     pub(crate) num: port::Num,
     pub(crate) address: Option<station::Id>,
-    pub(crate) described: urf::wire::link::Port,
+    pub(crate) described: urf::packet::link::Port,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

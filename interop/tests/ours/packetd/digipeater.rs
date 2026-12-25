@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use interop::packetd as support;
 use support::{Ether, Packetd, Station, bins, log_dir, station, tail, watch};
-use urf::wire::monitor::{Frame, Observed};
+use urf::monitor::wire::{Frame, Observed};
 
 fn repeated_by_the_digipeater(seen: &Observed) -> bool {
     let Frame::Ax25(seen) = &seen.frame else {

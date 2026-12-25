@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use urf::arngll::wire::EndpointStatus as ArngllEndpoint;
-use urf::station::wire::{Objects, ProtocolObjects};
-use urf::wire::State;
-use urf::wire::calls::{
+use urf::packet::calls::{
     AttachEvent, AttachRequest, CircuitStatus, Control, DialedStatus, EndpointStatus, Figures,
     Response as Said, RingingStatus, SequenceNumbers,
 };
+use urf::packet::wire::State;
+use urf::station::wire::{Objects, ProtocolObjects};
 use urf_protocol::ax25::SupervisoryKind;
 
 use super::*;

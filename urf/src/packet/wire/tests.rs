@@ -13,21 +13,22 @@ use tonic::{Code, Status};
 use tonic_types::StatusExt;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 
-use super::calls::{
+use super::{Bounded, Local, Malformed, OptionRefused, Settings, State};
+use crate::ax25::wire::{ClientPid, Path, Version};
+use crate::monitor::Frame;
+use crate::monitor::wire::{Seen, Watch};
+use crate::netrom::Alias;
+use crate::packet::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
     Figures, ListenEvent, Netrom, Outcome, Reject, Rose, SequenceNumbers, Unfit,
 };
-use super::link::{Framing, Medium, Mode, Modulation};
-use super::monitor::{Seen, Watch};
-use super::{Bounded, Local, Malformed, OptionRefused, Settings, State, status};
-use crate::ax25::wire::{ClientPid, Path, Version};
-use crate::netrom::Alias;
+use crate::packet::link::{Framing, Medium, Mode, Modulation};
+use crate::packet::status;
 use crate::rose::codec::packet::Lci;
 use crate::rose::{Address as X121, MaxCalls};
 use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions};
-use crate::types::ax25::Frame;
 use crate::{arngll, ax25, netrom, port, rose};
 
 fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
@@ -255,7 +256,7 @@ fn a_mode_a_client_does_not_know_is_unknown_in_an_event_and_refused_in_a_request
         bit_rate: 1200,
         largest_frame: 330,
     };
-    let link = super::link::Link::try_from(linked).unwrap();
+    let link = crate::packet::link::Link::try_from(linked).unwrap();
     assert_eq!(link.medium, Medium::Radio(None));
     let dial = v1::ax25::Dial { mode: Some(unknown), ..wire_dial() };
     assert_eq!(refused::<ax25::wire::Dial, _>(dial), named("mode.modulation", "is absent"));
@@ -1543,7 +1544,7 @@ fn a_negative_duration_is_refused() {
         backlog: 16,
         answer_time: Some(secs(20)),
     };
-    let bound = super::calls::Bound::<Ax25>::try_from(bound).unwrap();
+    let bound = crate::packet::calls::Bound::<Ax25>::try_from(bound).unwrap();
     assert_eq!(bound.answer_time, Duration::from_secs(20));
 }
 

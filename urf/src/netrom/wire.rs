@@ -10,12 +10,12 @@ use crate::ax25::wire::{NeighborLinked, off_when_zero};
 use crate::netrom::codec::header::Family;
 use crate::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::netrom::{Addresses, Alias};
-use crate::station;
-use crate::wire::link::Attempt;
-use crate::wire::{
+use crate::packet::link::Attempt;
+use crate::packet::wire::{
     Bounded, Malformed, Settings, duration, each, length, moment, octet, optional, port_name,
     reasons, required, span, wires,
 };
+use crate::station;
 use crate::{port, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
@@ -135,7 +135,7 @@ pub enum Setting {
     Paclen(Bounded<1, 65_535>),
 }
 
-impl crate::wire::Setting for Setting {
+impl crate::packet::wire::Setting for Setting {
     type Name = OptionName;
 
     fn name(&self) -> Self::Name {

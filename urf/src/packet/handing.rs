@@ -13,8 +13,8 @@ use super::endpoint::Ringer;
 use super::{Calls, Error, Gone, Handle, Held, Registration, Renewal, Rung};
 use crate::dial::{self, SocketPath};
 use crate::handover::{self, MATCHED};
-use crate::wire::Malformed;
-use crate::wire::calls::{Ax25, HandedCall, Netrom, Rose};
+use crate::packet::calls::{Ax25, HandedCall, Netrom, Rose};
+use crate::packet::wire::Malformed;
 
 fn out_of_reach(why: impl fmt::Display) -> Error {
     Gone::OutOfReach(why.to_string()).into()

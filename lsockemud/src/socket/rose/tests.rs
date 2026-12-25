@@ -7,15 +7,15 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::ax25::wire::NeighborLinked;
 use urf::packet;
+use urf::packet::calls::{Bind, Cause as Failure, CircuitStatus, Figures, SequenceNumbers};
+use urf::packet::link::{Link as Medium, Medium as Wire};
+use urf::packet::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 use urf::port;
 use urf::rose;
 use urf::rose::codec::packet::Lci;
 use urf::rose::wire::{Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures, SequenceNumbers};
-use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
 use super::*;
 use crate::linux::proc::{NeighborNumbers, RoseRouting};
@@ -1436,7 +1436,7 @@ fn as_superuser(call: Call) -> Decision<Seqpacket> {
 fn route_to_far(digits: u32) -> rose::wire::Route {
     rose::wire::Route {
         prefix: rose("3100765432"),
-        digits: urf::wire::Bounded::new(digits).unwrap(),
+        digits: urf::packet::wire::Bounded::new(digits).unwrap(),
         neighbor: id("G4KLX"),
         port: port::Name::parse("vhf").unwrap(),
     }

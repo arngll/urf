@@ -10,11 +10,11 @@ use strum::IntoEnumIterator;
 use super::*;
 use crate::ax25;
 use crate::packet::double::{Double, serve_control};
+use crate::packet::link::{Framing, Modulation};
+use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
 use crate::station::testing::id;
 use crate::station::wire::{NeighborOptions, Routes};
-use crate::wire::Bounded;
-use crate::wire::link::{Framing, Modulation};
 
 async fn control(double: Double) -> (tempfile::TempDir, Control) {
     let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::monitor::{Event, Watch};
+use urf::monitor::wire::{Event, Watch};
 
 use super::*;
 use crate::monitor;

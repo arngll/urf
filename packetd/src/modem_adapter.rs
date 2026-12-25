@@ -10,8 +10,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use urf::packet::link::Mode;
 use urf::retry::Backoff;
-use urf::wire::link::Mode;
 
 use crossbeam_channel::Sender;
 use tracing::{error, info, warn};

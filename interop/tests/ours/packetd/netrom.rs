@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use urf::netrom::Alias;
 use urf::netrom::routing::Word;
-use urf::wire::calls;
+use urf::packet::calls;
 
 use interop::packetd as support;
 use support::ax25_listen;

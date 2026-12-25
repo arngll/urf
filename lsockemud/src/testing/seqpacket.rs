@@ -2,7 +2,7 @@
 
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
-use urf::wire::calls;
+use urf::packet::calls;
 
 use super::calls::getsockopt;
 use super::interfaces;

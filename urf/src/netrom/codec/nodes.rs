@@ -6,7 +6,7 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use super::header::NodeAddress;
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 use crate::netrom::routing::Quality;
 use crate::netrom::{Alias, InvalidAlias};
 use crate::station;
@@ -78,7 +78,7 @@ impl<'a> ParserError<Input<'a>> for NodesError {
     /// Reached only when a byte of the broadcast is needed and none is
     /// left, so the whole input is the length to report.
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -88,7 +88,7 @@ impl<'a> ParserError<Input<'a>> for NodesError {
 
 /// An entry's alias, or `None` for six bytes that are not one.
 fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
-    wire::array::<6, _>.map(|bytes| Alias::try_from(bytes).ok()).parse_next(input)
+    codec::array::<6, _>.map(|bytes| Alias::try_from(bytes).ok()).parse_next(input)
 }
 
 /// Seven bytes as a node, if they decode as one.
@@ -111,7 +111,7 @@ impl Nodes {
     /// The signature, the alias, then whole entries while they last.
     fn parser(input: &mut Input<'_>) -> Result<Self, NodesError> {
         (
-            (binary::u8, wire::array::<6, _>).try_map(header),
+            (binary::u8, codec::array::<6, _>).try_map(header),
             repeat(0.., NodesEntry::parser).fold(Vec::new, |mut entries, entry| {
                 entries.extend(entry);
                 entries

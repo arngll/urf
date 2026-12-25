@@ -21,7 +21,7 @@ use crate::command::line::LineUi;
 pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
-use urf::wire::monitor::Event;
+use urf::monitor::wire::Event;
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.

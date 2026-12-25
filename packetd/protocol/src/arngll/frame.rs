@@ -20,7 +20,7 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use urf::arngll::{HamAddr, HamAddrError};
-use urf::codec::wire::{self, Input};
+use urf::codec::{self, Input};
 
 // ---------------------------------------------------------------------------
 // FCF bitfield types
@@ -483,7 +483,7 @@ impl FrameInfo {
     /// The header, and for a secured frame the MIC off the end of what
     /// follows: the frame, where its secured parts lie, and its payload.
     fn parser<'a>(input: &mut Input<'a>) -> Result<(Self, Option<Spans>, &'a [u8]), Error> {
-        let start = wire::at(input);
+        let start = codec::at(input);
         let msb = binary::u8.map(FcfMsb::from_bits).parse_next(input)?;
         let version = msb.version();
         if version != VERSION_EXPERIMENTAL && version != VERSION_1 {
@@ -503,9 +503,9 @@ impl FrameInfo {
         let dst = cond(!ack, address(msb.dst_len().octets()))
             .parse_next(input)?
             .unwrap_or(HamAddr::EMPTY);
-        let src_at = wire::at(input);
+        let src_at = codec::at(input);
         let src = address(msb.src_len().octets()).parse_next(input)?;
-        let head_end = wire::at(input);
+        let head_end = codec::at(input);
         let relay =
             cond(lsb.relay(), address(lsb.relay_len().octets())).parse_next(input)?.map(|relay| {
                 let direction =
@@ -613,7 +613,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     /// Reached only when a byte of the frame is wanted and none is
     /// left: the frame is this long.
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -647,7 +647,7 @@ impl Mic {
 /// follows: the security, where its parts lie, and the payload
 /// between.
 fn security<'a>(input: &mut Input<'a>) -> Result<(Security, SecuritySpans, &'a [u8]), Error> {
-    let scf_at = wire::at(input);
+    let scf_at = codec::at(input);
     let (scf, counter) = (binary::u8.map(Scf::from_bits), binary::be_u32).parse_next(input)?;
     let key = match scf.kim() {
         0 => KeyId::Pair,
@@ -657,16 +657,16 @@ fn security<'a>(input: &mut Input<'a>) -> Result<(Security, SecuritySpans, &'a [
     let len = MicLen::from_bits(scf.mic_len());
     let remaining = token::rest_len.parse_next(input)?;
     let Some(payload_len) = remaining.checked_sub(len.octets()) else {
-        return Err(Error::TooShort(wire::whole(input)));
+        return Err(Error::TooShort(codec::whole(input)));
     };
-    let payload_at = wire::at(input);
+    let payload_at = codec::at(input);
     let (payload, mic) = (token::take(payload_len), Mic::parser(len)).parse_next(input)?;
     let security = Security { encrypted: scf.encrypted(), key, counter, mic };
     let spans = SecuritySpans {
         scf: scf_at,
         counter: scf_at + 1..scf_at + 5,
         payload: payload_at..payload_at + payload_len,
-        mic: payload_at + payload_len..wire::at(input),
+        mic: payload_at + payload_len..codec::at(input),
     };
     Ok((security, spans, payload))
 }

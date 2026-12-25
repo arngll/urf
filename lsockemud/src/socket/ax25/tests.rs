@@ -10,10 +10,10 @@ use urf::ax25::wire::{
     Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
 };
 use urf::packet;
+use urf::packet::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
+use urf::packet::link::{Link, Medium};
+use urf::packet::wire::{Bounded, Settings, State as CircuitState};
 use urf::station::testing::id;
-use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
-use urf::wire::link::{Link, Medium};
-use urf::wire::{Bounded, Settings, State as CircuitState};
 use urf::{interface, port};
 
 use super::*;

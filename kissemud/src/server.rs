@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tracing::{debug, error, info, trace, warn};
-use urf::wire::monitor;
+use urf::monitor;
 
 use crate::config::{Mode, Port};
 use crate::packetd::{self, Circuit, Event, Outstanding, Paclen, Uplink};
@@ -169,7 +169,7 @@ struct Emulator {
     port: String,
     client: packetd::Client,
     paclen: Option<Paclen>,
-    hearing: mpsc::Sender<urf::types::ax25::Frame>,
+    hearing: mpsc::Sender<urf::monitor::Frame>,
     placing: mpsc::Sender<(u8, Result<Circuit, packetd::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     uplinks: HashMap<u8, Uplink>,
@@ -193,8 +193,8 @@ impl Emulator {
         let hearing = self.hearing.clone();
         self.monitoring = Some(tokio::spawn(async move {
             while let Some(event) = frames.next().await {
-                if let monitor::Event::Observed(observed) = event
-                    && let monitor::Frame::Ax25(seen) = observed.frame
+                if let monitor::wire::Event::Observed(observed) = event
+                    && let monitor::wire::Frame::Ax25(seen) = observed.frame
                     && hearing.send(seen.frame).await.is_err()
                 {
                     break;

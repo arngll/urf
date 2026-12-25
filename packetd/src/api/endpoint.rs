@@ -8,9 +8,9 @@ use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use urf::ax25;
-use urf::wire::Local;
-use urf::wire::calls::{ListenEvent, Ring, Ringing};
-use urf::wire::link::Port;
+use urf::packet::calls::{ListenEvent, Ring, Ringing};
+use urf::packet::link::Port;
+use urf::packet::wire::Local;
 
 use super::Number;
 use super::calls::Table;

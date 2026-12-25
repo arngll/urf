@@ -15,8 +15,8 @@ use protocol::{ClassifyError, LinkFrame};
 use urf::arngll;
 use urf::arngll::Address;
 use urf::ax25::codec::Addressed;
-use urf::types::ax25::Frame as Ax25Frame;
-use urf::wire::monitor::{
+use urf::monitor::Frame as Ax25Frame;
+use urf::monitor::wire::{
     ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, Kind, Observed, Seen, Station,
     Watched,
 };

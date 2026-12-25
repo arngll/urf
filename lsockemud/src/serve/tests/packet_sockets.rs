@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::types::ax25::Frame;
-use urf::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen};
+use urf::monitor::Frame;
+use urf::monitor::wire::{Event, Frame as Monitored, How, Observed, Seen};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;

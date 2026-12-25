@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use urf::wire::calls::Netrom;
+use urf::packet::calls::Netrom;
 
 use crate::packetd::frames::{between, netrom, unnumbered};
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};

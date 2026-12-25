@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-pub mod calls;
-pub mod link;
-pub mod monitor;
-pub mod status;
-
-mod frame;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +9,7 @@ use std::time::Duration;
 
 use packet_api::v1;
 
+use crate::packet::calls;
 use crate::station::Id;
 use crate::{ax25, netrom, port, rose, time};
 

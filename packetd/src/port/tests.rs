@@ -5,9 +5,9 @@ use protocol::ax25::state::Mod8Window;
 use std::collections::BTreeMap;
 
 use urf::arngll::testing::ham;
+use urf::packet::link::{Framing, Medium, Modulation, Port};
 use urf::station;
 use urf::station::testing::id;
-use urf::wire::link::{Framing, Medium, Modulation, Port};
 use urf_protocol::ax25::Pid;
 
 impl std::ops::Deref for Leaving {
@@ -53,9 +53,9 @@ impl Mac {
             digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
-            medium: crate::config::Medium::Radio(urf::wire::link::Mode {
-                modulation: urf::wire::link::Modulation::Afsk1200,
-                framing: urf::wire::link::Framing::Hdlc,
+            medium: crate::config::Medium::Radio(urf::packet::link::Mode {
+                modulation: urf::packet::link::Modulation::Afsk1200,
+                framing: urf::packet::link::Framing::Hdlc,
             }),
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),

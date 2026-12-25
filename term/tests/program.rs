@@ -6,12 +6,12 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use urf::packet::calls::HandedCall;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
     netrom_established, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
-use urf::wire::calls::HandedCall;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const TERMINAL: &[&str] = &["pty"];

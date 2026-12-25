@@ -5,8 +5,8 @@ use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
 use urf::ax25::codec;
 use urf::ax25::wire::{ClientPid, Received, Send, SendRaw};
+use urf::monitor::{Frame, Hop};
 use urf::station;
-use urf::types::ax25::{Frame, Hop};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::{

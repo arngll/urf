@@ -17,6 +17,6 @@ fn a_refusal_is_the_status_the_interface_gives_it() {
     ];
     for (refused, reason, code) in expected {
         let status = Status::from(refused);
-        assert_eq!((urf::wire::status::reason(&status), status.code()), (Some(reason), code));
+        assert_eq!((urf::packet::status::reason(&status), status.code()), (Some(reason), code));
     }
 }

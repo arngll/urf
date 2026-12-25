@@ -13,11 +13,11 @@ use tokio_stream::StreamExt;
 
 use super::protocols::{Calls, Events};
 use super::{Error, Gone, Held, ended, gone, over};
-use crate::wire::calls::{
+use crate::packet::calls::{
     self, Abort, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control,
     Response,
 };
-use crate::wire::{Found, Malformed, OptionRefused, Setting};
+use crate::packet::wire::{Found, Malformed, OptionRefused, Setting};
 
 const UP: usize = 8;
 const WRITES: usize = 4;

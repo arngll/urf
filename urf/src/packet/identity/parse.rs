@@ -15,11 +15,11 @@ use crate::kdl::schema::{
 use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
 use crate::netrom::Alias;
 use crate::netrom::routing::Quality;
+use crate::packet::link::Mode;
+use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
 use crate::station;
 use crate::station::wire::{NeighborOptions, OptionRefused, PortIdentity};
-use crate::wire::Bounded;
-use crate::wire::link::Mode;
 use crate::{arngll, port, rose};
 
 const NETROM_ROUTE: Key = with(

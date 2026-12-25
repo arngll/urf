@@ -4,7 +4,7 @@ use rax25_wire::{Family, Kind};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::ax25::wire::ClientPid;
-use urf::wire::calls;
+use urf::packet::calls;
 
 use super::*;
 use crate::circuit;

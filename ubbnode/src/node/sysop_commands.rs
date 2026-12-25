@@ -29,7 +29,7 @@ use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
 use async_trait::async_trait;
-use urf::wire::monitor::Event;
+use urf::monitor::wire::Event;
 
 /// The definitions of the sysop's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");

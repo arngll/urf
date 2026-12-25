@@ -6,7 +6,6 @@
 #[cfg(feature = "full")]
 pub mod abtp;
 pub mod aprs;
-pub mod ax25;
 pub mod circuit;
 pub mod convers;
 #[cfg(feature = "full")]

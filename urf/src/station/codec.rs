@@ -12,7 +12,7 @@ use bitfield_struct::bitfield;
 
 use winnow::error::{FromExternalError, ParserError};
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 use crate::station::{Callsign, Id, Ssid};
 
 // ---------------------------------------------------------------------------
@@ -24,10 +24,10 @@ use crate::station::{Callsign, Id, Ssid};
 /// node address are read with it.  The caller's error type `E` reports a
 /// short read, and is given what is wrong with the subfield as a
 /// [`DecodeError`].
-pub(crate) fn subfield<'a, E: wire::Error<'a, DecodeError>>(
+pub(crate) fn subfield<'a, E: codec::Error<'a, DecodeError>>(
     input: &mut Input<'a>,
 ) -> Result<(Callsign, SsidByte), E> {
-    let bytes: [u8; 7] = wire::array(input)?;
+    let bytes: [u8; 7] = codec::array(input)?;
     let mut call = [0u8; 6];
     let mut len = call.len();
     for (byte_index, (slot, &raw)) in call.iter_mut().zip(&bytes).enumerate() {
@@ -145,7 +145,7 @@ impl WireId {
     /// The subfield off the wire, and its extension bit, which is not
     /// stored: the frame's parser reads it to know whether another
     /// subfield follows.
-    pub fn parser<'a, E: wire::Error<'a, DecodeError>>(
+    pub fn parser<'a, E: codec::Error<'a, DecodeError>>(
         input: &mut Input<'a>,
     ) -> Result<(Self, bool), E> {
         let (call, sb) = subfield(input)?;

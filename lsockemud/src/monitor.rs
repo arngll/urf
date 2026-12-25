@@ -6,8 +6,9 @@ use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::mpsc;
 use urf::ax25::wire::SendRaw;
+use urf::monitor;
+use urf::monitor::wire::Observed;
 use urf::packet::Monitor;
-use urf::wire::monitor::{self, Observed};
 
 use crate::linux;
 use crate::pair::{Cookie, End, Offered};
@@ -23,7 +24,7 @@ pub(crate) struct Socket {
 
 enum Event {
     Asked(Option<Command>),
-    Watched(Option<monitor::Event>),
+    Watched(Option<monitor::wire::Event>),
     Closed(io::Result<()>),
 }
 
@@ -43,14 +44,16 @@ impl Socket {
             match event {
                 Event::Asked(Some(command)) => self.command(command).await,
                 Event::Asked(None) => return,
-                Event::Watched(Some(monitor::Event::Observed(observed))) => self.deliver(&observed),
-                Event::Watched(Some(monitor::Event::Dropped(count))) => {
+                Event::Watched(Some(monitor::wire::Event::Observed(observed))) => {
+                    self.deliver(&observed)
+                }
+                Event::Watched(Some(monitor::wire::Event::Dropped(count))) => {
                     tracing::info!(
                         "socket {}: packetd dropped {count} monitored frames",
                         self.cookie
                     );
                 }
-                Event::Watched(Some(monitor::Event::Heard(_))) => {}
+                Event::Watched(Some(monitor::wire::Event::Heard(_))) => {}
                 Event::Watched(None) => {
                     tracing::warn!("socket {}: packetd's monitor ended", self.cookie);
                     watching = None;
@@ -135,7 +138,7 @@ impl Socket {
     }
 }
 
-async fn next(watching: &mut Option<Monitor>) -> Option<monitor::Event> {
+async fn next(watching: &mut Option<Monitor>) -> Option<monitor::wire::Event> {
     match watching {
         Some(monitor) => monitor.next().await,
         None => std::future::pending().await,

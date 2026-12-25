@@ -12,12 +12,13 @@ use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
 use super::{Error, Gone, Handle, Held, ended, gone, over};
 use crate::netrom::Alias;
-use crate::station;
-use crate::wire::calls::{
+use crate::packet::calls::{
     Bind, Call, Cause, ConnectEvent, ConnectRequest, Dialed, Endpoint, Netrom, Outcome, Reject,
     Rose,
 };
-use crate::wire::{Found, Local, Settings, status};
+use crate::packet::status;
+use crate::packet::wire::{Found, Local, Settings};
+use crate::station;
 use crate::{netrom, rose};
 
 #[derive(Debug, Clone)]

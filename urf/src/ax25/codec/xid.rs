@@ -11,7 +11,7 @@ use winnow::error::{EmptyError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::codec::wire::Input;
+use crate::codec::Input;
 
 // Wire format constants.
 const FORMAT_IDENTIFIER: u8 = 0x82; // ISO 8885

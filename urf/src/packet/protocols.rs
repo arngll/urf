@@ -17,13 +17,13 @@ use tonic::transport::Channel;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Error;
-use crate::station::wire::{CLIENT_KEY, Client};
-use crate::wire::calls::{
+use crate::packet::calls::{
     Abort, Answer, AttachEvent, AttachRequest, Ax25, Bind, Bound, Circuit, CircuitStatus,
     ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject,
     Ringing, Rose, Value,
 };
-use crate::wire::{Malformed, Setting};
+use crate::packet::wire::{Malformed, Setting};
+use crate::station::wire::{CLIENT_KEY, Client};
 use crate::{arngll, ax25, netrom, rose};
 
 #[derive(Clone)]

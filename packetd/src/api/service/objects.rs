@@ -2,9 +2,9 @@
 
 use tonic::Status;
 use urf::arngll::wire::Arngll;
+use urf::packet::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
 use urf::rose::wire::SwitchedCall;
 use urf::station::wire::{Objects, ProtocolObjects};
-use urf::wire::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
 use urf::{arngll, ax25};
 
 use super::super::clients::Contact;

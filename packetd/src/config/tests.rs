@@ -5,8 +5,8 @@
 use super::*;
 
 use urf::arngll::testing::ham;
+use urf::packet::link::{Framing, Modulation};
 use urf::station::testing::id;
-use urf::wire::link::{Framing, Modulation};
 
 impl PortConfig {
     pub(crate) fn for_tests(name: &str) -> Self {

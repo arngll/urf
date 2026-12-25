@@ -7,11 +7,11 @@ use std::time::Duration;
 use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
 use urf::interface;
+use urf::packet::calls::Cause;
+use urf::packet::wire::{Bounded, Local};
 use urf::packet::{Calls, Closed, Error};
 use urf::station;
 use urf::station::codec::WireId;
-use urf::wire::calls::Cause;
-use urf::wire::{Bounded, Local};
 
 use crate::config::{Address, Addressing};
 

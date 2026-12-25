@@ -6,7 +6,7 @@ use winnow::binary;
 use winnow::error::ParserError;
 use winnow::prelude::*;
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 
 mod checksum;
 pub mod igmp;
@@ -52,7 +52,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     type Inner = Self;
 
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -80,10 +80,10 @@ pub fn parse(bytes: &[u8]) -> Result<Header, Error> {
     }
     let _service: u8 = binary::u8.parse_next(input)?;
     let length = binary::be_u16.parse_next(input)?;
-    let _fragment: [u8; 4] = wire::array(input)?;
+    let _fragment: [u8; 4] = codec::array(input)?;
     let _ttl: u8 = binary::u8.parse_next(input)?;
     let protocol = binary::u8.parse_next(input)?;
-    let _checksum: [u8; 2] = wire::array(input)?;
+    let _checksum: [u8; 2] = codec::array(input)?;
     let src = address(input)?;
     let dst = address(input)?;
     let header = usize::from(first & 0x0F) * 4;

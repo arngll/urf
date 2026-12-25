@@ -13,14 +13,14 @@ use urf::ax25::wire::Path;
 use urf::netrom::Alias;
 use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::netrom::wire::NeighborSettings;
+use urf::packet::link::{Framing, Mode, Modulation};
+use urf::packet::wire::Bounded;
 use urf::rose::MaxCalls;
 use urf::station::testing::id;
 use urf::station::wire::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
     PortIdentity, RouteRemove, Routes, Step,
 };
-use urf::wire::Bounded;
-use urf::wire::link::{Framing, Mode, Modulation};
 use urf::{ax25, netrom, port, rose};
 
 use super::plan::Clients;

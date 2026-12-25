@@ -8,9 +8,10 @@ use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot};
-use urf::packet::{self, Calls, Circuit, Closed, Dialing, Error, Gone, NotConnected, Step, Writer};
-use urf::wire::Settings;
-use urf::wire::calls;
+use urf::packet::wire::Settings;
+use urf::packet::{
+    self, Calls, Circuit, Closed, Dialing, Error, Gone, NotConnected, Step, Writer, calls,
+};
 
 use crate::linux::ax25::Control;
 use crate::linux::proc::NeighborNumbers;

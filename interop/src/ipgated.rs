@@ -7,11 +7,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use testkit::packetd::Bins;
 use urf::ax25;
+use urf::packet::calls::{Ax25, Bind};
+use urf::packet::wire::{Settings, Via};
 use urf::packet::{Arrival, Circuit, Endpoint, Handle, Received};
 use urf::port;
 use urf::station::testing::id;
-use urf::wire::calls::{Ax25, Bind};
-use urf::wire::{Settings, Via};
 
 const IN_NAMESPACE: &str = r#"
 "$1" "$2" >"$3" 2>&1 &

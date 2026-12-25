@@ -8,12 +8,12 @@ use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
 use urf::netrom::{Addresses, Alias};
+use urf::packet::link::Mode;
+use urf::packet::wire::Bounded;
 use urf::rose::wire::FarEnds;
 use urf::rose::{Address, MaxCalls, Prefix};
 use urf::station;
 use urf::station::wire::NeighborOptions;
-use urf::wire::Bounded;
-use urf::wire::link::Mode;
 
 use crate::port;
 

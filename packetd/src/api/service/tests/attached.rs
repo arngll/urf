@@ -2,12 +2,13 @@
 
 use tokio::sync::broadcast;
 use urf::dial::SocketPath;
+use urf::monitor;
+use urf::monitor::wire::{Event, Seen};
 use urf::packet::{Arrival, Dialing, Handle, Received};
 use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError, Sockets};
 use urf::session::{Destinations, Established, Info, Ringing, Router};
 use urf::transport::{Address, Endpoint, Protocol as Over};
 use urf::types::circuit::{Close, Received as Got};
-use urf::wire::monitor::{self, Event, Seen};
 
 use super::client::{Cable, soon};
 use super::*;
@@ -518,7 +519,9 @@ async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_
         }
     });
     let Event::Observed(observed) = seen.await else { panic!("a frame is seen") };
-    let monitor::Frame::Ax25(Seen { frame, .. }) = observed.frame else { panic!("an AX.25 frame") };
+    let monitor::wire::Frame::Ax25(Seen { frame, .. }) = observed.frame else {
+        panic!("an AX.25 frame")
+    };
     assert_eq!((frame.src, frame.dst), (id("N7LEM"), id("ID")));
     assert_eq!(frame.via.iter().map(|hop| hop.id).collect::<Vec<_>>(), [id("RELAY")]);
     assert_eq!((frame.pid, frame.info), (Some(Pid::NoLayer3), text));

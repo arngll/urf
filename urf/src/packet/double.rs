@@ -22,13 +22,13 @@ use tonic::transport::server::Router;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::handover::{self, MATCHED, Tie, Tied};
-use crate::rose::wire::{CallStatus, SwitchedCall};
-use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
-use crate::wire::State;
-use crate::wire::calls::{
+use crate::packet::calls::{
     Ax25, Circuit, CircuitStatus, Figures, HandedCall, Netrom, Protocol, Ring, Ringing, Rose,
 };
-use crate::wire::link::{Offers, Port};
+use crate::packet::link::{Offers, Port};
+use crate::packet::wire::State;
+use crate::rose::wire::{CallStatus, SwitchedCall};
+use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 use crate::{ax25, netrom, port};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -442,7 +442,8 @@ impl Recorded {
     }
 
     fn hand(&mut self, double: Double, asked: v1::HandRequest) -> Result<v1::HandReply, Status> {
-        let refused = |reason| crate::wire::status::refused(reason, "the call is not handed over");
+        let refused =
+            |reason| crate::packet::status::refused(reason, "the call is not handed over");
         self.hands.push(asked.clone());
         if let Some(reason) = self.hands_refused {
             return Err(refused(reason));
@@ -587,8 +588,10 @@ impl Recorded {
         figures: Figures,
     ) -> Result<CircuitStatus<P>, Status> {
         if self.line_at(&descriptor).is_none() {
-            let unknown =
-                crate::wire::status::refused(v1::ErrorReason::UnknownDescriptor, "no such circuit");
+            let unknown = crate::packet::status::refused(
+                v1::ErrorReason::UnknownDescriptor,
+                "no such circuit",
+            );
             return Err(unknown);
         }
         Ok(CircuitStatus {
@@ -629,7 +632,7 @@ impl Recorded {
             }
             None => (v1::ErrorReason::NotConfigured, "the station's identity names no such node"),
         };
-        Err(crate::wire::status::refused(reason, why))
+        Err(crate::packet::status::refused(reason, why))
     }
 
     fn refuses(&self, asked: &v1::BindRequest) -> bool {
@@ -728,7 +731,7 @@ impl Recorded {
         });
         if neighbors.len() == before {
             let refusal = "no such neighbor";
-            return Err(crate::wire::status::refused(v1::ErrorReason::NeighborNotFound, refusal));
+            return Err(crate::packet::status::refused(v1::ErrorReason::NeighborNotFound, refusal));
         }
         Ok(v1::NeighborRemoveReply {})
     }
@@ -776,14 +779,14 @@ impl Recorded {
         routes.rose.retain(|listed| !listed.same_as(&route));
         if routes.rose.len() == before {
             let refusal = "no such route";
-            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, refusal));
+            return Err(crate::packet::status::refused(v1::ErrorReason::RouteNotFound, refusal));
         }
         Ok(v1::RouteRemoveReply {})
     }
 
     fn configure(&mut self, asked: v1::ConfigureRequest) -> Result<v1::ConfigureReply, Status> {
         if let Some(why) = self.identity_refused {
-            return Err(crate::wire::status::refused(v1::ErrorReason::ProtocolNotOffered, why));
+            return Err(crate::packet::status::refused(v1::ErrorReason::ProtocolNotOffered, why));
         }
         self.identity = asked.identity.clone();
         self.configures.push(asked);
@@ -792,7 +795,7 @@ impl Recorded {
 
     fn route_stat(&mut self, _: v1::RouteStatRequest) -> Result<v1::RouteStatReply, Status> {
         if let Some(reason) = self.route_stat_refused_once.take() {
-            return Err(crate::wire::status::refused(reason, "no such client"));
+            return Err(crate::packet::status::refused(reason, "no such client"));
         }
         let routes = self.routes.clone().ok_or_else(|| Status::unimplemented("route_stat"))?;
         Ok(routes.into())
@@ -1028,7 +1031,11 @@ impl Recorder {
         }
     }
 
-    pub fn ends(&self, circuit: usize, cause: crate::wire::calls::Cause<crate::ax25::wire::Ended>) {
+    pub fn ends(
+        &self,
+        circuit: usize,
+        cause: crate::packet::calls::Cause<crate::ax25::wire::Ended>,
+    ) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
             recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
@@ -1040,7 +1047,7 @@ impl Recorder {
     pub fn netrom_ends(
         &self,
         circuit: usize,
-        cause: crate::wire::calls::Cause<crate::netrom::wire::Ended>,
+        cause: crate::packet::calls::Cause<crate::netrom::wire::Ended>,
     ) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
@@ -1053,7 +1060,7 @@ impl Recorder {
     pub fn rose_ends(
         &self,
         circuit: usize,
-        cause: crate::wire::calls::Cause<crate::rose::wire::Cleared>,
+        cause: crate::packet::calls::Cause<crate::rose::wire::Cleared>,
     ) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
@@ -1272,7 +1279,7 @@ impl Recorder {
         self.recorded().refuses_raw = true;
     }
 
-    pub fn observes(&self, event: crate::wire::monitor::Event) {
+    pub fn observes(&self, event: crate::monitor::wire::Event) {
         let event = v1::MonitorEvent::from(event);
         for watcher in &self.recorded().watchers {
             let _ = watcher.send(Ok(event.clone()));
@@ -1322,7 +1329,10 @@ impl Recorder {
         recorded.binds.push(asked.clone());
         recorded.at_the_stations_address(asked)?;
         if recorded.refuses(asked) {
-            return Err(crate::wire::status::refused(v1::ErrorReason::InUse, "the name is in use"));
+            return Err(crate::packet::status::refused(
+                v1::ErrorReason::InUse,
+                "the name is in use",
+            ));
         }
         Ok(v1::Bound { protocol: Some(recorded.bound(asked)) })
     }
@@ -1338,13 +1348,13 @@ impl Recorder {
         let mut recorded = self.recorded();
         recorded.sent.push(asked.clone());
         if !recorded.routes(asked) {
-            return Err(crate::wire::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
+            return Err(crate::packet::status::refused(v1::ErrorReason::RouteNotFound, "no route"));
         }
         if recorded.refuses_raw
             && matches!(asked.packet, Some(v1::send_pkt_request::Packet::Ax25Raw(_)))
         {
             let refusal = "the frame's source is not bound";
-            return Err(crate::wire::status::refused(v1::ErrorReason::SourceNotBound, refusal));
+            return Err(crate::packet::status::refused(v1::ErrorReason::SourceNotBound, refusal));
         }
         let sent = match asked.packet {
             Some(v1::send_pkt_request::Packet::Netrom(_)) => {
@@ -1505,7 +1515,7 @@ impl Packet for Double {
         let registered = match request.extensions().get::<Tie<v1::RegisterReply>>() {
             Some(tie) => tie.take().ok_or_else(|| {
                 let refusal = "the connection has registered its client";
-                crate::wire::status::refused(v1::ErrorReason::AlreadyOpen, refusal)
+                crate::packet::status::refused(v1::ErrorReason::AlreadyOpen, refusal)
             })?,
             None => registered(),
         };
@@ -1698,7 +1708,7 @@ impl Control for Double {
             self.recording.as_ref().and_then(|recorder| recorder.recorded().serve_clients_refused);
         if let Some(reason) = refused {
             let why = "the configuration names no socket for clients";
-            return Err(crate::wire::status::refused(reason, why));
+            return Err(crate::packet::status::refused(reason, why));
         }
         Ok(Response::new(v1::ServeClientsReply { already_served: false }))
     }

@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use urf::monitor::{Frame, Hop};
 use urf::packet::Received;
 use urf::station;
-use urf::types::ax25::{Frame, Hop};
 use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
 
 use interop::lsockemud as support;

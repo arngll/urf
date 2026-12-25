@@ -8,10 +8,10 @@ use bytes::Bytes;
 use packet_api::v1;
 use urf::netrom;
 use urf::netrom::wire::{ClientFamily, Families};
+use urf::packet::calls::{Bind, Netrom};
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::wire::calls::{Bind, Netrom};
 
 use super::*;
 

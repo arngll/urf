@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use urf::wire::calls::Ax25;
+use urf::packet::calls::Ax25;
 
 use crate::packetd::frames::{Sent, between, sent, texts, unnumbered};
 use crate::packetd::station::{CALL, GuestAndPacketd, PORT};

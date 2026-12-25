@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use packet_api::v1;
 
-use super::{Malformed, known, port_name, wires};
+use super::wire::{Malformed, known, port_name, wires};
 use crate::arngll::Protocol;
 use crate::port;
 

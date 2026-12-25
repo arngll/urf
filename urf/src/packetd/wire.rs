@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use super::calls::Carries;
 use crate::netrom::routing;
+use crate::packet::calls::CircuitStatus;
+use crate::packet::link::Port;
 use crate::port;
 use crate::station::wire::{NeighborStatus, Objects, Routes};
 use crate::transport::{self, CircuitId};
-use crate::wire::calls::CircuitStatus;
-use crate::wire::link::Port;
 
 pub(super) fn offered(ports: Vec<Port>) -> BTreeMap<port::Num, transport::Port> {
     ports

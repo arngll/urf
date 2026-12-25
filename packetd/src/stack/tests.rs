@@ -191,7 +191,7 @@ fn call_to_vk2aaa() -> router::Call {
         from: None,
         user: id("N7LEM"),
         through: None,
-        settings: urf::wire::Settings::default(),
+        settings: urf::packet::wire::Settings::default(),
     }
 }
 
@@ -284,7 +284,7 @@ fn a_neighbor_whose_netrom_settings_are_taken_away_is_no_static_route() {
 
 #[test]
 fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
-    use urf::wire::link::{Framing, Mode, Modulation};
+    use urf::packet::link::{Framing, Mode, Modulation};
     let station = station();
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
     let path = urf::ax25::wire::Path::new(vec![id("K1ABC")]).unwrap();
@@ -361,7 +361,7 @@ fn rose_has_taken_every_command(station: &Station) {
 fn route_through(neighbor: &str) -> RoseRoute {
     RoseRoute {
         prefix: urf::rose::Address::parse_str("5050000000").expect("an address"),
-        digits: urf::wire::Bounded::new(4).expect("a mask"),
+        digits: urf::packet::wire::Bounded::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
     }
@@ -467,7 +467,7 @@ fn dial_5050(station: &Station) -> session::Session {
         destination: address("5050123456"),
         called: Some(id("VK2DOT")),
         via: rose::wire::Digipeaters::DIRECT,
-        options: urf::wire::Settings::default(),
+        options: urf::packet::wire::Settings::default(),
         user_data: Default::default(),
     };
     station.stack.rose().expect("ROSE is running").connect(from, dial).expect("a call")

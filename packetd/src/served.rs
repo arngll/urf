@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 
-use urf::wire::Settings;
+use urf::packet::wire::Settings;
 
 use crate::session::{
     self, Asked, Attachment, Clear, Figures, Received, Request, RoseCall, Sending, Session,

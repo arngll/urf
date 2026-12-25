@@ -7,12 +7,12 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use urf::circuit::{Sender, tty};
+use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
 use urf::stationd::Socket;
 use urf::stationd::lookup::Service;
 use urf::transport::Protocol;
-use urf::wire::monitor::Event;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{Seat, Told};
 

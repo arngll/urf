@@ -187,7 +187,7 @@ async fn a_call_accepted_too_late_says_why_it_was_over() {
     let mut holding: Holding<u8, &str, ()> = Holding::default();
     let held = holding.hold(1, "one");
     holding.abandon(1, session::Closed::Timeout);
-    let late = tokio::spawn(held.accept(urf::wire::Settings::default()));
+    let late = tokio::spawn(held.accept(urf::packet::wire::Settings::default()));
     while holding.next().is_none() && !late.is_finished() {
         tokio::task::yield_now().await;
     }

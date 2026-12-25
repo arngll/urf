@@ -9,10 +9,10 @@ use packet_api::v1;
 use urf::arp::{Operation, Packet};
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
+use urf::packet::calls::{Ax25, Bind};
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::port;
 use urf::station::testing::id;
-use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
 use crate::config::{self, Mode, Neighbor, Path};
@@ -188,9 +188,9 @@ async fn an_ipv6_packet_from_the_device_is_dropped_as_not_ipv4() {
 #[tokio::test]
 async fn a_port_change_is_heard() {
     let (mut side, recorder) = side().await;
-    let port = urf::wire::link::Port {
+    let port = urf::packet::link::Port {
         name: vhf(),
-        offers: urf::wire::link::Offers::Wire,
+        offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 128,
         arngll_protocol: None,
@@ -231,9 +231,9 @@ fn established(remote: &str, largest_packet: u32) -> ax25::wire::Established {
             compression: false,
         },
         largest_packet,
-        link: urf::wire::link::Link {
+        link: urf::packet::link::Link {
             port: vhf(),
-            medium: urf::wire::link::Medium::Wire,
+            medium: urf::packet::link::Medium::Wire,
             bit_rate: 1200,
             largest_frame: 256,
         },
@@ -260,8 +260,8 @@ async fn until<T>(what: impl Fn() -> Option<T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), polled).await.expect("in time")
 }
 
-fn ip_option() -> urf::wire::Settings<ax25::wire::Setting> {
-    urf::wire::Settings::new(vec![ax25::wire::Setting::Pid(ClientPid::IP)]).unwrap()
+fn ip_option() -> urf::packet::wire::Settings<ax25::wire::Setting> {
+    urf::packet::wire::Settings::new(vec![ax25::wire::Setting::Pid(ClientPid::IP)]).unwrap()
 }
 
 #[tokio::test]

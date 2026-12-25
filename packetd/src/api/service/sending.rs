@@ -7,9 +7,10 @@ use packet_api::v1::{self, ErrorReason};
 use protocol::arngll::{Direction, FrameInfo};
 use tonic::Status;
 use urf::arngll::Protocol;
+use urf::packet::link::Mode;
+use urf::packet::status;
+use urf::packet::wire::Malformed;
 use urf::station;
-use urf::wire::link::Mode;
-use urf::wire::{Malformed, status};
 use urf::{arngll, ax25, netrom};
 use urf_protocol::ax25::Pid;
 
@@ -68,12 +69,7 @@ impl Service {
         Ok(v1::ax25::Sent {})
     }
 
-    fn holds_source(
-        &self,
-        client: Number,
-        port: port::Num,
-        frame: &urf::types::ax25::Frame,
-    ) -> bool {
+    fn holds_source(&self, client: Number, port: port::Num, frame: &urf::monitor::Frame) -> bool {
         let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
         let lists = frame.pid.map_or(Lists::Nothing, |pid| Lists::Pid(pid.into()));
         let bound = |station: station::Id| Name::Ax25 { port, station: station.into(), lists };

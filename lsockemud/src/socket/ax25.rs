@@ -8,9 +8,9 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::ax25::wire::{self, Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::packet;
+use urf::packet::calls::{Ax25, Bind, CircuitStatus, Never};
+use urf::packet::wire::{Conflict, Settings};
 use urf::station;
-use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
-use urf::wire::{Conflict, Settings};
 use urf::{interface, port};
 
 use crate::associations::Association;

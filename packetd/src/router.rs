@@ -59,8 +59,8 @@ use urf::netrom::codec::nodes::Nodes;
 use urf::netrom::routing::{Obsolescence, Quality};
 use urf::netrom::wire::{OptionName, Setting};
 use urf::netrom::{self, Alias};
+use urf::packet::wire::{Bounded, Settings};
 use urf::station;
-use urf::wire::{Bounded, Settings};
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 

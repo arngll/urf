@@ -11,7 +11,7 @@ use winnow::prelude::*;
 use winnow::token;
 
 use super::header::{Error, NetworkHeader, TransportHeader};
-use crate::codec::wire::Input;
+use crate::codec::Input;
 
 /// A NET/ROM frame, split at 15 + 5 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]

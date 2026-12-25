@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use tonic::Streaming;
 
 use super::{Error, Handle, retrying};
-use crate::wire::monitor::{Event, Watch};
+use crate::monitor::wire::{Event, Watch};
 
 const EVENTS: usize = 64;
 

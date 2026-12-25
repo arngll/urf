@@ -27,8 +27,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info};
+use urf::packet::wire::{Bounded, Setting, Settings};
 use urf::station;
-use urf::wire::{Bounded, Setting, Settings};
 use urf::{ax25, netrom, rose};
 
 use crate::listener::{Incoming, Listeners, NotTaken};

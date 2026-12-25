@@ -5,9 +5,9 @@ use std::time::Duration;
 use testkit::packetd::Packetd;
 use testkit::process::{ChildGuard, spawn_with};
 use testkit::write_file;
+use urf::packet::calls::Rose as RoseCalls;
 use urf::rose;
 use urf::station;
-use urf::wire::calls::Rose as RoseCalls;
 
 use interop::lsockemud as support;
 use support::{AXPORTS, Caller, FAR_X121, Listener, NEAR_X121, NRPORTS, PATIENCE, RSPORTS, x121};

@@ -162,7 +162,7 @@ fn packetd(
     sc: &urf::config::Config,
     sockets: urf::packetd::Sockets,
     destinations: &Destinations<ttylink::Port>,
-    monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
+    monitor: &tokio::sync::broadcast::Sender<urf::monitor::wire::Event>,
 ) -> urf::packetd::Protocol {
     let listeners = urf::packetd::Listeners::new(sc, destinations);
     let identity = urf::packetd::identity(sc, &listeners);
@@ -234,7 +234,7 @@ struct Starting<'a> {
     config_path: PathBuf,
     mheard: urf::store::mheard::Handle,
     destinations: Destinations<ttylink::Port>,
-    monitor: &'a tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
+    monitor: &'a tokio::sync::broadcast::Sender<urf::monitor::wire::Event>,
     packetd: Option<Arc<urf::packetd::Protocol>>,
     clients_of_packetd: Vec<Program>,
     certificate: Option<TlsConfig>,

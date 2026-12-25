@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use urf::packet::wire::Bounded;
 use urf::rose::Address;
 use urf::rose::codec::packet::Lci;
 use urf::station::testing::id;
-use urf::wire::Bounded;
 
 use super::*;
 use crate::port::loopback_link;

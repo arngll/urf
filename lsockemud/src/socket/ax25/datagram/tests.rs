@@ -6,8 +6,8 @@ use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
 use urf::ax25::wire::{ClientPid, Path, Received, Send, SendRaw};
+use urf::monitor::{Frame, Hop};
 use urf::station::testing::id;
-use urf::types::ax25::{Frame, Hop};
 use urf::{interface, port};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 

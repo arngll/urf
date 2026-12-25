@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use tonic::{Request, Response, Status};
+use urf::packet::wire::moment;
 use urf::service::well_formed;
-use urf::wire::moment;
 use user_api::v1;
 use userd_client::wire;
 

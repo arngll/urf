@@ -78,7 +78,7 @@ fn added(neighbor: Neighbor) -> v1::NeighborAddRequest {
 fn route_to_far() -> Route {
     Route {
         prefix: Address::from_bytes(FAR).unwrap(),
-        digits: urf::wire::Bounded::new(6).unwrap(),
+        digits: urf::packet::wire::Bounded::new(6).unwrap(),
         neighbor: id("G4KLX"),
         port: vhf(),
     }

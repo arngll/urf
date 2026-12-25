@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use testkit::wait::polled;
+use urf::monitor::Frame;
 use urf::station;
-use urf::types::ax25::Frame;
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use interop::lsockemud as support;

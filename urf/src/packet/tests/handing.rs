@@ -11,17 +11,17 @@ use packet_api::v1::packet_client::PacketClient;
 
 use super::{netrom_calls, rose_calls};
 use crate::dial::SocketPath;
+use crate::packet::calls::{Ax25, Bind, Netrom, Rose};
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, netrom_caller, rose_caller, rose_established,
 };
 use crate::packet::double::{self, Double, Recorder};
+use crate::packet::wire::Settings;
 use crate::packet::{
     Arrival, Calls, DescriptorSocket, Endpoint, Error, Gone, Handed, Handle, NotConnected,
-    Received, Rung,
+    Received, Rung, status,
 };
 use crate::station::testing::id;
-use crate::wire::calls::{Ax25, Bind, Netrom, Rose};
-use crate::wire::{Settings, status};
 use crate::{ax25, netrom, rose};
 
 const WAIT: Duration = Duration::from_secs(5);

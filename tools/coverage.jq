@@ -69,7 +69,9 @@ def complete_trees:
    "urf/src/ip.rs",
    "urf/src/arp.rs",
    "urf/src/crypto.rs",
-   "urf/src/crypto/srp.rs"];
+   "urf/src/crypto/srp.rs",
+   "urf/src/monitor.rs",
+   "urf/src/monitor/testing.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;

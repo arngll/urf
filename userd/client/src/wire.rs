@@ -2,13 +2,13 @@
 
 use jiff::Timestamp;
 use urf::calls;
+use urf::packet::wire::{Malformed, moment};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
 use urf::types::message;
 use urf::types::user::{Change, Known, Profile, Query, Said, Source};
 use urf::types::wp::{Record, Type, UpdateInfo};
-use urf::wire::{Malformed, moment};
 use user_api::v1;
 
 use crate::auth::{Challenge, Flags, Keyed, Login, Proven, Refused, Role, Token};

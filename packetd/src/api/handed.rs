@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
 use urf::handover::{self, Tied};
-use urf::wire::calls::HandedCall;
+use urf::packet::calls::HandedCall;
 
 use super::clients::Registration;
 use super::service::Service;

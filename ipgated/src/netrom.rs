@@ -5,9 +5,9 @@ use packet_api::v1::ErrorReason;
 use tokio::sync::watch;
 use urf::netrom;
 use urf::netrom::wire::{ClientFamily, DATAGRAM_MOST, Families};
+use urf::packet::calls::{Bind, Netrom};
 use urf::packet::{Arrival, Endpoint, Handle};
 use urf::station;
-use urf::wire::calls::{Bind, Netrom};
 
 const IPV4: u8 = 4;
 

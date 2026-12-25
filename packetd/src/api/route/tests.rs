@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use urf::packet::link::{self, Framing, Modulation, Offers};
+use urf::packet::wire::{Settings, Via};
 use urf::station::testing::id;
 use urf::station::wire::NeighborOptions;
-use urf::wire::link::{self, Framing, Modulation, Offers};
-use urf::wire::{Settings, Via};
 
 use super::*;
 

@@ -25,11 +25,11 @@ use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
 use urf::ax25;
 use urf::ax25::wire::{Setting, Workaround};
+use urf::monitor::wire::{How, Observed};
+use urf::packet::link::{Mode, Reception};
+use urf::packet::wire::Settings;
 use urf::station;
 use urf::station::wire::Step;
-use urf::wire::Settings;
-use urf::wire::link::{Mode, Reception};
-use urf::wire::monitor::{How, Observed};
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -1163,7 +1163,7 @@ impl Handle {
             .collect()
     }
 
-    pub(crate) fn link_on(&self, beneath: Beneath) -> urf::wire::link::Link {
+    pub(crate) fn link_on(&self, beneath: Beneath) -> urf::packet::link::Link {
         let (port, mode) = match beneath {
             Beneath::Port(port, mode) => (port, mode),
             Beneath::Neighbor(key) => (key.port, self.mode_of(&key)),
@@ -1183,7 +1183,7 @@ impl Handle {
         self.tell_of(port, self.mac(port).and_then(|mac| mac.announcements_lapse(now)));
     }
 
-    fn tell_of(&self, port: port::Num, changed: Option<urf::wire::link::Port>) {
+    fn tell_of(&self, port: port::Num, changed: Option<urf::packet::link::Port>) {
         if let Some(changed) = changed {
             self.listeners().port_changed(port, &changed);
         }
@@ -1622,7 +1622,7 @@ impl Handle {
         ui: &urf::ax25::codec::Ui,
         reception: Option<Reception>,
     ) -> urf::ax25::wire::Received {
-        let hop = |(id, repeated)| urf::types::ax25::Hop { id, repeated };
+        let hop = |(id, repeated)| urf::monitor::Hop { id, repeated };
         urf::ax25::wire::Received {
             port: self.shared.ports[&port].name().clone(),
             at: jiff::Timestamp::now(),

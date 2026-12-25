@@ -5,12 +5,12 @@ use std::net::Ipv4Addr;
 
 use crate::arngll::{Address, HamAddr};
 use crate::station::codec::{DecodeError, WireId};
-use crate::station::{self, Id};
 use winnow::binary;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
+use crate::station::{self, Id};
 
 const AX25: u16 = 3;
 const HARDWARE: u8 = 7;
@@ -87,7 +87,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     type Inner = Self;
 
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -101,7 +101,7 @@ impl<'a> FromExternalError<Input<'a>, DecodeError> for Error {
     }
 }
 
-fn station<'a, E: wire::Error<'a, DecodeError>>(input: &mut Input<'a>) -> Result<Id, E> {
+fn station<'a, E: codec::Error<'a, DecodeError>>(input: &mut Input<'a>) -> Result<Id, E> {
     WireId::parser(input).map(|(wire, _)| wire.id)
 }
 
@@ -110,7 +110,7 @@ fn address(input: &mut Input<'_>) -> Result<Ipv4Addr, Error> {
 }
 
 fn target(input: &mut Input<'_>) -> Result<Option<Id>, Error> {
-    let bytes: [u8; 7] = wire::array(input)?;
+    let bytes: [u8; 7] = codec::array(input)?;
     Ok(station::<DecodeError>(&mut Input::new(bytes.as_slice())).ok())
 }
 
@@ -140,9 +140,9 @@ pub fn parse_ethernet(bytes: &[u8]) -> Result<Packet<[u8; 6]>, Error> {
     let input = &mut Input::new(bytes);
     header(input, ETHERNET, IPV4, MAC)?;
     let operation = binary::be_u16.parse_next(input)?;
-    let sender_hardware: [u8; MAC as usize] = wire::array(input)?;
+    let sender_hardware: [u8; MAC as usize] = codec::array(input)?;
     let sender = address(input)?;
-    let target_hardware: [u8; MAC as usize] = wire::array(input)?;
+    let target_hardware: [u8; MAC as usize] = codec::array(input)?;
     let target = address(input)?;
     let target_hardware = (target_hardware != [0; MAC as usize]).then_some(target_hardware);
     Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
@@ -163,7 +163,7 @@ pub fn encode_ethernet(packet: &Packet<[u8; 6]>) -> Vec<u8> {
 }
 
 fn ham(input: &mut Input<'_>) -> Result<Option<Address>, Error> {
-    let bytes: [u8; HAM as usize] = wire::array(input)?;
+    let bytes: [u8; HAM as usize] = codec::array(input)?;
     Ok(HamAddr::parse(&bytes).ok().and_then(Address::of))
 }
 

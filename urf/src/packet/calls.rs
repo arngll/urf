@@ -9,7 +9,7 @@ use packet_api::v1;
 pub use urf_protocol::seq::SequenceNumbers;
 
 use super::link::Port;
-use super::{
+use super::wire::{
     Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, duration, length, moment,
     octet, optional, required, span,
 };

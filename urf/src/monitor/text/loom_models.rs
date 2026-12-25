@@ -3,8 +3,8 @@
 use tokio_util::sync::CancellationToken;
 
 use super::{Capture, DecodedFrame, MonitorLog};
+use crate::monitor::wire::Direction;
 use crate::port;
-use crate::wire::monitor::Direction;
 
 fn frame(n: usize) -> DecodedFrame {
     DecodedFrame {

@@ -8,14 +8,14 @@ use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use urf::ax25::wire::NeighborLinked;
 use urf::packet;
+use urf::packet::calls::{self, Bind, CircuitStatus, Never, Rose};
+use urf::packet::wire::{Conflict, Settings};
 use urf::rose::wire::{
     self, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters, Party,
     Requested, Setting, Station, UserData,
 };
 use urf::station;
 use urf::station::wire::Identity;
-use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
-use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;
 use crate::config::{self, Address};
@@ -516,7 +516,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn not_connected(&mut self, why: &packet::NotConnected<Rose>, asker: Asker) -> ConnectOutcome {
-        if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why
+        if let packet::NotConnected::Failed(urf::packet::calls::Cause::Protocol(cleared)) = why
             && !cleared.neighbor_out_of_order()
         {
             self.cleared(cleared);

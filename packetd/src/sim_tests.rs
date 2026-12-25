@@ -732,7 +732,7 @@ impl Run {
                     from: None,
                     user: n7lem,
                     through: None,
-                    settings: urf::wire::Settings::default(),
+                    settings: urf::packet::wire::Settings::default(),
                 };
                 netrom.connect(call).expect("the router runs").0
             }
@@ -741,7 +741,7 @@ impl Run {
                     destination: x121("NJ7P"),
                     called: Some(nj7p),
                     via: urf::rose::wire::Digipeaters::DIRECT,
-                    options: urf::wire::Settings::default(),
+                    options: urf::packet::wire::Settings::default(),
                     user_data: Default::default(),
                 };
                 let from = urf::rose::wire::Station { address: x121("N7LEM"), ax25: n7lem };

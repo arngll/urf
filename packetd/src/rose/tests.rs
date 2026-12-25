@@ -146,7 +146,7 @@ fn dial(to: &str, called: station::Id) -> Dial {
         destination: address(to),
         called: Some(called),
         via: urf::rose::wire::Digipeaters::DIRECT,
-        options: urf::wire::Settings::default(),
+        options: urf::packet::wire::Settings::default(),
         user_data: Default::default(),
     }
 }
@@ -2725,16 +2725,16 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     assert_eq!(told(&mut reader), vec![linked(via)]);
 }
 
-fn asked_for() -> urf::wire::Settings<Setting> {
+fn asked_for() -> urf::packet::wire::Settings<Setting> {
     let settings = vec![
         Setting::T1(Duration::from_secs(10)),
         Setting::T2(Duration::from_secs(20)),
         Setting::T3(Duration::from_secs(30)),
         Setting::Idle(Some(Duration::from_secs(60))),
-        Setting::Paclen(urf::wire::Bounded::new(4).unwrap()),
+        Setting::Paclen(urf::packet::wire::Bounded::new(4).unwrap()),
         Setting::HoldBack(Duration::from_secs(7)),
     ];
-    urf::wire::Settings::new(settings).unwrap()
+    urf::packet::wire::Settings::new(settings).unwrap()
 }
 
 fn dialed(rose: &mut super::Rose, dial: Dial) -> (crate::session::Reader, crate::session::Writer) {
@@ -2874,7 +2874,7 @@ fn a_call_is_run_by_the_options_it_is_asked_for_with() {
         ..usual
     };
     assert_eq!(super::tuned(usual, &asked_for()), expected);
-    let long = Setting::Paclen(urf::wire::Bounded::new(1000).unwrap());
+    let long = Setting::Paclen(urf::packet::wire::Bounded::new(1000).unwrap());
     let raised =
         protocol::rose::state::Params { paclen: NonZeroUsize::new(1000).unwrap(), ..usual };
     assert_eq!(super::tuned(usual, &[long]), raised);
@@ -3058,7 +3058,7 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
     let (_reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let secs = Duration::from_secs;
-    let paclen = |n| Setting::Paclen(urf::wire::Bounded::new(n).unwrap());
+    let paclen = |n| Setting::Paclen(urf::packet::wire::Bounded::new(n).unwrap());
     for (asked, in_effect) in [
         (Setting::T2(secs(20)), Setting::T2(secs(20))),
         (Setting::T3(secs(30)), Setting::T3(secs(30))),
@@ -3068,7 +3068,7 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
         (paclen(1000), paclen(1000)),
         (paclen(32_639), paclen(32_639)),
     ] {
-        let name = urf::wire::Setting::name(&asked);
+        let name = urf::packet::wire::Setting::name(&asked);
         for ask in [Ask::Set(asked), Ask::Get(name)] {
             let (tuning, mut replied) = Tuning::new(ask);
             let now = rose.now;
@@ -3080,7 +3080,7 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
 
 #[test]
 fn a_session_is_given_the_figures_of_its_call() {
-    use urf::wire::calls::SequenceNumbers;
+    use urf::packet::calls::SequenceNumbers;
 
     use crate::session::{Figures, Frames, Request, Sending};
     let nr = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
@@ -3267,11 +3267,11 @@ fn data_of(ns: u8, more: bool, data: bytes::Bytes) -> PacketBody {
 }
 
 fn paclen(n: u32) -> Setting {
-    Setting::Paclen(urf::wire::Bounded::new(n).unwrap())
+    Setting::Paclen(urf::packet::wire::Bounded::new(n).unwrap())
 }
 
 fn accepted_call_with(rose: &mut super::Rose, r: &Neighbor, options: Vec<Setting>) {
-    let options = urf::wire::Settings::new(options).unwrap();
+    let options = urf::packet::wire::Settings::new(options).unwrap();
     let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
     let (_reader, _writer) = dialed(rose, call);
     let _ = r.heard();
@@ -3334,7 +3334,8 @@ fn the_configured_paclen_is_an_answered_calls_when_its_client_sets_none() {
     };
     let (neighbored, held) = Neighbored::call_held_with(long);
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let session = runtime.block_on(held.accept(urf::wire::Settings::default())).expect("accepted");
+    let session =
+        runtime.block_on(held.accept(urf::packet::wire::Settings::default())).expect("accepted");
     assert_eq!(
         neighbored.vk2dot.next_heard(),
         Packet { lci: lci(1), body: PacketBody::CallAccepted }
@@ -3502,7 +3503,7 @@ fn link_reports(rose: &mut super::Rose, r: &Neighbor, segments: bool, n1: u16) {
 }
 
 fn accepted_over_vhf(rose: &mut super::Rose, r: &Neighbor, asked: u32) -> AcceptedOverVhf {
-    let options = urf::wire::Settings::new(vec![paclen(asked)]).unwrap();
+    let options = urf::packet::wire::Settings::new(vec![paclen(asked)]).unwrap();
     let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
     let (mut reader, _writer) = dialed(rose, call);
     let _ = r.heard();
@@ -4155,7 +4156,8 @@ fn answered(
     (neighbored, held): (Neighbored, crate::served::Held<Setting>),
 ) -> (Neighbored, crate::session::Session) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let session = runtime.block_on(held.accept(urf::wire::Settings::default())).expect("accepted");
+    let session =
+        runtime.block_on(held.accept(urf::packet::wire::Settings::default())).expect("accepted");
     assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), PacketBody::CallAccepted));
     (neighbored, session)
 }
@@ -4335,7 +4337,7 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
         ..NeighborOptions::default()
     });
     let call = Dial {
-        options: urf::wire::Settings::new(vec![paclen(1000)]).unwrap(),
+        options: urf::packet::wire::Settings::new(vec![paclen(1000)]).unwrap(),
         ..dial(THERE, id("VK2DOT"))
     };
     let (mut reader, _writer) = dialed(&mut rose, call);

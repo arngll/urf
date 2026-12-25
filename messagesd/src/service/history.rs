@@ -3,7 +3,7 @@
 use messages_api::v1;
 use messagesd_client::wire;
 use tonic::{Request, Response, Status};
-use urf::wire::Malformed;
+use urf::packet::wire::Malformed;
 
 use super::{asked, well_formed};
 use crate::store::hadr::Handle;

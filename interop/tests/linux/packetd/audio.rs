@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::wire::calls::Ax25;
+use urf::packet::calls::Ax25;
 
 use crate::packetd::frames::{Sent, described, sent};
 use crate::packetd::station::{CALL, DIREWOLF_PORT, GuestAndPacketd, PORT};

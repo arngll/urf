@@ -5,9 +5,9 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::interface;
+use urf::monitor::Frame;
+use urf::monitor::wire::Direction;
 use urf::station::testing::id;
-use urf::types::ax25::Frame;
-use urf::wire::monitor::Direction;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };

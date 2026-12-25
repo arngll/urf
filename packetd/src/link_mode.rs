@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::link::{Framing, Mode, Modulation, Reception};
+use urf::packet::link::{Framing, Mode, Modulation, Reception};
 
 fn modulation(modulation: Modulation) -> modem_api::Modulation {
     match modulation {

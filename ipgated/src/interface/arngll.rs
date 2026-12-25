@@ -9,7 +9,7 @@ use urf::arngll::Address;
 use urf::arngll::wire::Destination;
 use urf::ip::Membership;
 use urf::packet::Handle;
-use urf::wire::link::Port;
+use urf::packet::link::Port;
 
 use super::{Carry, Services, Version, Why, addresses};
 use crate::arngll::{self, Carried, Heard, Refused, Side, Under};

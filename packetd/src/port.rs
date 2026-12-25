@@ -10,10 +10,10 @@ use protocol::ax25::state::NegotiatedParams;
 use protocol::ax25::{n_n, preempt};
 use urf::arngll::HamAddr;
 use urf::ax25::wire::Path;
+use urf::packet::link::{Mode, Offers};
 use urf::rose::MaxCalls;
 use urf::station;
 use urf::station::wire::NeighborOptions;
-use urf::wire::link::{Mode, Offers};
 use urf::{ax25, rose};
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
@@ -58,18 +58,18 @@ pub(crate) struct Description {
     pub(crate) channel: crate::config::ChannelName,
 }
 
-pub(crate) fn loopback_link() -> urf::wire::link::Link {
-    urf::wire::link::Link {
+pub(crate) fn loopback_link() -> urf::packet::link::Link {
+    urf::packet::link::Link {
         port: Name::local(),
-        medium: urf::wire::link::Medium::Wire,
+        medium: urf::packet::link::Medium::Wire,
         bit_rate: 0,
         largest_frame: u32::from(u16::MAX),
     }
 }
 
-pub(crate) fn loopback() -> urf::wire::link::Port {
-    let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = loopback_link();
-    urf::wire::link::Port {
+pub(crate) fn loopback() -> urf::packet::link::Port {
+    let urf::packet::link::Link { port, bit_rate, largest_frame, .. } = loopback_link();
+    urf::packet::link::Port {
         name: port,
         offers: Offers::Wire,
         bit_rate,
@@ -462,14 +462,14 @@ impl Mac {
         Some(given.or(configured).unwrap_or(default))
     }
 
-    fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::wire::link::Port> {
+    fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::packet::link::Port> {
         let before = self.described();
         change(self);
         let now = self.described();
         (now != before).then_some(now)
     }
 
-    pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::wire::link::Port> {
+    pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::packet::link::Port> {
         self.changing(|mac| {
             *mac.modem_lists.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
         })
@@ -480,7 +480,7 @@ impl Mac {
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
         now: Instant,
-    ) -> Option<urf::wire::link::Port> {
+    ) -> Option<urf::packet::link::Port> {
         use protocol::arngll::beacon::{Beacon, Param};
         let trusted = self.security.is_none() || info.security().is_some();
         if !trusted || !self.beacons.on_our_network(info) {
@@ -494,7 +494,7 @@ impl Mac {
         self.changing(|mac| mac.announced().heard(info.src(), mtu, now))
     }
 
-    pub(crate) fn announcements_lapse(&self, now: Instant) -> Option<urf::wire::link::Port> {
+    pub(crate) fn announcements_lapse(&self, now: Instant) -> Option<urf::packet::link::Port> {
         self.changing(|mac| mac.announced().lapse(now))
     }
 
@@ -522,10 +522,10 @@ impl Mac {
         Offers::Radio { default: Some(default), modes }
     }
 
-    pub(crate) fn described(&self) -> urf::wire::link::Port {
-        let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
+    pub(crate) fn described(&self) -> urf::packet::link::Port {
+        let urf::packet::link::Link { port, bit_rate, largest_frame, .. } = self.link(None);
         let arngll_protocol = urf::arngll::Protocol::new(self.arngll.protocol);
-        urf::wire::link::Port {
+        urf::packet::link::Port {
             name: port,
             offers: self.offers(),
             bit_rate,
@@ -539,15 +539,15 @@ impl Mac {
         mode.map_or(self.medium.rate(), |mode| mode.modulation.baud_rate())
     }
 
-    pub(crate) fn link(&self, mode: Option<Mode>) -> urf::wire::link::Link {
+    pub(crate) fn link(&self, mode: Option<Mode>) -> urf::packet::link::Link {
         use crate::config::Medium;
         let medium = match &self.medium {
             Medium::Radio(default) => {
-                urf::wire::link::Medium::Radio(Some(mode.unwrap_or(*default)))
+                urf::packet::link::Medium::Radio(Some(mode.unwrap_or(*default)))
             }
-            Medium::Wire { .. } => urf::wire::link::Medium::Wire,
+            Medium::Wire { .. } => urf::packet::link::Medium::Wire,
         };
-        urf::wire::link::Link {
+        urf::packet::link::Link {
             port: self.name.clone(),
             medium,
             bit_rate: self.baud_rate(mode).get(),

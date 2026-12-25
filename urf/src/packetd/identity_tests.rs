@@ -6,12 +6,12 @@ use crate::netrom::routing::Quality;
 use crate::netrom::wire::NeighborSettings;
 use crate::netrom::{self, Alias};
 use crate::packet::identity::Identity;
+use crate::packet::wire::Bounded;
 use crate::rose::Address;
 use crate::session::Destinations;
 use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Neighbor, NeighborOptions, PortIdentity};
-use crate::wire::Bounded;
 use crate::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {

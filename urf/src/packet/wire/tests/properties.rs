@@ -8,7 +8,7 @@ use proptest::sample::Index;
 use prost::Message;
 
 use super::strategy::*;
-use crate::wire::calls::{Ax25, Netrom, Rose};
+use crate::packet::calls::{Ax25, Netrom, Rose};
 
 fn comes_back<T, M>(value: T) -> Result<(), TestCaseError>
 where

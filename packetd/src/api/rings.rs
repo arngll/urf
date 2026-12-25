@@ -3,11 +3,11 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use urf::packet::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
+use urf::packet::link::Link;
+use urf::packet::wire::{Bounded, Local, Setting, Via};
 use urf::rose::codec::packet::InterruptData;
 use urf::station;
-use urf::wire::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
-use urf::wire::link::Link;
-use urf::wire::{Bounded, Local, Setting, Via};
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 

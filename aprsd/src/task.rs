@@ -14,13 +14,13 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 use urf::ax25;
 use urf::ax25::wire::ClientPid;
+use urf::monitor::wire::{Ax25Filter, Direction, Kind, Observed, Watch, Watched};
+use urf::monitor::{self, Frame};
 use urf::packet;
+use urf::packet::calls::{Ax25, Bind};
 use urf::port;
 use urf::station::Id;
 use urf::types::aprs::{Hop, Path};
-use urf::types::ax25::Frame;
-use urf::wire::calls::{Ax25, Bind};
-use urf::wire::monitor::{self, Ax25Filter, Direction, Kind, Observed, Watch, Watched};
 use weather_api::weather_client::WeatherClient;
 
 use crate::handle::{COMMANDS, Command, Handle};
@@ -106,7 +106,7 @@ fn seconds(at: jiff::Timestamp) -> u64 {
 }
 
 fn hear(igate: &mut Igate, observed: &Observed) -> Vec<Action> {
-    let monitor::Frame::Ax25(seen) = &observed.frame else {
+    let monitor::wire::Frame::Ax25(seen) = &observed.frame else {
         return Vec::new();
     };
     let Frame { src, dst, via, info, .. } = &seen.frame;
@@ -217,11 +217,9 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    use urf::monitor::wire::{Ax25Filter, Direction, How, Kind, Observed, Seen, Watch, Watched};
+    use urf::monitor::{self, Frame, Hop};
     use urf::port;
-    use urf::types::ax25::{Frame, Hop};
-    use urf::wire::monitor::{
-        self, Ax25Filter, Direction, How, Kind, Observed, Seen, Watch, Watched,
-    };
     use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
     use super::WeatherClient;
@@ -288,7 +286,7 @@ mod tests {
             port: port::Name::parse("vhf0").unwrap(),
             at: jiff::Timestamp::UNIX_EPOCH,
             how: How::Received(None),
-            frame: monitor::Frame::Ax25(Seen { frame, modulus_known: false }),
+            frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: false }),
         };
         assert_eq!(
             format!("{:?}", super::hear(&mut igate, &heard)),

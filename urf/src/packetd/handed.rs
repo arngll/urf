@@ -7,9 +7,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{NotConnected, Protocol, circuit::Adapted, listening};
 use crate::circuit::Circuit;
+use crate::monitor::wire::Event;
 use crate::packet::{self, Handed, Handle};
 use crate::session::Info;
-use crate::wire::monitor::Event;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Unanswered {

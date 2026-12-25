@@ -10,7 +10,20 @@ use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
 use crate::arngll::Group;
+use crate::monitor::testing::any_frame;
+use crate::monitor::wire::{ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
+use crate::monitor::{self, Hop};
 use crate::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::packet::calls::{
+    Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
+    CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
+    Endpoint, EndpointStatus, Figures, HandedCall, ListenEvent, Netrom, Offered, Outcome, Protocol,
+    Reject, Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
+};
+use crate::packet::link::{
+    Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
+};
+use crate::packet::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via};
 use crate::rose::codec::packet::{InterruptData, Lci};
 use crate::rose::testing::max_calls;
 use crate::station;
@@ -19,19 +32,6 @@ use crate::station::wire::{
     NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
     Registered, RouteRemove, Routes,
 };
-use crate::types::ax25::Hop;
-use crate::types::ax25::testing::any_frame;
-use crate::wire::calls::{
-    Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
-    CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
-    Endpoint, EndpointStatus, Figures, HandedCall, ListenEvent, Netrom, Offered, Outcome, Protocol,
-    Reject, Response, Ring, Ringing, RingingStatus, Rose, SequenceNumbers,
-};
-use crate::wire::link::{
-    Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
-};
-use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
-use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via};
 use crate::{arngll, ax25, netrom, port, rose};
 
 fn one_of<T: IntoEnumIterator + Clone + std::fmt::Debug + 'static>() -> BoxedStrategy<T> {
@@ -1073,12 +1073,14 @@ pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::wire::SendRaw> 
 
 pub(super) fn any_watch() -> impl Strategy<Value = Watch> {
     let watched = prop_oneof![
-        Just(monitor::Watched::Heard),
-        Just(monitor::Watched::Frames),
-        Just(monitor::Watched::Both),
+        Just(monitor::wire::Watched::Heard),
+        Just(monitor::wire::Watched::Frames),
+        Just(monitor::wire::Watched::Both),
     ];
-    let direction =
-        prop_oneof![Just(monitor::Direction::Received), Just(monitor::Direction::Transmitted),];
+    let direction = prop_oneof![
+        Just(monitor::wire::Direction::Received),
+        Just(monitor::wire::Direction::Transmitted),
+    ];
     let kind = prop_oneof![
         Just(Kind::Information),
         Just(Kind::Supervisory),
@@ -1100,7 +1102,7 @@ pub(super) fn any_watch() -> impl Strategy<Value = Watch> {
         })
 }
 
-pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
+pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::wire::Event> {
     let how = prop_oneof![
         prop::option::of(reception()).prop_map(How::Received),
         prop::option::of(mode()).prop_map(How::Transmitted),
@@ -1122,22 +1124,22 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
         Seen { frame, modulus_known: numbering }
     });
     let frame = prop_oneof![
-        seen.prop_map(monitor::Frame::Ax25),
-        relay.prop_map(monitor::Frame::Arngll),
-        data().prop_map(monitor::Frame::Undecodable),
+        seen.prop_map(monitor::wire::Frame::Ax25),
+        relay.prop_map(monitor::wire::Frame::Arngll),
+        data().prop_map(monitor::wire::Frame::Undecodable),
     ];
     let station = prop_oneof![
-        any::<station::Id>().prop_map(monitor::Station::Ax25),
-        ham_address().prop_map(monitor::Station::Arngll),
+        any::<station::Id>().prop_map(monitor::wire::Station::Ax25),
+        ham_address().prop_map(monitor::wire::Station::Arngll),
     ];
     prop_oneof![
         (port_name(), at(), how, frame).prop_map(|(port, at, how, frame)| {
-            monitor::Event::Observed(Box::new(Observed { port, at, how, frame }))
+            monitor::wire::Event::Observed(Box::new(Observed { port, at, how, frame }))
         }),
         (port_name(), at(), station, few(hop())).prop_map(|(port, at, station, via)| {
-            monitor::Event::Heard(monitor::Heard { port, at, station, via })
+            monitor::wire::Event::Heard(monitor::wire::Heard { port, at, station, via })
         }),
-        any::<u64>().prop_map(monitor::Event::Dropped),
+        any::<u64>().prop_map(monitor::wire::Event::Dropped),
     ]
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod calls;
 mod circuit;
 mod control;
 mod dialing;
@@ -7,9 +8,12 @@ mod endpoint;
 mod handing;
 #[cfg(feature = "kdl")]
 pub mod identity;
+pub mod link;
 mod monitor;
 mod protocols;
 mod station;
+pub mod status;
+pub mod wire;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,10 +34,10 @@ pub use handing::{DescriptorSocket, Handed};
 pub use monitor::Monitor;
 pub use protocols::{Binds, Calls};
 
+use crate::packet::calls::HandedCall;
+use crate::packet::wire::Malformed;
 use crate::retry::Backoff;
 use crate::station::wire::{Client, Registered};
-use crate::wire::calls::HandedCall;
-use crate::wire::{Malformed, status};
 use protocols::{Line, Named};
 
 const FIRST_WAIT: Duration = Duration::from_millis(100);

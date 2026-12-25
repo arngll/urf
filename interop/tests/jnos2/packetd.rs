@@ -19,10 +19,9 @@
 
 use std::time::Duration;
 
-use urf::types::ax25::Frame;
+use urf::monitor::Frame;
+use urf::packet::calls::Ax25;
 use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
-
-use urf::wire::calls::Ax25;
 
 use interop::packetd as support;
 use support::ax25_listen;

@@ -14,11 +14,11 @@ use tonic::Status;
 use tonic::transport::server::Router;
 
 use crate::listen::Bound;
+use crate::packet::wire::Malformed;
 use crate::shutdown::{Asked, Signals};
 use crate::stationd::{self, descriptors};
 use crate::store::StoreError;
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
-use crate::wire::Malformed;
 
 pub mod passing;
 #[cfg(any(test, feature = "test-util"))]

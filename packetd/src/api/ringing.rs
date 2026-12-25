@@ -6,8 +6,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ring, Ringing};
-use urf::wire::{Local, Settings};
+use urf::packet::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ring, Ringing};
+use urf::packet::wire::{Local, Settings};
 
 use super::calls::Table;
 use super::circuit::Up;

@@ -3940,7 +3940,7 @@ fn the_far_ends_disc_ends_the_text_circuit_and_layer3_on_a_shared_link() {
 
 use crate::session::Ask;
 use std::num::NonZeroU8;
-use urf::wire::Bounded;
+use urf::packet::wire::Bounded;
 
 fn answered(lt: &mut LinkThread, ask: Ask<Setting>) -> Option<Setting> {
     let (tuning, mut replied) = session::Tuning::new(ask);
@@ -3969,7 +3969,7 @@ fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
         (Setting::N1(Bounded::new(64).unwrap()), Setting::N1(Bounded::new(256).unwrap())),
         (Setting::Compression(true), Setting::Compression(false)),
     ] {
-        let name = urf::wire::Setting::name(&asked);
+        let name = urf::packet::wire::Setting::name(&asked);
         assert_eq!(answered(&mut lt, Ask::Set(asked)), Some(in_effect.clone()));
         assert_eq!(answered(&mut lt, Ask::Get(name)), Some(in_effect));
     }
@@ -4093,7 +4093,7 @@ fn a_circuit_riding_a_layer3_link_does_not_inherit_the_paclen_of_the_one_before_
 fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     let now = Instant::now();
-    let reception = urf::wire::link::Reception {
+    let reception = urf::packet::link::Reception {
         mode: None,
         level: 0.5,
         noise_floor: 0.1,
@@ -4119,7 +4119,7 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
 
 #[test]
 fn a_session_is_given_the_figures_of_its_link() {
-    use urf::wire::calls::SequenceNumbers;
+    use urf::packet::calls::SequenceNumbers;
 
     use crate::session::{Figures, Frames, Sending};
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();

@@ -18,11 +18,11 @@ use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
 use urf::ax25;
 use urf::ax25::wire::Path as Digipeaters;
+use urf::packet::calls::{self, Figures, SequenceNumbers};
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::packet::link::{Link, Medium, Offers, Port};
 use urf::port;
 use urf::station::testing::id;
-use urf::wire::calls::{self, Figures, SequenceNumbers};
-use urf::wire::link::{Link, Medium, Offers, Port};
 
 use super::*;
 use crate::associations;

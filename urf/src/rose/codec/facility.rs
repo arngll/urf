@@ -24,7 +24,7 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 use crate::rose::Address;
 use crate::station;
 use crate::station::codec::{DecodeError, WireId};
@@ -420,7 +420,7 @@ fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
 
 /// Five BCD bytes as an address.
 fn address(input: &mut Input<'_>) -> Result<Address, Error> {
-    wire::array::<5, _>.try_map(Address::from_bytes).parse_next(input)
+    codec::array::<5, _>.try_map(Address::from_bytes).parse_next(input)
 }
 
 /// The address subfield that starts a digipeater item's value.  Anything

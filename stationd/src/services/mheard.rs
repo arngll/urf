@@ -2,7 +2,7 @@
 
 //! Feeds the MHEARD store from the monitor.
 
-use urf::wire::monitor::{Event, Heard, Station};
+use urf::monitor::wire::{Event, Heard, Station};
 
 pub fn spawn_mheard_updater(
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,
@@ -44,8 +44,8 @@ fn heard(station: &Heard) -> Option<urf::types::mheard::Heard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::monitor::Hop;
     use urf::station;
-    use urf::types::ax25::Hop;
 
     fn id(call: &str) -> station::Id {
         station::Id::parse(call).unwrap()

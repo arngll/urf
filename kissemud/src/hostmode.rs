@@ -428,7 +428,7 @@ fn reply(channel: u8, code: Code, text: &str) -> Vec<Action> {
     vec![Action::Output(encoded(channel, code, text.as_bytes()))]
 }
 
-fn header(frame: &urf::types::ax25::Frame) -> String {
+fn header(frame: &urf::monitor::Frame) -> String {
     let mut header = format!("fm {} to {}", frame.src, frame.dst);
     for (n, hop) in frame.via.iter().enumerate() {
         header.push_str(if n == 0 { " via " } else { " " });
@@ -449,7 +449,7 @@ fn header(frame: &urf::types::ax25::Frame) -> String {
 }
 
 impl Filter {
-    fn admits(self, frame: &urf::types::ax25::Frame) -> bool {
+    fn admits(self, frame: &urf::monitor::Frame) -> bool {
         match frame.control {
             ControlField::I { .. } => self.contains(Self::INFORMATION),
             ControlField::U { kind: UnnumberedKind::Ui, .. } => self.contains(Self::UNPROTO),
@@ -536,7 +536,7 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
-    fn on_monitored(&mut self, frame: &urf::types::ax25::Frame) -> Vec<Action> {
+    fn on_monitored(&mut self, frame: &urf::monitor::Frame) -> Vec<Action> {
         if !self.filter.is_some_and(|filter| filter.admits(frame)) {
             return Vec::new();
         }

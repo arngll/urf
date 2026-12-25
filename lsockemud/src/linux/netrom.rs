@@ -7,9 +7,9 @@ use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::packet;
+use urf::packet::calls::{Cause, Netrom};
+use urf::packet::wire::{Bounded, Local};
 use urf::station;
-use urf::wire::calls::{Cause, Netrom};
-use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
 use super::option::Named;

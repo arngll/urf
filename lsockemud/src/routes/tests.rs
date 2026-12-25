@@ -10,6 +10,8 @@ use urf::dial::SocketPath;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
 use urf::packet::double::{Double, Recorder, serve_control};
+use urf::packet::link::{Framing, Mode, Modulation};
+use urf::packet::wire::Bounded;
 use urf::port;
 use urf::rose::Address;
 use urf::rose::wire::{FarEnds, Node, Route, Workaround};
@@ -17,8 +19,6 @@ use urf::station::testing::id;
 use urf::station::wire::{
     Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
 };
-use urf::wire::Bounded;
-use urf::wire::link::{Framing, Mode, Modulation};
 
 use super::*;
 

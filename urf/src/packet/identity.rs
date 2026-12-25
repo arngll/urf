@@ -8,13 +8,13 @@ use crate::ax25::wire::Path;
 use crate::netrom::routing::Quality;
 use crate::netrom::wire::NeighborSettings;
 use crate::netrom::{self, Alias};
+use crate::packet::link::Mode;
 use crate::packet::{Control, Error};
 use crate::rose::{Address, MaxCalls};
 use crate::station::wire::{
     Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
 };
 use crate::station::{self, Id};
-use crate::wire::link::Mode;
 use crate::{arngll, port, rose};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

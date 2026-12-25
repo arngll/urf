@@ -18,7 +18,7 @@ use winnow::error::ParserError;
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
 use urf_protocol::seq::Mod8;
 use urf_protocol::seq::Seq;
 
@@ -608,7 +608,7 @@ fn cause_and_diagnostic<C: From<u8>>(input: &mut Input<'_>) -> Result<(C, u8), E
 /// facilities.  One that ends inside the addresses is truncated.
 fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
     let (lengths, dest, src, facilities) =
-        (binary::u8, wire::array::<ADDR_LEN, _>, wire::array::<ADDR_LEN, _>, token::rest)
+        (binary::u8, codec::array::<ADDR_LEN, _>, codec::array::<ADDR_LEN, _>, token::rest)
             .parse_next(input)
             .map_err(|_: Error| Error::CallRequestTruncated)?;
     if lengths != ADDR_LENGTHS {

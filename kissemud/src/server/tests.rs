@@ -3,10 +3,10 @@
 use std::io::Read;
 
 use urf::ax25::wire::{Effective, Established, Path, Version};
+use urf::packet::calls::Figures;
+use urf::packet::link::{Link, Medium};
 use urf::port;
 use urf::station;
-use urf::wire::calls::Figures;
-use urf::wire::link::{Link, Medium};
 
 use super::*;
 use crate::config::Streams;

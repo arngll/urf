@@ -23,11 +23,11 @@ use clap::Parser;
 use urf::ax25::wire::{ClientPid, Path};
 use urf::dial;
 use urf::packet;
+use urf::packet::calls::{Ax25, Bind, Netrom, Rose};
+use urf::packet::link::Link;
+use urf::packet::wire::{Malformed, Settings};
 use urf::rose::wire as x25;
 use urf::station;
-use urf::wire::calls::{Ax25, Bind, Netrom, Rose};
-use urf::wire::link::Link;
-use urf::wire::{Malformed, Settings};
 use urf::{arngll, ax25, netrom, port, rose};
 
 /// What the call is placed over, or the datagram sent by.

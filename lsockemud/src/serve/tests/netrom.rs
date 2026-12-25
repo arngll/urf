@@ -5,8 +5,8 @@ use urf::ax25::wire::NeighborLinked;
 use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::netrom::wire::{Caller, Established, NeighborSettings};
 use urf::netrom::{self, Alias};
+use urf::packet::calls;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
-use urf::wire::calls;
 
 use super::*;
 use crate::testing::addresses::{KZ2X_2, KZ2X_2_WRITTEN};

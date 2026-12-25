@@ -8,17 +8,17 @@ use packet_api::v1;
 
 use crate::arngll::wire::EndpointStatus as ArngllEndpoint;
 use crate::netrom::routing;
-use crate::rose::MaxCalls;
-use crate::station;
-use crate::wire::calls::{
+use crate::packet::calls::{
     Ax25, CircuitStatus, DialedStatus, EndpointStatus, HandedCall, Netrom, Offered, RingingStatus,
     Rose,
 };
-use crate::wire::link::{Mode, Port};
-use crate::wire::{
+use crate::packet::link::{Mode, Port};
+use crate::packet::wire::{
     Malformed, each, known, length, moment, octet, optional, options, port_name, required, span,
     wires,
 };
+use crate::rose::MaxCalls;
+use crate::station;
 use crate::{arngll, ax25, netrom, port, rose, time};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
@@ -617,14 +617,14 @@ pub struct Objects {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProtocolObjects<P: crate::wire::calls::Protocol> {
+pub struct ProtocolObjects<P: crate::packet::calls::Protocol> {
     pub endpoints: Vec<EndpointStatus<P>>,
     pub dialed: Vec<DialedStatus<P>>,
     pub ringing: Vec<RingingStatus<P>>,
     pub circuits: Vec<CircuitStatus<P>>,
 }
 
-impl<P: crate::wire::calls::Protocol> Default for ProtocolObjects<P> {
+impl<P: crate::packet::calls::Protocol> Default for ProtocolObjects<P> {
     fn default() -> Self {
         Self {
             endpoints: Vec::new(),

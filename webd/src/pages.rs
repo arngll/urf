@@ -12,6 +12,7 @@ use maud::{Html, html};
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
 use urf::monitor::DecodedFrame;
+use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
 use urf::station;
 use urf::transport::Status;
@@ -20,7 +21,6 @@ use urf::types::message;
 use urf::types::mheard;
 use urf::types::user;
 use urf::types::wp;
-use urf::wire::monitor::Direction;
 use userd_client::sessions::Session;
 
 use super::layout;

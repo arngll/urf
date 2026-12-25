@@ -19,8 +19,8 @@ use urf::kdl::{
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
+use urf::packet::link::Mode;
 use urf::port;
-use urf::wire::link::Mode;
 
 mod schema;
 mod summary;
@@ -1167,7 +1167,7 @@ fn parse_rose_window_and_paclen(
     })? {
         params.window = window;
     }
-    let longest = urf::wire::LARGEST_PACKET;
+    let longest = urf::packet::wire::LARGEST_PACKET;
     let range = format!("an integer from 1 to {longest}");
     if let Some(paclen) = kdl_bounded(children, "paclen", &range, |n| {
         if n > i128::from(longest) {

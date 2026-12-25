@@ -6,9 +6,9 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
-use urf::types::ax25::Frame;
-use urf::wire::link::{Framing, Mode, Modulation};
-use urf::wire::monitor::{self, Observed};
+use urf::monitor::wire::Observed;
+use urf::monitor::{self, Frame};
+use urf::packet::link::{Framing, Mode, Modulation};
 
 use testkit::packetd::Bins;
 
@@ -38,9 +38,9 @@ pub fn axudp(bins: &Bins, dir: &Path) -> (ChildGuard, Address) {
 
 fn ax25_frame(observed: Observed) -> Option<Frame> {
     match observed.frame {
-        monitor::Frame::Ax25(seen) => Some(seen.frame),
-        monitor::Frame::Arngll(_) => None,
-        monitor::Frame::Undecodable(octets) => {
+        monitor::wire::Frame::Ax25(seen) => Some(seen.frame),
+        monitor::wire::Frame::Arngll(_) => None,
+        monitor::wire::Frame::Undecodable(octets) => {
             panic!("packetd's monitor could not decode a frame: {octets:02x?}")
         }
     }

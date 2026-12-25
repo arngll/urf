@@ -11,8 +11,8 @@ use urf::ax25::codec::Unnumbered;
 use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
 
+use urf::packet::link::{Framing, Mode, Modulation};
 use urf::station::testing::id;
-use urf::wire::link::{Framing, Mode, Modulation};
 
 /// A port thread running as `config` says, as VK3XX.
 struct Running {

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use crate::monitor::Hop;
 use crate::port;
 use crate::station;
-use crate::types::ax25::Hop;
 
 pub fn monitor(data: &[u8]) {
-    use crate::wire::monitor::{self, How, Observed, Seen};
+    use crate::monitor;
+    use crate::monitor::wire::{How, Observed, Seen};
     use urf_protocol::ax25::{
         ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
     };
@@ -51,12 +52,12 @@ pub fn monitor(data: &[u8]) {
         _ => ControlField::U { kind: UNNUMBERED[usize::from(a % 9)], poll_final },
     };
     let pid = (flags & 8 != 0).then(|| Pid::from(next()));
-    let frame = crate::types::ax25::Frame { src, dst, via, control, pid, info: bytes.collect() };
+    let frame = crate::monitor::Frame { src, dst, via, control, pid, info: bytes.collect() };
     let seen = Observed {
         port: port::Name::parse("1").expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,
         how: if flags & 16 != 0 { How::Transmitted(None) } else { How::Received(None) },
-        frame: monitor::Frame::Ax25(Seen { frame, modulus_known: true }),
+        frame: monitor::wire::Frame::Ax25(Seen { frame, modulus_known: true }),
     };
     let _ = crate::monitor::DecodedFrame::read(&seen);
 }

@@ -7,9 +7,9 @@ use support::{
     Ether, Packetd, Station, Taken, ax25_dial, ax25_listen, bins, client_at, connected, dial,
     log_dir, soon, station,
 };
+use urf::packet::calls::Ax25;
+use urf::packet::wire::Settings;
 use urf::packet::{Arrival, Endpoint, Handed, Handle};
-use urf::wire::Settings;
-use urf::wire::calls::Ax25;
 
 async fn hands_the_first_ring(
     client: &Handle,

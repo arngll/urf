@@ -70,8 +70,6 @@ mod sync;
 pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
-#[cfg(feature = "packet-api")]
-pub mod wire;
 
 #[cfg(feature = "full")]
 pub mod config;
@@ -86,7 +84,6 @@ pub mod calls;
 pub mod child;
 #[cfg(feature = "circuit")]
 pub mod circuit;
-#[cfg(feature = "full")]
 pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;

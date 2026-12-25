@@ -8,10 +8,10 @@ use tonic::{Status, Streaming};
 
 use urf::circuit::{Circuit, Reader, Sender};
 use urf::dial::Address;
+use urf::packet::wire::Malformed;
 use urf::station;
 use urf::transport::Protocol;
 use urf::types::circuit::{Received, Terminal};
-use urf::wire::Malformed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Party {

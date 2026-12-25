@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use rax25_testkit::program::Linking;
 use urf::ax25::wire::Path as Digipeaters;
+use urf::packet::calls::Figures;
 use urf::port;
 use urf::station::testing::id;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborStatus};
-use urf::wire::calls::Figures;
 
 use crate::lsockemud::programs::SOURCES;
 use crate::lsockemud::programs::calls::{Station, established};

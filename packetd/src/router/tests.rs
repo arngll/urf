@@ -1671,8 +1671,8 @@ fn a_call_goes_by_the_first_neighbor_it_names_whatever_the_table_says() {
     assert_eq!(places(&mut router, call).0, Err(NotPlaced::SeveralPorts));
 }
 
-fn bounded<const LEAST: u32, const MOST: u32>(n: u32) -> urf::wire::Bounded<LEAST, MOST> {
-    urf::wire::Bounded::new(n).unwrap()
+fn bounded<const LEAST: u32, const MOST: u32>(n: u32) -> urf::packet::wire::Bounded<LEAST, MOST> {
+    urf::packet::wire::Bounded::new(n).unwrap()
 }
 
 fn asked_for() -> Settings<Setting> {
@@ -1893,7 +1893,7 @@ fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
         (Setting::Paclen(bounded(10)), Setting::Paclen(bounded(10))),
         (Setting::Paclen(bounded(1000)), Setting::Paclen(bounded(longest))),
     ] {
-        let name = urf::wire::Setting::name(&asked);
+        let name = urf::packet::wire::Setting::name(&asked);
         for ask in [session::Ask::Set(asked), session::Ask::Get(name)] {
             let (tuning, mut replied) = session::Tuning::new(ask);
             let now = router.now;
@@ -1943,7 +1943,7 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
 
 #[test]
 fn a_session_is_given_the_figures_of_its_circuit() {
-    use urf::wire::calls::SequenceNumbers;
+    use urf::packet::calls::SequenceNumbers;
 
     use session::{Figures, Frames, Sending};
     let (mut router, small, _large, _frames) = test_router();

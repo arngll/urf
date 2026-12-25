@@ -8,8 +8,8 @@ use support::{
     Axinetd, LONG_TIMERS, Packetd, Station, Taken, ax25_dial, ax25_listen, bins, connected, drain,
     listening, log_dir, soon, station, tail, watch,
 };
-use urf::types::ax25::Frame;
-use urf::wire::calls::Ax25;
+use urf::monitor::Frame;
+use urf::packet::calls::Ax25;
 
 const TO_BIND: Duration = Duration::from_secs(10);
 

@@ -5,7 +5,7 @@ use protocol::arngll::relay::{Ack, acknowledger, acknowledgment};
 use protocol::arngll::retry::{Expired, Transmit};
 use tokio::sync::oneshot;
 
-use urf::wire::link::Mode;
+use urf::packet::link::Mode;
 
 use crate::acks::{Awaited, Timer};
 use crate::security::NotSent;

@@ -6,7 +6,7 @@ use packet_api::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
 
-use super::Malformed;
+use super::wire::Malformed;
 
 pub const DOMAIN: &str = "packet.v1";
 

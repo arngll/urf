@@ -1069,9 +1069,9 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // checked.
 
 use crate::config::parse_kdl_station_config;
+use crate::packet::wire::Bounded;
 use crate::rose;
 use crate::station::wire::PortIdentity;
-use crate::wire::Bounded;
 
 /// Parse a config, with the schema check.
 fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {

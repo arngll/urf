@@ -9,10 +9,10 @@ use urf::netrom::Alias;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{self, Advertisement, Called, Caller, Dial, Received, Setting};
 use urf::packet;
+use urf::packet::calls::{Bind, CircuitStatus, Netrom, Never};
+use urf::packet::wire::{Conflict, Settings};
 use urf::station;
 use urf::station::wire::Identity;
-use urf::wire::calls::{Bind, CircuitStatus, Netrom, Never};
-use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;
 use crate::config::{self, Address};

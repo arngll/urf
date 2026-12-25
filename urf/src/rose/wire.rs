@@ -7,13 +7,13 @@ use bytes::Bytes;
 use packet_api::v1;
 
 use crate::ax25::wire::NeighborLinked;
-use crate::rose::codec::packet::{self, Lci};
-use crate::rose::{Address, Digit, Prefix};
-use crate::station;
-use crate::wire::{
+use crate::packet::wire::{
     Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, moment, octet, optional,
     options, port_name, reasons, required, required_pair, span,
 };
+use crate::rose::codec::packet::{self, Lci};
+use crate::rose::{Address, Digit, Prefix};
+use crate::station;
 use crate::{port, time};
 
 pub const DIGIPEATERS: usize = 6;
@@ -258,14 +258,14 @@ impl TryFrom<v1::rose::Node> for Node {
     fn try_from(node: v1::rose::Node) -> Result<Self, Malformed> {
         let ax25 = required(node.ax25, "ax25")?;
         let (address, coverage) = node_addresses(node.addresses)?;
-        let far_ends: Vec<FarEnd> = crate::wire::each(node.far_ends, "far_ends")?;
+        let far_ends: Vec<FarEnd> = crate::packet::wire::each(node.far_ends, "far_ends")?;
         let far_ends = far_ends.into_iter().map(<(Prefix, BTreeSet<Workaround>)>::from).collect();
         Ok(Self { ax25, address, coverage, far_ends })
     }
 }
 
 fn node_addresses(given: Vec<v1::rose::Address>) -> Result<(Address, Vec<Address>), Malformed> {
-    let mut addresses = crate::wire::each(given, "addresses")?.into_iter();
+    let mut addresses = crate::packet::wire::each(given, "addresses")?.into_iter();
     let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
     Ok((address, addresses.collect()))
 }
@@ -275,8 +275,8 @@ impl From<Node> for v1::rose::Node {
         let addresses = std::iter::once(node.address).chain(node.coverage);
         Self {
             ax25: Some(node.ax25.into()),
-            addresses: crate::wire::wires(addresses),
-            far_ends: crate::wire::wires(node.far_ends.into_iter().map(FarEnd::from)),
+            addresses: crate::packet::wire::wires(addresses),
+            far_ends: crate::packet::wire::wires(node.far_ends.into_iter().map(FarEnd::from)),
         }
     }
 }
@@ -649,7 +649,7 @@ pub enum Setting {
     HoldBack(Duration),
 }
 
-impl crate::wire::Setting for Setting {
+impl crate::packet::wire::Setting for Setting {
     type Name = OptionName;
 
     fn name(&self) -> Self::Name {

@@ -18,15 +18,15 @@ use urf::listen::Listen;
 use urf::netrom::Alias;
 use urf::netrom::codec::nodes::Nodes;
 use urf::netrom::routing::Quality;
+use urf::packet::calls::{self, Call, Cause, Connected, Outcome, Protocol, Reject, Ring, Ringing};
+use urf::packet::link::{Framing, Link, Medium, Mode, Modulation};
+use urf::packet::wire::{Bounded, Settings, Via};
 use urf::rose::Address as X121;
 use urf::rose::codec::packet::Lci;
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire as station_wire;
 use urf::station::wire::{CLIENT_KEY, Client};
-use urf::wire::calls::{self, Call, Cause, Connected, Outcome, Protocol, Reject, Ring, Ringing};
-use urf::wire::link::{Framing, Link, Medium, Mode, Modulation};
-use urf::wire::{Bounded, Settings, Via};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
 use super::super::client_socket::ClientSocket;
@@ -2017,7 +2017,7 @@ where
 }
 
 fn first_attempt() -> ConnectEvent<Ax25> {
-    ConnectEvent::Progress(ax25::wire::Progress::Attempt(urf::wire::link::Attempt {
+    ConnectEvent::Progress(ax25::wire::Progress::Attempt(urf::packet::link::Attempt {
         number: 1,
         of: 11,
     }))

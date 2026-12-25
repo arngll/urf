@@ -6,9 +6,9 @@ use rustix::io::Errno;
 use urf::ax25;
 use urf::ax25::codec::{CommandResponse, MAX_DIGIPEATERS};
 use urf::interface;
+use urf::monitor::Frame;
+use urf::monitor::wire::Direction;
 use urf::station;
-use urf::types::ax25::Frame;
-use urf::wire::monitor::Direction;
 use urf_protocol::ax25::ControlField;
 
 use super::hardware_address;

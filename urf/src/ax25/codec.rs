@@ -25,11 +25,11 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use crate::codec::wire::{self, Input};
+use crate::codec::{self, Input};
+use crate::monitor;
+use crate::monitor::Hop;
 use crate::station;
 use crate::station::codec::{DecodeError, WireId};
-use crate::types;
-use crate::types::ax25::Hop;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
@@ -331,7 +331,7 @@ impl Path {
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
         let (dst, dst_ext) = WireId::parser::<Error>(input)?;
         if dst_ext {
-            return Err(Error::TooShort(wire::whole(input)));
+            return Err(Error::TooShort(codec::whole(input)));
         }
         let (src, mut last) = WireId::parser::<Error>(input)?;
         let mut digipeaters = Vec::new();
@@ -824,7 +824,7 @@ impl<'a> ParserError<Input<'a>> for Error {
     /// Reached only when a byte of the frame is wanted and none is
     /// left: the frame is this long.
     fn from_input(input: &Input<'a>) -> Self {
-        Self::TooShort(wire::whole(input))
+        Self::TooShort(codec::whole(input))
     }
 
     fn into_inner(self) -> Result<Self, Self> {
@@ -898,7 +898,7 @@ impl Addressed {
         // Two addresses and a control byte, before any is read: less
         // is too short, not a bad address.
         if input.len() < 15 {
-            return Err(Error::TooShort(wire::whole(input)));
+            return Err(Error::TooShort(codec::whole(input)));
         }
         let path = Path::parser(input)?;
         let first = peek(binary::u8::<_, Error>).parse_next(input)?;
@@ -985,7 +985,7 @@ impl Addressed {
             return None;
         };
         let pid = pid(&mut input).ok()?;
-        let info = self.rest.slice(wire::at(&input)..);
+        let info = self.rest.slice(codec::at(&input)..);
         Some(Ui { path: self.path.clone(), poll_final, pid, info })
     }
 
@@ -1044,8 +1044,8 @@ impl From<Ui> for Frame {
     }
 }
 
-impl From<&types::ax25::Frame> for Frame {
-    fn from(given: &types::ax25::Frame) -> Self {
+impl From<&monitor::Frame> for Frame {
+    fn from(given: &monitor::Frame) -> Self {
         let hops: Vec<_> = given.via.iter().map(|hop| (hop.id, hop.repeated)).collect();
         let pid = given.pid.unwrap_or(Pid::NoLayer3);
         let mut frame = Self::new(given.dst, given.src, given.control, pid, Bytes::new());
@@ -1054,7 +1054,7 @@ impl From<&types::ax25::Frame> for Frame {
     }
 }
 
-impl From<Frame> for types::ax25::Frame {
+impl From<Frame> for monitor::Frame {
     fn from(frame: Frame) -> Self {
         Self {
             src: *frame.src_id(),

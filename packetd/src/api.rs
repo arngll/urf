@@ -69,7 +69,7 @@ impl Refused {
 impl From<Refused> for tonic::Status {
     fn from(refused: Refused) -> Self {
         let (reason, why) = refused.said();
-        urf::wire::status::refused(reason, why)
+        urf::packet::status::refused(reason, why)
     }
 }
 

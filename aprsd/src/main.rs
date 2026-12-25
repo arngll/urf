@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use urf::listen::{Bound, Listen};
 use urf::packet;
+use urf::packet::link::Port;
 use urf::port;
-use urf::wire::link::Port;
 use weather_api::weather_client::WeatherClient;
 
 #[derive(clap::Parser)]
@@ -167,8 +167,8 @@ async fn run(mut config: Daemon, port_file: Option<&camino::Utf8Path>) -> anyhow
 
 #[cfg(test)]
 mod tests {
+    use urf::packet::link::{Offers, Port};
     use urf::port;
-    use urf::wire::link::{Offers, Port};
 
     #[test]
     fn the_loopback_is_not_a_port_aprs_is_heard_on() {

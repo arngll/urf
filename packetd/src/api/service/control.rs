@@ -4,9 +4,10 @@ use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::control_server::Control;
 use tonic::{Request, Response, Status};
+use urf::packet::status;
+use urf::packet::wire::required;
 use urf::rose;
 use urf::station::wire::Configure;
-use urf::wire::{required, status};
 
 use super::super::client_socket::NotServed;
 use super::{Service, identity, stopping};

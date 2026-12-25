@@ -11,11 +11,11 @@ use urf::netrom::routing::Quality;
 use urf::netrom::testing::alias;
 use urf::netrom::wire::{Address, Advertisement, Called, Caller, Dial, Ended, Setting};
 use urf::packet;
+use urf::packet::calls::{Bind, Cause, CircuitStatus, Figures, SequenceNumbers};
+use urf::packet::link::{Link as Medium, Medium as Wire};
+use urf::packet::wire::{Bounded, Local, Settings, State as CircuitState};
 use urf::port;
 use urf::station::testing::id;
-use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures, SequenceNumbers};
-use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
 use crate::linux::proc::NeighborNumbers;

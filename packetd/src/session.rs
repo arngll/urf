@@ -37,11 +37,11 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
+use urf::packet::calls::SequenceNumbers;
+use urf::packet::wire::{Bounded, Setting};
 use urf::rose::codec::facility::Failed;
 use urf::rose::codec::packet::{InterruptData, Lci};
 use urf::station;
-use urf::wire::calls::SequenceNumbers;
-use urf::wire::{Bounded, Setting};
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 

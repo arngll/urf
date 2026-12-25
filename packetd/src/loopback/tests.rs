@@ -53,7 +53,7 @@ fn accepted(held: Held<urf::ax25::wire::Setting>) -> Result<session::Session, Cl
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")
-        .block_on(held.accept(urf::wire::Settings::default()))
+        .block_on(held.accept(urf::packet::wire::Settings::default()))
 }
 
 fn gives_up(held: &mut Held<urf::ax25::wire::Setting>) -> Closed {
