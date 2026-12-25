@@ -303,16 +303,17 @@ A user may leave off the slash that begins an area's name: `WX/3` is `/WX/3`.
 `SENT` alone is not taken from the root.  It is the sent area of the user who
 typed it, so `SENT/12` is `/N7LEM/SENT/12` when N7LEM types it.  A command
 whose parameter has the type `area` takes a name without a number, by the
-same two rules, and `AREA` is one.
+same two rules, as `AREA` and `within` do.
 
 The commands that return a selection are `all`, `new` (what the user has
 not read) and `sequence name` (the messages in the user's sequences of
 that name, as [sequences](../../messagesd/design/sequences.md)
-describes), `mine`, `last n [of]`, `older days`, `since date`, `from
-call`, `to call`, `at bbs`, `bulletins [category]`, `personal`,
-`traffic`, `status N|Y|F|H|K|D` (LinBPQ's letters: unread, read,
-forwarded, held, killed, delivered), and `and`, `or` and `not` over
-selections.  `date [days]` returns a date, today or that many days from
+describes), `within name` (the messages in one area), `mine`, `last n
+[of]`, `older days`, `since date`, `from call`, `to call`, `at bbs`,
+`bulletins [category]`, `personal`, `traffic`, `status N|Y|F|H|K|D`
+(LinBPQ's letters: unread, read, forwarded, held, killed, delivered), and
+`and`, `or` and `not` over selections.  `[within SENT]` leaves the current
+area as it is.  `date [days]` returns a date, today or that many days from
 it, so `[since [date -7]]` is the last week's messages.
 
 The current area is part of the BBS's state in a session.  It starts as the

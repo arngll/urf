@@ -85,6 +85,7 @@ pub(crate) enum BbsCommands {
     },
     /// A selection command, which returns the selection it names.
     Select(Selection),
+    Within(TypedArea),
     Since(DateSpec),
     Date {
         days: i64,
@@ -213,6 +214,11 @@ const SIGNATURES: &[Signature] = &[
     Signature {
         operation: "sequence",
         params: &[Reads::required("name", ValueType::Word)],
+        quals: &[],
+    },
+    Signature {
+        operation: "within",
+        params: &[Reads::required("name", ValueType::Area)],
         quals: &[],
     },
     Signature { operation: "select-mine", params: &[], quals: &[] },
@@ -741,6 +747,9 @@ impl BbsCommands {
             }
             Self::Info(lookup) => look_up(bbs, lookup),
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
+            Self::Within(name) => {
+                Ok(Evaluated::value(Value::MsgList(Selection::Area(name.of(bbs.user())))))
+            }
             Self::Since(DateSpec { year, month, day }) => {
                 let date =
                     jiff::civil::Date::new(year.unwrap_or_else(|| bbs.today().year()), month, day)
@@ -840,6 +849,10 @@ impl Bound for BbsCommands {
             "select-new" => Self::Select(Selection::New),
             "sequence" => {
                 Self::Select(Selection::Sequence(sequence_name(bound, &bound.word("name")?)?))
+            }
+            "within" => {
+                let name = bound.area_opt("name")?;
+                Self::Within(name.ok_or_else(|| Diagnostic::Usage(bound.verb.usage()))?)
             }
             "select-mine" => Self::Select(Selection::Mine),
             "last" => Self::Select(Selection::Last(

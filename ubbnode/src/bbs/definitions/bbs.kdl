@@ -107,6 +107,11 @@ command "seq*uence" category="Selections" help="Messages in your sequences of on
         param "name" type="word"
     }
 }
+command "within" category="Selections" help="Messages in an area" returns="msglist" {
+    args {
+        param "name" type="area"
+    }
+}
 command "mine" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
 command "last" category="Selections" help="The last so many of a selection" returns="msglist" {
     args {

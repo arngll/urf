@@ -733,7 +733,7 @@ impl fmt::Display for Selection {
             Self::Sequence(name) => write!(f, "[sequence {name}]"),
             Self::Mine => f.write_str("[mine]"),
             Self::Numbered(areas) => area::write_numbered(f, areas),
-            Self::Area(area) => write!(f, "[area {area}]"),
+            Self::Area(area) => write!(f, "[within {area}]"),
             Self::From(call) => write!(f, "[from {call}]"),
             Self::To(call) => write!(f, "[to {call}]"),
             Self::At(bbs) => write!(f, "[at {bbs}]"),

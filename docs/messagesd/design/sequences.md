@@ -66,15 +66,16 @@ listing itself moves the mark.
 the messages in the user's sequences of that name.  Both are selections,
 and go wherever a message list does: `L [and [new] [bulletins WX]]`,
 `R [sequence todo]`, `K [and [mine] [sequence done]]`.  `[sequence NAME]`
-covers every area; narrowing it to one area is `[and [sequence todo]
-[bulletins WX]]`.
+covers every area.  `[within NAME]` is the messages in one area, named as
+`AREA` takes it, so `[and [within WX] [sequence todo]]` is what is in the
+user's `todo` in `/WX`.
 
 A message in two areas is judged in one of them, the one it is listed
 under.  That is the area the selection names, and otherwise its
 addressee's area, or its sender's sent area if it has no other.  So a mark
 made in the sent area on a message to a station is seen by a selection
-that names the sent area, as `L [and SENT/1-99 [sequence todo]]` does, and
-not by `L [sequence todo]` alone.
+that names the sent area, as `L [and [within SENT] [sequence todo]]` does,
+and not by `L [sequence todo]` alone.
 
 `MARK NAME which` adds messages to the user's sequences of that name,
 each to the sequence of the area it is listed under, and makes a sequence
