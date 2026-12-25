@@ -245,6 +245,24 @@ any that packetd had.  If the configuration names some of these blocks
 but not `netrom`, the station has no NET/ROM node and stationd answers
 no NET/ROM calls.
 
+The protocols this file names are those of packetd's file or fewer.
+packetd always does AX.25; it does NET/ROM if its own file has a
+`netrom` block and ROSE if it has a `rose` block.  A station may leave
+out a protocol that packetd does, and a station with none of these
+blocks is an AX.25 station.  A station may not name one that packetd
+does not do: packetd then refuses the identity whole, and stationd ends
+with packetd's reason, as it does for a file it cannot read, and exits
+with status 1.
+
+```
+Error: packetd will not take the station's identity: this node does no ROSE
+```
+
+The same holds for anything else in the identity that packetd refuses,
+such as a neighbor on a port packetd does not have, and it holds when
+packetd restarts and is given the identity again.  `--check` reads this
+file alone and does not catch it.
+
 If it names none of them, packetd's identity is left to `packetctl`.
 The operator then lists the address of each service that has an `address
 netrom` line, and of each `netrom` and `rose` interface of `lsockemud`,

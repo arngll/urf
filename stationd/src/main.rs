@@ -293,6 +293,10 @@ async fn main() -> anyhow::Result<()> {
     let mut supervisor = Supervisor::default();
     supervisor.start(packetd_and_its_modems);
     let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
+    let refused = packetd
+        .as_ref()
+        .map_or_else(|| urf::packetd::Protocol::none().refused(), |packetd| packetd.refused());
+    tokio::pin!(refused);
     let until = Until::default();
     let starting = Starting {
         invocation: &invocation,
@@ -313,6 +317,7 @@ async fn main() -> anyhow::Result<()> {
     let up = tokio::select! {
         biased;
         _ = signals.next() => None,
+        why = &mut refused => Some(Err(refusal(&why))),
         up = start(starting, &mut supervisor) => Some(up),
     };
     let Up { shutdown, callers } = match up {
@@ -331,15 +336,25 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     log::info!("stationd daemon up: {my_id} — {}", packetd_state(sc));
-    signals.next().await;
-    log::info!("Shutdown signal received");
+    let refused = tokio::select! {
+        _ = signals.next() => None,
+        why = &mut refused => Some(why),
+    };
+    match &refused {
+        None => log::info!("Shutdown signal received"),
+        Some(_) => log::error!("stationd stops: packetd refused the station's identity"),
+    }
     let again = async {
         signals.next().await;
     };
     shutdown.run(callers.end(), supervisor, again).await;
 
     log::info!("Shutdown complete.");
-    Ok(())
+    refused.map_or(Ok(()), |why| Err(refusal(&why)))
+}
+
+fn refusal(why: &str) -> anyhow::Error {
+    anyhow::anyhow!("packetd will not take the station's identity: {why}")
 }
 
 async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::Result<Up> {

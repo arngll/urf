@@ -248,6 +248,24 @@ impl Protocol {
         }
     }
 
+    pub fn refused(&self) -> impl Future<Output = String> + Send + use<> {
+        let refused = match &self.0 {
+            Inner::Attached(attached) => Some(attached.refused.clone()),
+            Inner::NotConfigured => None,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(_) => None,
+        };
+        async move {
+            if let Some(mut refused) = refused
+                && let Ok(why) = refused.wait_for(Option::is_some).await
+                && let Some(why) = why.clone()
+            {
+                return why;
+            }
+            std::future::pending().await
+        }
+    }
+
     pub fn serving_clients(&self) -> impl Future<Output = ()> + Send + use<> {
         let registered = match &self.0 {
             Inner::Attached(attached) => Some(attached.handle.clone()),
@@ -359,6 +377,7 @@ struct Attached {
     control: Option<Control>,
     stopping: Stopping,
     handle: watch::Receiver<Option<Handle>>,
+    refused: watch::Receiver<Option<String>>,
     ports: Arc<Ports>,
     router: watch::Sender<Option<Arc<dyn session::Router>>>,
     _detached: tokio_util::sync::DropGuard,
@@ -375,8 +394,9 @@ impl Attached {
         let ports = Arc::new(Ports::default());
         let (router, waiting) = watch::channel(None);
         let (registered, handle) = watch::channel(None);
+        let (refusing, refused) = watch::channel(None);
         let detached = CancellationToken::new();
-        let attaching = Attaching { monitor, ports: ports.clone(), registered };
+        let attaching = Attaching { monitor, ports: ports.clone(), registered, refused: refusing };
         let running = run(attaching, waiting);
         let until = detached.clone();
         tokio::spawn(async move { until.run_until_cancelled(running).await });
@@ -384,6 +404,7 @@ impl Attached {
             control: None,
             stopping: Stopping::default(),
             handle,
+            refused,
             ports,
             router,
             _detached: detached.drop_guard(),
@@ -487,6 +508,12 @@ struct Attaching {
     monitor: broadcast::Sender<Event>,
     ports: Arc<Ports>,
     registered: watch::Sender<Option<Handle>>,
+    refused: watch::Sender<Option<String>>,
+}
+
+enum Prepared {
+    Ready { handle: Handle, descriptors: Option<Arc<Descriptors>> },
+    Refused(Error),
 }
 
 struct Station {
@@ -535,9 +562,16 @@ impl Attaching {
             let preparing = backoff
                 .until_ok("no packet radio until packetd is brought up", || station.prepare());
             let bringing_up = &station.stopping.bringing_up;
-            let Some((handle, descriptors)) = bringing_up.run_until_cancelled(preparing).await
-            else {
+            let Some(prepared) = bringing_up.run_until_cancelled(preparing).await else {
                 return;
+            };
+            let (handle, descriptors) = match prepared {
+                Prepared::Ready { handle, descriptors } => (handle, descriptors),
+                Prepared::Refused(why) => {
+                    log::error!("packetd will not take the station's identity: {why}");
+                    let _ = self.refused.send(Some(why.to_string()));
+                    return;
+                }
             };
             let over = handle.registration().borrow().over();
             let serving = async {
@@ -570,24 +604,25 @@ impl Attaching {
 }
 
 impl Station {
-    async fn prepare(&self) -> Result<(Handle, Option<Arc<Descriptors>>), Error> {
-        self.configure().await?;
+    async fn prepare(&self) -> Result<Prepared, Error> {
+        match self.configure().await {
+            Ok(()) => {}
+            Err(why) if why.is_out_of_reach() => return Err(why),
+            Err(why) => return Ok(Prepared::Refused(why)),
+        }
         self.control.serve_clients().await?;
         let handle = Handle::register_once(self.clients.clone()).await?;
         let descriptors = match &self.descriptors {
             Some(at) => Some(Arc::new(Descriptors::connect(handle.clone(), at.clone()).await?)),
             None => None,
         };
-        Ok((handle, descriptors))
+        Ok(Prepared::Ready { handle, descriptors })
     }
 
     async fn configure(&self) -> Result<(), Error> {
         let Some(identity) = &self.identity else { return Ok(()) };
-        match identity.apply(&self.control).await {
-            Ok(generation) => log::info!("packetd configured: generation {generation}"),
-            Err(why) if why.is_out_of_reach() => return Err(why),
-            Err(why) => log::warn!("packetd will not take the station's identity: {why}"),
-        }
+        let generation = identity.apply(&self.control).await?;
+        log::info!("packetd configured: generation {generation}");
         Ok(())
     }
 
