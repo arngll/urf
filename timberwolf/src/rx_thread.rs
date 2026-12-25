@@ -427,6 +427,7 @@ mod tests {
     mod dsss;
     mod emitter;
     mod ldpc;
+    mod panicking;
     mod quadrants;
     mod shared;
     mod silence;

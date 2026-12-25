@@ -71,6 +71,59 @@ mod tests {
         assert_eq!(join_within(vec![panics], Duration::from_secs(5)), Vec::<String>::new());
     }
 
+    fn failure_of(run: impl FnOnce() -> Result<()> + Send + 'static) -> Option<String> {
+        let (failed, mut failures) = mpsc::unbounded_channel();
+        spawn("vhf-reader".to_owned(), failed, run).unwrap().join().unwrap();
+        failures.blocking_recv().map(|failure| failure.to_string())
+    }
+
+    #[test]
+    fn a_panic_ends_its_thread_with_a_failure_that_names_the_thread() {
+        assert_eq!(
+            failure_of(|| panic!("a test of a thread that panics")).as_deref(),
+            Some("thread vhf-reader panicked: a test of a thread that panics")
+        );
+        let channel = 7;
+        assert_eq!(
+            failure_of(move || panic!("a test of channel {channel}")).as_deref(),
+            Some("thread vhf-reader panicked: a test of channel 7")
+        );
+    }
+
+    #[test]
+    fn a_thread_that_returns_an_error_has_failed_with_it() {
+        assert_eq!(
+            failure_of(|| Err(anyhow!("the card is gone"))).as_deref(),
+            Some("the card is gone")
+        );
+    }
+
+    #[test]
+    fn a_thread_that_returns_has_not_failed() {
+        assert_eq!(failure_of(|| Ok(())), None);
+    }
+
+    #[test]
+    fn a_thread_that_fails_during_an_ordinary_stop_makes_it_a_failure() {
+        let (failed, mut failures) = mpsc::unbounded_channel();
+        assert!(outcome(Ok(()), &mut failures).is_ok());
+        failed.send(anyhow!("thread vhf-tx panicked")).unwrap();
+        assert_eq!(
+            outcome(Ok(()), &mut failures).unwrap_err().to_string(),
+            "thread vhf-tx panicked"
+        );
+    }
+
+    #[test]
+    fn a_stop_keeps_the_failure_that_caused_it() {
+        let (failed, mut failures) = mpsc::unbounded_channel();
+        failed.send(anyhow!("a later failure")).unwrap();
+        assert_eq!(
+            outcome(Err(anyhow!("the card is gone")), &mut failures).unwrap_err().to_string(),
+            "the card is gone"
+        );
+    }
+
     #[test]
     fn sending_ends_at_the_limit_after_the_first_request_to_stop() {
         let stop = Stop::default();

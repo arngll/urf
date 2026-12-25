@@ -502,6 +502,7 @@ mod tests {
     mod legacy;
     mod listening;
     mod oqpsk;
+    mod panicking;
     mod stereo;
     mod stopped_card;
     mod stopping;
