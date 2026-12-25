@@ -708,6 +708,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_answered_session_whose_sids_allow_no_compressed_forwarding_is_recorded_as_failed() {
+        let (mut ours, _partner) = pair(4);
+        let Served { client, stores } = served();
+        let fwd = client.forward(&[]);
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let new = message::New {
+            dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
+            ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
+        };
+        let queued = stores.messages.create_message(new, "body").unwrap();
+        stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
+        let theirs = sid::parse_sid("[XYZ-1.0-H$]").unwrap();
+
+        let end =
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await;
+
+        assert_eq!(
+            end.unwrap_err().to_string(),
+            "protocol error: the partner's SID offers no compressed forwarding"
+        );
+        let failed = PartnerStats { fail_count: 1, ..never_tried() };
+        assert_eq!(client.hadr.destinations().await.unwrap(), [gb7xyz_through(failed)]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
         let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
