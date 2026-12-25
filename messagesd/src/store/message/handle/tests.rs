@@ -670,6 +670,34 @@ fn a_message_without_a_bid_passes_over_the_numbers_whose_bids_are_known() {
 }
 
 #[test]
+fn messages_stored_together_are_all_stored() {
+    let store = test_store();
+    let new = |to| (make_message(to, message::Type::Bulletin), format!("to {to}"));
+
+    let ids = store.create_messages(vec![new("WP"), new("WX")]).unwrap();
+
+    assert_eq!(ids, [message::Id(1), message::Id(2)]);
+    assert_eq!(store.read_body(message::Id(1)).unwrap(), "to WP");
+    assert_eq!(store.read_body(message::Id(2)).unwrap(), "to WX");
+}
+
+#[test]
+fn of_messages_stored_together_none_is_stored_when_one_is_refused() {
+    let store = test_store();
+    let new = |bid| {
+        let mut new = make_message("WP", message::Type::Bulletin);
+        new.bid = message::Bid::new(bid);
+        (new, "a".to_owned())
+    };
+
+    let refused = store.create_messages(vec![new("ONE"), new("TWO"), new("ONE")]).unwrap_err();
+
+    assert_eq!(refused.to_string(), "duplicate BID: ONE");
+    assert_eq!(store.message_count().unwrap(), 0);
+    assert_eq!(store.next_id().unwrap(), message::Id(1));
+}
+
+#[test]
 fn expired_messages_are_killed_and_reported_though_the_next_numbers_bid_is_known() {
     let store = test_store();
     let mut partners = make_message("WX", message::Type::Bulletin);

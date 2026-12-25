@@ -384,7 +384,7 @@ async fn forward_handle_run_housekeeping() {
     assert_eq!(result, HousekeepingResult::default(), "nothing to expire in an empty store");
 }
 
-async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
+async fn with_a_changed_white_pages_record(wp_enabled: bool) -> Scheduled {
     let users = userd::test_util::served().client;
     let broadcast_to = vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()];
     let schedule = scheduled(Setup {
@@ -406,7 +406,11 @@ async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
         )
         .await
         .unwrap();
+    schedule
+}
 
+async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
+    let schedule = with_a_changed_white_pages_record(wp_enabled).await;
     schedule.forward.run_housekeeping().await.unwrap();
     schedule
 }
@@ -453,6 +457,20 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
     let broadcasts =
         messages.all_headers().unwrap().iter().filter(|h| h.subject == "WP Update").count();
     assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
+}
+
+#[tokio::test]
+async fn white_pages_changes_are_kept_for_the_next_broadcast_when_this_one_is_not_stored() {
+    let Scheduled { forward: handle, messages, wp } = with_a_changed_white_pages_record(true).await;
+    messages.forget_bids_for_tests().unwrap();
+
+    handle.run_housekeeping().await.unwrap();
+
+    assert_eq!(messages.message_count().unwrap(), 0);
+    assert_eq!(
+        broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().as_deref(),
+        Some("On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
+    );
 }
 
 #[tokio::test]
