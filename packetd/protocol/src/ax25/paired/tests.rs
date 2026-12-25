@@ -6,7 +6,7 @@
 //! deliveries and timer expiries.  Whatever the schedule, NJ7P hands
 //! its session an in-order run of what N7LEM's session wrote, nothing
 //! repeated, and neither side holds more frames outstanding than its
-//! window: the safety properties of docs/formal/ax25_connected.tla,
+//! window: the safety properties of docs/packetd/formal/ax25_connected.tla,
 //! checked on the code itself.  Left to run on a channel that has
 //! stopped losing frames, everything written arrives unless a side
 //! gave up.

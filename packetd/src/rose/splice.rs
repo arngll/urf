@@ -4,7 +4,7 @@
 //! to the other, in order, while the other takes it, and a side that
 //! ends ends the other once everything it said has gone (W2VY, "The
 //! ROSE X.25 Packet Switch", 1989, Addressing, USERPORT;
-//! `docs/formal/rose_splice.tla`).
+//! `docs/packetd/formal/rose_splice.tla`).
 //!
 //! Each side is a session's end, as a client holds one: the user's
 //! link's from the switch, and the call's from the ROSE thread's own

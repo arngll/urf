@@ -40,7 +40,7 @@
 //! connect request's by the origin node and the requester's pair, so
 //! a request sent again gets its acknowledgment again.
 //!
-//! Model: docs/formal/netrom_circuit.tla.
+//! Model: docs/packetd/formal/netrom_circuit.tla.
 
 use std::collections::btree_map::{Entry, VacantEntry};
 use std::collections::{BTreeMap, VecDeque};

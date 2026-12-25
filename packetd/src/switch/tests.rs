@@ -2054,7 +2054,7 @@ fn route_frame_unknown_port_no_panic() {
 
 // -- digipeat routing properties --
 // Exhaustive tests over small parameter spaces, verifying the same
-// properties as docs/formal/digipeat.tla.
+// properties as docs/packetd/formal/digipeat.tla.
 
 /// Build a two-port switch for routing tests.
 fn test_two_port_handle(

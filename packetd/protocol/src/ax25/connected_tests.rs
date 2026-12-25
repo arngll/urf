@@ -3,7 +3,7 @@
 //! Property-based tests for the AX.25 connected-mode state machine.
 //!
 //! Each invariant corresponds to a safety property in the TLA+ model
-//! (`docs/formal/ax25_connected.tla`).  Random event sequences exercise
+//! (`docs/packetd/formal/ax25_connected.tla`).  Random event sequences exercise
 //! the state machine and check invariants after every transition.
 
 use std::num::NonZeroU32;
