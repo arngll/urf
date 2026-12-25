@@ -30,22 +30,25 @@ fn terminal() -> impl Strategy<Value = Terminal> {
         })
 }
 
-fn entry() -> impl Strategy<Value = Entry> {
-    let port = "[A-Za-z0-9_-]{1,32}".prop_map(|name| port::Name::parse(&name).unwrap());
-    let last_heard = (0i64..253_402_207_200, 0i32..1_000_000_000)
-        .prop_map(|(seconds, nanos)| jiff::Timestamp::new(seconds, nanos).unwrap());
-    let mode = select(vec![
+fn mode() -> impl Strategy<Value = heard::Mode> {
+    select(vec![
         heard::Mode::Connected,
         heard::Mode::Heard,
         heard::Mode::Packet,
         heard::Mode::Monitor,
-    ]);
+    ])
+}
+
+fn entry() -> impl Strategy<Value = Entry> {
+    let port = "[A-Za-z0-9_-]{1,32}".prop_map(|name| port::Name::parse(&name).unwrap());
+    let last_heard = (0i64..253_402_207_200, 0i32..1_000_000_000)
+        .prop_map(|(seconds, nanos)| jiff::Timestamp::new(seconds, nanos).unwrap());
     (
         any::<station::Id>(),
         proptest::option::of(port),
         any::<u32>(),
         last_heard,
-        mode,
+        mode(),
         proptest::collection::vec(any::<station::Id>(), 0..4),
         any::<Option<String>>(),
         any::<Option<String>>(),
@@ -101,6 +104,19 @@ proptest! {
     ) {
         let at = jiff::Timestamp::new(seconds, nanos).unwrap();
         prop_assert_eq!(started::read(&started::reply(at)).ok(), Some(at));
+    }
+
+    #[test]
+    fn a_mode_of_hearing_comes_back(mode in mode()) {
+        prop_assert_eq!(heard::Mode::try_from(v1::HeardMode::from(mode)).ok(), Some(mode));
+    }
+
+    #[test]
+    fn only_an_unspecified_mode_of_hearing_is_refused(number in -1i32..8) {
+        if let Ok(wire) = v1::HeardMode::try_from(number) {
+            let named = (wire != v1::HeardMode::Unspecified).then_some(wire);
+            prop_assert_eq!(heard::Mode::try_from(wire).ok().map(v1::HeardMode::from), named);
+        }
     }
 
     #[test]

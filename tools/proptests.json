@@ -1349,6 +1349,10 @@
     "round_trip": "urf stationd::properties::a_service_comes_back",
     "never_panics": "urf stationd::properties::only_an_unspecified_service_is_refused"
   },
+  "urf/src/stationd/heard.rs::Mode": {
+    "round_trip": "urf stationd::properties::a_mode_of_hearing_comes_back",
+    "never_panics": "urf stationd::properties::only_an_unspecified_mode_of_hearing_is_refused"
+  },
   "urf/src/stationd/heard.rs::Entry": {
     "round_trip": "urf stationd::properties::a_station_heard_comes_back",
     "never_panics": "urf stationd::properties::any_station_heard_parses_or_is_refused"
