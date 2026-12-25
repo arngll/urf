@@ -243,7 +243,7 @@ async fn main() -> Result<()> {
 
     // Open audio devices and spawn processing threads.
     let backend = Arc::new(CpalBackend::new());
-    let (lost_tx, mut lost_rx) = tokio::sync::mpsc::unbounded_channel::<anyhow::Error>();
+    let (failed, mut failures) = tokio::sync::mpsc::unbounded_channel::<anyhow::Error>();
     for ch in &cfg.channels {
         // One telemetry record per channel, shared by the threads for all
         // of its modulations.
@@ -283,23 +283,22 @@ async fn main() -> Result<()> {
                 tx_stop.clone(),
             );
 
-            let tx_handle = std::thread::Builder::new()
-                .name(format!("{}-tx", ch.id))
-                .spawn(move || {
-                    tx_thread::run_tx(
-                        &tx_thread::Transmitting {
-                            channel_id: tx_channel_id,
-                            modulations: tx_modulations,
-                            stream,
-                            tx_delay,
-                            tx_tail,
-                            il2p_fec_level_bit,
-                        },
-                        transmitter,
-                        &tx_recv,
-                    );
-                })
-                .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
+            let tx_handle = stop::spawn(format!("{}-tx", ch.id), failed.clone(), move || {
+                tx_thread::run_tx(
+                    &tx_thread::Transmitting {
+                        channel_id: tx_channel_id,
+                        modulations: tx_modulations,
+                        stream,
+                        tx_delay,
+                        tx_tail,
+                        il2p_fec_level_bit,
+                    },
+                    transmitter,
+                    &tx_recv,
+                );
+                Ok(())
+            })
+            .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
             tx_threads.push(tx_handle);
 
             (tx_send, ptt_active)
@@ -346,29 +345,23 @@ async fn main() -> Result<()> {
             let dcd_tx = dcd_tx.clone();
             let muted = (ch.access.duplex == channel_access::Duplex::Half).then_some(dcd_muted);
             let shutdown = shutdown_flag.clone();
-            let lost_tx = lost_tx.clone();
 
-            let handle = std::thread::Builder::new()
-                .name(format!("{}-reader", ch.id))
-                .spawn(move || {
-                    let read = rx_thread::run_reader(
-                        &channel_id,
-                        stream,
-                        card,
-                        &mut clock::SystemClock,
-                        &telem,
-                        &dcd_active,
-                        &dcd_tx,
-                        &reader_ends,
-                        &shutdown,
-                        dcd_hold_ms,
-                        muted,
-                    );
-                    if let Err(lost) = read {
-                        let _ = lost_tx.send(lost);
-                    }
-                })
-                .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;
+            let handle = stop::spawn(format!("{}-reader", ch.id), failed.clone(), move || {
+                rx_thread::run_reader(
+                    &channel_id,
+                    stream,
+                    card,
+                    &mut clock::SystemClock,
+                    &telem,
+                    &dcd_active,
+                    &dcd_tx,
+                    &reader_ends,
+                    &shutdown,
+                    dcd_hold_ms,
+                    muted,
+                )
+            })
+            .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;
             rx_threads.push(handle);
         }
 
@@ -391,18 +384,18 @@ async fn main() -> Result<()> {
                 "starting demod thread",
             );
 
-            let handle = std::thread::Builder::new()
-                .name(format!("{}-{:?}", ch.id, modulation))
-                .spawn(move || {
-                    rx_thread::run_channel(
-                        &receiving,
-                        &modulation,
-                        &demodulator_end,
-                        frame_broadcast,
-                        &telem,
-                    );
-                })
-                .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;
+            let name = format!("{}-{:?}", ch.id, modulation);
+            let handle = stop::spawn(name, failed.clone(), move || {
+                rx_thread::run_channel(
+                    &receiving,
+                    &modulation,
+                    &demodulator_end,
+                    frame_broadcast,
+                    &telem,
+                );
+                Ok(())
+            })
+            .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;
             rx_threads.push(handle);
         }
     }
@@ -439,8 +432,8 @@ async fn main() -> Result<()> {
         anyhow::bail!("no listen addresses configured");
     }
 
-    // Wait for a shutdown signal, for a server to exit, or for a channel to
-    // lose its sound card.  SIGHUP reloads the configuration without shutting
+    // Wait for a shutdown signal, for a server to exit, or for a channel's
+    // thread to fail.  SIGHUP reloads the configuration without shutting
     // down.
     let config_path = args.config.clone();
     let mut signals = urf::shutdown::Signals::register_with_reload()
@@ -470,16 +463,13 @@ async fn main() -> Result<()> {
                     }
                 }
             }
-            (result, _, _) = futures::future::select_all(&mut futures) => {
-                if let Err(e) = result {
-                    tracing::error!("server task failed: {:?}", e);
-                }
-                break Ok(());
+            (served, _, _) = futures::future::select_all(&mut futures) => {
+                break served
+                    .context("server task failed")
+                    .and_then(|served| served)
+                    .inspect_err(|failure| tracing::error!("{failure:#}"));
             }
-            Some(lost) = lost_rx.recv() => {
-                tracing::error!("{lost:#}");
-                break Err(lost);
-            }
+            Some(failure) = failures.recv() => break Err(failure),
         }
     };
 
@@ -503,7 +493,7 @@ async fn main() -> Result<()> {
     } else {
         tracing::error!("exiting while threads still run: {}", still_running.join(", "));
     }
-    outcome
+    stop::outcome(outcome, &mut failures)
 }
 
 #[cfg(test)]

@@ -293,6 +293,43 @@ keyed unless a call to a device never returns.  stationd gives a modem
 longer than these 20 s before it kills it (see "Stopping" in
 [supervision](../../stationd/design/supervision.md)).
 
+## When a thread panics
+
+A channel needs all of its threads.  Without its TX thread it refuses every
+frame, without a demodulator it receives nothing in that modulation, and
+without its reader nothing measures carrier detect any more.  A process that
+stayed up like that would look healthy to stationd, which starts a modem
+again only when it ends.  A panic in any of these threads therefore ends
+timberwolf with a failure status.
+
+The radio must be unkeyed first.  Linux lowers RTS and DTR when the process
+ends, but a GPIO pin stays as it was, so timberwolf cannot leave this to the
+kernel.  Only a channel's TX thread has its PTT, and nothing else can lower
+it.  If that thread is the one that panics while the radio is keyed,
+`PttGuard` unkeys as the panic unwinds the thread.  The TX threads of the
+other channels know nothing of the panic, and unkey when their transmissions
+end.
+
+Ending the process is up to `main`, which also ends it when a sound card is
+lost.  Every channel thread is started by `spawn`, in
+`timberwolf/src/stop.rs`, which catches a panic once it has unwound the
+thread and sends it to `main` as an error with the thread's name.  By then
+the radio of a TX thread that panicked is unkeyed.  `main` then stops as
+described above and exits with the error, so the other channels have
+finished their transmissions too.  A thread that panics after the request to
+stop also makes the exit a failure, as does a listener that fails or panics.
+
+This depends on panics that unwind.  With `panic = "abort"` in the Cargo
+profile the process would end at once, with a failure status, but no
+`PttGuard` would run: a channel keyed through GPIO would stay keyed, and the
+transmissions of all the others would be cut off.
+
+The stop lets frames that are already queued go out for up to
+`SENDING_LIMIT`, and they need carrier detect.  A reader that panics
+therefore leaves its channel's carrier detect busy.  The channel's TX thread
+defers to it, and starts no transmission without hearing unless the channel
+is full-duplex, which transmits without regard to carrier detect anyway.
+
 ## Out of scope
 
 * Collision probability as a function of p and SlotTime.

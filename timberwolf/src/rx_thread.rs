@@ -225,6 +225,14 @@ impl CarrierDetect<'_> {
     }
 }
 
+impl Drop for CarrierDetect<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.active.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Run the audio reader thread for a channel.
 ///
 /// The reader owns the sound card.  It runs one `SignalMeter` and one

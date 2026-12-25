@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use tokio::sync::mpsc;
 
 pub(crate) const SENDING_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) const TRANSMITTERS_LIMIT: Duration = Duration::from_secs(15);
@@ -27,6 +32,38 @@ impl Stop {
     pub(crate) fn has_expired(&self, now: Instant) -> bool {
         self.send_until.get().is_some_and(|&send_until| now >= send_until)
     }
+}
+
+pub(crate) fn spawn(
+    name: String,
+    failed: mpsc::UnboundedSender<anyhow::Error>,
+    run: impl FnOnce() -> Result<()> + Send + 'static,
+) -> std::io::Result<JoinHandle<()>> {
+    let thread = name.clone();
+    std::thread::Builder::new().name(name).spawn(move || {
+        let ended = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|panic| {
+            Err(anyhow!("thread {thread} panicked: {}", panic_message(panic.as_ref())))
+        });
+        if let Err(failure) = ended {
+            tracing::error!("{failure:#}");
+            let _ = failed.send(failure);
+        }
+    })
+}
+
+fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
+}
+
+pub(crate) fn outcome(
+    asked: Result<()>,
+    failures: &mut mpsc::UnboundedReceiver<anyhow::Error>,
+) -> Result<()> {
+    asked.and_then(|()| failures.try_recv().map_or(Ok(()), Err))
 }
 
 pub(crate) fn join_within(threads: Vec<JoinHandle<()>>, limit: Duration) -> Vec<String> {
