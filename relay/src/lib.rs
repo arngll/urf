@@ -535,6 +535,42 @@ mod tests {
         assert_eq!(heard, "Password :\r\nW1AW-16 is not an address\r\n");
     }
 
+    async fn heard_by_gateway_caller(password: &str) -> String {
+        let packet = Arc::new(urf::packetd::testing::Double::offering().protocol());
+        let (mut client, serving) = connected(Login::Open, packet, None).await;
+        client.write_all(format!("N7LEM\r\n{password}\r\n").as_bytes()).await.unwrap();
+        serving.await.unwrap().unwrap();
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        heard
+    }
+
+    #[tokio::test]
+    async fn a_gateway_login_whose_port_is_not_a_number_is_told_so() {
+        let heard = heard_by_gateway_caller("hunter2$vhf0$W1AW").await;
+        assert_eq!(heard, "Password :\r\nvhf0 is not a port number\r\n");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_login_that_names_a_port_packetd_does_not_offer_is_told_so() {
+        let heard = heard_by_gateway_caller("hunter2$9$W1AW").await;
+        assert_eq!(heard, "Password :\r\nConnect failed: no port 9\r\n");
+    }
+
+    #[tokio::test]
+    async fn a_caller_whose_account_is_disabled_is_told_so() {
+        let auth = userd::test_util::served().client.auth;
+        auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        auth.set_flags(&who("K1ABC"), userd_client::auth::Flags::DISABLED).await.unwrap();
+        let login = Login::Checked(Box::new(auth));
+        let (mut client, serving) = connected(login, Arc::new(Protocol::none()), None).await;
+        client.write_all(b"K1ABC\r\nhunter2\r\n").await.unwrap();
+        serving.await.unwrap().unwrap();
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "Password :\r\nAccount disabled\r\n");
+    }
+
     #[tokio::test]
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
