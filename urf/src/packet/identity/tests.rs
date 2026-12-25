@@ -756,7 +756,11 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     );
     assert_eq!(
         refused("netrom {\n    id \"KZ2X-16\"\n}\n"),
-        "invalid value for netrom id: 'KZ2X-16' (not a callsign: SSID out of range (0-15): 16)"
+        "invalid value for netrom id: 'KZ2X-16' (not an address: SSID out of range (0-15): 16)"
+    );
+    assert_eq!(
+        refused("port \"vhf\" {\n    digipeat 7\n}\n"),
+        "invalid value for port vhf: '7' (a digipeat address is a callsign, with or without an SSID)"
     );
     assert_eq!(
         refused("node {\n    callsign \"KZ2X\"\n}\n"),

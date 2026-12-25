@@ -594,7 +594,7 @@ fn a_port_is_named_not_numbered() {
 fn a_value_that_does_not_parse_is_an_error() {
     assert_eq!(
         value_error("station { id \"not a call\" }"),
-        "id = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
+        "id = \"not a call\": not an address: callsign base too long (max 6 characters): \
              not a call"
     );
     assert_eq!(
@@ -1202,7 +1202,7 @@ services {
 }
 "#,
     )
-    .expect_err("an unparseable callsign is an error");
+    .expect_err("an unparseable address is an error");
     assert_eq!(
         err.to_string(),
         "invalid value for address ax25: 'not a callsign' (callsign base too long (max 6 characters): not a callsign)"
@@ -1986,7 +1986,7 @@ fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
     );
     assert_eq!(
         station_list("via", "W1AW,not a call").map_err(|e| e.to_string()).unwrap_err(),
-        "invalid value for via: 'not a call' (not a callsign: callsign base too long (max 6 characters): not a call)"
+        "invalid value for via: 'not a call' (not an address: callsign base too long (max 6 characters): not a call)"
     );
 }
 
