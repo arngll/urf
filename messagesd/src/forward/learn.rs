@@ -20,20 +20,19 @@ pub(super) async fn update_wp_from_message(
     let taken = |hop: &r_line::Hop, ahead_days| {
         horizon.dated(hop.at, now, ahead_days) == r_line::Dated::Taken
     };
-    if let Some(sender) = urf::mail::wp::callsign(from) {
+    if let Some(sender) = wp::callsign(from) {
         let (homebbs, at) = match r_line::origin(body) {
             Some(Ok(hop)) if taken(&hop, r_line::ORIGIN_AHEAD_DAYS) => {
                 (Some(hop.bbs), hop.at.min(now))
             }
             _ => (None, now),
         };
-        update_home_bbs(wp, &sender, urf::mail::wp::Type::Guessed, homebbs, at).await?;
+        update_home_bbs(wp, &sender, wp::Type::Guessed, homebbs, at).await?;
     }
     for hop in r_line::read(body).iter().filter(|hop| taken(hop, r_line::HOP_AHEAD_DAYS)) {
-        if let Some(bbs) = urf::mail::wp::callsign(hop.callsign()) {
+        if let Some(bbs) = wp::callsign(hop.callsign()) {
             let homebbs = Some(hop.bbs.clone());
-            update_home_bbs(wp, &bbs, urf::mail::wp::Type::Inferred, homebbs, hop.at.min(now))
-                .await?;
+            update_home_bbs(wp, &bbs, wp::Type::Inferred, homebbs, hop.at.min(now)).await?;
         }
     }
     Ok(())
@@ -42,11 +41,11 @@ pub(super) async fn update_wp_from_message(
 async fn update_home_bbs(
     wp: &wp::Handle,
     call: &station::Callsign,
-    wp_type: urf::mail::wp::Type,
+    wp_type: wp::Type,
     homebbs: Option<message::At>,
     at: Timestamp,
 ) -> Result<(), StoreError> {
-    let info = urf::mail::wp::UpdateInfo { homebbs, ..Default::default() };
+    let info = wp::UpdateInfo { homebbs, ..Default::default() };
     told_or_unreachable(call, wp.update(call, wp_type, &info, at).await)
 }
 
@@ -69,7 +68,7 @@ pub(super) async fn take_wp_updates(
 ) -> Result<(), StoreError> {
     let body_str = String::from_utf8_lossy(body);
     for entry in &parse_wp_message(&body_str) {
-        let info = urf::mail::wp::UpdateInfo {
+        let info = wp::UpdateInfo {
             name: (!entry.name.is_empty()).then(|| entry.name.clone()),
             homebbs: entry.homebbs.clone(),
             qth: (!entry.qth.is_empty()).then(|| entry.qth.clone()),

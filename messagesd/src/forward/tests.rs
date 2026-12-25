@@ -250,8 +250,8 @@ async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
     let Scheduled { forward, messages, wp } = forwarding_to_ab8pa();
     wp.update(
         &station::Callsign::new("KD8XYZ").unwrap(),
-        urf::mail::wp::Type::Guessed,
-        &urf::mail::wp::UpdateInfo { homebbs: message::At::new("AB8PA"), ..Default::default() },
+        userd_client::wp::Type::Guessed,
+        &userd_client::wp::UpdateInfo { homebbs: message::At::new("AB8PA"), ..Default::default() },
         Timestamp::constant(1_699_000_000, 0),
     )
     .await
@@ -313,9 +313,12 @@ async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
     let at = message::At::new("AB8PA.MI.USA.NA");
     assert_eq!(
         record("VK2DOT").await,
-        Some((urf::mail::wp::Type::Guessed, at.clone(), at.clone(), heard))
+        Some((userd_client::wp::Type::Guessed, at.clone(), at.clone(), heard))
     );
-    assert_eq!(record("AB8PA").await, Some((urf::mail::wp::Type::Inferred, at.clone(), at, heard)));
+    assert_eq!(
+        record("AB8PA").await,
+        Some((userd_client::wp::Type::Inferred, at.clone(), at, heard))
+    );
     a_reply_is_queued_for_ab8pa(&forward, &messages, "VK2DOT").await;
 }
 
@@ -392,8 +395,8 @@ async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
         .wp
         .update(
             &station::Callsign::new("VK2DOT").unwrap(),
-            urf::mail::wp::Type::User,
-            &urf::mail::wp::UpdateInfo {
+            userd_client::wp::Type::User,
+            &userd_client::wp::UpdateInfo {
                 name: Some("Dan".into()),
                 homebbs: message::At::new("W1AW"),
                 qth: Some("Seattle".into()),

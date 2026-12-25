@@ -6,10 +6,10 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use urf::mail::{message, wp};
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
-use userd_client::wp::Handle;
+use userd_client::wp::{self, Handle};
 
 const BROADCAST_LIMIT: usize = 100_000;
 /// The maximum age of a change that a broadcast includes.

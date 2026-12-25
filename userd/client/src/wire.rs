@@ -3,8 +3,6 @@
 use jiff::Timestamp;
 use urf::calls;
 use urf::mail::message;
-use urf::mail::user::{Change, Known, Profile, Query, Said, Source};
-use urf::mail::wp::{Record, Type, UpdateInfo};
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::store::StoreError;
@@ -12,6 +10,8 @@ use urf::time;
 use user_api::v1;
 
 use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Token};
+use crate::profile::{Change, Known, Profile, Query, Said, Source};
+use crate::wp::{Record, Type, UpdateInfo};
 
 pub(crate) use urf::packet::wire::read_count;
 pub use urf::packet::wire::{count, read_callsign};

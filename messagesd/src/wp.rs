@@ -6,7 +6,7 @@
 //! The records are kept by `userd`, which updates and promotes them, and
 //! are asked for through [`wp::Handle`](userd_client::wp::Handle).  What a
 //! broadcast contains is in [`broadcast`], and a received one is parsed in
-//! [`message`].  Data types live in `urf::mail::wp`.
+//! [`message`].  Data types live in `userd_client::wp`.
 
 pub mod broadcast;
 pub mod message;

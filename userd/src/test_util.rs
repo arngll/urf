@@ -10,11 +10,11 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
-use urf::mail::user::testing::NOW;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
 use user_api::v1::accounts_server::{Accounts, AccountsServer};
 use userd_client::Client;
+use userd_client::profile::testing::NOW;
 use userd_client::sessions::Sessions;
 
 mod withholding;

@@ -7817,6 +7817,8 @@ dependencies = [
  "prost",
  "prost-types",
  "rand 0.10.5",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "srp",
  "strum",

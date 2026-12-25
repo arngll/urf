@@ -22,7 +22,6 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
 
-use urf::mail::user;
 use urf::station;
 use userd_client::profile;
 use userd_client::sessions::Sessions;
@@ -60,7 +59,7 @@ struct OnlineUser {
 
 /// Format the Finger response for a user: their profile and whether they
 /// are online, or a line that says there is no such user.
-fn format_user_response(node_id: &station::Id, found: Option<(&user::Profile, bool)>) -> String {
+fn format_user_response(node_id: &station::Id, found: Option<(&profile::Profile, bool)>) -> String {
     let Some((profile, online)) = found else {
         return "User not found.\r\n".to_string();
     };
@@ -252,7 +251,7 @@ mod tests {
     #[test]
     fn format_user_found() {
         let at = jiff::Timestamp::from_second(1709568000).unwrap();
-        let mut profile = user::Profile::new(&who("G8BPQ"), at);
+        let mut profile = profile::Profile::new(&who("G8BPQ"), at);
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
         profile.homebbs = urf::mail::message::At::new("G8BPQ");
@@ -274,7 +273,7 @@ mod tests {
 
     #[test]
     fn format_user_never_connected() {
-        let profile = user::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
+        let profile = profile::Profile::new(&who("NEW"), jiff::Timestamp::UNIX_EPOCH);
         assert_eq!(
             format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, false))),
             "[NEW] at W1AW\r\nLast on:  Never\r\nStatus:   Offline\r\n"

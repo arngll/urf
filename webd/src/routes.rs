@@ -553,14 +553,14 @@ mod tests {
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
         let w1aw = urf::station::testing::who("W1AW");
-        let expected = urf::mail::wp::Record {
+        let expected = userd_client::wp::Record {
             name: "Hiram".into(),
-            wp_type: urf::mail::wp::Type::User,
+            wp_type: userd_client::wp::Type::User,
             changed: true,
             seen_count: 1,
             last_modified: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
             last_seen: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
-            ..urf::mail::wp::Record::new(w1aw)
+            ..userd_client::wp::Record::new(w1aw)
         };
         assert_eq!(ts.users.wp.lookup(&w1aw).await.unwrap(), Some(expected));
     }
@@ -670,7 +670,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let w1aw = urf::station::testing::who("W1AW");
-        ts.users.profiles.change(&w1aw, &urf::mail::user::Change::default()).await.unwrap();
+        ts.users.profiles.change(&w1aw, &userd_client::profile::Change::default()).await.unwrap();
         let app = app_for(&ts);
 
         for path in ["/profiles", "/mail-admin/users"] {

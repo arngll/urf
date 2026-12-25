@@ -3,11 +3,12 @@
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
-use urf::mail::{message, user};
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf::time::Clock;
 use urf_mail::{Delivery, prefixed};
+use userd_client::profile;
 
 use super::BbsConfig;
 use crate::session::Proven;
@@ -175,9 +176,9 @@ impl Bbs {
     }
 
     /// Retrieve the user's profile.
-    pub(super) async fn profile(&self) -> Result<user::Profile, StoreError> {
+    pub(super) async fn profile(&self) -> Result<profile::Profile, StoreError> {
         let profile = self.mail.profiles.get(&self.user).await?;
-        Ok(profile.unwrap_or_else(|| user::Profile::new(&self.user, self.now())))
+        Ok(profile.unwrap_or_else(|| profile::Profile::new(&self.user, self.now())))
     }
 
     pub(super) fn now(&self) -> jiff::Timestamp {
@@ -201,7 +202,7 @@ pub(crate) struct Composition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Placed {
     pub(super) at: message::At,
-    pub(super) from: user::Source,
+    pub(super) from: profile::Source,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

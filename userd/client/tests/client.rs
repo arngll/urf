@@ -7,8 +7,7 @@ use jiff::{SignedDuration, Timestamp};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use urf::dial::Address;
-use urf::mail::user::testing::NOW;
-use urf::mail::{message, user, wp};
+use urf::mail::message;
 use urf::station::testing::who;
 use urf::store::StoreError;
 use urf::transport::Protocol;
@@ -16,8 +15,10 @@ use userd::identity::totp::Secret;
 use userd::test_util::{Served, listening, served};
 use userd_client::Client;
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
+use userd_client::profile::testing::NOW;
 use userd_client::sessions::{Opened, Opening, Terminal};
 use userd_client::srp;
+use userd_client::{profile, wp};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -125,13 +126,13 @@ async fn a_one_time_password_is_accepted_once_and_says_whether_the_caller_is_sys
 async fn a_profile_changed_is_the_profile_read_back() {
     let profiles = served().client.profiles;
     assert_eq!(profiles.get(&who("W1AW")).await.unwrap(), None);
-    profiles.change(&who("W1AW"), &user::Change::default()).await.unwrap();
+    profiles.change(&who("W1AW"), &profile::Change::default()).await.unwrap();
     assert_eq!(
         profiles.get(&who("W1AW")).await.unwrap(),
-        Some(user::Profile::new(&who("W1AW"), NOW))
+        Some(profile::Profile::new(&who("W1AW"), NOW))
     );
 
-    let change = user::Change {
+    let change = profile::Change {
         name: Some("Hiram".into()),
         homebbs: Some(message::At::new("W1AW.CT.USA.NOAM")),
         qth: Some("Newington".into()),
@@ -140,20 +141,20 @@ async fn a_profile_changed_is_the_profile_read_back() {
         expert: Some(true),
     };
     profiles.change(&who("W1AW"), &change).await.unwrap();
-    let changed = user::Profile {
+    let changed = profile::Profile {
         name: "Hiram".into(),
         homebbs: message::At::new("W1AW.CT.USA.NOAM"),
         qth: "Newington".into(),
         zip: "06111".into(),
         page_len: 24,
         expert: true,
-        ..user::Profile::new(&who("W1AW"), NOW)
+        ..profile::Profile::new(&who("W1AW"), NOW)
     };
     assert_eq!(profiles.get(&who("W1AW")).await.unwrap(), Some(changed.clone()));
 
     let later = NOW + SignedDuration::from_secs(60);
     profiles.record_login(&who("W1AW"), later).await.unwrap();
-    let seen = user::Profile { last_connected: Some(later), connects_in: 1, ..changed };
+    let seen = profile::Profile { last_connected: Some(later), connects_in: 1, ..changed };
     assert_eq!(profiles.all_profiles().await.unwrap(), [seen]);
     assert_eq!(profiles.profile_count().await.unwrap(), 1);
 }
@@ -192,14 +193,15 @@ async fn a_white_pages_entry_updated_is_found_and_is_known_of() {
         wp.lookup_homebbs(&who("VK2DOT")).await.unwrap(),
         message::At::new("VK2RZA.NSW.AUS.OC")
     );
-    let said =
-        |value: &str| Some(user::Said { value: value.into(), source: user::Source::WhitePages });
-    let dot = user::Known {
+    let said = |value: &str| {
+        Some(profile::Said { value: value.into(), source: profile::Source::WhitePages })
+    };
+    let dot = profile::Known {
         call: who("VK2DOT"),
         name: said("Dot"),
-        homebbs: Some(user::Said {
+        homebbs: Some(profile::Said {
             value: message::At::new("VK2RZA.NSW.AUS.OC").unwrap(),
-            source: user::Source::WhitePages,
+            source: profile::Source::WhitePages,
         }),
         qth: said("Sydney"),
         zip: None,
@@ -209,8 +211,8 @@ async fn a_white_pages_entry_updated_is_found_and_is_known_of() {
     assert_eq!(profiles.known(&who("KZ2X")).await.unwrap(), None);
     assert_eq!(profiles.home_bbs(&who("VK2DOT")).await.unwrap(), dot.homebbs);
     assert_eq!(profiles.home_bbs(&who("KZ2X")).await.unwrap(), None);
-    assert_eq!(known(user::Query::Area("AUS.OC".into())).await, [dot]);
-    assert_eq!(known(user::Query::Zip("06111".into())).await, []);
+    assert_eq!(known(profile::Query::Area("AUS.OC".into())).await, [dot]);
+    assert_eq!(known(profile::Query::Zip("06111".into())).await, []);
 
     wp.clear_changed().await.unwrap();
     assert!(!wp.lookup(&who("VK2DOT")).await.unwrap().unwrap().changed);

@@ -7,7 +7,8 @@
 
 use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
-use urf::mail::{message, user};
+use urf::mail::message;
+use userd_client::profile;
 
 use super::{Holding, KillResult, Read, SendResult};
 
@@ -96,7 +97,7 @@ pub(crate) fn format_holding(holding: Holding, name: &message::Name) -> String {
 }
 
 /// Format a user profile for display.
-pub(crate) fn format_profile(p: &user::Profile) -> String {
+pub(crate) fn format_profile(p: &profile::Profile) -> String {
     format!(
         "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
         p.call,
@@ -107,8 +108,8 @@ pub(crate) fn format_profile(p: &user::Profile) -> String {
     )
 }
 
-pub(crate) fn format_known(found: &[user::Known]) -> String {
-    use urf::mail::user::Said;
+pub(crate) fn format_known(found: &[profile::Known]) -> String {
+    use userd_client::profile::Said;
 
     let said = |field: &Option<Said<String>>| {
         field.as_ref().map_or_else(|| "-".to_owned(), |said| said.value.clone())

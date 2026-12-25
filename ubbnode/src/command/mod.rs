@@ -76,7 +76,7 @@ pub(crate) struct WpRecord {
     /// Station identity.
     pub id: station::Id,
     /// WP record type.
-    pub wp_type: urf::mail::wp::Type,
+    pub wp_type: userd_client::wp::Type,
     /// Operator name.
     pub name: String,
     /// Home BBS.

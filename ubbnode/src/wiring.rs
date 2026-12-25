@@ -163,10 +163,10 @@ mod tests {
         config.services.get_or_insert_with(Default::default).chat =
             Some(urf_config::ChatConfig::default());
         let (ts, _cancel) = spawn_station_with_config(config);
-        let change = urf::mail::user::Change {
+        let change = userd_client::profile::Change {
             name: Some("Hiram".to_string()),
             qth: Some("Hartford".to_string()),
-            ..urf::mail::user::Change::default()
+            ..userd_client::profile::Change::default()
         };
         ts.users.profiles.change(id("W1AW").operator(), &change).await.unwrap();
         let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;

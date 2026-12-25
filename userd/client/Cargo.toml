@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "The client of userd: the station's users, their profiles, the White Pages, and who is connected"
 
+[features]
+test-util = []
+
 [lints]
 workspace = true
 
@@ -15,6 +18,7 @@ jiff.workspace = true
 log.workspace = true
 prost-types.workspace = true
 rand.workspace = true
+serde.workspace = true
 sha2.workspace = true
 srp.workspace = true
 strum.workspace = true
@@ -27,6 +31,7 @@ user-api.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 prost.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

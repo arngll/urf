@@ -80,7 +80,7 @@ fn a_secret_set_is_in_the_file_userd_opens_until_it_is_removed() {
     let stores = crate::store::Stores::open(&config.storage).unwrap();
     let identity = crate::identity::Local::new(stores.identity);
     let checked = |code: &str| {
-        let now = urf::mail::user::testing::NOW;
+        let now = userd_client::profile::testing::NOW;
         identity.check_code(&who("KZ2X"), code.parse().unwrap(), now).unwrap()
     };
     assert_eq!(checked("823542"), Verified::Authenticated { sysop: false });

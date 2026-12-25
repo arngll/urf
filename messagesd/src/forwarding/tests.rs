@@ -615,7 +615,7 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
 
 #[tokio::test]
 async fn route_new_message_with_wp_fallback() {
-    use urf::mail::wp;
+    use userd_client::wp;
 
     let store = stores_at(&id("KZ2X")).messages;
 

@@ -14,8 +14,9 @@ use urf::store::column_usize;
 use jiff::Timestamp;
 
 use rusqlite::{OptionalExtension, Transaction, params};
-use urf::mail::{message, wp};
+use urf::mail::message;
 use urf::station;
+use userd_client::wp;
 
 use urf::store::error::StoreError;
 use urf::store::error::corrupt;
@@ -203,7 +204,7 @@ fn do_housekeeping(conn: &Transaction<'_>, now: Timestamp) -> Result<(), StoreEr
 mod tests {
     use super::*;
     use jiff::SignedDuration;
-    use urf::mail::wp;
+    use userd_client::wp;
 
     fn call(text: &str) -> station::Callsign {
         station::Callsign::new(text).unwrap()

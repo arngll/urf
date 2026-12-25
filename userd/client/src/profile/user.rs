@@ -9,9 +9,9 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::mail::message;
+use urf::mail::message;
 
-use crate::station;
+use urf::station;
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,13 +97,10 @@ pub enum Source {
     WhitePages,
 }
 
-#[cfg(any(test, feature = "test-util"))]
-pub mod testing;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::station::testing::who;
+    use urf::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("valid timestamp")

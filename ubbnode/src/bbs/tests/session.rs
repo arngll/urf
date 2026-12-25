@@ -6,8 +6,8 @@ use urf::mail::message::Selection;
 use urf::mail::message::Type::{Bulletin, Personal, Traffic};
 use urf::mail::message::sequence::Name;
 use urf::mail::message::testing::{self, name, new_message, station as to};
-use urf::mail::user;
 use urf_config::{MailConfig, MailFilterConfig};
+use userd_client::profile;
 
 use super::*;
 use crate::bbs::session::{Placed, Taken};
@@ -339,14 +339,14 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
 #[tokio::test]
 async fn a_user_with_no_profile_is_shown_a_blank_one_and_none_is_made() {
     let t = TestBbs::new();
-    let blank = user::Profile::new(&who("N7LEM"), messagesd::test_util::bbs::NOW);
+    let blank = profile::Profile::new(&who("N7LEM"), messagesd::test_util::bbs::NOW);
     let shown = t.bbs("N7LEM").profile().await.unwrap();
     assert_eq!(shown.call.as_str(), "N7LEM");
     assert_eq!(shown, blank);
     assert_eq!(t.users.profiles.get(&who("N7LEM")).await.unwrap(), None);
 }
 
-async fn profile_after(line: &str) -> user::Profile {
+async fn profile_after(line: &str) -> profile::Profile {
     let t = TestBbs::new();
     say(&mut t.ui("N7LEM"), line).await;
     t.users.profiles.get(&who("N7LEM")).await.unwrap().unwrap()

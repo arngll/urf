@@ -9,8 +9,9 @@ use std::path::Path;
 use urf::store::actor::Reader;
 use urf::store::column_usize;
 
-use urf::mail::user::Query;
-use urf::mail::{message, user, wp};
+use urf::mail::message;
+use userd_client::profile::Query;
+use userd_client::{profile, wp};
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
@@ -53,7 +54,7 @@ impl Handle {
     pub fn change(
         &self,
         operator: &station::Callsign,
-        change: user::Change,
+        change: profile::Change,
         now: Timestamp,
     ) -> Result<(), StoreError> {
         let operator = *operator;
@@ -80,7 +81,10 @@ impl Handle {
     }
 
     /// Retrieve the profile for `operator`, if it exists.
-    pub fn get(&self, operator: &station::Callsign) -> Result<Option<user::Profile>, StoreError> {
+    pub fn get(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Option<profile::Profile>, StoreError> {
         let call = operator.to_string();
         self.db.read(move |conn| do_get_profile(conn, &call))
     }
@@ -94,7 +98,7 @@ impl Handle {
     }
 
     /// Return all stored profiles.
-    pub fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError> {
+    pub fn all_profiles(&self) -> Result<Vec<profile::Profile>, StoreError> {
         self.db.read(do_all_profiles)
     }
 
@@ -106,12 +110,15 @@ impl Handle {
         self.get(operator).map(|profile| profile.and_then(|profile| profile.homebbs))
     }
 
-    pub fn known(&self, operator: &station::Callsign) -> Result<Option<user::Known>, StoreError> {
+    pub fn known(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Option<profile::Known>, StoreError> {
         let operator = *operator;
         self.db.read(move |conn| do_known(conn, &operator))
     }
 
-    pub fn known_by(&self, query: &Query) -> Result<Vec<user::Known>, StoreError> {
+    pub fn known_by(&self, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
         let query = query.clone();
         self.db.read(move |conn| do_known_by(conn, &query))
     }
@@ -121,7 +128,7 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
+fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Profile> {
     let call: String = row.get("call")?;
     let call = station::Callsign::new(&call).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -130,7 +137,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
             format!("profile call {call:?}: {e}").into(),
         )
     })?;
-    Ok(user::Profile {
+    Ok(profile::Profile {
         call,
         name: row.get("name")?,
         homebbs: message::At::new(&row.get::<_, String>("homebbs")?),
@@ -147,7 +154,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
     })
 }
 
-fn do_get_profile(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<user::Profile>> {
+fn do_get_profile(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<profile::Profile>> {
     conn.prepare_cached("SELECT * FROM profiles WHERE call = ?1")?
         .query_row(params![call], row_to_profile)
         .optional()
@@ -157,18 +164,18 @@ fn do_get_or_create(
     conn: &Transaction<'_>,
     operator: &station::Callsign,
     now: Timestamp,
-) -> Result<user::Profile, StoreError> {
+) -> Result<profile::Profile, StoreError> {
     if let Some(p) = do_get_profile(&Reader::of(conn), operator.as_str())? {
         return Ok(p);
     }
 
-    let profile = user::Profile::new(operator, now);
+    let profile = profile::Profile::new(operator, now);
 
     upsert_profile(conn, &profile)?;
     Ok(profile)
 }
 
-fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), StoreError> {
+fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), StoreError> {
     conn.prepare_cached(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
@@ -200,10 +207,10 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
 fn do_change(
     conn: &Transaction<'_>,
     operator: &station::Callsign,
-    change: user::Change,
+    change: profile::Change,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let user::Change { name, homebbs, qth, zip, page_len, expert } = change;
+    let profile::Change { name, homebbs, qth, zip, page_len, expert } = change;
     let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
     let offered = wp::UpdateInfo {
         name: name.clone(),
@@ -213,7 +220,7 @@ fn do_change(
     };
 
     let old = do_get_or_create(conn, operator, now)?;
-    let new = user::Profile {
+    let new = profile::Profile {
         name: name.unwrap_or(old.name),
         homebbs: homebbs.unwrap_or(old.homebbs),
         qth: qth.unwrap_or(old.qth),
@@ -250,13 +257,13 @@ const KNOWN: &str = "\
 fn do_known(
     conn: &Reader<'_>,
     operator: &station::Callsign,
-) -> rusqlite::Result<Option<user::Known>> {
+) -> rusqlite::Result<Option<profile::Known>> {
     let sql =
         format!("SELECT * FROM ({KNOWN}) WHERE call = ?1 AND name || homebbs || qth || zip <> ''");
     conn.prepare_cached(&sql)?.query_row(params![operator.as_str()], row_to_known).optional()
 }
 
-fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, StoreError> {
+fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
     const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
     let (matches, values) = match query {
         Query::HomeBbs(call) => {
@@ -275,15 +282,15 @@ fn like_literal(text: &str) -> String {
     text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 }
 
-fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
+fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
     let call: String = row.get("call")?;
     let call = station::Callsign::new(&call)
         .map_err(|e| urf::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
     let homebbs = said(row, "homebbs", "homebbs_heard")?.and_then(|home| {
         let value = message::At::new(&home.value)?;
-        Some(user::Said { value, source: home.source })
+        Some(profile::Said { value, source: home.source })
     });
-    Ok(user::Known {
+    Ok(profile::Known {
         call,
         name: said(row, "name", "name_heard")?,
         homebbs,
@@ -296,16 +303,17 @@ fn said(
     row: &rusqlite::Row<'_>,
     field: &str,
     heard: &str,
-) -> rusqlite::Result<Option<user::Said<String>>> {
+) -> rusqlite::Result<Option<profile::Said<String>>> {
     let value: String = row.get(field)?;
     if value.is_empty() {
         return Ok(None);
     }
-    let source = if row.get(heard)? { user::Source::WhitePages } else { user::Source::Profile };
-    Ok(Some(user::Said { value, source }))
+    let source =
+        if row.get(heard)? { profile::Source::WhitePages } else { profile::Source::Profile };
+    Ok(Some(profile::Said { value, source }))
 }
 
-fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<user::Profile>, StoreError> {
+fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<profile::Profile>, StoreError> {
     let mut stmt = conn.prepare_cached("SELECT * FROM profiles ORDER BY call ASC")?;
 
     let rows = stmt.query_map([], row_to_profile)?;
@@ -335,7 +343,7 @@ mod tests {
     }
 
     fn made(store: &Handle, call: &str) {
-        store.change(&who(call), user::Change::default(), now()).unwrap();
+        store.change(&who(call), profile::Change::default(), now()).unwrap();
     }
 
     #[test]
@@ -353,7 +361,7 @@ mod tests {
         let store = open_memory();
         made(&store, "N7LEM");
         let later = Timestamp::from_second(1_800_000_000).unwrap();
-        store.change(&who("N7LEM"), user::Change::default(), later).unwrap();
+        store.change(&who("N7LEM"), profile::Change::default(), later).unwrap();
         assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().created, now());
         assert_eq!(store.profile_count().unwrap(), 1);
     }
@@ -368,7 +376,7 @@ mod tests {
     fn a_change_sets_every_field_it_gives() {
         let store = open_memory();
         made(&store, "N7LEM");
-        let change = user::Change {
+        let change = profile::Change {
             name: Some("Dan".to_string()),
             homebbs: Some(message::At::new("W1AW")),
             qth: Some("CT".to_string()),
@@ -390,8 +398,10 @@ mod tests {
     #[test]
     fn a_profile_is_not_changed_when_the_white_pages_cannot_be() {
         let store = open_memory();
-        let named =
-            |name: &str| user::Change { name: Some(name.to_owned()), ..user::Change::default() };
+        let named = |name: &str| profile::Change {
+            name: Some(name.to_owned()),
+            ..profile::Change::default()
+        };
         store.change(&who("N7LEM"), named("Hiram"), now()).unwrap();
         store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
 
@@ -410,14 +420,14 @@ mod tests {
             .white_pages()
             .update(
                 &who("N7LEM"),
-                urf::mail::wp::Type::User,
-                &urf::mail::wp::UpdateInfo::default(),
+                userd_client::wp::Type::User,
+                &userd_client::wp::UpdateInfo::default(),
                 now(),
             )
             .unwrap();
         store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
 
-        let change = user::Change { qth: Some("CT".to_owned()), ..user::Change::default() };
+        let change = profile::Change { qth: Some("CT".to_owned()), ..profile::Change::default() };
         store.change(&who("N7LEM"), change, now()).unwrap_err();
         assert_eq!(store.get(&who("N7LEM")).unwrap(), None);
     }
@@ -479,8 +489,8 @@ mod tests {
 
     // ── lookup_homebbs ───────────────────────────────────────
 
-    fn homed(homebbs: Option<message::At>) -> user::Change {
-        user::Change { homebbs: Some(homebbs), ..user::Change::default() }
+    fn homed(homebbs: Option<message::At>) -> profile::Change {
+        profile::Change { homebbs: Some(homebbs), ..profile::Change::default() }
     }
 
     #[test]
@@ -526,7 +536,7 @@ mod tests {
     }
 
     fn profiled(store: &Handle, call: &str, name: &str, homebbs: &str) {
-        let mut profile = user::Profile::new(&who(call), now());
+        let mut profile = profile::Profile::new(&who(call), now());
         profile.name = name.to_owned();
         profile.homebbs = message::At::new(homebbs);
         profile.zip = "06111".to_owned();
@@ -534,14 +544,14 @@ mod tests {
     }
 
     fn heard(store: &Handle, call: &str, name: &str, homebbs: &str) {
-        let info = urf::mail::wp::UpdateInfo {
+        let info = userd_client::wp::UpdateInfo {
             name: Some(name.to_owned()),
             homebbs: message::At::new(homebbs),
             qth: Some("Newington".to_owned()),
             zip: Some("06111".to_owned()),
         };
         let wp = store.white_pages();
-        wp.update(&who(call), urf::mail::wp::Type::User, &info, now()).unwrap();
+        wp.update(&who(call), userd_client::wp::Type::User, &info, now()).unwrap();
     }
 
     fn directory() -> Handle {
@@ -555,15 +565,15 @@ mod tests {
         store
     }
 
-    fn known(call: &str, name: &str, homebbs: &str, source: user::Source) -> user::Known {
-        let said = |value: &str| Some(user::Said { value: value.to_owned(), source });
-        user::Known {
+    fn known(call: &str, name: &str, homebbs: &str, source: profile::Source) -> profile::Known {
+        let said = |value: &str| Some(profile::Said { value: value.to_owned(), source });
+        profile::Known {
             call: who(call),
             name: said(name),
-            homebbs: Some(user::Said { value: message::At::new(homebbs).unwrap(), source }),
-            qth: Some(user::Said {
+            homebbs: Some(profile::Said { value: message::At::new(homebbs).unwrap(), source }),
+            qth: Some(profile::Said {
                 value: "Newington".to_owned(),
-                source: user::Source::WhitePages,
+                source: profile::Source::WhitePages,
             }),
             zip: said("06111"),
         }
@@ -575,16 +585,16 @@ mod tests {
         assert_eq!(
             store.known_by(&Query::HomeBbs(message::At::new("w1aw").unwrap())).unwrap(),
             [
-                known("K1ABC", "Ann", "W1AW.CT.USA.NOAM", user::Source::Profile),
-                known("W1XYZ", "Xavier", "W1AW", user::Source::WhitePages),
+                known("K1ABC", "Ann", "W1AW.CT.USA.NOAM", profile::Source::Profile),
+                known("W1XYZ", "Xavier", "W1AW", profile::Source::WhitePages),
             ],
             "N7LEM says another home BBS than the White Pages do"
         );
         assert_eq!(
             store.known_by(&Query::Area("OC".into())).unwrap(),
             [
-                known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", user::Source::Profile),
-                known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", user::Source::WhitePages),
+                known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", profile::Source::Profile),
+                known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", profile::Source::WhitePages),
             ]
         );
         assert_eq!(store.known_by(&Query::Zip("99999".into())).unwrap(), []);
@@ -622,8 +632,8 @@ mod tests {
     #[test]
     fn a_callsign_has_the_answer_that_the_search_for_its_home_bbs_gives_it() {
         let store = directory();
-        let n7lem = known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", user::Source::Profile);
-        let vk2dot = known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", user::Source::WhitePages);
+        let n7lem = known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", profile::Source::Profile);
+        let vk2dot = known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", profile::Source::WhitePages);
         assert_eq!(store.known(&who("N7LEM")).unwrap(), Some(n7lem.clone()));
         assert_eq!(store.known(&who("VK2DOT")).unwrap(), Some(vk2dot.clone()));
         let vk2rza = message::At::new("VK2RZA").unwrap();
@@ -646,10 +656,10 @@ mod tests {
         assert_eq!(
             (found.name, found.homebbs),
             (
-                Some(user::Said { value: "Hiram".to_owned(), source: user::Source::Profile }),
-                Some(user::Said {
+                Some(profile::Said { value: "Hiram".to_owned(), source: profile::Source::Profile }),
+                Some(profile::Said {
                     value: message::At::new("W1AW.CT.USA.NOAM").unwrap(),
-                    source: user::Source::WhitePages
+                    source: profile::Source::WhitePages
                 })
             )
         );

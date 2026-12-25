@@ -6,7 +6,8 @@
 //! [`Html`] value.  The pages are maud templates, which escape what is put
 //! into them.
 
-use urf::mail::{message, wp};
+use urf::mail::message;
+use userd_client::wp;
 
 use std::time::Duration;
 use urf::station;

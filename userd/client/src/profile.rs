@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
 use urf::mail::message;
-use urf::mail::user::{Change, Known, Profile, Query, Said};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
@@ -12,6 +11,12 @@ use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 
 use crate::{wire, wp};
+
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
+mod user;
+
+pub use user::{Change, Known, Profile, Query, Said, Source};
 
 #[derive(Clone)]
 pub struct Handle {

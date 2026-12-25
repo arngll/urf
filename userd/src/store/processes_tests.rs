@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use urf::mail::user::Change;
-use urf::mail::{message, wp};
+use urf::mail::message;
 use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
+use userd_client::profile::Change;
+use userd_client::wp;
 
 const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
 

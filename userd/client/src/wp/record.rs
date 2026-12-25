@@ -11,9 +11,9 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::mail::message;
+use urf::mail::message;
 
-use crate::station;
+use urf::station;
 
 /// WP record type — determines authority level.
 ///

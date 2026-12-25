@@ -12,7 +12,7 @@ use maud::{Html, html};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
-use urf::mail::{message, user, wp};
+use urf::mail::message;
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
@@ -20,6 +20,7 @@ use urf::station;
 use urf::store::mheard;
 use urf::transport::Status;
 use userd_client::sessions::Session;
+use userd_client::{profile, wp};
 
 use super::layout;
 
@@ -195,7 +196,7 @@ pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Html {
     layout::page("WP", node_id, &body)
 }
 
-pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[user::Profile]) -> Html {
+pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[profile::Profile]) -> Html {
     let body = html! {
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
@@ -630,7 +631,8 @@ mod tests {
 
     #[test]
     fn a_profile_row_is_the_call_name_home_bbs_qth_and_zip() {
-        let mut profile = user::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
+        let mut profile =
+            profile::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
         profile.name = "Dan".into();
         profile.homebbs = message::At::new("N7LEM-5");
         profile.qth = "Portland".into();

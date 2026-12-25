@@ -20,9 +20,9 @@ use userd_client::{Unanswered, unless_answered};
 
 use crate::HttpState;
 use urf::mail::message;
-use urf::mail::user::Change;
 use urf::station;
 use userd_client::auth::{Flags, Role};
+use userd_client::profile::Change;
 
 use crate::auth::SysopAuth;
 

@@ -29,12 +29,12 @@ async fn run_housekeeping(wp: &wp::Handle, now: jiff::Timestamp) {
 mod tests {
     use super::*;
     use jiff::{SignedDuration, Timestamp};
-    use urf::mail::{message, wp as types};
+    use urf::mail::message;
     use urf::station;
     use userd::store::wp::logic::PROMOTE_THRESHOLD;
 
-    fn info(homebbs: &str) -> types::UpdateInfo {
-        types::UpdateInfo {
+    fn info(homebbs: &str) -> wp::UpdateInfo {
+        wp::UpdateInfo {
             name: Some("Dan".into()),
             homebbs: message::At::new(homebbs),
             qth: Some("CT".into()),
@@ -48,10 +48,10 @@ mod tests {
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store
-            .update(&n7lem, types::Type::User, &info("W1AW"), Timestamp::from_second(1000).unwrap())
+            .update(&n7lem, wp::Type::User, &info("W1AW"), Timestamp::from_second(1000).unwrap())
             .await
             .unwrap();
-        store.update(&n7lem, types::Type::Inferred, &info("VK2DOT"), heard).await.unwrap();
+        store.update(&n7lem, wp::Type::Inferred, &info("VK2DOT"), heard).await.unwrap();
 
         run_housekeeping(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1)).await;
         assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("W1AW"));

@@ -30,11 +30,12 @@ use async_trait::async_trait;
 use messagesd_client::message::{
     Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
 };
+use urf::mail::message;
 use urf::mail::message::{Selection, TypedArea, sequence};
-use urf::mail::{message, user};
 use urf::station;
 use urf::store::StoreError;
 use userd_client::auth::AuthService;
+use userd_client::profile;
 
 /// The BBS's operations, one variant for each that its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -460,7 +461,7 @@ async fn send(
 }
 
 fn placed_note(placed: &Placed) -> String {
-    use urf::mail::user::Source;
+    use userd_client::profile::Source;
     let from = match placed.from {
         Source::Profile => "HomeBBS",
         Source::WhitePages => "WP",
@@ -552,7 +553,7 @@ async fn reply(
 
 async fn change_profile(
     bbs: &Bbs,
-    change: &user::Change,
+    change: &profile::Change,
     said: &str,
 ) -> Result<Evaluated, Diagnostic> {
     bbs.mail.profiles.change(bbs.user(), change).await.map_err(|e| store_error(&e))?;
@@ -599,7 +600,7 @@ fn ask_operator(bbs: &Bbs) -> Evaluated {
 }
 
 async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
-    use urf::mail::user::Query;
+    use userd_client::profile::Query;
     let profiles = &bbs.mail.profiles;
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
@@ -618,7 +619,7 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
             (profiles.known_by(&Query::Area(area)).await, "Nobody here in that area")
         }
     };
-    let found: Vec<user::Known> = found.map_err(|e| store_error(&e))?;
+    let found: Vec<profile::Known> = found.map_err(|e| store_error(&e))?;
     if found.is_empty() {
         return Ok(Evaluated::text(format!("{nobody}.\n")));
     }
@@ -804,14 +805,15 @@ impl BbsCommands {
                 &crate::commands::users(listed, bbs.now()),
             ))),
             Self::Name(Some(name)) => {
-                let change = user::Change { name: Some(name), ..user::Change::default() };
+                let change = profile::Change { name: Some(name), ..profile::Change::default() };
                 change_profile(bbs, &change, "Name updated.\n").await
             }
             Self::Name(None) => {
                 Ok(current("Name", &bbs.profile().await.map_err(|e| store_error(&e))?.name))
             }
             Self::HomeBbs(Some(home)) => {
-                let change = user::Change { homebbs: Some(Some(home)), ..user::Change::default() };
+                let change =
+                    profile::Change { homebbs: Some(Some(home)), ..profile::Change::default() };
                 change_profile(bbs, &change, "HomeBBS updated.\n").await
             }
             Self::HomeBbs(None) => Ok(current(
@@ -824,14 +826,14 @@ impl BbsCommands {
                     .unwrap_or_default(),
             )),
             Self::Qth(Some(qth)) => {
-                let change = user::Change { qth: Some(qth), ..user::Change::default() };
+                let change = profile::Change { qth: Some(qth), ..profile::Change::default() };
                 change_profile(bbs, &change, "QTH updated.\n").await
             }
             Self::Qth(None) => {
                 Ok(current("QTH", &bbs.profile().await.map_err(|e| store_error(&e))?.qth))
             }
             Self::Zip(Some(zip)) => {
-                let change = user::Change { zip: Some(zip), ..user::Change::default() };
+                let change = profile::Change { zip: Some(zip), ..profile::Change::default() };
                 change_profile(bbs, &change, "ZIP updated.\n").await
             }
             Self::Zip(None) => {

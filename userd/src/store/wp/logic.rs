@@ -6,7 +6,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use urf::mail::wp;
+use userd_client::wp;
 
 pub const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 

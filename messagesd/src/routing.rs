@@ -287,9 +287,9 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use urf::mail::message;
-    use urf::mail::user::Change;
     use urf::station;
     use urf::station::testing::who;
+    use userd_client::profile::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
@@ -391,7 +391,7 @@ mod tests {
 
     #[tokio::test]
     async fn wp_lookup_fills_empty_at() {
-        use urf::mail::wp;
+        use userd_client::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -421,7 +421,7 @@ mod tests {
 
     #[tokio::test]
     async fn wp_lookup_not_used_when_at_present() {
-        use urf::mail::wp;
+        use userd_client::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -464,7 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn wp_lookup_with_ha_patterns() {
-        use urf::mail::wp;
+        use userd_client::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -491,7 +491,7 @@ mod tests {
 
     #[tokio::test]
     async fn wp_lookup_traffic_routes_like_personal() {
-        use urf::mail::wp;
+        use userd_client::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -539,7 +539,7 @@ mod tests {
     }
 
     async fn the_white_pages_say(profiles: &userd_client::profile::Handle, homebbs: &str) {
-        use urf::mail::wp;
+        use userd_client::wp;
 
         let info = wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() };
         let later = Timestamp::from_second(1_800_000_000).unwrap();

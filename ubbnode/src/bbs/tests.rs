@@ -280,8 +280,11 @@ async fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
         .wp
         .update(
             &who(call),
-            urf::mail::wp::Type::User,
-            &urf::mail::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
+            userd_client::wp::Type::User,
+            &userd_client::wp::UpdateInfo {
+                homebbs: message::At::new(homebbs),
+                ..Default::default()
+            },
             jiff::Timestamp::UNIX_EPOCH,
         )
         .await

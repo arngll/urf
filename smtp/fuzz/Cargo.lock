@@ -3277,6 +3277,7 @@ dependencies = [
  "log",
  "prost-types",
  "rand 0.10.5",
+ "serde",
  "sha2 0.10.9",
  "srp",
  "strum",
