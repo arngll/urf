@@ -365,7 +365,7 @@ pub(crate) mod tests {
     fn data_below_the_squelch_is_busy_until_the_hold_time_after_it() {
         let mut meter = SignalMeter::new(48000.0);
         let mut dcd = crate::dcd::DcdTracker::new(50.0, 48000.0);
-        assert_eq!(meter.process_with_dcd(&[0.0; 96_000], false, Some(&mut dcd)), [false; 0]);
+        assert_eq!(meter.process_with_dcd(&[0.0; 96_000], false, Some(&mut dcd)), [false]);
         assert_eq!(meter.process_with_dcd(&[0.0; 1024], true, Some(&mut dcd)), [true]);
         let occupancy = meter.snapshot().occupancy;
         assert!((occupancy - 0.081_797).abs() < 1e-6, "{occupancy}");
@@ -382,6 +382,21 @@ pub(crate) mod tests {
         assert_eq!(meter.snapshot().noise_rms, floor);
         meter.process_with_dcd(&noise(3, 0.02, 48_000), false, None);
         assert!(meter.snapshot().noise_rms < floor / 2.0);
+    }
+
+    fn first_clear_sample(samples: &[f32], sample_rate: f32) -> Option<usize> {
+        let mut meter = SignalMeter::new(sample_rate);
+        let mut dcd = crate::dcd::DcdTracker::new(10.0, sample_rate);
+        samples
+            .iter()
+            .position(|&sample| meter.process_with_dcd(&[sample], false, Some(&mut dcd)) == [false])
+    }
+
+    #[test]
+    fn a_cold_start_is_busy_until_the_ambient_level_is_measured_and_the_hold_expires() {
+        assert_eq!(first_clear_sample(&[0.0; 9_600], 48_000.0), Some(4_800 + 480 - 1));
+        assert_eq!(first_clear_sample(&[0.0; 9_600], 44_100.0), Some(4_410 + 441 - 1));
+        assert_eq!(first_clear_sample(&noise(4, 0.002, 9_600), 48_000.0), Some(4_800 + 480 - 1));
     }
 
     #[test]

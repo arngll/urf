@@ -132,7 +132,7 @@ fn a_clear_channel_reads_busy_from_the_stall_until_the_card_is_heard_again() {
     let outcome = read_from_a_card_that_stops(vec![0.0; SECOND], Some(2), vec![0.0; SECOND]);
     assert!(outcome.result.is_ok());
     assert_eq!(outcome.reopenings, [busy_at(1001), busy_at(3001), busy_at(5001)]);
-    assert_eq!(outcome.edges, [true, false]);
+    assert_eq!(outcome.edges, [false, true, false]);
     assert!(!outcome.carrier_detected);
 }
 
@@ -142,7 +142,7 @@ fn a_carrier_heard_when_the_card_stopped_is_released_once_the_card_hears_silence
     let outcome = read_from_a_card_that_stops(before, Some(0), vec![0.0; SECOND]);
     assert!(outcome.result.is_ok());
     assert_eq!(outcome.reopenings, [busy_at(1001)]);
-    assert_eq!(outcome.edges, [true, false]);
+    assert_eq!(outcome.edges, [false, true, false]);
     assert!(!outcome.carrier_detected);
 }
 
@@ -150,7 +150,7 @@ fn a_carrier_heard_when_the_card_stopped_is_released_once_the_card_hears_silence
 fn a_carrier_heard_when_the_card_returns_keeps_the_channel_busy() {
     let outcome = read_from_a_card_that_stops(vec![0.0; SECOND], Some(0), tone(SECOND / 2));
     assert!(outcome.result.is_ok());
-    assert_eq!(outcome.edges, [true]);
+    assert_eq!(outcome.edges, [false, true]);
     assert!(outcome.carrier_detected);
 }
 
@@ -163,6 +163,6 @@ fn a_card_that_does_not_come_back_ends_the_reader_with_an_error_that_names_it() 
     );
     assert_eq!(outcome.ended, Duration::from_millis(61_001));
     assert_eq!(outcome.reopenings.len(), 30);
-    assert_eq!(outcome.edges, [true]);
+    assert_eq!(outcome.edges, [false, true]);
     assert!(outcome.carrier_detected);
 }

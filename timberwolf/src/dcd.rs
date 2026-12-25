@@ -79,22 +79,35 @@ mod tests {
         DcdTracker::new(10.0, 1000.0)
     }
 
+    fn clear() -> DcdTracker {
+        let mut t = tracker();
+        while t.is_active() {
+            t.update(false);
+        }
+        t
+    }
+
     #[test]
-    fn cold_start_is_idle() {
-        let t = tracker();
+    fn cold_start_is_busy_until_the_hold_expires_without_a_signal() {
+        let mut t = tracker();
+        assert!(t.is_active());
+        for _ in 0..9 {
+            assert_eq!(t.update(false), None);
+        }
+        assert_eq!(t.update(false), Some(false));
         assert!(!t.is_active());
     }
 
     #[test]
     fn assert_edge_on_first_true() {
-        let mut t = tracker();
+        let mut t = clear();
         assert_eq!(t.update(true), Some(true));
         assert!(t.is_active());
     }
 
     #[test]
     fn no_edge_while_still_active() {
-        let mut t = tracker();
+        let mut t = clear();
         assert_eq!(t.update(true), Some(true));
         // Later samples with a signal produce no edge.
         for _ in 0..20 {
@@ -178,7 +191,7 @@ mod tests {
 
     #[test]
     fn reassert_after_deassert_produces_edge() {
-        let mut t = tracker();
+        let mut t = clear();
 
         assert_eq!(t.update(true), Some(true));
 
@@ -193,7 +206,7 @@ mod tests {
 
     #[test]
     fn three_edges_delivered_on_dropout_and_reassert() {
-        let mut t = tracker();
+        let mut t = clear();
 
         // Edge 1: assert.
         assert_eq!(t.update(true), Some(true));
@@ -210,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_muted_receiver_does_not_hear_its_own_carrier() {
-        let mut t = tracker();
+        let mut t = clear();
         t.mute(true);
         for _ in 0..20 {
             assert_eq!(t.update(true), None);
@@ -222,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_receiver_that_cannot_hear_is_busy_until_the_hold_expires_after_it_hears_again() {
-        let mut t = tracker();
+        let mut t = clear();
         assert_eq!(t.deafen(), Some(true));
         assert!(t.is_active());
         for _ in 0..9 {

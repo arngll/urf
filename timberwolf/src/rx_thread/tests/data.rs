@@ -16,6 +16,7 @@ const HOLD_MS: f64 = 50.0;
 const OPEN_SQUELCH: f32 = 0.5;
 const QUIET_SQUELCH: f32 = 0.005;
 
+const MEASURING: Range<usize> = 0..7;
 const LEAD: usize = 94;
 const BURST: usize = 30;
 const FRAME: &[u8] =
@@ -80,7 +81,9 @@ fn hear(mut receiver: Receiver, samples: &[f32]) -> Heard {
             (dcd.is_active(), receiver.detects_data())
         })
         .unzip();
-    Heard { busy: ranges(&busy), data: ranges(&data) }
+    let mut busy = ranges(&busy);
+    assert_eq!(busy.remove(0), MEASURING);
+    Heard { busy, data: ranges(&data) }
 }
 
 fn afsk() -> Receiver {
@@ -250,7 +253,7 @@ fn a_frame_below_the_noise() -> Vec<f32> {
 #[test]
 fn the_reader_reports_the_data_that_its_demodulator_hears_in_the_noise() {
     let (edges, frames) = edges_and_frames(a_frame_below_the_noise(), 0..0);
-    assert_eq!(edges, [true, false]);
+    assert_eq!(edges, [false, true, false]);
     assert_eq!(frames, [Bytes::from_static(FRAME)]);
 }
 
@@ -258,6 +261,6 @@ fn the_reader_reports_the_data_that_its_demodulator_hears_in_the_noise() {
 fn the_channels_own_data_does_not_keep_it_busy_when_the_transmission_ends() {
     let transmission = LEAD * CHUNK_SIZE..(LEAD + BURST) * CHUNK_SIZE;
     let (edges, frames) = edges_and_frames(a_frame_below_the_noise(), transmission);
-    assert_eq!(edges, Vec::<bool>::new());
+    assert_eq!(edges, [false]);
     assert!(frames.is_empty());
 }

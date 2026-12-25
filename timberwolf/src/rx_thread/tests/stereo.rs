@@ -50,7 +50,7 @@ fn a_stereo_reader_hears_carrier_on_the_first_channel() {
     let tone = tone_between_silences();
     let silence = vec![0.0; tone.len()];
     let (edges, _) = read_stereo(interleaved(&tone, &silence));
-    assert_eq!(edges, vec![true, false]);
+    assert_eq!(edges, vec![false, true, false]);
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_stereo_reader_hears_no_carrier_on_the_second_channel() {
     let tone = tone_between_silences();
     let silence = vec![0.0; tone.len()];
     let (edges, _) = read_stereo(interleaved(&silence, &tone));
-    assert_eq!(edges, Vec::<bool>::new());
+    assert_eq!(edges, vec![false]);
 }
 
 #[test]

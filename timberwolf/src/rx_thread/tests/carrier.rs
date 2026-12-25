@@ -44,6 +44,6 @@ fn a_carrier_that_drops_and_returns_within_one_chunk_is_reported_both_times() {
     while let Ok(event) = dcd_rx.try_recv() {
         edges.push(event.carrier_detected);
     }
-    assert_eq!(edges, [true, false, true]);
+    assert_eq!(edges, [false, true, false, true]);
     assert!(dcd_active.load(Ordering::Relaxed));
 }

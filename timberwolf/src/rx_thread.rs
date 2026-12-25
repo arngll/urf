@@ -640,7 +640,7 @@ mod tests {
         assert!(events.contains(&true), "expected DCD assert edge, got: {events:?}");
         assert!(events.contains(&false), "expected DCD deassert edge, got: {events:?}");
 
-        assert!(events[0], "first DCD edge should be assert");
+        assert_eq!(events[..3], [false, true, false]);
     }
 
     struct Recording {
@@ -685,6 +685,7 @@ mod tests {
                 .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr).sin()),
         );
         samples.extend(vec![0.0; (sr * 0.5) as usize]);
+        let muted = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
         let dcd_active = Arc::new(AtomicBool::new(false));
         let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
@@ -692,7 +693,12 @@ mod tests {
         run_reader(
             "test-keyed",
             MONO,
-            card(Recording { samples, shutdown: shutdown.clone() }),
+            card(Keyed {
+                transmission: 48 * CHUNK_SIZE..samples.len(),
+                recording: Recording { samples, shutdown: shutdown.clone() },
+                position: 0,
+                muted: muted.clone(),
+            }),
             &mut SystemClock,
             &Mutex::new(ChannelTelemetry::new()),
             &dcd_active,
@@ -700,7 +706,7 @@ mod tests {
             &[],
             &shutdown,
             50.0,
-            Some(Arc::new(AtomicBool::new(true))),
+            Some(muted),
         )
         .unwrap();
 
@@ -708,7 +714,7 @@ mod tests {
         while let Ok(event) = dcd_rx.try_recv() {
             events.push(event.carrier_detected);
         }
-        assert_eq!(events, Vec::<bool>::new());
+        assert_eq!(events, [false]);
         assert!(!dcd_active.load(Ordering::Relaxed));
     }
 }
