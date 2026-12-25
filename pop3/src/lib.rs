@@ -413,7 +413,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         });
         let (header, body) = match found {
             Ok(Some(found)) => found,
-            Ok(None) => return stream.write_all(b"-ERR Message not found\r\n").await,
+            Ok(None) | Err(StoreError::NotYours(_)) => {
+                return stream.write_all(b"-ERR Message not found\r\n").await;
+            }
             Err(e) => {
                 log::error!("POP3 store error: {e}");
                 return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;

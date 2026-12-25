@@ -26,7 +26,7 @@ use russh_sftp::protocol::{
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use messagesd_client::message;
+use messagesd_client::message::{self, Requester};
 use urf::types::station;
 
 use internet_utils::files;
@@ -43,8 +43,8 @@ enum OpenHandle {
 pub struct SftpSession {
     messages: message::Handle,
     node_id: station::Id,
-    /// Authenticated user's callsign.
-    operator: station::Callsign,
+    /// Authenticated user.
+    requester: Requester,
     /// Open handles, keyed by handle string.
     handles: HashMap<SftpHandle, OpenHandle>,
     /// Monotonic handle ID counter.
@@ -66,7 +66,13 @@ impl SftpSession {
         node_id: station::Id,
         operator: station::Callsign,
     ) -> Self {
-        Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
+        Self {
+            messages,
+            node_id,
+            requester: Requester::User(operator),
+            handles: HashMap::new(),
+            next_handle: 0,
+        }
     }
 
     fn alloc_handle(&mut self) -> SftpHandle {
@@ -115,8 +121,7 @@ impl SftpSession {
     }
 
     fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed =
-            files::list(&self.messages, path, Some(&self.operator)).map_err(|e| refused(&e))?;
+        let listed = files::list(&self.messages, path, self.requester).map_err(|e| refused(&e))?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -125,9 +130,7 @@ impl SftpSession {
     }
 
     fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, Some(&self.operator))
-            .map(Self::attrs)
-            .map_err(|e| refused(&e))
+        files::stat(&self.messages, path, self.requester).map(Self::attrs).map_err(|e| refused(&e))
     }
 }
 
@@ -249,13 +252,9 @@ impl russh_sftp::server::Handler for SftpSession {
             return Err(StatusCode::PermissionDenied);
         }
 
-        let data = files::contents(
-            &self.messages,
-            Path::new(&filename),
-            Some(&self.operator),
-            &self.node_id,
-        )
-        .map_err(|e| refused(&e))?;
+        let data =
+            files::contents(&self.messages, Path::new(&filename), self.requester, &self.node_id)
+                .map_err(|e| refused(&e))?;
 
         let handle = self.alloc_handle();
         self.handles.insert(handle.clone(), OpenHandle::File { data });

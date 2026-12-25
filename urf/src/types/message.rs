@@ -633,13 +633,6 @@ impl Header {
         self.read_at.is_some()
     }
 
-    pub fn readable_by(&self, operator: &station::Callsign, sysop: bool) -> bool {
-        sysop
-            || self.msg_type == Type::Bulletin
-            || self.from.is(operator.as_str())
-            || self.dst.names(operator.as_str())
-    }
-
     /// Compute the display status from the independent boolean attributes.
     ///
     /// Priority order (highest to lowest): K > H > D > F > Y > N.
@@ -770,26 +763,6 @@ pub mod testing;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::station::testing::who;
-
-    fn personal(from: &str, to: &str) -> Header {
-        testing::header(1, Type::Personal, from, to, "", Timestamp::UNIX_EPOCH)
-    }
-
-    #[test]
-    fn a_personal_message_is_readable_by_its_sender_its_recipient_and_the_sysop() {
-        let msg = personal("W1AW", "K1ABC");
-        assert!(msg.readable_by(&who("w1aw"), false));
-        assert!(msg.readable_by(&who("K1ABC"), false));
-        assert!(msg.readable_by(&who("N7LEM"), true));
-        assert!(!msg.readable_by(&who("N7LEM"), false));
-    }
-
-    #[test]
-    fn a_bulletin_is_readable_by_anyone() {
-        let msg = Header { msg_type: Type::Bulletin, ..personal("W1AW", "WX") };
-        assert!(msg.readable_by(&who("N7LEM"), false));
-    }
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()

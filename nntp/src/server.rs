@@ -158,7 +158,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     fn header(&self, id: message::Id) -> Result<Option<(message::Header, String)>, StoreError> {
-        let Some(header) = self.messages.get_header(id, self.requester)? else { return Ok(None) };
+        let header = match self.messages.get_header(id, self.requester) {
+            Ok(Some(header)) => header,
+            Ok(None) | Err(StoreError::NotYours(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
         let group = groups::category(&header).map(|category| groups::category_to_group(category));
         Ok(group.map(|group| (header, group)))
     }

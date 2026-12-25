@@ -34,6 +34,7 @@ use urf::types::message;
 use urf::types::station;
 
 use internet_utils::serve;
+use messagesd_client::message::KillResult;
 use urf::store::StoreError;
 use userd_client::auth;
 
@@ -475,10 +476,9 @@ impl Connection<'_> {
             return;
         }
         let changes = FlagChanges::new(kind, flags);
-        let mut refused = false;
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         for idx in self.session.resolve_set(&ranges, uid) {
-            refused |= !self.store_flags(idx, &changes);
+            self.store_flags(idx, &changes);
             let msg = &self.session.messages()[idx];
             let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.node_id);
             if response == StoreResponse::Answer
@@ -487,27 +487,16 @@ impl Connection<'_> {
                 self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
             }
         }
-        if refused {
-            enqueue_no(
-                &mut self.server,
-                tag,
-                "Only its sender, its recipient or the sysop may delete a message",
-            );
-        } else {
-            enqueue_ok(&mut self.server, tag, "STORE completed");
-        }
+        enqueue_ok(&mut self.server, tag, "STORE completed");
     }
 
-    fn store_flags(&mut self, idx: usize, changes: &FlagChanges) -> bool {
+    fn store_flags(&mut self, idx: usize, changes: &FlagChanges) {
         if let Some(seen) = changes.seen {
             self.store_seen(idx, seen);
         }
-        let Some(deleted) = changes.deleted else { return true };
-        let permitted = !deleted || self.session.may_delete(idx);
-        if permitted {
+        if let Some(deleted) = changes.deleted {
             self.session.set_deleted_at(idx, deleted);
         }
-        permitted
     }
 
     fn store_seen(&mut self, idx: usize, seen: bool) -> bool {
@@ -547,10 +536,8 @@ impl Connection<'_> {
         if !self.selected(&tag) {
             return;
         }
-        let killed = self.session.close();
-        if let Err(e) = self.messages.kill_by_ids(&killed, self.session.requester()) {
-            log::error!("IMAP CLOSE kill error: {e}");
-        }
+        self.kill_deleted();
+        self.session.close();
         enqueue_ok(&mut self.server, tag, "CLOSE completed");
     }
 
@@ -558,15 +545,38 @@ impl Connection<'_> {
         if !self.writable(&tag) {
             return;
         }
-        let expunged = self.session.expunge();
-        let kill_ids: Vec<_> = expunged.iter().map(|(_, id)| *id).collect();
-        for (seq, _) in &expunged {
-            self.server.enqueue_data(Data::Expunge(*seq));
+        let kept = self.kill_deleted();
+        for (idx, _) in &kept {
+            let flags = MessageDataItem::Flags(current_flags(&self.session.messages()[*idx]));
+            let items = Vec1::from(flags);
+            self.server.enqueue_data(Data::Fetch { seq: session::seq(*idx), items });
         }
-        if let Err(e) = self.messages.kill_by_ids(&kill_ids, self.session.requester()) {
-            log::error!("IMAP EXPUNGE kill error: {e}");
+        for (seq, _) in self.session.expunge() {
+            self.server.enqueue_data(Data::Expunge(seq));
         }
-        enqueue_ok(&mut self.server, tag, "EXPUNGE completed");
+        match kept.first() {
+            Some((_, why)) => enqueue_no(&mut self.server, tag, why),
+            None => enqueue_ok(&mut self.server, tag, "EXPUNGE completed"),
+        }
+    }
+
+    fn kill_deleted(&mut self) -> Vec<(usize, &'static str)> {
+        let mut kept = Vec::new();
+        for (idx, id) in self.session.deleted() {
+            let why = match self.messages.kill_message(id, self.session.requester()) {
+                Ok(KillResult::Killed | KillResult::NotFound) => continue,
+                Ok(KillResult::NotYours) => {
+                    "Only its sender, its recipient or the sysop may delete a message"
+                }
+                Err(e) => {
+                    log::error!("IMAP kill error: {e}");
+                    "Some messages could not be deleted"
+                }
+            };
+            self.session.set_deleted_at(idx, false);
+            kept.push((idx, why));
+        }
+        kept
     }
 
     fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {

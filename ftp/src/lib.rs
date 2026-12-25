@@ -43,7 +43,7 @@ use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend}
 
 use internet_utils::files;
 use internet_utils::services;
-use messagesd_client::message;
+use messagesd_client::message::{self, Requester};
 
 use urf::config::PortRange;
 use urf::types::station;
@@ -191,9 +191,8 @@ impl Metadata for Meta {
 pub(crate) struct Storage {
     messages: message::Handle,
     node_id: station::Id,
-    /// The authenticated user's callsign, or `None` before `enter()` is
-    /// called.
-    operator: Option<station::Callsign>,
+    /// The authenticated user, or `Anonymous` before `enter()` is called.
+    requester: Requester,
     opened: SystemTime,
     _transfer: TaskTrackerToken,
 }
@@ -202,7 +201,7 @@ impl Debug for Storage {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Storage")
             .field("node_id", &self.node_id)
-            .field("operator", &self.operator)
+            .field("requester", &self.requester)
             .finish_non_exhaustive()
     }
 }
@@ -214,7 +213,7 @@ impl Storage {
         opened: SystemTime,
         transfer: TaskTrackerToken,
     ) -> Self {
-        Self { messages, node_id, operator: None, opened, _transfer: transfer }
+        Self { messages, node_id, requester: Requester::Anonymous, opened, _transfer: transfer }
     }
 }
 
@@ -242,7 +241,7 @@ impl StorageBackend<User> for Storage {
     type Metadata = Meta;
 
     fn enter(&mut self, user: &User) -> io::Result<()> {
-        self.operator = Some(user.call().to_owned());
+        self.requester = Requester::User(*user.call());
         Ok(())
     }
 
@@ -255,7 +254,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Self::Metadata> {
-        let kind = files::stat(&self.messages, path.as_ref(), self.operator.as_ref());
+        let kind = files::stat(&self.messages, path.as_ref(), self.requester);
         Ok(Meta::of(kind.map_err(refused)?, self.opened))
     }
 
@@ -264,7 +263,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
-        let entries = files::list(&self.messages, path.as_ref(), self.operator.as_ref());
+        let entries = files::list(&self.messages, path.as_ref(), self.requester);
         Ok(entries
             .map_err(refused)?
             .into_iter()
@@ -281,9 +280,8 @@ impl StorageBackend<User> for Storage {
         path: P,
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
-        let bytes =
-            files::contents(&self.messages, path.as_ref(), self.operator.as_ref(), &self.node_id)
-                .map_err(refused)?;
+        let bytes = files::contents(&self.messages, path.as_ref(), self.requester, &self.node_id)
+            .map_err(refused)?;
         let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };
         Ok(Box::new(io::Cursor::new(slice.to_vec())))

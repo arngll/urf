@@ -188,12 +188,9 @@ impl Session {
         &self.messages
     }
 
-    pub(crate) fn may_delete(&self, idx: usize) -> bool {
-        let Some((operator, login)) = &self.operator else { return false };
-        let Some(msg) = self.messages.get(idx) else { return false };
-        login.sysop
-            || msg.header.from.is(operator.as_str())
-            || msg.header.dst.names(operator.as_str())
+    pub(crate) fn deleted(&self) -> Vec<(usize, message::Id)> {
+        let marked = self.messages.iter().enumerate().filter(|(_, message)| message.deleted);
+        marked.map(|(idx, message)| (idx, message.header.id)).collect()
     }
 
     /// Set deleted flag by index.
