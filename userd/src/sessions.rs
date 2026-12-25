@@ -5,12 +5,14 @@ use std::pin::Pin;
 use futures_util::{Stream, StreamExt};
 use tokio::sync::mpsc;
 use tonic::{Request, Response, Status};
+use urf::service::well_formed;
 use user_api::v1;
 use user_api::v1::drain_event::Event as DrainEvent;
 use user_api::v1::session_event::Event;
 
 use crate::table::{Draining, Refused, Seat, Table, Token};
 use userd_client::sessions::{Number, Opening, Placed};
+use userd_client::wire::read_callsign;
 
 pub(crate) struct Sessions {
     pub(crate) table: Table,
@@ -158,6 +160,16 @@ impl v1::sessions_server::Sessions for Sessions {
     ) -> Result<Response<v1::TellAllReply>, Status> {
         let told = self.table.tell_all(request.into_inner().text).await?;
         Ok(Response::new(v1::TellAllReply { told: told as u64 }))
+    }
+
+    async fn tell_user(
+        &self,
+        request: Request<v1::TellUserRequest>,
+    ) -> Result<Response<v1::TellUserReply>, Status> {
+        let v1::TellUserRequest { callsign, text } = request.into_inner();
+        let user = well_formed(read_callsign("callsign", &callsign))?;
+        let told = self.table.tell_user(user, text).await?;
+        Ok(Response::new(v1::TellUserReply { told: told as u64 }))
     }
 
     async fn drain(

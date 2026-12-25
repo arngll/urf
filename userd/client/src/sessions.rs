@@ -174,6 +174,11 @@ impl Sessions {
         Ok(self.client.clone().tell_all(request).await?.into_inner().told)
     }
 
+    pub async fn tell_user(&self, user: &station::Callsign, text: &str) -> Result<u64, Error> {
+        let request = v1::TellUserRequest { callsign: user.to_string(), text: text.to_owned() };
+        Ok(self.client.clone().tell_user(request).await?.into_inner().told)
+    }
+
     pub async fn drain(&self) -> Result<Draining, Error> {
         let mut events = self.client.clone().drain(v1::DrainRequest {}).await?.into_inner();
         match events.message().await?.and_then(|first| first.event) {

@@ -87,6 +87,15 @@ how many were told.  The sender does not list the sessions and tell them
 one by one, because the list would be out of date by the time it was
 read.
 
+`TellUser` tells one line to every session of one user, whom the request
+names by callsign, and is otherwise the same.  The SSID a caller arrived
+with does not matter, because the sessions of KZ2X and of KZ2X-7 are one
+user's.  A user who is not connected has no sessions, and the reply then
+says that none was told; that is an answer and not an error.
+`messagesd` uses it when mail arrives for a user
+([messages](../../messagesd/design/messages.md), "Telling the
+addressee").
+
 `userd` does not decide who may tell a session something.  A client is
 any program that can open `userd`'s socket, and the directory of that
 socket is open to the station's own user alone.  The node offers `SEND`

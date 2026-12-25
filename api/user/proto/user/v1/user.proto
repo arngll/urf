@@ -18,6 +18,7 @@ service Sessions {
   rpc CallPlaced(CallPlacedRequest) returns (CallPlacedReply);
   rpc CallEnded(CallEndedRequest) returns (CallEndedReply);
   rpc TellAll(TellAllRequest) returns (TellAllReply);
+  rpc TellUser(TellUserRequest) returns (TellUserReply);
   rpc Drain(DrainRequest) returns (stream DrainEvent);
 }
 
@@ -176,6 +177,15 @@ message TellAllRequest {
 }
 
 message TellAllReply {
+  uint64 told = 1;
+}
+
+message TellUserRequest {
+  string callsign = 1;
+  string text = 2;
+}
+
+message TellUserReply {
   uint64 told = 1;
 }
 

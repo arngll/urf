@@ -6,6 +6,7 @@ use std::num::NonZeroU64;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
+use urf::station;
 use urf::store::StoreError;
 use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
 
@@ -53,6 +54,7 @@ enum Command {
     Tell(Number, String, Reply<()>),
     Hear(Number, Reply<mpsc::Receiver<String>>),
     TellAll(String, Reply<usize>),
+    TellUser(station::Callsign, String, Reply<usize>),
     Drain(Reply<Draining>),
 }
 
@@ -148,6 +150,14 @@ impl Table {
         self.ask(|reply| Command::TellAll(text, reply)).await
     }
 
+    pub(crate) async fn tell_user(
+        &self,
+        user: station::Callsign,
+        text: String,
+    ) -> Result<usize, Refused> {
+        self.ask(|reply| Command::TellUser(user, text, reply)).await
+    }
+
     pub(crate) async fn drain(&self) -> Result<Draining, Refused> {
         self.ask(Command::Drain).await
     }
@@ -188,6 +198,9 @@ async fn keep(mut entries: Entries, mut commands: mpsc::UnboundedReceiver<Comman
             }
             Command::TellAll(text, reply) => {
                 let _ = reply.send(Ok(entries.tell_all(&text)));
+            }
+            Command::TellUser(user, text, reply) => {
+                let _ = reply.send(Ok(entries.tell_user(user, &text)));
             }
             Command::Drain(reply) => {
                 let _ = reply.send(Ok(entries.drain()));
@@ -405,7 +418,17 @@ impl Entries {
     }
 
     fn tell_all(&mut self, text: &str) -> usize {
-        let numbers: Vec<Number> = self.sessions.keys().copied().collect();
+        self.tell_each(|_| true, text)
+    }
+
+    fn tell_user(&mut self, user: station::Callsign, text: &str) -> usize {
+        self.tell_each(|session| session.caller.callsign() == user, text)
+    }
+
+    fn tell_each(&mut self, which: impl Fn(&Session) -> bool, text: &str) -> usize {
+        let sessions = self.sessions.values().map(|entry| &entry.session);
+        let numbers: Vec<Number> =
+            sessions.filter(|session| which(session)).map(|session| session.number).collect();
         let told = numbers.into_iter().filter(|&number| {
             self.tell(number, text.to_owned())
                 .inspect_err(|why| log::debug!("session {number} is not told: {why}"))
