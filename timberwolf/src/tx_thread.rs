@@ -430,6 +430,7 @@ mod tests {
     mod drain;
     mod dsss;
     mod keying;
+    mod latency;
     mod ldpc;
     mod legacy;
     mod oqpsk;

@@ -156,7 +156,9 @@ fn a_frame_longer_than_the_transmission_limit_is_refused_unsent() {
     assert_eq!(sent.ptt, vec![]);
     assert_eq!(
         sent.replies,
-        vec![TxResult::Error("frame is longer than the 5s transmission limit".into())]
+        vec![TxResult::Error(
+            "frame takes longer to send than the 4.5s that a transmission may carry".into()
+        )]
     );
     assert_eq!(sent.audio, Vec::<f32>::new());
 }
