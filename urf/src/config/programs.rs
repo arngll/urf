@@ -43,7 +43,7 @@ impl Programs {
             .collect()
     }
 
-    pub(crate) fn in_order(&self) -> Vec<(&'static str, &CommandLine)> {
+    pub fn in_order(&self) -> Vec<(&'static str, &CommandLine)> {
         [self.packetd_and_its_modems(), self.clients_of_packetd()].concat()
     }
 }

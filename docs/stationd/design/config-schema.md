@@ -75,20 +75,19 @@ is an error; it does not drop the service, select NET/ROM or drop the
 link.  The parse functions return `Result`, and the setter macros
 propagate with `?`.
 
-**`--check`.**  `stationd --check station.kdl` and `ubbnode --check
-station.kdl` read the file and run the schema audit and the value
-parsing.  If both pass, they print one line per thing that would run
-(the identity, each static NET/ROM and ROSE route, each ROSE prefix
-with its options, each port's addresses and neighbors, packetd, each
-program that stationd would start with its arguments, each listener with
-its bindings, each service with the addresses it answers at, each
-forwarding partner with its protocol and route, APRS, ISP) and exit 0.
-Otherwise they print the errors and exit 1.  Nothing is bound, spawned
-or attached.  The flag and the path may come in either order, and the
-path defaults as it does when booting.
-`urf::config::summary::summary` renders the lines from the finalized
-`config::Config`, so what `--check` prints is what the binary would
-read, not a second reading of the file.
+**`--check`.**  `stationd --check station.kdl` reads the file and runs
+the schema audit and the value parsing.  If both pass, it prints one
+line per thing that would run (the identity, each static NET/ROM and
+ROSE route, each ROSE prefix with its options, each port's addresses and
+neighbors, packetd, each program that stationd would start with its
+arguments, each listener with its bindings, each service with the
+addresses it answers at, each forwarding partner with its protocol and
+route, APRS, ISP) and exits 0.  Otherwise it prints the errors and exits
+1.  Nothing is bound, spawned or attached.  The flag and the path may
+come in either order, and the path defaults as it does when booting.
+`summary::summary`, in stationd, renders the lines from the finalized
+`config::Config`, so what `--check` prints is what stationd would read,
+not a second reading of the file.
 
 **The reference.**  `docs/stationd/config.md` is hand-written.  It gives
 every section and key with its type, default and meaning, the binary
@@ -103,10 +102,9 @@ and the reference must name each one (accepted ⊆ documented).  Every
 path the reference names must be in that inventory (documented ⊆
 accepted).  Every fenced `kdl` example must pass the schema audit and
 the value parsing.  The example tagged `kdl station` is also given to
-each binary with `--check`, and the test compares what it says would
-run.  The document is not generated, because these tests already keep it
-from drifting, and descriptions would have to be written into the
-parser.
+`stationd --check`, and the test compares what it says would run.  The
+document is not generated, because these tests already keep it from
+drifting, and descriptions would have to be written into the parser.
 
 **The station stanza.**  The `station` section holds what describes the
 station itself: its identifier, connect text, information text, locator,
@@ -140,12 +138,12 @@ packetd does the digipeating.  A port's `digipeat-trace` and
 
 ## The other daemons' schemas
 
-packetd, aprsd, kissemud, timberwolf and ipgated each declare
-their sections in a `config/schema.rs` of their own and run the same
-audit before the parser.  The audit reports every error it finds, so
-`--check` names every key the schema refuses at once, as stationd and
-ubbnode do.  The parser stops at its first error, so only the first
-value it refuses is named.
+packetd, aprsd, kissemud, timberwolf and ipgated each declare their
+sections in a `config/schema.rs` of their own and run the same audit
+before the parser.  The audit reports every error it finds, so `--check`
+names every key the schema refuses at once, as stationd does.  The
+parser stops at its first error, so only the first value it refuses is
+named.
 
 The audit and the types a schema is written in are in
 `urf::kdl::schema`, in the `kdl` feature, which these daemons build

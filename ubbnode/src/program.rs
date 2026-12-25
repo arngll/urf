@@ -42,6 +42,9 @@ impl Mode {
             [mode, name] if mode == "gateway" => {
                 Ok(Self::Gateway(Name::parse(name).map_err(|e| anyhow::anyhow!("{e}"))?))
             }
+            [option, ..] if option.starts_with('-') => {
+                anyhow::bail!("invalid option '{option}'")
+            }
             _ => anyhow::bail!(
                 "usage: ubbnode node|bbs|chat|convers|abtp|gateway NAME, run by stationd"
             ),

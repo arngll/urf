@@ -1,35 +1,36 @@
 # Configuration reference
 
-`stationd` and `ubbnode` read the same station configuration,
-station.kdl by default or else the path given on the command line.
-`stationd --check` and `ubbnode --check` read a file and report every
-error in it, or print what would run if there are none.  `packetd`,
-`aprsd`, `kissemud` and `timberwolf` take `--check` too, each for its
-own file and its own schema.  They list every key that the schema
-refuses.  If the keys are all good, they report the first value that the
-parser refuses, and if there is none, they print what would run.  With
-`--check`, none of these programs binds, dials or opens a device.
+`stationd` and `ubbnode` read the same station configuration.  stationd
+reads station.kdl by default or else the path given on the command line,
+and it gives the path to each ubbnode that it starts.  `stationd
+--check` reads a file and reports every error in it, or prints what
+would run if there are none.  `packetd`, `aprsd`, `kissemud` and
+`timberwolf` take `--check` too, each for its own file and its own
+schema.  They list every key that the schema refuses.  If the keys are
+all good, they report the first value that the parser refuses, and if
+there is none, they print what would run.  With `--check`, none of these
+programs binds, dials or opens a device.
 
-What `stationd --check` and `ubbnode --check` print begins with the
-station's callsign and the nodes that it runs.  For NET/ROM that is the
-node's address and alias, and then each static route with its neighbor,
-port and quality, and `inp3` if INP3 measures it.  For ROSE it is the
-node's AX.25 address, its X.121 address and the other addresses it
-covers, which are the rest of the `rose` block's, those that `reserve`
-holds and those of lsockemud's interfaces.  Each static ROSE route
-follows, with its neighbor, its port and the digits that an address must
-begin with to take it, and then each `prefix` block with its options,
-in the order of the prefixes' digits.  The station's ARNGLL address and
-the reserved addresses have a line each.  Then come the `port` blocks.
-A port that has an address of its own, or addresses that it digipeats
-for, has a line that gives them.  After it comes each neighbor that the
-block names, with its port and whichever of its digipeaters, mode,
-`max-calls` and options the block gives.  The options of a prefix or a
-neighbor are always in the same order, the one in which `packetctl`
-prints them, whatever their order in the file.  The rest says where
-packetd is, which programs stationd starts and with what arguments, what
-lsockemud serves, where each listener and service answers, what call each
-gateway places, and how each forwarding partner is reached.
+What `stationd --check` prints begins with the station's callsign and
+the nodes that it runs.  For NET/ROM that is the node's address and
+alias, and then each static route with its neighbor, port and quality,
+and `inp3` if INP3 measures it.  For ROSE it is the node's AX.25
+address, its X.121 address and the other addresses it covers, which are
+the rest of the `rose` block's, those that `reserve` holds and those of
+lsockemud's interfaces.  Each static ROSE route follows, with its
+neighbor, its port and the digits that an address must begin with to
+take it, and then each `prefix` block with its options, in the order of
+the prefixes' digits.  The station's ARNGLL address and the reserved
+addresses have a line each.  Then come the `port` blocks.  A port that
+has an address of its own, or addresses that it digipeats for, has a
+line that gives them.  After it comes each neighbor that the block
+names, with its port and whichever of its digipeaters, mode, `max-calls`
+and options the block gives.  The options of a prefix or a neighbor are
+always in the same order, the one in which `packetctl` prints them,
+whatever their order in the file.  The rest says where packetd is, which
+programs stationd starts and with what arguments, what lsockemud serves,
+where each listener and service answers, what call each gateway places,
+and how each forwarding partner is reached.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON

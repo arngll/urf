@@ -7,6 +7,7 @@ mod router;
 mod services;
 #[cfg(test)]
 mod sim_tests;
+mod summary;
 mod ttylink;
 
 use std::path::{Path, PathBuf};
@@ -27,7 +28,6 @@ use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
 use urf::config::programs::CommandLine;
 use urf::config::services::{Bindings, TlsConfig};
-use urf::config::summary::summary;
 use urf::config::{Command, ConfigError, Invocation};
 use urf::dial::Address;
 use urf::port_file::Listeners;
@@ -48,7 +48,7 @@ fn packetd_state(sc: &urf::config::Config) -> String {
 fn check(invocation: &Invocation) -> anyhow::Result<()> {
     let config = invocation.load()?;
     packetd_sockets(&config, &Destinations::from_config(&config)?)?;
-    for line in summary(&config) {
+    for line in summary::summary(&config) {
         println!("{line}");
     }
     Ok(())

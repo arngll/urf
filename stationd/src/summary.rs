@@ -2,20 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use crate::config::lsockemud;
-use crate::config::programs::CommandLine;
-use crate::config::services::{
+use urf::config::lsockemud;
+use urf::config::programs::CommandLine;
+use urf::config::services::{
     Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
 };
-use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
-use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
-use crate::port;
-use crate::rose;
-use crate::rose::Prefix;
-use crate::station;
-use crate::station::wire::PortIdentity;
+use urf::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
+use urf::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use urf::port;
+use urf::rose;
+use urf::rose::Prefix;
+use urf::station;
+use urf::station::wire::PortIdentity;
 
-pub fn summary(sc: &crate::config::Config) -> Vec<String> {
+pub fn summary(sc: &urf::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
     if let Some(svc) = &sc.services {
         out.extend(listener_lines(svc));
@@ -39,7 +39,7 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     out
 }
 
-fn station_lines(sc: &crate::config::Config) -> Vec<String> {
+fn station_lines(sc: &urf::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     if let Some(netrom) = &sc.netrom {
         out.push(netrom_line(netrom));
@@ -57,10 +57,10 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     out.extend(sc.programs.in_order().into_iter().map(started));
     out.extend(sc.lsockemud.iter().flat_map(lsockemud_lines));
     match &sc.tls {
-        Some(crate::config::Tls::SelfSigned) => {
+        Some(urf::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
         }
-        Some(crate::config::Tls::Pem { cert, key }) => {
+        Some(urf::config::Tls::Pem { cert, key }) => {
             out.push(format!("tls: {} with key {}", cert.display(), key.display()));
         }
         None => {}
@@ -113,7 +113,7 @@ fn netrom_route(route: &NetromRoute) -> String {
     format!("netrom route {neighbor}: on port {port}, quality {}{inp3}", quality.get())
 }
 
-fn rose_line(node: &rose::wire::Node, held: &BTreeSet<crate::rose::Address>) -> String {
+fn rose_line(node: &rose::wire::Node, held: &BTreeSet<urf::rose::Address>) -> String {
     let mut line = format!("rose: {} at {}", node.ax25, node.address);
     let covered: Vec<String> = node.coverage.iter().chain(held).map(ToString::to_string).collect();
     if !covered.is_empty() {
@@ -194,13 +194,13 @@ fn password_hash(params: &argon2::Params) -> Option<String> {
 }
 
 fn shutdown(grace: std::time::Duration) -> Option<String> {
-    if grace == crate::config::DEFAULT_SHUTDOWN_GRACE {
+    if grace == urf::config::DEFAULT_SHUTDOWN_GRACE {
         return None;
     }
     Some(if grace.is_zero() {
         "shutdown: does not wait for the sessions".to_owned()
     } else {
-        let grace = crate::duration::friendly(grace);
+        let grace = urf::duration::friendly(grace);
         format!("shutdown: waits up to {grace} for the sessions")
     })
 }
@@ -294,7 +294,7 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
             "beacon {}: to {}{from} on {on} every {}",
             beacon.name,
             beacon.to,
-            crate::duration::friendly(beacon.every)
+            urf::duration::friendly(beacon.every)
         ));
     }
     out
@@ -309,7 +309,7 @@ fn gateway(gateway: &GatewayServiceConfig) -> String {
     format!("gateway {name}: calls {dst} over {over}, answers at {}", addresses(address))
 }
 
-fn isp_line(isp: &crate::config::IspConfig) -> String {
+fn isp_line(isp: &urf::config::IspConfig) -> String {
     let mut parts = Vec::new();
     if let Some(smtp) = &isp.smtp {
         parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
@@ -320,7 +320,7 @@ fn isp_line(isp: &crate::config::IspConfig) -> String {
     format!("isp: {}", parts.join(", "))
 }
 
-fn ttylink_line(port: &crate::config::ttylink::TtyLink) -> String {
+fn ttylink_line(port: &urf::config::ttylink::TtyLink) -> String {
     let operator = &port.operator;
     format!(
         "ttylink: answers at {}; {} takes {} calls over SSH on {}",
@@ -359,7 +359,7 @@ fn partner(p: &ForwardRemoteConfig) -> String {
         ForwardVia::Ax25 { port, via } => ax25_route(port, via),
     };
     let timer = match p.fwd_interval {
-        Some(interval) => format!("every {}", crate::duration::friendly(interval)),
+        Some(interval) => format!("every {}", urf::duration::friendly(interval)),
         None => "on no timer".to_owned(),
     };
     format!("forward: {id} {timer} by {protocol} over {via}")
@@ -384,7 +384,7 @@ fn security(s: Security) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::parse_kdl_station_config;
+    use urf::config::parse_kdl_station_config;
 
     fn lines(kdl: &str) -> Vec<String> {
         summary(&parse_kdl_station_config(kdl).unwrap().into_config())

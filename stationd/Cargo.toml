@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+argon2.workspace = true
 bytes = { workspace = true }
 futures-util.workspace = true
 log = { workspace = true }

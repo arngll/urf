@@ -21,7 +21,6 @@ mod render;
 pub mod schema;
 pub mod services;
 mod stanza;
-pub mod summary;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 pub mod ttylink;
@@ -1067,7 +1066,7 @@ impl Config {
         self.lsockemud.iter().flat_map(|lsockemud| &lsockemud.interfaces)
     }
 
-    pub(crate) fn held(&self) -> identity::Reserve {
+    pub fn held(&self) -> identity::Reserve {
         let mut held = self.reserve.clone();
         for interface in self.interfaces() {
             match interface.addressing {

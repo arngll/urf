@@ -6293,6 +6293,7 @@ name = "stationd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "async-trait",
  "bytes",
  "chatd",
@@ -7227,7 +7228,6 @@ dependencies = [
  "station-api",
  "strum",
  "tempfile",
- "testkit",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
