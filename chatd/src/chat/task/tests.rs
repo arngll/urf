@@ -265,3 +265,44 @@ async fn two_sessions_of_one_address_are_one_user_on_the_chat_link_until_the_las
     }
     cancel.cancel();
 }
+
+#[tokio::test]
+async fn messages_queued_when_the_chat_stops_are_sent_on_a_link_before_it_closes() {
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
+    let (answer, answered) = mpsc::channel(1);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let task = LinkTask {
+        link_id: LinkId(0),
+        dst: id("VK2DOT"),
+        local: id("N7LEM"),
+        packet: None,
+        cmd_tx,
+        cancel: cancel.clone(),
+        relink: Arc::default(),
+        answered,
+        backoff: Backoff::doubling(RETRY_BASE, RETRY_CAP),
+        looped: Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
+        linked_at: None,
+        rng: rand::make_rng(),
+    };
+    tokio::spawn(task.run());
+    let Some(Command::MayDial { reply: _reply, .. }) = cmd_rx.recv().await else {
+        panic!("the link asks to dial")
+    };
+    let (near, far) = urf::circuit::pair(4);
+    assert!(answer.send(near).await.is_ok());
+    let Some(Command::LinkAnswered { outbound, .. }) = cmd_rx.recv().await else {
+        panic!("the link is up")
+    };
+
+    let one = LinkMessage::Frame(protocol::frame_data(&id("N7LEM"), &id("KZ2X"), "one"));
+    let two = LinkMessage::Frame(protocol::frame_data(&id("N7LEM"), &id("KZ2X"), "two"));
+    assert_eq!(outbound.push(Outbound::Message(one.clone())), Ok(()));
+    assert_eq!(outbound.push(Outbound::Message(two.clone())), Ok(()));
+    cancel.cancel();
+    drop(outbound);
+
+    let mut peer = Peer { circuit: far, held: Vec::new() };
+    assert_eq!([peer.heard().await, peer.heard().await], [one, two]);
+    assert_eq!(peer.circuit.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
+}

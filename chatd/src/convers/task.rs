@@ -495,6 +495,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lines_queued_when_the_conference_stops_are_sent_on_a_link_we_opened_before_it_closes()
+    {
+        let (answered, mut calls) = mpsc::channel(1);
+        let packet = Arc::new(urf::packetd::testing::Double::answering(answered).protocol());
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (relink, _) = relink();
+        let link = Id(1);
+        let (dst, local) = (id("VK2DOT"), id("KZ2X"));
+        tokio::spawn(run_link(link, dst, local, cmd_tx, Some(packet), relink, cancel.clone()));
+        let (_, mut far) = calls.recv().await.unwrap();
+        let Some(Command::Linked { to_host, .. }) = cmd_rx.recv().await else { panic!("a link") };
+
+        assert_eq!(to_host.push(Bytes::from_static(b"one\r")), Ok(()));
+        assert_eq!(to_host.push(Bytes::from_static(b"two\r")), Ok(()));
+        cancel.cancel();
+        drop(to_host);
+
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"one\r"))));
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"two\r"))));
+        assert_eq!(far.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
+    }
+
+    #[tokio::test]
     async fn a_line_said_here_crosses_the_convers_link_and_a_line_from_the_peer_is_heard_by_all() {
         let publisher = listening::publisher();
         let config = ConversConfig {
