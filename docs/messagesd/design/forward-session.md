@@ -437,8 +437,13 @@ for, the session begins with that SID.
 The keywords are LinBPQ's:
 
 - `TIMES hhmm hhmm` skips the session outside the band.
-- The first `C call` is the station the session calls.  Each later one
-  is sent as a line and answered by the far end.
+- The first `C call` is the station the session calls.  It names only the
+  station, because the port and the digipeaters are the partner's own
+  configuration, and a script whose first `C` has more than a callsign
+  after it fails before any call is placed.  Each later one is sent as a
+  line and answered by the far end.  All that follows the `C` is sent as
+  it is written, so that `C 2 W1AW` asks a node to call from its port 2,
+  and `C vhf0 W1AW` from a port whose name has lower-case letters.
 - `ELSE DELAY n` waits `n` seconds after an error line (BUSY, FAILURE,
   and the like) and starts the script over.
 - `PAUSE n` waits `n` seconds.  It still reads the link, so a hang-up
@@ -453,10 +458,11 @@ The keywords are LinBPQ's:
 - `IDLETIME n` limits how long each read of the session may wait.
 - `NEEDLF` ends the lines the script sends with CR LF.
 
-Anything else is sent as typed.  The whole script, retries included,
-must finish within the partner's `con_timeout`.  The runner is given the
-time it started at and keeps its own clock from there.  `TIMES` is in
-UTC and uses the same `TimeBand` as `fwd_times`.
+Anything else is sent as typed, and so is a line that begins with a
+keyword but has more after it than the keyword takes.  The whole script,
+retries included, must finish within the partner's `con_timeout`.  The
+runner is given the time it started at and keeps its own clock from
+there.  `TIMES` is in UTC and uses the same `TimeBand` as `fwd_times`.
 
 ## Design Principles
 

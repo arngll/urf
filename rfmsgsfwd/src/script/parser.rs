@@ -10,7 +10,7 @@ use crate::script::types::MsgTypeFilter;
 use crate::script::types::ScriptCommand;
 use urf_config::TimeBand;
 use winnow::ascii::{Caseless, dec_uint, space1};
-use winnow::combinator::{eof, opt, preceded};
+use winnow::combinator::{eof, opt, preceded, terminated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::token::{rest, take_while};
@@ -24,7 +24,9 @@ pub fn parse_script(lines: &[String]) -> Vec<ScriptCommand> {
 fn parse_line(line: &str) -> ScriptCommand {
     let line = line.trim();
     let mut input = line;
-    command.parse_next(&mut input).unwrap_or_else(|_| ScriptCommand::Raw { text: line.to_owned() })
+    terminated(command, eof)
+        .parse_next(&mut input)
+        .unwrap_or_else(|_| ScriptCommand::Raw { text: line.to_owned() })
 }
 
 fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
@@ -43,8 +45,8 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
             .verify_map(|(start, end)| TimeBand::hhmm(start, end).ok())
             .map(ScriptCommand::Times)
             .parse_next(input),
-        "C" | "CONNECT" => preceded(space1, word)
-            .map(|call| ScriptCommand::Connect { call: call.to_ascii_uppercase() })
+        "C" | "CONNECT" => preceded(space1, rest)
+            .map(|call: &str| ScriptCommand::Connect { call: call.to_owned() })
             .parse_next(input),
         "ELSE" => preceded((space1, opt((Caseless("DELAY"), space1))), dec_uint)
             .map(|seconds: u32| ScriptCommand::ElseDelay {
@@ -59,10 +61,10 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
             .map(|port| ScriptCommand::Interlock { port })
             .parse_next(input),
         "IDLETIME" => seconds(input).map(|idle| ScriptCommand::IdleTime { idle }),
-        "SKIPCON" => eof.value(ScriptCommand::SkipCon).parse_next(input),
-        "SKIPPROMPT" => eof.value(ScriptCommand::SkipPrompt).parse_next(input),
-        "TEXTFORWARDING" => eof.value(ScriptCommand::TextForwarding).parse_next(input),
-        "NEEDLF" => eof.value(ScriptCommand::NeedLf).parse_next(input),
+        "SKIPCON" => Ok(ScriptCommand::SkipCon),
+        "SKIPPROMPT" => Ok(ScriptCommand::SkipPrompt),
+        "TEXTFORWARDING" => Ok(ScriptCommand::TextForwarding),
+        "NEEDLF" => Ok(ScriptCommand::NeedLf),
         _ => Err(ErrMode::Backtrack(ContextError::new())),
     }
 }
