@@ -835,11 +835,28 @@ fn do_create_message(
     body: &[u8],
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, Error> {
-    let id = do_next_id(&Reader::of(tx))?;
-    let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(id, bbs));
+    let next = do_next_id(&Reader::of(tx))?;
+    let (id, bid) = match &new.bid {
+        Some(bid) => (next, bid.clone()),
+        None => first_unused_bid(&Reader::of(tx), next, bbs)?,
+    };
     record_bid(tx, &bid, new.created)?;
     insert_message(tx, id, &bid, new, body, attachment_data)?;
     Ok(id)
+}
+
+fn first_unused_bid(
+    conn: &Reader<'_>,
+    next: message::Id,
+    bbs: &station::Id,
+) -> Result<(message::Id, message::Bid), StoreError> {
+    for id in (next.0..=u32::MAX).map(message::Id) {
+        let bid = message::Bid::assigned(id, bbs);
+        if !do_has_bid(conn, &bid)? {
+            return Ok((id, bid));
+        }
+    }
+    Err(corrupt("no message id is left".to_owned()).into())
 }
 
 fn record_bid(tx: &Transaction<'_>, bid: &message::Bid, created: Timestamp) -> Result<(), Error> {

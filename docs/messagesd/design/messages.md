@@ -140,15 +140,18 @@ the sysop, each by callsign, a reader who has not logged in, or the
 station.  One that does not say is malformed.
 
 **`Messages`** is about messages themselves.  `Create` stores one, with
-its body and attachments, and answers with its serial number.  It gives the
-message a BID if it came without one, and it refuses a BID the station
-has seen.  `Submit` puts a message a user has written through the rules
-first, and answers that it was stored, stored and held, refused by a
-filter, or known by its BID.  A message to a station or a category is
-refused as a filter would refuse it when no addressee's area can have that
-name: when it is `SENT`, which a user types for their own sent area, when it
-has a `/` in it, which would put the message under another area, or when it
-is empty.
+its body and attachments, and answers with its serial number.  It refuses a
+BID the station has seen.  A message that came without a BID gets one made
+from its serial number and the station's callsign.  If the station has seen
+that BID already, as it can have when its database was restored from a
+backup and a partner sends back a message the station wrote since, the
+message takes the next serial number whose BID is new.  `Submit` puts a
+message a user has written through the rules first, and answers that it was
+stored, stored and held, refused by a filter, or known by its BID.  A message
+to a station or a category is refused as a filter would refuse it when no
+addressee's area can have that name: when it is `SENT`, which a user types
+for their own sent area, when it has a `/` in it, which would put the
+message under another area, or when it is empty.
 One to an Internet address is refused, with an answer of its own, when the
 station has no gateway to an Internet provider.
 It does not route the message; the caller asks for that with
