@@ -189,8 +189,6 @@ where
         match cmd {
             Cmd::Write { data, .. } => self.write(&data).await,
             Cmd::Unread(data) => self.state.put_back(&data),
-            Cmd::SetMode(mode) => self.change(Change::Mode(mode)).await,
-            Cmd::SetEcho(echo) => self.change(Change::Echo(echo)).await,
             Cmd::Flush(done) => {
                 if self.drain().await.is_ok() {
                     let _ = done.send(());

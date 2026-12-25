@@ -408,8 +408,8 @@ every program that runs one calls it.
       the command channel (biased first) and the network channel:
       - **Session command** (checked first, because it is rare
         and time-sensitive): handle inline (write, set_mode,
-        set_echo, flush).  If mode changed to raw, break out
-        and re-dispatch as a raw read.  Loop back to (a).
+        set_echo, flush).  Loop back to (a), or go on as a raw
+        read if the mode changed to raw.
       - **Network data**: append it to `input`, unprocessed.
         Loop back to (a).
       - **Channel closed**: return `Error::Disconnected`.
@@ -425,13 +425,13 @@ every program that runs one calls it.
    `Read::Raw(bytes)`.
 5. `select!` on the command channel (biased first) and the
    network channel:
-   - **Session command**: same inline handling as cooked mode.  If mode
-     switches to cooked, re-dispatch as cooked read.  Otherwise loop
-     back to (3), so that bytes put back by an `unread` are returned
+   - **Session command**: same inline handling as cooked mode.  Loop
+     back to (3), or go on as a cooked read if the mode changed to
+     cooked.  Bytes put back by an `unread` are therefore returned
      ahead of anything still to arrive.
-   - **Network data**: return up to `max_size` bytes.  Excess bytes stay
-     in `input`.  No echo, no processing.  If the chunk is empty, the
-     read goes on waiting.
+   - **Network data**: append it to `input` and loop back to (3).  No
+     echo, no processing.  If the chunk is empty, the read goes on
+     waiting.
    - **Channel closed**: return `Error::Disconnected`.
 
 ### Write
@@ -456,8 +456,7 @@ time-sensitive:
 - **`write` / `write_str`**: forwarded to the network immediately.
   (The session might write a prompt while waiting for input.)
 - **`set_mode`**: mode changes take effect on the next loop
-  iteration.  If switching modes, the read loop breaks and
-  re-dispatches to the appropriate read function.
+  iteration, where the read takes its input as the new mode says.
 - **`set_echo`**: takes effect immediately.
 - **`flush`**: the reply is passed to `NetworkHandle::flush()`, behind
   what was written before it, and the flush fails if the reply is dropped

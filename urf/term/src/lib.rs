@@ -128,8 +128,6 @@ enum Cmd {
     },
     /// Prepend bytes to the unconsumed input so the next read sees them.
     Unread(Bytes),
-    SetMode(Mode),
-    SetEcho(Option<EchoPolicy>),
     Flush(oneshot::Sender<()>),
     Apply(Change, oneshot::Sender<Applied>),
     Settings(oneshot::Sender<Settings>),
@@ -247,12 +245,12 @@ impl TtyWriter {
 
     /// Switch terminal mode.
     pub(crate) async fn set_mode(&self, mode: Mode) -> Result<(), Error> {
-        self.cmd_tx.send(Cmd::SetMode(mode)).await.map_err(|_| Error::Disconnected)
+        self.change(Change::Mode(mode)).await.map(drop)
     }
 
     /// Change echo policy.
     pub async fn set_echo(&self, echo: Option<EchoPolicy>) -> Result<(), Error> {
-        self.cmd_tx.send(Cmd::SetEcho(echo)).await.map_err(|_| Error::Disconnected)
+        self.change(Change::Echo(echo)).await.map(drop)
     }
 
     /// Flush buffered output.
@@ -263,9 +261,13 @@ impl TtyWriter {
     }
 
     pub async fn apply(&self, change: Change) -> Result<Applied, Error> {
+        self.change(change).await?.await.map_err(|_| Error::Disconnected)
+    }
+
+    async fn change(&self, change: Change) -> Result<oneshot::Receiver<Applied>, Error> {
         let (reply, done) = oneshot::channel();
         self.cmd_tx.send(Cmd::Apply(change, reply)).await.map_err(|_| Error::Disconnected)?;
-        done.await.map_err(|_| Error::Disconnected)
+        Ok(done)
     }
 
     pub async fn settings(&self) -> Result<Settings, Error> {
@@ -464,9 +466,6 @@ impl TtyState {
 }
 
 /// Dispatch a read based on current mode.
-///
-/// Loops to re-dispatch when an inline mode switch occurs, avoiding
-/// mutual recursion between `read_cooked` and `read_raw`.
 async fn do_read(
     state: &mut TtyState,
     network: &mut impl NetworkHandle,
@@ -474,77 +473,56 @@ async fn do_read(
     cmd_rx: &mut mpsc::Receiver<Cmd>,
     request: &mut ReadRequest,
 ) -> Result<Read, Error> {
-    loop {
-        let result = match state.mode {
-            Mode::Cooked => read_cooked(state, network, feed_rx, cmd_rx, request).await,
-            Mode::Raw => read_raw(state, network, feed_rx, cmd_rx, request).await,
-        };
-        match result {
-            ReadInner::Done(r) => return r,
-            ReadInner::ModeChanged => {}
-        }
-    }
-}
-
-/// Internal read result: either a completed read, or a signal to
-/// re-dispatch after an inline mode switch.
-enum ReadInner {
-    Done(Result<Read, Error>),
-    ModeChanged,
-}
-
-// ── Cooked read ──────────────────────────────────────────────────
-
-async fn read_cooked(
-    state: &mut TtyState,
-    network: &mut impl NetworkHandle,
-    feed_rx: &mut mpsc::Receiver<Bytes>,
-    cmd_rx: &mut mpsc::Receiver<Cmd>,
-    request: &mut ReadRequest,
-) -> ReadInner {
     while !request.reply.is_closed() {
-        let held = state.input.len();
-        let (echo, edited) = edit(state, held, request.max_size);
-        if !echo.is_empty() {
-            network.write(&echo).await;
-        }
-        match edited {
-            Edited::Line(line) => return ReadInner::Done(Ok(Read::Line(line.into()))),
-            Edited::TooLong => {
-                state.line_buf.clear();
-                return ReadInner::Done(Err(Error::LineTooLong));
-            }
-            Edited::Short => {}
+        let read = match state.mode {
+            Mode::Cooked => take_line(state, network, request.max_size).await?.map(Read::Line),
+            Mode::Raw => held_raw(state, request.max_size).map(Read::Raw),
+        };
+        if let Some(read) = read {
+            return Ok(read);
         }
 
-        // The input is used up and the line is not complete, so pull more
-        // data or handle an interleaved command.  Commands are checked
-        // first because they are rare and time-sensitive (mode switches,
-        // echo changes).
+        // Pull more data or handle an interleaved command.  Commands are
+        // checked first because they are rare and time-sensitive (mode
+        // switches, echo changes).
         tokio::select! {
             biased;
 
             cmd = cmd_rx.recv() => {
-                let Some(cmd) = cmd else {
-                    return ReadInner::Done(Err(Error::Disconnected));
-                };
-                match handle_inline_cmd(state, network, cmd).await {
-                    InlineResult::Continue => {}
-                    InlineResult::ModeChanged => return ReadInner::ModeChanged,
-                }
+                let cmd = cmd.ok_or(Error::Disconnected)?;
+                handle_inline_cmd(state, network, cmd).await;
             }
 
             () = request.reply.closed() => {}
 
             data = feed_rx.recv() => {
-                let Some(data) = data else {
-                    return ReadInner::Done(Err(Error::Disconnected));
-                };
-                state.input.extend_from_slice(&data);
+                state.input.extend_from_slice(&data.ok_or(Error::Disconnected)?);
             }
         }
     }
-    ReadInner::Done(Err(Error::Disconnected))
+    Err(Error::Disconnected)
+}
+
+// ── Cooked read ──────────────────────────────────────────────────
+
+async fn take_line(
+    state: &mut TtyState,
+    network: &mut impl NetworkHandle,
+    max_size: usize,
+) -> Result<Option<Bytes>, Error> {
+    let held = state.input.len();
+    let (echo, edited) = edit(state, held, max_size);
+    if !echo.is_empty() {
+        network.write(&echo).await;
+    }
+    match edited {
+        Edited::Line(line) => Ok(Some(line.into())),
+        Edited::TooLong => {
+            state.line_buf.clear();
+            Err(Error::LineTooLong)
+        }
+        Edited::Short => Ok(None),
+    }
 }
 
 /// The outcome of a cooked read's editing.
@@ -707,54 +685,6 @@ fn push_erase(echo: &mut Vec<u8>, n: usize) {
 
 // ── Raw read ─────────────────────────────────────────────────────
 
-async fn read_raw(
-    state: &mut TtyState,
-    network: &mut impl NetworkHandle,
-    feed_rx: &mut mpsc::Receiver<Bytes>,
-    cmd_rx: &mut mpsc::Receiver<Cmd>,
-    request: &mut ReadRequest,
-) -> ReadInner {
-    while !request.reply.is_closed() {
-        let Some(held) = held_raw(state, request.max_size) else {
-            // Pull from the network channel, handling interleaved commands.
-            tokio::select! {
-                biased;
-
-                cmd = cmd_rx.recv() => {
-                    let Some(cmd) = cmd else {
-                        return ReadInner::Done(Err(Error::Disconnected));
-                    };
-                    match handle_inline_cmd(state, network, cmd).await {
-                        InlineResult::Continue => {}
-                        InlineResult::ModeChanged => return ReadInner::ModeChanged,
-                    }
-                }
-
-                () = request.reply.closed() => {}
-
-                data = feed_rx.recv() => {
-                    let Some(mut data) = data else {
-                        return ReadInner::Done(Err(Error::Disconnected));
-                    };
-                    // More data than requested: return what the read asked
-                    // for and keep the rest, unprocessed, in `input`.
-                    if data.len() > request.max_size {
-                        state.input.extend_from_slice(&data.split_off(request.max_size));
-                    }
-                    if !data.is_empty() {
-                        return ReadInner::Done(Ok(Read::Raw(data)));
-                    }
-                }
-            }
-            continue;
-        };
-        return ReadInner::Done(Ok(Read::Raw(held)));
-    }
-    ReadInner::Done(Err(Error::Disconnected))
-}
-
-// ── Inline command handling ──────────────────────────────────────
-
 fn held_raw(state: &mut TtyState, max_size: usize) -> Option<Bytes> {
     // A line that a cooked read had begun comes first, because it arrived
     // first.
@@ -772,62 +702,30 @@ fn held_raw(state: &mut TtyState, max_size: usize) -> Option<Bytes> {
     None
 }
 
-enum InlineResult {
-    Continue,
-    ModeChanged,
-}
+// ── Inline command handling ──────────────────────────────────────
 
-async fn handle_inline_cmd(
-    state: &mut TtyState,
-    network: &mut impl NetworkHandle,
-    cmd: Cmd,
-) -> InlineResult {
+async fn handle_inline_cmd(state: &mut TtyState, network: &mut impl NetworkHandle, cmd: Cmd) {
     match cmd {
-        Cmd::Write { data, convert } => {
-            write_to_network(state, network, &data, convert).await;
-            InlineResult::Continue
-        }
-        Cmd::Unread(data) => {
-            state.put_back(&data);
-            InlineResult::Continue
-        }
-        Cmd::SetMode(m) => set_mode(state, network, m).await,
-        Cmd::SetEcho(e) => {
-            state.echo = e;
-            InlineResult::Continue
-        }
-        Cmd::Flush(done) => {
-            network.flush(done).await;
-            InlineResult::Continue
-        }
+        Cmd::Write { data, convert } => write_to_network(state, network, &data, convert).await,
+        Cmd::Unread(data) => state.put_back(&data),
+        Cmd::Flush(done) => network.flush(done).await,
         Cmd::Apply(change, done) => {
             let _ = done.send(state.applied());
             match change {
-                Change::Mode(m) => set_mode(state, network, m).await,
-                Change::Echo(e) => {
-                    state.echo = e;
-                    InlineResult::Continue
+                // A mode switch discards nothing.  The input waits for the next read,
+                // which takes it in the new mode.
+                Change::Mode(mode) => {
+                    state.mode = mode;
+                    network.set_mode(mode).await;
                 }
-                Change::Charset(c) => {
-                    state.charset = c;
-                    InlineResult::Continue
-                }
+                Change::Echo(echo) => state.echo = echo,
+                Change::Charset(charset) => state.charset = charset,
             }
         }
         Cmd::Settings(done) => {
             let _ = done.send(state.settings());
-            InlineResult::Continue
         }
     }
-}
-
-async fn set_mode(state: &mut TtyState, network: &mut impl NetworkHandle, m: Mode) -> InlineResult {
-    // A mode switch discards nothing.  The input waits for the next read,
-    // which takes it in the new mode.
-    let was = state.mode;
-    state.mode = m;
-    network.set_mode(m).await;
-    if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
 }
 
 // ── Output conversion ────────────────────────────────────────────
