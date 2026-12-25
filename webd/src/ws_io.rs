@@ -93,33 +93,48 @@ mod tests {
     use std::time::Duration;
 
     use axum::extract::ws::WebSocketUpgrade;
+    use hyper::server::conn::http1;
+    use hyper_util::rt::TokioIo;
+    use hyper_util::service::TowerToHyperService;
+    use tokio::io::DuplexStream;
     use tokio::sync::oneshot;
+    use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as Sent;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
     const WITHIN: Duration = Duration::from_secs(20);
 
-    type Browser = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+    type Browser = tokio_tungstenite::WebSocketStream<DuplexStream>;
 
-    async fn bridged(circuit: Circuit) -> Browser {
+    async fn bridged(circuit: Circuit, room: usize) -> (Browser, CancellationToken) {
         let circuit = Arc::new(Mutex::new(Some(circuit)));
+        let over = CancellationToken::new();
+        let bridge_over = over.clone();
         let upgrade = move |ws: WebSocketUpgrade| {
             let circuit = circuit.lock().unwrap().take().unwrap();
-            std::future::ready(ws.on_upgrade(move |socket| ws_bridge(socket, circuit)))
+            let upgraded = ws.on_upgrade(async move |socket| {
+                ws_bridge(socket, circuit).await;
+                bridge_over.cancel();
+            });
+            std::future::ready(upgraded)
         };
         let app = axum::Router::new().route("/", axum::routing::get(upgrade));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let at = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        let stream = tokio::net::TcpStream::connect(at).await.unwrap();
-        tokio_tungstenite::client_async(format!("ws://{at}/"), stream).await.unwrap().0
+        let (browser, station) = tokio::io::duplex(room);
+        let serving = http1::Builder::new()
+            .serve_connection(TokioIo::new(station), TowerToHyperService::new(app))
+            .with_upgrades();
+        tokio::spawn(serving);
+        let (browser, _) =
+            tokio_tungstenite::client_async("ws://localhost/", browser).await.unwrap();
+        (browser, over)
     }
 
     #[tokio::test]
     async fn output_reaches_a_browser_that_has_typed_more_than_the_circuit_holds_and_is_flushed() {
         let (ours, mut theirs) = urf::circuit::pair(1);
-        let mut browser = bridged(ours).await;
+        let (mut browser, _over) = bridged(ours, 4096).await;
         for line in ["1", "2", "3", "4"] {
             browser.send(Sent::Text(line.into())).await.unwrap();
         }
@@ -134,6 +149,21 @@ mod tests {
         for line in ["2\r", "3\r", "4\r"] {
             assert_eq!(theirs.recv().await, Ok(Received::Data(line.into())));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_that_takes_nothing_is_given_up_a_minute_after_the_circuit_closes() {
+        const ROOM: usize = 4096;
+        let (ours, theirs) = urf::circuit::pair(4);
+        let (_browser, over) = bridged(ours, ROOM).await;
+        theirs.send(Bytes::from(vec![b'7'; 2 * ROOM])).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!over.is_cancelled());
+        let closed = Instant::now();
+        drop(theirs);
+        let ended = tokio::time::timeout(Duration::from_secs(600), over.cancelled()).await;
+        ended.expect("the browser is given up");
+        assert_eq!(closed.elapsed().as_secs(), 60);
     }
 
     #[test]

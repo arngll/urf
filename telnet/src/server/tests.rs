@@ -188,6 +188,30 @@ async fn what_a_circuit_had_queued_when_it_closed_reaches_a_caller_who_types_aft
     }
 }
 
+async fn is_given_up_a_minute_after_its_circuit_closes(circuit: Circuit, bridge: JoinHandle<()>) {
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(!bridge.is_finished());
+    let closed = Instant::now();
+    drop(circuit);
+    let ended = tokio::time::timeout(Duration::from_secs(600), bridge).await;
+    ended.expect("the caller is given up").unwrap();
+    assert_eq!(closed.elapsed().as_secs(), 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_takes_no_output_is_given_up_a_minute_after_the_circuit_closes() {
+    let (_caller, circuit, bridge) = bridged_with_room(1, &[]).await;
+    circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    is_given_up_a_minute_after_its_circuit_closes(circuit, bridge).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_takes_no_answer_is_given_up_a_minute_after_the_circuit_closes() {
+    let (mut caller, circuit, bridge) = bridged_with_room(1, &[]).await;
+    caller.write_all(&[IAC, WILL, SGA]).await.unwrap();
+    is_given_up_a_minute_after_its_circuit_closes(circuit, bridge).await;
+}
+
 struct Unwritable {
     typed: Vec<u8>,
 }
