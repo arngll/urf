@@ -191,12 +191,12 @@ where
 
     async fn read(
         &mut self,
-        max_size: usize,
+        request: &mut ReadRequest,
         commands: &mut mpsc::Receiver<Cmd>,
     ) -> Result<Read, Error> {
         let mut chunk = vec![0; CHUNK];
-        loop {
-            if let Some(read) = self.take(max_size).await? {
+        while !request.reply.is_closed() {
+            if let Some(read) = self.take(request.max_size).await? {
                 return Ok(read);
             }
             tokio::select! {
@@ -205,9 +205,11 @@ where
                     Some(cmd) => self.command(cmd).await,
                     None => return Err(Error::Disconnected),
                 },
+                () = request.reply.closed() => {}
                 received = self.receive(&mut chunk) => received?,
             }
         }
+        Err(Error::Disconnected)
     }
 
     async fn run(
@@ -224,15 +226,12 @@ where
                     None => break,
                 },
                 request = reads.recv(), if reading => {
-                    let Some(ReadRequest { max_size, reply }) = request else {
+                    let Some(mut request) = request else {
                         reading = false;
                         continue;
                     };
-                    let result = self.read(max_size, &mut commands).await;
-                    if let Ok(read) = &result {
-                        self.state.taken(read);
-                    }
-                    let _ = reply.send(result);
+                    let result = self.read(&mut request, &mut commands).await;
+                    self.state.answer(request, result);
                 }
             }
         }

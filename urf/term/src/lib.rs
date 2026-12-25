@@ -159,6 +159,13 @@ impl Read {
         };
         u64::try_from(length).unwrap_or(u64::MAX)
     }
+
+    fn into_input(self) -> Vec<u8> {
+        match self {
+            Self::Line(line) => [&line[..], b"\r"].concat(),
+            Self::Raw(bytes) => bytes.into(),
+        }
+    }
 }
 
 impl TtyReader {
@@ -199,7 +206,18 @@ impl TtyReader {
     /// consumed, so the next `read` sees them first.  A cooked read edits
     /// them and a raw read returns them as they are.
     pub(crate) async fn unread(&mut self, bytes: Bytes) -> Result<(), Error> {
-        self.cmd_tx.send(Cmd::Unread(bytes)).await.map_err(|_| Error::Disconnected)
+        let room = self.cmd_tx.reserve().await.map_err(|_| Error::Disconnected)?;
+        let later = self.pending.take().map(withdraw).unwrap_or_default();
+        room.send(Cmd::Unread([&bytes[..], &later].concat().into()));
+        Ok(())
+    }
+}
+
+fn withdraw(mut pending: oneshot::Receiver<Result<Read, Error>>) -> Vec<u8> {
+    pending.close();
+    match pending.try_recv() {
+        Ok(Ok(read)) => read.into_input(),
+        Ok(Err(_)) | Err(_) => Vec::new(),
     }
 }
 
@@ -337,16 +355,14 @@ async fn run(
             }
 
             request = read_rx.recv(), if reading => {
-                let Some(ReadRequest { max_size, reply }) = request else {
+                let Some(mut request) = request else {
                     reading = false;
                     continue;
                 };
                 let result =
-                    do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, max_size).await;
-                if let Ok(read) = &result {
-                    state.taken(read);
-                }
-                let _ = reply.send(result);
+                    do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, &mut request)
+                        .await;
+                state.answer(request, result);
             }
         }
     }
@@ -416,11 +432,22 @@ impl TtyState {
         }
     }
 
+    fn answer(&mut self, request: ReadRequest, result: Result<Read, Error>) {
+        if let Ok(read) = &result {
+            self.taken(read);
+        }
+        if let Err(Ok(read)) = request.reply.send(result) {
+            self.read -= read.counted();
+            self.put_back(&read.into_input());
+        }
+    }
+
     fn put_back(&mut self, data: &[u8]) {
-        let mut input = BytesMut::with_capacity(data.len() + self.input.len());
-        input.extend_from_slice(data);
-        input.extend_from_slice(&self.input);
-        self.input = input;
+        if data.is_empty() {
+            return;
+        }
+        let line = std::mem::take(&mut self.line_buf);
+        self.input = BytesMut::from(&[data, &line, &self.input].concat()[..]);
         self.taken_since_cr = self.taken_since_cr.and_then(|taken| taken.checked_sub(data.len()));
     }
 }
@@ -434,12 +461,12 @@ async fn do_read(
     network: &mut impl NetworkHandle,
     feed_rx: &mut mpsc::Receiver<Bytes>,
     cmd_rx: &mut mpsc::Receiver<Cmd>,
-    max_size: usize,
+    request: &mut ReadRequest,
 ) -> Result<Read, Error> {
     loop {
         let result = match state.mode {
-            Mode::Cooked => read_cooked(state, network, feed_rx, cmd_rx, max_size).await,
-            Mode::Raw => read_raw(state, network, feed_rx, cmd_rx, max_size).await,
+            Mode::Cooked => read_cooked(state, network, feed_rx, cmd_rx, request).await,
+            Mode::Raw => read_raw(state, network, feed_rx, cmd_rx, request).await,
         };
         match result {
             ReadInner::Done(r) => return r,
@@ -462,11 +489,11 @@ async fn read_cooked(
     network: &mut impl NetworkHandle,
     feed_rx: &mut mpsc::Receiver<Bytes>,
     cmd_rx: &mut mpsc::Receiver<Cmd>,
-    max_size: usize,
+    request: &mut ReadRequest,
 ) -> ReadInner {
-    loop {
+    while !request.reply.is_closed() {
         let held = state.input.len();
-        let (echo, edited) = edit(state, held, max_size);
+        let (echo, edited) = edit(state, held, request.max_size);
         if !echo.is_empty() {
             network.write(&echo).await;
         }
@@ -496,6 +523,8 @@ async fn read_cooked(
                 }
             }
 
+            () = request.reply.closed() => {}
+
             data = feed_rx.recv() => {
                 let Some(data) = data else {
                     return ReadInner::Done(Err(Error::Disconnected));
@@ -504,6 +533,7 @@ async fn read_cooked(
             }
         }
     }
+    ReadInner::Done(Err(Error::Disconnected))
 }
 
 /// The outcome of a cooked read's editing.
@@ -671,10 +701,10 @@ async fn read_raw(
     network: &mut impl NetworkHandle,
     feed_rx: &mut mpsc::Receiver<Bytes>,
     cmd_rx: &mut mpsc::Receiver<Cmd>,
-    max_size: usize,
+    request: &mut ReadRequest,
 ) -> ReadInner {
-    loop {
-        let Some(held) = held_raw(state, max_size) else {
+    while !request.reply.is_closed() {
+        let Some(held) = held_raw(state, request.max_size) else {
             // Pull from the network channel, handling interleaved commands.
             tokio::select! {
                 biased;
@@ -689,14 +719,16 @@ async fn read_raw(
                     }
                 }
 
+                () = request.reply.closed() => {}
+
                 data = feed_rx.recv() => {
                     let Some(mut data) = data else {
                         return ReadInner::Done(Err(Error::Disconnected));
                     };
                     // More data than requested: return what the read asked
                     // for and keep the rest, unprocessed, in `input`.
-                    if data.len() > max_size {
-                        state.input.extend_from_slice(&data.split_off(max_size));
+                    if data.len() > request.max_size {
+                        state.input.extend_from_slice(&data.split_off(request.max_size));
                     }
                     if !data.is_empty() {
                         return ReadInner::Done(Ok(Read::Raw(data)));
@@ -707,6 +739,7 @@ async fn read_raw(
         };
         return ReadInner::Done(Ok(Read::Raw(held)));
     }
+    ReadInner::Done(Err(Error::Disconnected))
 }
 
 // ── Inline command handling ──────────────────────────────────────
@@ -876,9 +909,18 @@ impl Tty {
     /// Set the TTY's mode to the one the session wants.
     async fn sync_mode(&mut self) -> Result<(), Error> {
         if self.wanted != self.actual {
+            if self.wanted == Mode::Cooked {
+                self.put_back().await?;
+            }
             self.writer.set_mode(self.wanted).await?;
             self.actual = self.wanted;
         }
+        Ok(())
+    }
+
+    async fn put_back(&mut self) -> Result<(), Error> {
+        self.reader.unread(Bytes::copy_from_slice(&self.unread_buf)).await?;
+        self.unread_buf.clear();
         Ok(())
     }
 }
@@ -892,8 +934,7 @@ impl Tty {
             // Push unread bytes into the TTY so they go through cooked line
             // editing, since they may be partial user input.
             if !self.unread_buf.is_empty() {
-                let bytes = Bytes::from(std::mem::take(&mut self.unread_buf));
-                self.reader.unread(bytes).await?;
+                self.put_back().await?;
             }
             match self.reader.read(MAX_LINE).await? {
                 Read::Line(bytes) => return Ok(bytes),
@@ -936,10 +977,7 @@ impl Tty {
             return Ok(n);
         }
 
-        let bytes = match self.reader.read(buf.len()).await? {
-            Read::Raw(bytes) => bytes.to_vec(),
-            Read::Line(line) => [&line[..], b"\r"].concat(),
-        };
+        let bytes = self.reader.read(buf.len()).await?.into_input();
         let n = bytes.len().min(buf.len());
         buf[..n].copy_from_slice(&bytes[..n]);
         self.unread_buf = bytes[n..].to_vec();

@@ -120,6 +120,22 @@ the first.  If a read future is dropped, the reader keeps its reply
 receiver, and the next call to `read` resumes that read instead of
 sending another.
 
+Input is read in the order in which it was typed, whatever read is
+pending when the session puts bytes back or changes the mode.  A read that
+was dropped may by then have taken bytes that arrived after the ones that
+are put back.  `unread` therefore withdraws such a read before it sends
+the bytes.  It closes the reply channel, and if the TTY has already
+answered, what it answered goes back to the TTY behind the bytes that the
+session puts back.  If the TTY has not answered, it finds the channel
+closed, stops the read, and keeps for the next read anything that the
+read had taken.  When a session that has read raw goes back to cooked,
+`Tty` puts back what the session returned to it before it sends the
+change of mode, so that no input is edited ahead of those bytes.
+
+A line that was edited and then put back is edited again, and so is echoed
+again.  This happens if the session puts back something it read before
+that line, or puts back the line itself.  No session of ours does either.
+
 Line editing (backspace, ^U, ^W, tab expansion, finding the end of a
 line) is the TTY's cooked-mode behavior and is implemented directly in
 the task.
@@ -131,7 +147,8 @@ The TTY task owns:
 - **`line_buf: Vec<u8>`**: the line that a cooked read is editing, that
   is, the bytes it has removed from `input` and processed.  It persists
   across mode transitions.  On a cooked → raw transition, a partial line
-  is drained as raw data.
+  is drained as raw data.  An `unread` returns it to `input`, behind the
+  bytes that are put back, because they were typed before it.
 - **`input: BytesMut`**: received bytes that no read has consumed,
   exactly as they arrived.  Input is processed **on demand**.  A cooked
   read removes and edits bytes only up to the CR or LF that ends its own
