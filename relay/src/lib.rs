@@ -61,7 +61,7 @@ pub(crate) enum Refusal {
     /// The text between the `$`s was not a port number.
     NotAPort(String),
     /// The text after the second `$` was not a callsign.
-    NotACallsign(String),
+    NotAnAddress(String),
 }
 
 /// Parse a relay password.  `password$port$call`, with neither the port
@@ -75,7 +75,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
     if port.is_empty() || call.is_empty() {
         return Ok(Mode::Relay);
     }
-    let remote = station::Id::parse(call).map_err(|_| Refusal::NotACallsign(call.to_owned()))?;
+    let remote = station::Id::parse(call).map_err(|_| Refusal::NotAnAddress(call.to_owned()))?;
     let port = match port {
         "0" => None,
         number => Some(number.parse().map_err(|_| Refusal::NotAPort(number.to_owned()))?),
@@ -186,14 +186,14 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, Lines::default());
 
-    let Some(callsign_str) = read_line(&mut framed).await else { return Ok(()) };
-    let callsign_str = callsign_str.trim().to_string();
-    if callsign_str.is_empty() {
+    let Some(address_str) = read_line(&mut framed).await else { return Ok(()) };
+    let address_str = address_str.trim().to_string();
+    if address_str.is_empty() {
         return Ok(());
     }
 
-    let call = station::Id::parse(&callsign_str)
-        .map_err(|e| io::Error::other(format!("invalid callsign: {e}")))?;
+    let call = station::Id::parse(&address_str)
+        .map_err(|e| io::Error::other(format!("invalid address: {e}")))?;
 
     framed.get_mut().write_all(b"Password :\r\n").await?;
 
@@ -228,7 +228,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
             log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
             return pat_gateway(framed, &call, port, &remote, packet).await;
         }
-        Err(Refusal::NotACallsign(text)) => {
+        Err(Refusal::NotAnAddress(text)) => {
             framed.get_mut().write_all(format!("{text} is not a callsign\r\n").as_bytes()).await?;
             return Ok(());
         }
@@ -726,7 +726,7 @@ mod tests {
         );
         assert_eq!(
             login_mode("pass$3$W1AW$extra"),
-            Err(Refusal::NotACallsign("W1AW$extra".into()))
+            Err(Refusal::NotAnAddress("W1AW$extra".into()))
         );
         assert_eq!(login_mode("pass$vhf0$W1AW"), Err(Refusal::NotAPort("vhf0".into())));
     }
