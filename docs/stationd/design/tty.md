@@ -465,8 +465,10 @@ line ending convention:
 | WebSocket | LF                 | Browser convention           |
 
 This applies only in cooked mode.  Raw mode sends bytes unmodified.  On
-input, the web terminal converts the browser's `\n` to `\r`, which ends
-a line in the line editor as it does from a radio caller.
+input, the web terminal passes on the text of each message as the client
+sent it.  The page sends a line with no line end, so if the text ends in
+neither `\r` nor `\n` the web terminal adds a `\r`, which ends a line in
+the line editor as it does from a radio caller.
 
 ## Line Editing (Cooked Mode)
 

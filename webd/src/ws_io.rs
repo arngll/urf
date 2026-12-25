@@ -5,10 +5,10 @@
 //! Design: [http-terminal](/docs/webd/design/http-terminal.md)
 //!
 //! [`ws_bridge`] passes data between a WebSocket and the session's circuit
-//! in both directions.  In what the browser sends as text it converts `\n`
-//! to `\r` for the line discipline.
+//! in both directions.  To what the browser sends as text it adds a `\r`
+//! for the line discipline, unless the text ends in `\r` or `\n`.
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 
@@ -37,17 +37,8 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
 
             msg = ws_reader.next() => {
                 let data = match msg {
-                    Some(Ok(Message::Text(text))) => {
-                        let mut data: Vec<u8> = text
-                            .bytes()
-                            .map(|b| if b == b'\n' { b'\r' } else { b })
-                            .collect();
-                        if !data.ends_with(b"\r") {
-                            data.push(b'\r');
-                        }
-                        data
-                    }
-                    Some(Ok(Message::Binary(data))) => data.to_vec(),
+                    Some(Ok(Message::Text(text))) => typed(text),
+                    Some(Ok(Message::Binary(data))) => data,
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => {
@@ -55,13 +46,20 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
                         break;
                     }
                 };
-                if sender.send(Bytes::from(data)).await.is_err() {
+                if sender.send(data).await.is_err() {
                     break;
                 }
             }
         }
     }
     sender.disconnect();
+}
+
+fn typed(text: Utf8Bytes) -> Bytes {
+    if text.ends_with(['\r', '\n']) {
+        return text.into();
+    }
+    [text.as_bytes(), b"\r"].concat().into()
 }
 
 #[cfg(test)]
