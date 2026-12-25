@@ -95,7 +95,9 @@ the packet client and the in-process circuits.
 `Protocol::listen(router)` gives stationd's `Router`
 (`stationd/src/router.rs`) each call that rings at one of the station's
 endpoints, with its `Info`: who called, what they called, and over which
-protocol and port.  The router resolves the called address against the
+protocol and port.  A call that rings has no circuit yet, so `Info` names
+none.  Answering the call makes the circuit, and `Ringing::answer` returns
+it with its number.  The router resolves the called address against the
 station's `Destinations` and decides who serves the call.  If ubbnode or
 another program does, the router hands over the ringing call, and that
 program answers ([session-manager.md](session-manager.md) 4.1.2).

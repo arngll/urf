@@ -331,7 +331,6 @@ pub struct Info {
     pub protocol: Protocol,
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<port::Name>,
-    pub circuit: CircuitId,
     pub service: Option<config::services::Name>,
 }
 

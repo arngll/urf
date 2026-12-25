@@ -5,7 +5,7 @@ use std::fmt::Display;
 use super::NotConnected;
 use crate::packet::{self as packet, Calls, Closed};
 use crate::session;
-use crate::transport::{Address, CircuitId, Endpoint, Protocol};
+use crate::transport::{Address, Endpoint, Protocol};
 use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
 use crate::types::{port, station};
 use crate::wire::calls::{Ax25, Cause, Netrom, Rose};
@@ -13,8 +13,8 @@ use crate::wire::link::Link;
 use crate::wire::{Local, Malformed, Settings, ax25, netrom, rose};
 
 pub(super) trait Carries: Calls {
-    fn calling(caller: &Self::Caller, circuit: CircuitId) -> session::Info;
-    fn info(established: &Self::Established, circuit: CircuitId) -> session::Info;
+    fn calling(caller: &Self::Caller) -> session::Info;
+    fn info(established: &Self::Established) -> session::Info;
     fn paclen(setting: &Self::Setting) -> Option<u32>;
     fn not_connected(why: Self::NotConnected) -> NotConnected;
     fn ended(why: Self::Ended) -> Close;
@@ -29,7 +29,7 @@ struct Ends {
     port: Option<port::Name>,
 }
 
-fn info(protocol: Protocol, circuit: CircuitId, ends: Ends) -> session::Info {
+fn info(protocol: Protocol, ends: Ends) -> session::Info {
     let Ends { remote, local, user, port } = ends;
     session::Info {
         remote,
@@ -39,7 +39,6 @@ fn info(protocol: Protocol, circuit: CircuitId, ends: Ends) -> session::Info {
         local_echo: false,
         protocol,
         port,
-        circuit,
         service: None,
     }
 }
@@ -73,48 +72,43 @@ fn local(why: Local) -> Close {
     }
 }
 
-fn over_ax25(
-    remote: station::Id,
-    local: station::Id,
-    link: &Link,
-    circuit: CircuitId,
-) -> session::Info {
+fn over_ax25(remote: station::Id, local: station::Id, link: &Link) -> session::Info {
     let ends = Ends {
         remote: Address::Station(remote),
         local: Address::Station(local),
         user: None,
         port: Some(link.port.clone()),
     };
-    info(Protocol::Ax25, circuit, ends)
+    info(Protocol::Ax25, ends)
 }
 
-fn over_netrom(remote: &netrom::Address, local: station::Id, circuit: CircuitId) -> session::Info {
+fn over_netrom(remote: &netrom::Address, local: station::Id) -> session::Info {
     let ends = Ends {
         remote: Address::Station(remote.node),
         local: Address::Station(local),
         user: Some(remote.user),
         port: None,
     };
-    info(Protocol::Netrom, circuit, ends)
+    info(Protocol::Netrom, ends)
 }
 
-fn over_rose(remote: &rose::Party, local: &rose::Party, circuit: CircuitId) -> session::Info {
+fn over_rose(remote: &rose::Party, local: &rose::Party) -> session::Info {
     let ends = Ends {
         remote: Address::X121(remote.address),
         local: local.ax25.map_or(Address::X121(local.address), Address::Station),
         user: remote.ax25,
         port: None,
     };
-    info(Protocol::Rose, circuit, ends)
+    info(Protocol::Rose, ends)
 }
 
 impl Carries for Ax25 {
-    fn calling(caller: &ax25::Caller, circuit: CircuitId) -> session::Info {
-        over_ax25(caller.remote, caller.local, &caller.link, circuit)
+    fn calling(caller: &ax25::Caller) -> session::Info {
+        over_ax25(caller.remote, caller.local, &caller.link)
     }
 
-    fn info(established: &ax25::Established, circuit: CircuitId) -> session::Info {
-        over_ax25(established.remote, established.local, &established.link, circuit)
+    fn info(established: &ax25::Established) -> session::Info {
+        over_ax25(established.remote, established.local, &established.link)
     }
 
     fn paclen(setting: &ax25::Setting) -> Option<u32> {
@@ -165,12 +159,12 @@ impl Carries for Ax25 {
 }
 
 impl Carries for Netrom {
-    fn calling(caller: &netrom::Caller, circuit: CircuitId) -> session::Info {
-        over_netrom(&caller.remote, caller.local, circuit)
+    fn calling(caller: &netrom::Caller) -> session::Info {
+        over_netrom(&caller.remote, caller.local)
     }
 
-    fn info(established: &netrom::Established, circuit: CircuitId) -> session::Info {
-        over_netrom(&established.remote, established.local.node, circuit)
+    fn info(established: &netrom::Established) -> session::Info {
+        over_netrom(&established.remote, established.local.node)
     }
 
     fn paclen(setting: &netrom::Setting) -> Option<u32> {
@@ -212,12 +206,12 @@ impl Carries for Netrom {
 }
 
 impl Carries for Rose {
-    fn calling(caller: &rose::Caller, circuit: CircuitId) -> session::Info {
-        over_rose(&caller.remote, &caller.local, circuit)
+    fn calling(caller: &rose::Caller) -> session::Info {
+        over_rose(&caller.remote, &caller.local)
     }
 
-    fn info(established: &rose::Established, circuit: CircuitId) -> session::Info {
-        over_rose(&established.remote, &established.local, circuit)
+    fn info(established: &rose::Established) -> session::Info {
+        over_rose(&established.remote, &established.local)
     }
 
     fn paclen(setting: &rose::Setting) -> Option<u32> {

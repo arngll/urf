@@ -216,7 +216,7 @@ async fn listen<P: Carries>(at: At, bind: Bind<P>, mut opening: Option<Opening>)
 }
 
 pub(super) fn calling<P: Carries>(rung: &Rung<P>) -> Info {
-    P::calling(rung.caller(), CircuitId(rung.number()))
+    P::calling(rung.caller())
 }
 
 pub(super) struct Answered {

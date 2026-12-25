@@ -38,9 +38,9 @@ pub(super) fn tables(routes: Routes, neighbors: Vec<NeighborStatus>) -> routing:
 }
 
 fn circuit<P: Carries>(status: &CircuitStatus<P>) -> transport::CircuitStatus {
-    let info = P::info(&status.established, CircuitId(status.number));
+    let info = P::info(&status.established);
     transport::CircuitStatus {
-        circuit: info.circuit,
+        circuit: CircuitId(status.number),
         protocol: info.protocol,
         remote: info.remote,
         local: info.local,
