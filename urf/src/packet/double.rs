@@ -70,6 +70,7 @@ struct Recorded {
     identity: Option<v1::Identity>,
     configures: Vec<v1::ConfigureRequest>,
     steps: Vec<&'static str>,
+    identity_refused: Option<&'static str>,
     serve_clients_refused: Option<v1::ErrorReason>,
     route_stat_refused_once: Option<v1::ErrorReason>,
     netrom_circuits_as: Option<netrom::Established>,
@@ -785,10 +786,13 @@ impl Recorded {
         Ok(v1::RouteRemoveReply {})
     }
 
-    fn configure(&mut self, asked: v1::ConfigureRequest) -> v1::ConfigureReply {
+    fn configure(&mut self, asked: v1::ConfigureRequest) -> Result<v1::ConfigureReply, Status> {
+        if let Some(why) = self.identity_refused {
+            return Err(crate::wire::status::refused(v1::ErrorReason::ProtocolNotOffered, why));
+        }
         self.identity = asked.identity.clone();
         self.configures.push(asked);
-        v1::ConfigureReply { generation: 1 }
+        Ok(v1::ConfigureReply { generation: 1 })
     }
 
     fn route_stat(&mut self, _: v1::RouteStatRequest) -> Result<v1::RouteStatReply, Status> {
@@ -967,6 +971,10 @@ impl Recorder {
         let netrom = recorded.netrom.iter().filter(|feed| feed.is_heard()).count();
         let rose = recorded.rose.iter().filter(|feed| feed.is_heard()).count();
         ax25 + netrom + rose
+    }
+
+    pub fn refuses_the_identity(&self, why: &'static str) {
+        self.recorded().identity_refused = Some(why);
     }
 
     pub fn serves_no_clients(&self) {
@@ -1650,7 +1658,7 @@ impl Control for Double {
     ) -> Result<Response<v1::ConfigureReply>, Status> {
         self.step("configure");
         self.answer_from_recording("configure", request.into_inner(), |recorded, asked| {
-            Ok(recorded.configure(asked))
+            recorded.configure(asked)
         })
     }
 

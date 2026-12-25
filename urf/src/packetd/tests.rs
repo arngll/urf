@@ -129,6 +129,29 @@ async fn a_packetd_that_restarts_is_brought_up_by_the_same_steps_again() {
     assert_eq!(steps, [BROUGHT_UP, BROUGHT_UP].concat());
 }
 
+#[tokio::test]
+async fn a_packetd_that_refuses_the_identity_is_not_brought_up_and_the_station_is_told_why() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    packetd.refuses_the_identity("this node does no ROSE");
+    let (_dir, protocol) = brought_up(double).await;
+    assert_eq!(soon(protocol.refused()).await, "this node does no ROSE");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(packetd.steps(), ["configure"]);
+}
+
+#[tokio::test]
+async fn a_packetd_that_takes_the_identity_refuses_nothing() {
+    let (double, packetd) = Double::recording();
+    packetd.neighbors_as(Vec::new());
+    packetd.routes_as(Routes::default());
+    let (_dir, protocol) = brought_up(double).await;
+    stepped(&packetd, "register", 1).await;
+    let refused = tokio::time::timeout(Duration::from_millis(200), protocol.refused()).await;
+    assert!(refused.is_err(), "{refused:?}");
+}
+
 fn quiet() -> (Double, Recorder) {
     let (double, packetd) = Double::recording();
     packetd.neighbors_as(Vec::new());
