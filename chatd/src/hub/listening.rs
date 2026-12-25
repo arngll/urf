@@ -25,7 +25,7 @@ pub(crate) async fn member(
     call: &str,
     attributes: Attributes,
 ) -> Listener {
-    let caller = station::Id::parse(call).expect("a callsign");
+    let caller = station::Id::parse(call).expect("an address");
     let conference: Conference = topic.conference();
     let mut subscription =
         Subscription::open(publisher.endpoint(), conference, call).expect("subscribed");
@@ -45,11 +45,11 @@ pub(crate) async fn member(
 }
 
 impl Listener {
-    pub(crate) async fn arrived(&mut self, callsign: &str) {
+    pub(crate) async fn arrived(&mut self, address: &str) {
         loop {
             let down = self.subscription.next().await.expect("subscribed");
             if let Event::Arrived { member, .. } = down.event
-                && member.callsign == callsign
+                && member.callsign == address
             {
                 return;
             }

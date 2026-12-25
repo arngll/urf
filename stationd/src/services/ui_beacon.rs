@@ -108,8 +108,8 @@ async fn run(
     messages: message_store::Handle,
     cancel: CancellationToken,
 ) {
-    let fbb = station::Id::parse("FBB").expect("FBB is a callsign");
-    let mail = station::Id::parse("MAIL").expect("MAIL is a callsign");
+    let fbb = station::Id::parse("FBB").expect("FBB is an address");
+    let mail = station::Id::parse("MAIL").expect("MAIL is an address");
     let mut last = message::Id(0);
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
