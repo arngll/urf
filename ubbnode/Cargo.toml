@@ -17,8 +17,6 @@ async-trait = { workspace = true }
 bytes = { workspace = true }
 hex.workspace = true
 kdl.workspace = true
-md-5.workspace = true
-srp.workspace = true
 strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 urf.workspace = true
@@ -41,12 +39,9 @@ station-api = { workspace = true }
 urf-protocol = { workspace = true }
 tonic = { workspace = true }
 tokio-stream = { workspace = true, features = ["net"] }
-prost-types = { workspace = true }
-rcgen.workspace = true
 tempfile = { workspace = true }
 testkit = { workspace = true, features = ["services"] }
 urf = { workspace = true, features = ["test-util"] }
-http-body-util = "0.1"
 proptest.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }
@@ -54,6 +49,3 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
-
-[package.metadata.cargo-machete]
-ignored = ["md-5"]
