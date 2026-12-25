@@ -354,7 +354,7 @@ proptest! {
             match said.last() {
                 Some(Response::VerifyAuth { call, .. }) => {
                     let call = *call;
-                    said.extend(session.confirm_auth(proves.then_some(&call)));
+                    said.push(reply(session.confirm_auth(proves.then_some(&call))));
                 }
                 Some(
                     Response::FetchGroup(group)

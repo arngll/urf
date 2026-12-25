@@ -843,14 +843,14 @@ mod tests {
             session.process_line(&b64(b"secret")),
             vec![Response::VerifyAuth { operator: sysop(), password: "secret".into() }]
         );
-        assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
+        assert_eq!(session.confirm_auth(Some(&sysop())), "235 Authentication successful");
         session
     }
 
     #[test]
     fn the_greeting_names_the_node() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
-        assert_eq!(session.on_connect(), reply("220 N7LEM ubb SMTP Service Ready"));
+        assert_eq!(session.on_connect(), "220 N7LEM ubb SMTP Service Ready");
     }
 
     #[test]
@@ -881,7 +881,7 @@ mod tests {
             session.process_line(&b64(b"secret")),
             vec![Response::VerifyAuth { operator: sysop(), password: "secret".into() }]
         );
-        assert_eq!(session.confirm_auth(Some(&sysop())), reply("235 Authentication successful"));
+        assert_eq!(session.confirm_auth(Some(&sysop())), "235 Authentication successful");
         assert_eq!(session.authenticated_call(), Some("SYSOP"));
         assert_eq!(*session.state(), State::Ready);
     }
@@ -936,7 +936,7 @@ mod tests {
             session.process_line(&b64(b"wrongpass")),
             vec![Response::VerifyAuth { operator: sysop(), password: "wrongpass".into() }]
         );
-        assert_eq!(session.confirm_auth(None), reply("535 Authentication failed"));
+        assert_eq!(session.confirm_auth(None), "535 Authentication failed");
         assert_eq!(session.authenticated_call(), None);
     }
 

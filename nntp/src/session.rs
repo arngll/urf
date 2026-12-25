@@ -663,7 +663,7 @@ mod tests {
             s.process_line("AUTHINFO PASS secret", NOW),
             vec![Response::VerifyAuth { call: who("SYSOP"), password: "secret".into() }]
         );
-        assert_eq!(s.confirm_auth(Some(&who("SYSOP"))), reply("281 Authentication accepted"));
+        assert_eq!(s.confirm_auth(Some(&who("SYSOP"))), "281 Authentication accepted");
         s
     }
 
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
-        assert_eq!(session.on_connect(), reply("200 N7LEM ubb NNTP server ready (posting ok)"));
+        assert_eq!(session.on_connect(), "200 N7LEM ubb NNTP server ready (posting ok)");
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
     }
@@ -1032,10 +1032,7 @@ mod tests {
             session.process_line("AUTHINFO PASS mypass", NOW),
             vec![Response::VerifyAuth { call: who("MYUSER"), password: "mypass".into() }]
         );
-        assert_eq!(
-            session.confirm_auth(Some(&who("MYUSER"))),
-            reply("281 Authentication accepted")
-        );
+        assert_eq!(session.confirm_auth(Some(&who("MYUSER"))), "281 Authentication accepted");
         assert_eq!(*session.state(), State::Authenticated { operator: who("MYUSER") });
         assert_eq!(
             session.process_line("AUTHINFO FROB x", NOW),
@@ -1051,7 +1048,7 @@ mod tests {
             session.process_line("AUTHINFO PASS badpass", NOW),
             vec![Response::VerifyAuth { call: who("MYUSER"), password: "badpass".into() }]
         );
-        assert_eq!(session.confirm_auth(None), reply("481 Authentication rejected"));
+        assert_eq!(session.confirm_auth(None), "481 Authentication rejected");
         assert_eq!(*session.state(), State::Connected);
     }
 
