@@ -374,6 +374,27 @@ mod tests {
     }
 
     #[test]
+    fn the_idle_receiver_is_not_busy_after_a_transmission_that_silenced_it() {
+        use crate::dcd::DcdTracker;
+
+        let sr = 48000.0;
+        let mut meter = SignalMeter::new(sr);
+        let mut dcd = DcdTracker::new(50.0, sr);
+        let idle = |seed, seconds: f32| noise(seed, 0.2, (sr * seconds) as usize);
+        let silenced = noise(6, 0.0002, (sr * 4.0) as usize);
+
+        busy_by_chunk(&mut meter, &mut dcd, &idle(5, 5.0));
+        assert!(!dcd.is_active());
+
+        dcd.mute(true);
+        busy_by_chunk(&mut meter, &mut dcd, &silenced);
+        dcd.mute(false);
+
+        let after = busy_by_chunk(&mut meter, &mut dcd, &idle(7, 1.0));
+        assert_eq!(after.iter().position(|&active| active), None);
+    }
+
+    #[test]
     fn snr_reasonable() {
         let sr = 48000.0;
         let mut meter = SignalMeter::new(sr);
