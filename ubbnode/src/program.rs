@@ -185,7 +185,10 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         crate::calls::source(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
     let socket = urf::stationd::Socket::inherited().await?;
 
-    let mheard = urf::store::mheard::Handle::open_for(&config)?;
+    let mheard = urf::store::mheard::Handle::open_in(
+        &config.storage.sqlite_data_dir,
+        config.heard().map(|heard| heard.keep),
+    )?;
     let userd = socket.lookup().find(Service::Userd).await?;
     let sessions = Sessions::at(&userd);
     let users = userd_client::Client::at(&userd);

@@ -60,10 +60,9 @@ impl Handle {
         Ok(Self { db, keep })
     }
 
-    pub fn open_for(config: &crate::config::Config) -> Result<Self, StoreError> {
-        let path = db_path(&config.storage.sqlite_data_dir, "mheard.db")?;
-        let heard = config.services.as_ref().and_then(|services| services.heard.as_ref());
-        Self::open(&path, heard.map_or(KEEP, |heard| heard.keep))
+    pub fn open_in(dir: &Path, keep: Option<usize>) -> Result<Self, StoreError> {
+        let path = db_path(dir, "mheard.db")?;
+        Self::open(&path, keep.unwrap_or(KEEP))
     }
 
     /// Record that a station was heard on a port.
@@ -464,12 +463,7 @@ mod tests {
     #[test]
     fn a_stations_heard_list_is_a_file_in_its_storage_and_keeps_what_the_station_says() {
         let dir = tempfile::tempdir().unwrap();
-        let config = format!(
-            "station {{ id \"N7LEM\"; storage \"{}\" }}\nservices {{ heard {{ keep 3 }} }}\n",
-            dir.path().join("db").display()
-        );
-        let config = crate::config::parse_kdl_station_config(&config).unwrap().into_config();
-        let store = Handle::open_for(&config).unwrap();
+        let store = Handle::open_in(&dir.path().join("db"), Some(3)).unwrap();
         assert!(dir.path().join("db/mheard.db").is_file());
         assert_eq!(store.keep, 3);
     }
@@ -478,9 +472,7 @@ mod tests {
     fn a_heard_list_that_cannot_be_opened_fails_the_opening() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("mheard.db")).unwrap();
-        let mut config = crate::config::testing::config();
-        config.storage.sqlite_data_dir = dir.path().to_path_buf();
-        assert!(Handle::open_for(&config).is_err());
+        assert!(Handle::open_in(dir.path(), None).is_err());
     }
 
     #[test]

@@ -263,7 +263,10 @@ async fn main() -> anyhow::Result<()> {
     log::info!("stationd daemon starting");
     log::info!("Station: {my_id}");
 
-    let mheard = urf::store::mheard::Handle::open_for(sc)?;
+    let mheard = urf::store::mheard::Handle::open_in(
+        &sc.storage.sqlite_data_dir,
+        sc.heard().map(|heard| heard.keep),
+    )?;
     let destinations = Destinations::with_ttylink(sc, |config| {
         ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::time::Clock::system())
     })?;

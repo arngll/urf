@@ -46,7 +46,11 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     config.storage.sqlite_data_dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
     config.storage.data_dir = directory.path().to_owned();
-    let mheard = urf::store::mheard::Handle::open_for(&config).unwrap();
+    let mheard = urf::store::mheard::Handle::open_in(
+        &config.storage.sqlite_data_dir,
+        config.heard().map(|heard| heard.keep),
+    )
+    .unwrap();
     let users = userd::test_util::served().client;
     let destinations = Destinations::with_ttylink(&config, |ttylink| {
         crate::ttylink::Port::new(ttylink, &config.station.id, config.bbs_id(), Clock::fixed(NOW))

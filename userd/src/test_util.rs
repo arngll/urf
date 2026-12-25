@@ -140,7 +140,11 @@ pub fn spawn_station_with_config(
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
     let station = TestStation {
         my_id: config.station.id,
-        mheard: urf::store::mheard::Handle::open_for(&config).expect("the heard list"),
+        mheard: urf::store::mheard::Handle::open_in(
+            &config.storage.sqlite_data_dir,
+            config.heard().map(|heard| heard.keep),
+        )
+        .expect("the heard list"),
         users: served().client,
         config: Arc::new(config),
     };

@@ -70,7 +70,10 @@ async fn state(
         packetd: Arc::new(packetd(&directory, &monitor_log, stopping)),
         sessions: sessions.clone(),
         users: userd_client::Client::at(userd),
-        mheard: urf::store::mheard::Handle::open_for(&config)?,
+        mheard: urf::store::mheard::Handle::open_in(
+            &config.storage.sqlite_data_dir,
+            config.heard().map(|heard| heard.keep),
+        )?,
         forward: Some(messagesd.forward(partners)),
         messagesd,
         aprs: aprs(&config),

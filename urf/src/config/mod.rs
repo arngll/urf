@@ -1131,6 +1131,10 @@ impl Config {
         self.services.as_ref()?.aprs.as_ref()
     }
 
+    pub fn heard(&self) -> Option<&services::HeardConfig> {
+        self.services.as_ref()?.heard.as_ref()
+    }
+
     /// The node's NET/ROM alias, when it has one.
     pub fn node_alias(&self) -> Option<&crate::netrom::Alias> {
         self.netrom.as_ref()?.alias.as_ref()
@@ -1265,6 +1269,16 @@ mod config_tests {
         assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data"));
         assert!(sc.aprs().is_none());
         assert!(sc.mail().is_none());
+    }
+
+    #[test]
+    fn a_station_says_how_many_heard_stations_to_keep_or_says_nothing() {
+        let keep = |kdl: &str| {
+            let config = parse_kdl_station_config(kdl).unwrap().into_config();
+            config.heard().map(|heard| heard.keep)
+        };
+        assert_eq!(keep("station { id \"N7LEM\" }\nservices { heard { keep 3 } }\n"), Some(3));
+        assert_eq!(keep("station { id \"N7LEM\" }\n"), None);
     }
 
     #[test]
