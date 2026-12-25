@@ -177,7 +177,7 @@ The model leaves out:
 
 | Model | Code |
 |---|---|
-| `Call` | `stationd/src/forward/calls.rs` starting `rfmsgsfwd`, whose `run_forward_session` is the caller; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `messagesd_client::forward::session::answer` |
+| `Call` | `stationd/src/forward/calls.rs` starting `rfmsgsfwd`, whose `Forward::run` is the caller; the callee in `urf_relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `messagesd_client::forward::session::answer` |
 | `ReadSid` | `urf_forward::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `urf_forward::session`'s `our_turn`, `propose`, `Queue::next_batch` |
 | `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `messagesd_client::forward::session::run_phases`, `messagesd`'s `Forwarding::dispositions`, `Deciding::decide` |

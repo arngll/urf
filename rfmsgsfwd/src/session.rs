@@ -12,23 +12,20 @@ use jiff::Timestamp;
 use tokio::time::{Duration, Instant, sleep};
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
-use messagesd_client::forward::session::Completion;
-use messagesd_client::forward::session::call;
+use messagesd_client::forward::session as forward;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::station;
-use urf::transport::Endpoint;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
 use urf_forward::fbb::BBS_IDLE_TIME;
 use urf_forward::fbb::take_line;
+use urf_forward::session::End;
+use urf_forward::session::TxEntry;
 
-use super::dial;
-use super::disconnect;
 use crate::script::Script;
 use crate::script::ScriptFlags;
 use crate::script::executor::Port;
@@ -36,13 +33,15 @@ use crate::script::executor::Running;
 use crate::script::parse_script;
 
 #[derive(Debug, thiserror::Error)]
-enum Error {
-    #[error(transparent)]
+pub(crate) enum Error {
+    #[error("{0} during the script")]
     Transport(#[from] urf::circuit::Error),
     #[error("script: {0}")]
     Script(String),
     #[error("{0} during the script")]
     Gone(#[from] Gone),
+    #[error(transparent)]
+    Session(#[from] forward::Error),
 }
 
 #[derive(Debug)]
@@ -53,64 +52,43 @@ struct Completed {
 
 /// Run an outgoing forward session to a remote.
 ///
-/// Connects to `endpoint` through packetd, runs the partner's connect
-/// script if it has one, exchanges mail with the FBB protocol, and
-/// disconnects.  Changes to the store go through the `ForwardHandle`.
-pub(crate) async fn run_forward_session(
-    packet: Arc<urf::packetd::Protocol>,
-    fwd: ForwardHandle,
-    endpoint: Endpoint,
-    partner: Arc<ForwardRemoteConfig>,
+/// Runs the partner's connect script if it has one, and exchanges mail
+/// with the FBB protocol.  Changes to the store go through the
+/// `ForwardHandle`.
+pub(crate) async fn session(
+    fwd: &ForwardHandle,
+    partner: &ForwardRemoteConfig,
+    mut tx_queue: Vec<TxEntry>,
+    l4: &mut Circuit,
+    ledger: &mut forward::Ledger,
+    packet: &urf::packetd::Protocol,
     now: Timestamp,
-) -> Result<(), messagesd_client::Error> {
-    let remote = partner.id;
-    let dst = endpoint.to_string();
-    let Some((mut circuit, mut tx_queue, ledger)) = dial(&packet, &fwd, &remote, endpoint).await?
-    else {
-        return Ok(());
-    };
-    let l4 = &mut circuit;
-
-    let mut partner = Cow::Borrowed(&*partner);
-    let mut idle = Some(BBS_IDLE_TIME);
+) -> Result<End, Error> {
+    let remote = &partner.id;
+    let mut partner = Cow::Borrowed(partner);
+    let mut idle = BBS_IDLE_TIME;
     let mut heard = Vec::new();
     if !partner.connect_script.is_empty() {
-        let script = run_script_phase(&remote, &partner.connect_script, l4, packet.as_ref(), now);
-        let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
-            Ok(outcome) => outcome,
-            Err(_) => Err(Gone::Silent(partner.con_timeout).into()),
-        };
-        match outcome {
-            Ok(Completed { flags, unread }) => {
-                log::info!("Forward[{remote}]: script completed, flags={flags:?}");
-                if flags.text_forwarding {
-                    partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
-                }
-                idle = flags.idle_time.or(idle);
-                heard = unread;
-                if let Some(ref filter) = flags.msg_filter {
-                    tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
-                }
-            }
-            Err(e) => {
-                log::warn!("Forward[{remote}]: script failed: {e}");
-                disconnect(circuit, ledger, &fwd, &remote, Completion::Incomplete).await;
-                return Ok(());
-            }
+        let script = run_script_phase(remote, &partner.connect_script, l4, packet, now);
+        let Completed { flags, unread } = tokio::time::timeout(partner.con_timeout, script)
+            .await
+            .map_err(|_| Gone::Silent(partner.con_timeout))??;
+        log::info!("Forward[{remote}]: script completed, flags={flags:?}");
+        if flags.text_forwarding {
+            partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
+        }
+        idle = flags.idle_time.unwrap_or(idle);
+        heard = unread;
+        if let Some(filter) = &flags.msg_filter {
+            tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
         }
     }
 
-    if let Err(e) = fwd.reached(&remote).await {
+    if let Err(e) = fwd.reached(remote).await {
         log::warn!("Forward[{remote}]: telling messagesd the partner was reached: {e}");
     }
 
-    let ended = call(&fwd, l4, &partner, tx_queue, ledger, heard, idle).await;
-    match ended {
-        Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),
-        Err(e) => log::warn!("Forward[{remote}]: session with {dst} failed: {e}"),
-    }
-    circuit.hang_up().await;
-    Ok(())
+    Ok(forward::call(fwd, l4, &partner, tx_queue, ledger, heard, idle).await?)
 }
 
 /// Run the connect script, sending its lines and waiting for the
@@ -223,27 +201,40 @@ async fn port_busy(packet: &urf::packetd::Protocol, port: urf::port::Num) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
     use tokio::sync::mpsc;
 
     use urf::circuit::pair;
     use urf::circuit::{Loss, Reset};
-    use urf::transport::Called;
+    use urf::transport::Endpoint;
+    use urf_mail::message;
+    use urf_mail::message::testing::{NOW, new_message};
+
+    use crate::Forward;
+
+    fn forwarding(
+        partner: ForwardRemoteConfig,
+        calls: mpsc::Sender<(Endpoint, Circuit)>,
+    ) -> Forward {
+        Forward {
+            station: station::Id::parse("N7LEM").unwrap(),
+            partner: Arc::new(partner),
+            packet: Arc::new(urf::packetd::testing::Double::answering(calls).protocol()),
+            messages: messagesd::test_util::served().client.forward(&[]),
+            now: Timestamp::UNIX_EPOCH,
+            rng: StdRng::seed_from_u64(0),
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        let fwd = messagesd::test_util::served().client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
-        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, src: remote };
         let started = Instant::now();
-        let session = tokio::spawn(run_forward_session(
-            packet,
-            fwd,
-            endpoint,
-            Arc::new(ForwardRemoteConfig::new(remote)),
-            Timestamp::UNIX_EPOCH,
-        ));
+        let session = tokio::spawn(forwarding(ForwardRemoteConfig::new(remote), calls_tx).run());
         let (_, mut partner) = calls.recv().await.unwrap();
         partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rN7LEM BBS> ")).await.unwrap();
 
@@ -274,19 +265,10 @@ mod tests {
 
     async fn assert_the_sid_is_answered(last_line: &str, said: &'static [u8]) {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        let fwd = messagesd::test_util::served().client.forward(&[]);
         let remote = station::Id::parse("W1AW").unwrap();
         let mut config = ForwardRemoteConfig::new(remote);
         config.connect_script = vec!["C RELAY".to_owned(), last_line.to_owned()];
-        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, src: remote };
-        let session = tokio::spawn(run_forward_session(
-            packet,
-            fwd,
-            endpoint,
-            Arc::new(config),
-            Timestamp::UNIX_EPOCH,
-        ));
+        let session = tokio::spawn(forwarding(config, calls_tx).run());
         let (_, mut partner) = calls.recv().await.unwrap();
         assert_eq!(partner.recv().await, Ok(Received::Data(format!("{last_line}\r").into())));
         partner.send(Bytes::from_static(said)).await.unwrap();
@@ -304,6 +286,31 @@ mod tests {
         );
         partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
         session.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_hangs_up_during_the_script_is_recorded_as_a_failed_session() {
+        let (calls_tx, mut calls) = mpsc::channel(1);
+        let messagesd = messagesd::test_util::served();
+        let remote = station::Id::parse("W1AW").unwrap();
+        let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
+        let queued = messagesd.stores.messages.create_message(new, "body").unwrap();
+        messagesd.stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
+        let mut config = ForwardRemoteConfig::new(remote);
+        config.connect_script = vec!["C RELAY".to_owned(), "C W1AW".to_owned()];
+        let mut forward = forwarding(config, calls_tx);
+        forward.messages = messagesd.client.forward(&[]);
+        let session = tokio::spawn(forward.run());
+        let (_, partner) = calls.recv().await.unwrap();
+        partner.disconnect();
+
+        session.await.unwrap().unwrap();
+
+        let destinations = messagesd.client.hadr.destinations().await.unwrap();
+        let [history] = &destinations[..] else { panic!("{destinations:?}") };
+        let [partner] = &history.partners[..] else { panic!("{history:?}") };
+        assert_eq!(history.dst, "VK2DOT");
+        assert_eq!((partner.id, partner.success_count, partner.fail_count), (remote, 0, 1));
     }
 
     #[tokio::test(start_paused = true)]

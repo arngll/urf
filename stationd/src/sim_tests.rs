@@ -533,7 +533,7 @@ impl Answerer {
             &mut circuit,
             &offer.sid,
             &theirs,
-            Some(IDLE),
+            IDLE,
         )
         .await;
         if let Err(e) = answered {

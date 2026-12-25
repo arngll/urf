@@ -51,7 +51,7 @@ impl Mode for FbbRelayMode {
             &mut bridge,
             &self.ours,
             &self.theirs,
-            Some(idle),
+            idle,
         )
         .await;
         match outcome {

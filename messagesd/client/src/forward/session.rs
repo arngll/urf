@@ -128,14 +128,16 @@ pub async fn answer<L: Link>(
     l4: &mut L,
     ours: &SidFlags,
     theirs: &SidFlags,
-    idle: Option<Duration>,
+    idle: Duration,
 ) -> Result<End, Error> {
     let tx_queue = fwd.tx_queue(remote).await?;
     let partner = fwd.partner(remote).await?;
     let mut ledger = Ledger::open(&tx_queue);
-    let phase =
-        LinePhase::answering(*ours, *theirs, tx_queue, partner.as_ref().map(|p| &*p.config))?;
-    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new(), idle).await;
+    let config = partner.as_ref().map(|p| &*p.config);
+    let outcome = match LinePhase::answering(*ours, *theirs, tx_queue, config) {
+        Ok(phase) => run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new(), idle).await,
+        Err(e) => Err(e.into()),
+    };
     finish(fwd, remote, l4, ledger, outcome).await
 }
 
@@ -144,24 +146,22 @@ pub async fn call<L: Link>(
     l4: &mut L,
     partner: &ForwardRemoteConfig,
     tx_queue: Vec<TxEntry>,
-    mut ledger: Ledger,
+    ledger: &mut Ledger,
     heard: Vec<u8>,
-    idle: Option<Duration>,
+    idle: Duration,
 ) -> Result<End, Error> {
-    let remote = &partner.id;
     // Create and start the forward session state machine.
     let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(partner, tx_queue));
-    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, heard, idle).await;
-    finish(fwd, remote, l4, ledger, outcome).await
+    run_phases(fwd, phase, &partner.id, l4, ledger, heard, idle).await
 }
 
-async fn finish<L: Link>(
+pub async fn finish<L: Link, E>(
     fwd: &ForwardHandle,
     remote: &station::Id,
     l4: &mut L,
     ledger: Ledger,
-    outcome: Result<End, Error>,
-) -> Result<End, Error> {
+    outcome: Result<End, E>,
+) -> Result<End, E> {
     let (end, completion) = match &outcome {
         Ok(end) => (*end, Completion::Complete),
         Err(_) => (End::Disconnect, Completion::Incomplete),
@@ -191,7 +191,7 @@ async fn run_phases<L: Link>(
     l4: &mut L,
     ledger: &mut Ledger,
     mut buf: Vec<u8>,
-    idle: Option<Duration>,
+    idle: Duration,
 ) -> Result<End, Error> {
     let mut phase = Phase::Line(phase);
 
@@ -236,14 +236,10 @@ async fn run_phases<L: Link>(
     }
 }
 
-async fn next_data<L: Link>(l4: &mut L, idle: Option<Duration>) -> Result<Bytes, Gone> {
+async fn next_data<L: Link>(l4: &mut L, idle: Duration) -> Result<Bytes, Gone> {
     loop {
-        let received = match idle {
-            Some(idle) => {
-                tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))?
-            }
-            None => l4.recv().await,
-        };
+        let received =
+            tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))?;
         if let Some(data) = Gone::heard(received)? {
             return Ok(data);
         }
@@ -292,6 +288,7 @@ mod tests {
     use crate::test_util::{Served, served};
     use urf::circuit::Close;
     use urf::circuit::pair;
+    use urf_forward::fbb::BBS_IDLE_TIME;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
@@ -311,7 +308,8 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
+                .await
         });
 
         assert_eq!(partner.recv().await, Ok(Received::Data(Bytes::from_static(b"FQ\r"))));
@@ -368,7 +366,15 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), Vec::new(), None),
+            run_phases(
+                &fwd,
+                phase,
+                &remote,
+                &mut ours,
+                &mut Ledger::open(&[]),
+                Vec::new(),
+                BBS_IDLE_TIME,
+            ),
         )
         .await
         .expect("the session must not wait for a line it already has")
@@ -386,7 +392,8 @@ mod tests {
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
+                .await
         });
         partner
             .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
@@ -435,7 +442,7 @@ mod tests {
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None)
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
                 .await
                 .map_err(|e| e.to_string())
         });
@@ -581,9 +588,10 @@ mod tests {
             queue,
         ));
 
-        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), None)
-            .await
-            .unwrap();
+        let end =
+            run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), BBS_IDLE_TIME)
+                .await
+                .unwrap();
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FQ\r");
@@ -620,7 +628,7 @@ mod tests {
         queue: Vec<TxEntry>,
         heard: Vec<Result<Received, urf::circuit::Error>>,
         hang_up: bool,
-        idle: Option<Duration>,
+        idle: Duration,
     ) -> Called {
         let (near, mut far) = pair(16);
         let (sender, _unread) = near.split();
@@ -633,8 +641,9 @@ mod tests {
         let messagesd = served().client;
         let fwd = messagesd.forward(&[]);
         let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
-        let ledger = Ledger::open(&queue);
-        let end = call(&fwd, &mut ours, &partner, queue, ledger, Vec::new(), idle).await;
+        let mut ledger = Ledger::open(&queue);
+        let outcome = call(&fwd, &mut ours, &partner, queue, &mut ledger, Vec::new(), idle).await;
+        let end = finish(&fwd, &partner.id, &mut ours, ledger, outcome).await;
         drop(ours);
         let mut sent = Vec::new();
         while let Ok(Received::Data(data)) = far.recv().await {
@@ -687,7 +696,7 @@ mod tests {
         let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
         for (ending, why) in cut_off() {
             let heard = vec![terminal(), Ok(greeting()), ending, Ok(greeting())];
-            let Called { end, sent, .. } = called(vec![], heard, false, None).await;
+            let Called { end, sent, .. } = called(vec![], heard, false, BBS_IDLE_TIME).await;
             assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == why), "{end:?}");
             assert_eq!(
                 String::from_utf8(sent).unwrap(),
@@ -701,7 +710,7 @@ mod tests {
         for (ending, why) in cut_off() {
             let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
             let Called { history, .. } =
-                called(queue, vec![Ok(greeting()), ending], false, None).await;
+                called(queue, vec![Ok(greeting()), ending], false, BBS_IDLE_TIME).await;
             let failed = PartnerStats { fail_count: 1, ..never_tried() };
             assert_eq!(history, [gb7xyz_through(failed)], "{why}");
         }
@@ -722,7 +731,8 @@ mod tests {
         let theirs = sid::parse_sid("[XYZ-1.0-H$]").unwrap();
 
         let end =
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await;
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
+                .await;
 
         assert_eq!(
             end.unwrap_err().to_string(),
@@ -737,7 +747,7 @@ mod tests {
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
         let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
         let Called { end, history, .. } =
-            called(queue, vec![Ok(greeting()), quits], false, None).await;
+            called(queue, vec![Ok(greeting()), quits], false, BBS_IDLE_TIME).await;
         assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
         let delivered = PartnerStats { success_count: 1, ..never_tried() };
         assert_eq!(history, [gb7xyz_through(delivered)]);
@@ -747,7 +757,7 @@ mod tests {
     async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
         let idle = Duration::from_secs(300);
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
-        let Called { end, history, .. } = called(queue, vec![], false, Some(idle)).await;
+        let Called { end, history, .. } = called(queue, vec![], false, idle).await;
         assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
         let failed = PartnerStats { fail_count: 1, avg_rtt: idle, ..never_tried() };
         assert_eq!(history, [gb7xyz_through(failed)]);

@@ -388,8 +388,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         forward::hang_up(&mut wire, End::PartnerDisconnects).await;
         return Ok(());
     };
-    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, Some(BBS_IDLE_TIME))
-        .await
+    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, BBS_IDLE_TIME).await
     {
         Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),
         Err(e) => log::warn!("Relay {addr}: {remote_call} forwarding session failed: {e}"),

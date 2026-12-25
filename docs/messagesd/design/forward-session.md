@@ -132,8 +132,8 @@ stationd, for each call to place:
   └─ else start `rfmsgsfwd <partner>`
   ↓
 rfmsgsfwd:
-  ├─ a block with `abtp` → run_abtp_session(...)
-  └─ else run_forward_session(...)
+  ├─ a block with `abtp` → abtp::session(...)
+  └─ else session::session(...)
 ```
 
 `messagesd` cannot place a call, because it has no attachment to
@@ -386,12 +386,18 @@ circuit and dispatches to the current phase:
 - On `Transition::Decide(deciding)` the runner calls
   `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads
   more.
-- On `Transition::Done(end)` it calls `hang_up`, which disconnects,
-  after waiting up to `HANGUP_WAIT` for the partner to close if `end` is
-  `PartnerDisconnects`.
+- On `Transition::Done(end)` it returns `end`, which says how the session
+  is to be hung up.
+
+`messagesd_client::forward::session::finish` ends the session, whether
+we called or answered.  It takes the result of the session's steps, and
+that result is an error if a connect script failed or the two SIDs allow
+no compressed forwarding.  It calls `hang_up`, which disconnects, after
+waiting up to `HANGUP_WAIT` for the partner to close if `end` is
+`PartnerDisconnects`.  Then it closes the session's `Ledger`.
 
 Only `Transition::Done` without an error is the end of the protocol: one
-side said `FQ`, or an MBL session said `B`.  The session's `Ledger` then
+side said `FQ`, or an MBL session said `B`.  The `Ledger` then
 reports to `messagesd` that the forward was delivered.  A session that
 ends in any other way is reported as failed, even if the partner had
 taken some of the messages, because the history from which `autofwd`
@@ -535,11 +541,11 @@ ABTP partner is not called this way, because an ABTP caller only sends.
 
 ## ABTP
 
-A partner whose block has `abtp` is called by
-`run_abtp_session` (`rfmsgsfwd/src/abtp.rs`), for the same reasons and
-with the same TX queue.  It dials and hangs up through the same
-`dial` and `disconnect` as the FBB runner (`rfmsgsfwd/src/lib.rs`), which open
-and close the session's `Ledger`.  The protocol is
+A partner whose block has `abtp` is called for the same reasons and with
+the same TX queue.  `Forward::run` (`rfmsgsfwd/src/lib.rs`) opens the
+session's `Ledger`, places the call, runs the FBB session or the ABTP one
+(`rfmsgsfwd/src/abtp.rs`), and passes the result to `finish`.  The
+protocol is
 `urf_forward::abtp::Outbound` over `urf_forward::abtp::AbtpSession`.  See
 [abtp-wiring.md](../../ubbnode/design/abtp-wiring.md).
 

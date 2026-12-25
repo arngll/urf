@@ -1,74 +1,37 @@
 // SPDX-License-Identifier: ISC
 
-use std::sync::Arc;
-
 use tokio::time::Duration;
 
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
-use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
 use urf::station;
-use urf::transport::Endpoint;
 use urf_forward::abtp::Outbound;
 use urf_forward::abtp::handshake;
 use urf_forward::abtp::handshake::Caller;
 use urf_forward::abtp::outbound::Step;
+use urf_forward::session::End;
 use urf_forward::session::TxEntry;
 use urf_mail::abtp::Key;
-
-use super::dial;
-use super::disconnect;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
 pub(crate) const RETRANSMIT_WAIT: Duration = Duration::from_secs(60);
 
-pub(crate) struct Call {
-    pub(crate) remote: station::Id,
-    pub(crate) endpoint: Endpoint,
-    pub(crate) caller: Caller,
-}
-
-pub(crate) async fn run_abtp_session(
-    packet: Arc<urf::packetd::Protocol>,
-    fwd: messagesd_client::forward::Handle,
-    call: Call,
-) -> Result<(), messagesd_client::Error> {
-    let Call { remote, endpoint, caller } = call;
-    let dst = endpoint.to_string();
-    let Some((mut circuit, tx_queue, mut ledger)) = dial(&packet, &fwd, &remote, endpoint).await?
-    else {
-        return Ok(());
-    };
-    let completion = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await
-    {
-        Ok(()) => {
-            log::info!("ABTP[{remote}]: session with {dst} complete");
-            Completion::Complete
-        }
-        Err(e) => {
-            log::warn!("ABTP[{remote}]: {e}");
-            Completion::Incomplete
-        }
-    };
-    disconnect(circuit, ledger, &fwd, &remote, completion).await;
-    Ok(())
-}
-
-async fn session(
+pub(crate) async fn session(
     fwd: &messagesd_client::forward::Handle,
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
     l4: &mut Circuit,
     ledger: &mut Ledger,
-) -> Result<(), Error> {
+) -> Result<End, Error> {
     let mut frames = Frames::default();
     let key = identify(caller, &mut frames, l4).await?;
-    exchange(fwd, remote, Outbound::new(&key, tx_queue), &mut frames, l4, ledger).await
+    exchange(fwd, remote, Outbound::new(&key, tx_queue), &mut frames, l4, ledger).await?;
+    Ok(End::Disconnect)
 }
 
 async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Result<Key, Error> {
@@ -148,7 +111,7 @@ async fn perform(
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Error {
+pub(crate) enum Error {
     #[error("the handshake failed: {0}")]
     Handshake(handshake::Error),
     #[error("the handshake failed: {0}")]

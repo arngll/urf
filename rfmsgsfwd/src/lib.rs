@@ -13,13 +13,12 @@ use rand::rngs::StdRng;
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
-use urf::circuit::Circuit;
+use messagesd_client::forward::session::finish;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::transport::{Called, Endpoint};
 use urf_config::{ForwardRemoteConfig, ForwardVia};
 use urf_forward::abtp::handshake::Caller;
-use urf_forward::session::TxEntry;
 
 use script::{Script, parse_script};
 
@@ -43,15 +42,51 @@ pub struct Forward {
 impl Forward {
     pub async fn run(self) -> Result<(), Error> {
         let Self { station, partner, packet, messages, now, mut rng } = self;
-        let remote = partner.id;
-        if let Some(abtp) = &partner.abtp {
-            let endpoint = endpoint(&partner.via, abtp.id.unwrap_or(remote), &station);
-            let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
-            let call = abtp::Call { remote, endpoint, caller };
-            return Ok(abtp::run_abtp_session(packet, messages, call).await?);
+        let remote = &partner.id;
+        let dst = match &partner.abtp {
+            Some(abtp) => abtp.id.unwrap_or(*remote),
+            None => first_call(&partner)?,
+        };
+        let endpoint = endpoint(&partner.via, dst, &station);
+        let dst = endpoint.to_string();
+        let tx_queue = messages.tx_queue(remote).await?;
+        let mut ledger = Ledger::open(&tx_queue);
+        log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
+        let mut circuit = match packet.connect(endpoint).await {
+            Ok(established) => established.circuit,
+            Err(e) => {
+                log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
+                ledger.close(&messages, remote, Completion::Incomplete).await;
+                return Ok(());
+            }
+        };
+        log::info!("Forward[{remote}]: connected to {dst}");
+
+        let outcome = match &partner.abtp {
+            Some(abtp) => {
+                let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
+                abtp::session(&messages, remote, caller, tx_queue, &mut circuit, &mut ledger)
+                    .await
+                    .map_err(anyhow::Error::from)
+            }
+            None => session::session(
+                &messages,
+                &partner,
+                tx_queue,
+                &mut circuit,
+                &mut ledger,
+                &packet,
+                now,
+            )
+            .await
+            .map_err(anyhow::Error::from),
+        };
+        match finish(&messages, remote, &mut circuit, ledger, outcome).await {
+            Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),
+            Err(e) => log::warn!("Forward[{remote}]: session with {dst} failed: {e}"),
         }
-        let endpoint = endpoint(&partner.via, first_call(&partner)?, &station);
-        Ok(session::run_forward_session(packet, messages, endpoint, partner, now).await?)
+        circuit.hang_up().await;
+        Ok(())
     }
 }
 
@@ -77,40 +112,6 @@ fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint
         ForwardVia::Ax25 { port, via } => Called::Ax25 { port: Some(port), dst, via },
     };
     Endpoint { called, src: *my_id }
-}
-
-async fn dial(
-    packet: &Protocol,
-    fwd: &Handle,
-    remote: &station::Id,
-    endpoint: Endpoint,
-) -> Result<Option<(Circuit, Vec<TxEntry>, Ledger)>, messagesd_client::Error> {
-    let dst = endpoint.to_string();
-    let tx_queue = fwd.tx_queue(remote).await?;
-    let ledger = Ledger::open(&tx_queue);
-    log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-    match packet.connect(endpoint).await {
-        Ok(established) => {
-            log::info!("Forward[{remote}]: connected to {dst}");
-            Ok(Some((established.circuit, tx_queue, ledger)))
-        }
-        Err(e) => {
-            log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
-            ledger.close(fwd, remote, Completion::Incomplete).await;
-            Ok(None)
-        }
-    }
-}
-
-async fn disconnect(
-    circuit: Circuit,
-    ledger: Ledger,
-    fwd: &Handle,
-    remote: &station::Id,
-    completion: Completion,
-) {
-    circuit.hang_up().await;
-    ledger.close(fwd, remote, completion).await;
 }
 
 #[cfg(test)]

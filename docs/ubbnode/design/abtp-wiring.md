@@ -55,8 +55,8 @@ calls.
 
 ### Outbound: ABTP Forward
 
-`rfmsgsfwd` runs `run_abtp_session` (`rfmsgsfwd/src/abtp.rs`)
-instead of the FBB runner when the partner's block has `abtp`.  It dials
+`rfmsgsfwd` runs `abtp::session` (`rfmsgsfwd/src/abtp.rs`)
+instead of the FBB session when the partner's block has `abtp`.  It dials
 `abtp.id`, or the partner's own callsign when there is none, in the way
 `via` says.  A partner with `send_new` gets a session as soon as a
 message is routed to it, and every partner gets one on its
@@ -64,9 +64,9 @@ message is routed to it, and every partner gets one on its
 so a session with an empty queue would carry nothing.  `FWD <partner>
 NOW` calls the partner even so.
 
-`run_abtp_session` has the same steps as the FBB runner:
+An ABTP forward has the same steps as an FBB one:
 
-1. `dial`, which the FBB runner uses too, opens the session's
+1. `Forward::run`, which places the call for FBB too, opens the session's
    `Ledger` and connects to the partner.  The SRP-6a exchange follows,
    in which we are the caller and use the password in the partner's
    block.
@@ -81,7 +81,8 @@ NOW` calls the partner even so.
    the partner is silent for `ANSWER_WAIT` (five minutes), resets the
    circuit or hangs up, the session ends and the number of messages
    still unanswered is logged.  Those messages stay queued.
-5. `disconnect` hangs up and closes the `Ledger`.
+5. `messagesd_client::forward::session::finish` hangs up and closes the
+   `Ledger`.
 
 ### Message Framing over ABTP
 
