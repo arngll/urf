@@ -19,6 +19,7 @@ use urf_mail::message::{self, Selection};
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served, socket};
 
+mod filing;
 mod forward;
 mod listings;
 mod requester;
@@ -133,7 +134,7 @@ async fn each_mark_is_seen_in_the_header() {
     assert!(!header().await.killed);
     messages.mark_delivered(id, Requester::Station).await.unwrap();
     assert!(header().await.delivered);
-    messages.kill_by_ids(&[id], Requester::Station).await.unwrap();
+    messages.kill_message(id, Requester::Station).await.unwrap();
     assert!(header().await.killed);
 }
 

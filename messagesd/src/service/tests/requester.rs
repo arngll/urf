@@ -553,19 +553,26 @@ async fn killed(messages: &store::Handle) -> Vec<u32> {
 }
 
 #[tokio::test]
-async fn a_user_kills_a_set_of_their_own_messages_and_one_already_gone_is_passed_over() {
+async fn a_user_discards_a_set_of_their_own_messages_and_one_already_gone_is_passed_over() {
     let messages = three_notes().await;
-    let theirs = [message::Id(1), message::Id(9), message::Id(3)];
-    messages.kill_by_ids(&theirs, addressee()).await.unwrap();
-    assert_eq!(killed(&messages).await, [1, 3]);
+    let another = new_message(Type::Personal, "W1AW", "KZ2X", "Test", NOW);
+    messages.create_message(another, "text").await.unwrap();
+    let theirs = [message::Id(1), message::Id(9), message::Id(4)];
+    messages.discard(&area("KZ2X"), &theirs, addressee()).await.unwrap();
+    assert_eq!(killed(&messages).await, [1, 4]);
 }
 
 #[tokio::test]
 async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
     let messages = three_notes().await;
-    let refused = messages.kill_by_ids(&[message::Id(1), message::Id(2)], addressee()).await;
+    for from in ["KZ2X", "W1AW"] {
+        let bulletin = new_message(Type::Bulletin, from, "WX", "Test", NOW);
+        messages.create_message(bulletin, "text").await.unwrap();
+    }
+    let both = [message::Id(4), message::Id(5)];
+    let refused = messages.discard(&area("WX"), &both, addressee()).await;
     assert!(
-        matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(2))))),
+        matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(5))))),
         "{refused:?}"
     );
     assert_eq!(killed(&messages).await, [] as [u32; 0]);
@@ -574,13 +581,13 @@ async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
 #[tokio::test]
 async fn the_sysop_and_the_station_kill_any_set_and_a_reader_who_has_not_logged_in_none() {
     let messages = three_notes().await;
-    let refused = messages.kill_by_ids(&[message::Id(1)], Requester::Anonymous).await;
+    let refused = messages.discard(&area("KZ2X"), &[ONE], Requester::Anonymous).await;
     assert!(
         matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(1))))),
         "{refused:?}"
     );
-    messages.kill_by_ids(&[message::Id(1)], sysop()).await.unwrap();
-    messages.kill_by_ids(&[message::Id(2)], Requester::Station).await.unwrap();
+    messages.discard(&area("KZ2X"), &[ONE], sysop()).await.unwrap();
+    messages.discard(&area("VK2DOT"), &[message::Id(2)], Requester::Station).await.unwrap();
     assert_eq!(killed(&messages).await, [1, 2]);
 }
 
@@ -734,9 +741,9 @@ fn a_request_that_does_not_say_who_it_is_for_is_refused_as_malformed() {
     let mark = v1::MarkRequest { message: one, mark: killed, requester: None };
     let mark = runtime.block_on(messages.mark(Request::new(mark)));
     assert_eq!(refused(mark), "requester: is absent");
-    let each = v1::KillEachRequest { ids: vec![1], requester: None };
-    let each = runtime.block_on(messages.kill_each(Request::new(each)));
-    assert_eq!(refused(each), "requester: is absent");
+    let discard = v1::DiscardRequest { area: "KZ2X".into(), ids: vec![1], requester: None };
+    let discard = runtime.block_on(messages.discard(Request::new(discard)));
+    assert_eq!(refused(discard), "requester: is absent");
 }
 
 #[test]

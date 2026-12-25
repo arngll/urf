@@ -243,7 +243,7 @@ mod tests {
         for absent in ["/WX/3_x.txt", "/N7LEM/3_x.txt", "/N7LEM/SENT/1_x.txt"] {
             assert_eq!(found(absent).await, Err("no such message".to_owned()), "{absent}");
         }
-        store.kill_by_ids(&[Id(2)], Requester::Station).await.unwrap();
+        store.kill_message(Id(2), Requester::Station).await.unwrap();
         assert_eq!(found("/WX/1_x.txt").await, Ok(Id(2)));
     }
 

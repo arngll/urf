@@ -157,13 +157,15 @@ fn names(numbered: &[message::Numbered], place: &message::Name) -> bool {
 enum Marked {
     ToAddressee,
     Sent,
+    Filed,
 }
 
 impl From<&message::Area> for Marked {
     fn from(area: &message::Area) -> Self {
-        match area.owner() {
+        match area.levels().nth(1) {
             None => Self::ToAddressee,
-            Some(_) => Self::Sent,
+            Some("SENT") => Self::Sent,
+            Some(_) => Self::Filed,
         }
     }
 }
@@ -178,7 +180,7 @@ fn sequences() -> impl Strategy<Value = Sequences> {
     let members = || {
         let member = (
             (1u32..26).prop_map(message::Id),
-            prop::sample::select(vec![Marked::ToAddressee, Marked::Sent]),
+            prop::sample::select(vec![Marked::ToAddressee, Marked::Sent, Marked::Filed]),
         );
         prop::collection::btree_set(member, 0..36)
     };
@@ -218,7 +220,7 @@ fn mark_all(store: &Handle, call: &str, sequences: &Sequences) {
         .flat_map(|h| store.places(h.id).unwrap().into_iter().map(|place| (h.id, place)))
         .collect();
     for (name, members) in sequences {
-        for kind in [Marked::ToAddressee, Marked::Sent] {
+        for kind in [Marked::ToAddressee, Marked::Sent, Marked::Filed] {
             let marked = places
                 .iter()
                 .filter(|(id, place)| {
@@ -607,6 +609,44 @@ fn odd_selection() -> impl Strategy<Value = Selection> {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Filing {
+    Nowhere,
+    Filed(&'static str),
+    Moved(&'static str),
+}
+
+fn filing() -> impl Strategy<Value = Filing> {
+    let user = || prop::sample::select(OPERATORS);
+    prop_oneof![
+        2 => Just(Filing::Nowhere),
+        1 => user().prop_map(Filing::Filed),
+        1 => user().prop_map(Filing::Moved),
+    ]
+}
+
+fn saved_by(user: &str) -> message::Area {
+    urf_mail::message::testing::area(&format!("{user}/SAVED"))
+}
+
+fn file(store: &Handle, id: message::Id, filing: Filing) {
+    let places = store.places(id).unwrap();
+    let theirs = |user: &str| {
+        let user = station::Callsign::of(user).unwrap();
+        places.iter().filter(|place| place.area.is_of(&user)).cloned().collect::<Vec<_>>()
+    };
+    let _refused_or_filed = match filing {
+        Filing::Nowhere => Ok(Vec::new()),
+        Filing::Filed(user) => {
+            let first: Vec<message::Name> = places.iter().take(1).cloned().collect();
+            store.file(&first, &saved_by(user), Requester::Station)
+        }
+        Filing::Moved(user) => {
+            store.move_to(&theirs(user), &saved_by(user), Requester::Station)
+        }
+    };
+}
+
 struct Reader {
     call: &'static str,
     requester: Requester,
@@ -690,7 +730,8 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
 
 #[test]
 fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
-    let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), sequences());
+    let written = (odd_header(), any::<[bool; 5]>(), filing());
+    let messages = (prop::collection::vec(written, 0..24), sequences());
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let _entered = runtime.enter();
@@ -702,9 +743,17 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
                 let store = stores.messages;
                 let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), sysop);
                 let partner = station::Id::try_from("W1AW").unwrap();
+                for user in OPERATORS {
+                    let saved = saved_by(user).try_into().unwrap();
+                    store.make_area(&saved, Requester::Station).unwrap();
+                }
                 let written: Vec<(message::Id, [bool; 5])> = written
                     .into_iter()
-                    .map(|(new, status)| (store.create_message(new, "").unwrap(), status))
+                    .map(|(new, status, filing)| {
+                        let id = store.create_message(new, "").unwrap();
+                        file(&store, id, filing);
+                        (id, status)
+                    })
                     .collect();
                 mark_all(&store, call, &sequences);
                 for (id, [read, forwarded, delivered, held, killed]) in written {

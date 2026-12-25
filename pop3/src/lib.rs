@@ -497,6 +497,7 @@ mod model;
 mod tests {
     use super::*;
     use urf::station::testing::who;
+    use urf_mail::message::testing::{area, name};
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
@@ -720,6 +721,27 @@ mod tests {
                 .unwrap()
                 .killed
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_message_that_the_user_filed_in_an_area_stays_there() {
+        let (station, id) = a_station_with_one_message_for_k1abc().await;
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let messages = &station.messagesd.messages;
+        let k1abc = Requester::User(who("K1ABC"));
+        let saved = area("K1ABC/SAVED");
+        messages.make_area(&saved, k1abc).await.unwrap();
+        messages.file(&[name("K1ABC/1")], &saved, k1abc).await.unwrap();
+
+        let (near, mut far) = tokio::io::duplex(4096);
+        far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
+        serve(near, &station.users.auth, &station.my_id, messages).await.unwrap();
+
+        assert_eq!(
+            messages.places(id).await.unwrap(),
+            [name("N7LEM/SENT/1"), name("K1ABC/SAVED/1")]
+        );
+        assert!(!messages.get_header(id, k1abc).await.unwrap().unwrap().killed);
     }
 
     #[tokio::test(start_paused = true)]

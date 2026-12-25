@@ -179,6 +179,37 @@ fn the_requests_about_a_users_sequences_keep_every_field() {
     });
 }
 
+#[test]
+fn the_requests_about_the_areas_a_user_makes_and_what_is_filed_in_them_keep_every_field() {
+    let saved = || "/KZ2X/SAVED".to_owned();
+    let place = |area: &str, number| v1::Place { area: area.into(), number };
+    let requester = Some(kz2x());
+    round_trip(&v1::MakeAreaRequest { area: saved(), requester: requester.clone() });
+    round_trip(&v1::RemoveAreaRequest { area: saved(), requester: requester.clone() });
+    round_trip(&v1::ListMadeAreasRequest {
+        callsign: "KZ2X".into(),
+        requester: requester.clone(),
+    });
+    round_trip(&v1::ListMadeAreasReply {
+        areas: vec![v1::AreaCounts { area: saved(), count: 3, new: 2 }],
+    });
+    let places = vec![place("/WX", 4), place("/KZ2X", 7)];
+    round_trip(&v1::FileRequest {
+        places: places.clone(),
+        into: saved(),
+        requester: requester.clone(),
+    });
+    round_trip(&v1::FileReply { places: vec![place("/KZ2X/SAVED", 1), place("/KZ2X/SAVED", 2)] });
+    round_trip(&v1::MoveRequest {
+        places: places.clone(),
+        into: saved(),
+        requester: requester.clone(),
+    });
+    round_trip(&v1::MoveReply { places: vec![place("/KZ2X/SAVED", 1)] });
+    round_trip(&v1::UnfileRequest { places, requester: requester.clone() });
+    round_trip(&v1::DiscardRequest { area: saved(), ids: vec![1, 9], requester });
+}
+
 fn a_delivery() -> v1::Delivery {
     v1::Delivery {
         r#type: v1::MessageType::Personal.into(),

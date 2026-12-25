@@ -695,4 +695,70 @@ mod tests {
             let _ = text.parse::<Numbers>();
         }
     }
+
+    #[test]
+    fn a_user_makes_an_area_under_their_own_to_any_depth() {
+        for path in ["/N7LEM/SAVED", "/N7LEM/SAVED/NETS", "/N7LEM/TO-DO", "/N7LEM/Y_2026"] {
+            assert_eq!(MadeArea::try_from(area(path)).unwrap().to_string(), path);
+        }
+    }
+
+    #[test]
+    fn no_area_is_made_that_a_message_puts_there_or_that_cannot_be_typed_in_a_list() {
+        for path in [
+            "/N7LEM",
+            "/WX",
+            "/N7LEM/SENT",
+            "/N7LEM/SENT/OLD",
+            "/N7LEM/SAVED/SENT",
+            "/N7LEM/2026",
+            "/N7LEM/7_X",
+            "/N7LEM/SAVED/2026",
+            "/N7LEM/TO DO",
+            "/N7LEM/A,B",
+            "/N7LEM/CAF\u{c9}",
+            "/A@B/SAVED",
+        ] {
+            assert_eq!(MadeArea::try_from(area(path)), Err(NotMakeable(area(path))), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_made_area_has_those_above_it_and_itself_from_the_top_down() {
+        let nets = MadeArea::try_from(area("/N7LEM/SAVED/NETS/HF")).unwrap();
+        let paths: Vec<String> = nets.with_those_above().map(|made| made.to_string()).collect();
+        assert_eq!(paths, ["/N7LEM/SAVED", "/N7LEM/SAVED/NETS", "/N7LEM/SAVED/NETS/HF"]);
+    }
+
+    #[test]
+    fn an_area_is_of_the_user_whose_callsign_begins_it() {
+        let n7lem = who("N7LEM");
+        for path in ["/N7LEM", "/N7LEM/SENT", "/N7LEM/SAVED/NETS"] {
+            assert!(area(path).is_of(&n7lem), "{path}");
+        }
+        for path in ["/N7LE", "/N7LEMX/SENT", "/WX", "/WX/N7LEM"] {
+            assert!(!area(path).is_of(&n7lem), "{path}");
+        }
+        assert_eq!(area("/N7LEM/SAVED").user(), Some(n7lem));
+        assert_eq!(area("/A@B/SAVED").user(), None);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_message_in_an_area_that_can_be_made_can_be_typed(
+            levels in proptest::collection::vec("[ -.0-~]{1,6}", 1..4),
+            n in 1u32..,
+        ) {
+            let path = format!("/N7LEM/{}", levels.join("/"));
+            let made = path.parse::<Area>().ok().and_then(|area| MadeArea::try_from(area).ok());
+            if let Some(made) = made {
+                let typed = format!("{made}/{n}").parse::<Numbers>();
+                let placed = typed.unwrap().placed(&area("WX"), &who("N7LEM"));
+                let expected = Name { area: made.into(), number: number(n) };
+                prop_assert_eq!(placed, Numbered::from(expected));
+            }
+        }
+    }
 }

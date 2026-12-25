@@ -59,7 +59,7 @@ async fn a_bulletin_area_lists_its_bulletins_under_its_name_in_any_case() {
 #[tokio::test]
 async fn a_bulletin_area_whose_bulletins_are_all_killed_is_no_directory() {
     let store = seeded().await;
-    store.kill_by_ids(&[Id(2)], Requester::Station).await.unwrap();
+    store.kill_message(Id(2), Requester::Station).await.unwrap();
     assert_eq!(listed(&store, "/", ANYONE).await, []);
     let wx = Path::new("/WX");
     assert!(matches!(list(&store, wx, ANYONE).await, Err(NotServed::NotADirectory)));
@@ -99,7 +99,7 @@ async fn sent_lists_all_the_user_sent_by_its_number_there() {
         [file("1_x.txt", 12), file("2_x.txt", 7), file("3_x.txt", 5)]
     );
     assert_eq!(listed(&store, "/n7lem/sent", user("N7LEM")).await, []);
-    store.kill_by_ids(&[Id(2)], Requester::Station).await.unwrap();
+    store.kill_message(Id(2), Requester::Station).await.unwrap();
     assert_eq!(
         listed(&store, "/W1AW/SENT", user("W1AW")).await,
         [file("1_x.txt", 12), file("3_x.txt", 5)]
