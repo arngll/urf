@@ -1,11 +1,11 @@
 {
   "ipgated/src/arngll.rs::Ipv4Addr": {
     "decode_only": "read tells an IPv4 packet from ARP and hands the packet on as it came; ipgated/src/arp.rs writes the ARP",
-    "never_panics": "ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
+    "never_panics": "ipgated::bin/ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
   },
   "ipgated/src/arngll.rs::Ipv6Addr": {
     "decode_only": "read tells an IPv6 packet from neighbor discovery and hands the packet on as it came; ipgated/src/ip/nd.rs writes the messages",
-    "never_panics": "ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
+    "never_panics": "ipgated::bin/ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"
   },
   "ipgated/src/config.rs::Arngll": {
     "covered_by": "ipgated/src/config.rs::Config"
@@ -15,7 +15,7 @@
   },
   "ipgated/src/config.rs::Config": {
     "decode_only": "the configuration file is written by hand, and nothing here writes one",
-    "never_panics": "ipgated config::tests::any_text_is_a_configuration_or_is_refused"
+    "never_panics": "ipgated::bin/ipgated config::tests::any_text_is_a_configuration_or_is_refused"
   },
   "ipgated/src/config.rs::Interface": {
     "covered_by": "ipgated/src/config.rs::Config"
@@ -27,20 +27,20 @@
     "covered_by": "ipgated/src/config.rs::Config"
   },
   "ipgated/src/ethernet.rs::Frame<'a>": {
-    "round_trip": "ipgated ethernet::tests::a_frame_written_reads_back",
-    "never_panics": "ipgated ethernet::tests::any_bytes_are_a_frame_or_are_refused"
+    "round_trip": "ipgated::bin/ipgated ethernet::tests::a_frame_written_reads_back",
+    "never_panics": "ipgated::bin/ipgated ethernet::tests::any_bytes_are_a_frame_or_are_refused"
   },
   "ipgated/src/resolve.rs::Ipv6Addr": {
-    "round_trip": "ipgated resolve::tests::a_station_reads_back_from_its_link_local_address",
-    "never_panics": "ipgated resolve::tests::any_address_is_the_one_made_for_its_station_or_names_none"
+    "round_trip": "ipgated::bin/ipgated resolve::tests::a_station_reads_back_from_its_link_local_address",
+    "never_panics": "ipgated::bin/ipgated resolve::tests::any_address_is_the_one_made_for_its_station_or_names_none"
   },
   "ipgated/src/sixlowpan/fragment.rs::cut": {
-    "round_trip": "ipgated sixlowpan::fragment::tests::any_packet_cut_for_any_frame_comes_out_whole_in_any_order",
-    "never_panics": "ipgated sixlowpan::fragment::tests::any_frame_is_part_of_a_datagram_or_is_refused"
+    "round_trip": "ipgated::bin/ipgated sixlowpan::fragment::tests::any_packet_cut_for_any_frame_comes_out_whole_in_any_order",
+    "never_panics": "ipgated::bin/ipgated sixlowpan::fragment::tests::any_frame_is_part_of_a_datagram_or_is_refused"
   },
   "ipgated/src/sixlowpan.rs::compress": {
-    "round_trip": "ipgated sixlowpan::tests::a_header_compressed_decompresses_to_itself",
-    "never_panics": "ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
+    "round_trip": "ipgated::bin/ipgated sixlowpan::tests::a_header_compressed_decompresses_to_itself",
+    "never_panics": "ipgated::bin/ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
   },
   "ipgated/src/sixlowpan.rs::compress_header": {
     "covered_by": "ipgated/src/sixlowpan.rs::compress"
@@ -49,8 +49,8 @@
     "covered_by": "ipgated/src/sixlowpan.rs::compress"
   },
   "ipgated/src/sixlowpan.rs::udp_compressed": {
-    "round_trip": "ipgated sixlowpan::tests::a_udp_datagram_compressed_decompresses_to_itself",
-    "never_panics": "ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
+    "round_trip": "ipgated::bin/ipgated sixlowpan::tests::a_udp_datagram_compressed_decompresses_to_itself",
+    "never_panics": "ipgated::bin/ipgated sixlowpan::tests::any_frame_decompresses_or_is_refused"
   },
   "ipgated/src/sixlowpan.rs::unpack": {
     "covered_by": "ipgated/src/sixlowpan.rs::compress"
@@ -222,8 +222,8 @@
     "never_panics": "protocol ax25::srej::tests::any_octets_after_an_srej_are_a_list_or_unreadable"
   },
   "ipgated/src/arp.rs::encode_ethernet": {
-    "round_trip": "ipgated arp::tests::arp_in_ethernets_form_parses_back",
-    "never_panics": "ipgated arp::tests::any_bytes_are_ethernet_arp_or_are_refused"
+    "round_trip": "ipgated::bin/ipgated arp::tests::arp_in_ethernets_form_parses_back",
+    "never_panics": "ipgated::bin/ipgated arp::tests::any_bytes_are_ethernet_arp_or_are_refused"
   },
   "urf/src/ax25/codec.rs::Addressed": {
     "round_trip": "urf ax25::codec::tests::properties::a_frame_read_to_its_addresses_encodes_as_it_came",
@@ -257,7 +257,7 @@
   },
   "ipgated/src/ip/igmp.rs::parse": {
     "decode_only": "IGMP reports are read from the kernel, and nothing here writes one",
-    "never_panics": "ipgated ip::igmp::tests::any_octets_parse_or_are_refused"
+    "never_panics": "ipgated::bin/ipgated ip::igmp::tests::any_octets_parse_or_are_refused"
   },
   "urf/src/ip.rs::parse": {
     "decode_only": "the header is read from packets the kernel or another station wrote, and none is written from it",
@@ -270,27 +270,27 @@
     "covered_by": "ipgated/src/ip/ipv6.rs::write"
   },
   "ipgated/src/ip/ipv6.rs::write": {
-    "round_trip": "ipgated ip::ipv6::tests::a_packet_parses_back",
-    "never_panics": "ipgated ip::ipv6::tests::any_bytes_parse_or_are_refused"
+    "round_trip": "ipgated::bin/ipgated ip::ipv6::tests::a_packet_parses_back",
+    "never_panics": "ipgated::bin/ipgated ip::ipv6::tests::any_bytes_parse_or_are_refused"
   },
   "ipgated/src/ip/ipv6.rs::write_header": {
-    "round_trip": "ipgated ip::ipv6::tests::a_fixed_header_parses_back",
-    "never_panics": "ipgated ip::ipv6::tests::any_bytes_have_a_fixed_header_or_are_refused"
+    "round_trip": "ipgated::bin/ipgated ip::ipv6::tests::a_fixed_header_parses_back",
+    "never_panics": "ipgated::bin/ipgated ip::ipv6::tests::any_bytes_have_a_fixed_header_or_are_refused"
   },
   "ipgated/src/ip/mld.rs::parse": {
     "decode_only": "MLD reports are read from the kernel, and nothing here writes one",
-    "never_panics": "ipgated ip::mld::tests::any_octets_parse_or_are_refused"
+    "never_panics": "ipgated::bin/ipgated ip::mld::tests::any_octets_parse_or_are_refused"
   },
   "ipgated/src/ip/nd.rs::parse": {
     "covered_by": "ipgated/src/ip/nd.rs::write"
   },
   "ipgated/src/ip/nd.rs::relink": {
-    "round_trip": "ipgated ip::nd::tests::a_rewrite_and_its_reverse_give_the_packet_back",
-    "never_panics": "ipgated ip::nd::tests::any_packet_is_relinked_or_refused"
+    "round_trip": "ipgated::bin/ipgated ip::nd::tests::a_rewrite_and_its_reverse_give_the_packet_back",
+    "never_panics": "ipgated::bin/ipgated ip::nd::tests::any_packet_is_relinked_or_refused"
   },
   "ipgated/src/ip/nd.rs::write": {
-    "round_trip": "ipgated ip::nd::tests::a_message_parses_back",
-    "never_panics": "ipgated ip::nd::tests::any_bytes_are_a_message_or_are_refused"
+    "round_trip": "ipgated::bin/ipgated ip::nd::tests::a_message_parses_back",
+    "never_panics": "ipgated::bin/ipgated ip::nd::tests::any_bytes_are_a_message_or_are_refused"
   },
   "urf/src/netrom/codec/frame.rs::Frame": {
     "round_trip": "urf netrom::codec::property_tests::a_frame_parses_back",
@@ -384,8 +384,8 @@
     "never_panics": "urf arp::tests::any_octets_parse_or_are_refused"
   },
   "ipgated/src/arp.rs::encode_arngll": {
-    "round_trip": "ipgated arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
-    "never_panics": "ipgated arp::tests::arngll_form::no_input_panics"
+    "round_trip": "ipgated::bin/ipgated arp::tests::arngll_form::a_packet_parses_to_what_encoded_it",
+    "never_panics": "ipgated::bin/ipgated arp::tests::arngll_form::no_input_panics"
   },
   "urf/src/arp.rs::parse": {
     "covered_by": "urf/src/arp.rs::encode"
