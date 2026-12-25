@@ -43,7 +43,7 @@ stationd starts `telnet` or `ssh` for the connection and says which
 service the port is for ([handlers](handlers.md)), and that program logs
 the caller in and starts the service's program.  Which program a service
 runs is decided in one place for every caller, however they arrive
-(`internet_utils::session::Runs`).
+(`stationd_session::session::Runs`).
 
 ## 3. SQLite and several processes
 
@@ -174,7 +174,7 @@ configuration names, and keeps them and its services running
    session.  A call over the air that a program serves is handed over
    while it still rings (4.1.2), and stationd copies none of its bytes.
    A session from the Internet is spawned by `telnet`, `ssh` or `webd`,
-   with the same code (`internet_utils::session`).  It is attached as the
+   with the same code (`stationd_session::session`).  It is attached as the
    service's configuration says (4.1.1), and the program that spawned it
    copies bytes between the caller and the child.  When the caller's
    connection holds output back, the child sees a full socket.  The
@@ -204,7 +204,7 @@ configuration names, and keeps them and its services running
 An interactive session from the Internet is relayed by `telnet`, `ssh` or
 `webd`, and this section calls whichever it is the relaying program.  It
 runs `urf-term` on the session, with the same code in all three
-(`internet_utils::session`).  The program it started for the session
+(`stationd_session::session`).  The program it started for the session
 controls that discipline through an explicit interface, the analogue of
 termios.  In such a session ubbnode reads lines in cooked mode and bytes
 in raw mode from the relaying program's discipline, and changes modes
@@ -334,7 +334,7 @@ their own blocks in the station configuration.  They run the ubbnode that
 is beside the program starting it, as `ubbnode node`, `ubbnode bbs`,
 `ubbnode chat`, `ubbnode convers` or `ubbnode abtp`.  A gateway is
 `ubbnode gateway NAME`.  A `spawn` block names any other program.
-`internet_utils::session::Runs` makes this choice for stationd's router,
+`stationd_session::session::Runs` makes this choice for stationd's router,
 `telnet`, `ssh` and `webd`.
 
 **Lifetime.**  `Tty` exists from the spawn to the end of the session.
@@ -395,7 +395,7 @@ later, and not that they are not allowed, which nobody has said.  The log
 has one warning, with the caller and the reason.
 
 `telnet` and `ssh` ask the same question before they connect a caller.
-The question is therefore in `internet_utils::session::Refusal`, beside
+The question is therefore in `stationd_session::session::Refusal`, beside
 the code that starts programs for both.  A login has questions of its own,
 which differ between the two protocols and are in the code of each:
 `telnet` asks whether the callsign has to be proved, and `ssh` which keys
@@ -543,7 +543,11 @@ TTY-Link's socket (4.8), and ubbnode and `webd` ask stationd directly.
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That
 includes an entry of the heard list and the client that asks for the
-list, which `webd` uses too (`urf::stationd::heard`).  The
+list, which `webd` uses too (`urf::stationd::heard`).  The code that
+runs the program of a session is in a library in stationd's directory,
+`stationd-session` (`stationd/session`), because `telnet`, `ssh`, `webd`
+and `term` start such programs too.  ubbnode takes from it the terminal
+of a call that is handed over and the client of `Tty`.  The
 types of a message and its parts are in a library of their own,
 `urf-mail`, and the FBB, B1/B2, ABTP and DIDADIT protocols are in
 another, `urf-forward`.  What only stationd uses is in stationd: the partners'
@@ -658,12 +662,12 @@ every program of the station that sets or reads them uses.
 | Piece | Where |
 |---|---|
 | the telnet and SSH protocols and login | `telnet` (`telnet/`) and `ssh` (`ssh/`), which stationd starts for each connection |
-| what a caller who logged in there is connected to | `internet_utils::answering`; which program a service runs is `internet_utils::session::Runs`, which the router and `webd` ask too |
+| what a caller who logged in there is connected to | `stationd_session::answering`; which program a service runs is `stationd_session::session::Runs`, which the router and `webd` ask too |
 | routing of calls over the air | stationd's router (`stationd/src/router.rs`); ubbnode has none |
-| starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `internet_utils::session` |
+| starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `stationd_session::session` |
 | `urf-term` | in `telnet`, `ssh` and `webd`, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it; in stationd, for each party on TTY-Link |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
-| attaching a program to a socket or PTY | `stationd_session::{program, pty}`, which `internet_utils::session` and `term` share |
+| attaching a program to a socket or PTY | `stationd_session::{program, pty}`, which `stationd_session::session` and `term` share |
 | the Internet mail gateway (`isp/`) | stationd, in-process |
 | SMTP, POP3, IMAP, NNTP, FTP, the relay port and finger (`smtp/`, `pop3/`, `imap/`, `nntp/`, `ftp/`, `relay/`, `finger/`) | programs that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web server (`webd/`) | a service; stationd's side, which passes it each connection, is `stationd/src/web.rs` |
@@ -671,7 +675,7 @@ every program of the station that sets or reads them uses.
 | SFTP (`sftp/`) | a program that `ssh` starts for each SFTP channel, with the messages from `messagesd` |
 | chat and CONVERS | the conferences, their links and wire formats in `chatd` (`chatd/`); its client `chatd/client`; the user's side in ubbnode's modes |
 | identities, profiles and White Pages | `userd` (`userd/`), and its client `userd/client`; the White Pages messages are in `messagesd/src/wp/` |
-| who is connected | `userd`; the side of the program that runs a session is `internet-utils/src/session/listing.rs` |
+| who is connected | `userd`; the side of the program that runs a session is `stationd/session/src/session/listing.rs` |
 | the message store, routing, filters, housekeeping and the forwarding queue | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
@@ -753,7 +757,7 @@ been refused, and from then on both streams carry only bytes.  The line
 discipline toward each party is in stationd, so what `telnet` and `ssh`
 carry is what the terminal sends and what it shows.  Either side ends the
 talk by ending its stream.  The two programs use
-`internet_utils::ttylink`, and stationd's side is
+`stationd_session::ttylink`, and stationd's side is
 `stationd/src/ttylink/socket.rs`.
 
 Whoever can open the socket is believed about who the party is.  The

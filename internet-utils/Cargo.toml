@@ -26,19 +26,14 @@ rcgen.workspace = true
 rustix = { workspace = true, features = ["net", "stdio"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
-station-api.workspace = true
-stationd-session.workspace = true
 strum.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-stream.workspace = true
 tokio-util.workspace = true
-tonic.workspace = true
 urf.workspace = true
 urf-config.workspace = true
 urf-mail.workspace = true
-urf-term.workspace = true
 userd-client.workspace = true
 winnow.workspace = true
 
@@ -46,9 +41,12 @@ winnow.workspace = true
 async-trait.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
+station-api.workspace = true
+stationd-session.workspace = true
 tempfile.workspace = true
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
+tonic.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
 urf-mail = { workspace = true, features = ["test-util"] }

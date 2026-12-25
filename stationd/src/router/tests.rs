@@ -64,7 +64,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
     let server = Server::new(
         config_path.to_owned(),
         sessions.clone(),
-        internet_utils::station_socket::Directory::default(),
+        stationd_session::station_socket::Directory::default(),
         Duration::from_secs(1),
     );
     let settings = Settings {

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use internet_utils::session::internet_terminal;
+use stationd_session::session::internet_terminal;
 use stationd_session::tty::{Attachment, Terminal, attach};
 use urf::circuit::Circuit;
 use urf::station;

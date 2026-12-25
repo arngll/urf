@@ -165,7 +165,7 @@ async fn the_program_is_given_the_client_that_stationd_is_to_packetd() {
         path: script(dir.path(), &body),
         station: id("N7LEM"),
         mail: &mail,
-        directory: internet_utils::station_socket::Directory::default(),
+        directory: stationd_session::station_socket::Directory::default(),
         packet,
         telemetry: &TelemetryConfig::default(),
         longest: LONGEST,

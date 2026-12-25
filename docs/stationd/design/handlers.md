@@ -188,9 +188,9 @@ caller opens is a slot and not a session.  The types of both stanzas, with
 the code that writes them and the code that reads them back, are in
 `urf_config::listener`.
 
-What a service runs is decided by `internet_utils::session::Runs`, which
+What a service runs is decided by `stationd_session::session::Runs`, which
 stationd's router and `webd` ask as well.  What `telnet` and `ssh` do
-alike once they have a caller is in `internet_utils::answering`.  It
+alike once they have a caller is in `stationd_session::answering`.  It
 turns a barred caller away, starts the program or connects the caller to
 TTY-Link, and ends the program when the handler is told to stop.
 

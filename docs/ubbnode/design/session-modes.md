@@ -307,7 +307,7 @@ delivered.
 
 The station runs one ubbnode process per session, and the initial mode
 follows from the service the caller reached
-(`internet_utils::session::Runs`).  The program that starts ubbnode passes
+(`stationd_session::session::Runs`).  The program that starts ubbnode passes
 the mode as the program's argument (`ubbnode/src/program.rs`), which becomes
 the session's first `Next`:
 

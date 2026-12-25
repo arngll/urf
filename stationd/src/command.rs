@@ -5,8 +5,8 @@ use std::path::Path;
 use tokio::process::{Child, Command};
 use tokio_util::sync::DropGuard;
 
-use internet_utils::programs;
-use internet_utils::station_socket::Directory;
+use stationd_session::programs;
+use stationd_session::station_socket::Directory;
 use urf::telemetry::TelemetryConfig;
 
 use crate::station_socket;

@@ -112,6 +112,8 @@ The workspace's crates, from the bottom:
   modem, `axinetd`, packetd and the services, calls the forwarding
   partners, starts a program for each connection from the Internet, and
   hosts the beacons and the slots of the ttylink operator port.
+  `stationd/session` is the library that runs the program of a session,
+  which stationd shares with the other programs that start one.
 * `webd`: the web server: the status and administration pages, webmail
   and the web terminal.  stationd starts it and passes it each HTTP
   connection.

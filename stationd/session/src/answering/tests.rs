@@ -8,7 +8,6 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::*;
-use crate::handler::Protocol as Named;
 use urf::circuit::pair;
 use urf::circuit::{Close, Received};
 use urf::dial;
@@ -70,22 +69,16 @@ fn station_with(userd: impl FnOnce(&Path) -> Option<Listening>) -> Station {
     let path = dir.path().join("userd.sock");
     let userd = userd(&path);
     let address = dial::Address::Unix(path);
-    let given = Given {
-        protocol: Named::Telnet,
-        station: id("N7LEM"),
-        remote: "192.0.2.7:4711".parse().unwrap(),
-        local: "127.0.0.1:8010".parse().unwrap(),
-        config: dir.path().join("station.kdl"),
-        stanza: String::new(),
-        tls: None,
-    };
+    let config_path = dir.path().join("station.kdl");
+    let remote = "192.0.2.7:4711".parse().unwrap();
     let config = urf_config::parse_kdl_station_config(SERVICES).unwrap().into_config();
     let directory = [(lookup::Service::Userd, address.clone())].into_iter().collect();
     let stop = CancellationToken::new();
     let programs = dir.path().to_owned();
     Station {
         users: userd_client::Client::at(&address),
-        answering: Answering::new(&config, &given, directory, programs, stop.clone()).unwrap(),
+        answering: Answering::new(&config, &config_path, remote, directory, programs, stop.clone())
+            .unwrap(),
         stop,
         _userd: userd,
         _dir: dir,

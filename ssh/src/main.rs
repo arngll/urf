@@ -2,8 +2,8 @@
 
 use anyhow::Context as _;
 
-use internet_utils::answering::Answering;
 use internet_utils::handler::Handler;
+use stationd_session::answering::Answering;
 use urf_config::listener;
 
 #[tokio::main]
@@ -15,7 +15,8 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot load the host key {}", host_key.display()))?;
     let given = handler.given.clone();
     let stop = handler.stop.clone();
-    let answering = Answering::found(&given, &handler.station.lookup(), stop.clone()).await?;
+    let lookup = handler.station.lookup();
+    let answering = Answering::found(&given.config, given.remote, &lookup, stop.clone()).await?;
     handler
         .serve_until_stopped(|opened| {
             urf_ssh::serve(opened.into_connection(), key, given, serves, answering, stop)

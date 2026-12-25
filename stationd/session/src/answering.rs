@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: ISC
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::handler::Given;
 use crate::programs;
 use crate::session::{Caller, Program, Refusal, Runs, Server, internet_terminal};
 use crate::station_socket::Directory;
+use crate::tty::Terminal;
 use crate::ttylink::{self, Attached, Party};
-use stationd_session::tty::Terminal;
 use urf::circuit::Circuit;
 use urf::circuit::Size;
 use urf::station;
@@ -64,19 +63,20 @@ pub struct Answering {
 
 impl Answering {
     pub async fn found(
-        given: &Given,
+        config_path: &Path,
+        remote: SocketAddr,
         lookup: &Lookup,
         stop: CancellationToken,
     ) -> Result<Self, Error> {
-        let config =
-            urf_config::load(&given.config).map_err(|e| Error::Config(format!("{e:#}")))?;
+        let config = urf_config::load(config_path).map_err(|e| Error::Config(format!("{e:#}")))?;
         let directory = Directory::found_by(lookup).await?;
-        Self::new(&config, given, directory, programs::directory()?, stop)
+        Self::new(&config, config_path, remote, directory, programs::directory()?, stop)
     }
 
     pub fn new(
         config: &Config,
-        given: &Given,
+        config_path: &Path,
+        remote: SocketAddr,
         directory: Directory,
         programs: PathBuf,
         stop: CancellationToken,
@@ -84,9 +84,9 @@ impl Answering {
         let userd = directory.get(lookup::Service::Userd).ok_or(Error::NoUserd)?;
         let auth = userd_client::Client::at(userd).auth;
         let sessions = Sessions::at(userd);
-        let server = Server::new(given.config.clone(), sessions, directory.clone(), GRACE);
+        let server = Server::new(config_path.to_owned(), sessions, directory.clone(), GRACE);
         Ok(Self {
-            remote: given.remote,
+            remote,
             destinations: Destinations::from_config(config)?,
             auth,
             directory,

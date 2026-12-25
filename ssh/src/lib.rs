@@ -11,8 +11,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
+use stationd_session::answering::{Answering, Visitor};
 use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
 use urf::station;
 use urf::store::StoreError;

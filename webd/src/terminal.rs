@@ -20,7 +20,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{Html, html};
 
-use internet_utils::session::{self, Caller, Server};
+use stationd_session::session::{self, Caller, Server};
 use stationd_session::tty::Terminal;
 use urf::station;
 use urf::transport::{Address, Protocol};

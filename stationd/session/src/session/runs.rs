@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::Program;
-use stationd_session::tty::Terminal;
+use crate::tty::Terminal;
 use urf_config::destinations::Service;
 use urf_config::services::Attach;
 use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode};

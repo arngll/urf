@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use internet_utils::session::Server;
-use internet_utils::station_socket::Directory;
+use stationd_session::session::Server;
+use stationd_session::station_socket::Directory;
 
 use crate::terminal::Node;
 use crate::{HttpState, Station};

@@ -2,8 +2,8 @@
 
 use anyhow::Context as _;
 
-use internet_utils::answering::Answering;
 use internet_utils::handler::Handler;
+use stationd_session::answering::Answering;
 use urf_config::listener;
 use urf_telnet::server;
 
@@ -14,7 +14,8 @@ async fn main() -> anyhow::Result<()> {
     let settings = listener::Telnet::parse(&handler.settings)?;
     let given = handler.given.clone();
     let stop = handler.stop.clone();
-    let answering = Answering::found(&given, &handler.station.lookup(), stop.clone()).await?;
+    let lookup = handler.station.lookup();
+    let answering = Answering::found(&given.config, given.remote, &lookup, stop.clone()).await?;
     handler
         .serve_until_stopped(|opened| async move {
             server::serve(opened.into_connection(), &given, &settings, &answering, &stop).await

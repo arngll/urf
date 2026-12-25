@@ -18,6 +18,7 @@ anyhow.workspace = true
 internet-utils.workspace = true
 log.workspace = true
 russh.workspace = true
+stationd-session.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true

@@ -11,8 +11,8 @@ use station_api::v1::tty_link_server::{TtyLink, TtyLinkServer};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::{Call, Port};
-use internet_utils::session::internet_terminal;
-use internet_utils::ttylink::Party;
+use stationd_session::session::internet_terminal;
+use stationd_session::ttylink::Party;
 use urf::circuit::{Circuit, Reader, Received, Sender, Terminal, pair};
 use urf::packet::wire::Malformed;
 use urf::service::well_formed;

@@ -4,7 +4,7 @@ use messagesd_client::message::Requester;
 use station_api::v1::lookup_server::LookupServer;
 
 use super::*;
-use crate::station_socket::Directory;
+use stationd_session::station_socket::Directory;
 use urf::dial::Address;
 use urf::station::testing::who;
 use urf::stationd::testing::station_socket;

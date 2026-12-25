@@ -11,7 +11,7 @@ use tonic::transport::Server;
 use tonic::transport::server::Router;
 use tonic::{Request, Response, Status};
 
-use internet_utils::station_socket::{Directory, serve};
+use stationd_session::station_socket::{Directory, serve};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Station {

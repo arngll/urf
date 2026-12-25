@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use internet_utils::station_socket::Directory;
+use stationd_session::station_socket::Directory;
 use urf::monitor::wire::Event;
 use urf::station;
 

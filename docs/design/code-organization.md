@@ -320,6 +320,12 @@ What the programs share is in libraries, each with one subject:
 - What the Internet protocol programs share (message headers, the line
   reader and writer, TLS and serving), in a crate called
   `internet-utils` or something like it.
+- `stationd-session`, at `stationd/session`, has the code that runs the
+  program of a session: which program a service runs, starting it,
+  attaching it to the caller's circuit, and serving its station socket.
+  stationd, `telnet`, `ssh`, `webd` and `term` start such programs, and
+  no program may depend on another, so the code is in a library in
+  stationd's directory.
 - The forwarding protocols (FBB, ABTP, the forward session's state
   machine), shared by `ubbnode` and `rfmsgsfwd`.
 - A client for each service's interface.

@@ -5,8 +5,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use stationd_session::station_socket::tty::{self as station_tty, Delivered, Written};
-use stationd_session::tty::{Attachment, Terminal, attach};
+use crate::station_socket::tty::{self as station_tty, Delivered, Written};
+use crate::tty::{Attachment, Terminal, attach};
 use urf::circuit::Circuit;
 use urf_term::{Applied, Change, Read, TtyReader, TtyWriter};
 

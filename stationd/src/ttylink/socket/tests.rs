@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use internet_utils::ttylink::attach;
 use station_api::v1;
+use stationd_session::ttylink::attach;
 use tonic::Code;
 
 use super::super::tests::{End, id, port};

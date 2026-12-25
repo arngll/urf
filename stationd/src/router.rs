@@ -8,8 +8,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use chatd_client::conference::{Conference, Conferences};
-use internet_utils::session::{Caller, Program, Refusal, Runs, Server};
 use stationd::supervisor::Passer;
+use stationd_session::session::{Caller, Program, Refusal, Runs, Server};
 use stationd_session::tty::Terminal;
 use urf::circuit::Circuit;
 use urf::session::Ringing;

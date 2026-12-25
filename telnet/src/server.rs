@@ -13,8 +13,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
 
 use crate::codec::{self, TelnetStream};
-use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
+use stationd_session::answering::{Answering, Visitor};
 use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::station;
 use urf::transport::Protocol;

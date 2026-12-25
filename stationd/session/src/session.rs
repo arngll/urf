@@ -10,11 +10,11 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::program::{Attached, Attachment, End};
 use crate::programs;
+use crate::pty;
 use crate::station_socket::Directory;
-use stationd_session::program::{Attached, Attachment, End};
-use stationd_session::pty;
-use stationd_session::tty::Terminal;
+use crate::tty::Terminal;
 use urf::circuit::{Circuit, Pumped};
 use urf::port;
 use urf::session::Ringing;
@@ -216,9 +216,7 @@ impl Server {
         let running = self.running(&program, &caller, &child, listing, None, station).await;
         let ended = tokio::select! {
             ended = child.wait() => ended,
-            () = self.ending.cancelled() => {
-                stationd_session::child::terminate(&mut child, self.grace).await
-            }
+            () = self.ending.cancelled() => crate::child::terminate(&mut child, self.grace).await,
         };
         if let Err(e) = ended {
             log::warn!("{}: waiting for pid {}: {e}", program.service, running.pid);
@@ -327,10 +325,10 @@ impl Server {
         tokio::select! {
             _ = child.wait() => {}
             () = hung_up.cancelled() => {
-                let _ = stationd_session::child::wait_then_terminate(child, self.grace).await;
+                let _ = crate::child::wait_then_terminate(child, self.grace).await;
             }
             () = self.ending.cancelled() => {
-                let _ = stationd_session::child::terminate(child, self.grace).await;
+                let _ = crate::child::terminate(child, self.grace).await;
             }
         }
         if tokio::time::timeout(self.grace, &mut done).await.is_err() {

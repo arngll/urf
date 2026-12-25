@@ -211,7 +211,7 @@ station configures: every `address` entry claims a callsign or an alias for its
 service.  `Destinations::service_for` returns the service the caller
 reached: the BBS, chat or a spawn service.  If no service claimed the
 callsign, it returns the node, so a caller always reaches something.
-`internet_utils::session::Runs` then says which program serves the
+`stationd_session::session::Runs` then says which program serves the
 session.
 
 Matching follows LinBPQ.  A service's own callsign matches exactly, SSID

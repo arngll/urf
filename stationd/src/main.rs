@@ -19,14 +19,14 @@ use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
 use chatd_client::conference::Conferences;
-use internet_utils::session::Server;
-use internet_utils::station_socket::Directory;
 use stationd::handlers::Handlers;
 use stationd::listening::Listening;
 use stationd::shutdown::{self, Shutdown};
 use stationd::sockets::Locked;
 use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
+use stationd_session::session::Server;
+use stationd_session::station_socket::Directory;
 use urf::dial::Address;
 use urf::port_file::Listeners;
 use urf::stationd::lookup::Service;
@@ -56,7 +56,7 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
 }
 
 fn programs() -> anyhow::Result<PathBuf> {
-    internet_utils::programs::directory().context("cannot find stationd's own program")
+    stationd_session::programs::directory().context("cannot find stationd's own program")
 }
 
 fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {

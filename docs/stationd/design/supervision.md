@@ -83,8 +83,8 @@ program it was set for.  If stationd was itself started with such a
 variable, it does not pass it on to a service, to lsockemud, to a
 program with its own configuration, to a handler or to `rfmsgsfwd`.
 `stationd::command` makes the command for all of them.  Nor is it passed
-on to the program of a session, which `internet_utils::session` starts.
-Both begin with `internet_utils::programs::command`, which removes these
+on to the program of a session, which `stationd_session::session` starts.
+Both begin with `stationd_session::programs::command`, which removes these
 variables.
 
 lsockemud is given descriptor 3, its block and its logging, and no other
@@ -378,7 +378,7 @@ for, stationd refuses the request and the refusal says so.  A program
 can tell that apart from a service that is running and does not answer.
 
 A program asks through `urf::stationd::Socket::lookup`.  stationd's side
-is `internet_utils::station_socket::Directory`, which is filled in once,
+is `stationd_session::station_socket::Directory`, which is filled in once,
 before any program is started, because a service's address does not
 change while stationd runs.  A program that needs several services, or
 serves station sockets of its own, asks for all of them with
