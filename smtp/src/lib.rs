@@ -34,7 +34,11 @@ pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
     /// Verify credentials with the server wiring layer.
-    VerifyAuth { operator: station::Callsign, password: String },
+    VerifyAuth {
+        operator: station::Callsign,
+        password: String,
+    },
+    RefuseAuth,
     /// Store a complete message.
     StoreMessage {
         from: station::Callsign,
@@ -249,10 +253,10 @@ impl Session {
         };
 
         let Ok(operator) = station::Callsign::new(username) else {
-            return vec![Response::Reply("535 Authentication failed".into())];
+            return vec![Response::RefuseAuth];
         };
         if password.is_empty() {
-            return vec![Response::Reply("535 Authentication failed".into())];
+            return vec![Response::RefuseAuth];
         }
 
         // Return VerifyAuth for the server wiring layer to check credentials.
@@ -339,11 +343,15 @@ use urf_mail::message;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
-use userd_client::auth;
-use userd_client::{Unanswered, unless_answered};
+use userd_client::auth::{self, FailedLogins};
+use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")
+}
+
+fn too_many_failed(node_id: &station::Id) -> String {
+    format!("421 {node_id} Too many failed logins, closing transmission channel")
 }
 
 pub async fn serve<S>(
@@ -363,6 +371,7 @@ where
         node_id,
         forward,
         clock: urf::time::Clock::system(),
+        failed_logins: FailedLogins::default(),
     };
 
     let greeting = conn.session.on_connect();
@@ -386,6 +395,7 @@ struct Connection<'a, S> {
     node_id: &'a station::Id,
     forward: Option<&'a messagesd_client::forward::Handle>,
     clock: urf::time::Clock,
+    failed_logins: FailedLogins,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -397,16 +407,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
                     let login = self.auth.log_in("SMTP", operator, password);
-                    let proved = match unless_answered(*operator, login).await {
-                        Ok(Ok(_)) => Some(operator),
-                        Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => None,
+                    match unless_answered(*operator, login).await {
+                        Ok(Ok(_)) => {
+                            self.lines.line(self.session.confirm_auth(Some(operator))).await?;
+                        }
+                        Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
+                            return self.refuse_login().await;
+                        }
                         Err(Unanswered) => {
                             self.lines.line(&unavailable(self.node_id)).await?;
                             return Ok(ControlFlow::Break(()));
                         }
-                    };
-                    self.lines.line(self.session.confirm_auth(proved)).await?;
+                    }
                 }
+                Response::RefuseAuth => return self.refuse_login().await,
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let Some(fwd) = self.forward else {
@@ -443,6 +457,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             }
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    async fn refuse_login(&mut self) -> Result<ControlFlow<()>, Error> {
+        let next = delay_refusal(&mut self.failed_logins).await;
+        if next.is_break() {
+            self.lines.line(&too_many_failed(self.node_id)).await?;
+        } else {
+            self.lines.line(self.session.confirm_auth(None)).await?;
+        }
+        Ok(next)
     }
 }
 

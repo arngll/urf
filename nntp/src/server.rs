@@ -13,8 +13,8 @@ use urf_mail::message;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::message::Requester;
-use userd_client::auth;
-use userd_client::{Unanswered, unless_answered};
+use userd_client::auth::{self, FailedLogins};
+use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 use super::article;
 use super::groups::{self, Group, GroupInfo};
@@ -22,6 +22,7 @@ use super::session::{Article, ArticleParts, GroupList, Listing, Posting, Respons
 use super::wildmat::Wildmat;
 
 pub const UNAVAILABLE: &str = "400 Service not available";
+const TOO_MANY_FAILED: &str = "400 Too many failed logins";
 
 pub async fn serve<S>(
     stream: S,
@@ -42,6 +43,7 @@ where
         messages,
         forward,
         requester: Requester::Anonymous,
+        failed_logins: FailedLogins::default(),
     };
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
@@ -66,6 +68,7 @@ struct Connection<'a, S> {
     messages: &'a messagesd_client::message::Handle,
     forward: Option<&'a messagesd_client::forward::Handle>,
     requester: Requester,
+    failed_logins: FailedLogins,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -125,7 +128,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 self.requester = Requester::logged_in(*operator, login.sysop);
                 Some(operator)
             }
-            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => None,
+            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
+                if delay_refusal(&mut self.failed_logins).await.is_break() {
+                    self.line(TOO_MANY_FAILED).await?;
+                    return Ok(ControlFlow::Break(()));
+                }
+                None
+            }
             Err(Unanswered) => {
                 self.line(UNAVAILABLE).await?;
                 return Ok(ControlFlow::Break(()));

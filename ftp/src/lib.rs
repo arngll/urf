@@ -31,7 +31,7 @@ use libunftp::{Server, ServerBuilder};
 use rand::seq::IteratorRandom;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpSocket, TcpStream};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::{Mutex, mpsc};
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use unftp_core::auth::{
@@ -48,8 +48,8 @@ use urf::station;
 use urf_config::PortRange;
 
 use internet_utils::tls::TlsState;
-use userd_client::auth;
-use userd_client::{Unanswered, unless_answered};
+use userd_client::auth::{self, FailedLogins};
+use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 const BACKLOG: i32 = 1;
 
@@ -80,7 +80,15 @@ impl UserDetail for User {}
 /// Authenticates FTP users against the station's auth service.
 pub(crate) struct Auth {
     auth: auth::AuthService,
-    away: CancellationToken,
+    failed_logins: Mutex<FailedLogins>,
+    farewell: mpsc::Sender<&'static str>,
+}
+
+impl Auth {
+    async fn close_with(&self, farewell: &'static str) -> Result<Principal, AuthenticationError> {
+        let _ = self.farewell.send(farewell).await;
+        std::future::pending().await
+    }
 }
 
 impl Debug for Auth {
@@ -97,19 +105,24 @@ impl Authenticator for Auth {
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
-        let Ok(operator) = urf::station::Callsign::new(username) else {
-            return Err(AuthenticationError::BadUser);
+        let mut failed_logins = self.failed_logins.lock().await;
+        let refusal = match urf::station::Callsign::new(username) {
+            Ok(operator) => {
+                let login = self.auth.log_in("FTP", &operator, password);
+                match unless_answered(operator, login).await {
+                    Ok(Ok(_)) => return Ok(Principal { username: username.to_ascii_uppercase() }),
+                    Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
+                        AuthenticationError::BadPassword
+                    }
+                    Err(Unanswered) => return self.close_with(UNAVAILABLE).await,
+                }
+            }
+            Err(_) => AuthenticationError::BadUser,
         };
-        match unless_answered(operator, self.auth.log_in("FTP", &operator, password)).await {
-            Ok(Ok(_)) => Ok(Principal { username: username.to_ascii_uppercase() }),
-            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                Err(AuthenticationError::BadPassword)
-            }
-            Err(Unanswered) => {
-                self.away.cancel();
-                std::future::pending().await
-            }
+        if delay_refusal(&mut failed_logins).await.is_break() {
+            return self.close_with(TOO_MANY_FAILED).await;
         }
+        Err(refusal)
     }
 }
 
@@ -350,6 +363,7 @@ impl StorageBackend<User> for Storage {
 // ── Server ───────────────────────────────────────────────────────
 
 pub const UNAVAILABLE: &str = "421 Service not available, closing control connection.";
+const TOO_MANY_FAILED: &str = "421 Too many failed logins, closing control connection.";
 
 pub async fn serve(
     stream: TcpStream,
@@ -360,13 +374,13 @@ pub async fn serve(
     messages: message::Handle,
 ) -> Result<(), io::Error> {
     let transfers = TaskTracker::new();
-    let away = CancellationToken::new();
+    let (farewell, mut closing) = mpsc::channel(1);
     let client = duplicate(&stream)?;
-    let auth = Auth { auth, away: away.clone() };
+    let auth = Auth { auth, failed_logins: Mutex::default(), farewell };
     let server = server(messages, node_id, auth, passive_ports, tls, transfers.clone())?;
     let served = tokio::select! {
         served = server.service(stream) => served.map_err(|e| io::Error::other(e.to_string())),
-        () = away.cancelled() => return hang_up(client, tls).await,
+        Some(farewell) = closing.recv() => return hang_up(client, tls, farewell).await,
     };
     drop(client);
     transfers.close();
@@ -379,10 +393,10 @@ fn duplicate(stream: &TcpStream) -> io::Result<TcpStream> {
     TcpStream::from_std(duplicate.into())
 }
 
-async fn hang_up(mut client: TcpStream, tls: Option<&TlsState>) -> io::Result<()> {
+async fn hang_up(mut client: TcpStream, tls: Option<&TlsState>, farewell: &str) -> io::Result<()> {
     match tls {
         Some(_) => client.shutdown().await,
-        None => services::turn_away(client, UNAVAILABLE).await,
+        None => services::turn_away(client, farewell).await,
     }
 }
 

@@ -260,6 +260,20 @@ hangs up.  `ssh` waits as long for the check of a password or a key, and
 then refuses it as it refuses a wrong one
 ([users](../../userd/design/users.md), "When userd does not answer").
 
+A connection gets ten tries at a login, and waits longer for the answer
+to each one after the third
+([users](../../userd/design/users.md), "Failed logins").  The tenth failure
+closes the connection, and each protocol has its own way to say so.  POP3
+lets a server close the connection after it refuses a login, so `pop3`
+sends the same `-ERR` as before and closes.  `imap` answers the command
+with `NO` and then sends `* BYE Too many failed logins`.  The others have a
+reply that says the server is closing the connection, and send it in place
+of the refusal: `421` in SMTP and FTP, and `400` in NNTP.  `ftp` writes the
+`421` in the way described above, so a client that uses TLS sees only that
+the connection closes.  The FTP library starts a check for each `PASS`
+without waiting for the one before, so `ftp` makes the checks take turns,
+and a client that sends several at once gains nothing.
+
 Once a caller has logged in and is about to be connected, `telnet` and
 `ssh` ask whether the caller is barred, with the same code as stationd's
 router

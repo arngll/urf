@@ -35,8 +35,8 @@ use urf_mail::message::{self, Area};
 
 use internet_utils::serve;
 use messagesd_client::message::KillResult;
-use userd_client::auth;
-use userd_client::{Unanswered, unless_answered};
+use userd_client::auth::{self, FailedLogins};
+use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
@@ -71,6 +71,7 @@ pub async fn serve(
         auth,
         node_id,
         messages,
+        failed_logins: FailedLogins::default(),
     };
 
     // Drive the protocol until greeting is sent.
@@ -127,6 +128,7 @@ struct Connection<'a> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
+    failed_logins: FailedLogins,
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;
@@ -259,8 +261,7 @@ impl Connection<'_> {
         let pass = std::str::from_utf8(password).unwrap_or("");
         let Ok(operator) = station::Callsign::new(user) else {
             log::info!("IMAP: auth failed for {user}");
-            enqueue_no(&mut self.server, tag, "LOGIN failed");
-            return ControlFlow::Continue(());
+            return self.refuse_login(tag).await;
         };
         match unless_answered(operator, self.auth.log_in("IMAP", &operator, pass)).await {
             Ok(Ok(login)) => {
@@ -268,7 +269,7 @@ impl Connection<'_> {
                 enqueue_ok(&mut self.server, tag, "LOGIN completed");
             }
             Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                enqueue_no(&mut self.server, tag, "LOGIN failed");
+                return self.refuse_login(tag).await;
             }
             Err(Unanswered) => {
                 let bye = Status::bye(None, "Service not available").unwrap();
@@ -276,6 +277,15 @@ impl Connection<'_> {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    async fn refuse_login(&mut self, tag: Tag) -> ControlFlow<ResponseHandle> {
+        let next = delay_refusal(&mut self.failed_logins).await;
+        enqueue_no(&mut self.server, tag, "LOGIN failed");
+        next.map_break(|()| {
+            let bye = Status::bye(None, "Too many failed logins").unwrap();
+            self.server.enqueue_status(bye)
+        })
     }
 
     async fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
