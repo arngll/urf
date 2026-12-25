@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use twaudio::backend::{BackendError, Channels, DeviceInfo, StreamConfig};
+use twaudio::backend::{AudioInput, AudioOutput, BackendError, Channels, DeviceInfo, StreamConfig};
 
 use super::*;
 

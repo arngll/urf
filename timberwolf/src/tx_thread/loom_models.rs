@@ -95,7 +95,7 @@ fn transmitter(
         dcd_muted: Arc::clone(dcd_muted),
         clock: Box::new(Clock { start: Instant::now(), elapsed: Duration::ZERO }),
         draw: Box::new(|| 0),
-        audio: Box::new(Speaker),
+        output: Output::new(Box::new(Speaker)),
         ptt: Box::new(radio.clone()),
         ptt_active: Arc::clone(ptt_active),
         stop: Stop::default(),

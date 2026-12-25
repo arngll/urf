@@ -359,11 +359,15 @@ mod tests {
     mod quadrants;
     mod shared;
     mod silence;
+    mod stall;
     mod stereo;
     mod timestamps;
     mod viterbi;
 
     use super::*;
+    use crate::card::AudioStreams;
+    use crate::clock::SystemClock;
+    use twaudio::backend::AudioInput;
 
     const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
 
@@ -463,6 +467,17 @@ mod tests {
         assert!(Arc::ptr_eq(&received1, &received2));
     }
 
+    fn card(input: impl AudioInput) -> Card {
+        let mut streams = Some(AudioStreams {
+            output: Box::new(twaudio::backend::loopback_pair(1).0),
+            input: Box::new(input),
+        });
+        Card::open("test", "hw:1,0", std::time::Instant::now(), move || {
+            streams.take().ok_or_else(|| anyhow::anyhow!("the card is gone"))
+        })
+        .unwrap()
+    }
+
     fn write_tone_between_silences(tx_out: &mut impl twaudio::backend::AudioOutput) {
         let sr = 48000.0;
         // 2s silence to settle noise floor, then 0.5s tone, then 0.5s silence.
@@ -517,7 +532,8 @@ mod tests {
             run_reader(
                 "test-dcd",
                 MONO,
-                Box::new(rx_in),
+                card(rx_in),
+                &mut SystemClock,
                 &telem,
                 &dcd_active,
                 &dcd_tx,
@@ -525,7 +541,8 @@ mod tests {
                 &reader_shutdown,
                 50.0, // 50ms hold
                 None,
-            );
+            )
+            .unwrap();
         });
 
         let events = carrier_edges(&mut dcd_rx);
@@ -573,7 +590,8 @@ mod tests {
         run_reader(
             "test-keyed",
             MONO,
-            Box::new(Recording { samples, shutdown: shutdown.clone() }),
+            card(Recording { samples, shutdown: shutdown.clone() }),
+            &mut SystemClock,
             &Mutex::new(ChannelTelemetry::new()),
             &dcd_active,
             &dcd_tx,
@@ -581,7 +599,8 @@ mod tests {
             &shutdown,
             50.0,
             Some(Arc::new(AtomicBool::new(true))),
-        );
+        )
+        .unwrap();
 
         let mut events = Vec::new();
         while let Ok(event) = dcd_rx.try_recv() {

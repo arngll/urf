@@ -8,8 +8,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use twaudio::backend::AudioInput;
 
 use super::*;
+use crate::card::AudioStreams;
 
 // Every thread that a model checks is one that the model spawns.  Loom 0.7
 // interleaves the model's main thread with the others only after the main
@@ -30,6 +34,18 @@ impl AudioInput for Device {
         buf[0] = sample;
         self.read.fetch_add(1, Ordering::Relaxed);
         1
+    }
+}
+
+struct Clock(Instant);
+
+impl super::Clock for Clock {
+    fn now(&self) -> Instant {
+        self.0
+    }
+
+    fn sleep(&mut self, _: Duration) {
+        loom::thread::yield_now();
     }
 }
 
@@ -55,11 +71,21 @@ fn spawn_reader(
     outs: Vec<channel::Sender<Arc<[f32]>>>,
 ) -> loom::thread::JoinHandle<()> {
     let device = Device { samples: (1..=SAMPLES).map(|n| n as f32).collect(), read };
+    let mut clock = Clock(Instant::now());
+    let mut streams = Some(AudioStreams {
+        output: Box::new(twaudio::backend::loopback_pair(1).0),
+        input: Box::new(device),
+    });
     loom::thread::spawn(move || {
+        let card = Card::open("loom", "loom", clock.0, move || {
+            Ok(streams.take().expect("the card is opened once"))
+        })
+        .expect("the card");
         run_reader(
             "loom",
             StreamConfig { sample_rate: 48000, channels: Channels::Mono },
-            Box::new(device),
+            card,
+            &mut clock,
             &Mutex::new(ChannelTelemetry::new()),
             &AtomicBool::new(false),
             &broadcast::channel(1).0,
@@ -67,7 +93,8 @@ fn spawn_reader(
             &shutdown,
             50.0,
             None,
-        );
+        )
+        .expect("the reader");
     })
 }
 

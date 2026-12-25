@@ -104,7 +104,7 @@ fn send(
         dcd_muted: Arc::new(AtomicBool::new(false)),
         clock: Box::new(Clock { air: air.clone(), start: Instant::now(), dcd }),
         draw: Box::new(move || draws.next().unwrap()),
-        audio: Box::new(Output(air.clone())),
+        output: crate::card::Output::new(Box::new(Output(air.clone()))),
         ptt: Box::new(Radio(air.clone())),
         ptt_active: Arc::new(AtomicBool::new(false)),
         stop: Stop::default(),
@@ -245,6 +245,22 @@ fn a_radio_that_fails_to_key_leaves_carrier_detect_listening() {
         transmitter.play(&[0.0; 4], "keying-test"),
         TxResult::Error("PTT key: the relay is jammed".into())
     );
+    assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_transmission_whose_card_has_closed_is_refused_without_keying() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt =
+        Box::new(Observed { flag: transmitter.dcd_muted.clone(), seen: seen.clone() });
+    transmitter.output.close();
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Error("the sound card is not open".into())
+    );
+    assert_eq!(*seen.lock().unwrap(), Vec::<bool>::new());
     assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
 }
 

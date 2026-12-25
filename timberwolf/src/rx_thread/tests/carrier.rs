@@ -29,7 +29,8 @@ fn a_carrier_that_drops_and_returns_within_one_chunk_is_reported_both_times() {
     run_reader(
         "test-edges",
         MONO,
-        Box::new(Recording { samples, shutdown: shutdown.clone() }),
+        card(Recording { samples, shutdown: shutdown.clone() }),
+        &mut SystemClock,
         &Mutex::new(ChannelTelemetry::new()),
         &dcd_active,
         &dcd_tx,
@@ -37,7 +38,8 @@ fn a_carrier_that_drops_and_returns_within_one_chunk_is_reported_both_times() {
         &shutdown,
         HOLD_MS,
         None,
-    );
+    )
+    .unwrap();
     let mut edges = Vec::new();
     while let Ok(event) = dcd_rx.try_recv() {
         edges.push(event.carrier_detected);

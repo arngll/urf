@@ -211,6 +211,39 @@ mod tests {
     }
 
     #[test]
+    fn a_receiver_that_cannot_hear_is_busy_until_the_hold_expires_after_it_hears_again() {
+        let mut t = tracker();
+        assert_eq!(t.deafen(), Some(true));
+        assert!(t.is_active());
+        for _ in 0..9 {
+            assert_eq!(t.update(false), None);
+        }
+        assert_eq!(t.update(false), Some(false));
+    }
+
+    #[test]
+    fn a_receiver_that_stops_hearing_during_a_carrier_stays_busy_without_an_edge() {
+        let mut t = tracker();
+        assert_eq!(t.update(true), Some(true));
+        for _ in 0..9 {
+            assert_eq!(t.update(false), None);
+        }
+        assert_eq!(t.deafen(), None);
+        for _ in 0..9 {
+            assert_eq!(t.update(false), None);
+        }
+        assert_eq!(t.update(false), Some(false));
+    }
+
+    #[test]
+    fn a_muted_receiver_that_cannot_hear_is_busy() {
+        let mut t = tracker();
+        t.mute(true);
+        assert_eq!(t.deafen(), Some(true));
+        assert!(t.is_active());
+    }
+
+    #[test]
     fn a_carrier_heard_before_keying_holds_only_its_own_time() {
         let mut t = tracker();
         assert_eq!(t.update(true), Some(true));

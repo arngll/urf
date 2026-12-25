@@ -25,7 +25,8 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     run_reader(
         "test-stereo",
         StreamConfig { sample_rate: 48000, channels: Channels::Stereo },
-        Box::new(Recording { samples, shutdown: shutdown.clone() }),
+        card(Recording { samples, shutdown: shutdown.clone() }),
+        &mut SystemClock,
         &Mutex::new(ChannelTelemetry::new()),
         &AtomicBool::new(false),
         &dcd_tx,
@@ -33,7 +34,8 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
         &shutdown,
         50.0,
         None,
-    );
+    )
+    .unwrap();
     let mut edges = Vec::new();
     while let Ok(event) = dcd_rx.try_recv() {
         edges.push(event.carrier_detected);

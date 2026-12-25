@@ -60,7 +60,8 @@ fn a_carrier_edge_is_timed_from_the_start_of_the_daemon() {
     run_reader(
         "test-edge-time",
         MONO,
-        Box::new(Recording { samples, shutdown: shutdown.clone() }),
+        card(Recording { samples, shutdown: shutdown.clone() }),
+        &mut SystemClock,
         &Mutex::new(telemetry_a_minute_old()),
         &AtomicBool::new(false),
         &dcd_tx,
@@ -68,7 +69,8 @@ fn a_carrier_edge_is_timed_from_the_start_of_the_daemon() {
         &shutdown,
         50.0,
         None,
-    );
+    )
+    .unwrap();
 
     assert_in_the_second_minute(dcd_rx.try_recv().unwrap().timestamp_ns);
 }

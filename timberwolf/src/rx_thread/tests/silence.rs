@@ -34,7 +34,8 @@ fn read_until_shutdown(
     run_reader(
         "silence-test",
         MONO,
-        Box::new(input),
+        card(input),
+        &mut SystemClock,
         &Mutex::new(ChannelTelemetry::new()),
         &AtomicBool::new(false),
         &broadcast::channel(1).0,
@@ -42,7 +43,8 @@ fn read_until_shutdown(
         shutdown,
         50.0,
         None,
-    );
+    )
+    .unwrap();
 }
 
 #[test]

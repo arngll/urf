@@ -454,7 +454,7 @@ mod tests {
             dcd_muted: Arc::new(AtomicBool::new(false)),
             clock: Box::new(SystemClock),
             draw: Box::new(|| 0),
-            audio: Box::new(audio),
+            output: Output::new(Box::new(audio)),
             ptt: Box::new(crate::ptt::NoOpPtt),
             ptt_active: Arc::new(AtomicBool::new(false)),
             stop: Stop::default(),

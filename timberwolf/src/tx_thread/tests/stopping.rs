@@ -87,12 +87,16 @@ fn stop_with_queued(
     carrier: bool,
     framings: &[config::Framing],
 ) -> Stopped {
+    let transmitter = on_a_clear_channel(audio);
+    transmitter.dcd.store(carrier, Ordering::Relaxed);
+    stop_with_queued_on(transmitter, framings)
+}
+
+fn stop_with_queued_on(mut transmitter: Transmitter, framings: &[config::Framing]) -> Stopped {
     let (requests, receiver) = mpsc::channel();
     let responses: Vec<_> = framings.iter().map(|&framing| queue(&requests, framing)).collect();
     let keyings = Arc::new(AtomicUsize::new(0));
     let start = Instant::now();
-    let mut transmitter = on_a_clear_channel(audio);
-    transmitter.dcd.store(carrier, Ordering::Relaxed);
     transmitter.clock = Box::new(Clock { start, elapsed: Duration::ZERO });
     transmitter.ptt = Box::new(Radio(keyings.clone()));
     transmitter.stop.ask(start);
@@ -128,6 +132,20 @@ fn frames_queued_before_the_stop_are_sent() {
 fn a_frame_waiting_for_a_carrier_that_never_drops_is_refused_unsent() {
     let (output, _input) = twaudio::backend::loopback_pair(1 << 21);
     let stopped = stop_with_queued(output, true, &[config::Framing::Hdlc]);
+    assert_eq!(stopped.keyings, 0);
+    assert_eq!(
+        stopped.replies,
+        [Ok(TxResult::Error("timberwolf stopped before the channel was clear".into()))]
+    );
+}
+
+#[test]
+fn a_full_duplex_channel_does_not_key_while_its_card_is_closed() {
+    let (output, _input) = twaudio::backend::loopback_pair(1 << 21);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.access.duplex = Duplex::Full;
+    transmitter.output.close();
+    let stopped = stop_with_queued_on(transmitter, &[config::Framing::Hdlc]);
     assert_eq!(stopped.keyings, 0);
     assert_eq!(
         stopped.replies,
