@@ -19,6 +19,7 @@ use urf::store::StoreError;
 use crate::HttpState;
 use urf::types::message;
 use urf::types::station;
+use urf::types::user::Change;
 use userd_client::auth::{Flags, Role};
 
 use crate::auth::SysopAuth;
@@ -324,15 +325,15 @@ async fn handle_user_save(
     Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Page {
-    let now = state.clock.now();
-    let mut p = state.users.profiles.get_or_create(&operator, now)?;
-    p.name = form.name;
-    p.homebbs = message::At::new(&form.homebbs);
-    p.qth = form.qth;
-    p.zip = form.zip;
-    p.page_len = form.page_len;
-    p.expert = form.expert.is_some();
-    state.users.profiles.put(&p)?;
+    let change = Change {
+        name: Some(form.name),
+        homebbs: Some(message::At::new(&form.homebbs)),
+        qth: Some(form.qth),
+        zip: Some(form.zip),
+        page_len: Some(form.page_len),
+        expert: Some(form.expert.is_some()),
+    };
+    state.users.profiles.change(&operator, &change)?;
     if form.sysop.is_some() {
         state.users.auth.grant(&operator, Role::Sysop).await?;
     } else {
