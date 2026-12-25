@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, Split};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
@@ -117,8 +117,8 @@ async fn unless_silent<T>(heard: impl Future<Output = T>) -> Result<T, std::io::
     })
 }
 
-async fn next_line(
-    lines: &mut Split<BufReader<OwnedReadHalf>>,
+async fn next_line<R: AsyncRead + Unpin>(
+    lines: &mut Split<BufReader<R>>,
 ) -> Result<Option<Bytes>, std::io::Error> {
     let line = lines.next_segment().await?;
     Ok(line.map(|mut line| {
@@ -183,8 +183,8 @@ async fn relay(
     }
 }
 
-async fn receive(
-    mut lines: Split<BufReader<OwnedReadHalf>>,
+async fn receive<R: AsyncRead + Unpin>(
+    mut lines: Split<BufReader<R>>,
     inbound: &mpsc::Sender<Bytes>,
 ) -> Result<(), std::io::Error> {
     while let Some(line) = unless_silent(next_line(&mut lines)).await?? {
@@ -300,16 +300,11 @@ mod tests {
         assert!((125..=130).contains(&took), "two minutes, then the first wait to redial: {took}");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_server_that_sends_only_its_comments_is_kept() {
-        let (listener, config) = a_server().await;
+        let (mut server, client) = tokio::io::duplex(64);
         let (inbound, mut lines) = mpsc::channel(2);
-        let (_outbound, outbound_rx) = mpsc::channel(1);
-        spawn_is_client(config, inbound, outbound_rx, CancellationToken::new());
-        let (mut server, _) = listener.accept().await.unwrap();
-        server.write_all(LOGGED_IN).await.unwrap();
-        lines.recv().await.unwrap();
-        tokio::time::pause();
+        tokio::spawn(async move { receive(BufReader::new(client).split(b'\n'), &inbound).await });
         for _ in 0..30 {
             tokio::time::sleep(Duration::from_secs(20)).await;
             server.write_all(b"# aprsc 2.1.14\r\n").await.unwrap();
