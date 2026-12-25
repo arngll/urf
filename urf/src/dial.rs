@@ -264,6 +264,17 @@ mod tests {
         assert_eq!(Address::from(v6).to_string(), "http://[::1]:60053");
     }
 
+    #[tokio::test]
+    async fn a_request_that_is_not_answered_in_the_time_given_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station");
+        let _silent = tokio::net::UnixListener::bind(&path).unwrap();
+        let channel = dial_lazy_within(&Address::Unix(path), Duration::from_millis(200));
+        let mut station = station_api::v1::station_client::StationClient::new(channel);
+        let status = station.started(station_api::v1::StartedRequest {}).await.unwrap_err();
+        assert_eq!((status.code(), status.message()), (tonic::Code::Cancelled, "Timeout expired"));
+    }
+
     mod properties {
         use super::*;
         use proptest::prelude::*;

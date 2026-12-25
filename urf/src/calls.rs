@@ -113,3 +113,69 @@ fn answered<T>(
         Err(_) => Err(Error::NoReply(within)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use station_api::v1;
+    use station_api::v1::station_client::StationClient;
+    use station_api::v1::station_server::{Station, StationServer};
+    use tonic::transport::Server;
+    use tonic::transport::server::Router;
+    use tonic::{Request, Response};
+
+    use super::*;
+    use crate::stationd::testing::serving::{self, Listening};
+
+    const STARTED: v1::StartedReply =
+        v1::StartedReply { at: Some(prost_types::Timestamp { seconds: 1_700_000_000, nanos: 0 }) };
+
+    struct Started;
+
+    #[tonic::async_trait]
+    impl Station for Started {
+        async fn started(
+            &self,
+            _: Request<v1::StartedRequest>,
+        ) -> Result<Response<v1::StartedReply>, Status> {
+            Ok(Response::new(STARTED))
+        }
+    }
+
+    fn router() -> Router {
+        Server::builder().add_service(StationServer::new(Started))
+    }
+
+    fn when_started(calls: &Calls) -> Result<v1::StartedReply, Error> {
+        let mut client = StationClient::new(calls.channel());
+        let asked = async move { client.started(v1::StartedRequest {}).await };
+        calls.run(asked).map(Response::into_inner)
+    }
+
+    #[test]
+    fn the_calls_of_a_client_at_an_address_reach_the_service_that_listens_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station");
+        let _serving = Listening::on("station", UnixListener::bind(&path).unwrap(), router);
+        let calls = Calls::at("station-calls", &Address::Unix(path), WITHIN).unwrap();
+        assert_eq!(when_started(&calls).unwrap(), STARTED);
+    }
+
+    #[test]
+    fn the_calls_of_a_client_over_a_connection_reach_the_service_at_its_other_end() {
+        let stream = serving::over_a_pair("station", router);
+        let calls = Calls::over("station-calls", stream, WITHIN).unwrap();
+        assert_eq!(when_started(&calls).unwrap(), STARTED);
+    }
+
+    #[test]
+    fn a_call_that_is_not_answered_in_the_time_given_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station");
+        let _silent = UnixListener::bind(&path).unwrap();
+        let within = Duration::from_millis(200);
+        let calls = Calls::at("station-calls", &Address::Unix(path), within).unwrap();
+        assert_eq!(when_started(&calls).unwrap_err().to_string(), "no reply within 200ms");
+    }
+}
