@@ -12,6 +12,8 @@
 //! /bulletins/<CATEGORY>/<id>_<subject>.txt
 //! /personal/                  personal messages for logged-in user
 //! /personal/<id>_<subject>.txt
+//! /sent/                      messages the logged-in user sent
+//! /sent/<id>_<subject>.txt
 //! ```
 
 use std::collections::HashMap;

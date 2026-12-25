@@ -13,6 +13,8 @@
 //! /bulletins/<CATEGORY>/<id>_<subject>.txt
 //! /personal/                  personal messages for logged-in user
 //! /personal/<id>_<subject>.txt
+//! /sent/                      messages the logged-in user sent
+//! /sent/<id>_<subject>.txt
 //! ```
 
 use std::fmt::{self, Debug, Display, Formatter};
@@ -342,7 +344,8 @@ impl StorageBackend<User> for Storage {
             files::VPath::Root
             | files::VPath::Bulletins
             | files::VPath::BulletinCategory(_)
-            | files::VPath::Personal => Ok(()),
+            | files::VPath::Personal
+            | files::VPath::Sent => Ok(()),
             _ => Err(storage::Error::new(
                 storage::ErrorKind::PermanentDirectoryNotAvailable,
                 "not a directory",

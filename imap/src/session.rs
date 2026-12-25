@@ -9,6 +9,7 @@
 //! ## Mailbox model
 //!
 //! - `INBOX` — personal messages for the authenticated user
+//! - `Sent` — messages the authenticated user sent
 //! - `Bulletins/<CATEGORY>` — bulletin messages by category
 //!
 //! ## UID mapping
@@ -52,11 +53,12 @@ pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// The mailbox that a message is filed in: the caller's inbox, or one
-/// bulletin category under Bulletins.
+/// The mailbox that a message is filed in: the caller's inbox, the
+/// caller's sent mail, or one bulletin category under Bulletins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mailbox {
     Inbox,
+    Sent,
     Bulletins(String),
 }
 
@@ -66,6 +68,8 @@ impl std::str::FromStr for Mailbox {
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         if name.eq_ignore_ascii_case("INBOX") {
             Ok(Self::Inbox)
+        } else if name == "Sent" {
+            Ok(Self::Sent)
         } else if let Some(category) = name.strip_prefix("Bulletins/") {
             Ok(Self::Bulletins(category.to_owned()))
         } else {
@@ -78,6 +82,7 @@ impl std::fmt::Display for Mailbox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Inbox => f.write_str("INBOX"),
+            Self::Sent => f.write_str("Sent"),
             Self::Bulletins(category) => write!(f, "Bulletins/{category}"),
         }
     }
@@ -263,12 +268,23 @@ pub(crate) fn load_mailbox(
     operator: &station::Callsign,
     mailbox: &Mailbox,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
-    let headers = match mailbox {
+    let entries = match mailbox {
         Mailbox::Inbox => messages.list_for_user(
             operator,
             message::Id(0),
             messagesd_client::message::LIST_LIMIT,
         )?,
+        Mailbox::Sent => {
+            let mut sent = messages.list_sent(
+                operator,
+                message::Id(0),
+                messagesd_client::message::LIST_LIMIT,
+            )?;
+            for message::Entry { header, .. } in &mut sent {
+                header.read_at.get_or_insert(header.created);
+            }
+            sent
+        }
         Mailbox::Bulletins(category) => messages.list_bulletins(
             category,
             message::Id(0),
@@ -276,18 +292,23 @@ pub(crate) fn load_mailbox(
         )?,
     };
 
-    Ok(headers
+    Ok(entries
         .into_iter()
-        .map(|header| MailboxMessage { uid: header.number.into(), header, deleted: false })
+        .map(|message::Entry { name, header }| MailboxMessage {
+            uid: name.number.into(),
+            header,
+            deleted: false,
+        })
         .collect())
 }
 
-/// List available mailboxes (INBOX + bulletin categories).
+/// List available mailboxes (INBOX, Sent and bulletin categories).
 pub(crate) fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
     let categories = messages.categories(None)?;
-    Ok(std::iter::once(Mailbox::Inbox)
+    Ok([Mailbox::Inbox, Mailbox::Sent]
+        .into_iter()
         .chain(
             categories
                 .into_iter()

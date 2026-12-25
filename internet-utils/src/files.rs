@@ -4,7 +4,7 @@ use std::path::Path;
 
 use messagesd_client::message;
 use urf::mail;
-use urf::types::message::{Area, Header, Id, Name};
+use urf::types::message::{self as types, Area, Header, Id, Name};
 use urf::types::station;
 
 /// Why a message file is not served at a path.
@@ -31,6 +31,7 @@ pub(crate) fn header_at(
     let area = match filed {
         Filed::Bulletin { category, .. } => Area::from(category),
         Filed::Personal { .. } => Area::of_user(operator.ok_or(NotServed::NotYours)?),
+        Filed::Sent { .. } => sent_by(operator.ok_or(NotServed::NotYours)?),
     };
     let hdr = messages.get_named(&Name { area, number })?.ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
@@ -41,11 +42,16 @@ pub(crate) fn header_at(
             hdr.msg_type == urf::types::message::Type::Personal
                 && operator.is_some_and(|operator| hdr.readable_by(operator, false))
         }
+        Filed::Sent { .. } => true,
     };
     if !served {
         return Err(NotServed::NotYours);
     }
     Ok(hdr)
+}
+
+fn sent_by(operator: &station::Callsign) -> Area {
+    Area::Sent(operator.as_str().into())
 }
 
 /// A virtual path, broken into its logical parts.
@@ -55,6 +61,7 @@ pub enum VPath<'a> {
     Bulletins,
     BulletinCategory(&'a str),
     Personal,
+    Sent,
     Message(Filed<'a>),
     NotFound,
 }
@@ -63,12 +70,13 @@ pub enum VPath<'a> {
 pub enum Filed<'a> {
     Bulletin { category: &'a str, file: &'a str },
     Personal { file: &'a str },
+    Sent { file: &'a str },
 }
 
 impl<'a> Filed<'a> {
     pub(crate) fn file(self) -> &'a str {
         match self {
-            Self::Bulletin { file, .. } | Self::Personal { file } => file,
+            Self::Bulletin { file, .. } | Self::Personal { file } | Self::Sent { file } => file,
         }
     }
 }
@@ -95,6 +103,8 @@ pub fn classify_path(path: &Path) -> VPath<'_> {
         ["bulletins", category, file] => VPath::Message(Filed::Bulletin { category, file }),
         ["personal"] => VPath::Personal,
         ["personal", file] => VPath::Message(Filed::Personal { file }),
+        ["sent"] => VPath::Sent,
+        ["sent", file] => VPath::Message(Filed::Sent { file }),
         _ => VPath::NotFound,
     }
 }
@@ -116,8 +126,8 @@ impl Entry {
         Self { name: name.into(), kind: Kind::Dir }
     }
 
-    fn file(hdr: &Header) -> Self {
-        Self { name: mail::file::name(hdr), kind: Kind::file(hdr) }
+    fn file(types::Entry { name, header }: &types::Entry) -> Self {
+        Self { name: mail::file::name(name.number, header), kind: Kind::file(header) }
     }
 }
 
@@ -133,9 +143,11 @@ pub fn stat(
     operator: Option<&station::Callsign>,
 ) -> Result<Kind, NotServed> {
     match classify_path(path) {
-        VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
-            Ok(Kind::Dir)
-        }
+        VPath::Root
+        | VPath::Bulletins
+        | VPath::BulletinCategory(_)
+        | VPath::Personal
+        | VPath::Sent => Ok(Kind::Dir),
         VPath::Message(filed) => Ok(Kind::file(&header_at(messages, filed, operator)?)),
         VPath::NotFound => Err(NotServed::NoSuchFile),
     }
@@ -146,10 +158,10 @@ pub fn list(
     path: &Path,
     operator: Option<&station::Callsign>,
 ) -> Result<Vec<Entry>, NotServed> {
-    let headers = match classify_path(path) {
+    let entries = match classify_path(path) {
         VPath::Root => {
-            let personal = operator.map(|_| Entry::dir("personal"));
-            return Ok([Some(Entry::dir("bulletins")), personal].into_iter().flatten().collect());
+            let own: &[&str] = if operator.is_some() { &["personal", "sent"] } else { &[] };
+            return Ok(["bulletins"].iter().chain(own).map(|name| Entry::dir(*name)).collect());
         }
         VPath::Bulletins => {
             let categories = messages.categories(None)?;
@@ -162,9 +174,13 @@ pub fn list(
             let operator = operator.ok_or(NotServed::NotYours)?;
             messages.list_for_user(operator, Id(0), message::LIST_LIMIT)?
         }
+        VPath::Sent => {
+            let operator = operator.ok_or(NotServed::NotYours)?;
+            messages.list_sent(operator, Id(0), message::LIST_LIMIT)?
+        }
         VPath::Message(_) | VPath::NotFound => return Err(NotServed::NotADirectory),
     };
-    Ok(headers.iter().map(Entry::file).collect())
+    Ok(entries.iter().map(Entry::file).collect())
 }
 
 pub fn contents(

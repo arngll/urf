@@ -531,7 +531,8 @@ impl Connection<'_> {
         header: &message::Header,
         read_at: Option<jiff::Timestamp>,
     ) -> Result<(), StoreError> {
-        if header.category().is_some() {
+        let sent = matches!(self.session.selection(), Some((_, session::Mailbox::Sent)));
+        if sent || header.category().is_some() {
             return Ok(());
         }
         match read_at {
@@ -928,7 +929,9 @@ fn permanent_flags(access: Access, mailbox: &session::Mailbox) -> Vec<FlagPerm<'
         (Access::ReadWrite, session::Mailbox::Inbox) => {
             vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]
         }
-        (Access::ReadWrite, session::Mailbox::Bulletins(_)) => vec![FlagPerm::Flag(Flag::Deleted)],
+        (Access::ReadWrite, session::Mailbox::Sent | session::Mailbox::Bulletins(_)) => {
+            vec![FlagPerm::Flag(Flag::Deleted)]
+        }
     }
 }
 

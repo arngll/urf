@@ -379,11 +379,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
         let limit = messagesd_client::message::LIST_LIMIT;
-        let headers = self.messages.list_for_user(operator, message::Id(0), limit)?;
-        let entries = headers
+        let listed = self.messages.list_for_user(operator, message::Id(0), limit)?;
+        let entries = listed
             .iter()
             .zip(1..)
-            .map(|(header, seq)| {
+            .map(|(message::Entry { header, .. }, seq)| {
                 let body = self.messages.read_body(header.id).unwrap_or_else(|e| {
                     log::error!("POP3 store error for message #{}: {e}", header.id);
                     String::new()

@@ -134,14 +134,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             message::Id(0),
             messagesd_client::message::LIST_LIMIT,
         );
-        let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
-        let selected = self.selected(&group, &headers);
+        let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
+        let selected = self.selected(&group, &entries);
         Ok(self.line(&selected).await?)
     }
 
-    fn selected(&mut self, group: &str, headers: &[message::Header]) -> String {
-        let articles: Vec<Article> =
-            headers.iter().map(|h| Article { number: h.number, id: h.id }).collect();
+    fn selected(&mut self, group: &str, entries: &[message::Entry]) -> String {
+        let articles: Vec<Article> = entries
+            .iter()
+            .map(|entry| Article { number: entry.name.number, id: entry.header.id })
+            .collect();
         let low = articles.first().map_or(0, |article| article.number.get());
         let high = articles.last().map_or(0, |article| article.number.get());
         let selected = format!("211 {} {low} {high} {group}", articles.len());
@@ -213,7 +215,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             _ => "0".to_owned(),
         };
         let line = article::format_listing_line(&number, &header, &group, self.node_id, listing);
-        let status = self.listing_status(listing, &group, &[header]);
+        let status = self.listing_status(listing, &group, &[]);
         self.line(&status).await?;
         self.line(&line).await?;
         Ok(self.dot().await?)
@@ -223,10 +225,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         &mut self,
         listing: &Listing,
         group: &str,
-        headers: &[message::Header],
+        entries: &[message::Entry],
     ) -> String {
         match listing {
-            Listing::Numbers => format!("{} list follows", self.selected(group, headers)),
+            Listing::Numbers => format!("{} list follows", self.selected(group, entries)),
             Listing::Over | Listing::Xover => "224 Overview information follows".to_owned(),
             Listing::Hdr(_) => "225 Headers follow".to_owned(),
             Listing::Xhdr(name) => format!("221 Header follows for {name}"),
@@ -245,14 +247,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             message::Id(0),
             messagesd_client::message::LIST_LIMIT,
         );
-        let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
-        let status = self.listing_status(listing, &group, &headers);
-        let lines: Vec<String> = headers
+        let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
+        let status = self.listing_status(listing, &group, &entries);
+        let lines: Vec<String> = entries
             .iter()
-            .filter(|h| range.contains(&h.number.get()))
-            .map(|h| {
-                let number = h.number.to_string();
-                article::format_listing_line(&number, h, &group, self.node_id, listing)
+            .filter(|entry| range.contains(&entry.name.number.get()))
+            .map(|entry| {
+                let number = entry.name.number.to_string();
+                let header = &entry.header;
+                article::format_listing_line(&number, header, &group, self.node_id, listing)
             })
             .collect();
         if lines.is_empty()
