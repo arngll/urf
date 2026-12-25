@@ -236,6 +236,21 @@ mod tests {
     }
 
     #[test]
+    fn a_store_syncs_every_commit_to_the_disk() {
+        const FULL: i64 = 2;
+        let dir = tempfile::tempdir().unwrap();
+        let db = DbActor::open(&dir.path().join("test.db"), "", "test-sync").unwrap();
+        let synchronous = db
+            .write(|tx| {
+                Ok::<_, StoreError>(
+                    tx.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
+            .unwrap();
+        assert_eq!(synchronous, FULL);
+    }
+
+    #[test]
     fn clone_shares_actor() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
         let db1 = DbActor::open(&dir.path().join("test.db"), "", "test-clone")?;

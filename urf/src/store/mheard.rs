@@ -261,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn the_heard_list_does_not_sync_every_commit() {
+        const NORMAL: i64 = 1;
+        let synchronous = open_memory()
+            .db
+            .write(|tx| {
+                Ok::<_, StoreError>(
+                    tx.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
+            .unwrap();
+        assert_eq!(synchronous, NORMAL);
+    }
+
+    #[test]
     fn update_new_station() {
         let store = open_memory();
         store.update(&heard("vhf0", "N7LEM", Mode::Packet, ts(1000))).unwrap();
