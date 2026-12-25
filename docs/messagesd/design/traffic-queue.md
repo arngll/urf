@@ -104,163 +104,205 @@ and anyone who has logged in can read any of them.
 
 ## The queue
 
+A radiogram is a message whose type is traffic.  That type is the tag.
+The sender sets it when the message is entered, and forwarding carries
+it, so most radiograms arrive tagged.  A handler or the sysop can tag a
+message that arrived as personal mail or as a bulletin and is in fact a
+radiogram, and can take the tag off one that is not; nothing else about
+the message changes.
+
 The queue is the traffic that waits at this station for a handler: every
-traffic message that is not queued for a partner, has not been finished,
-and that no handler holds.  Traffic that routing has queued for a
-partner is on its way elsewhere and is not in the queue, which is
-chapter 6's rule about the point nearest the destination, kept by
-construction.
+radiogram that is not queued for a partner and is not done.  Traffic
+that routing has queued for a partner is on its way elsewhere and is not
+in the queue, which is chapter 6's rule about the point nearest the
+destination, kept by construction.
 
-A message in the queue is in one of two states, waiting or held.  A
-handler **takes** a waiting message, and from then on holds it: it is
-theirs, nobody else can take it, and the station shows them its text.
-Taking is one step in `messagesd`, so two handlers who ask at the same
-moment get one message and one refusal.
+A radiogram in the queue is unclaimed or claimed.  A handler **claims**
+an unclaimed one, and from then on it is theirs: nobody else can claim
+it, and the listing shows who has it and since when.  Claiming is one
+step in `messagesd`, so two handlers who ask at the same moment get one
+claim and one refusal.  This is chapter 6's rule about marking a message
+so that nobody else takes it, kept by the station and not by each
+handler's care.
 
-A handler who holds a message ends the hold in one of four ways.
+The handler who has claimed a radiogram notes its **disposition**, which
+is what they did with it.  A disposition is one of a short list, with a
+line in the handler's own words:
 
-- **Delivered.**  The handler says how (in person, telephone, voicemail,
-  email or text, mail) and the station records the time.  This is the
-  record that `HXC` asks for.
-- **Relayed.**  The handler says to whom or to which net.  The message
-  has left this station by hand.
-- **Undeliverable.**  The handler says why.  The message is canceled
-  here.
-- **Given back.**  The handler could not do it, and the message waits
-  again for someone else, with the handler's note if they left one.
+- **Delivered**, to the addressee, and how: in person, by telephone,
+  voicemail, email or text, or by mail.  With the time the station
+  records, this is what `HXC` asks the delivering station to report.
+- **Forwarded**, by hand to another station or to a net, and to whom.
+  This is what NTS calls relaying.  It is not the station's own
+  forwarding to a partner: a radiogram that the station forwards never
+  enters the queue.
+- **Rejected**: the handler will not carry it further, and why.  It is
+  not a radiogram, it is a duplicate, or it is traffic that an amateur
+  station may not carry.
+- **Returned**: it could not be delivered, and why.  It goes back to the
+  station of origin, which NTS does with a service message.
 
-A hold also ends by itself.  A handler has the relay time of the
-message's precedence to finish; when it runs out the message waits
-again, and the station records that the hold lapsed.  That is the answer
-to traffic taken and never delivered: it comes back, and the record
-shows who had it.
+A radiogram can get more than one disposition.  One that was forwarded
+to a net on Monday may be returned on Wednesday, when the net could not
+place it either.  The last one is what the reports count.
 
-The first three ends finish the message.  A finished message stays in
-the store, out of the queue, until housekeeping removes it, so that the
-month's report can count it.
+When nothing more is to be done with a radiogram at this station, the
+handler who claimed it marks it **done**.  A done radiogram leaves the
+queue.  It stays in the store until housekeeping removes it, so that the
+month's report can count it.  The station refuses to mark done a
+radiogram that has no disposition, because the report could then not say
+what became of it.
 
-The station keeps every step: taken, delivered, relayed, undeliverable,
-given back and lapsed, each with the handler, the time and what the
-handler said.  The state of a message is what its last step makes it,
-and the reports are counts over the steps.  There is no separate status
-to keep in step with them.
+A handler who cannot finish a radiogram **unclaims** it, and it waits
+again for someone else.  The dispositions that the handler noted stay
+with it, so the next handler sees what was tried.  The sysop can unclaim
+a radiogram that another handler has claimed.
 
-## Precedence and the clocks
+The station keeps every step: tagged, claimed, each disposition, done
+and unclaimed, each with the handler, the time and what the handler
+wrote.  The state of a radiogram is what its last step makes it, and the
+reports are counts over the steps.  There is no separate status to keep
+in step with them.
 
-A radiogram's preamble gives its number, precedence, handling
-instructions, station of origin, check, place of origin and the time
-and date it was filed.  `messagesd` parses the preamble once, when a
-traffic message arrives.  A message whose preamble does not parse is
-still traffic; it is treated as routine, and its transit time is counted
-from its arrival here.  The delivery standard has a rule for a malformed
-radiogram and that rule is for the handler to apply; the station only
-says that it could not read the preamble.
-
-The relay clock starts when the message arrives at this station, and the
-transit clock at the filing time in the preamble.  From the two the
-station gives each waiting or held message one of the standard's own
-words: on time, delayed, late or lost.
-
-The handling instructions the station acts on are the ones that concern
-a clock or a report.  `HXB` cancels a message not delivered within a
-number of hours of filing; `HXF` holds delivery until a date; `HXC`,
-`HXD` and `HXR` each oblige a report to the station of origin.  The
-station shows these with the message, says when one applies, and leaves
-the act to the handler.
-
-## Who may take traffic
+## Who may claim
 
 `userd` gets a second role, traffic handler, which the sysop grants and
 revokes as the sysop role is granted.  A caller counts as a handler only
 when they have proved who they are, as a sysop does: by SSH, by password
 or SRP, or by a one-time code over the air.
 
-Anyone who has logged in may list the queue.  A listing shows what a
-handler needs to decide: the message's number, its precedence, its
-state, how long it has waited, and its subject, which by convention
-gives the town and the telephone exchange.  The text of a traffic
-message is shown to the handler who holds it, to the sysop, and to
-nobody else.
+Anyone who has logged in may list the queue.  A listing shows the
+radiogram's number, whether it is claimed and by whom, how long it has
+waited, its last disposition, and its subject, which by convention gives
+the town and the telephone exchange.  The text of a radiogram is shown
+to handlers and to the sysop, and to nobody else.  Only a handler can
+tag, claim, note a disposition, mark done or unclaim.
 
-This is the rule boards state and cannot keep.  It is a policy of this
-station and not of NTS, which certifies nobody for a VHF board.
+This is the rule that boards state and cannot keep.  It is a policy of
+this station and not of NTS, which certifies nobody for a VHF board.
 
 ## At the BBS
 
-`LT` lists the queue, as it does today, with the precedence, state and
-age of each message, the most urgent first.  A handler sees the messages
-they hold at the head of the list.
+`LT` lists the queue, as it does today, with the state and age of each
+radiogram.  A handler sees the ones they have claimed at the head of the
+list.
 
-Four commands are new: one to take a message, one to give it back, one
-to say it was relayed, and one to say it is undeliverable.  `DELIVERED`
-stays, and takes the means of delivery.  Each of them names the message
-by its number in the area, as every other command does.
+`CLAIM` and `UNCLAIM` do what they say.  Each disposition is a command
+of its own name, as `DELIVERED` is today: `DELIVERED`, `FORWARDED`,
+`REJECTED` and `RETURNED`, each followed by the handler's line.  `DONE`
+marks the radiogram done.  One more command puts the tag on a message
+or takes it off.  Each of them names the message by its number in the
+area, as every other command does, and takes several numbers as `KILL`
+does.
 
-When a handler says a message is undeliverable, or finishes one whose
-preamble has `HXC`, `HXD` or `HXR`, the station writes the service
-message for them: addressed to the station of origin, with the
-precedence of the original, and for an undeliverable message the text of
+`DELIVERED` changes its meaning a little.  Today it finishes a
+radiogram, and only the sysop or the addressee may give it.  It becomes
+the disposition, which the handler who claimed the radiogram gives, and
+`DONE` finishes.
+
+## The reports
+
+A report covers one month, or the days the caller names, and is a count
+over the steps the station kept.  Anyone who has logged in can ask for
+one, at the BBS and on the station's web pages.  A report has callsigns,
+message numbers and counts, and no line of any radiogram's text, so
+nothing in it needs the handler's role.  A coordinator, who may be the
+Section Traffic Manager's net manager for the board or a handler who
+takes that part, reads it to see that the board is being cleared.
+
+The first part gives the queue as it is now: how many radiograms are
+unclaimed, how many are claimed and by whom, and the age of the oldest
+of each.
+
+The second part gives the period.  For the station it gives the
+radiograms received, those the station forwarded to partners, and those
+marked done, by their last disposition; received and forwarded are what
+a sysop reports to the Area Digital Coordinator.  For each handler it
+gives the radiograms claimed, unclaimed and done, and the dispositions
+noted, by kind.  A handler takes from their own line the received,
+delivered, sent and undeliverable counts of a Station Activity Report;
+the station does not write that report for them, because it does not
+know what else they handled that month.
+
+## What could follow
+
+The first version is the queue above.  The guidelines suggest four more
+things, each of which can be added without changing it.
+
+**The clocks.**  A radiogram's preamble gives its number, precedence,
+handling instructions, station of origin, check, place of origin and the
+time and date it was filed.  `messagesd` would parse the preamble once,
+when a radiogram arrives; one whose preamble does not parse is still a
+radiogram, treated as routine, with its transit time counted from its
+arrival here.  The relay clock starts when the radiogram arrives at this
+station and the transit clock at the filing time, and from the two the
+station gives each radiogram in the queue one of the standard's own
+words: on time, delayed, late or lost.  `LT` then lists the most urgent
+first, and the report says how many were done on time and how many late.
+
+**A claim that lapses.**  A handler would have the relay time of the
+radiogram's precedence to finish; when it runs out the radiogram is
+unclaimed by the station, and the record says that the claim lapsed.
+That is the answer to traffic that is claimed and never delivered: it
+comes back, and the record shows who had it.
+
+**Service messages.**  When a handler returns a radiogram, or finishes
+one whose preamble has `HXC`, `HXD` or `HXR`, the station would write
+the service message for them: addressed to the station of origin, with
+the precedence of the original, and for a returned radiogram the text of
 ARL SIXTY SEVEN with the message number and the handler's reason filled
 in.  It is a draft in the handler's own area.  The handler numbers it,
 corrects it and sends it, because a service message is originated by the
 handler's station and counts in the handler's report.
 
-A handler who logs in is told what waits: how many messages, the highest
-precedence among them, and any of their own holds that are near the
-relay time.
+**What waits, at login.**  A handler who logs in would be told how many
+radiograms are unclaimed and which of their own claims are oldest.
 
-## The reports
-
-A report covers one month and is a count over the steps the station
-kept.
-
-The handler's part gives, for each handler, the messages taken,
-delivered, relayed, found undeliverable, given back and lapsed.  These
-are what the handler needs for the received, delivered, sent and
-undeliverable counts of a Station Activity Report; the station does not
-write the report for them, because it does not know what else they
-handled that month.
-
-The station's part gives the traffic received and the traffic forwarded
-to partners, which is what a sysop reports to the Area Digital
-Coordinator, and then the state of the queue: how many messages wait and
-how many are held, by precedence, how many are delayed, late or lost,
-the age of the oldest, and for the month how many were delivered on time
-and how many late.
-
-The sysop and the handlers may read the reports, at the BBS and on the
-station's web pages.
+The handling instructions `HXB`, which cancels a message not delivered
+within a number of hours of filing, and `HXF`, which holds delivery
+until a date, would be shown with the radiogram once the preamble is
+parsed.  The act stays the handler's.
 
 ## What this does not do
 
 The station does not deliver anything, originate a service message by
-itself, or decide that a message is undeliverable.  It does not check a
-radiogram's check count or correct a preamble.  It does not send a
+itself, or decide what a radiogram's disposition is.  It does not check
+a radiogram's check count or correct a preamble.  It does not send a
 report to anyone.  It knows nothing of what a handler does off the air
 except what the handler tells it.
 
 ## Choices that are the owner's
 
-1. **One new role or two.**  The draft has one, traffic handler, and
-   leaves the sysop as the only one who can give back another handler's
-   hold or grant the role.  A Section Traffic Manager's net manager for
-   the board would be a second role that can do both and need not be the
-   sysop.
-2. **Who may read the text.**  The draft shows it only to the holder and
-   the sysop, which means a handler takes a message on the strength of
-   its subject.  The alternative is that any handler may read any
-   waiting message and only taking is exclusive.
-3. **How long a hold lasts.**  The draft uses the standard's relay time
-   for the precedence.  A shorter fixed time, or one the handler asks
-   for, are the alternatives.
-4. **Which relay times.**  The defaults would be the PDF's (two days, 36
-   hours, one day, 12 hours); the web page's differ.
-5. **What `KT` does.**  Handlers know it.  The draft has no `KT`; it
-   could be kept as another name for `DELIVERED`, or for "relayed", but
-   it says neither.
-6. **The names of the four commands.**
-7. **Whether the station drafts service messages** at all in the first
-   version, or only says that one is owed.
+1. **What "returned" means.**  The draft reads it as returned to the
+   station of origin, because a radiogram that goes back to the queue is
+   unclaimed, which is a step and not a disposition.  If "returned" was
+   meant as returned to the queue, the list of dispositions loses it and
+   needs a word for a radiogram that could not be delivered.
+2. **Whether done needs a disposition.**  The draft refuses `DONE` on a
+   radiogram that has none.  The alternatives are to allow it, or to let
+   a disposition command also mark the radiogram done, so that the
+   common case is one command.
+3. **Whether the list of dispositions is closed.**  The draft has four
+   kinds and a free line with each.  The alternative is any word the
+   handler types, which the reports can then only list and not count.
+4. **Who may read the text.**  The draft shows it to every handler and
+   the sysop, so a handler reads a radiogram before claiming it.  The
+   alternative is that only the handler who claimed it reads it, and
+   handlers claim on the strength of the subject.
+5. **One new role or two.**  The draft has one, traffic handler, and
+   leaves the sysop as the only one who can unclaim another handler's
+   radiogram or grant the role.  A coordinator's role could do both
+   without being the sysop.  The report needs no role either way.
+6. **The names.**  `CLAIM`, `UNCLAIM`, `DELIVERED`, `FORWARDED`,
+   `REJECTED`, `RETURNED` and `DONE` are the draft's; the command that
+   tags has no name yet.  "Forwarded" is also the station's word for
+   what it does with a partner, and NTS's word for a handler passing
+   traffic on is "relayed".
+7. **What `KT` does.**  Handlers know it.  The draft has no `KT`.
 8. **Whether traffic that is addressed to a user of this station** (a
    radiogram for a ham who reads their own mail here) is in the queue or
    stays that user's mail, as it is today.
+9. **Which of "What could follow" belongs in the first version**, if
+   any.  The relay times differ between the standard's PDF (two days, 36
+   hours, one day, 12 hours) and its web page, so they would be
+   configuration.
