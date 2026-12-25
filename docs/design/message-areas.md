@@ -1,7 +1,7 @@
 # Message numbers by area
 
-Status: the owner chose this on 2026-12-24 (see "Decided"); it is built
-after [sequences](../messagesd/design/sequences.md), which gave each user
+Status: the owner chose this on 2026-12-24 (see "Decided"), and it is
+built, after [sequences](../messagesd/design/sequences.md), which gave each user
 sequences in each area and left the numbers as they were.  The issue is
 urf-knn.68.72.
 

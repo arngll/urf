@@ -4,7 +4,7 @@ use std::path::Path;
 
 use messagesd_client::message;
 use urf::mail;
-use urf::types::message::{Header, Id};
+use urf::types::message::{Area, Header, Id, Name};
 use urf::types::station;
 
 /// Why a message file is not served at a path.
@@ -27,8 +27,12 @@ pub(crate) fn header_at(
     filed: Filed<'_>,
     operator: Option<&station::Callsign>,
 ) -> Result<urf::types::message::Header, NotServed> {
-    let id = mail::file::id(filed.file()).ok_or(NotServed::NoSuchFile)?;
-    let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
+    let number = mail::file::number(filed.file()).ok_or(NotServed::NoSuchFile)?;
+    let area = match filed {
+        Filed::Bulletin { category, .. } => Area::from(category),
+        Filed::Personal { .. } => Area::of_user(operator.ok_or(NotServed::NotYours)?),
+    };
+    let hdr = messages.get_named(&Name { area, number })?.ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
         Filed::Bulletin { category, .. } => {
             hdr.msg_type == urf::types::message::Type::Bulletin && hdr.dst.names(category)
