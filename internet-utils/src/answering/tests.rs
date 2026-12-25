@@ -10,6 +10,7 @@ use bytes::Bytes;
 use super::*;
 use crate::handler::Protocol as Named;
 use urf::circuit::pair;
+use urf::config::services::Name;
 use urf::dial;
 use urf::station::testing::serving::Listening;
 use urf::types::circuit::{Close, Received};
@@ -31,6 +32,11 @@ services {
     spawn "WAITS" {
         command "/bin/sh" "-c" "trap 'echo ended; exit 0' TERM; echo up; while :; do sleep 0.1; done"
         address tcp "127.0.0.1" 8012
+        attach "socket"
+    }
+    spawn "telnet" {
+        command "/bin/sh" "-c" "echo the menu for $URF_REMOTE_USER"
+        address tcp "127.0.0.1" 8013
         attach "socket"
     }
 }
@@ -130,12 +136,15 @@ async fn hears(circuit: &mut Circuit, expected: &str) {
     assert_eq!(String::from_utf8(heard).unwrap(), expected);
 }
 
+fn named(service: &'static str) -> Destination {
+    Destination::Service(Name::given(service))
+}
+
 impl Station {
-    async fn tells(&self, service: &str, visitor: Visitor) -> String {
+    async fn tells(&self, destination: Destination, visitor: Visitor) -> String {
         let (mut ours, theirs) = pair(8);
-        let service = Name::parse(service).unwrap();
         let (told, ()) =
-            tokio::join!(rest(&mut ours), self.answering.answer(&service, visitor, theirs));
+            tokio::join!(rest(&mut ours), self.answering.answer(&destination, visitor, theirs));
         told
     }
 
@@ -149,17 +158,33 @@ impl Station {
 #[tokio::test]
 async fn a_caller_reaches_the_service_of_the_listener_and_a_link_partner_is_a_user_like_any() {
     let station = station();
-    assert_eq!(station.tells("telnet", visitor("KZ2X")).await, "node KZ2X telnet true true\r\n");
-    assert_eq!(station.tells("chat", visitor("VK2DOT")).await, "chat VK2DOT telnet true true\r\n");
+    assert_eq!(
+        station.tells(Destination::Node, visitor("KZ2X")).await,
+        "node KZ2X telnet true true\r\n"
+    );
+    assert_eq!(
+        station.tells(named("chat"), visitor("VK2DOT")).await,
+        "chat VK2DOT telnet true true\r\n"
+    );
     let unproved = Visitor { authenticated: false, may_transmit: false, ..visitor("KZ2X") };
-    assert_eq!(station.tells("telnet", unproved).await, "node KZ2X telnet  \r\n");
+    assert_eq!(station.tells(Destination::Node, unproved).await, "node KZ2X telnet  \r\n");
+}
+
+#[tokio::test]
+async fn a_spawn_service_named_telnet_has_its_own_callers_and_not_the_nodes() {
+    let station = station();
+    assert_eq!(station.tells(named("telnet"), visitor("KZ2X")).await, "the menu for KZ2X\n");
+    assert_eq!(
+        station.tells(Destination::Node, visitor("KZ2X")).await,
+        "node KZ2X telnet true true\r\n"
+    );
 }
 
 #[tokio::test]
 async fn a_caller_of_a_program_that_wants_a_socket_is_relayed_to_it() {
     let station = station();
     let (mut ours, theirs) = pair(4);
-    let service = Name::given("HI");
+    let service = named("HI");
     let conversation = async {
         hears(&mut ours, "hello KZ2X\n").await;
         ours.send(Bytes::from_static(b"73\n")).await.unwrap();
@@ -183,7 +208,7 @@ async fn a_barred_caller_is_told_so_and_one_who_speaks_sftp_is_only_hung_up_on()
     let station = station();
     station.users.auth.set_flags(&who("G4KLX"), userd_client::auth::Flags::DISABLED).await.unwrap();
     assert_eq!(
-        station.tells("telnet", visitor("G4KLX-2")).await,
+        station.tells(Destination::Node, visitor("G4KLX-2")).await,
         "G4KLX-2 is not allowed here.\r\n"
     );
     assert_eq!(station.tells_over_sftp(visitor("G4KLX")).await, "");
@@ -192,14 +217,17 @@ async fn a_barred_caller_is_told_so_and_one_who_speaks_sftp_is_only_hung_up_on()
 #[tokio::test]
 async fn every_caller_is_turned_away_while_userd_does_not_answer() {
     let station = station_with(|_| None);
-    assert_eq!(station.tells("telnet", visitor("KZ2X")).await, "KZ2X is not allowed here.\r\n");
+    assert_eq!(
+        station.tells(Destination::Node, visitor("KZ2X")).await,
+        "KZ2X is not allowed here.\r\n"
+    );
 }
 
 #[tokio::test]
 async fn telling_it_to_stop_ends_the_program_whose_last_words_still_reach_the_caller() {
     let station = station();
     let (mut ours, theirs) = pair(4);
-    let service = Name::given("WAITS");
+    let service = named("WAITS");
     let conversation = async {
         hears(&mut ours, "up\n").await;
         station.stop.cancel();
@@ -211,7 +239,7 @@ async fn telling_it_to_stop_ends_the_program_whose_last_words_still_reach_the_ca
 #[tokio::test]
 async fn a_party_is_hung_up_on_when_ttylink_is_not_to_be_found() {
     let station = station();
-    assert_eq!(station.tells("ttylink", visitor("KZ2X")).await, "");
+    assert_eq!(station.tells(named("ttylink"), visitor("KZ2X")).await, "");
     let (mut ours, theirs) = pair(4);
     assert!(station.answering.operate(who("N7LEM"), theirs).await.is_none());
     assert_eq!(rest(&mut ours).await, "");

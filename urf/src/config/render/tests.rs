@@ -542,6 +542,13 @@ fn service_name() -> impl Strategy<Value = services::Name> {
     "(?s).{1,12}".prop_map(|name| services::Name::parse(&name).unwrap())
 }
 
+fn destination() -> impl Strategy<Value = services::Destination> {
+    prop_oneof![
+        Just(services::Destination::Node),
+        service_name().prop_map(services::Destination::Service),
+    ]
+}
+
 fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
     let attach = prop_oneof![
         Just(services::Attach::Tty),
@@ -1163,24 +1170,29 @@ fn each_program_is_written_with_its_arguments_in_the_order_they_are_started() {
 }
 
 #[test]
-fn a_telnet_listeners_stanza_says_its_service_srp_and_who_may_transmit() {
-    let telnet = listener::Telnet {
-        service: services::Name::given("WX"),
-        srp: true,
-        unproved_may_transmit: false,
+fn a_telnet_listeners_stanza_says_its_service_or_the_node_srp_and_who_may_transmit() {
+    let stanza = |destination| {
+        listener::Telnet { destination, srp: true, unproved_may_transmit: false }.stanza()
     };
     assert_eq!(
-        telnet.stanza(),
+        stanza(services::Destination::Service(services::Name::given("WX"))),
         "telnet {\n    service \"WX\"\n    srp #true\n    unproved_may_transmit #false\n}\n"
+    );
+    assert_eq!(
+        stanza(services::Destination::Node),
+        "telnet {\n    node\n    srp #true\n    unproved_may_transmit #false\n}\n"
     );
 }
 
 #[test]
-fn an_ssh_listeners_stanza_says_its_host_key_and_its_service_or_its_operator() {
+fn an_ssh_listeners_stanza_says_its_host_key_and_the_node_its_service_or_its_operator() {
     let host_key = PathBuf::from("/var/lib/urf/ssh_host_key");
-    let service = listener::Serves::Service(services::Name::given("ssh"));
+    let node = listener::Serves::Destination(services::Destination::Node);
+    let service = services::Destination::Service(services::Name::given("ssh"));
+    let service = listener::Serves::Destination(service);
     let operator = listener::Serves::Operator(station::Callsign::new("KZ2X").unwrap());
     let stanza = |serves| listener::Ssh { host_key: host_key.clone(), serves }.stanza();
+    assert_eq!(stanza(node), "ssh {\n    host_key \"/var/lib/urf/ssh_host_key\"\n    node\n}\n");
     assert_eq!(
         stanza(service),
         "ssh {\n    host_key \"/var/lib/urf/ssh_host_key\"\n    service \"ssh\"\n}\n"
@@ -1207,11 +1219,19 @@ fn a_listeners_stanza_that_leaves_something_out_is_refused_with_what_is_wrong() 
         "invalid value for service: '' (a service name must not be empty)"
     );
     assert_eq!(telnet("telnet {\n    service \"WX\"\n}\n"), "missing required parameter: srp");
+    assert_eq!(
+        telnet("telnet {\n    node\n    service \"WX\"\n}\n"),
+        "invalid value for service: 'WX' (the port is for the node or for a service)"
+    );
     assert_eq!(ssh("ssh {\n    service \"ssh\"\n}\n"), "missing required parameter: host_key");
     assert_eq!(ssh("ssh {\n    host_key \"/k\"\n}\n"), "missing required parameter: service");
     assert_eq!(
         ssh("ssh {\n    host_key \"/k\"\n    service \"ssh\"\n    operator \"KZ2X\"\n}\n"),
         "invalid value for operator: 'KZ2X' (the port is for a service or for the operator)"
+    );
+    assert_eq!(
+        ssh("ssh {\n    host_key \"/k\"\n    node\n    operator \"KZ2X\"\n}\n"),
+        "invalid value for operator: 'KZ2X' (the port is for the node or for the operator)"
     );
 }
 
@@ -1248,11 +1268,11 @@ proptest! {
 
     #[test]
     fn a_telnet_listeners_stanza_is_read_back_as_the_settings_it_was_written_from(
-        service in service_name(),
+        destination in destination(),
         srp in any::<bool>(),
         unproved_may_transmit in any::<bool>(),
     ) {
-        let telnet = listener::Telnet { service, srp, unproved_may_transmit };
+        let telnet = listener::Telnet { destination, srp, unproved_may_transmit };
         let settings = crate::service::stanza("telnet", &telnet.stanza()).unwrap();
         prop_assert_eq!(listener::Telnet::parse(&settings).unwrap(), telnet);
     }
@@ -1261,7 +1281,7 @@ proptest! {
     fn an_ssh_listeners_stanza_is_read_back_as_the_settings_it_was_written_from(
         host_key in path(),
         serves in prop_oneof![
-            service_name().prop_map(listener::Serves::Service),
+            destination().prop_map(listener::Serves::Destination),
             "[A-Z]{1,2}[0-9][A-Z]{1,3}".prop_map(|callsign| {
                 listener::Serves::Operator(station::Callsign::new(&callsign).unwrap())
             }),

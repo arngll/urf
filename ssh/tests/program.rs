@@ -12,7 +12,7 @@ use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use urf::config::listener::{Serves, Ssh};
-use urf::config::services::Name;
+use urf::config::services::{Destination, Name};
 use urf::station::lookup::Service;
 use urf::types::message::{New, Type};
 use urf::types::station::testing::who;
@@ -56,6 +56,10 @@ fn key(seed: u8) -> PrivateKey {
     Ed25519Keypair::from_seed(&[seed; 32]).into()
 }
 
+fn serves(service: &'static str) -> Serves {
+    Serves::Destination(Destination::Service(Name::given(service)))
+}
+
 struct Served {
     station: Station,
     dir: tempfile::TempDir,
@@ -85,7 +89,7 @@ impl Served {
     }
 
     async fn logged_in(&self, service: &'static str) -> (Handle<Trusting>, Running) {
-        let (mut session, running) = self.ssh(Serves::Service(Name::given(service))).await;
+        let (mut session, running) = self.ssh(serves(service)).await;
         let admitted = session.authenticate_password("KZ2X", "hunter2").await.unwrap();
         assert!(admitted.success());
         (session, running)
@@ -151,7 +155,7 @@ async fn a_registered_key_gets_a_shell_and_another_key_is_refused() {
     let served = Served::running().await;
     let line = key(1).public_key().to_openssh().unwrap();
     served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).await.unwrap();
-    let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
+    let (mut session, _running) = served.ssh(serves("HI")).await;
     let presents = |seed| PrivateKeyWithHashAlg::new(Arc::new(key(seed)), None);
     assert!(!session.authenticate_publickey("KZ2X", presents(2)).await.unwrap().success());
     assert!(session.authenticate_publickey("KZ2X", presents(1)).await.unwrap().success());
@@ -162,7 +166,7 @@ async fn a_registered_key_gets_a_shell_and_another_key_is_refused() {
 #[tokio::test]
 async fn a_wrong_password_and_a_password_of_one_who_is_key_only_are_refused() {
     let served = Served::running().await;
-    let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
+    let (mut session, _running) = served.ssh(serves("HI")).await;
     assert!(!session.authenticate_password("KZ2X", "wrong").await.unwrap().success());
     served.station.users.auth.set_flags(&who("KZ2X"), Flags::KEY_ONLY).await.unwrap();
     assert!(!session.authenticate_password("KZ2X", "hunter2").await.unwrap().success());
@@ -173,7 +177,7 @@ async fn a_password_and_a_registered_key_are_refused_while_userd_does_not_answer
     let served = Served::by(Station::running().away(Service::Userd)).await;
     let line = key(1).public_key().to_openssh().unwrap();
     served.station.users.auth.set_ssh_keys(&who("KZ2X"), &line).await.unwrap();
-    let (mut session, _running) = served.ssh(Serves::Service(Name::given("HI"))).await;
+    let (mut session, _running) = served.ssh(serves("HI")).await;
     let registered = PrivateKeyWithHashAlg::new(Arc::new(key(1)), None);
     assert!(!session.authenticate_publickey("KZ2X", registered).await.unwrap().success());
     assert!(!session.authenticate_password("KZ2X", "hunter2").await.unwrap().success());

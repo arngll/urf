@@ -371,7 +371,7 @@ mod tests {
     use crate::config::services::{AbtpService, Address, NodeService, ServicesConfig};
     use crate::config::{
         ChatConfig,
-        services::{Name, Program, SpawnServiceConfig},
+        services::{Destination, Name, Program, SpawnServiceConfig},
     };
     use crate::types::netrom::testing::alias;
 
@@ -529,7 +529,7 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::transport::Address::Socket(s.parse().unwrap());
         assert!(
-            matches!(table.service_for(&socket("[::]:8023"), Some(&config::services::Name::given("WX"))), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
+            matches!(table.service_for(&socket("[::]:8023"), Some(&named("WX"))), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
         assert_eq!(
             table.service_for(&socket("[::]:8023"), None),
@@ -537,12 +537,44 @@ mod tests {
             "a socket is where a service answers, not what it is: an arrival naming none is the node's"
         );
         assert_eq!(
-            table.service_for(
-                &socket("127.0.0.1:8010"),
-                Some(&config::services::Name::given("telnet"))
-            ),
+            table.service_for(&socket("127.0.0.1:8010"), Some(&Destination::Node)),
             Service::Node
         );
+    }
+
+    fn a_spawn_service_of_this_name_and_the_node_are_told_apart(name: &'static str) {
+        let mut config = configured();
+        let services = config.services.as_mut().unwrap();
+        services.spawn[0].name = Name::given(name);
+        services.spawn[0].address = vec![listening(8023)];
+        services.node = Some(NodeService::new(vec![listening(8010)]).unwrap());
+        let table = Destinations::from_config(&config).unwrap();
+        let reached = |port: u16, asked: &Destination| {
+            let at = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            table.service_for(&crate::transport::Address::Socket(at), Some(asked))
+        };
+        let spawned = Arc::new(config.services.as_ref().unwrap().spawn[0].clone());
+        assert_eq!(reached(8023, &named(name)), Service::Spawn(spawned));
+        assert_eq!(reached(8010, &Destination::Node), Service::Node);
+    }
+
+    #[test]
+    fn a_spawn_service_named_telnet_does_not_take_the_nodes_callers() {
+        a_spawn_service_of_this_name_and_the_node_are_told_apart("telnet");
+    }
+
+    #[test]
+    fn a_spawn_service_named_ssh_does_not_take_the_nodes_callers() {
+        a_spawn_service_of_this_name_and_the_node_are_told_apart("ssh");
+    }
+
+    #[test]
+    fn a_spawn_service_named_the_node_does_not_take_the_nodes_callers() {
+        a_spawn_service_of_this_name_and_the_node_are_told_apart("the node");
+    }
+
+    fn named(name: &'static str) -> Destination {
+        Destination::Service(Name::given(name))
     }
 
     fn listening(port: u16) -> Address {
@@ -559,7 +591,7 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         for socket in ["127.0.0.1:8023", "127.0.0.1:8024"] {
             let dialled = crate::transport::Address::Socket(socket.parse().unwrap());
-            let service = table.service_for(&dialled, Some(&config::services::Name::given("WX")));
+            let service = table.service_for(&dialled, Some(&named("WX")));
             assert!(matches!(service, Service::Spawn(cfg) if cfg.name.as_str() == "WX"));
         }
     }
@@ -678,10 +710,7 @@ mod tests {
         assert_eq!(table.service_for(&at("N7LEM-6"), None), Service::TtyLink(port));
         assert_eq!(table.service_for(&at("LEMTLK"), None), Service::TtyLink(port));
         let socket = crate::transport::Address::Socket("127.0.0.1:87".parse().unwrap());
-        assert_eq!(
-            table.service_for(&socket, Some(&config::services::Name::given("ttylink"))),
-            Service::TtyLink(port)
-        );
+        assert_eq!(table.service_for(&socket, Some(&named("ttylink"))), Service::TtyLink(port));
         assert_eq!(table.ttylink(), Some(&port));
     }
 

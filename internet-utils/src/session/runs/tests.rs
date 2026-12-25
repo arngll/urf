@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::*;
-use urf::config::services::{Attach, Name};
+use urf::config::services::{Attach, Destination, Name};
 use urf::session::Destinations;
 use urf::transport::Address;
 use urf_term::{Charset, Config, EchoPolicy, LineEnding};
@@ -45,6 +45,16 @@ services {
         command "/usr/local/bin/dxc" "--radio"
         address ax25 "N7LEM-13"
         attach "tty"
+    }
+    spawn "telnet" {
+        command "/usr/local/bin/menu"
+        address tcp "127.0.0.1" 8013
+        attach "pty"
+    }
+    spawn "ssh" {
+        command "/usr/local/bin/keys"
+        address tcp "127.0.0.1" 8014
+        attach "socket"
     }
 }
 ttylink {
@@ -97,15 +107,19 @@ fn a_caller_from_the_internet_reaches_what_the_service_its_listener_names_runs()
     let at = Address::Socket("127.0.0.1:8010".parse().unwrap());
     for (service, expected) in [
         ("chat", "/usr/lib/urf/ubbnode chat as chat, Tty, Cooked"),
-        ("telnet", "/usr/lib/urf/ubbnode node as node, Tty, Cooked"),
-        ("ssh", "/usr/lib/urf/ubbnode node as node, Tty, Cooked"),
+        ("telnet", "/usr/local/bin/menu  as telnet, Pty { signals: true }, Cooked"),
+        ("ssh", "/usr/local/bin/keys  as ssh, Socket, Cooked"),
         ("WX", "/usr/local/bin/wx --raw as WX, Pty { signals: true }, Cooked"),
         ("FBB", "/usr/local/bin/xfbbd -s as FBB, Socket, Cooked"),
         ("ttylink", "ttylink"),
     ] {
-        let named = Name::given(service);
+        let named = Destination::Service(Name::given(service));
         assert_eq!(described(&destinations.service_for(&at, Some(&named))), expected, "{service}");
     }
+    assert_eq!(
+        described(&destinations.service_for(&at, Some(&Destination::Node))),
+        "/usr/lib/urf/ubbnode node as node, Tty, Cooked"
+    );
 }
 
 #[test]

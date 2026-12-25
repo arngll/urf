@@ -107,7 +107,7 @@ fn a_raw_mode_set_after_a_prompt_takes_the_bytes_after_its_offset_as_they_came()
     let dir = tempfile::tempdir().unwrap();
     let (mut stationd, _) =
         stationd(dir.path(), in_memory(), &spawned("RAW", "raw", "tty", ANY_PORT));
-    let port = stationd.bound("RAW", WITHIN).port();
+    let port = stationd.bound("spawn.RAW", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
     caller.until(b"offset 0\n");
@@ -121,7 +121,7 @@ fn every_tty_call_on_a_socket_session_is_a_failed_precondition() {
     let dir = tempfile::tempdir().unwrap();
     let (mut stationd, _) =
         stationd(dir.path(), in_memory(), &spawned("SOCK", "refused", "socket", ANY_PORT));
-    let port = stationd.bound("SOCK", WITHIN).port();
+    let port = stationd.bound("spawn.SOCK", WITHIN).port();
 
     let mut caller = Caller::logged_in(port, "W1AW");
     let heard = caller.until(b"drain FailedPrecondition\n");
@@ -162,7 +162,7 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
     let (mut stationd, config) =
         stationd(dir.path(), &station, &spawned("ECHO", "echo", "tty", &addresses));
     let config = std::path::absolute(&config).unwrap();
-    let port = stationd.bound("ECHO", WITHIN).port();
+    let port = stationd.bound("spawn.ECHO", WITHIN).port();
 
     let mut telnet = Telnet::connect(port, WITHIN);
     telnet.expect("user: ", WITHIN);
@@ -245,7 +245,7 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
     );
     let (mut stationd, _) = stationd(dir.path(), &station, &services);
     let telnet_port = stationd.bound("telnet", WITHIN).port();
-    let listing_port = stationd.bound("LIST", WITHIN).port();
+    let listing_port = stationd.bound("spawn.LIST", WITHIN).port();
 
     let mut telnet = Telnet::connect(telnet_port, WITHIN);
     telnet.expect("user: ", WITHIN);

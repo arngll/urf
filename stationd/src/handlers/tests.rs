@@ -163,13 +163,13 @@ ttylink {
     address tcp "192.0.2.1" 87
     operator { address tcp "127.0.0.1" 9030; callsign "KZ2X"; slots 1; }
 }"#;
-    let telnet = |name: &str, addr: &str, unproved: bool| Listener {
+    let telnet = |name: &str, addr: &str, serves: &str, unproved: bool| Listener {
         name: name.to_owned(),
         protocol: Protocol::Telnet,
         program: "/usr/lib/urf/telnet".into(),
         addr: addr.parse().unwrap(),
         stanza: format!(
-            "telnet {{\n    service \"{name}\"\n    srp #true\n    \
+            "telnet {{\n    {serves}\n    srp #true\n    \
              unproved_may_transmit #{unproved}\n}}\n"
         ),
         tls: None,
@@ -186,13 +186,52 @@ ttylink {
     assert_eq!(
         listening(text, Some(&files("station"))),
         Ok(vec![
-            telnet("telnet", "192.0.2.1:23", false),
-            Listener { tls: Some(secured), ..telnet("telnet", "127.0.0.1:992", true) },
-            telnet("WX", "127.0.0.1:8011", true),
-            telnet("ttylink", "192.0.2.1:87", false),
-            ssh("ssh", "127.0.0.1:22", "service \"ssh\""),
+            telnet("telnet", "192.0.2.1:23", "node", false),
+            Listener { tls: Some(secured), ..telnet("telnet", "127.0.0.1:992", "node", true) },
+            telnet("spawn.WX", "127.0.0.1:8011", "service \"WX\"", true),
+            telnet("ttylink", "192.0.2.1:87", "service \"ttylink\"", false),
+            ssh("ssh", "127.0.0.1:22", "node"),
             ssh("ttylink.operator", "127.0.0.1:9030", "operator \"KZ2X\""),
         ])
+    );
+}
+
+#[test]
+fn spawn_services_named_telnet_and_ssh_are_listed_beside_the_stations_own_ports() {
+    let text = r#"services {
+    telnet { address tcp "127.0.0.1" 23 }
+    ssh { address tcp "127.0.0.1" 22; host_key "/var/lib/urf/key" }
+    spawn "telnet" {
+        command "/usr/local/bin/menu"
+        address tcp "127.0.0.1" 8023
+        attach "pty"
+    }
+    spawn "ssh" {
+        command "/usr/local/bin/keys"
+        address tcp "127.0.0.1" 8022
+        attach "pty"
+    }
+}"#;
+    let listed: Vec<_> = listening(text, None)
+        .unwrap()
+        .into_iter()
+        .map(|Listener { name, addr, stanza, .. }| (name, addr.to_string(), stanza))
+        .collect();
+    let telnet = |name: &str, addr: &str, serves: &str| {
+        let stanza = format!(
+            "telnet {{\n    {serves}\n    srp #false\n    unproved_may_transmit #true\n}}\n"
+        );
+        (name.to_owned(), addr.to_owned(), stanza)
+    };
+    let ssh = "ssh {\n    host_key \"/var/lib/urf/key\"\n    node\n}\n";
+    assert_eq!(
+        listed,
+        [
+            telnet("telnet", "127.0.0.1:23", "node"),
+            telnet("spawn.telnet", "127.0.0.1:8023", "service \"telnet\""),
+            telnet("spawn.ssh", "127.0.0.1:8022", "service \"ssh\""),
+            ("ssh".to_owned(), "127.0.0.1:22".to_owned(), ssh.to_owned()),
+        ]
     );
 }
 
