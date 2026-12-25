@@ -378,6 +378,7 @@ mod loom_models;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::Channels;
     use cpal::{DeviceDescription, DeviceDescriptionBuilder, DeviceId, HostId};
 
     const HOST: HostId = cpal::ALL_HOSTS[0];
@@ -386,6 +387,7 @@ mod tests {
     struct Fake {
         id: &'static str,
         name: &'static str,
+        period: cpal::FrameCount,
     }
 
     impl std::fmt::Display for Fake {
@@ -394,7 +396,53 @@ mod tests {
         }
     }
 
-    struct FakeStream;
+    enum Callback {
+        Input(Box<dyn FnMut(&cpal::Data, &cpal::InputCallbackInfo) + Send>),
+        Output(Box<dyn FnMut(&mut cpal::Data, &cpal::OutputCallbackInfo) + Send>),
+    }
+
+    struct FakeStream {
+        period: cpal::FrameCount,
+        callback: Callback,
+    }
+
+    fn data(samples: &mut [f32]) -> cpal::Data {
+        // SAFETY: the pointer and the length are those of a slice of `f32`,
+        // and each caller keeps that slice until it has dropped the `Data`.
+        unsafe {
+            cpal::Data::from_parts(
+                samples.as_mut_ptr().cast(),
+                samples.len(),
+                cpal::SampleFormat::F32,
+            )
+        }
+    }
+
+    impl FakeStream {
+        fn capture(&mut self, mut samples: Vec<f32>) {
+            let Callback::Input(callback) = &mut self.callback else {
+                panic!("an output captures nothing");
+            };
+            let info = cpal::InputCallbackInfo::new(cpal::InputStreamTimestamp {
+                callback: cpal::StreamInstant::ZERO,
+                capture: cpal::StreamInstant::ZERO,
+            });
+            callback(&data(&mut samples), &info);
+        }
+
+        fn play_samples(&mut self, count: usize) -> Vec<f32> {
+            let Callback::Output(callback) = &mut self.callback else {
+                panic!("an input plays nothing");
+            };
+            let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
+                callback: cpal::StreamInstant::ZERO,
+                playback: cpal::StreamInstant::ZERO,
+            });
+            let mut samples = vec![0.0; count];
+            callback(&mut data(&mut samples), &info);
+            samples
+        }
+    }
 
     impl StreamTrait for FakeStream {
         fn play(&self) -> Result<(), cpal::Error> {
@@ -406,7 +454,7 @@ mod tests {
         }
 
         fn buffer_size(&self) -> Result<cpal::FrameCount, cpal::Error> {
-            Err(cpal::ErrorKind::UnsupportedOperation.into())
+            Ok(self.period)
         }
 
         fn now(&self) -> cpal::StreamInstant {
@@ -447,7 +495,7 @@ mod tests {
             &self,
             _: cpal::StreamConfig,
             _: cpal::SampleFormat,
-            _: D,
+            callback: D,
             _: E,
             _: Option<Duration>,
         ) -> Result<FakeStream, cpal::Error>
@@ -455,14 +503,14 @@ mod tests {
             D: FnMut(&cpal::Data, &cpal::InputCallbackInfo) + Send + 'static,
             E: FnMut(cpal::Error) + Send + 'static,
         {
-            Err(cpal::ErrorKind::UnsupportedOperation.into())
+            Ok(FakeStream { period: self.period, callback: Callback::Input(Box::new(callback)) })
         }
 
         fn build_output_stream_raw<D, E>(
             &self,
             _: cpal::StreamConfig,
             _: cpal::SampleFormat,
-            _: D,
+            callback: D,
             _: E,
             _: Option<Duration>,
         ) -> Result<FakeStream, cpal::Error>
@@ -470,7 +518,7 @@ mod tests {
             D: FnMut(&mut cpal::Data, &cpal::OutputCallbackInfo) + Send + 'static,
             E: FnMut(cpal::Error) + Send + 'static,
         {
-            Err(cpal::ErrorKind::UnsupportedOperation.into())
+            Ok(FakeStream { period: self.period, callback: Callback::Output(Box::new(callback)) })
         }
     }
 
@@ -507,9 +555,10 @@ mod tests {
         }
     }
 
-    const CODEC: Fake = Fake { id: "hw:CARD=1,DEV=0", name: "USB Audio CODEC" };
-    const NAMED_LIKE_AN_ID: Fake = Fake { id: "plughw:CARD=2,DEV=0", name: "hw:CARD=1,DEV=0" };
-    const PULSE: Fake = Fake { id: "pulse", name: "PulseAudio Sound Server" };
+    const CODEC: Fake = Fake { id: "hw:CARD=1,DEV=0", name: "USB Audio CODEC", period: 1024 };
+    const NAMED_LIKE_AN_ID: Fake =
+        Fake { id: "plughw:CARD=2,DEV=0", name: "hw:CARD=1,DEV=0", period: 1024 };
+    const PULSE: Fake = Fake { id: "pulse", name: "PulseAudio Sound Server", period: 1024 };
 
     fn host() -> FakeHost {
         FakeHost(vec![NAMED_LIKE_AN_ID, CODEC, PULSE])
@@ -561,7 +610,8 @@ mod tests {
 
     #[test]
     fn a_listed_id_with_no_device_number_selects_the_device_that_has_it() {
-        const SYSDEFAULT: Fake = Fake { id: "sysdefault:CARD=Device", name: "USB Audio CODEC" };
+        const SYSDEFAULT: Fake =
+            Fake { id: "sysdefault:CARD=Device", name: "USB Audio CODEC", period: 1024 };
         let host = FakeHost(vec![CODEC, SYSDEFAULT]);
         assert_eq!(
             find_device(
@@ -614,6 +664,68 @@ mod tests {
             find_device(&host(), HOST, "default", DeviceDirection::Output, card_number).unwrap(),
             PULSE
         );
+    }
+
+    const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
+    const STEREO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Stereo };
+
+    fn numbered(count: u16) -> Vec<f32> {
+        (1..=count).map(f32::from).collect()
+    }
+
+    #[test]
+    fn a_period_longer_than_a_tenth_of_a_second_is_received_whole() {
+        let mut input = input_from(&Fake { period: 9600, ..CODEC }, "hw:1,0", &MONO).unwrap();
+        input._stream.capture(numbered(9600));
+        let mut heard = vec![0.0; 9600];
+        assert_eq!(input.read(&mut heard), 9600);
+        assert_eq!(heard, numbered(9600));
+    }
+
+    #[test]
+    fn a_period_longer_than_a_tenth_of_a_second_is_played_without_a_gap() {
+        let mut output = output_to(&Fake { period: 9600, ..CODEC }, "hw:1,0", &MONO).unwrap();
+        assert_eq!(output.write(&numbered(9600)), 9600);
+        assert_eq!(output._stream.play_samples(9600), numbered(9600));
+    }
+
+    #[test]
+    fn a_stereo_ring_holds_four_periods_of_both_channels() {
+        let card = Fake { period: 4096, ..CODEC };
+        let mut output = output_to(&card, "hw:1,0", &STEREO).unwrap();
+        assert_eq!(output.write(&numbered(40_000)), 32_768);
+        let mut input = input_from(&card, "hw:1,0", &STEREO).unwrap();
+        input._stream.capture(numbered(40_000));
+        assert_eq!(input.read(&mut vec![0.0; 40_000]), 32_768);
+    }
+
+    #[test]
+    fn a_ring_holds_a_tenth_of_a_second_or_four_periods_if_they_are_longer() {
+        assert_eq!(ring_frames(512, 48000), Some(4800));
+        assert_eq!(ring_frames(1200, 48000), Some(4800));
+        assert_eq!(ring_frames(2048, 48000), Some(8192));
+        assert_eq!(ring_frames(2048, 192_000), Some(19_200));
+    }
+
+    #[test]
+    fn a_ring_serves_no_period_longer_than_a_fifth_of_a_second() {
+        assert_eq!(ring_frames(9600, 48000), Some(38_400));
+        assert_eq!(ring_frames(9601, 48000), None);
+        assert_eq!(ring_frames(u32::MAX, 48000), None);
+    }
+
+    const TOO_LONG: &str = "sound card 'hw:1,0' has a period of 24000 frames, longer than the 9600 frames that timberwolf can buffer for";
+
+    #[test]
+    fn an_input_whose_period_is_too_long_for_a_ring_is_refused() {
+        let refused = input_from(&Fake { period: 24_000, ..CODEC }, "hw:1,0", &MONO).err();
+        assert_eq!(refused.unwrap().to_string(), TOO_LONG);
+    }
+
+    #[test]
+    fn an_output_whose_period_is_too_long_for_a_ring_is_refused() {
+        let refused = output_to(&Fake { period: 24_000, ..CODEC }, "hw:1,0", &MONO).err();
+        assert_eq!(refused.unwrap().to_string(), TOO_LONG);
     }
 
     #[test]
