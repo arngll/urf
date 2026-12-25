@@ -249,6 +249,8 @@ fn an_abort_does_not_wait_behind_what_the_session_wrote() {
     let clear = Clear { cause: 0x11, diagnostic: 3 };
     writer.abort(Some(clear));
     assert_eq!(attachment.aborts().try_recv(), Ok(Some(clear)));
+    let written = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") };
+    assert!(attachment.all_asked().iter().all(|asked| *asked == written), "it is asked once");
 }
 
 #[test]
