@@ -167,6 +167,8 @@ fn a_white_pages_entry_updated_is_found_and_is_known_of() {
     let known = |query| profiles.known_by(&query).unwrap();
     assert_eq!(profiles.known(&who("VK2DOT")).unwrap(), Some(dot.clone()));
     assert_eq!(profiles.known(&who("KZ2X")).unwrap(), None);
+    assert_eq!(profiles.home_bbs(&who("VK2DOT")).unwrap(), dot.homebbs);
+    assert_eq!(profiles.home_bbs(&who("KZ2X")).unwrap(), None);
     assert_eq!(known(user::Query::Area("AUS.OC".into())), [dot]);
     assert_eq!(known(user::Query::Zip("06111".into())), []);
 
