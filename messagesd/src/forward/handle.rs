@@ -189,7 +189,10 @@ impl Handle {
     }
 
     pub(crate) async fn forward_now(&self, remote: &station::Id) -> Result<Called, Error> {
-        self.ask(|reply| Command::ForwardNow { remote: *remote, reply }).await
+        let (reply, called) = oneshot::channel();
+        let asked = Command::ForwardNow { remote: *remote, reply };
+        self.commands.send(asked).await.map_err(|_| Error::Gone)?;
+        Ok(called.await.unwrap_or(Called::Failed))
     }
 
     pub(crate) async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {

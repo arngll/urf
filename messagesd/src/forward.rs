@@ -327,19 +327,15 @@ impl ForwardTask {
     fn place(&self, call: Call) {
         let remote = call.remote;
         let placed = match &self.placing {
-            Placing::By(placer) => {
-                placer.try_send(call).map_err(mpsc::error::TrySendError::into_inner)
-            }
-            Placing::Nobody => Err(call),
+            Placing::By(placer) => placer.try_send(call).is_ok(),
+            Placing::Nobody => false,
             Placing::Stopped => {
                 log::debug!("Forward[{remote}]: not called, the station is shutting down");
-                let _ = call.reply.send(Called::Failed);
                 return;
             }
         };
-        if let Err(call) = placed {
+        if !placed {
             log::warn!("Forward[{remote}]: nothing is placing calls");
-            let _ = call.reply.send(Called::Failed);
         }
     }
 

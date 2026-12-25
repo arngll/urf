@@ -43,21 +43,12 @@ async fn relay(
     mut placed: Streaming<v1::PlacedCall>,
     to_place: mpsc::Sender<Result<v1::CallToPlace, Status>>,
 ) {
-    loop {
-        let call = tokio::select! {
-            () = to_place.closed() => return,
-            call = calls.recv() => call,
-        };
-        let Some(Call { remote, reply }) = call else { return };
+    while let Some(Call { remote, reply }) = calls.recv().await {
         let asked = v1::CallToPlace { partner: remote.to_string() };
         if to_place.send(Ok(asked)).await.is_err() {
-            let _ = reply.send(Called::Failed);
             return;
         }
-        let Some(called) = outcome(&remote, &mut placed).await else {
-            let _ = reply.send(Called::Failed);
-            return;
-        };
+        let Some(called) = outcome(&remote, &mut placed).await else { return };
         let _ = reply.send(called);
     }
 }
