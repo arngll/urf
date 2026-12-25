@@ -16,8 +16,8 @@ packetd reads the DCD stream only to pause its link timers.
 ## Decision
 
 Channel access is the responsibility of the channel's TX thread, which
-is the only owner of the channel's PTT and audio output.  The standards
-and the other implementations also put it in the modem:
+is the only one to key the channel's PTT and to play audio.  The
+standards and the other implementations also put it in the modem:
 
 * KISS section 4: with the AX.25 protocol moved to the host, "the TNC
   is still responsible for keying the transmitter's PTT line and
@@ -195,10 +195,11 @@ end, and the frames already in the queue are sent, with the same channel
 access as at any other time.  Neither the sound card nor a client may keep
 timberwolf running, however, and each could do so if the TX thread only
 waited for its queue to close.  A client that stays connected keeps the
-queue open.  A card that stops delivering samples while a carrier is heard
-leaves carrier detect on, and the thread would defer to that carrier
-forever.  A card that stops playing costs every queued burst the whole
-transmission limit.
+queue open.  A card that stops delivering samples makes the channel read
+busy until it is opened again or timberwolf gives it up (see "When the
+sound card stops" in [dcd-streaming](dcd-streaming.md)), and the thread
+would defer for as long.  A card that stops playing costs every queued
+burst the whole transmission limit.
 
 The TX thread therefore starts no transmission later than `SENDING_LIMIT`
 (5 s, in `timberwolf/src/stop.rs`) after the request to stop.  A frame
@@ -229,6 +230,10 @@ keyed unless a call to a device never returns.
 * KISS parameter commands, because timberwolf has no KISS interface.
 * The per-sample squelch of `DcdTracker`, which the model represents as
   a hold measured in slots.
+* A sound card that stops.  A half-duplex station then hears a carrier,
+  which the model allows at any time, and no station keys while its card
+  is closed.  Neither lets a station key where the model does not, but
+  the frames still queued when timberwolf gives the card up are not sent.
 * The request to stop, after which not every queued frame is sent.
 * PTT backend errors, audio underruns, scheduling jitter, and the gRPC
   reply.

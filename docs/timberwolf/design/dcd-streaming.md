@@ -57,7 +57,9 @@ channel "vhf0" with AFSK1200 + G3RUH9600:
 
 **Reader thread responsibilities:**
 
-- Owns the single `open_input()` handle for the channel.
+- Owns the channel's sound card (`Card`, in `timberwolf/src/card.rs`):
+  the single `open_input()` handle, and the task of opening the card
+  again when it stops (see "When the sound card stops" below).
 - Reads audio chunks.
 - Runs `SignalMeter::process_with_dcd()`, which feeds `DcdTracker` once
   per sample (see "DCD state machine" below).
@@ -93,9 +95,79 @@ flag itself, but runs until the reader is gone, so it finishes the
 chunks it was sent and none is lost.  The loom model
 `every_chunk_read_reaches_every_demodulator_once_in_order` checks this.
 
-For each channel, `main.rs` calls `backend.open_input()` once, with the
-widest channel count, and spawns one reader thread and one demod thread
-per modulation.
+For each channel, `main.rs` opens the card's input and output once, with
+the widest channel count, and spawns one reader thread and one demod
+thread per modulation.
+
+### When the sound card stops
+
+A sound card can stop delivering samples while timberwolf runs, for
+instance because it was unplugged or its driver stopped.  cpal's ALSA
+thread then either ends after reporting one error or waits for the card
+without a limit, and in both cases `AudioInput::read` returns nothing from
+then on.
+
+Carrier detect is computed from samples, so without them it would stay as
+it was.  If it stayed busy, the transmitter would defer and packetd's link
+timers would stay paused for good, and if it stayed clear, timberwolf
+would transmit over stations that it could not hear.  The reader therefore
+treats a card that has delivered nothing for more than a second
+(`STALL_LIMIT`, in `timberwolf/src/stall.rs`) as stalled.  A card delivers
+samples once per period, and cpal leaves the length of the period to the
+device, which typically chooses 512 to 2048 frames, or 11 to 43 ms at 48
+kHz.  A second is more than twenty of the longest of these.  It is also
+longer than the ring buffer between cpal and the reader can hold at any
+sample rate above 4800 Hz, so it does not mistake a card with an unusually
+long period for one that has stopped.
+
+**A stalled channel reads busy.**  A station that cannot hear the channel
+has no grounds to call it clear, so when the card stalls the reader makes
+carrier detect busy (`DcdTracker::deafen()`), whatever it was before.
+Because this is ordinary carrier detect, the TX thread defers to it,
+`GetDcd` reports it and `WatchDcd` sends an edge if the channel was clear.
+The signal levels in that event are the last that were measured.  When
+samples return, the tracker is as it would be just after a carrier: the
+channel becomes clear once the hold time has passed without a signal, and
+stays busy if there is one.  The signal meter keeps its noise floor over
+the stall.  If it settled anew, a station that was transmitting when the
+card returned would be taken for the ambient level.
+
+**The card is opened again.**  The reader closes both the input and the
+output before it opens them, because a card may allow only one user, and
+because the output of a card that was unplugged stops for good as the
+input does.  The TX thread plays through a handle (`Output`) whose stream the reader
+replaces.  The TX thread holds the handle's lock for as long as it is
+keyed, so a transmission in progress ends before its output is closed,
+and `ANTI_HOGGING_LIMIT` bounds that wait.  While the output is closed the
+TX thread does not key, even on a full-duplex channel.  Apart from that a
+full-duplex channel transmits without regard to carrier detect, as it
+always does, so it may transmit once the card is open again but has not
+yet delivered samples.
+
+The first attempt follows the stall directly, and each later one comes
+two seconds (`REOPEN_PAUSE`) after the last.  The pause is longer than
+`STALL_LIMIT` so that a card that has been opened again has time to
+deliver its first samples before it is closed for the next attempt.  The
+stall is logged once as an error and the recovery once, both with the
+channel and the card, however many attempts there were.
+
+**timberwolf exits if the card does not come back.**  A card that has been
+silent for a minute (`REOPEN_LIMIT`) when an attempt's pause ends is given
+up.  A minute is enough to plug a USB card in again or for its driver to
+reset it.  timberwolf then stops as it does on a signal, and exits with an
+error that names the channel, the card and the reason that the last
+attempt failed.  A modem that will never hear again should not stay up and
+hold its channel busy.  When it exits, the program that started it can
+report the failure or start it again, and packetd sees its connection to
+the modem end.  This stops the other channels of the same timberwolf as
+well, because a process that stayed up without one of its channels would
+hide the failure from both.
+
+`Deliveries`, in `timberwolf/src/stall.rs`, makes these decisions.  It is
+a state machine that is told when samples came and when a read returned
+none, and says what is to be done.  `Card::read` carries that out, and
+takes the clock as a parameter, so the tests run a minute of silence
+without waiting for it.
 
 ### DCD state machine
 
@@ -183,6 +255,10 @@ impl DcdTracker {
 
     /// Mute the receiver while the channel's own transmitter is keyed.
     pub fn mute(&mut self, muted: bool);
+
+    /// Make DCD active because the receiver cannot hear.  Returns
+    /// Some(true) if it was not active, and None if it was.
+    pub fn deafen(&mut self) -> Option<bool>;
 }
 ```
 
@@ -288,6 +364,20 @@ events, and the client has to handle this.
   free soon after it stops.
 - **Cold start in noise:** receiver noise that is there from the start does
   not make the channel busy beyond the first 250 ms.
+
+### Tests of a sound card that stops
+
+- **`Deliveries`:** the stall is reported once, after more than
+  `STALL_LIMIT` without samples; attempts come `REOPEN_PAUSE` apart; the
+  card is given up only at the end of a pause and not before
+  `REOPEN_LIMIT`.
+- **Stall and recovery:** a clear channel reads busy from the stall until
+  the reopened card has been silent for the hold time, and a carrier that
+  is there when the card returns keeps it busy.
+- **Exit:** a card that never returns ends the reader with an error that
+  names it, 61 seconds after its last samples on the test's clock.
+- **Reopening:** both streams are closed before the card is opened, and
+  the TX thread plays through the new output.
 
 ### System tests: gRPC streams
 

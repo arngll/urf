@@ -11,11 +11,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
+use anyhow::Result;
 use bytes::Bytes;
 use tokio::sync::broadcast;
 
-use twaudio::backend::{AudioInput, Channels, StreamConfig};
+use twaudio::backend::{Channels, StreamConfig};
 use twaudio::iq_adapter::IqAdapter;
 use twmodem::afsk::Decimation;
 use twmodem::afsk::correlator::Detector;
@@ -24,11 +26,14 @@ use twmodem::channel::receive::{Receiver, Receptions};
 use twmodem::iq::Iq;
 use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, Discriminator, PathSpec, TimingSpec};
 
+use crate::card::{Card, Read};
+use crate::clock::Clock;
 use crate::config;
 use crate::sync::{AtomicBool, Mutex, channel};
 use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
+const READ_POLL: Duration = Duration::from_millis(1);
 
 /// Convert user-configured AFSK paths to pipeline PathSpecs.
 fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Vec<PathSpec> {
@@ -155,9 +160,34 @@ pub fn run_channel(
     }
 }
 
+struct CarrierDetect<'a> {
+    channel_id: &'a str,
+    active: &'a AtomicBool,
+    events: &'a broadcast::Sender<modem_api::DcdEvent>,
+    telemetry: &'a Mutex<ChannelTelemetry>,
+}
+
+impl CarrierDetect<'_> {
+    fn report(&self, carrier_detected: bool) {
+        self.active.store(carrier_detected, Ordering::Relaxed);
+        let event = {
+            let telemetry = self.telemetry.lock().unwrap();
+            modem_api::DcdEvent {
+                channel: self.channel_id.to_owned(),
+                carrier_detected,
+                signal_rms: telemetry.signal_rms,
+                noise_rms: telemetry.noise_rms,
+                snr_db: telemetry.snr_db(),
+                timestamp_ns: telemetry.uptime_ns(),
+            }
+        };
+        let _ = self.events.send(event);
+    }
+}
+
 /// Run the audio reader thread for a channel.
 ///
-/// The reader owns the audio device.  It runs one `SignalMeter` and one
+/// The reader owns the sound card.  It runs one `SignalMeter` and one
 /// `DcdTracker` for the channel, and sends the audio chunks to the
 /// demodulator thread for each modulation via crossbeam channels.
 ///
@@ -167,7 +197,8 @@ pub fn run_channel(
 pub fn run_reader(
     channel_id: &str,
     stream: StreamConfig,
-    mut audio_in: Box<dyn AudioInput>,
+    mut card: Card,
+    clock: &mut dyn Clock,
     shared_telemetry: &Mutex<ChannelTelemetry>,
     dcd_active: &AtomicBool,
     dcd_tx: &broadcast::Sender<modem_api::DcdEvent>,
@@ -175,11 +206,17 @@ pub fn run_reader(
     shutdown: &AtomicBool,
     dcd_hold_ms: f64,
     muted: Option<Arc<AtomicBool>>,
-) {
+) -> Result<()> {
     let sr = stream.sample_rate as f32;
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
     let muted = muted.unwrap_or_default();
+    let carrier = CarrierDetect {
+        channel_id,
+        active: dcd_active,
+        events: dcd_tx,
+        telemetry: shared_telemetry,
+    };
 
     let mut audio_buf = vec![0.0f32; CHUNK_SIZE * usize::from(stream.channels.count())];
 
@@ -188,15 +225,23 @@ pub fn run_reader(
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
-            break;
+            return Ok(());
         }
-        let n = audio_in.read(&mut audio_buf);
-        if n == 0 {
-            crate::sync::idle(std::time::Duration::from_millis(1));
-            continue;
-        }
+        let count = match card.read(&mut audio_buf, &*clock)? {
+            Read::Samples(count) => count,
+            Read::Nothing => {
+                clock.sleep(READ_POLL);
+                continue;
+            }
+            Read::Stalled => {
+                if let Some(busy) = dcd_tracker.deafen() {
+                    carrier.report(busy);
+                }
+                continue;
+            }
+        };
 
-        let samples = &audio_buf[..n];
+        let samples = &audio_buf[..count];
 
         // The signal meter and DCD always use one channel of audio (channel
         // 0).
@@ -217,20 +262,7 @@ pub fn run_reader(
         }
 
         for carrier_detected in dcd_edges {
-            dcd_active.store(carrier_detected, Ordering::Relaxed);
-            // The telemetry was just written from the same snapshot.
-            let (snr_db, timestamp_ns) = {
-                let telemetry = shared_telemetry.lock().unwrap();
-                (telemetry.snr_db(), telemetry.uptime_ns())
-            };
-            let _ = dcd_tx.send(modem_api::DcdEvent {
-                channel: channel_id.to_owned(),
-                carrier_detected,
-                signal_rms: snapshot.signal_rms,
-                noise_rms: snapshot.noise_rms,
-                snr_db,
-                timestamp_ns,
-            });
+            carrier.report(carrier_detected);
         }
 
         // Send the audio to every demodulator thread.

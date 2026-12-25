@@ -4,6 +4,8 @@
 //! and O-QPSK), decodes multiple L2 framings (HDLC, FX.25, IL2P, IEEE
 //! 802.15.4) in parallel, and streams the frames to clients over gRPC.
 
+mod card;
+mod clock;
 mod collision;
 pub(crate) mod dcd;
 mod metrics;
@@ -11,6 +13,7 @@ mod ptt;
 mod rx_thread;
 mod service;
 pub(crate) mod signal_meter;
+mod stall;
 mod stop;
 mod sync;
 mod telemetry;
@@ -25,11 +28,12 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use tokio::sync::broadcast;
 
+use card::{AudioStreams, Card};
 use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
 use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
-use twaudio::backend::{AudioBackend, AudioInput, AudioOutput};
+use twaudio::backend::AudioBackend;
 use twaudio::cpal_backend::CpalBackend;
 use twmodem::channel::receive::Receptions;
 
@@ -157,11 +161,6 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     })
 }
 
-struct AudioStreams {
-    output: Box<dyn AudioOutput>,
-    input: Box<dyn AudioInput>,
-}
-
 fn open_audio(backend: &dyn AudioBackend, ch: &config::ChannelConfig) -> Result<AudioStreams> {
     let stream = ch.stream();
     let output = backend
@@ -243,7 +242,8 @@ async fn main() -> Result<()> {
     let tx_stop = stop::Stop::default();
 
     // Open audio devices and spawn processing threads.
-    let backend = CpalBackend::new();
+    let backend = Arc::new(CpalBackend::new());
+    let (lost_tx, mut lost_rx) = tokio::sync::mpsc::unbounded_channel::<anyhow::Error>();
     for ch in &cfg.channels {
         // One telemetry record per channel, shared by the threads for all
         // of its modulations.
@@ -253,10 +253,15 @@ async fn main() -> Result<()> {
         let dcd_muted = Arc::new(AtomicBool::new(false));
 
         let stream = ch.stream();
-        let AudioStreams { output: audio_out, input: audio_in } = open_audio(&backend, ch)?;
+        let card = {
+            let (backend, channel) = (Arc::clone(&backend), ch.clone());
+            Card::open(&ch.id, &ch.device, std::time::Instant::now(), move || {
+                open_audio(backend.as_ref(), &channel)
+            })?
+        };
 
-        // Each channel has one TX thread, which owns the audio output, PTT
-        // and all of the TX encoders.
+        // Each channel has one TX thread, which owns PTT and all of the TX
+        // encoders.
         let (tx_send, ptt_active) = {
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
             let ptt_impl = ptt_for(ch)?;
@@ -272,7 +277,7 @@ async fn main() -> Result<()> {
                 ch.access,
                 dcd_active.clone(),
                 dcd_muted.clone(),
-                audio_out,
+                card.output(),
                 ptt_impl,
                 ptt_active.clone(),
                 tx_stop.clone(),
@@ -346,14 +351,16 @@ async fn main() -> Result<()> {
             let dcd_tx = dcd_tx.clone();
             let muted = (ch.access.duplex == channel_access::Duplex::Half).then_some(dcd_muted);
             let shutdown = shutdown_flag.clone();
+            let lost_tx = lost_tx.clone();
 
             let handle = std::thread::Builder::new()
                 .name(format!("{}-reader", ch.id))
                 .spawn(move || {
-                    rx_thread::run_reader(
+                    let read = rx_thread::run_reader(
                         &channel_id,
                         stream,
-                        audio_in,
+                        card,
+                        &mut clock::SystemClock,
                         &telem,
                         &dcd_active,
                         &dcd_tx,
@@ -362,6 +369,9 @@ async fn main() -> Result<()> {
                         dcd_hold_ms,
                         muted,
                     );
+                    if let Err(lost) = read {
+                        let _ = lost_tx.send(lost);
+                    }
                 })
                 .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;
             rx_threads.push(handle);
@@ -434,18 +444,19 @@ async fn main() -> Result<()> {
         anyhow::bail!("no listen addresses configured");
     }
 
-    // Wait for a shutdown signal, or for a server to exit.  SIGHUP reloads
-    // the configuration without shutting down.
+    // Wait for a shutdown signal, for a server to exit, or for a channel to
+    // lose its sound card.  SIGHUP reloads the configuration without shutting
+    // down.
     let config_path = args.config.clone();
     let mut signals = urf::shutdown::Signals::register_with_reload()
         .context("registering the signal handlers")?;
 
-    loop {
+    let outcome = loop {
         tokio::select! {
             asked = signals.next() => {
                 if asked == urf::shutdown::Asked::Stop {
                     tracing::info!("received a shutdown signal, shutting down");
-                    break;
+                    break Ok(());
                 }
                 tracing::info!("received SIGHUP, reloading config");
                 match std::fs::read_to_string(&config_path)
@@ -468,10 +479,14 @@ async fn main() -> Result<()> {
                 if let Err(e) = result {
                     tracing::error!("server task failed: {:?}", e);
                 }
-                break;
+                break Ok(());
+            }
+            Some(lost) = lost_rx.recv() => {
+                tracing::error!("{lost:#}");
+                break Err(lost);
             }
         }
-    }
+    };
 
     tracing::info!("timberwolf shutting down");
 
@@ -493,7 +508,7 @@ async fn main() -> Result<()> {
     } else {
         tracing::error!("exiting while threads still run: {}", still_running.join(", "));
     }
-    Ok(())
+    outcome
 }
 
 #[cfg(test)]

@@ -1,10 +1,12 @@
 //! Per-channel TX thread.
 //!
-//! The thread owns the audio output, PTT, and the TX encoders for all of
-//! the channel's configured modulations.  It receives TxRequests, encodes
-//! their frames and waits for a clear channel.  Requests that can be sent
-//! together are gathered into one burst, which the thread modulates and
-//! plays with PTT keyed.  It then replies to the requests.
+//! The thread owns PTT and the TX encoders for all of the channel's
+//! configured modulations, and plays through the output of the channel's
+//! sound card, which the reader replaces when it reopens the card.  It
+//! receives TxRequests, encodes their frames and waits for a clear channel.
+//! Requests that can be sent together are gathered into one burst, which
+//! the thread modulates and plays with PTT keyed.  It then replies to the
+//! requests.
 //!
 //! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
@@ -18,7 +20,9 @@ use twaudio::backend::{AudioOutput, Channels, StreamConfig};
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twmodem::channel::{Signal, Tx};
 
+use crate::card::Output;
 use crate::channel_access::{Access, Duplex, Slot, contend};
+use crate::clock::{Clock, SystemClock};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
 use crate::stop::Stop;
@@ -124,25 +128,6 @@ pub struct Transmitting {
 /// anti-hogging limit, T107, of AX.25 2.2, which does not specify a value.
 const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
-/// The clock that the TX thread uses to read the time and to sleep.
-pub trait Clock: Send {
-    fn now(&self) -> Instant;
-    fn sleep(&mut self, duration: Duration);
-}
-
-/// The host's clock.
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn sleep(&mut self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-}
-
 /// The devices that a channel transmits with, and how it gets access to the
 /// channel.
 pub struct Transmitter {
@@ -151,7 +136,7 @@ pub struct Transmitter {
     pub dcd_muted: Arc<AtomicBool>,
     pub clock: Box<dyn Clock>,
     pub draw: Box<dyn FnMut() -> u8 + Send>,
-    pub audio: Box<dyn AudioOutput>,
+    pub output: Output,
     pub ptt: Box<dyn Ptt>,
     pub ptt_active: Arc<AtomicBool>,
     pub stop: Stop,
@@ -170,7 +155,7 @@ impl Transmitter {
         access: Access,
         dcd: Arc<AtomicBool>,
         dcd_muted: Arc<AtomicBool>,
-        audio: Box<dyn AudioOutput>,
+        output: Output,
         ptt: Box<dyn Ptt>,
         ptt_active: Arc<AtomicBool>,
         stop: Stop,
@@ -182,7 +167,7 @@ impl Transmitter {
             dcd_muted,
             clock: Box::new(SystemClock),
             draw: Box::new(move || rng.u8(..)),
-            audio,
+            output,
             ptt,
             ptt_active,
             stop,
@@ -193,13 +178,20 @@ impl Transmitter {
         self.stop.has_expired(self.clock.now())
     }
 
-    fn wait_for_clear_channel(&mut self) -> Turn {
-        if self.access.duplex == Duplex::Full {
-            return Turn::Key;
+    fn slot(&mut self) -> Slot {
+        if !self.output.is_open() {
+            return Slot::Defer;
         }
-        while contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), self.access.persistence)
-            == Slot::Defer
-        {
+        match self.access.duplex {
+            Duplex::Full => Slot::Key,
+            Duplex::Half => {
+                contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), self.access.persistence)
+            }
+        }
+    }
+
+    fn wait_for_clear_channel(&mut self) -> Turn {
+        while self.slot() == Slot::Defer {
             self.clock.sleep(self.access.slot_time);
             if self.is_out_of_time() {
                 return Turn::Stopped;
@@ -210,6 +202,10 @@ impl Transmitter {
 
     /// Key the radio, play `samples`, and unkey once they have played.
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
+        let mut output = self.output.lock();
+        let Some(audio) = output.as_deref_mut() else {
+            return TxResult::Error("the sound card is not open".into());
+        };
         self.dcd_muted.store(true, Ordering::Release);
         if let Err(e) = self.ptt.key() {
             self.dcd_muted.store(false, Ordering::Release);
@@ -226,8 +222,8 @@ impl Transmitter {
         };
 
         let deadline = self.clock.now() + ANTI_HOGGING_LIMIT;
-        let written = write(self.audio.as_mut(), self.clock.as_mut(), samples, deadline);
-        let played = wait_until_played(self.audio.as_ref(), self.clock.as_mut(), deadline);
+        let written = write(audio, self.clock.as_mut(), samples, deadline);
+        let played = wait_until_played(audio, self.clock.as_mut(), deadline);
         if written && played {
             return TxResult::Accepted;
         }

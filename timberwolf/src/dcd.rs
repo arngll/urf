@@ -53,6 +53,12 @@ impl DcdTracker {
         self.muted = muted;
     }
 
+    pub fn deafen(&mut self) -> Option<bool> {
+        self.hold_remaining = self.hold_samples;
+        let was_active = std::mem::replace(&mut self.active, true);
+        if was_active { None } else { Some(true) }
+    }
+
     /// Current DCD state.
     #[cfg(test)]
     pub fn is_active(&self) -> bool {
