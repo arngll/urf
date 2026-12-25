@@ -53,8 +53,14 @@ that the station does not answer, and can try again.
 the socket itself.  Each connection is then opened in a task of its own,
 which for HTTPS means the TLS handshake.  A handshake may take ten
 seconds, and one that fails or stalls holds up no other connection.
-When the connection is ready it is given to axum, which serves the pages
-on it as on any connection that it had accepted for itself.
+When the connection is ready, hyper serves HTTP on it
+(`connections::serve_http1`) and passes each request to the pages, which
+are an axum router.
+
+`webd` speaks HTTP/1 only.  Browsers use HTTP/2 only over TLS, and only if
+the server offers it in the handshake, which `webd` does not.  Nor could
+hyper limit how long an HTTP/2 client goes without a request: it can ping
+the client, but a client that asks for nothing still answers.
 
 At most 1024 connections are served at once (`connections::MOST`).  One
 that arrives over that number is closed and logged.  A connection counts
@@ -71,9 +77,22 @@ host, or when the browser has accepted nothing for fifteen minutes
 although there is something to send.  `webd` sets this when it takes the
 connection, before the TLS handshake, and stationd does not set it when it
 accepts the connection.  A handler does it at the same point, so the
-program that serves a connection decides how long to keep it.  A browser
-whose host still answers and that reads what it is sent keeps its
-connection, even if it asks for nothing more.
+program that serves a connection decides how long to keep it.
+
+A browser whose host still answers can also hold a connection without
+asking for anything, or send only part of a request.  TCP does not end
+such a connection, so `webd` does.  The whole head of a request, which is
+the request line and the headers, has to arrive within a minute
+(`connections::HEAD_TIMEOUT`), or the connection is closed without an
+answer.  The minute starts when the connection is ready, and again when an
+answer has been sent and the connection is kept for the next request.  A
+browser whose kept connection was closed opens another when it next needs
+one.
+
+The limit does not apply once the head has arrived, so an upload or an
+answer may take longer.  Nor does it apply to a WebSocket: the connection
+is then no longer HTTP, and a sysop may leave the terminal open without
+typing.
 
 ## TLS
 

@@ -3,16 +3,21 @@
 use std::io::{self, IoSlice};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::OwnedFd;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
-use axum::extract::connect_info::Connected;
-use axum::serve::{IncomingStream, Listener};
+use axum::extract::ConnectInfo;
+use axum::{Extension, Router};
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::either::Either;
+use tokio_util::sync::CancellationToken;
 
 use internet_utils::serve;
 use internet_utils::tls::{self, HandshakeError, TlsError, TlsState};
@@ -23,6 +28,8 @@ use urf_config::Config;
 use urf_config::services::Tls;
 
 pub const MOST: usize = 1024;
+
+pub(crate) const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 const READY: usize = 16;
 
@@ -97,7 +104,7 @@ enum Refused {
     Handshake(SocketAddr, HandshakeError),
 }
 
-pub struct Connection {
+pub(crate) struct Connection {
     stream: serve::Connection,
     _place: OwnedSemaphorePermit,
 }
@@ -150,6 +157,36 @@ impl Connections {
         tokio::spawn(admit(passed, Arc::new(certificates), most, ready));
         Self(connections)
     }
+
+    pub(crate) async fn accept(&mut self) -> (Connection, Arrived) {
+        match self.0.recv().await {
+            Some(accepted) => accepted,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+pub(crate) async fn serve_http1<I>(
+    stream: I,
+    arrived: Arrived,
+    router: Router,
+    stopping: CancellationToken,
+) -> hyper::Result<()>
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let router = router.layer(Extension(ConnectInfo(arrived)));
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEAD_TIMEOUT)
+        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
+        .with_upgrades();
+    let mut connection = pin!(connection);
+    tokio::select! {
+        served = connection.as_mut() => return served,
+        () = stopping.cancelled() => connection.as_mut().graceful_shutdown(),
+    }
+    connection.await
 }
 
 async fn admit(
@@ -198,28 +235,6 @@ async fn opened(
                 .map_err(|e| Refused::Handshake(remote, e))?;
             Ok((Either::Right(secured), Arrived { local, remote, secure: true }))
         }
-    }
-}
-
-impl Listener for Connections {
-    type Io = Connection;
-    type Addr = Arrived;
-
-    async fn accept(&mut self) -> (Connection, Arrived) {
-        match self.0.recv().await {
-            Some(accepted) => accepted,
-            None => std::future::pending().await,
-        }
-    }
-
-    fn local_addr(&self) -> io::Result<Arrived> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
-impl Connected<IncomingStream<'_, Connections>> for Arrived {
-    fn connect_info(stream: IncomingStream<'_, Connections>) -> Self {
-        *stream.remote_addr()
     }
 }
 

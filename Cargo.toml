@@ -115,6 +115,7 @@ hex = "0.4"
 hmac = "0.13"
 http = "1"
 humantime = "2"
+hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
 internet-utils = { path = "internet-utils" }

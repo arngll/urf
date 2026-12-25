@@ -113,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
         (&mut serving).await
     };
     if let Ok(served) = tokio::time::timeout(FINISH, finished).await {
-        served??;
+        served?;
     }
     Ok(())
 }

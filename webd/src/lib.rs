@@ -29,10 +29,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use urf::station;
 
-use connections::{Arrived, Connections};
+use connections::{Connections, serve_http1};
 
 pub(crate) const SOFTWARE: &str = concat!("webd ", env!("CARGO_PKG_VERSION"));
 
@@ -105,15 +106,21 @@ pub(crate) fn messages_unread(e: &messagesd_client::Error) -> axum::http::Status
     }
 }
 
-pub async fn serve(
-    state: HttpState,
-    connections: Connections,
-    cancel: CancellationToken,
-) -> std::io::Result<()> {
+pub async fn serve(state: HttpState, mut connections: Connections, cancel: CancellationToken) {
     let router = routes::build_router(state, Arc::new(metrics::Metrics::new()));
-    axum::serve(connections, router.into_make_service_with_connect_info::<Arrived>())
-        .with_graceful_shutdown(cancel.cancelled_owned())
-        .await
+    let serving = TaskTracker::new();
+    while let Some((connection, arrived)) = cancel.run_until_cancelled(connections.accept()).await {
+        let router = router.clone();
+        let cancel = cancel.clone();
+        serving.spawn(async move {
+            if let Err(e) = serve_http1(connection, arrived, router, cancel).await {
+                log::debug!("HTTP: {}: {e}", arrived.remote);
+            }
+        });
+    }
+    drop(connections);
+    serving.close();
+    serving.wait().await;
 }
 
 /// A path with a query string, each value encoded so that it cannot be
