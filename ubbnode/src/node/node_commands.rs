@@ -507,6 +507,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn info_stats_and_dump_say_that_userd_did_not_give_the_sessions() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let mut handles = handles_with(urf::config::testing::config());
+        handles.sessions = userd_client::sessions::Sessions::at(&nowhere);
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        let mut state = test_state();
+
+        assert_eq!(
+            say(&mut stack, &mut state, "info").await,
+            vec![Response::Output(
+                "*** INFO: userd: No such file or directory (os error 2)\n".into()
+            )]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "stats").await,
+            vec![Response::Output(
+                "*** STATS: userd: No such file or directory (os error 2)\n".into()
+            )]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "dump").await,
+            vec![Response::Output(
+                "*** DUMP: userd: No such file or directory (os error 2)\n".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
     async fn the_information_commands_are_worth_their_text() {
         let mut stack = session_stack();
         let mut state = test_state();

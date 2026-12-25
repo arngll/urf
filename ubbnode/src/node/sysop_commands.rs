@@ -228,6 +228,20 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn send_says_that_userd_did_not_give_the_sessions() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+        let (mut stack, _config) = sysop_stack_over(userd_client::sessions::Sessions::at(&nowhere));
+        let mut state = test_state();
+
+        assert_eq!(
+            stack.dispatch("SEND 1 hello", &mut state).await,
+            vec![Response::Output(
+                "*** SEND: userd: No such file or directory (os error 2)\n".into()
+            )]
+        );
+    }
+
     #[test]
     fn the_definitions_are_held_to_the_command_set() {
         let defs = Definitions::parse(DEFINITIONS).unwrap();
