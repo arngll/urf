@@ -239,13 +239,12 @@ fn link_thread_of(
     crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
     mac.neighbors_are(BTreeMap::from([(born.key.remote, neighbor_with(&born.link_params))]));
     ports.insert(port::num(1), Arc::new(mac));
-    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
+    let (switch, mgmt_rx) = switch::Handle::new(Arc::new(ports), id("NJ7P"));
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     born.inbox.frames = frame_rx;
     born.registered = Box::new(switch.registered(born.key));
@@ -300,11 +299,10 @@ fn a_step_at_a_given_time_runs_the_timers_from_that_time() {
 
 #[test]
 fn link_thread_construction() {
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(port::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
-    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
+    let (switch, _mgmt_rx) = switch::Handle::new(Arc::new(ports), id("NJ7P"));
     let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
 
@@ -3570,11 +3568,10 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
 
 fn put_through_to_a_user()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx));
     let ports = Arc::new(BTreeMap::from([(port::num(1), mac)]));
-    let switch = switch::Handle::new(ports, id("NJ7P"), mgmt_tx);
+    let (switch, mgmt_rx) = switch::Handle::new(ports, id("NJ7P"));
     let route = switch::Route::through(std::vec![]);
     let mut session = switch
         .place_for_user(port::num(1), id("N7LEM"), id("NJ7P"), route)

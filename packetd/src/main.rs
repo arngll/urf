@@ -220,16 +220,12 @@ fn main() -> anyhow::Result<()> {
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs);
     let ports = ports_of(&config, &mut modem)?;
 
-    // Management channel for switch commands (NewLink, LinkDown).
-    // Bounded to prevent unbounded memory growth under load.
-    const MGMT_CHANNEL_CAPACITY: usize = 1024;
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(MGMT_CHANNEL_CAPACITY);
     // NET/ROM: every link sends the router what it taps, so the tap is
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
-    let switch = switch_over(&config, &ports, mgmt_tx, netrom_tap_tx, rose_tap_tx, rose_users_tx);
+    let (switch, mgmt_rx) = switch_over(&config, &ports, netrom_tap_tx, rose_tap_tx, rose_users_tx);
     let stack = Arc::new(stack_of(&config, &switch, netrom_tap_rx, rose_tap_rx, rose_users_rx));
 
     let health = runtime.block_on(serve_control(
@@ -306,19 +302,21 @@ fn ports_of(
 fn switch_over(
     config: &config::Config,
     ports: &[PortSetup],
-    mgmt_tx: crossbeam_channel::Sender<switch::Command>,
     netrom_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
     rose_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
     rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
-) -> switch::Handle {
+) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
     let switch_ports: BTreeMap<port::Num, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
-    switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
+    let (switch, mgmt_rx) =
+        switch::Handle::with_max_links(Arc::new(switch_ports), config.node.max_links);
+    let switch = switch
         .with_taps(switch::Taps {
             netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
             rose: config.rose.as_ref().map(|_| rose_tap_tx),
         })
-        .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx))
+        .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx));
+    (switch, mgmt_rx)
 }
 
 fn stack_of(

@@ -5585,21 +5585,37 @@ port (see `config`), not by name strings.  Names are for logs and
   alone, and then one that names the port before one on every port.
   What is offered waits in the listener's `Arrivals`,
   which the endpoint's task reads, and which enforces the backlog.
-- `mgmt: Sender<Command>` — private; callers use typed methods.
+- `mgmt: Sender<Command>` — private; callers use typed methods.  The
+  switch makes the queue of commands with its first handle, and gives
+  management the other end.  Sending a command never waits, and fails
+  only once management has ended.  A bounded queue could give neither a
+  request for a link nor a `LinkDown` a safe answer when it was full:
+  a lost `LinkDown` leaves management with a thread that it never joins,
+  and waiting for room is not possible for a caller on the runtime or for
+  management itself, which drops the guard of a link whose thread did not
+  start.  The table of links limits the queue instead.  A `NewLink`
+  waits with its entry in the table, so no more of them wait than the
+  node may have links, and a `LinkDown` is sent once for each link made.
+  Until management has started more threads, only the links that already
+  have one can end, so the messages waiting stay within a small multiple
+  of `max-links`.  `ModemReconnected` is sent once each time a modem
+  comes back.
 
 **Typed methods** (callers never construct `Command` variants):
 - `request_new_link(born)` — asks management for the link's thread.  A
-  request that cannot be queued is logged and dropped, and the link's
-  entry goes with it, so that the station can call and be called again.
+  request made after management has ended is logged and dropped, and the
+  link's entry goes with it, so that the station can call and be called
+  again.
 - `registered(key)` — the link's place in the link table.  The switch
   makes it as it inserts the entry, and it travels in `Born` to the
   link's thread, so whichever of them is dropped removes the entry: a
   request that was not queued, a thread that did not start, or a link
   that has ended.  Dropping it queues `LinkDown` and then removes the
   entry, so that the `NewLink` of a link made next between the same
-  stations is handled after it.  A link drops it as it ends and before
-  it tells its session, the router or ROSE, so that any of them may
-  call the station again at once.
+  stations is handled after it.  It takes the lock of the link table, so
+  nothing drops it while holding that lock.  A link drops it as it ends
+  and before it tells its session, the router or ROSE, so that any of
+  them may call the station again at once.
 - `shutdown()`
 - `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
   `mac.transmit()`.

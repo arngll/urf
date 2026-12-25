@@ -157,15 +157,14 @@ impl Station {
         if !held.is_zero() {
             mac = mac.with_frame_lifetime(held);
         }
-        let (mgmt_tx, commands) = crossbeam_channel::unbounded();
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let rose = plan.protocol.is_rose();
-        let switch =
-            switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id, mgmt_tx)
-                .with_taps(Taps {
-                    netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
-                    rose: rose.then_some(tap_tx),
-                });
+        let (switch, commands) =
+            switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id);
+        let switch = switch.with_taps(Taps {
+            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
+            rose: rose.then_some(tap_tx),
+        });
         switch.rose_neighbors_are(rose_neighbors(plan.protocol, call).into_iter().collect());
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);

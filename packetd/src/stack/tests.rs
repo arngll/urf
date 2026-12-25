@@ -67,13 +67,12 @@ fn station() -> Station {
 }
 
 fn waiting_station() -> Station {
-    let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
-    let switch = switch::Handle::waiting(ports, id("NJ7P"), management_tx)
-        .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
+    let (switch, management) = switch::Handle::waiting(ports, id("NJ7P"));
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
     let netrom = netrom(tap);
     Station { stack: Stack::new(switch.clone(), Some(netrom), None), switch, wire, management }
 }
@@ -307,14 +306,13 @@ fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Fr
 fn rose_station_speaking(
     versions: BTreeMap<station::Id, protocol::ax25::Version>,
 ) -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
-    let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx).with_peer_versions(versions);
     let mac = Arc::new(mac);
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
-            .with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()) });
+    let (switch, management) =
+        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"));
+    let switch = switch.with_taps(switch::Taps { netrom: None, rose: Some(tap_tx.clone()) });
     let stack = Stack::new(switch.clone(), None, Some(rose(tap)));
     (Station { stack, switch, wire, management }, tap_tx)
 }

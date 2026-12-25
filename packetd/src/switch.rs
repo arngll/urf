@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 use tracing::warn;
 
 use protocol::ax25::link::Link;
@@ -886,10 +886,10 @@ impl Handle {
     /// Create a new switch handle with an explicit link limit.
     pub(crate) fn with_max_links(
         ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
-        mgmt: Sender<Command>,
         max_links: usize,
-    ) -> Self {
-        Self {
+    ) -> (Self, Receiver<Command>) {
+        let (mgmt, commands) = crossbeam_channel::unbounded();
+        let handle = Self {
             shared: Arc::new(Shared {
                 links: Arc::new(RwLock::new(Table::default())),
                 ports,
@@ -908,7 +908,8 @@ impl Handle {
                 down: Arc::new(Mutex::new(Vec::new())),
             }),
             mgmt,
-        }
+        };
+        (handle, commands)
     }
 
     pub(crate) fn start_ports(&self) -> Step {
@@ -2302,15 +2303,15 @@ impl Handle {
     /// thread.
     pub(crate) fn request_new_link(&self, born: Born) {
         let key = born.key;
-        if let Err(e) = self.mgmt.try_send(Command::NewLink(born)) {
+        if let Err(e) = self.mgmt.send(Command::NewLink(born)) {
             warn!(remote = %key.remote, local = %key.local, error = %e,
-                "management channel full or disconnected");
+                "management channel disconnected");
         }
     }
 
     /// Notify the switch that a link has been torn down.
     fn link_down(&self, key: LinkKey) {
-        let _ = self.mgmt.try_send(Command::LinkDown { key });
+        let _ = self.mgmt.send(Command::LinkDown { key });
         self.shared.remove_link(&key);
     }
 
@@ -2323,12 +2324,10 @@ impl Handle {
     pub(crate) fn modem_reconnected(&self, modem: &crate::config::ModemName, ports: &[port::Name]) {
         let _ = self
             .mgmt
-            .try_send(Command::ModemReconnected { modem: modem.clone(), ports: ports.to_vec() });
+            .send(Command::ModemReconnected { modem: modem.clone(), ports: ports.to_vec() });
     }
 
     /// Request graceful shutdown of the management loop.
-    ///
-    /// Blocks until the command is accepted (shutdown is critical).
     pub(crate) fn shutdown(&self) {
         if let Err(e) = self.mgmt.send(Command::Shutdown) {
             tracing::error!("failed to send Shutdown to management: {e}");
@@ -2479,7 +2478,7 @@ const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// On `Shutdown`, clears the link table (disconnecting all link
 /// threads' `frame_rx` channels), drops the internal sender, then
 /// drains `LinkDown` messages with a timeout before joining threads.
-pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: Handle) {
+pub(crate) fn run_management(rx: &Receiver<Command>, handle: Handle) {
     let management = Management::new(handle);
     let mut threads = LinkThreads::default();
     while let Ok(command) = rx.recv() {
@@ -2565,7 +2564,7 @@ impl LinkThreads {
     /// After shutdown, join the threads as their LinkDown arrives,
     /// for at most SHUTDOWN_TIMEOUT: link threads should exit quickly
     /// (frame_rx is already disconnected), but one may be stuck.
-    fn drain(&mut self, rx: &crossbeam_channel::Receiver<Command>) {
+    fn drain(&mut self, rx: &Receiver<Command>) {
         let deadline = std::time::Instant::now() + SHUTDOWN_TIMEOUT;
         while !self.0.is_empty() {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());

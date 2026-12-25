@@ -119,7 +119,6 @@ fn waiting_station_over(
         address: Listen::Unix(dir.path().join(CLIENTS)),
         descriptors: Some(SocketPath::new(dir.path().join(DESCRIPTORS)).unwrap()),
     });
-    let (management_tx, management) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, _uhf) = crossbeam_channel::unbounded();
     let ports = BTreeMap::from([
@@ -129,8 +128,8 @@ fn waiting_station_over(
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
     let taps = switch::Taps { netrom: netrom.map(|_| netrom_tx), rose: rose.then_some(rose_tx) };
-    let switch =
-        switch::Handle::waiting(Arc::new(ports), id("NJ7P"), management_tx).with_taps(taps);
+    let (switch, management) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
+    let switch = switch.with_taps(taps);
     let managed = switch.clone();
     std::thread::spawn(move || switch::run_management(&management, managed));
     let netrom = netrom.map(|interval| {

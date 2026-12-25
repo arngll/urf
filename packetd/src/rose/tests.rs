@@ -38,12 +38,8 @@ fn setup_at(
     address: &str,
 ) -> (super::Setup, crate::switch::Handle, crossbeam_channel::Sender<crate::switch::FromLink>) {
     let node = id("NJ7P-3");
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = crate::switch::Handle::new(
-        std::sync::Arc::new(std::collections::BTreeMap::new()),
-        node,
-        mgmt_tx,
-    );
+    let (switch, _mgmt_rx) =
+        crate::switch::Handle::new(std::sync::Arc::new(std::collections::BTreeMap::new()), node);
     let (tap_tx, tap) = crossbeam_channel::unbounded();
     let setup = super::Setup {
         switch: switch.clone(),
@@ -2149,21 +2145,20 @@ fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<cra
 fn switch_on_port_1() -> (crate::switch::Handle, crossbeam_channel::Receiver<crate::switch::Command>)
 {
     let (switch, mgmt_rx) = switch_waiting_on_port_1();
-    (switch.with_ports_started(), mgmt_rx)
+    switch.start_ports();
+    (switch, mgmt_rx)
 }
 
 fn switch_waiting_on_port_1()
 -> (crate::switch::Handle, crossbeam_channel::Receiver<crate::switch::Command>) {
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mac = crate::port::Mac::for_tests("vhf", node(), port_tx);
-    let switch = crate::switch::Handle::waiting(
+    let (switch, mgmt_rx) = crate::switch::Handle::waiting(
         std::sync::Arc::new(std::collections::BTreeMap::from([(
             crate::port::num(1),
             std::sync::Arc::new(mac),
         )])),
         node(),
-        mgmt_tx,
     );
     (switch, mgmt_rx)
 }

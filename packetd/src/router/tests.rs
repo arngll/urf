@@ -62,8 +62,7 @@ fn commanded_router_with(
     let (large_mac, _large_rx) = test_mac("vhf", 500);
     let ports: BTreeMap<port::Num, std::sync::Arc<port::Mac>> =
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
-    let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"), mgmt);
+    let (switch, _mgmt_rx) = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"));
     let (commands, commands_rx) = crossbeam_channel::unbounded();
     let nodes_rx = no_nodes();
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
@@ -130,10 +129,10 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     let node = id("NJ7P-1");
     let neighbor = id("VK2AAA");
     let (mac, wire) = test_mac("vhf", 256);
-    let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
     let (tap, tapped) = crossbeam_channel::bounded(1);
-    let switch = switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node, mgmt)
-        .with_taps(switch::Taps { netrom: Some(tap), rose: None });
+    let (switch, mgmt_rx) =
+        switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None });
     let setup = Setup {
         switch: switch.clone(),
         node,
@@ -1014,16 +1013,14 @@ fn node_with_route(node: &str, route: StaticRoute) -> Inp3Node {
 type OverPorts = fn(
     std::sync::Arc<BTreeMap<port::Num, std::sync::Arc<port::Mac>>>,
     station::Id,
-    crossbeam_channel::Sender<switch::Command>,
-) -> switch::Handle;
+) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>);
 
 fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3Node {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let port = port::Num::new(2).expect("a port");
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
-    let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = over(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node), mgmt);
+    let (switch, mgmt_rx) = over(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node));
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let nodes_rx = no_nodes();
     let setup = Setup {
@@ -1265,9 +1262,10 @@ fn a_router_places_its_neighbors_links_and_times_its_first_nodes_once_the_ports_
 fn switch_with_no_room(node: station::Id) -> switch::Handle {
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", node, tx));
-    let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
     let ports = std::sync::Arc::new(BTreeMap::from([(port::num(2), mac)]));
-    switch::Handle::with_max_links(ports, mgmt, 0).with_ports_started()
+    let (switch, _mgmt_rx) = switch::Handle::with_max_links(ports, 0);
+    switch.start_ports();
+    switch
 }
 
 #[test]

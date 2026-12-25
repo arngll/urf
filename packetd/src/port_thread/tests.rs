@@ -34,14 +34,13 @@ impl Running {
         let (heard, in_rx) = crossbeam_channel::unbounded();
         let (out_tx, given) = tokio::sync::mpsc::channel(16);
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let mac = Arc::new(
             Mac::configured_as(config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
                 .unwrap(),
         );
         let mut ports = BTreeMap::new();
         ports.insert(num(1), Arc::clone(&mac));
-        let switch = switch::Handle::waiting(Arc::new(ports), id("NJ7P"), mgmt_tx);
+        let (switch, _mgmt_rx) = switch::Handle::waiting(Arc::new(ports), id("NJ7P"));
         let shutdown = Arc::new(AtomicBool::new(false));
         let mut port = Port::new(
             num(1),
@@ -207,8 +206,7 @@ fn port_handle(
 fn port_on_switch(
     config: &PortConfig,
     handle: PortHandle,
-    mgmt_tx: crossbeam_channel::Sender<switch::Command>,
-) -> (Port, switch::Handle) {
+) -> (Port, switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
     // Build a switch::Handle with a port transmit channel.
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac = Arc::new(
@@ -218,22 +216,20 @@ fn port_on_switch(
     // Register the Mac in the switch so route_frame can find it.
     let mut ports = BTreeMap::new();
     ports.insert(num(1), Arc::clone(&mac));
-    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
+    let (switch, mgmt_rx) = switch::Handle::new(Arc::new(ports), id("NJ7P"));
 
     let switch_port = SwitchPort { switch: switch.clone(), port_rx };
     let port = Port::new(num(1), mac, handle, Arc::new(AtomicBool::new(false)), switch_port);
-    (port, switch)
+    (port, switch, mgmt_rx)
 }
 
 fn test_port_channels() -> (Port, TestChannels) {
     let (in_tx, in_rx) = crossbeam_channel::bounded(16);
     let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-
     let config = PortConfig { channel: "test-ch".into(), ..PortConfig::for_tests("test") };
 
-    let (port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
+    let (port, switch, mgmt_rx) = port_on_switch(&config, port_handle(in_rx, out_tx));
     (port, TestChannels { _in_tx: in_tx, _out_rx: out_rx, _switch: switch, _mgmt_rx: mgmt_rx })
 }
 
@@ -293,9 +289,8 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
-    let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let mut detected = Vec::new();
     for active in [true, false] {
@@ -311,9 +306,8 @@ fn a_port_wakes_its_links_when_carrier_drops_and_not_when_it_rises() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
-    let (mut port, switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    let (mut port, switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let (entry, inbox) = switch::LinkEntry::new();
     switch.insert_link(switch::LinkKey::between(num(1), "N7LEM", "VK3XX"), entry);
@@ -342,9 +336,8 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (modes_tx, modes_rx) = crossbeam_channel::bounded(1);
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::never(), modes_rx };
-    let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
     modes_tx.send(vec![il2p]).unwrap();
@@ -357,10 +350,9 @@ fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
     use protocol::arngll::beacon::{Beacon, Param};
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (dcd_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
     let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx };
-    let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
     let to_all = urf::arngll::HamAddr::BROADCAST;
     let from = urf::arngll::testing::ham("N7LEM");
@@ -396,11 +388,10 @@ fn a_mac_says_the_modem_and_channel_it_is_on() {
 fn run_loop_processes_frame_from_channel() {
     let (in_tx, in_rx) = crossbeam_channel::bounded(16);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
 
     let config = PortConfig::for_tests("run-test");
 
-    let (mut port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
+    let (mut port, switch, mgmt_rx) = port_on_switch(&config, port_handle(in_rx, out_tx));
     // The node answers only calls a listener registered for.
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Ax25,
@@ -441,9 +432,8 @@ fn run_loop_processes_frame_from_channel() {
 fn a_port_told_to_stop_gives_the_modem_what_was_sent_to_it_first() {
     let (in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(4);
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let (mut port, switch) =
-        port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx), mgmt_tx);
+    let (mut port, switch, _mgmt_rx) =
+        port_on_switch(&PortConfig::for_tests("vhf"), port_handle(in_rx, out_tx));
     let frames = [sabm("N7LEM", "VK3XX"), sabm("W1AW", "VK3XX"), sabm("KZ2X", "VK3XX")];
     for frame in &frames {
         switch.transmit_on_port(num(1), frame.clone(), None);

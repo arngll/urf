@@ -15,8 +15,8 @@ fn call(s: &str) -> station::Id {
 }
 
 fn switch(max_links: usize) -> Handle {
-    let (mgmt, _) = crossbeam_channel::unbounded();
-    Handle::with_max_links(Arc::new(BTreeMap::new()), mgmt, max_links)
+    let (handle, _) = Handle::with_max_links(Arc::new(BTreeMap::new()), max_links);
+    handle
 }
 
 fn link(remote: &str, local: &str) -> LinkKey {

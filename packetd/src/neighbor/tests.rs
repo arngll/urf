@@ -19,12 +19,11 @@ fn us() -> station::Id {
 fn switch_with_room_for(
     max_links: usize,
 ) -> (switch::Handle, crossbeam_channel::Receiver<switch::Command>) {
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", us(), port_tx));
     let ports = BTreeMap::from([(via().port, mac)]);
-    let switch =
-        switch::Handle::with_max_links(Arc::new(ports), mgmt_tx, max_links).with_ports_started();
+    let (switch, mgmt_rx) = switch::Handle::with_max_links(Arc::new(ports), max_links);
+    switch.start_ports();
     (switch, mgmt_rx)
 }
 
