@@ -611,8 +611,7 @@ adds more addresses.
 
 ### The listener keys, `services.telnet`
 
-Every listening service takes `address`.  Only telnet and SSH take
-`transmit`.
+Every listening service takes `address`.  Only telnet takes `transmit`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -628,7 +627,6 @@ Every listening service takes `address`.  Only telnet and SSH take
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key that clients are shown, here and at the ttylink operator port; generated when the file does not exist. |
-| `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller always authenticates in the handshake, so this affects only a listener reached without one. |
 
 ### `services.http`
 

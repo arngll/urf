@@ -915,7 +915,6 @@ pub struct SshConfig {
     /// Host key file path.  `None` defers to the server's default
     /// (a key persisted under the storage directory).
     pub host_key: Option<PathBuf>,
-    pub transmit: Transmit,
 }
 
 /// HTTP server configuration.

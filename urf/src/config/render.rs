@@ -302,7 +302,6 @@ fn telnet(telnet: &config::TelnetConfig) -> KdlNode {
 fn ssh(ssh: &config::SshConfig) -> KdlNode {
     let mut c = bindings(&ssh.tcp);
     c.extend(ssh.host_key.as_deref().map(|k| value("host_key", path(k))));
-    c.push(transmit(ssh.transmit));
     block("ssh", c)
 }
 

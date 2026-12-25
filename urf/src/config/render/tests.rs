@@ -691,8 +691,8 @@ fn internet_services() -> impl Strategy<Value = InternetServices> {
                 .prop_map(|(tcp, transmit)| cfg::TelnetConfig { tcp, transmit }),
         ),
         option::of(
-            (bindings(), option::of(path()), transmit())
-                .prop_map(|(tcp, host_key, transmit)| cfg::SshConfig { tcp, host_key, transmit }),
+            (bindings(), option::of(path()))
+                .prop_map(|(tcp, host_key)| cfg::SshConfig { tcp, host_key }),
         ),
         option::of(bindings().prop_map(|tcp| cfg::HttpConfig { tcp })),
         option::of(bindings().prop_map(|tcp| cfg::FingerConfig { tcp })),

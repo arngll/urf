@@ -479,11 +479,7 @@ mod tests {
             heard: None,
             aprs: None,
             telnet: Some(TelnetConfig { tcp: one_binding(tcp()), transmit: Transmit::default() }),
-            ssh: Some(SshConfig {
-                tcp: one_binding(tcp()),
-                host_key: None,
-                transmit: Transmit::default(),
-            }),
+            ssh: Some(SshConfig { tcp: one_binding(tcp()), host_key: None }),
             http: Some(HttpConfig { tcp: one_binding(tcp()) }),
             finger: Some(FingerConfig { tcp: one_binding(tcp()) }),
             bbs: Some(crate::config::MailConfig {

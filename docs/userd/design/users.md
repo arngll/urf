@@ -292,10 +292,11 @@ There are three exceptions.  A caller who proved the callsign may
 transmit, because that is what the license asks.  A station that arrived
 over the air may transmit whether or not it proved anything, because it
 is transmitting already and gains nothing from the hop through this
-node.  And a listener may be configured to allow it:
-`services.telnet.transmit` and `services.ssh.transmit` are `anyone`,
-`local` or `proved`.  The default is `local`, which allows it on the
-loopback listener that an operator runs for their own machine.
+node.  And the telnet listener may be configured to allow it:
+`services.telnet.transmit` is `anyone`, `local` or `proved`.  The default
+is `local`, which allows it on the loopback listener that an operator runs
+for their own machine.  SSH has no such setting, because a caller over SSH
+has always logged in.
 
 The decision is made once, by the program that starts the session's
 program, and is kept with the caller as `Caller::may_transmit`.  stationd

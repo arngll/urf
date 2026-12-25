@@ -80,11 +80,7 @@ static TELNET: Section = Section {
 };
 
 static SSH: Section = Section {
-    keys: &[
-        key("address", Type::Addresses(&LISTENER_ADDRESS)),
-        key("host_key", Type::Value),
-        key("transmit", Type::Value),
-    ],
+    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("host_key", Type::Value)],
 };
 
 static HTTP: Section = Section { keys: &BINDING_KEYS };

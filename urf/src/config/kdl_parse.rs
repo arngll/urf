@@ -1194,8 +1194,7 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
         let host_key = kdl_str(d, "host_key")?.map(std::path::PathBuf::from);
-        let transmit = variant(d, "services > ssh", "transmit")?.unwrap_or_default();
-        svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
+        svc.ssh = Some(config::SshConfig { tcp, host_key });
     }
     if let Some(d) = kdl_children(doc, "http")
         && let Some(tcp) = parse_tcp_bindings(d)?
