@@ -6,6 +6,7 @@ use tonic::transport::server::Router;
 
 use super::Socket;
 
+pub mod heard;
 pub mod serving;
 
 pub async fn serve_station(router: Router, socket: UnixStream) {

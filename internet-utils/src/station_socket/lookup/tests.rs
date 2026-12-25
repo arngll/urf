@@ -49,6 +49,7 @@ async fn a_program_can_ask_for_every_service_and_have_the_directory_that_answere
         (Service::Packetd, "http://127.0.0.1:50052".parse().unwrap()),
         (Service::Webd, Address::Unix("/run/urf/webd.sock".into())),
         (Service::TtyLink, Address::Unix("/run/urf/ttylink.sock".into())),
+        (Service::Heard, Address::Unix("/run/urf/heard.sock".into())),
     ]
     .into_iter()
     .collect();

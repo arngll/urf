@@ -353,6 +353,7 @@ mod tests {
     use urf::geo::Position;
     use urf::station::Id;
     use urf::station::testing::{id, who};
+    use urf::stationd::testing::heard::entry;
     use userd_client::sessions::Number;
 
     fn n7lem() -> urf::station::Id {
@@ -393,18 +394,6 @@ mod tests {
             packet_count: 15,
             last_port: Some(urf::port::Name::parse("udp0").unwrap()),
             position_history: std::collections::VecDeque::default(),
-        }
-    }
-
-    fn heard(id: &str, port: &str, digis: Vec<Id>) -> urf::store::mheard::Heard {
-        urf::store::mheard::Heard {
-            id: Id::parse(id).unwrap(),
-            port: Some(urf::port::Name::parse(port).unwrap()),
-            mode: urf::store::mheard::Mode::Packet,
-            timestamp: Timestamp::constant(1_700_000_000, 0),
-            digis,
-            frequency: None,
-            locator: None,
         }
     }
 
@@ -588,17 +577,10 @@ mod tests {
 
     #[test]
     fn an_mheard_row_counts_the_frames_and_says_how_long_ago_and_via_whom() {
-        let mheard = urf::store::mheard::Handle::open(
-            std::path::Path::new(":memory:"),
-            urf::store::mheard::KEEP,
-        )
-        .unwrap();
-        let direct = heard("W1AW", "vhf1", vec![]);
-        mheard.update(&direct).unwrap();
-        mheard.update(&direct).unwrap();
-        mheard.update(&direct).unwrap();
-        mheard.update(&heard("VK2RZA", "vhf0", vec![Id::parse("VK2RZB").unwrap()])).unwrap();
-        let entries = mheard.all_entries().unwrap();
+        let direct = Entry { count: 3, ..entry("W1AW", "vhf1") };
+        let digipeated =
+            Entry { digis: vec![Id::parse("VK2RZB").unwrap()], ..entry("VK2RZA", "vhf0") };
+        let entries = [direct, digipeated];
 
         let body = page_mheard(&id("N7LEM"), &entries, Timestamp::constant(1_700_003_725, 0))
             .into_string();

@@ -324,6 +324,8 @@ mod tests {
     use crate::session::Proven;
     use crate::test_util::{opening, test_state};
     use urf::port;
+    use urf::stationd::heard::List;
+    use urf::stationd::testing::heard::{entry, list_of};
 
     fn handles_with(config: urf_config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
@@ -480,6 +482,29 @@ mod tests {
                 "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
             )]
         );
+    }
+
+    #[tokio::test]
+    async fn dump_counts_the_stations_heard_or_says_that_the_list_is_not_available() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        for (mheard, expected) in [
+            (list_of(vec![entry("W1AW", "vhf0"), entry("KZ2X-7", "udp0")]), "2"),
+            (List::at(&nowhere), "not available"),
+        ] {
+            let mut handles = handles_with(urf_config::testing::config());
+            handles.packet = std::sync::Arc::new(urf::packetd::Protocol::none());
+            handles.mheard = mheard;
+            let parser =
+                DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
+            let mut stack = CommandStack::new(vec![Box::new(parser)]);
+            assert_eq!(
+                say(&mut stack, &mut test_state(), "dump").await,
+                vec![Response::Output(format!(
+                    "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\n\
+                     MHeard: {expected}\npacketd: not attached\n\n--- Active Sessions ---\n"
+                ))]
+            );
+        }
     }
 
     #[tokio::test]

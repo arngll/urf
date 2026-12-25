@@ -497,6 +497,9 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    use urf::station::testing::id;
+    use urf::stationd::heard::List;
+    use urf::stationd::testing::heard::{entry, list_of};
 
     use crate::test_util::state_for;
 
@@ -823,25 +826,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_mheard_ok() {
-        let (status, _body) = get("/mheard").await;
+    async fn the_heard_list_that_stationd_has_is_shown_as_a_page_and_as_json() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let digipeated = Entry { count: 3, digis: vec![id("RELAY")], ..entry("W1AW", "vhf1") };
+        let mheard = list_of(vec![digipeated, entry("KZ2X-7", "vhf0")]);
+        let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_003_725, 0));
+        let app = app_with(HttpState { mheard, clock, ..state_for(&ts) });
+
+        let (status, body, _) = get_from(&app, "/mheard").await;
         assert_eq!(status, StatusCode::OK);
+        let (_, table) = body.split_once("<h2>").unwrap();
+        let (table, _) = table.split_once("</table>").unwrap();
+        assert_eq!(
+            table,
+            "MHeard (2)</h2><table><tr><th>Call</th><th>Port</th><th>Last Heard</th>\
+             <th>Packets</th><th>Mode</th><th>Via</th><th>Frequency</th><th>Locator</th></tr>\
+             <tr><td>W1AW</td><td>vhf1</td><td>01:02:05</td><td>3</td><td>.</td>\
+             <td>RELAY</td><td></td><td></td></tr>\
+             <tr><td>KZ2X-7</td><td>vhf0</td><td>01:02:05</td><td>1</td><td>.</td>\
+             <td>direct</td><td></td><td></td></tr>"
+        );
+
+        let (status, body, _) = get_from(&app, "/api/mheard").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "mheard": [
+                {
+                    "call": "W1AW", "port": "vhf1", "count": 3,
+                    "last_heard": "2023-11-14T22:13:20Z", "mode": ".", "digis": ["RELAY"],
+                    "frequency": null, "locator": null,
+                },
+                {
+                    "call": "KZ2X-7", "port": "vhf0", "count": 1,
+                    "last_heard": "2023-11-14T22:13:20Z", "mode": ".", "digis": [],
+                    "frequency": null, "locator": null,
+                },
+            ] })
+        );
     }
 
     #[tokio::test]
-    async fn a_heard_list_that_cannot_be_read_is_an_error_and_not_an_empty_list() {
+    async fn a_heard_list_that_stationd_does_not_give_is_an_error_and_not_an_empty_list() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("mheard.db");
-        let mheard = urf::store::mheard::Handle::open(&path, 10).unwrap();
-        let app = app_with(HttpState { mheard, ..state_for(&ts) });
-        let (status, body, _) = get_from(&app, "/api/mheard").await;
-        assert_eq!((status, body.as_str()), (StatusCode::OK, "{\"mheard\":[]}"));
-
-        urf::store::actor::DbActor::open(&path, "DROP TABLE mheard;", "test").unwrap();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        let app = app_with(HttpState { mheard: List::at(&nowhere), ..state_for(&ts) });
         for path in ["/mheard", "/api/mheard"] {
             let status = get_from(&app, path).await.0;
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         }
     }
 

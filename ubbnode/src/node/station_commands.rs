@@ -226,6 +226,8 @@ mod tests {
 
     use urf::netrom::Alias;
     use urf::station::testing::id;
+    use urf::stationd::heard::List;
+    use urf::stationd::testing::heard::{entry, list_of};
     use urf::transport::Status;
 
     fn port(n: u16) -> port::Num {
@@ -437,20 +439,7 @@ mod tests {
 
     #[tokio::test]
     async fn mheard_takes_a_port_by_number_as_linbpq_does() {
-        let mheard = crate::test_util::spawn_station().0.mheard.clone();
-        for (call, port) in [("N7LEM", "vhf0"), ("W1AW", "udp0")] {
-            mheard
-                .update(&urf::store::mheard::Heard {
-                    id: id(call),
-                    port: Some(port::Name::parse(port).unwrap()),
-                    mode: urf::store::mheard::Mode::Packet,
-                    timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
-                    digis: vec![],
-                    frequency: None,
-                    locator: None,
-                })
-                .unwrap();
-        }
+        let mheard = list_of(vec![entry("N7LEM", "vhf0"), entry("W1AW", "udp0")]);
         let mut context = StationHandles {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
@@ -470,18 +459,7 @@ mod tests {
 
     #[tokio::test]
     async fn heard_lists_use_the_supplied_clock_and_timezone() {
-        let mheard = crate::test_util::spawn_station().0.mheard.clone();
-        mheard
-            .update(&urf::store::mheard::Heard {
-                id: id("N7LEM"),
-                port: Some(urf::port::Name::parse("vhf0").unwrap()),
-                mode: urf::store::mheard::Mode::Packet,
-                timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
-                digis: vec![],
-                frequency: None,
-                locator: None,
-            })
-            .unwrap();
+        let mheard = list_of(vec![entry("N7LEM", "vhf0")]);
         let mut context = StationHandles {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
@@ -504,6 +482,28 @@ mod tests {
             ),
         ] {
             assert_eq!(command.run(&mut context, &mut state).await, Ok(Evaluated::text(expected)));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_heard_list_command_says_so_while_stationd_does_not_answer() {
+        let nowhere = urf::dial::Address::Unix("/nonexistent/heard.sock".into());
+        let mut context = StationHandles {
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            timezone: jiff::tz::TimeZone::UTC,
+            packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
+            mheard: List::at(&nowhere),
+        };
+        let mut state = test_state();
+        for command in [
+            StationCommands::Heard { port: None },
+            StationCommands::Heard { port: Some(port(1)) },
+            StationCommands::HeardSince { clock: Clock::Local, verbose: true, port: None },
+        ] {
+            assert_eq!(
+                command.run(&mut context, &mut state).await,
+                Ok(Evaluated::text("The heard list is not available.\n"))
+            );
         }
     }
 

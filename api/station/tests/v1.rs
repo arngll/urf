@@ -49,6 +49,28 @@ fn the_station_says_when_it_started() {
 }
 
 #[test]
+fn a_request_for_the_heard_list_names_a_port_or_asks_for_every_port() {
+    let on_vhf0 = v1::ListHeardRequest { port: Some("vhf0".into()) };
+    assert_eq!(on_vhf0.encode_to_vec(), [0x0a, 4, b'v', b'h', b'f', b'0']);
+    round_trip(&on_vhf0);
+    let everywhere = v1::ListHeardRequest { port: None };
+    assert_eq!(everywhere.encode_to_vec(), Vec::<u8>::new());
+    round_trip(&everywhere);
+    round_trip(&v1::ListHeardReply {
+        stations: vec![v1::HeardStation {
+            id: "W1AW".into(),
+            port: Some("vhf0".into()),
+            count: 3,
+            last_heard: Some(prost_types::Timestamp { seconds: 1_700_000_000, nanos: 5 }),
+            mode: v1::HeardMode::Packet.into(),
+            digis: vec!["RELAY".into(), "WIDE2-1".into()],
+            frequency: Some("14.076500".into()),
+            locator: Some("FN20".into()),
+        }],
+    });
+}
+
+#[test]
 fn a_party_attached_to_ttylink_says_who_it_is_before_what_it_types() {
     use v1::attach_request::Said;
     let caller = v1::Caller { id: "W1AW".into(), protocol: "ssh".into(), local_echo: true };
@@ -69,5 +91,6 @@ fn the_services_are_named_in_their_package() {
     assert_eq!(v1::station_server::SERVICE_NAME, "station.v1.Station");
     assert_eq!(v1::lookup_server::SERVICE_NAME, "station.v1.Lookup");
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
+    assert_eq!(v1::heard_server::SERVICE_NAME, "station.v1.Heard");
     assert_eq!(v1::tty_link_server::SERVICE_NAME, "station.v1.TtyLink");
 }

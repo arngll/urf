@@ -16,6 +16,7 @@ use urf::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
+use urf::stationd::testing::heard;
 use urf::stationd::testing::serving::Listening;
 use urf::transport::Protocol;
 use userd_client::sessions::{Number, Opening, Sessions, Terminal};
@@ -67,6 +68,7 @@ struct Directory {
     userd: Option<PathBuf>,
     messagesd: Option<PathBuf>,
     chatd: Option<PathBuf>,
+    heard: Option<PathBuf>,
     packetd: Option<urf::dial::Address>,
 }
 
@@ -81,6 +83,7 @@ impl v1::lookup_server::Lookup for Directory {
             v1::Service::Userd => self.userd.clone().map(urf::dial::Address::Unix),
             v1::Service::Messagesd => self.messagesd.clone().map(urf::dial::Address::Unix),
             v1::Service::Chatd => self.chatd.clone().map(urf::dial::Address::Unix),
+            v1::Service::Heard => self.heard.clone().map(urf::dial::Address::Unix),
             v1::Service::Packetd => self.packetd.clone(),
             _ => None,
         };
@@ -140,6 +143,7 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
         directory.userd = Some(path);
         userd::test_util::listening(listener, Path::new(":memory:"))
     });
+    directory.heard.get_or_insert_with(|| sockets.path().join("heard.sock"));
     let station = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Discipline))
         .add_service(v1::lookup_server::LookupServer::new(directory));
@@ -377,6 +381,30 @@ fn chat_is_refused_while_chatd_does_not_answer() {
     ubbnode.is_told("BYE\n");
     assert!(ubbnode.ended().success());
     assert_eq!(said, "N7LEM > Chat is not available.\nN7LEM > ");
+}
+
+#[test]
+fn a_session_shows_the_heard_list_that_stationd_has_until_stationd_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("heard.sock");
+    let stationd = Listening::on("heard", UnixListener::bind(&path).unwrap(), || {
+        heard::serving(vec![heard::entry("W1AW", "vhf0")])
+    });
+    let directory = Directory { heard: Some(path), ..Directory::default() };
+    let mut ubbnode = Ubbnode::started(dir.path(), directory, None);
+    ubbnode.says(b"N7LEM > ");
+    ubbnode.is_told("MHU\n");
+    let listed = ubbnode.says(b"\nN7LEM > ");
+    assert_eq!(
+        listed,
+        "N7LEM > MHeard (UTC):\n  W1AW       pkt  Port=vhf0 2023-11-14 22:13:20\nN7LEM > "
+    );
+    drop(stationd);
+    ubbnode.is_told("MHU\n");
+    let refused = ubbnode.says(b"available.\nN7LEM > ");
+    assert_eq!(refused, format!("{listed}The heard list is not available.\nN7LEM > "));
+    ubbnode.is_told("BYE\n");
+    assert!(ubbnode.ended().success());
 }
 
 fn srp_answer(challenge: &str, password: &str) -> String {

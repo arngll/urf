@@ -4,9 +4,11 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use station_api::v1;
 
+use super::heard::{self, Entry};
 use super::lookup::Service;
 use super::started;
 use super::tty::{self, Delivered, Terminal, Written};
+use crate::{port, station};
 use urf_term::{Applied, Charset, EchoPolicy, LineEnding, Mode};
 
 fn terminal() -> impl Strategy<Value = Terminal> {
@@ -28,6 +30,38 @@ fn terminal() -> impl Strategy<Value = Terminal> {
         })
 }
 
+fn entry() -> impl Strategy<Value = Entry> {
+    let port = "[A-Za-z0-9_-]{1,32}".prop_map(|name| port::Name::parse(&name).unwrap());
+    let last_heard = (0i64..253_402_207_200, 0i32..1_000_000_000)
+        .prop_map(|(seconds, nanos)| jiff::Timestamp::new(seconds, nanos).unwrap());
+    let mode = select(vec![
+        heard::Mode::Connected,
+        heard::Mode::Heard,
+        heard::Mode::Packet,
+        heard::Mode::Monitor,
+    ]);
+    (
+        any::<station::Id>(),
+        proptest::option::of(port),
+        any::<u32>(),
+        last_heard,
+        mode,
+        proptest::collection::vec(any::<station::Id>(), 0..4),
+        any::<Option<String>>(),
+        any::<Option<String>>(),
+    )
+        .prop_map(|(id, port, count, last_heard, mode, digis, frequency, locator)| Entry {
+            id,
+            port,
+            count,
+            last_heard,
+            mode,
+            digis,
+            frequency,
+            locator,
+        })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -40,6 +74,7 @@ proptest! {
             Service::Packetd,
             Service::Webd,
             Service::TtyLink,
+            Service::Heard,
         ]),
     ) {
         prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
@@ -66,6 +101,34 @@ proptest! {
     ) {
         let at = jiff::Timestamp::new(seconds, nanos).unwrap();
         prop_assert_eq!(started::read(&started::reply(at)).ok(), Some(at));
+    }
+
+    #[test]
+    fn a_station_heard_comes_back(entry in entry()) {
+        let wire = v1::HeardStation::from(entry.clone());
+        prop_assert_eq!(Entry::try_from(wire).ok(), Some(entry));
+    }
+
+    #[test]
+    fn any_station_heard_parses_or_is_refused(
+        (id, port) in any::<(String, Option<String>)>(),
+        time in proptest::option::of(any::<(i64, i32)>()),
+        mode in -1i32..6,
+        digis in any::<Vec<String>>(),
+    ) {
+        let last_heard =
+            time.map(|(seconds, nanos)| prost_types::Timestamp { seconds, nanos });
+        let station = v1::HeardStation {
+            id,
+            port,
+            last_heard,
+            mode,
+            digis,
+            ..v1::HeardStation::default()
+        };
+        if let Ok(entry) = Entry::try_from(station) {
+            prop_assert_eq!(v1::HeardMode::from(entry.mode) as i32, mode);
+        }
     }
 
     #[test]
