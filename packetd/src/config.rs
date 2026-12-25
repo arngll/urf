@@ -1072,13 +1072,13 @@ fn parse_peers(
     let read = || -> Result<_, Invalid> {
         let mut peers = BTreeMap::new();
         for entry in children.nodes() {
-            let callsign = entry.name().value();
-            let id = station::Id::try_from(callsign)
-                .map_err(|e| invalid("callsign", callsign, e.to_string()))?;
-            let mode = argument(entry, callsign)?;
+            let address = entry.name().value();
+            let id = station::Id::try_from(address)
+                .map_err(|e| invalid("address", address, e.to_string()))?;
+            let mode = argument(entry, address)?;
             let mode = mode
                 .parse::<protocol::ax25::Version>()
-                .map_err(|_| invalid(callsign, &mode, "expected v20, v20+, v22, v22-, or auto"))?;
+                .map_err(|_| invalid(address, &mode, "expected v20, v20+, v22, v22-, or auto"))?;
             peers.insert(id, mode);
         }
         Ok(peers)
