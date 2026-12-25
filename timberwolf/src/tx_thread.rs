@@ -132,6 +132,8 @@ const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 const LATENCY_ALLOWANCE: Duration = Duration::from_millis(500);
 const LONGEST_BURST: Duration = ANTI_HOGGING_LIMIT.saturating_sub(LATENCY_ALLOWANCE);
 
+const LONG_WAIT: Duration = Duration::from_secs(60);
+
 /// The devices that a channel transmits with, and how it gets access to the
 /// channel.
 pub struct Transmitter {
@@ -194,12 +196,30 @@ impl Transmitter {
         }
     }
 
-    fn wait_for_clear_channel(&mut self) -> Turn {
+    fn wait_for_clear_channel(&mut self, channel_id: &str) -> Turn {
+        let started = self.clock.now();
+        let mut reported = false;
         while self.slot() == Slot::Defer {
             self.clock.sleep(self.access.slot_time);
             if self.is_out_of_time() {
                 return Turn::Stopped;
             }
+            let waited = self.clock.now().duration_since(started);
+            if !reported && waited >= LONG_WAIT && self.dcd.load(Ordering::Relaxed) {
+                tracing::warn!(
+                    channel = %channel_id,
+                    "a frame has waited {} s for a clear channel; if no station is transmitting, check the receiver's squelch and audio level",
+                    waited.as_secs()
+                );
+                reported = true;
+            }
+        }
+        if reported {
+            tracing::info!(
+                channel = %channel_id,
+                "the channel is clear after {} s",
+                self.clock.now().duration_since(started).as_secs()
+            );
         }
         Turn::Key
     }
@@ -411,7 +431,7 @@ pub fn run_tx(
         let Some(mut burst) = Burst::begin(request, channel, &mut encoders) else {
             continue;
         };
-        if transmitter.wait_for_clear_channel() == Turn::Stopped {
+        if transmitter.wait_for_clear_channel(&channel.channel_id) == Turn::Stopped {
             let error = "timberwolf stopped before the channel was clear";
             burst.answer(&TxResult::Error(error.into()));
             break;

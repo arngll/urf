@@ -190,6 +190,13 @@ Dire Wolf define busy as HDLC or modem synchronization.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
 
+A frame waits for as long as carrier detect is busy.  A receiver whose
+squelch is open, or a card with a noisy input, can therefore keep a station
+from transmitting with nothing on the air to explain it.  When a frame has
+waited a minute (`LONG_WAIT`) and carrier detect is busy, the TX thread
+logs a warning with the channel, and logs again when the channel clears.
+Each wait is reported once.
+
 ## When the serial port that keys PTT is opened
 
 Linux raises RTS and DTR when a serial port is opened, so an interface
