@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use messages_api::v1;
 use proptest::prelude::*;
 use prost::Message as _;
@@ -225,9 +225,6 @@ proptest! {
         if let Ok(message) = v1::CreateRequest::decode(bytes.as_slice()) {
             let _ = read_create(message);
         }
-        if let Ok(message) = v1::Lifetimes::decode(bytes.as_slice()) {
-            let _ = read_lifetimes(message);
-        }
         if let Ok(message) = v1::DestinationHistory::decode(bytes.as_slice()) {
             let _ = read_history(message);
         }
@@ -386,17 +383,11 @@ fn a_reference_to_a_message_reads_back_as_it_was_and_one_left_out_is_refused() {
 #[test]
 fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
+    let w1aw = station::Id::parse("W1AW-1").unwrap();
     for sent in [Outcome::Delivered { rtt, bytes: 40 }, Outcome::Failed { rtt }] {
-        assert_eq!(read_outcome(Some(outcome(sent))), Ok(sent));
+        let request = over_the_wire(&forward::session_ended(&w1aw, &[], sent));
+        assert_eq!(forward::read_session_ended(&request).map(|ended| ended.outcome), Ok(sent));
     }
-}
-
-#[test]
-fn a_length_of_time_reads_back_as_it_was_and_a_negative_one_is_refused() {
-    let month = SignedDuration::from_hours(720);
-    assert_eq!(read_age("age", Some(age(month))), Ok(month));
-    let refused = read_age("age", Some(age(SignedDuration::from_millis(-1_500)))).unwrap_err();
-    assert_eq!(refused.field(), "age");
 }
 
 #[test]

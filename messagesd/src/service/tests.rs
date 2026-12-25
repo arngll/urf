@@ -16,6 +16,7 @@ use urf::types::message::{self, Selection};
 use urf::types::station;
 use urf::types::station::testing::who;
 
+use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served};
 
 mod forward;
@@ -134,7 +135,7 @@ fn each_mark_is_seen_in_the_header() {
 
 #[test]
 fn each_listing_returns_the_messages_it_names_and_no_others() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     let create = |msg_type, to: &str, created| {
         messages.create_message(new_message(msg_type, "W1AW", to, "Test", created), "text").unwrap()
@@ -162,7 +163,7 @@ fn each_listing_returns_the_messages_it_names_and_no_others() {
     assert_eq!(ids(&messages.list_sent(&w1aw, none, 100).unwrap()), [1, 2, 3, 4, 5, 6]);
     assert_eq!(ids(&messages.list_sent(&w1aw, message::Id(4), 1).unwrap()), [5]);
     assert_eq!(ids(&messages.list_sent(&vk2dot, none, 100).unwrap()), [] as [u32; 0]);
-    let keep_most = store::Lifetimes {
+    let keep_most = Lifetimes {
         personal: old,
         traffic: old,
         bulletin: old,
@@ -171,7 +172,7 @@ fn each_listing_returns_the_messages_it_names_and_no_others() {
         bulletin_at: Vec::new(),
         future: NOW,
     };
-    assert_eq!(ids(&messages.expired(&keep_most).unwrap()), [4]);
+    assert_eq!(ids(&stores.messages.expired(&keep_most).unwrap()), [4]);
 }
 
 #[test]
@@ -280,19 +281,19 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let w1aw = partner("W1AW");
-    assert_eq!(messages.unrouted().unwrap(), [id]);
+    assert_eq!(stores.messages.unrouted().unwrap(), [id]);
 
-    messages.enqueue_and_mark_routed(id, &[w1aw], NOW).unwrap();
-    assert_eq!(messages.unrouted().unwrap(), []);
-    assert_eq!(messages.queued().unwrap(), std::collections::HashSet::from([id]));
+    stores.messages.enqueue_and_mark_routed(id, vec![w1aw], NOW).unwrap();
+    assert_eq!(stores.messages.unrouted().unwrap(), []);
+    assert_eq!(stores.messages.queued().unwrap(), std::collections::HashSet::from([id]));
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), [id]);
 
-    assert_eq!(messages.unroute_unsent().unwrap(), [id]);
+    assert_eq!(stores.messages.unroute_unsent().unwrap(), [id]);
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
-    assert_eq!(messages.unrouted().unwrap(), [id]);
+    assert_eq!(stores.messages.unrouted().unwrap(), [id]);
 
     messages.enqueue_for_remotes(id, &[w1aw], NOW).unwrap();
-    assert_eq!(messages.unrouted().unwrap(), [id]);
+    assert_eq!(stores.messages.unrouted().unwrap(), [id]);
     stores.messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
     assert_eq!(
@@ -303,25 +304,25 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
 
 #[test]
 fn housekeeping_purges_the_killed_and_forgets_old_bids() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let bid = message::Bid::assigned(id, &urf::types::station::testing::id("N7LEM"));
-    assert!(messages.has_bid(&bid).unwrap());
+    assert!(stores.messages.has_bid(&bid).unwrap());
     messages.kill_message(id, Requester::Station).unwrap();
     let later = NOW + SignedDuration::from_hours(1);
     assert_eq!(
-        messages.run_housekeeping(SignedDuration::from_mins(30), later).unwrap(),
+        stores.messages.run_housekeeping(SignedDuration::from_mins(30), later).unwrap(),
         (vec![id], 1)
     );
     assert_eq!(messages.get_header(id, Requester::Station).unwrap(), None);
-    assert!(!messages.has_bid(&bid).unwrap());
+    assert!(!stores.messages.has_bid(&bid).unwrap());
 }
 
 #[test]
 fn the_history_chooses_the_partner_that_has_delivered() {
-    let Served { client, .. } = served();
-    let hadr = &client.hadr;
+    let Served { client, stores } = served();
+    let hadr = &stores.hadr;
     let w1aw = partner("W1AW");
     let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 40 };
     hadr.record_fwd("WW", &w1aw, delivered, NOW).unwrap();
@@ -329,10 +330,10 @@ fn the_history_chooses_the_partner_that_has_delivered() {
     assert_eq!(hadr.select_partner("WW", NOW, hour).unwrap(), None);
     hadr.record_fwd("WW", &w1aw, delivered, NOW).unwrap();
     hadr.record_fwd("WW", &w1aw, Outcome::Failed { rtt: Duration::from_millis(100) }, NOW).unwrap();
-    hadr.update_hops("WW", &w1aw, 2).unwrap();
+    client.hadr.update_hops("WW", &w1aw, 2).unwrap();
     assert_eq!(hadr.select_partner("WW", NOW, hour).unwrap(), Some(w1aw));
     assert_eq!(
-        hadr.destinations().unwrap(),
+        client.hadr.destinations().unwrap(),
         [DestinationHistory {
             dst: "WW".into(),
             partners: vec![PartnerStats {
@@ -347,7 +348,7 @@ fn the_history_chooses_the_partner_that_has_delivered() {
         }]
     );
     hadr.discard_stale(NOW + SignedDuration::from_hours(2), SignedDuration::from_hours(1)).unwrap();
-    assert_eq!(hadr.destinations().unwrap(), []);
+    assert_eq!(client.hadr.destinations().unwrap(), []);
 }
 
 #[test]
@@ -385,11 +386,8 @@ fn what_the_store_refuses_the_client_reports_as_the_store_does() {
 fn a_store_that_fails_is_an_error_that_names_the_service() {
     let Served { client, stores } = served();
     stores.messages.forget_bids_for_tests().unwrap();
-    let bid = message::Bid::new("SAME").unwrap();
-    assert_eq!(
-        client.messages.has_bid(&bid).unwrap_err().to_string(),
-        "messagesd: database: no such table: msg_bids"
-    );
+    let created = client.messages.create_message(note("VK2DOT", "Lunch"), "noon");
+    assert_eq!(created.unwrap_err().to_string(), "messagesd: database: no such table: msg_bids");
 }
 
 #[test]
@@ -500,7 +498,6 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
             listed(Some(Which::SentBy(v1::SentBy::default()))),
             "sent_by.callsign: \"\" is not a callsign",
         ),
-        (listed(Some(Which::Expired(v1::Lifetimes::default()))), "expired.personal: is absent"),
         (selected(None, Some(scope.clone())), "selected.selection: is absent"),
         (
             selected(Some(not_nothing), Some(scope.clone())),
@@ -547,11 +544,6 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let uncounted = v1::CountUnreadRequest { callsign: "not a call".into() };
     let uncounted = runtime.block_on(messages.count_unread(Request::new(uncounted)));
     assert_eq!(refused(uncounted), "callsign: \"not a call\" is not a callsign");
-    let unknown =
-        runtime.block_on(messages.knows_bid(Request::new(v1::KnowsBidRequest::default())));
-    assert_eq!(refused(unknown), "bid: \"\" is not a BID");
-    let unpurged = runtime.block_on(messages.purge(Request::new(v1::PurgeRequest::default())));
-    assert_eq!(refused(unpurged), "now: is absent");
 }
 
 #[test]
@@ -615,7 +607,6 @@ fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
         id: 1,
         partners: vec!["W1AW".into(), String::new()],
         now: Some(wire::timestamp(NOW)),
-        routed: true,
     })));
     assert_eq!(refused(enqueued), "partners[1]: \"\" is not an address");
 }
@@ -624,24 +615,7 @@ fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
 fn a_malformed_request_about_the_history_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw();
     let mut history = v1::history_client::HistoryClient::new(channel);
-    let recorded = runtime.block_on(history.record(Request::new(v1::RecordRequest {
-        dst: "WW".into(),
-        partner: "W1AW".into(),
-        now: Some(wire::timestamp(NOW)),
-        outcome: None,
-    })));
-    assert_eq!(refused(recorded), "outcome: is absent");
     let hops = v1::SetHopsRequest { dst: "WW".into(), partner: "W1AW".into(), hops: 256 };
     let hops = runtime.block_on(history.set_hops(Request::new(hops)));
     assert_eq!(refused(hops), "hops: 256 is more than 255");
-    let chosen = v1::SelectPartnerRequest {
-        dst: "WW".into(),
-        now: Some(wire::timestamp(NOW)),
-        reselect: Some(prost_types::Duration { seconds: -1, nanos: 0 }),
-    };
-    let chosen = runtime.block_on(history.select_partner(Request::new(chosen)));
-    assert!(refused(chosen).starts_with("reselect: "));
-    let discarded = v1::DiscardStaleRequest { now: Some(wire::timestamp(NOW)), age: None };
-    let discarded = runtime.block_on(history.discard_stale(Request::new(discarded)));
-    assert_eq!(refused(discarded), "age: is absent");
 }
