@@ -7,7 +7,6 @@ use tonic::transport::Channel;
 use tonic::{Response, Status};
 
 use crate::dial::{self, Address};
-use crate::store::StoreError;
 
 pub const WITHIN: Duration = Duration::from_secs(30);
 
@@ -19,7 +18,7 @@ pub enum Error {
     NoReply(Duration),
 }
 
-pub fn said(status: &Status) -> String {
+fn said(status: &Status) -> String {
     let causes = std::iter::successors(std::error::Error::source(status), |cause| cause.source());
     match causes.last().map(ToString::to_string) {
         Some(cause) if cause != status.message() => format!("{}: {cause}", status.message()),
@@ -70,7 +69,7 @@ fn refused(status: Status) -> Error {
     Error::Refused(Box::new(status))
 }
 
-pub struct Service<C, E = StoreError> {
+pub struct Service<C, E> {
     calls: Calls,
     client: C,
     failed: fn(Error) -> E,

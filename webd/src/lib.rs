@@ -93,9 +93,7 @@ pub(crate) fn no_chatd(e: &chatd_client::Error) -> axum::http::StatusCode {
 
 pub(crate) fn unread(e: &StoreError) -> axum::http::StatusCode {
     match e {
-        StoreError::Messagesd(_) | StoreError::Userd(_) | StoreError::Gone => {
-            axum::http::StatusCode::SERVICE_UNAVAILABLE
-        }
+        StoreError::Gone => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         StoreError::Io(_) | StoreError::Database(_) => {
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         }

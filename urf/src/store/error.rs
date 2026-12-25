@@ -17,12 +17,6 @@ pub enum StoreError {
 
     #[error("the store's thread is gone")]
     Gone,
-
-    #[error("messagesd: {0}")]
-    Messagesd(String),
-
-    #[error("userd: {0}")]
-    Userd(String),
 }
 
 pub fn corrupt(what: String) -> rusqlite::Error {
