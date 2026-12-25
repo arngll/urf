@@ -7,7 +7,7 @@ use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
-use messagesd_client::message::{Reference, Scope};
+use messagesd_client::message::{Reference, Requester, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
@@ -114,13 +114,31 @@ fn read_marking(mark: Option<Mark>) -> Result<Marking, Malformed> {
 fn read_marked(selected: Option<v1::Selected>) -> Result<(Selection, Scope), Malformed> {
     let selected = selected.ok_or_else(|| Malformed::absent("selected"))?;
     let (which, scope) = wire::read_selected(selected).map_err(|e| e.within("selected"))?;
-    if scope.requester.callsign().is_none() {
-        return Err(Malformed::new(
-            "selected.scope.requester",
-            "has no callsign to keep a sequence for",
-        ));
-    }
+    require_callsign("selected.scope.requester", scope.requester)?;
     Ok((which, scope))
+}
+
+fn require_callsign(field: &str, requester: Requester) -> Result<(), Malformed> {
+    if requester.callsign().is_none() {
+        return Err(Malformed::new(field, "has no callsign to keep a sequence for"));
+    }
+    Ok(())
+}
+
+struct Shown {
+    name: message::Name,
+    at: Timestamp,
+    requester: Requester,
+}
+
+impl Shown {
+    fn read(request: v1::MarkShownRequest) -> Result<Self, Malformed> {
+        let v1::MarkShownRequest { place, at, requester } = request;
+        let place = place.ok_or_else(|| Malformed::absent("place"))?;
+        let requester = wire::read_requester(requester)?;
+        require_callsign("requester", requester)?;
+        Ok(Self { name: wire::read_place(&place)?, at: moment("at", at)?, requester })
+    }
 }
 
 fn if_there(found: Result<Header, StoreError>) -> Result<Option<Header>, StoreError> {
@@ -280,6 +298,26 @@ impl v1::messages_server::Messages for Messages {
         let requester = well_formed(wire::read_requester(requester))?;
         asked(&self.store, move |store| store.mark(&which, marking, requester)).await?;
         Ok(Response::new(v1::MarkReply {}))
+    }
+
+    async fn mark_shown(
+        &self,
+        request: Request<v1::MarkShownRequest>,
+    ) -> Result<Response<v1::MarkShownReply>, Status> {
+        let Shown { name, at, requester } = well_formed(Shown::read(request.into_inner()))?;
+        asked(&self.store, move |store| store.mark_shown(&name, at, requester)).await?;
+        Ok(Response::new(v1::MarkShownReply {}))
+    }
+
+    async fn mark_sent(
+        &self,
+        request: Request<v1::MarkSentRequest>,
+    ) -> Result<Response<v1::MarkSentReply>, Status> {
+        let v1::MarkSentRequest { id, sender } = request.into_inner();
+        let id = message::Id(id);
+        let sender = well_formed(wire::read_callsign("sender", &sender))?;
+        asked(&self.store, move |store| store.mark_sent(id, &sender)).await?;
+        Ok(Response::new(v1::MarkSentReply {}))
     }
 
     async fn mark_sequence(

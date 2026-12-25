@@ -21,6 +21,8 @@ service Messages {
   rpc ListHeaders(ListHeadersRequest) returns (stream Header);
   rpc Search(SearchRequest) returns (SearchReply);
   rpc Mark(MarkRequest) returns (MarkReply);
+  rpc MarkShown(MarkShownRequest) returns (MarkShownReply);
+  rpc MarkSent(MarkSentRequest) returns (MarkSentReply);
   rpc MarkSequence(MarkSequenceRequest) returns (MarkSequenceReply);
   rpc ListSequences(ListSequencesRequest) returns (ListSequencesReply);
   rpc KillEach(KillEachRequest) returns (KillEachReply);
@@ -416,6 +418,21 @@ message ReadMark {
 message Delivered {}
 
 message MarkReply {}
+
+message MarkShownRequest {
+  Place place = 1;
+  google.protobuf.Timestamp at = 2;
+  Requester requester = 3;
+}
+
+message MarkShownReply {}
+
+message MarkSentRequest {
+  uint32 id = 1;
+  string sender = 2;
+}
+
+message MarkSentReply {}
 
 enum SequenceMark {
   SEQUENCE_MARK_UNSPECIFIED = 0;

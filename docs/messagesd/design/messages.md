@@ -179,9 +179,27 @@ to know how many there are in all.
 `Mark` changes the state of one message: killed or not, held or not,
 read or not, or delivered.  `KillEach` kills a set of messages together.
 It passes over one that is already gone, and kills none of them if one
-is not the user's to kill.  `MarkSequence` adds messages to a user's
-sequences of one name or takes them out, and `ListSequences` says which
-sequences a user has; [sequences](sequences.md) describes them.
+is not the user's to kill.
+
+A program says with `MarkShown` that it has shown a message to a user, and
+with `MarkSent` that a message the user sent is stored.  Each is one
+request, and one transaction of the store, because a session can end
+between two requests.  If marking a message read and marking it seen were
+separate requests, a user who hung up between them would leave a message
+that is read and still new.
+
+`MarkShown` names the message by its area and number, because the user has
+seen it in that area and in no other.  It marks the message read if it is
+personal and the user is its addressee, and adds it to the user's `seen`
+sequence in the area.  A message that is not the user's to mark read, such
+as a bulletin, or a personal message that a sysop reads, still joins
+`seen`, provided that the user may read it.  `MarkSent` adds a message to
+its sender's `seen` in every area that has it except the sender's own, and
+does nothing for a user who did not send it.
+
+`MarkSequence` adds messages to a user's sequences of one name or takes
+them out, and `ListSequences` says which sequences a user has;
+[sequences](sequences.md) describes them.
 `CountUnread`, `ListUnreadRecipients`, `ListCategories` and
 `CountTraffic` answer from the whole store without sending the headers.
 `GetNextId` and `SetNextId` read and raise the serial the next message
@@ -267,12 +285,9 @@ program makes it once, when it knows who the user is, and gives it with
 each request.  The methods that read a message or change its state return
 what became of the request as a type of its own, such as
 `message::KillResult`, so that a program says a refusal in its own words.
-Reading a body marks nothing.  `Handle::mark_shown` is what a program
-asks for once it has shown a message to a user: the message is marked
-read, if it is personal and the user is its addressee, and joins the
-user's `seen` sequence in the area it was read in.  `Handle::mark_sent`
-is what it asks for once a user's message is stored: the sender has seen
-it in every area that has it but their own.
+Reading a body marks nothing.  A program calls `Handle::mark_shown` once
+it has shown a message to a user, and `Handle::mark_sent` once a user's
+message is stored.  Each is one request, `MarkShown` or `MarkSent`.
 
 The methods of all three handles are asynchronous.  The programs that
 call them serve several users or do several things at once, and a caller

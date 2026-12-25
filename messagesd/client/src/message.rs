@@ -315,12 +315,15 @@ impl Handle {
         at: Timestamp,
         requester: Requester,
     ) -> Result<(), StoreError> {
-        match self.mark_read(name.clone(), at, requester).await {
-            Ok(()) | Err(StoreError::NotYours(_) | StoreError::WrongState(_)) => {
-                self.mark_seen(name, requester).await
-            }
-            Err(e) => Err(e),
-        }
+        let request = v1::MarkShownRequest {
+            place: Some(wire::place(name)),
+            at: Some(time::wire_timestamp(at)),
+            requester: Some(wire::requester(requester)),
+        };
+        self.messages
+            .ask(|mut client| async move { client.mark_shown(request).await })
+            .await
+            .map(drop)
     }
 
     pub async fn mark_sent(
@@ -328,21 +331,9 @@ impl Handle {
         id: message::Id,
         sender: &station::Callsign,
     ) -> Result<(), StoreError> {
-        let own = message::Area::of_user(sender);
-        for place in self.places(id).await?.iter().filter(|place| place.area != own) {
-            self.mark_seen(place, Requester::User(*sender)).await?;
-        }
-        Ok(())
-    }
-
-    async fn mark_seen(
-        &self,
-        name: &message::Name,
-        requester: Requester,
-    ) -> Result<(), StoreError> {
-        let which = message::Selection::Numbered(vec![name.clone().into()]);
-        let scope = Scope { requester, killed: false };
-        self.mark_sequence(&message::sequence::Name::seen(), &which, SequenceMark::Add, &scope)
+        let request = v1::MarkSentRequest { id: id.0, sender: sender.to_string() };
+        self.messages
+            .ask(|mut client| async move { client.mark_sent(request).await })
             .await
             .map(drop)
     }

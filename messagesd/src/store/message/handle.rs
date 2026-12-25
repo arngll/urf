@@ -255,6 +255,47 @@ impl Handle {
         })
     }
 
+    pub fn mark_shown(
+        &self,
+        name: &message::Name,
+        at: Timestamp,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
+        let which = Reference::Name(name.clone());
+        let marking = Marking::Read(at);
+        let scope = Scope { requester, killed: false };
+        let shown = message::Selection::Numbered(vec![name.clone().into()]);
+        let seen = selection::mark(&sequence::Name::seen(), &shown, SequenceMark::Add, &scope, at);
+        self.db.write(move |tx| {
+            let header = found(&Reader::of(tx), &which, &requester)?;
+            if permission::allow(&requester, &marking, &header).is_ok() {
+                do_mark(tx, header.id, marking)?;
+            }
+            tx.prepare_cached(&seen.sql)?.execute(params_from_iter(seen.params))?;
+            Ok::<(), StoreError>(())
+        })
+    }
+
+    pub fn mark_sent(&self, id: message::Id, sender: &station::Callsign) -> Result<(), StoreError> {
+        let sender = *sender;
+        self.db.write(move |tx| {
+            tx.prepare_cached(
+                "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
+                 SELECT ?1, ?2, area, msg_id FROM places \
+                 JOIN message_headers ON id = msg_id \
+                 WHERE msg_id = ?3 AND from_call = ?1 COLLATE NOCASE AND killed = 0 \
+                 AND area <> ?4",
+            )?
+            .execute(params![
+                sender.as_str(),
+                sequence::Name::seen().as_str(),
+                i64::from(id.0),
+                message::Area::of_user(&sender).to_string(),
+            ])
+            .map(drop)
+        })
+    }
+
     #[cfg(any(test, feature = "test-util"))]
     pub fn set_times(
         &self,
