@@ -147,11 +147,11 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     Ok(match &ch.ptt {
         config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
         config::PttConfig::SerialRts(path) => Box::new(
-            ptt::SerialRtsPtt::new(path)
+            ptt::SerialPtt::open(&ch.id, path, |path| Ok(Box::new(ptt::SerialRtsPtt::new(path)?)))
                 .map_err(|e| anyhow::anyhow!("channel '{}': RTS PTT: {}", ch.id, e))?,
         ),
         config::PttConfig::SerialDtr(path) => Box::new(
-            ptt::SerialDtrPtt::new(path)
+            ptt::SerialPtt::open(&ch.id, path, |path| Ok(Box::new(ptt::SerialDtrPtt::new(path)?)))
                 .map_err(|e| anyhow::anyhow!("channel '{}': DTR PTT: {}", ch.id, e))?,
         ),
         config::PttConfig::Gpio(pin) => Box::new(

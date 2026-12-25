@@ -144,6 +144,10 @@ full-duplex channel transmits without regard to carrier detect, as it
 always does, so it may transmit once the card is open again but has not
 yet delivered samples.
 
+An interface that was unplugged may also have had the serial port that
+keys PTT.  The TX thread opens that port again by itself (see "When the
+serial port that keys PTT fails" in [channel-access](channel-access.md)).
+
 The first attempt follows the stall directly, and each later one comes
 two seconds (`REOPEN_PAUSE`) after the last.  The pause is longer than
 `STALL_LIMIT` so that a card that has been opened again has time to

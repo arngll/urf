@@ -8,7 +8,7 @@
 //! - **SerialDtr**: assert DTR on a serial port via `serialport` crate.
 //! - **Gpio**: assert a GPIO pin via `embedded-hal` OutputPin trait.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -28,6 +28,74 @@ impl Ptt for NoOpPtt {
         Ok(())
     }
     fn unkey(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+type OpenPort = Box<dyn FnMut(&Path) -> Result<Box<dyn Ptt>> + Send>;
+
+pub struct SerialPtt {
+    channel_id: String,
+    path: PathBuf,
+    open: OpenPort,
+    port: Option<Box<dyn Ptt>>,
+}
+
+impl SerialPtt {
+    pub fn open(
+        channel_id: &str,
+        path: &Path,
+        mut open: impl FnMut(&Path) -> Result<Box<dyn Ptt>> + Send + 'static,
+    ) -> Result<Self> {
+        let port = open(path)?;
+        Ok(Self {
+            channel_id: channel_id.to_owned(),
+            path: path.to_owned(),
+            open: Box::new(open),
+            port: Some(port),
+        })
+    }
+
+    fn reopen_and_key(&mut self) -> Result<()> {
+        let mut port = (self.open)(&self.path)?;
+        port.key()?;
+        self.port = Some(port);
+        tracing::info!(
+            channel = %self.channel_id,
+            port = %self.path.display(),
+            "the serial port that keys PTT is open again"
+        );
+        Ok(())
+    }
+
+    fn close_failed(&mut self, error: &anyhow::Error) {
+        self.port = None;
+        tracing::error!(
+            channel = %self.channel_id,
+            port = %self.path.display(),
+            "the serial port that keys PTT has failed; timberwolf opens it again before the next transmission: {error:#}"
+        );
+    }
+}
+
+impl Ptt for SerialPtt {
+    fn key(&mut self) -> Result<()> {
+        let Some(port) = &mut self.port else {
+            return self.reopen_and_key();
+        };
+        let keyed = port.key();
+        if let Err(error) = &keyed {
+            self.close_failed(error);
+        }
+        keyed
+    }
+
+    fn unkey(&mut self) -> Result<()> {
+        if let Some(port) = &mut self.port
+            && let Err(error) = port.unkey()
+        {
+            self.close_failed(&error);
+        }
         Ok(())
     }
 }

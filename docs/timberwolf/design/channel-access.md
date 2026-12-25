@@ -109,7 +109,9 @@ Assumptions:
   The mute has a flag of its own, separate from the reported PTT flag.
   The TX thread sets the mute flag before the radio keys, and clears it
   only once the radio has unkeyed.  A radio that fails to unkey
-  therefore stays muted, and one that fails to key does not.  The
+  therefore stays muted, and one that fails to key does not.  (A serial
+  port that fails is closed, which unkeys the radio; see "When the serial
+  port that keys PTT fails" below.)  The
   reported PTT flag works the other way round: it is set once the radio
   has keyed, and cleared before it unkeys.  If the mute used that flag,
   carrier detect would not be muted in the time between key-up and the
@@ -187,6 +189,49 @@ Carrier detect in timberwolf is an energy squelch, whereas AX.25 2.2 and
 Dire Wolf define busy as HDLC or modem synchronization.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
+
+## When the serial port that keys PTT fails
+
+An interface that has the sound card and the PTT serial port on one USB
+plug loses both when it is unplugged.  The reader opens the card again
+(see "When the sound card stops" in [dcd-streaming](dcd-streaming.md)).
+The serial port belongs to the TX thread, whose `SerialPtt`, in
+`timberwolf/src/ptt.rs`, opens it again.
+
+A port that was unplugged reports an error the next time its RTS or DTR
+line is set, and keeps failing after the interface is back, because the
+open port still refers to the device that went away.  `SerialPtt` closes a
+port as soon as keying or unkeying fails, whatever the error was: the
+serialport crate does not say which error means that the device is gone.
+Before the next transmission it opens the configured path again.  It does
+this when the transmission is about to key, so there are no attempts while
+nothing is to be sent.  A transmission that could not key is refused with
+the reason, and it is not tried again by itself.  An interface that was
+unplugged and plugged in while the channel was idle therefore costs one
+transmission, the one that finds the failure.
+
+The path should be one that still names the port when it comes back.
+Until timberwolf closes the failed port, the kernel may keep its name in
+use and give the returning port another, such as `/dev/ttyUSB1` instead of
+`/dev/ttyUSB0`.  A udev symlink such as `/dev/ttyVHF0` points at the port
+under whatever name it has.
+
+If the port goes while the radio is keyed, RTS and DTR go with it, and the
+radio unkeys.  timberwolf finds out when it unkeys.  If the device is
+still there and only the call failed, closing the port lowers both lines,
+because Linux does so on the last close of a serial port whose HUPCL flag
+is set, as it is by default.  Unkeying a port that failed therefore counts
+as having unkeyed: PTT is reported off, and carrier detect listens again.
+The frame that was being sent is still reported as accepted if its audio
+played to the end, because timberwolf cannot tell when during the
+transmission the port went.
+
+The failure is logged once as an error and the recovery once, both with
+the channel and the port, however many transmissions were refused in
+between.  The port counts as recovered once it has keyed the radio.
+
+A GPIO pin is not opened again.  If it fails to unkey, the radio may still
+be keyed, so PTT stays reported on and carrier detect stays muted.
 
 ## Stopping
 
