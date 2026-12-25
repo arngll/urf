@@ -37,7 +37,7 @@ async fn link(conferences: Conferences, conference: Conference, connection: Owne
             }
         };
     let Some(caller) = info.caller() else {
-        log::warn!("{} called {}: no callsign to link to", info.remote, info.local);
+        log::warn!("{} called {}: no AX.25 address to link to", info.remote, info.local);
         circuit.disconnect();
         return;
     };
