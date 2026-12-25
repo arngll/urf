@@ -167,7 +167,7 @@ async fn the_modes_of_a_session_start_at_once_while_userd_does_not_answer() {
             "Connecting to G8BPQ...\n",
             "Connect failed: no packetd configured\n",
             "N7LEM > ",
-            "73 de unode\n"
+            "73 de N7LEM\n"
         ]
     );
 }
@@ -284,7 +284,7 @@ async fn run_disconnect_command() {
     let mut io = MockIo::with_input(vec!["BYE"]);
     let mut session = make_session_parts(&mut io);
     session.run().await;
-    assert_eq!(io.take_output().await, ["N7LEM > ", "73 de unode\n"]);
+    assert_eq!(io.take_output().await, ["N7LEM > ", "73 de N7LEM\n"]);
 }
 
 #[tokio::test]
@@ -324,7 +324,7 @@ async fn run_multiple_commands() {
             "N7LEM > ",
             "No nodes \u{2014} packetd not attached\n",
             "N7LEM > ",
-            "73 de unode\n"
+            "73 de N7LEM\n"
         ]
     );
 }
@@ -527,7 +527,7 @@ async fn session_survives_gateway_abort() {
             "N7LEM > ",
             "*** Unknown command: /B\n",
             "N7LEM > ",
-            "73 de unode\n"
+            "73 de N7LEM\n"
         ],
         "the session survives the gateway abort and reaches BYE"
     );
@@ -550,7 +550,7 @@ async fn session_survives_gateway_abort_then_commands() {
             "N7LEM > ",
             "No ports \u{2014} packetd not attached\n",
             "N7LEM > ",
-            "73 de unode\n"
+            "73 de N7LEM\n"
         ],
         "the refused connect, then PORTS, then BYE"
     );
@@ -585,7 +585,7 @@ async fn a_caller_who_came_from_the_node_leaves_chat_for_the_node() {
             "N7LEM > ",
             "Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n",
             "N7LEM > ",
-            "73 de unode\n"
+            "73 de N7LEM\n"
         ]
     );
 }

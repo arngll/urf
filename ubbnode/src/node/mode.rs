@@ -239,7 +239,7 @@ mod tests {
                 "Listen mode ON for port(s): 1\n",
                 "N7LEM > ",
                 "12:34:56 rx vhf0  W1AW>CQ  UI pid=F0 len=5\n    hello\n",
-                "73 de unode\n",
+                "73 de N7LEM\n",
             ]
         );
     }
@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(
             io.take_output().await,
-            ["N7LEM > ", "Housekeeping error: Mail disabled\n", "N7LEM > ", "73 de unode\n"]
+            ["N7LEM > ", "Housekeeping error: Mail disabled\n", "N7LEM > ", "73 de N7LEM\n"]
         );
     }
 
@@ -408,9 +408,9 @@ mod tests {
                 "Defining TEST; end ends it\n",
                 "TEST defined\n",
                 "N7LEM > ",
-                "unode 0.1.0\n",
+                "ubbnode 0.1.0\n",
                 "N7LEM > ",
-                "73 de unode\n",
+                "73 de N7LEM\n",
             ]
         );
     }

@@ -334,12 +334,12 @@ fn a_caller_at_the_node_prompt_is_still_answered_after_stationd_is_killed() {
         circuit.send("VERSION\r".into()).await.unwrap();
         assert_eq!(
             hears_until(&mut circuit, "N7LEM > ").await,
-            Ok(format!("unode {}\rN7LEM > ", env!("CARGO_PKG_VERSION"))),
+            Ok(format!("ubbnode {}\rN7LEM > ", env!("CARGO_PKG_VERSION"))),
             "{}",
             stations.packetd_logs()
         );
         circuit.send("BYE\r".into()).await.unwrap();
-        assert_eq!(hears_until(&mut circuit, "\r").await, Ok("73 de unode\r".to_owned()));
+        assert_eq!(hears_until(&mut circuit, "\r").await, Ok("73 de N7LEM\r".to_owned()));
         let ended = tokio::time::timeout(Duration::from_secs(10), circuit.recv()).await;
         assert!(matches!(ended, Ok(Received::Closed(_))), "{ended:?}");
     });

@@ -160,7 +160,7 @@ fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
         let mut alice = login(telnet_port, "K1ABC", "N7LEM")?;
         alice.say("v");
         let version = alice.hears("N7LEM > ")?;
-        if !version.contains(&format!("unode {}", env!("CARGO_PKG_VERSION"))) {
+        if !version.contains(&format!("ubbnode {}", env!("CARGO_PKG_VERSION"))) {
             return Err(format!("version: {version:?}"));
         }
         alice.say("nosuchcommand");

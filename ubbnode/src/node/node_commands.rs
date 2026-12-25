@@ -552,7 +552,7 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
-            vec![Response::Output(format!("unode {}\n", env!("CARGO_PKG_VERSION")))]
+            vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))]
         );
         assert_eq!(
             say(&mut stack, &mut state, "date").await,

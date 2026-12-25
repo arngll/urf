@@ -494,7 +494,7 @@ fn a_call_handed_to_ubbnode_is_answered_and_its_session_is_on_the_circuit() {
         ubbnode.hears("BOGUSCMD\r");
         ubbnode.sends(0, "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > ");
         ubbnode.hears("BYE\r");
-        ubbnode.sends(0, "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > 73 de unode\r");
+        ubbnode.sends(0, "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > 73 de N7LEM\r");
         let packetd = ubbnode.packetd.clone();
         let (status, out, err) = ubbnode.ended();
         assert!(status.success(), "{status:?}");
