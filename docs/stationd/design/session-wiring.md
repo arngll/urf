@@ -163,9 +163,11 @@ This is what urf does with the circuits that packetd gives it.
   rather than the node.  The SSID is flipped, to 15 less the user's
   SSID, so that the same callsign and SSID are not on the air twice.
   This applies to every user, whether they arrived over the air or by
-  telnet, SSH or the web.  ubbnode places the call, and refuses one
-  whose source is any of the station's own addresses
-  ([session-manager](session-manager.md) 4.5).
+  telnet, SSH or the web.  If the address with the SSID flipped is one
+  of the station's own, or is in use, ubbnode places the call from
+  another SSID of the user's callsign, the highest that is free.  If
+  none is free, it places no call and says so
+  ([rf-calls](../../ubbnode/design/rf-calls.md), "Placing calls").
 
   The far end decides what an arriving link is for by the callsign that
   sent it.  If LinBPQ knows a station as a node, from a NODES broadcast,

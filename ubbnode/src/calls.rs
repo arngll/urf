@@ -6,8 +6,8 @@ use std::sync::Arc;
 use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::Established;
-use urf::station;
-use urf::transport::{Address, Called, Endpoint};
+use urf::station::{self, Callsign, Ssid};
+use urf::transport::{Address, Called, CircuitStatus, Endpoint};
 use urf_config::destinations::Destinations;
 use userd_client::sessions::{self, PlacedCall, Seat};
 
@@ -21,8 +21,8 @@ pub enum Transmit {
 pub enum Refused {
     #[error("{0} has not proved they may transmit")]
     NotProved(station::Id),
-    #[error("{0} is the station's own address")]
-    OwnAddress(station::Id),
+    #[error("every SSID of {0} is in use")]
+    NoneFree(Callsign),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -33,19 +33,55 @@ pub enum Unplaced {
     Failed(#[from] ProtocolError),
 }
 
-pub(crate) fn source(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sources {
+    callsign: Callsign,
+    in_order: Vec<station::Id>,
+}
+
+pub(crate) fn sources(
     caller: station::Id,
     transmit: Transmit,
     own: &BTreeSet<station::Id>,
-) -> Result<station::Id, Refused> {
+) -> Result<Sources, Refused> {
     if transmit == Transmit::Unproved {
         return Err(Refused::NotProved(caller));
     }
-    let src = caller.with_ssid(caller.ssid().flipped());
-    if own.contains(&src) {
-        return Err(Refused::OwnAddress(src));
+    let flipped = caller.ssid().flipped();
+    let others = (0..=15).rev().filter_map(Ssid::from_repr).filter(|ssid| *ssid != flipped);
+    let in_order = std::iter::once(flipped)
+        .chain(others)
+        .map(|ssid| caller.with_ssid(ssid))
+        .filter(|id| *id != caller && !own.contains(id))
+        .collect();
+    Ok(Sources { callsign: caller.callsign(), in_order })
+}
+
+impl Sources {
+    pub(crate) fn free(&self, in_use: &BTreeSet<station::Id>) -> Result<station::Id, Refused> {
+        let free = self.in_order.iter().find(|id| !in_use.contains(id));
+        free.copied().ok_or(Refused::NoneFree(self.callsign))
     }
-    Ok(src)
+}
+
+fn station_at(address: &Address) -> Option<station::Id> {
+    match address {
+        Address::Station(id) => Some(*id),
+        Address::X121(_) | Address::Socket(_) => None,
+    }
+}
+
+fn in_use(circuits: &[CircuitStatus], to: &Called) -> BTreeSet<station::Id> {
+    let called = match to {
+        Called::Ax25 { dst, .. } | Called::Netrom { dst } => Some(*dst),
+        Called::Rose { called, .. } => *called,
+    };
+    circuits
+        .iter()
+        .flat_map(|circuit| [station_at(&circuit.local), station_at(&circuit.remote), circuit.user])
+        .chain([called])
+        .flatten()
+        .collect()
 }
 
 pub(crate) fn own_addresses(
@@ -62,7 +98,7 @@ pub(crate) fn own_addresses(
 #[derive(Clone)]
 pub struct Calls {
     caller: station::Id,
-    source: Result<station::Id, Refused>,
+    sources: Result<Sources, Refused>,
     packet: Arc<Packetd>,
     seat: Option<Seat>,
 }
@@ -70,15 +106,18 @@ pub struct Calls {
 impl Calls {
     pub(crate) fn new(
         caller: station::Id,
-        source: Result<station::Id, Refused>,
+        sources: Result<Sources, Refused>,
         packet: Arc<Packetd>,
         seat: Option<Seat>,
     ) -> Self {
-        Self { caller, source, packet, seat }
+        Self { caller, sources, packet, seat }
     }
 
     pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
-        let src = self.source.clone()?;
+        let sources = self.sources.as_ref().map_err(Clone::clone)?;
+        self.packet.until_attached().await;
+        let circuits = self.packet.status().await?.circuits;
+        let src = sources.free(&in_use(&circuits, &to))?;
         log::info!("{} calls {to} as {src}", self.caller);
         let protocol = to.protocol();
         let called = match &to {

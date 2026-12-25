@@ -181,8 +181,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         None => None,
     };
     let next = initial(&mode, &config)?;
-    let source =
-        crate::calls::source(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
+    let sources =
+        crate::calls::sources(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
     let socket = urf::stationd::Socket::inherited().await?;
 
     let mheard = urf::store::mheard::Handle::open_in(
@@ -216,7 +216,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     if let Some(seat) = &seat {
         line.hears(seat.clone(), tty.writer(), ended.clone());
     }
-    let calls = Calls::new(caller.id, source, packet.clone(), seat.clone());
+    let calls = Calls::new(caller.id, sources, packet.clone(), seat.clone());
     let proven = caller.proven(&users.auth).await;
     let state = crate::session::State::new(caller.id, proven, my_id, sessions.clone()).seated(seat);
 

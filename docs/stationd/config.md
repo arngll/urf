@@ -868,7 +868,8 @@ services {
 
 A gateway places a call for whoever reaches its address, and joins the
 caller to it.  The call is placed as the node's `CONNECT` places one:
-from the caller's callsign with its SSID flipped, however the caller
+from the caller's callsign with its SSID flipped, or from another free
+SSID of that callsign when the flipped one is taken, however the caller
 reached the station.  When the call ends, the caller is at the node.
 
 | Key | Type | Default | Meaning |

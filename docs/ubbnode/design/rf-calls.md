@@ -96,16 +96,47 @@ that there is no packetd.
 ## Placing calls
 
 `CONNECT` places the call on `ubbnode`'s own client, and `ubbnode`
-carries the bytes between the circuit and the terminal.  Two rules
-decide whether it may.  A caller who has not proved they may transmit
-places no call, and no call is placed from one of the station's own
-addresses, which are the station's, the node's on AX.25 and NET/ROM, and
-every address that a service answers at.  `calls::source` applies both
-and returns the address to call from, which is the caller's with the
-SSID flipped ([session-wiring](../../stationd/design/session-wiring.md),
-"Calls in and out").  It is a function of the caller, what stationd said
-of them, and the station's addresses, and `Calls` can only be made with
-its result, so no call is placed without the rules having been applied.
+carries the bytes between the circuit and the terminal.  A caller who
+has not proved they may transmit places no call.  Anyone else calls from
+their own callsign with a free SSID.  An address is free unless it is
+the one the caller is calling in from, or one of the station's own, or
+in use.  The station's own addresses are the station's, the node's on
+AX.25 and NET/ROM, and every address that a service answers at.
+
+The caller's SSID flipped is tried first
+([session-wiring](../../stationd/design/session-wiring.md), "Calls in
+and out").  If that address is not free, the other SSIDs are tried from
+15 down to 0.  At a station whose callsign is KZ2X and whose BBS answers
+at KZ2X-3, a caller KZ2X-12 therefore calls from KZ2X-15.  If no SSID is
+free, no call is placed, and the caller is told "every SSID of KZ2X is
+in use".
+
+An address is in use if it is at either end of a circuit that packetd
+has, whichever client has the circuit, or if it is the address being
+called.  packetd itself would allow more, since AX.25 forbids only a
+second link between the same two addresses on a port.  But two sessions
+of one operator, such as two SSH logins, have the same SSID flipped, and
+giving the second an address of its own keeps the far ends from taking
+the two for one station.  `ubbnode` asks packetd for its circuits as it
+places each call, because they change while the session lasts.
+
+Two kinds of use are not seen.  A call that is still being set up is not
+yet a circuit, so a second session may choose the address the first is
+calling from.  If both calls are over AX.25, or both over ROSE, packetd
+refuses the second, because another client holds the address until the
+first call is answered or fails.  The other is the user that an
+outgoing NET/ROM circuit was placed for, which `transport::Status` does
+not give.  packetd does not count that user as an address in use
+([packet-api](../../packetd/design/packet-api.md)), so two sessions may
+call over NET/ROM from one address.
+
+The choice is made by two functions without I/O.  `calls::sources`
+applies the rules that hold for the whole session.  It is a function of
+the caller, what stationd said of them, and the station's addresses, and
+returns the addresses the caller may call from, in order.
+`Sources::free` returns the first that is not in use.  `Calls` can only
+be made with the result of `sources`, so no call is placed without the
+rules having been applied.
 
 stationd says whether the caller may transmit, in `URF_MAY_TRANSMIT`.
 Only stationd knows, because it depends on how the caller logged in.

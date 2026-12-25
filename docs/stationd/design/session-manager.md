@@ -551,15 +551,18 @@ A session's `CONNECT` names an endpoint in one of the forms that
 `ubbnode/src/node/connect.rs` reads: a NET/ROM callsign, a port and
 callsign with digipeaters, or a ROSE address.  ubbnode places the
 circuit with its own packetd client, from the source address described
-in session-wiring.md: the caller's callsign with the SSID flipped,
+in session-wiring.md: the caller's callsign with the SSID flipped, or
+with another SSID if that address is not free.  The rule is the same
 whether the caller arrived over the air or by telnet, SSH or the web.
-It relays the circuit to its terminal
+ubbnode relays the circuit to its terminal
 (`ubbnode/src/session/mode/gateway.rs`) until the user leaves.
 
-ubbnode refuses the call when that source is any of the station's own
-addresses: the station's, the node's on AX.25, `netrom.id`, or any
-address a service answers at.  It refuses a caller who has not
-proved they may transmit in the same way.  The program that started
+ubbnode never places the call from any of the station's own addresses:
+the station's, the node's on AX.25, `netrom.id`, or any address a
+service answers at.  When the flipped SSID gives one of these, or an
+address in use, ubbnode takes the highest SSID of the caller's callsign
+that is free, and it refuses the call only if none is.  It also refuses
+a caller who has not proved they may transmit.  The program that started
 ubbnode tells it whether the caller has, in `URF_MAY_TRANSMIT` (4.6),
 because that depends on how the caller logged in.
 
