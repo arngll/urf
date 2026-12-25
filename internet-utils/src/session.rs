@@ -10,7 +10,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::handler;
+use crate::programs;
 use crate::station_socket::Directory;
 use urf::circuit::program::{Attached, Attachment, End};
 use urf::circuit::pty;
@@ -132,19 +132,12 @@ impl Manager {
     }
 
     fn command(&self, program: &Program, caller: &Caller, number: Option<Number>) -> Command {
-        let mut command = Command::new(&program.path);
+        let mut command = programs::command(&program.path);
         command
             .args(&program.args)
             .env(variables::REMOTE_USER, caller.id.to_string())
             .env(variables::PROTOCOL, caller.protocol.env_word())
-            .env(variables::CONFIG, &self.config)
-            .env_remove(variables::SESSION)
-            .env_remove(variables::HANDED)
-            .env_remove(variables::AUTHENTICATED)
-            .env_remove(variables::MAY_TRANSMIT);
-        for name in handler::OF_THE_CONNECTION {
-            command.env_remove(name);
-        }
+            .env(variables::CONFIG, &self.config);
         if let Some(number) = number {
             command.env(variables::SESSION, number.to_string());
         }

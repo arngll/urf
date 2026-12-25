@@ -600,6 +600,10 @@ by `ssh`.  The whole set:
 | `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
 | `URF_SESSION` | the number of this session in `userd`, a positive decimal integer | when the session is open in `userd` |
 
+Any other variable whose name begins with `URF_` is removed.  One that
+stationd, a handler or `webd` was itself started with is about that
+program, and the program of a session does not see it.
+
 The environment does not carry the node, which is in the configuration,
 or the caller's roles, which `userd` knows.  It does not carry the
 remote address or port either.  They are used to open the session in

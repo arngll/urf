@@ -67,8 +67,10 @@ serves a session ([session-manager](session-manager.md) 4.6).  The
 other variables there describe a caller who has been identified and a
 session that has been opened, so they are not set for a handler.
 stationd removes every other variable whose name begins with `URF_`, so
-what a handler finds is always about its own connection.  The rest of
-stationd's environment is passed on, with `RUST_LOG` and
+what a handler finds is always about its own connection.  The same is
+done for the program of a session, whether stationd or a handler starts
+it, so the program finds only the variables set for its session.
+The rest of stationd's environment is passed on, with `RUST_LOG` and
 `OTEL_EXPORTER_OTLP_ENDPOINT` set from the station's `telemetry` block
 unless stationd's environment has them already.
 

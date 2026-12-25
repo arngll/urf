@@ -82,7 +82,10 @@ A variable whose name begins with `URF_` says something about the one
 program it was set for.  If stationd was itself started with such a
 variable, it does not pass it on to a service, to lsockemud, to a
 program with its own configuration, to a handler or to `rfmsgsfwd`.
-`stationd::command` makes the command for all of them.
+`stationd::command` makes the command for all of them.  Nor is it passed
+on to the program of a session, which `internet_utils::session` starts.
+Both begin with `internet_utils::programs::command`, which removes these
+variables.
 
 lsockemud is given descriptor 3, its block and its logging, and no other
 descriptor.  Its service socket is of a kind that carries messages, at a

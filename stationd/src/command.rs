@@ -5,6 +5,7 @@ use std::path::Path;
 use tokio::process::{Child, Command};
 use tokio_util::sync::DropGuard;
 
+use internet_utils::programs;
 use internet_utils::station_socket::Directory;
 use urf::telemetry::TelemetryConfig;
 
@@ -24,12 +25,7 @@ pub fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> E
 }
 
 pub fn new(program: &Path, environment: &[(&'static str, String)]) -> Command {
-    let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"URF_") {
-            command.env_remove(name);
-        }
-    }
+    let mut command = programs::command(program);
     command
         .envs(environment.iter().map(|(name, value)| (name, value)))
         .env_remove("OTEL_SERVICE_NAME")
