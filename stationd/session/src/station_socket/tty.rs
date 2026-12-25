@@ -3,7 +3,7 @@
 use station_api::v1;
 use tonic::transport::Channel;
 
-use super::Error;
+use urf::stationd::Error;
 use urf_term::{Applied, Change, Charset, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -129,7 +129,7 @@ pub struct Tty {
 }
 
 impl Tty {
-    pub(super) fn new(channel: Channel) -> Self {
+    pub fn new(channel: Channel) -> Self {
         Self { client: v1::tty_client::TtyClient::new(channel) }
     }
 
@@ -187,3 +187,6 @@ impl urf_term::remote::Control for Tty {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

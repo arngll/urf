@@ -21,7 +21,7 @@ use axum::routing::get;
 use maud::{Html, html};
 
 use internet_utils::session::{self, Caller, Server};
-use urf::circuit::tty::Terminal;
+use stationd_session::tty::Terminal;
 use urf::station;
 use urf::transport::{Address, Protocol};
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};

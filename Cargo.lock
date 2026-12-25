@@ -2749,6 +2749,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "station-api",
+ "stationd-session",
  "strum",
  "tempfile",
  "testkit",
@@ -2791,6 +2792,7 @@ dependencies = [
  "rustix 1.1.6",
  "rustls-pki-types",
  "sha2 0.11.3",
+ "stationd-session",
  "tempfile",
  "testkit",
  "testkit-cargo",
@@ -6342,6 +6344,7 @@ dependencies = [
  "rusqlite",
  "ssh-key",
  "station-api",
+ "stationd-session",
  "tempfile",
  "testkit",
  "thiserror 2.0.21",
@@ -6358,6 +6361,22 @@ dependencies = [
  "userd",
  "userd-client",
  "winnow 1.0.5",
+]
+
+[[package]]
+name = "stationd-session"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "log",
+ "proptest",
+ "rustix 1.1.6",
+ "station-api",
+ "tokio",
+ "tokio-util",
+ "tonic",
+ "urf",
+ "urf-term",
 ]
 
 [[package]]
@@ -7267,6 +7286,7 @@ dependencies = [
  "proptest",
  "rand 0.10.5",
  "station-api",
+ "stationd-session",
  "strum",
  "tempfile",
  "testkit",
@@ -7660,6 +7680,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "stationd-session",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8070,6 +8091,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "stationd-session",
  "strum",
  "tempfile",
  "testkit",

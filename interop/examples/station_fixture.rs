@@ -2,10 +2,10 @@
 
 use std::io::{BufRead, Read, Write};
 
+use stationd_session::station_socket::tty::{Tty, Written};
 use urf::circuit::Received;
 use urf::packetd::handed::Call;
 use urf::stationd::lookup::Service;
-use urf::stationd::tty::Written;
 use urf_term::{Charset, EchoPolicy, Mode};
 use userd_client::sessions::Sessions;
 
@@ -49,7 +49,7 @@ async fn raw() {
     out.write_all(b"prompt>\n").unwrap();
     out.flush().unwrap();
     let socket = urf::stationd::Socket::inherited().await.unwrap();
-    let applied = socket.tty().set_mode(Mode::Raw, Written(8)).await.unwrap();
+    let applied = Tty::new(socket.channel()).set_mode(Mode::Raw, Written(8)).await.unwrap();
     writeln!(out, "offset {}", applied.read).unwrap();
     out.flush().unwrap();
     let mut read = Vec::new();
@@ -64,7 +64,7 @@ async fn raw() {
 
 async fn refused() {
     let socket = urf::stationd::Socket::inherited().await.unwrap();
-    let mut tty = socket.tty();
+    let mut tty = Tty::new(socket.channel());
     fn code<T>(result: Result<T, urf::stationd::Error>) -> String {
         match result {
             Err(urf::stationd::Error::Status(status)) => format!("{:?}", status.code()),

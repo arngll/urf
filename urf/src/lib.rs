@@ -76,8 +76,6 @@ pub mod store;
 #[cfg(feature = "full")]
 pub mod calls;
 
-#[cfg(feature = "full")]
-pub mod child;
 pub mod circuit;
 pub mod monitor;
 #[cfg(feature = "full")]

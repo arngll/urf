@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use internet_utils::session::internet_terminal;
+use stationd_session::tty::{Attachment, Terminal, attach};
 use urf::circuit::Circuit;
-use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::Protocol;

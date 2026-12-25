@@ -38,6 +38,7 @@ russh-sftp.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }
 rustls-pki-types.workspace = true
 sha2-11.workspace = true
+stationd-session.workspace = true
 tempfile.workspace = true
 testkit-cargo.workspace = true
 tokio-tungstenite = "0.30"

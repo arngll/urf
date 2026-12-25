@@ -18,6 +18,7 @@ async-trait = { workspace = true }
 bytes = { workspace = true }
 hex.workspace = true
 kdl.workspace = true
+stationd-session.workspace = true
 strum = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 urf.workspace = true

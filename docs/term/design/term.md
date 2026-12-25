@@ -167,13 +167,13 @@ On a socket there is no terminal, and the variable is not set.
 | Piece | Where |
 |---|---|
 | arguments, and the life of one call | `term/src/` |
-| the pseudo-terminal and its settings | `urf::circuit::pty` |
-| attaching a program to a terminal or socket | `urf::circuit::program` |
+| the pseudo-terminal and its settings | `stationd_session::pty` |
+| attaching a program to a terminal or socket | `stationd_session::program` |
 | carrying bytes between a circuit and a program | `urf::circuit::pump` |
 | gathering a program's output into packets | `urf::circuit::Gathering` |
-| ending a process that outlasts its caller | `urf::child` |
+| ending a process that outlasts its caller | `stationd_session::child` |
 | answering a call that was handed over | `urf::packetd::handed` |
 
-`telnet`, `ssh` and `webd` use `urf::circuit` and `urf::child` for the
-sessions they relay from the Internet, so a program is attached in the
-same way however its caller arrived.
+`telnet`, `ssh` and `webd` use `urf::circuit` and `stationd_session` for
+the sessions they relay from the Internet, so a program is attached in
+the same way however its caller arrived.

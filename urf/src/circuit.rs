@@ -4,16 +4,10 @@ use bytes::Bytes;
 
 #[cfg(feature = "circuit")]
 mod gathering;
-#[cfg(feature = "full")]
-pub mod program;
-#[cfg(feature = "full")]
-pub mod pty;
 #[cfg(all(feature = "circuit", any(test, feature = "test-util")))]
 pub mod testing;
 #[cfg(feature = "circuit")]
 mod transport;
-#[cfg(feature = "full")]
-pub mod tty;
 
 #[cfg(feature = "circuit")]
 pub use gathering::Gathering;
@@ -22,6 +16,7 @@ pub(crate) use transport::next_sent;
 #[cfg(feature = "circuit")]
 pub use transport::{
     Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,
+    pump_resized,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

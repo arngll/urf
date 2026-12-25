@@ -383,10 +383,10 @@ pub trait NetworkHandle: Send + 'static {
 The `NetworkHandle` is async because writing to a circuit is an
 asynchronous operation.  Every session reaches the program that runs its
 TTY as a circuit, whatever its transport, so there is one
-implementation, `Network` in `urf/src/circuit/tty/network.rs`.  The
+implementation, `Network` in `stationd/session/src/tty/network.rs`.  The
 transports differ only in how long it holds output (§ Output Buffering
-below).  `urf::circuit::tty::attach` puts a TTY on a circuit, and every
-program that runs one calls it.
+below).  `stationd_session::tty::attach` puts a TTY on a circuit, and
+every program that runs one calls it.
 
 ## Processing Flow
 

@@ -11,7 +11,7 @@ use rustix::termios::{
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use crate::circuit::Size;
+use urf::circuit::Size;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {

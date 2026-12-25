@@ -8,8 +8,9 @@ use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::program::{Attached, Attachment};
-use urf::circuit::{Gathering, Pumped, pty};
+use stationd_session::program::{Attached, Attachment};
+use stationd_session::pty;
+use urf::circuit::{Gathering, Pumped};
 use urf::packetd::handed::Call;
 use urf::stationd::variables::HANDED;
 use urf_term::far_end::{FarEnd, Input};
@@ -79,7 +80,7 @@ async fn carry(
         ended = child.wait() => ended,
         () = gone(over, &pumped.hung_up) => {
             pumped.hang_up();
-            urf::child::wait_then_terminate(&mut child, GRACE).await
+            stationd_session::child::wait_then_terminate(&mut child, GRACE).await
         }
     };
     pumped.exited.cancel();

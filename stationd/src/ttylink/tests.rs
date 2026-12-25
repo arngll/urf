@@ -13,7 +13,7 @@ use urf_config::services::Address;
 use urf_config::ttylink::{Operator, TtyLink};
 
 use super::{Call, Port};
-use urf::circuit::tty::Terminal;
+use stationd_session::tty::Terminal;
 
 pub(super) fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()

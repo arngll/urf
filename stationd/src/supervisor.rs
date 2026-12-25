@@ -18,7 +18,7 @@ use crate::command::{self, Environment};
 use crate::sockets::Locked;
 use crate::station_socket::{self, Station};
 use internet_utils::station_socket::Directory;
-use urf::child::terminate;
+use stationd_session::child::terminate;
 use urf::dial::Address;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};

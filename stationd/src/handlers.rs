@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use internet_utils::handler::{Given, Protocol, Tls};
 use internet_utils::serve;
 use internet_utils::station_socket::Directory;
-use urf::child::terminate;
+use stationd_session::child::terminate;
 use urf::port_file::Listeners;
 use urf::station;
 use urf::telemetry::TelemetryConfig;

@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use internet_utils::station_socket::Directory;
 use stationd::command::{self, Process};
 use stationd::supervisor::STOP;
-use urf::child::terminate;
+use stationd_session::child::terminate;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::stationd::variables;

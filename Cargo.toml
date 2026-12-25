@@ -47,6 +47,7 @@ members = [
   "smtp",
   "ssh",
   "stationd",
+  "stationd/session",
   "telnet",
   "term",
   "timberwolf",
@@ -170,6 +171,7 @@ strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 station-api = { path = "api/station" }
+stationd-session = { path = "stationd/session" }
 testkit = { path = "testkit" }
 testkit-cargo = { path = "testkit/cargo" }
 thiserror = "2"

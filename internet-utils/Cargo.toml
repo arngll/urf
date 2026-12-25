@@ -27,6 +27,7 @@ rustix = { workspace = true, features = ["net", "stdio"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 station-api.workspace = true
+stationd-session.workspace = true
 strum.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

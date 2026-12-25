@@ -663,7 +663,7 @@ every program of the station that sets or reads them uses.
 | starting a session's program: the attachment, the environment, the station socket and the listing in `userd` | `internet_utils::session` |
 | `urf-term` | in `telnet`, `ssh` and `webd`, one per `tty` session, controlled by `Tty`; in ubbnode, for a call handed to it; in stationd, for each party on TTY-Link |
 | a call over the air for an ordinary program | `term` (`term/`), started by stationd for each call |
-| attaching a program to a socket or PTY | `urf::circuit::{program, pty}`, which `internet_utils::session` and `term` share |
+| attaching a program to a socket or PTY | `stationd_session::{program, pty}`, which `internet_utils::session` and `term` share |
 | the Internet mail gateway (`isp/`) | stationd, in-process |
 | SMTP, POP3, IMAP, NNTP, FTP, the relay port and finger (`smtp/`, `pop3/`, `imap/`, `nntp/`, `ftp/`, `relay/`, `finger/`) | programs that stationd starts for each connection; stationd's side is `stationd/src/handlers.rs` |
 | the web server (`webd/`) | a service; stationd's side, which passes it each connection, is `stationd/src/web.rs` |

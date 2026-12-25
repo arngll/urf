@@ -19,6 +19,7 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 tonic.workspace = true
 station-api = { workspace = true }
+stationd-session.workspace = true
 chatd-client.workspace = true
 internet-utils.workspace = true
 jiff = { workspace = true }

@@ -55,9 +55,9 @@ whose line endings suit its caller.  All of that goes through one type,
 knows there are two ways to make one.
 
 For a call it was handed, `ubbnode` runs the line discipline in its own
-process.  `urf::circuit::tty` attaches the discipline to the circuit with
-the settings that suit a radio caller: no echo, because the caller's own
-terminal shows what they type, and a CR at the end of each line.  Output
+process.  `stationd_session::tty` attaches the discipline to the circuit
+with the settings that suit a radio caller: no echo, because the caller's
+own terminal shows what they type, and a CR at the end of each line.  Output
 is held for `station.max_data_wait` so that short writes share a packet.
 stationd uses the same function for the radio calls it still answers, so
 the two cannot come to treat a caller differently.

@@ -4,7 +4,6 @@ pub(crate) mod descriptors;
 pub mod heard;
 pub mod lookup;
 pub mod started;
-pub mod tty;
 pub mod variables;
 
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
@@ -53,10 +52,6 @@ impl Socket {
             .connect_with_connector(crate::dial::once(stream))
             .await?;
         Ok(Self { channel })
-    }
-
-    pub fn tty(&self) -> tty::Tty {
-        tty::Tty::new(self.channel.clone())
     }
 
     pub fn lookup(&self) -> lookup::Lookup {

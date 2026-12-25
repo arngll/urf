@@ -5,9 +5,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use stationd_session::station_socket::tty::{self as station_tty, Delivered, Written};
+use stationd_session::tty::{Attachment, Terminal, attach};
 use urf::circuit::Circuit;
-use urf::circuit::tty::{Attachment, Terminal, attach};
-use urf::stationd::tty::{self as station_tty, Delivered, Written};
 use urf_term::{Applied, Change, Read, TtyReader, TtyWriter};
 
 const CHUNK: usize = 4096;

@@ -90,8 +90,7 @@ impl Sender {
         self.sent.clone()
     }
 
-    #[cfg(feature = "full")]
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.closed.is_cancelled() || self.tx.is_closed()
     }
 
@@ -201,7 +200,7 @@ where
     pump_resized(circuit, io, None, |_| {})
 }
 
-pub(crate) fn pump_resized<IO>(
+pub fn pump_resized<IO>(
     circuit: Circuit,
     io: IO,
     gathering: Option<Gathering>,

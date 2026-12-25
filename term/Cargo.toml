@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+stationd-session.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

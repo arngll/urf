@@ -7,10 +7,8 @@ use std::process::Stdio;
 use tokio::net::UnixStream;
 use tokio::process::Command;
 
-use super::pty::{self, Master, Window};
-use super::transport::pump_resized;
-use super::{Circuit, Gathering, Pumped};
-use crate::circuit::Size;
+use crate::pty::{self, Master, Window};
+use urf::circuit::{Circuit, Gathering, Pumped, Size, pump_resized};
 
 pub struct Attachment {
     pub ours: Attached,

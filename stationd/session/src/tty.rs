@@ -7,8 +7,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{Circuit, Reader, Sender};
-use crate::circuit::{self, Received, Size};
+use urf::circuit::{self, Circuit, Reader, Received, Sender, Size};
 use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode, TtyReader, TtyWriter};
 
 mod network;

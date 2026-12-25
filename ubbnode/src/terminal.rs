@@ -7,7 +7,8 @@ use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{Outbound, Sender, tty};
+use stationd_session::{station_socket, tty};
+use urf::circuit::{Outbound, Sender};
 use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
@@ -62,7 +63,8 @@ pub(crate) async fn relayed(
     protocol: Protocol,
     monitor: broadcast::Sender<Event>,
 ) -> Terminal {
-    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty(), mode);
+    let control = station_socket::tty::Tty::new(socket.channel());
+    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), control, mode);
     let packet = Packetd::found_by(&socket.lookup(), monitor).await.unwrap_or_else(|e| {
         log::info!("cannot find packetd, so this session places no calls: {e}");
         Packetd::none()

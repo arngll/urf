@@ -6,8 +6,8 @@ use bytes::Bytes;
 use tokio::process::Command;
 
 use super::*;
-use crate::circuit::pair;
-use crate::circuit::{Close, Received, Size, Terminal};
+use urf::circuit::pair;
+use urf::circuit::{Close, Received, Size, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 

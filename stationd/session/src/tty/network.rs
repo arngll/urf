@@ -6,8 +6,8 @@ use bytes::{Bytes, BytesMut};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::circuit;
-use crate::circuit::Terminal;
+use urf::circuit;
+use urf::circuit::Terminal;
 use urf_term::{Error, Mode, NetworkHandle};
 
 const QUEUE: usize = 4;
