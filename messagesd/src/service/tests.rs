@@ -177,7 +177,6 @@ async fn each_listing_returns_the_messages_it_names_and_no_others() {
         bulletin_from: Vec::new(),
         bulletin_to: vec![("WX".into(), NOW)],
         bulletin_at: Vec::new(),
-        future: NOW,
     };
     assert_eq!(ids(&stores.messages.expired(&keep_most).unwrap()), [4]);
 }

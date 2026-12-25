@@ -63,7 +63,6 @@ pub struct Lifetimes {
     pub bulletin_from: Vec<(String, Timestamp)>,
     pub bulletin_to: Vec<(String, Timestamp)>,
     pub bulletin_at: Vec<(String, Timestamp)>,
-    pub future: Timestamp,
 }
 
 impl Handle {
@@ -1319,7 +1318,7 @@ fn headers(
 
 fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
     let at = |t: Timestamp| Value::Text(urf::store::db_timestamp(t));
-    let mut params = vec![at(lifetimes.future), at(lifetimes.personal), at(lifetimes.traffic)];
+    let mut params = vec![at(lifetimes.personal), at(lifetimes.traffic)];
     let mut cases = String::new();
     for (column, named) in [
         ("from_call", &lifetimes.bulletin_from),
@@ -1336,8 +1335,8 @@ fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
     let bulletin =
         if cases.is_empty() { "?".to_owned() } else { format!("CASE{cases} ELSE ? END") };
     let sql = format!(
-        "{ENTRIES} WHERE killed = 0 AND (created > ? \
-         OR (msg_type = 'P' AND COALESCE(read_at, forwarded_at, created) < ?) \
+        "{ENTRIES} WHERE killed = 0 AND (\
+         (msg_type = 'P' AND COALESCE(read_at, forwarded_at, created) < ?) \
          OR (msg_type = 'T' AND COALESCE(forwarded_at, read_at, created) < ?) \
          OR (msg_type = 'B' AND created < {bulletin})) ORDER BY id"
     );

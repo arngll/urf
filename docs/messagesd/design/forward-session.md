@@ -71,6 +71,13 @@ a personal message expires unread and unforwarded, it is killed, and its
 sender gets one non-delivery report from SYSTEM.  SYSTEM's own messages
 (reports and sysop notices) expire without a report.
 
+A message's age counts from times that the station itself recorded, never
+from a date its sender gave.  A message that is newer than the present
+time therefore means that the station's clock has gone back, as it does
+on a machine without a battery clock until the network sets the time.
+Housekeeping keeps such a message.  It expires like any other once the
+clock has passed the end of its lifetime.
+
 ### Command-Driven Triggers
 
 The forward task responds to the commands in

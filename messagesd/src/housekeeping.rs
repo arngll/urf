@@ -84,10 +84,6 @@ pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traff
     )
 }
 
-/// Maximum future-date tolerance.  Messages with `created > now + FUTURE_TOLERANCE`
-/// are considered bogus and killed immediately.
-const FUTURE_TOLERANCE: SignedDuration = SignedDuration::new(7 * 24 * 3600, 0);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Read,
@@ -121,7 +117,6 @@ impl HousekeepingConfig {
             bulletin_from: named(&self.lifetime_from),
             bulletin_to: named(&self.lifetime_to),
             bulletin_at: named(&self.lifetime_at),
-            future: now + FUTURE_TOLERANCE,
         }
     }
 }
