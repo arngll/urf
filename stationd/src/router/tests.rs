@@ -478,7 +478,7 @@ async fn a_caller_is_told_to_call_again_when_userd_does_not_answer_within_five_s
     assert_eq!(told(&mut circuit).await, UNCHECKED);
     assert_eq!(
         warnings_about("G4KLX-7"),
-        ["G4KLX-7 is turned away: userd did not answer within 5s"]
+        ["G4KLX-7 cannot be checked: userd did not answer within 5s"]
     );
 }
 

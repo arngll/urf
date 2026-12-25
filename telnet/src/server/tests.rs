@@ -264,7 +264,10 @@ async fn a_caller_is_told_to_call_again_when_userd_does_not_describe_them_within
     assert_eq!(login.rest().await, format!("g4klx\r\n{UNCHECKED}"));
     assert_eq!(typed.elapsed(), Duration::from_secs(5));
     assert_eq!(login.arrived().await, None);
-    assert_eq!(warnings_about("G4KLX"), ["G4KLX is turned away: userd did not answer within 5s"]);
+    assert_eq!(
+        warnings_about("G4KLX"),
+        ["G4KLX cannot be checked: userd did not answer within 5s"]
+    );
 }
 
 #[tokio::test(start_paused = true)]

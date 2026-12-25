@@ -250,6 +250,7 @@ mod tests {
     use super::*;
     use urf::port;
     use urf::station::testing::id;
+    use urf::telemetry::testing::{keep_warnings, warnings_about};
 
     const GATEWAYS: &str = r#"
 station { id "N7LEM" }
@@ -268,6 +269,28 @@ services {
     fn first(name: &str) -> anyhow::Result<Next> {
         let config = urf::config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
         initial(&Mode::Gateway(Name::parse(name).unwrap()), &config)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_is_not_the_sysop_when_userd_does_not_say_so_within_five_seconds() {
+        keep_warnings();
+        let (users, _asked) = userd::test_util::client_withholding(&["Describe"]);
+        let caller = Caller {
+            id: id("G4KLX-7"),
+            protocol: Protocol::Telnet,
+            arrival: Arrival::Relayed,
+            authenticated: true,
+            transmit: Transmit::Proved,
+            config: PathBuf::new(),
+            session: None,
+        };
+        let asked = tokio::time::Instant::now();
+        assert_eq!(caller.proven(&users.auth).await, Proven::Callsign);
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        assert_eq!(
+            warnings_about("G4KLX-7"),
+            ["G4KLX-7 cannot be checked: userd did not answer within 5s"]
+        );
     }
 
     #[test]

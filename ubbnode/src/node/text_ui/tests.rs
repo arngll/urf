@@ -14,7 +14,11 @@ use crate::definitions::bind::Signature;
 use crate::session::mode::Next;
 use crate::test_util::test_state;
 use async_trait::async_trait;
+use std::time::Duration;
+use tokio::time::Instant;
 use urf::station::testing::{id, who};
+use urf::telemetry::testing::{keep_warnings, warnings_about};
+use userd_client::auth::AuthService;
 
 use urf::rose;
 use urf::transport::Called;
@@ -23,7 +27,12 @@ fn make_ui() -> TextUi {
     make_ui_with_auth().0
 }
 
-fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
+fn make_ui_with_auth() -> (TextUi, AuthService) {
+    let auth = userd::test_util::served().client.auth;
+    (make_ui_asking(auth.clone()), auth)
+}
+
+fn make_ui_asking(auth: AuthService) -> TextUi {
     let (shared, _cancel) = crate::test_util::spawn_station();
     let mheard = shared.mheard.clone();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
@@ -70,8 +79,8 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
         vec![Box::new(station), Box::new(wp), Box::new(cms), Box::new(node)];
     let stack = CommandStack::new(parsers);
 
-    let ui = TextUi::new(
-        shared.users.auth.clone(),
+    TextUi::new(
+        auth,
         super::super::sysop_commands::SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
@@ -85,8 +94,7 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
         None,
         monitor_tx,
         packet,
-    );
-    (ui, shared.users.auth.clone())
+    )
 }
 
 const NODE_HELP: &str = concat!(
@@ -314,6 +322,48 @@ async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
 
     assert_eq!(said(&responses), "N7LEM has nothing to prove with\n");
     assert!(!state.proven.sysop());
+}
+
+const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\n";
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_told_they_cannot_be_checked_when_no_challenge_comes_within_five_seconds() {
+    keep_warnings();
+    let (users, _asked) = userd::test_util::client_withholding(&["Challenge"]);
+    let mut ui = make_ui_asking(users.auth);
+    let mut state = test_state();
+    state.id = id("G4KLX-7");
+    let typed = Instant::now();
+    let responses = ui.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&responses), UNCHECKED);
+    assert_eq!(typed.elapsed(), Duration::from_secs(5));
+    assert!(ui.to_collect().is_none());
+    assert_eq!(
+        warnings_about("G4KLX-7"),
+        ["G4KLX-7 cannot be checked: userd did not answer within 5s"]
+    );
+}
+
+#[tokio::test]
+async fn a_caller_is_told_they_cannot_be_checked_when_the_proof_is_not_within_five_seconds() {
+    keep_warnings();
+    let (users, _asked) = userd::test_util::client_withholding(&["Prove"]);
+    users.auth.set_password(&who("VK2DOT"), "hunter2").await.unwrap();
+    let mut ui = make_ui_asking(users.auth);
+    let mut state = test_state();
+    state.id = id("VK2DOT-3");
+    let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+    let answer = prove(&challenge, "VK2DOT", "hunter2");
+    tokio::time::pause();
+    let typed = Instant::now();
+    let responses = answered(&mut ui, &answer, &mut state).await;
+    assert_eq!(said(&responses), UNCHECKED);
+    assert_eq!(typed.elapsed().as_secs(), 5);
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
+    assert_eq!(
+        warnings_about("VK2DOT-3"),
+        ["VK2DOT-3 cannot be checked: userd did not answer within 5s"]
+    );
 }
 
 #[tokio::test]

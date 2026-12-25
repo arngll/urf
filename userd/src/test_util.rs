@@ -8,10 +8,12 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
+use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::mail::user::testing::NOW;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
+use user_api::v1::accounts_server::{Accounts, AccountsServer};
 use userd_client::Client;
 use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
@@ -103,17 +105,30 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
     Listening::on("userd", listener, move || crate::router(stores, password_hash(), clock()))
 }
 
+fn accounts_withholding(
+    withheld: &'static [&'static str],
+) -> (Withholding<AccountsServer<impl Accounts>>, mpsc::UnboundedReceiver<String>) {
+    let (asking, asked) = mpsc::unbounded_channel();
+    let service = crate::service::accounts_over(Local::new(in_memory().identity), password_hash());
+    (Withholding { service, withheld, asking }, asked)
+}
+
 pub fn withholding(
     listener: UnixListener,
     withheld: &'static [&'static str],
 ) -> (Listening, mpsc::UnboundedReceiver<String>) {
-    let (asking, asked) = mpsc::unbounded_channel();
-    let accounts = crate::service::accounts_over(Local::new(in_memory().identity), password_hash());
-    let withholding = Withholding { service: accounts, withheld, asking };
-    let listening = Listening::on("userd", listener, move || {
-        tonic::transport::Server::builder().add_service(withholding)
-    });
+    let (accounts, asked) = accounts_withholding(withheld);
+    let listening =
+        Listening::on("userd", listener, move || Server::builder().add_service(accounts));
     (listening, asked)
+}
+
+pub fn client_withholding(
+    withheld: &'static [&'static str],
+) -> (Client, mpsc::UnboundedReceiver<String>) {
+    let (accounts, asked) = accounts_withholding(withheld);
+    let socket = serving::over_a_pair("userd", move || Server::builder().add_service(accounts));
+    (Client::over(socket).expect("a client over the socket"), asked)
 }
 
 pub struct TestStation {

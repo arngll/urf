@@ -44,7 +44,10 @@ async fn a_password_is_refused_when_userd_does_not_describe_the_user_within_five
     let presented = Instant::now();
     assert!(!session.authenticate_password("G4KLX", "hunter2").await.unwrap().success());
     assert_eq!(presented.elapsed(), Duration::from_secs(5));
-    assert_eq!(warnings_about("G4KLX"), ["G4KLX is turned away: userd did not answer within 5s"]);
+    assert_eq!(
+        warnings_about("G4KLX"),
+        ["G4KLX cannot be checked: userd did not answer within 5s"]
+    );
 }
 
 #[tokio::test]
@@ -74,5 +77,8 @@ async fn a_registered_key_is_refused_when_userd_does_not_give_the_keys_within_fi
     let presented = Instant::now();
     assert!(!session.authenticate_publickey("VK2DOT", registered).await.unwrap().success());
     assert_eq!(presented.elapsed(), Duration::from_secs(5));
-    assert_eq!(warnings_about("VK2DOT"), ["VK2DOT is turned away: userd did not answer within 5s"]);
+    assert_eq!(
+        warnings_about("VK2DOT"),
+        ["VK2DOT cannot be checked: userd did not answer within 5s"]
+    );
 }
