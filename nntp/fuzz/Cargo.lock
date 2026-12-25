@@ -1194,18 +1194,14 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-pki-types",
- "station-api",
  "strum",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
- "tokio-stream",
  "tokio-util",
- "tonic",
  "urf",
  "urf-config",
  "urf-mail",
- "urf-term",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -1520,7 +1516,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f98efec8807c63c752b5bd61f862c165c115b0a35685bdcfd9238c7aeb592b7"
 dependencies = [
  "cfg-if",
- "unicode-width 0.1.14",
+ "unicode-width",
 ]
 
 [[package]]
@@ -3072,12 +3068,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af"
 
 [[package]]
-name = "unicode-width"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3127,7 +3117,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "urf-protocol",
- "urf-term",
  "winnow 1.0.5",
 ]
 
@@ -3224,16 +3213,6 @@ version = "0.1.0"
 dependencies = [
  "num_enum",
  "strum",
-]
-
-[[package]]
-name = "urf-term"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "thiserror 2.0.21",
- "tokio",
- "unicode-width 0.2.3",
 ]
 
 [[package]]

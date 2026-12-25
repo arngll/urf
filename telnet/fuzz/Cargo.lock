@@ -1194,18 +1194,14 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-pki-types",
- "station-api",
  "strum",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
- "tokio-stream",
  "tokio-util",
- "tonic",
  "urf",
  "urf-config",
  "urf-mail",
- "urf-term",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -2546,6 +2542,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "stationd-session"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "jiff",
+ "log",
+ "rustix 1.1.6",
+ "station-api",
+ "strum",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "urf",
+ "urf-config",
+ "urf-term",
+ "userd-client",
+]
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3137,7 +3155,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "urf-protocol",
- "urf-term",
  "winnow 1.0.5",
 ]
 
@@ -3221,6 +3238,7 @@ dependencies = [
  "internet-utils",
  "log",
  "nectar",
+ "stationd-session",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
