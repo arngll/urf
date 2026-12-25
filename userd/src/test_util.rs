@@ -10,6 +10,7 @@ use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
 use urf::station::testing::serving::{self, Listening};
 use userd_client::Client;
+use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
 
 use crate::identity::{Local, Params};
@@ -52,16 +53,35 @@ pub fn seeded(seed: u64) -> Client {
     client_of(in_memory(), StdRng::seed_from_u64(seed))
 }
 
+pub struct Simulated {
+    pub client: Client,
+    pub auth: AuthService,
+}
+
+pub fn simulated(seed: u64) -> Simulated {
+    let stores = in_memory();
+    let identity = Local::with_rng(stores.identity.clone(), StdRng::seed_from_u64(seed));
+    let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
+    let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
+    let router = crate::service::router_over(identity.clone(), stores.clone(), password_hash());
+    tokio::spawn(router.serve_with_incoming(incoming));
+    Simulated {
+        client: Client::over(serve(identity, stores)).expect("a client over the socket"),
+        auth: AuthService::on_this_runtime(urf::dial::over(theirs)),
+    }
+}
+
 fn client_of(stores: Stores, rng: StdRng) -> Client {
-    Client::over(serve(stores, rng)).expect("a client over the socket")
+    let identity = Local::with_rng(stores.identity.clone(), rng);
+    Client::over(serve(identity, stores)).expect("a client over the socket")
 }
 
 pub fn socket() -> UnixStream {
-    serve(in_memory(), rand::make_rng())
+    let stores = in_memory();
+    serve(Local::with_rng(stores.identity.clone(), rand::make_rng()), stores)
 }
 
-fn serve(stores: Stores, rng: StdRng) -> UnixStream {
-    let identity = Local::with_rng(stores.identity.clone(), rng);
+fn serve(identity: Local, stores: Stores) -> UnixStream {
     serving::over_a_pair("userd", move || {
         crate::service::router_over(identity, stores, password_hash())
     })

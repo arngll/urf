@@ -214,7 +214,13 @@ circuits pass each piece sent through a faulty link.
 Everything runs on one current-thread tokio runtime with its clock
 paused, so time is virtual and only the scheduler determines a run's
 order. The stores answer on their own threads, but a caller waits for
-each answer, so they add no order of their own. Every choice is drawn
+each answer, so they add no order of their own. `userd`'s accounts,
+which the answering station asks for the ABTP challenge and the proof,
+are served on this runtime and asked on it. The answering side awaits
+those answers, and while a runtime with a paused clock waits for another
+thread it moves its clock to the next timer; asked of a server on a
+thread of its own, the caller's 300 s limit on the handshake passed
+before the arithmetic was done. Every choice is drawn
 from the seed: what each station posts and when (one to four personal
 messages of up to 3,000 bytes in the first twenty minutes), whether a
 call is answered, and what becomes of each piece. The seed also picks

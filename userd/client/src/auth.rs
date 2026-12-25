@@ -83,6 +83,10 @@ impl AuthService {
         Self { calls }
     }
 
+    pub fn on_this_runtime(channel: Channel) -> Self {
+        Self::new(Calls::on_this_runtime(channel, crate::WITHIN))
+    }
+
     async fn accounts<T, F>(
         &self,
         call: impl FnOnce(AccountsClient<Channel>) -> F,

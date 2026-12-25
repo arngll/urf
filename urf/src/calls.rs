@@ -37,7 +37,7 @@ pub struct Calls {
 
 struct Running {
     runtime: tokio::runtime::Handle,
-    _until: oneshot::Sender<()>,
+    _until: Option<oneshot::Sender<()>>,
 }
 
 impl Calls {
@@ -52,11 +52,16 @@ impl Calls {
             connect()?
         };
         let (until, dropped) = oneshot::channel();
-        let running = Arc::new(Running { runtime: runtime.handle().clone(), _until: until });
+        let running = Arc::new(Running { runtime: runtime.handle().clone(), _until: Some(until) });
         std::thread::Builder::new().name(name.to_owned()).spawn(move || {
             let _ = runtime.block_on(dropped);
         })?;
         Ok(Self { running, channel, within })
+    }
+
+    pub fn on_this_runtime(channel: Channel, within: Duration) -> Self {
+        let running = Running { runtime: tokio::runtime::Handle::current(), _until: None };
+        Self { running: Arc::new(running), channel, within }
     }
 
     pub fn channel(&self) -> Channel {
