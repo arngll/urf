@@ -290,14 +290,13 @@ mod tests {
         use urf::transport::Protocol;
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         Status {
-            listeners: 0,
             circuits: vec![
                 CircuitStatus {
                     circuit: CircuitId(9),
                     protocol: Protocol::Netrom,
                     remote: Address::Station(id("VK3XYZ")),
                     local: Address::Station(id("N7LEM")),
-                    user: Some(id("VK3XYZ-5")),
+                    user: Some(id("KZ2X-8")),
                     port: None,
                     opened: opened + jiff::SignedDuration::from_secs(30),
                     inbound: false,
@@ -313,6 +312,7 @@ mod tests {
                     inbound: true,
                 },
             ],
+            ..Status::default()
         }
     }
 
@@ -430,7 +430,7 @@ mod tests {
             commands::cmd_links(&circuits_up(), now).format(),
             "Links:\n\
              7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN 00:05:12\n\
-             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 OUT 00:04:42\n"
+             9 VK3XYZ N7LEM NET/ROM U=KZ2X-8 OUT 00:04:42\n"
         );
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
     }
@@ -528,7 +528,7 @@ mod tests {
             ask(knowing.clone(), "links").await,
             said(concat!(
                 "Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 IN 00:05:12\n",
-                "9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 OUT 00:04:42\n"
+                "9 VK3XYZ N7LEM NET/ROM U=KZ2X-8 OUT 00:04:42\n"
             ))
         );
         assert_eq!(ask(knowing.clone(), "nodes a b").await, said("*** Usage: N[ODES] [node]\n"));

@@ -137,10 +137,9 @@ fn calls(packet: urf::packetd::Protocol, sources: Result<Sources, Refused>) -> C
 
 fn answering_with(
     answered: mpsc::Sender<(Endpoint, urf::circuit::Circuit)>,
-    circuits: Vec<CircuitStatus>,
+    status: Status,
 ) -> urf::packetd::Protocol {
-    let status = Some(Status { listeners: 0, circuits });
-    Double { status, ..Double::answering(answered) }.protocol()
+    Double { status: Some(status), ..Double::answering(answered) }.protocol()
 }
 
 fn ax25_circuit(local: &str, remote: &str, inbound: bool) -> CircuitStatus {
@@ -157,8 +156,12 @@ fn ax25_circuit(local: &str, remote: &str, inbound: bool) -> CircuitStatus {
 }
 
 async fn source_beside(circuits: Vec<CircuitStatus>, called: Called) -> station::Id {
+    source_with(Status { circuits, ..Status::default() }, called).await
+}
+
+async fn source_with(status: Status, called: Called) -> station::Id {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = answering_with(answered, circuits);
+    let packet = answering_with(answered, status);
     calls(packet, Ok(proved("KZ2X-7"))).place(called).await.unwrap();
     far.recv().await.unwrap().0.src
 }
@@ -181,6 +184,13 @@ async fn a_call_is_not_placed_from_an_address_at_either_end_of_a_circuit() {
 }
 
 #[tokio::test]
+async fn a_call_is_not_placed_from_an_address_that_an_endpoint_or_a_call_being_set_up_holds() {
+    let held = BTreeSet::from([id("KZ2X-8"), id("KZ2X-15")]);
+    let status = Status { held, ..Status::default() };
+    assert_eq!(source_with(status, to_vk2dot()).await, id("KZ2X-14"));
+}
+
+#[tokio::test]
 async fn a_call_is_not_placed_from_the_address_it_calls() {
     let kz2x_8 = id("KZ2X-8");
     let number = urf::rose::Address::parse("2043651001").unwrap();
@@ -196,7 +206,7 @@ async fn a_call_is_not_placed_from_the_address_it_calls() {
 #[tokio::test]
 async fn a_caller_with_no_free_ssid_is_told_so_and_no_call_is_placed() {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = answering_with(answered, vec![]);
+    let packet = answering_with(answered, Status::default());
     let sources = sources(id("KZ2X-7"), Transmit::Proved, &every_ssid_of("KZ2X"));
     let refused = calls(packet, sources).place(to_vk2dot()).await;
     assert_eq!(
@@ -217,7 +227,7 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
         Called::Rose { dst: number, called: Some(w1aw) },
     ] {
         let (answered, mut far) = mpsc::channel(1);
-        let packet = answering_with(answered, vec![]);
+        let packet = answering_with(answered, Status::default());
         calls(packet, Ok(proved("KZ2X-7"))).place(called.clone()).await.unwrap();
         assert_eq!(far.recv().await.unwrap().0, Endpoint { called, src });
     }
@@ -226,7 +236,7 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
 #[tokio::test]
 async fn a_refused_caller_is_told_why_and_packetd_is_asked_for_nothing() {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = answering_with(answered, vec![]);
+    let packet = answering_with(answered, Status::default());
     let refused = calls(packet, Err(Refused::NotProved(id("KZ2X-7")))).place(to_vk2dot()).await;
     assert_eq!(
         refused.err().map(|why| why.to_string()),
@@ -245,7 +255,7 @@ async fn a_station_without_packetd_says_so() {
 #[tokio::test]
 async fn a_call_placed_is_listed_on_its_session_until_it_ends() {
     let (answered, mut far) = mpsc::channel(1);
-    let packet = Arc::new(answering_with(answered, vec![]));
+    let packet = Arc::new(answering_with(answered, Status::default()));
     let sessions = userd::test_util::sessions();
     let opened = sessions.open(&crate::test_util::opening("KZ2X-7", None)).await.unwrap();
     let calls = Calls::new(id("KZ2X-7"), Ok(proved("KZ2X-7")), packet, Some(opened.seat.clone()));

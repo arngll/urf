@@ -66,3 +66,7 @@ pub(super) fn status(objects: &Objects) -> transport::Status {
             .collect(),
     }
 }
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod tests;

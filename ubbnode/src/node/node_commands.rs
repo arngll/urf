@@ -457,7 +457,7 @@ mod tests {
         let mut handles = handles_with(urf_config::testing::config());
         handles.packet = std::sync::Arc::new(
             urf::packetd::testing::Double {
-                status: Some(Status { listeners: 1, circuits: Vec::new() }),
+                status: Some(Status { listeners: 1, ..Status::default() }),
                 ..urf::packetd::testing::Double::offering()
             }
             .protocol(),
