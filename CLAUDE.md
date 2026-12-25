@@ -146,7 +146,9 @@ is and may depend on.
 
 | Crate | What it is |
 |---|---|
-| `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, config, circuits, identity, stores, the attachment to packetd; `urf-term` is the terminal line discipline |
+| `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, each protocol's types and codec, circuits, stores, the client of the packet interface, the attachment to packetd; `urf-term` is the terminal line discipline |
+| `config` | The station's configuration: its types, its KDL parser and schema, and what it gives packetd; the package is `urf-config` |
+| `mail` | Mail's types: a message and its header, e-mail addresses, hierarchical addresses, a delivery and its attachments; the package is `urf-mail` |
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
@@ -165,7 +167,7 @@ is and may depend on.
 | `messagesd` (+ `client`) | The service that keeps the station's messages, filters and routes them, and has the forwarding queue and its history |
 | `webd` | The web server: the status and administration pages, webmail and the terminal over a WebSocket.  A service to which stationd passes each HTTP connection |
 | `ubbnode` | The node and BBS application, one process per session |
-| `aprsd` | APRS |
+| `aprsd` (+ `client`) | APRS; `aprsd/client` is the library by which other programs ask it, with the types of an APRS packet |
 | `kissemud` | The TNC emulator |
 | `ipgated` | IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP device |
 | `lsockemud` | Linux's AX.25, NET/ROM and ROSE sockets without the kernel, served through packetd |

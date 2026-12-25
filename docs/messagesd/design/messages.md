@@ -97,7 +97,8 @@ directory of their sockets is open only to the station.  `userd` says who
 holds the sysop's role, and the program with the session knows whether the
 user proved their callsign.
 
-`messagesd` calls nobody and has no attachment to packetd.  The sessions
+`messagesd` has no attachment to packetd, and the only service it calls
+is `userd` ("What it asks userd", below).  The sessions
 that carry forwarding are in `rfmsgsfwd`, which stationd starts to call a
 partner, and in `ubbnode` and `relay`, which answer them.  They ask
 `messagesd` what to offer and tell it what was accepted and what was sent
