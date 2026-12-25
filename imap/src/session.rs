@@ -13,7 +13,7 @@
 //!
 //! ## UID mapping
 //!
-//! Message UIDs map directly to `message::Id` (stable, monotonic u32).
+//! Message UIDs map directly to `message::Number` (stable, monotonic u32).
 //! Sequence numbers are 1-based indices into the current mailbox snapshot.
 
 use std::collections::HashSet;
@@ -27,7 +27,7 @@ use userd_client::auth::Login;
 /// A message in the selected mailbox snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MailboxMessage {
-    /// Message UID (= message::Id).
+    /// Message UID (= message::Number).
     pub uid: NonZeroU32,
     /// Message header from the store.
     pub header: message::Header,
@@ -278,10 +278,7 @@ pub(crate) fn load_mailbox(
 
     Ok(headers
         .into_iter()
-        .map(|header| {
-            let uid = NonZeroU32::new(header.id.0).unwrap_or(NonZeroU32::MIN);
-            MailboxMessage { uid, header, deleted: false }
-        })
+        .map(|header| MailboxMessage { uid: header.number.into(), header, deleted: false })
         .collect())
 }
 

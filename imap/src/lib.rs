@@ -4,8 +4,8 @@
 //!
 //! Provides IMAP access to personal mail (INBOX) and bulletin categories
 //! (`Bulletins/<CATEGORY>`).  A client can mark messages read or deleted
-//! but cannot add any.  Message UIDs map directly to the store's
-//! `message::Id` values.
+//! but cannot add any.  Message UIDs are the store's
+//! `message::Number` values.
 //!
 //! Protocol handling uses the `imap-next` crate; this module provides
 //! the application-level session state and message store wiring.

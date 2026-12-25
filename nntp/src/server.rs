@@ -17,7 +17,7 @@ use userd_client::auth;
 
 use super::article;
 use super::groups;
-use super::session::{ArticleParts, GroupList, Listing, Posting, Response, Session};
+use super::session::{Article, ArticleParts, GroupList, Listing, Posting, Response, Session};
 use super::wildmat::Wildmat;
 
 pub const UNAVAILABLE: &str = "400 Service not available";
@@ -140,11 +140,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     fn selected(&mut self, group: &str, headers: &[message::Header]) -> String {
-        let ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
-        let low = ids.first().copied().unwrap_or_default();
-        let high = ids.last().copied().unwrap_or_default();
-        let selected = format!("211 {} {low} {high} {group}", ids.len());
-        self.session.set_article_ids(ids);
+        let articles: Vec<Article> =
+            headers.iter().map(|h| Article { number: h.number, id: h.id }).collect();
+        let low = articles.first().map_or(0, |article| article.number.get());
+        let high = articles.last().map_or(0, |article| article.number.get());
+        let selected = format!("211 {} {low} {high} {group}", articles.len());
+        self.session.set_articles(articles);
         selected
     }
 
@@ -248,9 +249,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let status = self.listing_status(listing, &group, &headers);
         let lines: Vec<String> = headers
             .iter()
-            .filter(|h| range.contains(&h.id.0))
+            .filter(|h| range.contains(&h.number.get()))
             .map(|h| {
-                let number = h.id.to_string();
+                let number = h.number.to_string();
                 article::format_listing_line(&number, h, &group, self.node_id, listing)
             })
             .collect();

@@ -14,10 +14,10 @@ pub(crate) struct GroupInfo {
     /// NNTP group name (e.g. "bbs.wx").
     pub name: String,
     pub category: String,
-    /// Lowest article message ID.
-    pub low: message::Id,
-    /// Highest article message ID.
-    pub high: message::Id,
+    /// Lowest article number.
+    pub low: message::Number,
+    /// Highest article number.
+    pub high: message::Number,
 }
 
 pub(crate) fn category(hdr: &message::Header) -> Option<&message::Recipient> {

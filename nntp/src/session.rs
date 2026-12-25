@@ -90,7 +90,7 @@ pub(crate) enum Response {
     },
     /// Fetch the listing of the articles numbered `low..=high` in the
     /// selected group.  These are the group's own article numbers, as
-    /// GROUP reported them, which are message ids.
+    /// GROUP reported them, which are the messages' numbers in their area.
     FetchRange {
         category: message::Recipient,
         low: u32,
@@ -112,6 +112,12 @@ pub(crate) enum Response {
     Close,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Article {
+    pub number: message::Number,
+    pub id: message::Id,
+}
+
 /// An NNTP session state machine.
 pub(crate) struct Session {
     state: State,
@@ -120,9 +126,9 @@ pub(crate) struct Session {
     /// Currently selected group.
     current_group: Option<message::Recipient>,
     /// Current article number within the group.
-    current_article: Option<message::Id>,
-    /// Message IDs for the current group (set by caller after FetchGroup).
-    article_ids: Vec<message::Id>,
+    current_article: Option<Article>,
+    /// Articles of the current group (set by caller after FetchGroup).
+    articles: Vec<Article>,
     /// Lines collected during POST.
     post: Option<(station::Callsign, Vec<Vec<u8>>)>,
     /// Username from AUTHINFO USER (waiting for PASS).
@@ -186,7 +192,7 @@ impl Session {
             node_id,
             current_group: None,
             current_article: None,
-            article_ids: Vec::new(),
+            articles: Vec::new(),
             post: None,
             pending_user: None,
         }
@@ -204,10 +210,10 @@ impl Session {
         self.current_group.as_ref()
     }
 
-    /// Set the article IDs for the current group (called after FetchGroup).
-    pub(crate) fn set_article_ids(&mut self, ids: Vec<message::Id>) {
-        self.current_article = ids.first().copied();
-        self.article_ids = ids;
+    /// Set the articles of the current group (called after FetchGroup).
+    pub(crate) fn set_articles(&mut self, articles: Vec<Article>) {
+        self.current_article = articles.first().copied();
+        self.articles = articles;
     }
 
     /// Called when a client connects. Returns the greeting.
@@ -367,24 +373,26 @@ impl Session {
         }
     }
 
-    fn current_article(&self) -> Result<message::Id, Response> {
+    fn current_article(&self) -> Result<Article, Response> {
         self.current_article
             .ok_or_else(|| Response::Reply("420 No current article selected".into()))
     }
 
-    fn article(&mut self, arg: &str) -> Result<message::Id, Response> {
+    fn article(&mut self, arg: &str) -> Result<Article, Response> {
         if self.current_group.is_none() {
             return Err(Response::Reply("412 No newsgroup selected".into()));
         }
         if arg.is_empty() {
             return self.current_article();
         }
-        let numbered = arg.parse().ok().map(message::Id);
-        let Some(id) = numbered.filter(|id| self.article_ids.contains(id)) else {
+        let named = arg.parse().ok().and_then(|number: message::Number| {
+            self.articles.iter().find(|article| article.number == number).copied()
+        });
+        let Some(article) = named else {
             return Err(Response::Reply("423 No such article number".into()));
         };
-        self.current_article = Some(id);
-        Ok(id)
+        self.current_article = Some(article);
+        Ok(article)
     }
 
     fn by_message_id(&self, arg: &str) -> Result<message::Id, Response> {
@@ -396,7 +404,7 @@ impl Session {
         let named = if arg.starts_with('<') {
             self.by_message_id(arg).map(|id| (id, 0))
         } else {
-            self.article(arg).map(|id| (id, id.0))
+            self.article(arg).map(|article| (article.id, article.number.get()))
         };
         match named {
             Ok((msg_id, article_num)) => {
@@ -411,15 +419,16 @@ impl Session {
             return self.handle_article(arg, ArticleParts::Status);
         }
         match self.article(arg) {
-            Ok(id) => vec![self.exists(id)],
+            Ok(article) => vec![self.exists(article)],
             Err(refused) => vec![refused],
         }
     }
 
-    fn exists(&self, id: message::Id) -> Response {
+    fn exists(&self, article: Article) -> Response {
         Response::Reply(format!(
-            "223 {id} {} article exists",
-            internet_utils::rfc822::message_id(id, &self.node_id),
+            "223 {} {} article exists",
+            article.number,
+            internet_utils::rfc822::message_id(article.id, &self.node_id),
         ))
     }
 
@@ -441,15 +450,15 @@ impl Session {
 
     fn current_index(&mut self) -> Result<usize, Response> {
         let current = self.article("")?;
-        Ok(self.article_ids.partition_point(|id| *id < current))
+        Ok(self.articles.partition_point(|article| article.number < current.number))
     }
 
     fn move_to(&mut self, index: Option<usize>, refusal: &str) -> Vec<Response> {
-        let Some(id) = index.and_then(|index| self.article_ids.get(index)).copied() else {
+        let Some(article) = index.and_then(|index| self.articles.get(index)).copied() else {
             return vec![Response::Reply(refusal.to_owned())];
         };
-        self.current_article = Some(id);
-        vec![self.exists(id)]
+        self.current_article = Some(article);
+        vec![self.exists(article)]
     }
 
     fn list_range(&self, range: &str, listing: Listing) -> Result<Response, Response> {
@@ -457,8 +466,8 @@ impl Session {
             return Err(Response::Reply("412 No newsgroup selected".into()));
         };
         let (low, high) = if range.is_empty() {
-            let current = self.current_article()?;
-            (current.0, current.0)
+            let current = self.current_article()?.number.get();
+            (current, current)
         } else {
             parse_range(range)?
         };
@@ -499,7 +508,7 @@ impl Session {
         };
         self.current_group = Some(category.clone());
         self.current_article = None;
-        self.article_ids.clear();
+        self.articles.clear();
         Ok(category)
     }
 
