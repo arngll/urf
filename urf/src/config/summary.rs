@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 
 use crate::config::lsockemud;
 use crate::config::programs::CommandLine;
-use crate::config::services::{Address, ServicesConfig, TcpBinding};
+use crate::config::services::{
+    Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
+};
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
-use crate::types::port;
 use crate::types::rose::Prefix;
+use crate::types::{port, station};
 use crate::wire::rose;
 use crate::wire::station::PortIdentity;
 
@@ -279,6 +281,7 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
             addresses(&spawn.address)
         ));
     }
+    out.extend(svc.gateway.iter().map(gateway));
     for beacon in &svc.beacons {
         let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
         let on = if beacon.ports.is_empty() {
@@ -294,6 +297,15 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
         ));
     }
     out
+}
+
+fn gateway(gateway: &GatewayServiceConfig) -> String {
+    let GatewayServiceConfig { name, call, address } = gateway;
+    let (dst, over) = match call {
+        GatewayCall::Ax25 { port, dst, via } => (dst, ax25_route(port, via)),
+        GatewayCall::Netrom { dst } => (dst, "NET/ROM".to_owned()),
+    };
+    format!("gateway {name}: calls {dst} over {over}, answers at {}", addresses(address))
 }
 
 fn isp_line(isp: &crate::config::IspConfig) -> String {
@@ -343,17 +355,21 @@ fn partner(p: &ForwardRemoteConfig) -> String {
     };
     let via = match &p.via {
         ForwardVia::Netrom => "NET/ROM".to_string(),
-        ForwardVia::Ax25 { port, via } if via.is_empty() => format!("AX.25 port {port}"),
-        ForwardVia::Ax25 { port, via } => format!(
-            "AX.25 port {port} via {}",
-            via.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
-        ),
+        ForwardVia::Ax25 { port, via } => ax25_route(port, via),
     };
     let timer = match p.fwd_interval {
         Some(interval) => format!("every {}", crate::types::duration::friendly(interval)),
         None => "on no timer".to_owned(),
     };
     format!("forward: {id} {timer} by {protocol} over {via}")
+}
+
+fn ax25_route(port: &port::Name, via: &[station::Id]) -> String {
+    if via.is_empty() {
+        return format!("AX.25 port {port}");
+    }
+    let hops: Vec<String> = via.iter().map(ToString::to_string).collect();
+    format!("AX.25 port {port} via {}", hops.join(","))
 }
 
 fn security(s: Security) -> &'static str {

@@ -28,8 +28,8 @@ block names, with its port and whichever of its digipeaters, mode,
 neighbor are always in the same order, the one in which `packetctl`
 prints them, whatever their order in the file.  The rest says where
 packetd is, which programs stationd starts and with what arguments, what
-lsockemud serves, where each listener and service answers, and how each
-forwarding partner is reached.
+lsockemud serves, where each listener and service answers, what call each
+gateway places, and how each forwarding partner is reached.
 
 `stationd --port-file PATH` and `aprsd --port-file PATH` write the
 addresses they bound to `PATH` once everything is listening, as a JSON
