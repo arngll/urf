@@ -66,11 +66,12 @@ stationd asks `messagesd` to run housekeeping at a configurable interval
 messages, cleans up BIDs and, when `maint.packet_log_days` is set, deletes packet
 logs older than that.
 
-The not-forwarded lifetime applies to a personal message that is queued
-for a partner, and the unread lifetime to one that is only unread.  When
-a personal message expires unread and unforwarded, it is killed, and its
-sender gets one non-delivery report from SYSTEM.  SYSTEM's own messages
-(reports and sysop notices) expire without a report.  The expired
+A personal message has one lifetime, which counts from when it was read, or
+else from when it was forwarded, or else from when it was created.  Whether
+it is queued for a partner makes no difference.  A message that expires is
+killed, and if it is a personal message that was neither read, forwarded nor
+delivered, its sender gets one non-delivery report from SYSTEM.  SYSTEM's own
+messages (reports and sysop notices) expire without a report.  The expired
 messages are killed and the reports stored in one transaction.  If it
 fails, no message is killed and no report is sent, and the next run
 starts over with the same messages.

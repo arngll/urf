@@ -148,15 +148,6 @@ impl Handle {
 
     // -- Routing -------------------------------------------------------------
 
-    pub fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
-        self.db.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT DISTINCT msg_id FROM send_queue")?;
-            let ids =
-                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
-            Ok(ids.into_iter().map(message::Id).collect())
-        })
-    }
-
     pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.write(|tx| {
             let ids = {

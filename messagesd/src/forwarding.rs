@@ -292,13 +292,9 @@ impl Forwarding {
         let mut result = HousekeepingResult::default();
 
         // 1. Find and kill expired messages
-        match store
-            .expired(&config.lifetimes(now))
-            .and_then(|expired| Ok((expired, store.queued()?)))
-        {
-            Ok((expired, queued)) => {
-                let Expiry { ids, non_delivery_reports } =
-                    housekeeping::expire(&expired, &queued, now);
+        match store.expired(&config.lifetimes(now)) {
+            Ok(expired) => {
+                let Expiry { ids, non_delivery_reports } = housekeeping::expire(&expired, now);
                 let killed = ids.len();
                 let reported = non_delivery_reports.len();
                 match store.kill_and_report(ids, non_delivery_reports) {
@@ -310,7 +306,7 @@ impl Forwarding {
                 }
             }
             Err(e) => {
-                log::warn!("Housekeeping: reading the headers and the send queue: {e}");
+                log::warn!("Housekeeping: reading the expired messages: {e}");
             }
         }
 

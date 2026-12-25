@@ -5,7 +5,6 @@
 //! This module is pure logic and does no I/O.  The caller owns the message
 //! store and passes in what was read from it.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
@@ -84,23 +83,6 @@ pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traff
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Read,
-    Forwarded,
-    Queued,
-    Waiting,
-}
-
-fn stage(header: &message::Header, queued: &HashSet<message::Id>) -> Stage {
-    match (header.read_at.is_some(), header.forwarded_at.is_some(), queued.contains(&header.id)) {
-        (true, _, _) => Stage::Read,
-        (false, true, _) => Stage::Forwarded,
-        (false, false, true) => Stage::Queued,
-        (false, false, false) => Stage::Waiting,
-    }
-}
-
 fn days(days: u32) -> SignedDuration {
     SignedDuration::from_hours(24 * i64::from(days))
 }
@@ -126,16 +108,13 @@ pub(crate) struct Expiry {
     pub non_delivery_reports: Vec<(message::New, String)>,
 }
 
-pub(crate) fn expire(
-    expired: &[message::Entry],
-    queued: &HashSet<message::Id>,
-    now: Timestamp,
-) -> Expiry {
+pub(crate) fn expire(expired: &[message::Entry], now: Timestamp) -> Expiry {
     let mut expiry = Expiry { ids: Vec::new(), non_delivery_reports: Vec::new() };
     for message::Entry { name, header } in expired {
         expiry.ids.push(header.id);
         if header.msg_type == message::Type::Personal
-            && matches!(stage(header, queued), Stage::Waiting | Stage::Queued)
+            && header.read_at.is_none()
+            && header.forwarded_at.is_none()
             && !header.delivered
             && !header.from.is(sysop::SYSTEM)
         {
