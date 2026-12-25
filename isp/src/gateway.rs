@@ -554,8 +554,8 @@ mod tests {
     use tokio_rustls::TlsAcceptor;
     use urf::config::Credentials;
 
-    #[test]
-    fn isp_queue_records_the_poll_time() {
+    #[tokio::test]
+    async fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
         let messages =
@@ -570,7 +570,7 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        let id = messages.create_message(header, "text").unwrap();
+        let id = messages.create_message(header, "text").await.unwrap();
         let config = IspConfig {
             smtp: None,
             pop3: None,
@@ -584,16 +584,17 @@ mod tests {
             &config,
             &isp_remote_id(),
             jiff::Timestamp::constant(1_700_000_000, 0),
-        );
-        assert_eq!(messages.pending_for_remote(&isp_remote_id()).unwrap(), vec![id]);
+        )
+        .await;
+        assert_eq!(messages.pending_for_remote(&isp_remote_id()).await.unwrap(), vec![id]);
         let db = rusqlite::Connection::open(&path).unwrap();
         let created: String =
             db.query_row("SELECT created FROM send_queue", [], |row| row.get(0)).unwrap();
         assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
     }
 
-    #[test]
-    fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
+    #[tokio::test]
+    async fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
         let messages =
@@ -610,8 +611,10 @@ mod tests {
         );
         new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
         new.attachments = vec![map.descriptor()];
-        let id =
-            messages.create_message_with_attachments(new, "text", &[map.data.to_vec()]).unwrap();
+        let id = messages
+            .create_message_with_attachments(new, "text", &[map.data.to_vec()])
+            .await
+            .unwrap();
         let config = IspConfig {
             smtp: None,
             pop3: None,
@@ -621,20 +624,21 @@ mod tests {
             remote_email: None,
         };
         let isp = isp_remote_id();
-        enqueue_isp_messages(&messages, &config, &isp, jiff::Timestamp::UNIX_EPOCH);
-        let to_send = || -> Vec<(message::Id, Vec<urf::mail::Attachment>)> {
+        enqueue_isp_messages(&messages, &config, &isp, jiff::Timestamp::UNIX_EPOCH).await;
+        let to_send = async || -> Vec<(message::Id, Vec<urf::mail::Attachment>)> {
             collect_queued_outbound(&messages, &config, &isp)
+                .await
                 .into_iter()
                 .map(|outbound| (outbound.msg_id, outbound.email.attachments))
                 .collect()
         };
-        assert_eq!(to_send(), [(id, vec![map])]);
+        assert_eq!(to_send().await, [(id, vec![map])]);
 
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute("DELETE FROM attachment_data", []).unwrap();
 
-        assert!(to_send().is_empty());
-        assert_eq!(messages.pending_for_remote(&isp).unwrap(), [id]);
+        assert!(to_send().await.is_empty());
+        assert_eq!(messages.pending_for_remote(&isp).await.unwrap(), [id]);
     }
 
     enum Step {
@@ -894,7 +898,7 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        messages.create_message(header, "text").unwrap();
+        messages.create_message(header, "text").await.unwrap();
         let config = IspConfig {
             smtp: Some(SmtpAccount {
                 host: "127.0.0.1".into(),

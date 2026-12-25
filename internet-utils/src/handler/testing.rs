@@ -51,7 +51,7 @@ impl Station {
             (dir.path().join("userd.sock"), dir.path().join("messagesd.sock"));
         let userd = userd::test_util::listening(bound(&users_at), Path::new(":memory:"));
         let users_at = Address::Unix(users_at);
-        let users = userd_client::Client::at(&users_at).expect("a client of userd");
+        let users = userd_client::Client::at(&users_at);
         let messagesd = messagesd::test_util::listening_as(
             bound(&messages_at),
             messagesd::test_util::stores(),
@@ -65,7 +65,7 @@ impl Station {
         let messages_at = Address::Unix(messages_at);
         let station = Self {
             users,
-            messagesd: messagesd_client::Client::at(&messages_at).expect("a client of messagesd"),
+            messagesd: messagesd_client::Client::at(&messages_at),
             running: [(Service::Userd, users_at), (Service::Messagesd, messages_at)].into(),
             config: dir.path().join("station.kdl"),
             services: vec![userd, messagesd],
@@ -102,7 +102,7 @@ impl Station {
         let (userd, asked) = userd::test_util::withholding(bound(&path), withheld);
         self.services.push(userd);
         let address = Address::Unix(path);
-        self.users = userd_client::Client::at(&address).expect("a client of userd");
+        self.users = userd_client::Client::at(&address);
         (self.with(Service::Userd, address), asked)
     }
 

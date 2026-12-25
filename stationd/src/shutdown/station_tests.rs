@@ -172,7 +172,7 @@ impl Running {
         let path = self.dir.path().join("silent.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let silent = urf::dial::Address::Unix(path);
-        let messagesd = messagesd_client::Client::at(&silent).unwrap();
+        let messagesd = messagesd_client::Client::at(&silent);
         self.shutdown.sessions = Sessions::at(&silent);
         self.shutdown.forward = messagesd.forward(&[]);
         self.shutdown.messagesd = messagesd;

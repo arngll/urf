@@ -38,28 +38,28 @@ fn partner() -> urf::config::ForwardRemoteConfig {
     }
 }
 
-fn queued_for(messages: &message::Handle, ids: &[Id]) -> messagesd_client::forward::Queuing {
+async fn queued_for(messages: &message::Handle, ids: &[Id]) -> messagesd_client::forward::Queuing {
     use messagesd_client::forward::Queued;
     let now = jiff::Timestamp::constant(1_700_000_000, 0);
-    let queued = ids
-        .iter()
-        .map(|&id| match messages.get_header(id, message::Requester::Station) {
+    let mut queued = Vec::new();
+    for &id in ids {
+        queued.push(match messages.get_header(id, message::Requester::Station).await {
             Ok(Some(header)) if !header.killed => {
-                let _ = messages.enqueue_for_remotes(id, &[w1aw()], now);
+                let _ = messages.enqueue_for_remotes(id, &[w1aw()], now).await;
                 Queued::Queued(id)
             }
             _ => Queued::NotFound(id),
-        })
-        .collect();
+        });
+    }
     messagesd_client::forward::Queuing::Queued(queued)
 }
 
-fn routed(messages: &message::Handle, considered: &mut HashSet<Id>) -> usize {
-    let mut unrouted = messages.all_headers().unwrap_or_default();
+async fn routed(messages: &message::Handle, considered: &mut HashSet<Id>) -> usize {
+    let mut unrouted = messages.all_headers().await.unwrap_or_default();
     unrouted.retain(|header| considered.insert(header.id));
     for header in &unrouted {
         if header.dst.columns().to.eq_ignore_ascii_case("W1AW") {
-            let _ = messages.enqueue_for_remotes(header.id, &[w1aw()], NOW);
+            let _ = messages.enqueue_for_remotes(header.id, &[w1aw()], NOW).await;
         }
     }
     unrouted.len()
@@ -75,10 +75,10 @@ async fn scheduling(
     while let Some(command) = received_commands.recv().await {
         match command {
             Command::ReceiveMessage { delivery, reply } => {
-                let _ = reply.send(super::stored(&messages, delivery));
+                let _ = reply.send(super::stored(&messages, delivery).await);
             }
             Command::Dispositions { proposals, reply } => {
-                let stored = messages.all_headers().unwrap_or_default();
+                let stored = messages.all_headers().await.unwrap_or_default();
                 let decided = proposals
                     .iter()
                     .map(|proposal| {
@@ -92,19 +92,24 @@ async fn scheduling(
                 let _ = reply.send(Ok(decided));
             }
             Command::RoutePending { reply } => {
-                let _ = reply.send(Ok(routed(&messages, &mut considered)));
+                let _ = reply.send(Ok(routed(&messages, &mut considered).await));
             }
             Command::Reroute { reply } => {
-                let _ = reply.send(Ok(routed(&messages, &mut considered)));
+                let _ = reply.send(Ok(routed(&messages, &mut considered).await));
             }
             Command::TxQueue { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));
             }
             Command::Partner { remote, reply } => {
-                let partner = (remote == w1aw()).then(|| messagesd_client::forward::Partner {
-                    config: std::sync::Arc::new(partner()),
-                    queued: messages.pending_for_remote(&remote).map_or(0, |p| p.len()),
-                });
+                let partner = if remote == w1aw() {
+                    let queued = messages.pending_for_remote(&remote).await;
+                    Some(messagesd_client::forward::Partner {
+                        config: std::sync::Arc::new(partner()),
+                        queued: queued.map_or(0, |p| p.len()),
+                    })
+                } else {
+                    None
+                };
                 let _ = reply.send(Ok(partner));
             }
             Command::Partners { reply } => {
@@ -125,7 +130,7 @@ async fn scheduling(
             }
             Command::QueueFor { remote, msg_ids, reply } => {
                 let queuing = if remote == w1aw() {
-                    queued_for(&messages, &msg_ids)
+                    queued_for(&messages, &msg_ids).await
                 } else {
                     messagesd_client::forward::Queuing::NotAPartner
                 };

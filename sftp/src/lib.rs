@@ -372,9 +372,9 @@ mod tests {
         assert_eq!((attrs.mtime, attrs.atime), (Some(1_700_000_000), Some(1_700_000_000)));
     }
 
-    fn seeded() -> SftpSession {
+    async fn seeded() -> SftpSession {
         SftpSession::new(
-            files::testing::filed(),
+            files::testing::filed().await,
             station::Id::parse("N7LEM").unwrap(),
             station::Callsign::new("N7LEM").unwrap(),
         )
@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
-        let mut session = seeded();
+        let mut session = seeded().await;
         for (path, refusal) in [
             ("/N7LEM/1_x.txt", StatusCode::NoSuchFile),
             ("/W1AW/SENT/1_x.txt", StatusCode::NoSuchFile),
@@ -405,27 +405,27 @@ mod tests {
 
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
-        let messages = files::testing::filed();
+        let messages = files::testing::filed().await;
         let node_id = station::Id::parse("N7LEM").unwrap();
         let mut sender =
             SftpSession::new(messages.clone(), node_id, station::Callsign::new("W1AW").unwrap());
-        let names = |session: &SftpSession, path: &str| -> Vec<String> {
-            let entries = session.build_dir_entries(Path::new(path)).unwrap();
+        let names = async |session: &SftpSession, path: &str| -> Vec<String> {
+            let entries = session.build_dir_entries(Path::new(path)).await.unwrap();
             entries.into_iter().map(|entry| entry.filename).collect()
         };
-        assert_eq!(names(&sender, "/"), [".", "..", "W1AW", "WX"]);
-        assert_eq!(names(&sender, "/W1AW"), [".", "..", "SENT"]);
-        assert_eq!(names(&sender, "/W1AW/SENT"), [".", "..", "1_x.txt", "2_x.txt"]);
+        assert_eq!(names(&sender, "/").await, [".", "..", "W1AW", "WX"]);
+        assert_eq!(names(&sender, "/W1AW").await, [".", "..", "SENT"]);
+        assert_eq!(names(&sender, "/W1AW/SENT").await, [".", "..", "1_x.txt", "2_x.txt"]);
         assert_eq!(opened(&mut sender, "/W1AW/SENT/1_x.txt").await, Ok(()));
         let mut other =
             SftpSession::new(messages, node_id, station::Callsign::new("N7LEM").unwrap());
-        assert_eq!(names(&other, "/N7LEM/SENT"), [".", ".."]);
+        assert_eq!(names(&other, "/N7LEM/SENT").await, [".", ".."]);
         assert_eq!(opened(&mut other, "/N7LEM/SENT/1_x.txt").await, Err(StatusCode::NoSuchFile));
     }
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
-        let mut session = seeded();
+        let mut session = seeded().await;
         assert_eq!(opened(&mut session, "/WX/1_x.txt").await, Ok(()));
         for path in ["/DX/1_x.txt", "/N7LEM/1_x.txt"] {
             assert_eq!(stat(&mut session, path).await, Err(StatusCode::NoSuchFile), "{path}");

@@ -418,7 +418,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let headers = ts.messagesd.messages.all_headers().unwrap();
+        let headers = ts.messagesd.messages.all_headers().await.unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "NNTPK4SX2A2N");
     }
@@ -461,6 +461,7 @@ mod tests {
             .messagesd
             .messages
             .all_headers()
+            .await
             .unwrap()
             .iter()
             .map(|header| header.bid.to_string())
@@ -513,7 +514,7 @@ mod tests {
     async fn a_login_while_userd_does_not_answer_is_400_and_the_connection_closes() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         let commands = b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n";
         client.write_all(commands).await.unwrap();
@@ -565,7 +566,7 @@ mod tests {
              205 Goodbye\r\n"
         );
         assert_eq!(
-            messages.read_body(message::Id(1), Requester::Station).unwrap(),
+            messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
             format!("café\n{long}")
         );
     }
@@ -585,7 +586,7 @@ mod tests {
                 subject,
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
-            ts.messagesd.messages.create_message(new, "Sunny").unwrap();
+            ts.messagesd.messages.create_message(new, "Sunny").await.unwrap();
         }
         converse(&ts, commands).await
     }
@@ -884,7 +885,7 @@ mod tests {
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messagesd.messages.create_message(bulletin, "Grüße").unwrap();
+        ts.messagesd.messages.create_message(bulletin, "Grüße").await.unwrap();
         assert_eq!(
             converse(&ts, "ARTICLE <1@n7lem>\r\nQUIT\r\n").await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
@@ -917,7 +918,7 @@ mod tests {
                 "For your eyes",
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
-            ts.messagesd.messages.create_message(personal, "Secret").unwrap();
+            ts.messagesd.messages.create_message(personal, "Secret").await.unwrap();
         }
         assert_eq!(
             converse(
@@ -945,7 +946,7 @@ mod tests {
             "For your eyes",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messagesd.messages.create_message(personal, "Secret").unwrap();
+        ts.messagesd.messages.create_message(personal, "Secret").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {

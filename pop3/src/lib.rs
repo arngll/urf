@@ -640,7 +640,8 @@ mod tests {
         let mut session = connected();
         assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
     }
-    fn a_station_with_one_message_for_k1abc() -> (messagesd::test_util::TestStation, message::Id) {
+    async fn a_station_with_one_message_for_k1abc()
+    -> (messagesd::test_util::TestStation, message::Id) {
         let (station, _cancel) = messagesd::test_util::spawn_station();
         let header = urf::mail::message::testing::new_message(
             message::Type::Personal,
@@ -649,13 +650,13 @@ mod tests {
             "Test",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        let id = station.messagesd.messages.create_message(header, "hello").unwrap();
+        let id = station.messagesd.messages.create_message(header, "hello").await.unwrap();
         (station, id)
     }
 
     #[tokio::test]
     async fn the_transcript_of_a_login_a_deletion_and_a_quit_and_the_message_is_killed() {
-        let (station, id) = a_station_with_one_message_for_k1abc();
+        let (station, id) = a_station_with_one_message_for_k1abc().await;
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
@@ -676,7 +677,14 @@ mod tests {
              +OK Goodbye\r\n"
         );
         assert!(
-            station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+            station
+                .messagesd
+                .messages
+                .get_header(id, Requester::Station)
+                .await
+                .unwrap()
+                .unwrap()
+                .killed
         );
     }
 
@@ -709,7 +717,7 @@ mod tests {
     async fn a_login_while_userd_does_not_answer_is_a_temporary_error_and_the_connection_closes() {
         let (station, _cancel) = messagesd::test_util::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\nQUIT\r\n").await.unwrap();
         serve(near, &away, &station.my_id, &station.messagesd.messages).await.unwrap();
@@ -739,7 +747,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_size_of_a_message_is_the_number_of_octets_sent_for_it() {
-        let (station, _id) = a_station_with_one_message_for_k1abc();
+        let (station, _id) = a_station_with_one_message_for_k1abc().await;
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
@@ -777,7 +785,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_of_anothers_is_neither_sent_nor_deleted() {
-        let (station, id) = a_station_with_one_message_for_k1abc();
+        let (station, id) = a_station_with_one_message_for_k1abc().await;
         let (near, mut far) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(near),
@@ -795,20 +803,27 @@ mod tests {
         conn.retrieve(id, None).await.unwrap();
         conn.retrieve(id, Some(1)).await.unwrap();
         assert_eq!(conn.session.process_line("DELE 1"), reply("+OK Message 1 deleted"));
-        conn.update();
+        conn.update().await;
 
         drop(conn);
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "-ERR Message not found\r\n-ERR Message not found\r\n");
         assert!(
-            !station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+            !station
+                .messagesd
+                .messages
+                .get_header(id, Requester::Station)
+                .await
+                .unwrap()
+                .unwrap()
+                .killed
         );
     }
 
     #[tokio::test]
     async fn a_deletion_is_forgotten_when_the_client_hangs_up_without_a_quit() {
-        let (station, id) = a_station_with_one_message_for_k1abc();
+        let (station, id) = a_station_with_one_message_for_k1abc().await;
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
@@ -823,7 +838,14 @@ mod tests {
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
         assert!(
-            !station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+            !station
+                .messagesd
+                .messages
+                .get_header(id, Requester::Station)
+                .await
+                .unwrap()
+                .unwrap()
+                .killed
         );
     }
     #[test]

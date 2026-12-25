@@ -61,7 +61,7 @@ struct Running {
     queued: message::Id,
     _serving: Listening,
     _sockets: tempfile::TempDir,
-    _runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
 }
 
 impl Drop for Running {
@@ -77,14 +77,12 @@ fn queue(client: &messagesd_client::Client, runtime: &tokio::runtime::Runtime) -
         bid: message::Bid::new("BID1"),
         ..new_message(message::Type::Personal, "N7LEM", "KZ2X", "Lunch", NOW)
     };
-    let queued = client.messages.create_message(new, "At noon?\n").unwrap();
-    let forward = {
-        let _entered = runtime.enter();
-        client.forward(&mail().forward_remotes)
-    };
-    runtime.block_on(forward.route_pending()).unwrap();
-    assert_eq!(client.messages.pending_for_remote(&id("W1AW")).unwrap(), [queued]);
-    queued
+    runtime.block_on(async {
+        let queued = client.messages.create_message(new, "At noon?\n").await.unwrap();
+        client.forward(&mail().forward_remotes).route_pending().await.unwrap();
+        assert_eq!(client.messages.pending_for_remote(&id("W1AW")).await.unwrap(), [queued]);
+        queued
+    })
 }
 
 fn started(answers: bool) -> Running {
@@ -99,7 +97,10 @@ fn started(answers: bool) -> Running {
         messagesd::router(messagesd::test_util::stores(), station).unwrap()
     });
     let at = Address::Unix(path);
-    let messagesd = messagesd_client::Client::at(&at).unwrap();
+    let messagesd = {
+        let _entered = runtime.enter();
+        messagesd_client::Client::at(&at)
+    };
     let queued = queue(&messagesd, &runtime);
 
     let (double, packetd) = Double::recording();
@@ -122,15 +123,7 @@ fn started(answers: bool) -> Running {
     let station = tonic::transport::Server::builder()
         .add_service(v1::lookup_server::LookupServer::new(directory));
     runtime.spawn(async move { urf::stationd::testing::serve_station(station, ours).await });
-    Running {
-        child,
-        packetd,
-        messagesd,
-        queued,
-        _serving: serving,
-        _sockets: sockets,
-        _runtime: runtime,
-    }
+    Running { child, packetd, messagesd, queued, _serving: serving, _sockets: sockets, runtime }
 }
 
 fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
@@ -174,11 +167,19 @@ impl Running {
         proposal.split(' ').take(6).map(str::to_owned).collect()
     }
 
+    fn header(&self) -> message::Header {
+        let header = self.messagesd.messages.get_header(self.queued, Requester::Station);
+        self.runtime.block_on(header).unwrap().unwrap()
+    }
+
+    fn pending(&self) -> Vec<message::Id> {
+        let partner = id("W1AW");
+        let pending = self.messagesd.messages.pending_for_remote(&partner);
+        self.runtime.block_on(pending).unwrap()
+    }
+
     fn still_queued(&self) -> bool {
-        let header =
-            self.messagesd.messages.get_header(self.queued, Requester::Station).unwrap().unwrap();
-        let pending = self.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap();
-        header.forwarded_at.is_none() && pending == [self.queued]
+        self.header().forwarded_at.is_none() && self.pending() == [self.queued]
     }
 
     fn outcomes(&self) -> Vec<(String, station::Id, u32, u32)> {
@@ -189,7 +190,8 @@ impl Running {
                 .into_iter()
                 .map(move |p| (dst.clone(), p.id, p.success_count, p.fail_count))
         };
-        self.messagesd.hadr.destinations().unwrap().into_iter().flat_map(told).collect()
+        let destinations = self.runtime.block_on(self.messagesd.hadr.destinations()).unwrap();
+        destinations.into_iter().flat_map(told).collect()
     }
 }
 
@@ -218,10 +220,8 @@ fn a_message_the_partner_takes_is_marked_sent_and_messagesd_learns_of_the_delive
     running.says("FQ\r");
     running.packetd.close(0);
     assert!(running.ended().success());
-    let header =
-        running.messagesd.messages.get_header(running.queued, Requester::Station).unwrap().unwrap();
-    assert_eq!(header.forwarded_at, Some(NOW));
-    assert_eq!(running.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap(), []);
+    assert_eq!(running.header().forwarded_at, Some(NOW));
+    assert_eq!(running.pending(), []);
     assert_eq!(running.outcomes(), [("VK2DOT".to_owned(), id("W1AW"), 1, 0)]);
 }
 

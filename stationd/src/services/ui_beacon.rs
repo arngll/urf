@@ -258,9 +258,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
         let store = messagesd::test_util::served().client.messages;
-        store.create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain").unwrap();
+        store
+            .create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain")
+            .await
+            .unwrap();
         store
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .await
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
@@ -302,6 +306,7 @@ mod tests {
         let store = messagesd::test_util::served().client.messages;
         store
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
+            .await
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {

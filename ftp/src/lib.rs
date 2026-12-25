@@ -453,14 +453,14 @@ mod tests {
 
     use super::*;
 
-    fn seeded() -> Storage {
-        seeded_for("N7LEM")
+    async fn seeded() -> Storage {
+        seeded_for("N7LEM").await
     }
 
-    fn seeded_for(call: &str) -> Storage {
+    async fn seeded_for(call: &str) -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
-            files::testing::filed(),
+            files::testing::filed().await,
             station::Id::parse("N7LEM").unwrap(),
             opened,
             TaskTracker::new().token(),
@@ -528,7 +528,7 @@ mod tests {
         client.write_all(b"USER G4KLX\r\nPASS hunter2\r\n").await.unwrap();
         let node_id = station::Id::parse("N7LEM").unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
-        let served = serve(near, None, ports, users.auth, node_id, files::testing::filed());
+        let served = serve(near, None, ports, users.auth, node_id, files::testing::filed().await);
         let reaches_userd = async {
             assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
             tokio::time::pause();
@@ -555,8 +555,8 @@ mod tests {
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let away = userd_client::Client::at(&nowhere).unwrap().auth;
-        let messages = files::testing::filed();
+        let away = userd_client::Client::at(&nowhere).auth;
+        let messages = files::testing::filed().await;
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
@@ -579,7 +579,7 @@ mod tests {
 
     #[tokio::test]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
-        let storage = seeded();
+        let storage = seeded().await;
         let user = User { call: station::Callsign::new("N7LEM").unwrap() };
         for (path, refusal) in [
             ("/N7LEM/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
@@ -595,7 +595,7 @@ mod tests {
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
         let user = User { call: station::Callsign::new("W1AW").unwrap() };
-        let storage = seeded_for("W1AW");
+        let storage = seeded_for("W1AW").await;
         for (path, expected) in
             [("/", vec!["W1AW", "WX"]), ("/W1AW/SENT", vec!["1_x.txt", "2_x.txt"])]
         {
@@ -619,7 +619,7 @@ mod tests {
 
     #[tokio::test]
     async fn cwd_goes_to_the_root_and_to_a_directory_that_stat_finds() {
-        let storage = seeded();
+        let storage = seeded().await;
         let user = User { call: station::Callsign::new("N7LEM").unwrap() };
         for path in ["/", "/WX", "/wx", "/N7LEM", "/N7LEM/SENT"] {
             StorageBackend::<User>::cwd(&storage, &user, Path::new(path)).await.unwrap();
@@ -636,7 +636,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
-        let storage = seeded();
+        let storage = seeded().await;
         assert_eq!(
             fetched(&storage, "/WX/1_x.txt").await,
             Ok("From: <w1aw@n7lem>\r\n\

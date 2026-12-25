@@ -20,7 +20,7 @@ async fn nntp_reads_a_bulletin_and_posts_one() {
     station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
     let messages = &station.messagesd.messages;
     let new = new_message(Type::Bulletin, "N7LEM", "WX", "Forecast", NOW);
-    messages.create_message(new, "Sunny").unwrap();
+    messages.create_message(new, "Sunny").await.unwrap();
     let mut nntp = nntp(&station).await;
     nntp.is_told("GROUP bbs.wx\r\nBODY 1\r\n").await;
     nntp.is_told("AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n").await;
@@ -39,9 +39,9 @@ async fn nntp_reads_a_bulletin_and_posts_one() {
          205 Goodbye\r\n"
     );
     assert!(nntp.ended().await.success());
-    let header = messages.get_header(Id(2), Requester::Station).unwrap().unwrap();
+    let header = messages.get_header(Id(2), Requester::Station).await.unwrap().unwrap();
     assert_eq!((header.msg_type, header.subject), (Type::Bulletin, "Storm".into()));
-    assert_eq!(messages.read_body(Id(2), Requester::Station).unwrap(), "Windy");
+    assert_eq!(messages.read_body(Id(2), Requester::Station).await.unwrap(), "Windy");
 }
 
 #[tokio::test]

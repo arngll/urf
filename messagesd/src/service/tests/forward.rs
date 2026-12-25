@@ -208,8 +208,8 @@ async fn a_call_the_sysop_asks_for_is_placed_across_the_socket_and_its_outcome_r
     drop(served);
 }
 
-#[test]
-fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given() {
+#[tokio::test]
+async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given() {
     let filters = MailFilterConfig {
         rej_to: vec!["BANNED".into()],
         bad_words: vec!["spam".into()],
@@ -224,17 +224,17 @@ fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given(
     };
 
     assert_eq!(
-        messages.submit(to("N7LEM", "1_X", b"hi")).unwrap(),
+        messages.submit(to("N7LEM", "1_X", b"hi")).await.unwrap(),
         Accepted::Stored(message::Id(1))
     );
-    let kept = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
+    let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
     assert_eq!((kept.created, kept.held), (urf::mail::message::testing::NOW, false));
     assert_eq!(
-        messages.submit(to("N7LEM", "2_X", b"spam")).unwrap(),
+        messages.submit(to("N7LEM", "2_X", b"spam")).await.unwrap(),
         Accepted::Held(message::Id(2))
     );
-    assert!(matches!(messages.submit(to("BANNED", "3_X", b"hi")), Err(Rejection::Filtered)));
-    let known = messages.submit(to("N7LEM", "1_X", b"again")).unwrap_err();
+    assert!(matches!(messages.submit(to("BANNED", "3_X", b"hi")).await, Err(Rejection::Filtered)));
+    let known = messages.submit(to("N7LEM", "1_X", b"again")).await.unwrap_err();
     assert_eq!(known.to_string(), "duplicate BID: 1_X");
 }
 
@@ -295,7 +295,7 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
 #[tokio::test]
 async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_not_answer() {
     let Served { client, .. } = served();
-    client.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
+    client.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").await.unwrap();
     let error = client.forward(&[]).route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("forward: messagesd: userd: "), "{error}");
 }
@@ -350,7 +350,7 @@ async fn quiescing_waits_for_the_request_in_progress_and_takes_no_more_once_it_h
     let quiesced = tokio::time::timeout(WITHIN, quiescing).await.expect("it has nothing to do");
     quiesced.unwrap().unwrap();
     assert_eq!(late.await.unwrap().unwrap_err().to_string(), STOPPING);
-    let created = client.messages.next_id().unwrap_err();
+    let created = client.messages.next_id().await.unwrap_err();
     assert_eq!(created.to_string(), "messagesd: the station is shutting down");
     assert!(received.try_recv().is_err(), "nothing reached the schedule");
     client.quiesce().await.unwrap();

@@ -84,7 +84,7 @@ fn station_with(userd: impl FnOnce(&Path) -> Option<Listening>) -> Station {
     let stop = CancellationToken::new();
     let programs = dir.path().to_owned();
     Station {
-        users: userd_client::Client::at(&address).unwrap(),
+        users: userd_client::Client::at(&address),
         answering: Answering::new(&config, &given, directory, programs, stop.clone()).unwrap(),
         stop,
         _userd: userd,

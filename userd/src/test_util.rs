@@ -64,30 +64,18 @@ pub fn seeded(seed: u64) -> Client {
     client_of(in_memory(), StdRng::seed_from_u64(seed))
 }
 
-pub fn simulated(seed: u64) -> Client {
-    let stores = in_memory();
-    let identity = Local::with_rng(stores.identity.clone(), StdRng::seed_from_u64(seed));
-    let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
-    let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-    let router = crate::service::router_over(identity, stores, password_hash(), clock());
-    tokio::spawn(router.serve_with_incoming(incoming));
-    Client::on_this_runtime(urf::dial::over(theirs))
-}
-
 fn client_of(stores: Stores, rng: StdRng) -> Client {
     let identity = Local::with_rng(stores.identity.clone(), rng);
-    Client::over(serve(identity, stores)).expect("a client over the socket")
+    let router = crate::service::router_over(identity, stores, password_hash(), clock());
+    client_over(serving::on_this_runtime(router))
+}
+
+fn client_over(socket: UnixStream) -> Client {
+    Client::over(socket).expect("a client over the socket")
 }
 
 pub fn socket() -> UnixStream {
-    let stores = in_memory();
-    serve(Local::with_rng(stores.identity.clone(), rand::make_rng()), stores)
-}
-
-fn serve(identity: Local, stores: Stores) -> UnixStream {
-    serving::over_a_pair("userd", move || {
-        crate::service::router_over(identity, stores, password_hash(), clock())
-    })
+    serving::over_a_pair("userd", router)
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
@@ -117,8 +105,8 @@ pub fn client_withholding(
     withheld: &'static [&'static str],
 ) -> (Client, mpsc::UnboundedReceiver<String>) {
     let (accounts, asked) = accounts_withholding(withheld);
-    let socket = serving::over_a_pair("userd", move || Server::builder().add_service(accounts));
-    (Client::over(socket).expect("a client over the socket"), asked)
+    let router = Server::builder().add_service(accounts);
+    (client_over(serving::on_this_runtime(router)), asked)
 }
 
 pub struct TestStation {

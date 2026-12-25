@@ -47,10 +47,10 @@ async fn a_message_submitted_to_smtp_is_in_the_store() {
     );
     assert!(smtp.ended().await.success());
     let messages = &station.messagesd.messages;
-    let header = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
+    let header = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
     assert_eq!((header.from.to_string(), header.subject), ("K1ABC".into(), "Field Day".into()));
     assert_eq!(
-        messages.read_body(message::Id(1), Requester::Station).unwrap(),
+        messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
         "Bring a generator."
     );
 }

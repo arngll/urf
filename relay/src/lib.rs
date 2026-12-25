@@ -551,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_not_called_a_wrong_password() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let login = Login::Checked(Box::new(userd_client::Client::at(&nowhere).unwrap().auth));
+        let login = Login::Checked(Box::new(userd_client::Client::at(&nowhere).auth));
         let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
         client.write_all(b"K1ABC\r\nhunter2\r\n").await.unwrap();
         let mut heard = String::new();

@@ -184,7 +184,7 @@ mod tests {
     #[tokio::test]
     async fn a_login_is_unavailable_and_not_refused_while_userd_does_not_answer() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let auth = userd_client::Client::at(&nowhere).unwrap().auth;
+        let auth = userd_client::Client::at(&nowhere).auth;
         let state = Configured { auth, id: urf::station::testing::id("N7LEM") };
         let credentials = "Basic TjdMRU06c2VjcmV0";
         let status = sysop_status(&state, Some(credentials)).await;

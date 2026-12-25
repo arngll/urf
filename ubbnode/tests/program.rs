@@ -371,9 +371,12 @@ fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
     let path = dir.path().join("userd.sock");
     let _userd =
         userd::test_util::listening(UnixListener::bind(&path).unwrap(), Path::new(":memory:"));
-    let users = userd_client::Client::at(&urf::dial::Address::Unix(path.clone())).unwrap();
-    let kz2x = urf::station::testing::who("KZ2X");
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    let users = {
+        let _entered = runtime.enter();
+        userd_client::Client::at(&urf::dial::Address::Unix(path.clone()))
+    };
+    let kz2x = urf::station::testing::who("KZ2X");
     runtime.block_on(users.auth.set_password(&kz2x, "s3cret")).unwrap();
     runtime.block_on(users.auth.grant(&kz2x, userd_client::auth::Role::Sysop)).unwrap();
 

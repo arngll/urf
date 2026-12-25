@@ -209,26 +209,26 @@ mod tests {
         Server::builder().add_service(StationServer::new(Started))
     }
 
-    fn when_started(calls: &Calls) -> Result<v1::StartedReply, Error> {
+    async fn when_started(calls: &Calls) -> Result<v1::StartedReply, Error> {
         let mut client = StationClient::new(calls.channel());
         let asked = async move { client.started(v1::StartedRequest {}).await };
-        calls.run(asked).map(Response::into_inner)
+        calls.ask(asked).await.map(Response::into_inner)
     }
 
-    #[test]
-    fn the_calls_of_a_client_at_an_address_reach_the_service_that_listens_there() {
+    #[tokio::test]
+    async fn the_calls_of_a_client_at_an_address_reach_the_service_that_listens_there() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("station");
         let _serving = Listening::on("station", UnixListener::bind(&path).unwrap(), router);
-        let calls = Calls::at("station-calls", &Address::Unix(path), WITHIN).unwrap();
-        assert_eq!(when_started(&calls).unwrap(), STARTED);
+        let calls = Calls::at(&Address::Unix(path), WITHIN);
+        assert_eq!(when_started(&calls).await.unwrap(), STARTED);
     }
 
-    #[test]
-    fn the_calls_of_a_client_over_a_connection_reach_the_service_at_its_other_end() {
+    #[tokio::test]
+    async fn the_calls_of_a_client_over_a_connection_reach_the_service_at_its_other_end() {
         let stream = serving::over_a_pair("station", router);
-        let calls = Calls::over("station-calls", stream, WITHIN).unwrap();
-        assert_eq!(when_started(&calls).unwrap(), STARTED);
+        let calls = Calls::over(stream, WITHIN).unwrap();
+        assert_eq!(when_started(&calls).await.unwrap(), STARTED);
     }
 
     fn failed(error: &Error) -> StoreError {
@@ -237,21 +237,13 @@ mod tests {
 
     fn station(router: fn() -> Router) -> Service<StationClient<Channel>> {
         let stream = serving::over_a_pair("station", router);
-        let calls = Calls::over("station-calls", stream, WITHIN).unwrap();
+        let calls = Calls::over(stream, WITHIN).unwrap();
         let client = StationClient::new(calls.channel());
         Service::new(calls, client, failed)
     }
 
-    #[test]
-    fn a_call_to_a_service_returns_the_message_it_replies_with() {
-        let station = station(router);
-        let asked = v1::StartedRequest {};
-        let reply = station.run(|mut client| async move { client.started(asked).await });
-        assert_eq!(reply.unwrap(), STARTED);
-    }
-
     #[tokio::test]
-    async fn a_call_to_a_service_can_be_awaited() {
+    async fn a_call_to_a_service_returns_the_message_it_replies_with() {
         let station = station(router);
         let asked = v1::StartedRequest {};
         let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
@@ -263,19 +255,17 @@ mod tests {
         let refusing = || Server::builder().add_service(StationServer::new(Refusing));
         let station = station(refusing);
         let asked = v1::StartedRequest {};
-        let ran = station.run(|mut client| async move { client.started(asked).await });
-        assert_eq!(ran.unwrap_err().to_string(), "userd: the station is shutting down");
-        let awaited = station.ask(|mut client| async move { client.started(asked).await }).await;
-        assert_eq!(awaited.unwrap_err().to_string(), "userd: the station is shutting down");
+        let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
+        assert_eq!(reply.unwrap_err().to_string(), "userd: the station is shutting down");
     }
 
-    #[test]
-    fn a_call_that_is_not_answered_in_the_time_given_is_an_error() {
+    #[tokio::test]
+    async fn a_call_that_is_not_answered_in_the_time_given_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("station");
         let _silent = UnixListener::bind(&path).unwrap();
         let within = Duration::from_millis(200);
-        let calls = Calls::at("station-calls", &Address::Unix(path), within).unwrap();
-        assert_eq!(when_started(&calls).unwrap_err().to_string(), "no reply within 200ms");
+        let calls = Calls::at(&Address::Unix(path), within);
+        assert_eq!(when_started(&calls).await.unwrap_err().to_string(), "no reply within 200ms");
     }
 }

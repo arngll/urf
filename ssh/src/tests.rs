@@ -71,7 +71,11 @@ async fn a_registered_key_is_refused_when_userd_does_not_give_the_keys_within_fi
     keep_warnings();
     let (station, _asked) = Station::running().withholding(&["SshKeys"]);
     let line = key(1).public_key().to_openssh().unwrap();
-    station.users.auth.set_ssh_keys(&who("VK2DOT"), &line).await.unwrap();
+    let auth = station.users.auth.clone();
+    let registering = tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(auth.set_ssh_keys(&who("VK2DOT"), &line))
+    });
+    registering.await.unwrap().unwrap();
     let mut session = connected(&station).await;
     let registered = PrivateKeyWithHashAlg::new(Arc::new(key(1)), None);
     let presented = Instant::now();

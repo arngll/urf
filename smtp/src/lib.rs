@@ -562,7 +562,7 @@ mod tests {
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let away = userd_client::Client::at(&nowhere).unwrap().auth;
+        let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
         serve(near, &away, &urf::station::testing::id("N7LEM"), None, false).await.unwrap();
@@ -620,7 +620,7 @@ mod tests {
              221 N7LEM closing connection\r\n"
         );
         assert_eq!(
-            ts.messagesd.messages.read_body(message::Id(1), Requester::Station).unwrap(),
+            ts.messagesd.messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
             format!("café\n{long}")
         );
     }
@@ -650,7 +650,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(flow, ControlFlow::Continue(()));
-        let headers = ts.messagesd.messages.all_headers().unwrap();
+        let headers = ts.messagesd.messages.all_headers().await.unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "SMTPBE0FWCSN");
     }
@@ -698,6 +698,7 @@ mod tests {
             .messagesd
             .messages
             .all_headers()
+            .await
             .unwrap()
             .iter()
             .map(|header| header.bid.to_string())
@@ -788,7 +789,7 @@ mod tests {
         let content = ["Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
         submit(&mut conn, 1_700_000_060, "RCPT TO:<vk2dot@n7lem>", &content).await;
-        assert_eq!(ts.messagesd.messages.all_headers().unwrap().len(), 2);
+        assert_eq!(ts.messagesd.messages.all_headers().await.unwrap().len(), 2);
     }
 
     #[test]

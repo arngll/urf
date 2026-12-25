@@ -160,6 +160,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
 
     let hops = hadr
         .destinations()
+        .await
         .unwrap()
         .into_iter()
         .find(|d| d.dst == "VK2DOT")

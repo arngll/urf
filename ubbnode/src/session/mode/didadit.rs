@@ -249,7 +249,7 @@ mod tests {
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 
-    fn downloading() -> Downloading {
+    async fn downloading() -> Downloading {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let messages = ts.messagesd.messages.clone();
         let new = urf::mail::message::testing::new_message(
@@ -259,7 +259,7 @@ mod tests {
             "Notes",
             NOW,
         );
-        messages.create_message(new, "hello over didadit").unwrap();
+        messages.create_message(new, "hello over didadit").await.unwrap();
         let mail = MailHandles {
             clock: urf::time::Clock::fixed(NOW),
             messages: messages.clone(),
@@ -320,17 +320,17 @@ mod tests {
         }
     }
 
-    fn marks(messages: &messagesd_client::message::Handle, name: &message::Name) -> Marks {
+    async fn marks(messages: &messagesd_client::message::Handle, name: &message::Name) -> Marks {
         let requester = Requester::User(*id("N7LEM").operator());
-        let header = messages.get_named(name, requester).unwrap().unwrap();
+        let header = messages.get_named(name, requester).await.unwrap().unwrap();
         let scope = messagesd_client::message::Scope { requester, killed: false };
-        let new = messages.select(&message::Selection::New, &scope).unwrap();
+        let new = messages.select(&message::Selection::New, &scope).await.unwrap();
         Marks { read_at: header.read_at, new: new.len() }
     }
 
     #[tokio::test]
     async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
-        let mut download = downloading();
+        let mut download = downloading().await;
         let received = download.receive().await;
         assert_eq!(received.filename, "1_Notes.txt");
         assert_eq!(received.body, b"hello over didadit");
@@ -340,20 +340,29 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_is_marked_read_and_seen_when_the_receiver_has_acknowledged_it() {
-        let mut download = downloading();
+        let mut download = downloading().await;
         let received = download.receive().await;
-        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: None, new: 1 });
+        assert_eq!(
+            marks(&download.messages, &download.name).await,
+            Marks { read_at: None, new: 1 }
+        );
         download.feed.send(received.acknowledgment).await.unwrap();
         assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
-        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: Some(NOW), new: 0 });
+        assert_eq!(
+            marks(&download.messages, &download.name).await,
+            Marks { read_at: Some(NOW), new: 0 }
+        );
     }
 
     #[tokio::test]
     async fn a_download_cut_off_before_it_is_acknowledged_marks_nothing() {
-        let mut download = downloading();
+        let mut download = downloading().await;
         download.receive().await;
         drop(download.feed);
         assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
-        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: None, new: 1 });
+        assert_eq!(
+            marks(&download.messages, &download.name).await,
+            Marks { read_at: None, new: 1 }
+        );
     }
 }

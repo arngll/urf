@@ -6,25 +6,31 @@ use std::thread::JoinHandle;
 use rustix::event::{PollFd, PollFlags};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
-use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Channel;
 use tonic::transport::server::Router;
 use tonic::{Code, Status};
+
+async fn serve_over(socket: UnixStream, router: Router) {
+    let socket = tokio::net::UnixStream::from_std(socket).expect("a tokio socket");
+    let incoming = tokio_stream::once(Ok::<_, std::io::Error>(socket));
+    let _ = router.serve_with_incoming(incoming).await;
+}
+
+pub fn on_this_runtime(router: Router) -> UnixStream {
+    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+    ours.set_nonblocking(true).expect("a nonblocking socket");
+    tokio::spawn(serve_over(ours, router));
+    theirs
+}
 
 pub fn over_a_pair(name: &str, router: impl FnOnce() -> Router + Send + 'static) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("a socket pair");
     let watched = ours.try_clone().expect("a second descriptor for the socket");
     ours.set_nonblocking(true).expect("a nonblocking socket");
     on_a_thread(name, async move {
-        let ours = tokio::net::UnixStream::from_std(ours).expect("a tokio socket");
-        let incoming =
-            tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-        let serving = router().serve_with_incoming(incoming);
-        tokio::select! {
-            _ = serving => {}
-            _ = tokio::task::spawn_blocking(move || until_hung_up(&watched)) => {}
-        }
+        serve_over(ours, router()).await;
+        let _ = tokio::task::spawn_blocking(move || until_hung_up(&watched)).await;
     });
     theirs
 }

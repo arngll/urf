@@ -37,7 +37,7 @@ fn opened(storage: &Path, bbs: &station::Id) -> Stores {
 
 pub fn absent_users() -> userd_client::Client {
     let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-    userd_client::Client::at_within(&nowhere, Duration::from_millis(100)).expect("a client")
+    userd_client::Client::at_within(&nowhere, Duration::from_millis(100))
 }
 
 pub fn station(bbs: &station::Id) -> Station {
@@ -68,20 +68,22 @@ pub fn served_with(mail: MailConfig) -> Served {
 }
 
 pub fn served_as(stores: Stores, station: Station) -> Served {
-    let client = Client::over(serve(stores.clone(), station)).expect("a client over the socket");
+    let router = crate::router(stores.clone(), station).expect("a router");
+    let client = Client::over(serving::on_this_runtime(router)).expect("a client over the socket");
     Served { client, stores }
 }
 
 pub fn socket() -> UnixStream {
-    serve(stores(), station(&id("N7LEM")))
-}
-
-fn serve(stores: Stores, station: Station) -> UnixStream {
-    serving::over_a_pair("messagesd", || crate::router(stores, station).expect("a router"))
+    serving::over_a_pair("messagesd", || {
+        crate::router(stores(), station(&id("N7LEM"))).expect("a router")
+    })
 }
 
 pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
-    listening_as(listener, opened(storage, &id("N7LEM")), station(&id("N7LEM")))
+    let stores = opened(storage, &id("N7LEM"));
+    Listening::on("messagesd", listener, || {
+        crate::router(stores, station(&id("N7LEM"))).expect("a router")
+    })
 }
 
 pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) -> Listening {
@@ -122,11 +124,11 @@ pub fn spawn_station_with_config(
     (TestStation { station, messagesd: client, store: stores }, shutdown)
 }
 
-pub fn stored(
+pub async fn stored(
     messages: &message::Handle,
     delivery: urf::mail::Delivery,
 ) -> Result<urf::mail::message::Id, messagesd_client::forward::Rejection> {
-    messages.submit(delivery).map(Accepted::id)
+    messages.submit(delivery).await.map(Accepted::id)
 }
 
 pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
@@ -136,7 +138,7 @@ pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Han
         while let Some(command) = rx.recv().await {
             match command {
                 messagesd_client::forward::Command::ReceiveMessage { delivery, reply } => {
-                    let _ = reply.send(stored(&messages, delivery));
+                    let _ = reply.send(stored(&messages, delivery).await);
                 }
                 messagesd_client::forward::Command::RoutePending { reply } => {
                     let _ = reply.send(Ok(0));

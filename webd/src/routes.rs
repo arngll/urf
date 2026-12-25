@@ -622,14 +622,14 @@ mod tests {
     async fn a_page_is_unavailable_while_the_service_it_needs_does_not_answer() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/service.sock".into());
-        let messagesd = messagesd_client::Client::at(&nowhere).unwrap();
+        let messagesd = messagesd_client::Client::at(&nowhere);
         let app = app_with(HttpState { messagesd, ..state_for(&ts) });
         assert_eq!(get_from(&app, "/mail").await.0, StatusCode::SERVICE_UNAVAILABLE);
         for path in ["/", "/users", "/mheard", "/wp"] {
             assert_eq!(get_from(&app, path).await.0, StatusCode::OK, "{path} without messagesd");
         }
 
-        let users = userd_client::Client::at(&nowhere).unwrap();
+        let users = userd_client::Client::at(&nowhere);
         let sessions = userd_client::sessions::Sessions::at(&nowhere);
         let app = app_with(HttpState { users, sessions, ..state_for(&ts) });
         for path in ["/", "/users", "/streams", "/stats", "/wp"] {
@@ -787,9 +787,9 @@ mod tests {
         };
         let messages = &ts.messagesd.messages;
         let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");
-        messages.create_message(bulletin, "Bring a generator.").unwrap();
+        messages.create_message(bulletin, "Bring a generator.").await.unwrap();
         let personal = new(message::Type::Personal, "W1AW", "VK2DOT", "Between us");
-        messages.create_message(personal, "Tell nobody.").unwrap();
+        messages.create_message(personal, "Tell nobody.").await.unwrap();
 
         let (status, body, _) = get_from(&app_for(&ts), "/mail").await;
         assert_eq!(status, StatusCode::OK);

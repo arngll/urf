@@ -547,14 +547,14 @@ mod tests {
 
     // ── load_mailbox ─────────────────────────────────────────
 
-    #[test]
-    fn load_inbox_returns_personal_messages() {
+    #[tokio::test]
+    async fn load_inbox_returns_personal_messages() {
         let store = messagesd::test_util::served().client.messages;
 
         let hdr = test_message("W1AW", "N7LEM", "Hello");
-        store.create_message(hdr, "body text").unwrap();
+        store.create_message(hdr, "body text").await.unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(
             msgs,
             [MailboxMessage {
@@ -568,22 +568,22 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_uid_is_the_messages_number_in_its_mailbox() {
+    #[tokio::test]
+    async fn a_uid_is_the_messages_number_in_its_mailbox() {
         let store = messagesd::test_util::served().client.messages;
         for to in ["K1ABC", "N7LEM", "K1ABC", "N7LEM", "N7LEM"] {
-            store.create_message(test_message("W1AW", to, "Hello"), "body").unwrap();
+            store.create_message(test_message("W1AW", to, "Hello"), "body").await.unwrap();
         }
-        store.kill_message(message::Id(4), Requester::Station).unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
+        store.kill_message(message::Id(4), Requester::Station).await.unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(1, message::Id(2)), (3, message::Id(5))]);
         assert_eq!(uid_next(&msgs).get(), 4);
     }
 
-    #[test]
-    fn the_sent_mailbox_has_all_the_user_sent_seen_and_by_its_number_there() {
+    #[tokio::test]
+    async fn the_sent_mailbox_has_all_the_user_sent_seen_and_by_its_number_there() {
         let store = messagesd::test_util::served().client.messages;
         let mut bulletin = test_message("N7LEM", "WX", "Weather report");
         bulletin.msg_type = message::Type::Bulletin;
@@ -597,31 +597,31 @@ mod tests {
             email,
             test_message("N7LEM", "N7LEM", "To oneself"),
         ] {
-            store.create_message(sent, "body").unwrap();
+            store.create_message(sent, "body").await.unwrap();
         }
-        store.kill_message(message::Id(2), Requester::Station).unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).unwrap();
+        store.kill_message(message::Id(2), Requester::Station).await.unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).await.unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]);
         assert_eq!(uid_next(&msgs).get(), 5);
         assert_eq!(unseen(&msgs), 0);
-        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
+        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         let uids: Vec<(u32, message::Id)> =
             inbox.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(1, message::Id(1)), (2, message::Id(6))]);
         assert_eq!(unseen(&inbox), 2);
     }
 
-    #[test]
-    fn load_mailbox_bulletin_category() {
+    #[tokio::test]
+    async fn load_mailbox_bulletin_category() {
         let store = messagesd::test_util::served().client.messages;
 
         let mut hdr = test_message("W1AW", "WX", "Weather report");
         hdr.msg_type = message::Type::Bulletin;
-        store.create_message(hdr, "wx data").unwrap();
+        store.create_message(hdr, "wx data").await.unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/WX")).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/WX")).await.unwrap();
         assert_eq!(
             msgs,
             [MailboxMessage {
@@ -636,12 +636,12 @@ mod tests {
         );
     }
 
-    fn store_with_bulletins_to(categories: &[&str]) -> messagesd_client::message::Handle {
+    async fn store_with_bulletins_to(categories: &[&str]) -> messagesd_client::message::Handle {
         let store = messagesd::test_util::served().client.messages;
         for category in categories {
             let mut hdr = test_message("W1AW", category, "Bulletin");
             hdr.msg_type = message::Type::Bulletin;
-            store.create_message(hdr, "text").unwrap();
+            store.create_message(hdr, "text").await.unwrap();
         }
         store
     }
@@ -650,8 +650,8 @@ mod tests {
         msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect()
     }
 
-    #[test]
-    fn the_inbox_has_every_message_of_the_users_area_whatever_its_type_by_its_number() {
+    #[tokio::test]
+    async fn the_inbox_has_every_message_of_the_users_area_whatever_its_type_by_its_number() {
         let store = messagesd::test_util::served().client.messages;
         for (msg_type, to) in [
             (message::Type::Personal, "N7LEM"),
@@ -662,20 +662,20 @@ mod tests {
         ] {
             let mut new = test_message("W1AW", to, "Hello");
             new.msg_type = msg_type;
-            store.create_message(new, "body").unwrap();
+            store.create_message(new, "body").await.unwrap();
         }
-        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
+        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(
             uids(&inbox),
             [(1, message::Id(1)), (2, message::Id(2)), (3, message::Id(4)), (4, message::Id(5))]
         );
     }
 
-    #[test]
-    fn another_users_area_has_only_what_the_user_may_read() {
-        let store = store_with_bulletins_to(&["K1ABC"]);
-        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).unwrap();
+    #[tokio::test]
+    async fn another_users_area_has_only_what_the_user_may_read() {
+        let store = store_with_bulletins_to(&["K1ABC"]).await;
+        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
         assert_eq!(uids(&msgs), [(1, message::Id(1))]);
     }
 
@@ -702,9 +702,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_mailbox_is_found_by_the_name_of_its_area() {
-        let store = store_with_bulletins_to(&["WX"]);
+    #[tokio::test]
+    async fn a_mailbox_is_found_by_the_name_of_its_area() {
+        let store = store_with_bulletins_to(&["WX"]).await;
         for (name, path) in [
             ("inbox", "/N7LEM"),
             ("N7LEM", "/N7LEM"),
@@ -713,36 +713,36 @@ mod tests {
             ("WX", "/WX"),
             ("wx", "/WX"),
         ] {
-            let found = find_mailbox(&store, &who("N7LEM"), name).unwrap();
+            let found = find_mailbox(&store, &who("N7LEM"), name).await.unwrap();
             assert_eq!(found, Some(area(path)), "{name}");
         }
     }
 
-    #[test]
-    fn an_area_that_is_not_among_the_mailboxes_is_no_mailbox() {
-        let store = store_with_bulletins_to(&["WX"]);
-        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
+    #[tokio::test]
+    async fn an_area_that_is_not_among_the_mailboxes_is_no_mailbox() {
+        let store = store_with_bulletins_to(&["WX"]).await;
+        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
         for name in ["", "Drafts", "SENT", "/WX", "WX/", "WX/NE", "K1ABC", "W1AW/SENT"] {
-            let found = find_mailbox(&store, &who("N7LEM"), name).unwrap();
+            let found = find_mailbox(&store, &who("N7LEM"), name).await.unwrap();
             assert_eq!(found, None, "{name:?}");
         }
     }
 
-    fn listed(store: &messagesd_client::message::Handle) -> Vec<String> {
-        let mailboxes = list_mailboxes(store, &who("N7LEM")).unwrap();
+    async fn listed(store: &messagesd_client::message::Handle) -> Vec<String> {
+        let mailboxes = list_mailboxes(store, &who("N7LEM")).await.unwrap();
         mailboxes.iter().map(ToString::to_string).collect()
     }
 
-    #[test]
-    fn an_area_named_inbox_is_no_mailbox_because_inbox_names_the_users_own() {
-        let store = store_with_bulletins_to(&["INBOX", "WX"]);
-        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/WX"]);
+    #[tokio::test]
+    async fn an_area_named_inbox_is_no_mailbox_because_inbox_names_the_users_own() {
+        let store = store_with_bulletins_to(&["INBOX", "WX"]).await;
+        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/WX"]);
     }
 
-    #[test]
-    fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
-        let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]);
-        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/K1ABC"]);
+    #[tokio::test]
+    async fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
+        let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]).await;
+        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/K1ABC"]);
     }
 
     #[test]
@@ -767,22 +767,22 @@ mod tests {
 
     // ── list_mailboxes ───────────────────────────────────────
 
-    #[test]
-    fn list_mailboxes_includes_the_users_areas_and_the_bulletin_areas() {
-        let store = store_with_bulletins_to(&["WX", "DX"]);
-        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/DX", "/WX"]);
+    #[tokio::test]
+    async fn list_mailboxes_includes_the_users_areas_and_the_bulletin_areas() {
+        let store = store_with_bulletins_to(&["WX", "DX"]).await;
+        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/DX", "/WX"]);
     }
 
-    #[test]
-    fn a_category_with_only_killed_bulletins_is_no_mailbox() {
-        let store = store_with_bulletins_to(&["WX", "OLD"]);
-        store.kill_message(message::Id(2), Requester::Station).unwrap();
-        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/WX"]);
+    #[tokio::test]
+    async fn a_category_with_only_killed_bulletins_is_no_mailbox() {
+        let store = store_with_bulletins_to(&["WX", "OLD"]).await;
+        store.kill_message(message::Id(2), Requester::Station).await.unwrap();
+        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/WX"]);
     }
 
-    #[test]
-    fn list_mailboxes_empty_store() {
+    #[tokio::test]
+    async fn list_mailboxes_empty_store() {
         let store = messagesd::test_util::served().client.messages;
-        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT"]);
+        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT"]);
     }
 }

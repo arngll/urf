@@ -50,7 +50,7 @@ async fn station_with_a_bulletin() -> Station {
     let station = Station::running();
     station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
     let new = new_message(Type::Bulletin, "N7LEM", "WX", "Forecast", NOW);
-    station.messagesd.messages.create_message(new, "Sunny").unwrap();
+    station.messagesd.messages.create_message(new, "Sunny").await.unwrap();
     station
 }
 
@@ -104,7 +104,7 @@ async fn a_transfer_goes_on_to_its_end_after_the_client_says_quit() {
     let station = station_with_a_bulletin().await;
     let long = "a".repeat(16 << 20);
     let new = new_message(Type::Bulletin, "N7LEM", "WX", "Long", NOW);
-    station.messagesd.messages.create_message(new, &long).unwrap();
+    station.messagesd.messages.create_message(new, &long).await.unwrap();
     let mut ftp = ftp(&station, "49152 65535").await;
     log_in(&mut ftp).await;
     let port = passive_port(&mut ftp).await;

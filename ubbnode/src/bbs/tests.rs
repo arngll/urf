@@ -334,6 +334,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
             },
             "Hi",
         )
+        .await
         .unwrap();
     let mut ui = t.ui("N7LEM");
     assert_eq!(
@@ -751,7 +752,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    t.messages.create_message(hdr, "secret").unwrap();
+    t.messages.create_message(hdr, "secret").await.unwrap();
     let mut ui = t.ui("N7LEM");
 
     assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
@@ -807,26 +808,26 @@ async fn the_welcome_counts_one_message_in_the_singular() {
     let mut ui = make_text_ui();
     let sid = format!("[ubb-{}-FHB$]", env!("CARGO_PKG_VERSION"));
     assert_eq!(
-        ui.welcome(Proven::Nothing),
+        ui.welcome(Proven::Nothing).await,
         format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
     );
     compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "One", "the first").await;
     assert_eq!(
-        ui.welcome(Proven::Nothing),
+        ui.welcome(Proven::Nothing).await,
         format!("{sid}\nWelcome to the BBS, N7LEM.\n1 message, 1 new for you.\n")
     );
     compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Two", "the second").await;
     assert_eq!(
-        ui.welcome(Proven::Nothing),
+        ui.welcome(Proven::Nothing).await,
         format!("{sid}\nWelcome to the BBS, N7LEM.\n2 messages, 2 new for you.\n")
     );
 }
 
 #[tokio::test]
 async fn sysop_welcome() {
-    let ui = make_text_ui();
+    let mut ui = make_text_ui();
     assert_eq!(
-        ui.welcome(Proven::Sysop),
+        ui.welcome(Proven::Sysop).await,
         format!(
             "[ubb-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
             env!("CARGO_PKG_VERSION")
@@ -849,7 +850,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
         sid: offer,
         open_for: std::time::Duration::from_secs(120),
     });
-    let welcome = TestBbs::new().ui_for("N7LEM", partner).welcome(Proven::Nothing);
+    let welcome = TestBbs::new().ui_for("N7LEM", partner).welcome(Proven::Nothing).await;
     let sid = format!("[ubb-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
     assert!(welcome.starts_with(&sid), "got: {welcome}");
 }
@@ -1018,10 +1019,10 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     let mut ui = t.ui("N7LEM");
     compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
-    let sent = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
+    let sent = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
     assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
     assert_eq!(sent.dst, urf::mail::message::testing::station("VK2DOT", ""));
-    assert_eq!(messages.read_body(message::Id(1), Requester::Station).unwrap(), "1900 local");
+    assert_eq!(messages.read_body(message::Id(1), Requester::Station).await.unwrap(), "1900 local");
 
     assert_eq!(
         say(&mut ui, "L VK2DOT/1").await,
@@ -1035,14 +1036,14 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     assert!(text.contains("1900 local"), "{text}");
 
     assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message /VK2DOT/1 killed.\n"));
-    assert!(messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap().killed);
+    assert!(messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap().killed);
 }
 
 #[tokio::test]
 async fn a_command_says_so_when_messagesd_cannot_be_reached() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
-    let messages = messagesd_client::Client::at(&nowhere).unwrap().messages;
+    let messages = messagesd_client::Client::at(&nowhere).messages;
     let mut ui = TestBbs::over(messages).ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));

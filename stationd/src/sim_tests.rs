@@ -487,7 +487,7 @@ async fn users(
     forwarding: Forwarding,
     n: u64,
 ) -> userd_client::Client {
-    let users = userd::test_util::simulated(air.seed.wrapping_add(n));
+    let users = userd::test_util::seeded(air.seed.wrapping_add(n));
     if forwarding == Forwarding::Abtp {
         users
             .auth
@@ -623,10 +623,12 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
         let msg_id = station
             .messages
             .create_message(new, &post.body)
+            .await
             .unwrap_or_else(|e| panic!("posting at {}: {e}", station.id));
         let header = station
             .messages
             .get_header(msg_id, Requester::Station)
+            .await
             .ok()
             .flatten()
             .unwrap_or_else(|| panic!("#{msg_id} at {}", station.id));
@@ -636,16 +638,17 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
     bids
 }
 
-fn delivered(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
-    nothing_pending(at, from)?;
-    one_copy_each(at, from, bids)?;
-    counted_forwarded(at, from, bids)
+async fn delivered(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
+    nothing_pending(at, from).await?;
+    one_copy_each(at, from, bids).await?;
+    counted_forwarded(at, from, bids).await
 }
 
-fn nothing_pending(at: &Station, from: &Station) -> Result<(), String> {
+async fn nothing_pending(at: &Station, from: &Station) -> Result<(), String> {
     let pending = from
         .messages
         .pending_for_remote(&at.id)
+        .await
         .map_err(|e| format!("{}'s queue: {e}", from.id))?;
     if !pending.is_empty() {
         return Err(format!("{} still holds {pending:?} for {}", from.id, at.id));
@@ -653,8 +656,8 @@ fn nothing_pending(at: &Station, from: &Station) -> Result<(), String> {
     Ok(())
 }
 
-fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
-    let headers = at.messages.all_headers().map_err(|e| format!("{}'s store: {e}", at.id))?;
+async fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
+    let headers = at.messages.all_headers().await.map_err(|e| format!("{}'s store: {e}", at.id))?;
     for bid in bids {
         let copies = headers.iter().filter(|header| header.bid == *bid).count();
         if copies != 1 {
@@ -667,9 +670,13 @@ fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<
     Ok(())
 }
 
-fn counted_forwarded(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
+async fn counted_forwarded(
+    at: &Station,
+    from: &Station,
+    bids: &[message::Bid],
+) -> Result<(), String> {
     let from_headers =
-        from.messages.all_headers().map_err(|e| format!("{}'s store: {e}", from.id))?;
+        from.messages.all_headers().await.map_err(|e| format!("{}'s store: {e}", from.id))?;
     for bid in bids {
         let forwarded = from_headers
             .iter()
@@ -708,7 +715,10 @@ async fn simulate(seed: u64) -> Result<Vec<String>, String> {
     );
     tokio::time::sleep_until(started + SETTLED_BY).await;
 
-    let held = delivered(&b, &a, &a_bids).and_then(|()| delivered(&a, &b, &b_bids));
+    let held = match delivered(&b, &a, &a_bids).await {
+        Ok(()) => delivered(&a, &b, &b_bids).await,
+        failed => failed,
+    };
     let live = air.still_live();
     a_cancel.cancel();
     b_cancel.cancel();

@@ -233,7 +233,7 @@ async fn nobody_gets_in(client: &Client) {
 #[tokio::test]
 async fn nobody_is_logged_in_when_nothing_is_at_the_socket() {
     let dir = tempfile::tempdir().unwrap();
-    nobody_gets_in(&Client::at(&Address::Unix(dir.path().join("userd"))).unwrap()).await;
+    nobody_gets_in(&Client::at(&Address::Unix(dir.path().join("userd")))).await;
 }
 
 #[tokio::test]
@@ -241,7 +241,7 @@ async fn nobody_is_logged_in_by_a_userd_that_does_not_answer_in_time() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("userd");
     let _silent = UnixListener::bind(&path).unwrap();
-    let client = Client::at_within(&Address::Unix(path), Duration::from_millis(100)).unwrap();
+    let client = Client::at_within(&Address::Unix(path), Duration::from_millis(100));
     assert_eq!(
         client.profiles.profile_count().await.unwrap_err().to_string(),
         "userd: no reply within 100ms"
@@ -254,7 +254,7 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("userd");
     let listener = UnixListener::bind(&path).unwrap();
-    let auth = Client::at(&Address::Unix(path)).unwrap().auth;
+    let auth = Client::at(&Address::Unix(path)).auth;
 
     let first = listening(listener.try_clone().unwrap(), dir.path());
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
