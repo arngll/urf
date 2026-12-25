@@ -16,10 +16,10 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use super::{Given, Protocol};
-use crate::answering::Answering;
-use crate::session::Manager;
-use crate::station_socket;
+use internet_utils::answering::Answering;
+use internet_utils::handler::{Given, Protocol};
+use internet_utils::session::Manager;
+use internet_utils::station_socket;
 use urf::config::MailConfig;
 use urf::dial::Address;
 use urf::station::testing::id;

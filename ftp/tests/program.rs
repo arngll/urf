@@ -6,7 +6,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use internet_utils::handler::Protocol;
-use internet_utils::handler::testing::{Program, Station};
+use testkit::stationd::{Program, Station};
 use urf::mail::message::Type;
 use urf::mail::message::testing::{NOW, new_message};
 use urf::station::testing::who;

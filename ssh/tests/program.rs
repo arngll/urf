@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use internet_utils::handler::Protocol;
-use internet_utils::handler::testing::{Program, Running, Station};
 use russh::ChannelMsg;
 use russh::client::{Config, Handle, Msg};
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use testkit::stationd::{Program, Running, Station};
 use urf::config::listener::{Serves, Ssh};
 use urf::config::services::{Destination, Name};
 use urf::mail::message::{New, Type};

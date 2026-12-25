@@ -5,7 +5,22 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "What the live tests of packetd, stationd and ubbnode share: guarded processes, ports, logs, a telnet client, and the packetd fixtures"
+description = "What the tests of several programs share: guarded processes, ports, logs, a telnet client and the packetd fixtures for the live tests, and a station whose messagesd and userd run in the test"
+
+[features]
+services = [
+    "dep:internet-utils",
+    "dep:jiff",
+    "dep:messagesd",
+    "dep:messagesd-client",
+    "dep:station-api",
+    "dep:tokio-util",
+    "dep:tonic",
+    "dep:userd",
+    "dep:userd-client",
+    "urf/full",
+    "urf/test-util",
+]
 
 [dependencies]
 camino.workspace = true
@@ -16,6 +31,15 @@ rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tonic-health.workspace = true
+internet-utils = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+messagesd = { workspace = true, features = ["test-util"], optional = true }
+messagesd-client = { workspace = true, optional = true }
+station-api = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true }
+userd = { workspace = true, features = ["test-util"], optional = true }
+userd-client = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }

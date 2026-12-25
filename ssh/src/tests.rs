@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use super::*;
 use internet_utils::handler::Protocol as Named;
-use internet_utils::handler::testing::Station;
+use testkit::stationd::Station;
 use urf::config::services::Destination;
 use urf::station::testing::who;
 use urf::telemetry::testing::{keep_warnings, warnings_about};

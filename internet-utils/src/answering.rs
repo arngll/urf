@@ -74,7 +74,7 @@ impl Answering {
         Self::new(&config, given, directory, programs::directory()?, stop)
     }
 
-    pub(crate) fn new(
+    pub fn new(
         config: &Config,
         given: &Given,
         directory: Directory,

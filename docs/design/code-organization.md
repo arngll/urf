@@ -461,6 +461,20 @@ packetd itself.  A service's own test helpers are in the service's
 crate, and what only live tests need, such as running a test in a
 network namespace of its own, is in `testkit`.
 
+A helper that runs a program's code in the test is in `testkit` too when
+the crate it would stand beside is not that program's.  A server's test
+needs the real messagesd and userd, and starts the server's program as
+stationd would.  Were that helper in `internet-utils`, a library would
+depend on two programs, even if only for a feature, and so would every
+program that uses the library.  `testkit` may depend on programs because
+only tests use it.  These helpers are behind its feature `services`, so
+that packetd's tests, which use only the rest of `testkit`, do not build
+the services.  A crate's own unit tests can use such a helper only where
+none of that crate's types are in its interface, because cargo builds the
+crate a second time as `testkit`'s dependency and the two copies' types
+differ.  A test that needs more than that is an integration test, in the
+crate's `tests/`.
+
 **The baselines are cleared for the move.**  The check scripts name code
 by path, so every move has to be repeated in their manifests, and for
 the baselines that would be a rebaseline each time.  The metrics,
@@ -488,7 +502,7 @@ is still open.
 | Records and finished plans among the documents | `docs/Archive/` |
 | Tests that start other programs | A package of their own, kept out of the default run as Omicron does it; the tests that start our own daemons go with them |
 | The shared types' names | As they are now, moved to where they belong: `urf::station::Id`, `urf::Callsign` |
-| The helpers that tests share | Each is in a `testing` module beside the code it stands in for; a service's own are in its crate, and what only live tests need is in `testkit` |
+| The helpers that tests share | Each is in a `testing` module beside the code it stands in for; a service's own are in its crate, and what only live tests need is in `testkit`.  So are the helpers that run messagesd and userd for another crate's tests (the owner, 25 December) |
 | The order of the moves | Once the tree is quiet, move everything that can move in one pass; then make it compile, pass its tests, and work in the live tests |
 | Documents | Stay in `docs/` |
 | Defects by subject in the tracker | Approved |

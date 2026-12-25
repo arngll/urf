@@ -316,7 +316,5 @@ fn inherited_connection() -> std::io::Result<TcpStream> {
     TcpStream::from_std(stream)
 }
 
-#[cfg(any(test, feature = "test-util"))]
-pub mod testing;
 #[cfg(test)]
 mod tests;

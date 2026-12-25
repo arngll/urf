@@ -379,7 +379,7 @@ mod tests {
 
     async fn seeded() -> SftpSession {
         SftpSession::new(
-            files::testing::filed().await,
+            testkit::files::filed().await,
             station::Id::parse("N7LEM").unwrap(),
             station::Callsign::new("N7LEM").unwrap(),
         )
@@ -410,7 +410,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
-        let messages = files::testing::filed().await;
+        let messages = testkit::files::filed().await;
         let node_id = station::Id::parse("N7LEM").unwrap();
         let mut sender =
             SftpSession::new(messages.clone(), node_id, station::Callsign::new("W1AW").unwrap());

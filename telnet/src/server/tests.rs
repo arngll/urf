@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{arrives, bridge};
 use crate::codec::{self, TelnetStream};
-use internet_utils::handler::testing::Station;
+use testkit::stationd::Station;
 use urf::circuit::{Circuit, Close, Received, Terminal, pair};
 use urf::station;
 use urf::station::testing::{id, who};

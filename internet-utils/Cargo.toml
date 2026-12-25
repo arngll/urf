@@ -7,7 +7,7 @@ license.workspace = true
 description = "What the programs that speak the Internet's protocols share: serving, TLS, message headers and lines"
 
 [features]
-test-util = ["dep:messagesd", "dep:tempfile", "dep:userd", "urf/test-util"]
+test-util = []
 
 [lints]
 workspace = true
@@ -20,7 +20,6 @@ kdl.workspace = true
 log.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
-messagesd = { workspace = true, features = ["test-util"], optional = true }
 messagesd-client.workspace = true
 mime_guess.workspace = true
 rcgen.workspace = true
@@ -29,7 +28,6 @@ rustls.workspace = true
 rustls-pki-types.workspace = true
 station-api.workspace = true
 strum.workspace = true
-tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
@@ -38,7 +36,6 @@ tokio-util.workspace = true
 tonic.workspace = true
 urf.workspace = true
 urf-term.workspace = true
-userd = { workspace = true, features = ["test-util"], optional = true }
 userd-client.workspace = true
 winnow.workspace = true
 
@@ -47,6 +44,7 @@ async-trait.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 tempfile.workspace = true
+testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

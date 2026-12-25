@@ -3,7 +3,7 @@
 use tokio::io::AsyncWriteExt;
 
 use internet_utils::handler::Protocol;
-use internet_utils::handler::testing::{Program, Station};
+use testkit::stationd::{Program, Station};
 use urf::packet::double::example::ax25_established;
 use urf::packet::double::{Double, serve_at};
 use urf::station::testing::who;

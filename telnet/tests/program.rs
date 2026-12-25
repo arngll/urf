@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use internet_utils::handler::Protocol;
-use internet_utils::handler::testing::{Program, Station};
+use testkit::stationd::{Program, Station};
 use tokio::io::AsyncWriteExt as _;
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;

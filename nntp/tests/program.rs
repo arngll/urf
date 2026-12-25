@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use internet_utils::handler::Protocol;
-use internet_utils::handler::testing::{Program, Station};
 use messagesd_client::message::Requester;
+use testkit::stationd::{Program, Station};
 use urf::mail::message::testing::{NOW, new_message};
 use urf::mail::message::{Id, Type};
 use urf::station::testing::who;

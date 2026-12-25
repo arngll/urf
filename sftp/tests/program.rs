@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use internet_utils::handler::testing::Station;
 use internet_utils::session::{Caller, Program};
 use russh_sftp::client::SftpSession;
+use testkit::stationd::Station;
 use urf::circuit::{pair, pump};
 use urf::config::services::Attach;
 use urf::mail::message::{New, Type};

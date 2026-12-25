@@ -24,10 +24,10 @@ urf.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
-internet-utils = { workspace = true, features = ["test-util"] }
 jiff.workspace = true
 russh-sftp.workspace = true
 tempfile.workspace = true
+testkit = { workspace = true, features = ["services"] }
 testkit-cargo.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

@@ -8,6 +8,8 @@
 //! packetd processes that a station test starts.
 
 pub mod axinetd;
+#[cfg(feature = "services")]
+pub mod files;
 pub mod jnos2;
 pub mod linbpq;
 pub mod logs;
@@ -16,6 +18,8 @@ pub mod packetd;
 pub mod ports;
 pub mod process;
 pub mod pty;
+#[cfg(feature = "services")]
+pub mod stationd;
 pub mod telnet;
 pub mod wait;
 
