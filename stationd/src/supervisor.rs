@@ -29,7 +29,7 @@ use urf::telemetry::TelemetryConfig;
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(60);
-pub(crate) const STOP: Duration = Duration::from_secs(5);
+pub const STOP: Duration = Duration::from_secs(5);
 const MODEM_STOP: Duration = Duration::from_secs(25);
 
 #[derive(Debug)]

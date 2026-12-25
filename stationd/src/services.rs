@@ -4,6 +4,7 @@ pub(crate) mod beacon;
 pub(crate) mod heard;
 pub(crate) mod mheard;
 pub(crate) mod periodic;
+pub(crate) mod ui_beacon;
 pub(crate) mod wp_housekeeping;
 
 use std::path::PathBuf;
@@ -13,10 +14,11 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use internet_utils::station_socket::Directory;
-use stationd::forwards;
-use stationd::forwards::program::{self, Rfmsgsfwd};
 use urf::monitor::wire::Event;
 use urf::station;
+
+use crate::forward::calls;
+use crate::forward::calls::program::{self, Rfmsgsfwd};
 
 pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,
@@ -49,8 +51,8 @@ fn forward(
             telemetry: &sc.telemetry,
             longest: program::LONGEST,
         });
-        forwards::spawn(
-            forwards::Setup {
+        calls::spawn(
+            calls::Setup {
                 forward: forward.clone(),
                 partners: partners.iter().map(|partner| partner.id).collect(),
                 program: Arc::new(program),
@@ -85,7 +87,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
         log::info!("{running} beacon(s) running");
     }
     if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref()) {
-        crate::mail::ui_beacon::spawn(
+        ui_beacon::spawn(
             beacon,
             station.packet.clone(),
             *my_id,

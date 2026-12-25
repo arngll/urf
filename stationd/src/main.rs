@@ -3,7 +3,6 @@
 //! Design: [session-daemon](/docs/Archive/session-daemon.md)
 
 mod forward;
-mod mail;
 mod router;
 mod services;
 #[cfg(test)]

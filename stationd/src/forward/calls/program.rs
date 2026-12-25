@@ -11,6 +11,8 @@ use futures_util::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
 use internet_utils::station_socket::Directory;
+use stationd::command::{self, Process};
+use stationd::supervisor::STOP;
 use urf::child::terminate;
 use urf::config::MailConfig;
 use urf::packetd::Protocol;
@@ -19,22 +21,20 @@ use urf::stationd::variables;
 use urf::telemetry::TelemetryConfig;
 
 use super::{Ended, Program};
-use crate::command::{self, Process};
-use crate::supervisor::STOP;
 
-pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
+pub(crate) const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
 
-pub struct Settings<'a> {
-    pub path: PathBuf,
-    pub station: station::Id,
-    pub mail: &'a MailConfig,
-    pub directory: Directory,
-    pub packet: Arc<Protocol>,
-    pub telemetry: &'a TelemetryConfig,
-    pub longest: Duration,
+pub(crate) struct Settings<'a> {
+    pub(crate) path: PathBuf,
+    pub(crate) station: station::Id,
+    pub(crate) mail: &'a MailConfig,
+    pub(crate) directory: Directory,
+    pub(crate) packet: Arc<Protocol>,
+    pub(crate) telemetry: &'a TelemetryConfig,
+    pub(crate) longest: Duration,
 }
 
-pub struct Rfmsgsfwd {
+pub(crate) struct Rfmsgsfwd {
     path: PathBuf,
     station: station::Id,
     stanzas: HashMap<station::Id, String>,
@@ -45,7 +45,7 @@ pub struct Rfmsgsfwd {
 }
 
 impl Rfmsgsfwd {
-    pub fn new(settings: Settings<'_>) -> Self {
+    pub(crate) fn new(settings: Settings<'_>) -> Self {
         let Settings { path, station, mail, directory, packet, telemetry, longest } = settings;
         let stanzas = mail
             .forward_remotes

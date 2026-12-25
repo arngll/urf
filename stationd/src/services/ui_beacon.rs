@@ -20,7 +20,7 @@ use urf::config::MailBeaconConfig;
 use urf::mail::message;
 use urf::station;
 
-use crate::services::beacon::{Ui, send};
+use super::beacon::{Ui, send};
 
 /// Format a header beacon payload from recent message headers.
 ///
@@ -111,7 +111,7 @@ async fn run(
     let fbb = station::Id::parse("FBB").expect("FBB is a callsign");
     let mail = station::Id::parse("MAIL").expect("MAIL is a callsign");
     let mut last = message::Id(0);
-    let mut ticks = crate::services::periodic::Ticks::every(config.every, cancel);
+    let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
         let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
         if config.headers {

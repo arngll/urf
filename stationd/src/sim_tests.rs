@@ -431,8 +431,8 @@ async fn station(
         clock: clock.clone(),
         rng: Mutex::new(draws(air.seed, CONNECTS, n + 100)),
     };
-    stationd::forwards::spawn(
-        stationd::forwards::Setup {
+    crate::forward::calls::spawn(
+        crate::forward::calls::Setup {
             forward: forward.clone(),
             partners: HashSet::from([peer]),
             program: Arc::new(program),

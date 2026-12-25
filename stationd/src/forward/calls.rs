@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-pub mod program;
+pub(crate) mod program;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,12 +17,12 @@ use urf::station;
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ended {
+pub(crate) enum Ended {
     OutcomeTold,
     OutcomeUntold,
 }
 
-pub trait Program: Send + Sync {
+pub(crate) trait Program: Send + Sync {
     fn start(
         &self,
         partner: &station::Id,
@@ -30,13 +30,13 @@ pub trait Program: Send + Sync {
     ) -> std::io::Result<BoxFuture<'static, Ended>>;
 }
 
-pub struct Setup {
-    pub forward: Handle,
-    pub partners: HashSet<station::Id>,
-    pub program: Arc<dyn Program>,
+pub(crate) struct Setup {
+    pub(crate) forward: Handle,
+    pub(crate) partners: HashSet<station::Id>,
+    pub(crate) program: Arc<dyn Program>,
 }
 
-pub fn spawn(
+pub(crate) fn spawn(
     setup: Setup,
     arriving: CancellationToken,
     stopping: CancellationToken,

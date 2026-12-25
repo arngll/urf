@@ -16,7 +16,7 @@ us, the BBS session it reaches is a ubbnode process.  All of them ask
    configuration, and builds each transmit (TX) queue.  The **forward
    task** (`messagesd/src/forward.rs`) owns it, and answers the requests
    one at a time.
-2. **stationd** (`stationd/src/forward/`, `stationd/src/forwards.rs`)
+2. **stationd** (`stationd/src/forward/`)
    keeps the timers, and starts `rfmsgsfwd` for each call that `messagesd`
    asks for.
 3. The **state machine** (`urf_forward::session`) is the protocol logic,
@@ -36,7 +36,7 @@ us, the BBS session it reaches is a ubbnode process.  All of them ask
 | Session runner   | `messagesd/client/src/forward/session.rs` |
 | Partners' timers | `stationd/src/forward/timers.rs`          |
 | The periodic requests | `stationd/src/forward/schedule.rs`   |
-| Starting the program for a call | `stationd/src/forwards.rs` |
+| Starting the program for a call | `stationd/src/forward/calls.rs` |
 | Outgoing call and connect script | `rfmsgsfwd/src/session.rs`, `rfmsgsfwd/src/script/` |
 | State machine    | `forward/src/session.rs`                  |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs` |

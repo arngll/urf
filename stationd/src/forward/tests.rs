@@ -9,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
-use stationd::forwards;
 use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::mail::message;
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
@@ -17,6 +16,7 @@ use urf::station;
 use urf::time::Clock;
 use urf::transport::Endpoint;
 
+use super::calls;
 use super::in_process::InProcess;
 use super::schedule;
 
@@ -48,8 +48,8 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
         clock: Clock::fixed(NOW),
         rng: Mutex::new(SeedableRng::seed_from_u64(0)),
     };
-    forwards::spawn(
-        forwards::Setup {
+    calls::spawn(
+        calls::Setup {
             forward: forward.clone(),
             partners: partners.iter().map(|partner| partner.id).collect(),
             program: Arc::new(program),

@@ -9,11 +9,12 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::Handle;
 use rfmsgsfwd::Forward;
-use stationd::forwards::{Ended, Program};
 use urf::config::ForwardRemoteConfig;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::time::Clock;
+
+use super::calls::{Ended, Program};
 
 pub(crate) struct InProcess {
     pub(crate) station: station::Id,

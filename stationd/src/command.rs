@@ -10,9 +10,9 @@ use urf::telemetry::TelemetryConfig;
 
 use crate::station_socket;
 
-pub(crate) type Environment = Vec<(&'static str, String)>;
+pub type Environment = Vec<(&'static str, String)>;
 
-pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> Environment {
+pub fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> bool) -> Environment {
     [
         ("RUST_LOG", Some(&telemetry.log_filter)),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", telemetry.otlp_endpoint.as_ref()),
@@ -23,7 +23,7 @@ pub(crate) fn environment(telemetry: &TelemetryConfig, set: impl Fn(&str) -> boo
     .collect()
 }
 
-pub(crate) fn new(program: &Path, environment: &[(&'static str, String)]) -> Command {
+pub fn new(program: &Path, environment: &[(&'static str, String)]) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"URF_") {
@@ -38,12 +38,12 @@ pub(crate) fn new(program: &Path, environment: &[(&'static str, String)]) -> Com
     command
 }
 
-pub(crate) struct Process {
-    pub(crate) child: Child,
+pub struct Process {
+    pub child: Child,
     _station: DropGuard,
 }
 
-pub(crate) fn spawn(mut command: Command, directory: &Directory) -> std::io::Result<Process> {
+pub fn spawn(mut command: Command, directory: &Directory) -> std::io::Result<Process> {
     let (station, ended) = station_socket::lookup(directory)?;
     urf::stationd::pass(station.into(), command.as_std_mut())?;
     Ok(Process { child: command.spawn()?, _station: ended })
