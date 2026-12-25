@@ -754,6 +754,43 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
 }
 
 #[test]
+fn an_expired_message_that_cannot_be_killed_is_reported_once_and_only_when_it_is_killed() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = message_store::Handle::open(&path, &id("KZ2X")).unwrap();
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
+    hdr.created = ts(1000);
+    store.create_message(hdr, "are you there").unwrap();
+    let config =
+        HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
+    let run = |at: i64| {
+        let result = forwarding.run_housekeeping(&store, &config, ts(at));
+        (result.expired, result.non_delivery_reports)
+    };
+    let reports = || -> Vec<String> {
+        let headers = store.all_headers().unwrap();
+        headers.into_iter().filter(|h| h.dst.names("N7LEM")).map(|h| h.subject).collect()
+    };
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER fail_kill BEFORE UPDATE OF killed ON message_headers \
+             BEGIN SELECT RAISE(ABORT, 'no kill'); END;",
+        )
+        .unwrap();
+
+    assert_eq!(run(100_000), (0, 0));
+    assert_eq!(run(100_100), (0, 0));
+    assert_eq!(reports(), Vec::<String>::new());
+
+    other.execute_batch("DROP TRIGGER fail_kill;").unwrap();
+    assert_eq!(run(100_200), (1, 1));
+    assert_eq!(run(100_300), (0, 0));
+    assert_eq!(reports(), ["NDR: Message /VK2DOT/1 to VK2DOT undelivered"]);
+}
+
+#[test]
 fn run_housekeeping_keeps_young() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
