@@ -375,22 +375,31 @@ async fn a_bulletin_to_sent_is_refused() {
 async fn a_download_is_named_by_its_file_in_the_current_area() {
     use crate::session::mode::didadit::Transfer;
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
-    let sending = |id: u32, name: &str| {
+    let sending = |message: &str, file: &str| {
         vec![
-            Response::Output(format!("Sending {name} over DIDADIT.\n")),
+            Response::Output(format!("Sending {file} over DIDADIT.\n")),
             Response::Transition(Next::Didadit(Transfer::Download {
-                id: message::Id(id),
-                name: name.to_owned(),
+                message: urf::types::message::testing::name(message),
+                file: file.to_owned(),
             })),
         ]
     };
-    assert_eq!(say(&mut ui, "DD 1_Hello.txt").await, sending(2, "1_Hello.txt"));
-    assert_eq!(say(&mut ui, "DD WX/1_Rain.txt").await, sending(1, "1_Rain.txt"));
+    assert_eq!(say(&mut ui, "DD 1_Hello.txt").await, sending("N7LEM/1", "1_Hello.txt"));
+    assert_eq!(say(&mut ui, "DD WX/1_Rain.txt").await, sending("WX/1", "1_Rain.txt"));
     say(&mut ui, "AREA WX").await;
-    assert_eq!(say(&mut ui, "DD 2").await, sending(3, "2_Snow.txt"));
+    assert_eq!(say(&mut ui, "DD 2").await, sending("WX/2", "2_Snow.txt"));
     assert_eq!(say(&mut ui, "DD 3").await, said("No such message.\n"));
     compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
     for file in ["SENT/1_Yes.txt", "/N7LEM/SENT/1_Yes.txt"] {
-        assert_eq!(say(&mut ui, &format!("DD {file}")).await, sending(7, "1_Yes.txt"), "{file}");
+        let sent = sending("N7LEM/SENT/1", "1_Yes.txt");
+        assert_eq!(say(&mut ui, &format!("DD {file}")).await, sent, "{file}");
     }
+}
+
+#[tokio::test]
+async fn asking_for_a_download_does_not_mark_the_message() {
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
+    say(&mut ui, "DD 1_Hello.txt").await;
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 2 messages, 2 new.\n"));
+    assert_eq!(say(&mut ui, "L").await, listing(&[HELLO, LUNCH]));
 }

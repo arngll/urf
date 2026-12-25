@@ -222,32 +222,49 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
+    struct Downloading {
+        _station: crate::test_util::TestStation,
+        messages: messagesd_client::message::Handle,
+        name: message::Name,
+        feed: mpsc::Sender<Bytes>,
+        wire: mpsc::UnboundedReceiver<Vec<u8>>,
+        sending: tokio::task::JoinHandle<Option<Leave>>,
+    }
+
+    struct Received {
+        filename: String,
+        body: Vec<u8>,
+        acknowledgment: Bytes,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Marks {
+        read_at: Option<jiff::Timestamp>,
+        new: usize,
+    }
+
+    const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
+
+    fn downloading() -> Downloading {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let stored = ts
-            .messagesd
-            .messages
-            .create_message(
-                urf::types::message::testing::new_message(
-                    message::Type::Personal,
-                    "VK2DOT",
-                    "N7LEM",
-                    "Notes",
-                    jiff::Timestamp::constant(1_700_000_000, 0),
-                ),
-                "hello over didadit",
-            )
-            .unwrap();
+        let messages = ts.messagesd.messages.clone();
+        let new = urf::types::message::testing::new_message(
+            message::Type::Personal,
+            "VK2DOT",
+            "N7LEM",
+            "Notes",
+            NOW,
+        );
+        messages.create_message(new, "hello over didadit").unwrap();
         let mail = MailHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            messages: ts.messagesd.messages.clone(),
+            clock: urf::types::time::Clock::fixed(NOW),
+            messages: messages.clone(),
             profiles: ts.users.profiles.clone(),
-            forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
+            forward: messagesd::test_util::forward_for(&messages),
             auth: ts.users.auth.clone(),
         };
-        let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
-        let (reader, writer, feed_tx) = urf_term::spawn(
+        let (wire_tx, wire) = mpsc::unbounded_channel();
+        let (reader, writer, feed) = urf_term::spawn(
             urf_term::Config {
                 echo: None,
                 line_ending: urf_term::LineEnding::Cr,
@@ -259,37 +276,80 @@ mod tests {
         let mut tty = urf_term::Tty::new(reader, writer);
         let mut state =
             State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions());
-        let name = format!("{stored}_Notes.txt");
-        let mut mode =
-            DidaditMode::new(mail, Transfer::Download { id: stored, name: name.clone() });
-
+        let name = urf::types::message::testing::name("N7LEM/1");
+        let transfer = Transfer::Download { message: name.clone(), file: "1_Notes.txt".to_owned() };
+        let mut mode = DidaditMode::new(mail, transfer);
         let sending = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
+        Downloading { _station: ts, messages, name, feed, wire, sending }
+    }
 
-        let mut receiver = DidaditSession::new_receiver();
-        receiver.on_connected();
-        let (done, got) = loop {
-            let mut finished = None;
-            for action in receiver.drain_actions() {
-                match action {
-                    Action::Send(bytes) => feed_tx.send(Bytes::from(bytes)).await.unwrap(),
-                    Action::TransferComplete { filename, body, .. } => {
-                        finished = Some((filename, body));
+    impl Downloading {
+        async fn receive(&mut self) -> Received {
+            let mut receiver = DidaditSession::new_receiver();
+            receiver.on_connected();
+            loop {
+                let mut answer = Vec::new();
+                let mut file = None;
+                for action in receiver.drain_actions() {
+                    match action {
+                        Action::Send(bytes) => answer.extend(bytes),
+                        Action::TransferComplete { filename, body, .. } => {
+                            file = Some((filename, body));
+                        }
+                        other => panic!("the receiver was asked {other:?}"),
                     }
-                    other => panic!("the receiver was asked {other:?}"),
                 }
+                let answer = Bytes::from(answer);
+                if let Some((filename, body)) = file {
+                    return Received { filename, body, acknowledgment: answer };
+                }
+                if !answer.is_empty() {
+                    self.feed.send(answer).await.unwrap();
+                }
+                let bytes =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), self.wire.recv())
+                        .await
+                        .expect("the sender went quiet")
+                        .expect("the sender hung up");
+                receiver.receive_bytes(&bytes);
             }
-            if let Some(finished) = finished {
-                break finished;
-            }
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), wire_rx.recv())
-                .await
-                .expect("the sender went quiet")
-                .expect("the sender hung up");
-            receiver.receive_bytes(&bytes);
-        };
+        }
+    }
 
-        assert_eq!(done, name);
-        assert_eq!(got, b"hello over didadit");
-        assert_eq!(sending.await.unwrap(), Some(Leave::Back));
+    fn marks(messages: &messagesd_client::message::Handle, name: &message::Name) -> Marks {
+        let requester = Requester::User(*id("N7LEM").operator());
+        let header = messages.get_named(name, requester).unwrap().unwrap();
+        let scope = messagesd_client::message::Scope { requester, killed: false };
+        let new = messages.select(&message::Selection::New, &scope).unwrap();
+        Marks { read_at: header.read_at, new: new.len() }
+    }
+
+    #[tokio::test]
+    async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
+        let mut download = downloading();
+        let received = download.receive().await;
+        assert_eq!(received.filename, "1_Notes.txt");
+        assert_eq!(received.body, b"hello over didadit");
+        download.feed.send(received.acknowledgment).await.unwrap();
+        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+    }
+
+    #[tokio::test]
+    async fn a_download_is_marked_read_and_seen_when_the_receiver_has_acknowledged_it() {
+        let mut download = downloading();
+        let received = download.receive().await;
+        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: None, new: 1 });
+        download.feed.send(received.acknowledgment).await.unwrap();
+        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: Some(NOW), new: 0 });
+    }
+
+    #[tokio::test]
+    async fn a_download_cut_off_before_it_is_acknowledged_marks_nothing() {
+        let mut download = downloading();
+        download.receive().await;
+        drop(download.feed);
+        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+        assert_eq!(marks(&download.messages, &download.name), Marks { read_at: None, new: 1 });
     }
 }
