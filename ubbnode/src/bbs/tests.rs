@@ -66,11 +66,30 @@ async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
 }
 
 async fn say_as(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
-    ui.process_line(line, &mut session_of(caller, Proven::Nothing)).await
+    say_in(ui, &mut session_of(caller, Proven::Nothing), line).await
+}
+
+async fn say_in(ui: &mut TextUi, state: &mut State, line: &str) -> Vec<Response> {
+    let responses = ui.process_line(line, state).await;
+    if !responses.iter().any(|response| matches!(response, Response::Message(..))) {
+        return responses;
+    }
+    let mut all = String::new();
+    for response in responses {
+        match response {
+            Response::Message(name, text) => {
+                all.push_str(&text);
+                ui.shown(&name, state).await;
+            }
+            Response::Output(text) => all.push_str(&text),
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+    said(&all)
 }
 
 async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
-    ui.process_line(line, &mut session_of(caller, Proven::Sysop)).await
+    say_in(ui, &mut session_of(caller, Proven::Sysop), line).await
 }
 
 fn session_of(caller: &str, proven: Proven) -> State {
@@ -382,6 +401,37 @@ async fn read_and_kill_by_selection() {
     let [Response::Output(text)] = &killed[..] else { panic!("{killed:?}") };
     assert_eq!(text, "Message /N7LEM/2 killed.\nMessage /N7LEM/3 killed.\n");
     assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
+}
+
+#[tokio::test]
+async fn read_gives_each_message_by_itself_and_marks_none_until_it_is_shown() {
+    let mut ui = make_text_ui();
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "One", "a").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Two", "b").await;
+    say(&mut ui, "K 1").await;
+    compose(&mut ui, "/N7LEM/SENT/3", "N7LEM", "Three", "c").await;
+    let mut state = session_of("N7LEM", Proven::Nothing);
+
+    let read = ui.process_line("R 1 2 3 4", &mut state).await;
+    let [
+        Response::Output(killed),
+        Response::Message(second, two),
+        Response::Message(third, three),
+        Response::Output(absent),
+    ] = &read[..]
+    else {
+        panic!("{read:?}")
+    };
+    assert_eq!(killed, "Message /N7LEM/1 has been killed.\n");
+    assert_eq!((second.to_string(), third.to_string()), ("/N7LEM/2".into(), "/N7LEM/3".into()));
+    assert!(two.contains("Subject: Two\n") && !two.contains("Three"), "{two}");
+    assert!(three.contains("Subject: Three\n"), "{three}");
+    assert_eq!(absent, "Message not found.\n");
+
+    let area = async |ui: &mut TextUi| say(ui, "AREA").await;
+    assert_eq!(area(&mut ui).await, said("Area /N7LEM: 2 messages, 2 new.\n"));
+    ui.shown(second, &state).await;
+    assert_eq!(area(&mut ui).await, said("Area /N7LEM: 2 messages, 1 new.\n"));
 }
 
 #[tokio::test]

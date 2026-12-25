@@ -43,8 +43,12 @@ async fn new_in(bbs: &Bbs, area: &str) -> Vec<String> {
 }
 
 async fn read(bbs: &Bbs, text: &str) -> store::MessageContent {
-    match bbs.read(&name(text), user(bbs.user().as_str())).await.unwrap() {
-        Read::Message(content) => *content,
+    let requester = user(bbs.user().as_str());
+    match bbs.read(&name(text), requester).await.unwrap() {
+        Read::Message(content) => {
+            bbs.mark_shown(&name(text), requester).await;
+            *content
+        }
         refused => panic!("{text}: {refused:?}"),
     }
 }

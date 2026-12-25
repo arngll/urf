@@ -291,6 +291,7 @@ mod tests {
         delivered: Arc<AtomicU64>,
         partial_line: Arc<AtomicU64>,
         echo: Arc<Mutex<Option<EchoPolicy>>>,
+        gone: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Parent {
@@ -325,7 +326,7 @@ mod tests {
 
         async fn drain(&mut self, written: u64) -> Result<(), Error> {
             self.asked.lock().unwrap().push(format!("drain {written}"));
-            Ok(())
+            if self.gone.load(Ordering::Relaxed) { Err(Error::Disconnected) } else { Ok(()) }
         }
 
         async fn echo(&mut self) -> Result<Option<EchoPolicy>, Error> {
@@ -380,6 +381,23 @@ mod tests {
         assert_eq!(parent.asked(), ["Mode(Raw) after 8", "drain 8"]);
         drop(caller);
         assert_eq!(tty.read_raw_bytes(&mut buf).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn a_flush_fails_when_the_parent_does_not_say_the_output_has_gone() {
+        let (_caller, parent, mut tty) = session(Mode::Cooked);
+        tty.send("one\n").await.unwrap();
+        assert_eq!(tty.flush().await, Ok(()));
+        parent.gone.store(true, Ordering::Relaxed);
+        assert_eq!(tty.flush().await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn a_flush_fails_once_a_write_to_the_parent_has() {
+        let (caller, _parent, mut tty) = session(Mode::Cooked);
+        drop(caller);
+        tty.send("one\n").await.unwrap();
+        assert_eq!(tty.flush().await, Err(Error::Disconnected));
     }
 
     #[tokio::test]
