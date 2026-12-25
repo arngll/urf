@@ -13,7 +13,7 @@ use crate::handle::Handle;
 
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
-pub(crate) fn spawn(gps: AprsGps, handle: Handle, cancel: CancellationToken) -> JoinHandle<()> {
+pub(crate) fn spawn(gps: &AprsGps, handle: Handle, cancel: CancellationToken) -> JoinHandle<()> {
     let address = format!("{}:{}", gps.host, gps.port);
     let silence = Duration::from_secs(gps.smart.fast_rate.into());
     tokio::spawn(async move {
@@ -124,7 +124,7 @@ mod tests {
             smart: SmartBeaconConfig { fast_rate: 90, ..SmartBeaconConfig::default() },
         };
         let (tx, mut commands) = tokio::sync::mpsc::channel(4);
-        super::spawn(gps, Handle::new(tx, None), CancellationToken::new());
+        super::spawn(&gps, Handle::new(tx, None), CancellationToken::new());
         let (mut silent, _) = listener.accept().await.unwrap();
         let start = Instant::now();
         silent.write_all(FIX).await.unwrap();
