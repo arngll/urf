@@ -3,6 +3,9 @@
     "aprsd/client/src/lib.rs",
     "aprsd/client/src/wire.rs"
   ],
+  "chatd-client": [
+    "chatd/client/src/convers.rs"
+  ],
   "messagesd": [
     "messagesd/src/**"
   ],
@@ -45,7 +48,6 @@
     "urf/src/monitor.rs",
     "urf/src/monitor/testing.rs",
     "urf/src/circuit.rs",
-    "urf/src/convers.rs",
     "urf/src/geo.rs",
     "urf/src/stationd/heard.rs",
     "urf/src/store/**"

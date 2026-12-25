@@ -11,8 +11,7 @@ use std::fmt::Write as _;
 use chatd_client::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
-use chatd_client::convers::{Channel, REVISION};
-use urf::convers::Name;
+use chatd_client::convers::{Channel, Name, REVISION};
 use urf::station;
 use urf_term::Tty;
 

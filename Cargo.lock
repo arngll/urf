@@ -7458,6 +7458,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "camino",
+ "chatd-client",
  "jiff",
  "kdl",
  "lexopt",

@@ -315,8 +315,9 @@ What the programs share is in libraries, each with one subject:
 - `urf-config` has the station's configuration: its types, its parser
   and its schema, and what follows from it for other parts of the
   station, such as which service each address reaches and the identity
-  that stationd gives packetd.  It depends on `urf`, and `urf` does not
-  depend on it.
+  that stationd gives packetd.  It depends on `urf`, on `urf-mail` for
+  the types of mail and on `chatd-client` for the name of a CONVERS
+  host, and none of them depends on it.
 - `urf-mail` has what the programs that handle mail share: the types of
   a message, e-mail addresses, a delivery and its attachments,
   hierarchical addresses, the names of the files that messages are

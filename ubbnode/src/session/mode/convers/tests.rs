@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use chatd_client::conference::{Attributes, Conference as Which, Event, Kind, Member, Node, Topic};
-use chatd_client::convers::Channel;
+use chatd_client::convers::{Channel, Name};
 use chatd_client::test_util::Asked;
-use urf::convers::Name;
 use urf::station;
 
 use super::{Conference, ConversCommands, ConversMode, Entry, command};

@@ -70,7 +70,7 @@ def complete_trees:
    "urf/src/monitor.rs",
    "urf/src/monitor/testing.rs",
    "urf/src/circuit.rs",
-   "urf/src/convers.rs",
+   "chatd/client/src/convers.rs",
    "mail/src/message.rs",
    "mail/src/message/area.rs",
    "mail/src/message/properties.rs",

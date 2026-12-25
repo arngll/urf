@@ -16,6 +16,7 @@ test-util = ["urf/test-util"]
 anyhow.workspace = true
 argon2.workspace = true
 camino.workspace = true
+chatd-client.workspace = true
 jiff.workspace = true
 kdl.workspace = true
 lexopt.workspace = true

@@ -12,8 +12,7 @@ use std::collections::BTreeMap;
 use super::protocol::{Change, Host};
 use crate::hub::ClientId;
 use chatd_client::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
-use chatd_client::convers::{Channel, REVISION};
-use urf::convers::Name;
+use chatd_client::convers::{Channel, Name, REVISION};
 use urf::time::Clock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

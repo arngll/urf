@@ -7,7 +7,7 @@
 //!
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
 //!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
-//!   [`geo`], [`convers`]: the domain's types.
+//!   [`geo`]: the domain's types.
 //! - [`kdl`], [`kiss`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, KISS framing,
 //!   serving and dialing a tonic service, the session interface's terms,
@@ -29,7 +29,6 @@
 pub mod arngll;
 pub mod arp;
 pub mod ax25;
-pub mod convers;
 #[cfg(feature = "packet-api")]
 pub mod duration;
 pub mod geo;

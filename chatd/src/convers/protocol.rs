@@ -14,8 +14,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, rest, take_till};
 
-use chatd_client::convers::Channel;
-use urf::convers::Name;
+use chatd_client::convers::{Channel, Name};
 
 /// The two bytes that mark a line as a host's, not a user's.
 pub(crate) const MARK: [u8; 2] = [0xFF, 0x80];

@@ -27,7 +27,7 @@ use crate::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
-use urf::convers::{Name, NotAName};
+use chatd_client::convers::{Name, NotAName};
 use urf::netrom;
 use urf::packet::identity;
 use urf::port;
