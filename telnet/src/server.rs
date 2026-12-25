@@ -19,7 +19,7 @@ use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::config::listener;
 use urf::station;
 use urf::transport::Protocol;
-use userd_client::auth::{AuthService, Refused, Role};
+use userd_client::auth::{AuthService, Refused};
 use userd_client::{Unanswered, unless_answered};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -174,7 +174,7 @@ where
             return Ok((user, true));
         }
         let account = unless_answered(user, auth.describe(&operator)).await?;
-        if !account.has_password && !account.roles.contains(&Role::Sysop) {
+        if !account.has_password && !account.is_sysop() {
             return Ok((user, false));
         }
         telnet.write_raw(PASSWORD_PROMPT).await?;

@@ -22,6 +22,7 @@ pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::wire::Event;
+use userd_client::unless_answered;
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
@@ -183,8 +184,9 @@ impl TextUi {
     /// Handle the PASSWORD command, with which the caller proves who they
     /// are.
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
-        match self.auth.srp_challenge(session.id.operator()).await {
-            Some(challenge) => {
+        let id = session.id;
+        match unless_answered(id, self.auth.challenge(id.operator())).await {
+            Ok(Some(challenge)) => {
                 let line = format!(
                     "SRP {} {}\n",
                     hex::encode(&challenge.salt),
@@ -193,9 +195,8 @@ impl TextUi {
                 self.collect = Some(challenge.token);
                 vec![Response::Output(line)]
             }
-            None => {
-                vec![Response::Output(format!("{} has nothing to prove with\n", session.id))]
-            }
+            Ok(None) => vec![Response::Output(format!("{id} has nothing to prove with\n"))],
+            Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
         }
     }
 
@@ -230,7 +231,15 @@ impl TextUi {
             .split_once(' ')
             .and_then(|(a_pub, m1)| Some((hex::decode(a_pub).ok()?, hex::decode(m1).ok()?)));
         let proven = match offered {
-            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1).await,
+            Some((a_pub, m1)) => {
+                let checked = self.auth.check_proof(token, &a_pub, &m1);
+                match unless_answered(session.id, checked).await {
+                    Ok(proven) => proven,
+                    Err(unanswered) => {
+                        return vec![Response::Output(format!("{unanswered}\n"))];
+                    }
+                }
+            }
             None => None,
         };
         let Some(proven) = proven else {

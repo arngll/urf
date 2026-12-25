@@ -16,6 +16,7 @@ use urf::stationd::lookup::Service;
 use urf::transport::Called;
 use urf::transport::Protocol;
 use userd_client::sessions::{Number, Sessions};
+use userd_client::unless_answered;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -100,7 +101,10 @@ impl Caller {
         if !self.authenticated {
             return Proven::Nothing;
         }
-        if auth.is_sysop(self.id.operator()).await { Proven::Sysop } else { Proven::Callsign }
+        match unless_answered(self.id, auth.describe(self.id.operator())).await {
+            Ok(account) if account.is_sysop() => Proven::Sysop,
+            Ok(_) | Err(_) => Proven::Callsign,
+        }
     }
 }
 

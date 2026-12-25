@@ -20,6 +20,6 @@ pub async fn unless_answered<T>(
         Ok(Err(e)) => e.to_string(),
         Err(_) => format!("userd did not answer within {USERD_ANSWERS:?}"),
     };
-    log::warn!("{} is turned away: {why}", caller.into());
+    log::warn!("{} cannot be checked: {why}", caller.into());
     Err(Unanswered)
 }

@@ -207,11 +207,15 @@ shows them.
 stationd holds the socket on which `userd` listens, so a request made
 while `userd` restarts waits until the new one takes it.  The client
 waits 30 seconds for a reply.  After that, or if there is nothing at the
-socket, the request has failed.  stationd's router, `telnet` and `ssh` do
-not wait that long, since the caller is waiting too.  They allow five
-seconds to learn whether a caller is barred, and `telnet` and `ssh` allow
-the same for what they ask while the caller logs in
+socket, the request has failed.  A program does not wait that long while a
+caller waits for it to find out who they are.  It passes its question to
+`userd_client::unless_answered`, which allows five seconds, writes one
+warning that names the caller and the reason, and has the words to tell
+the caller
 ([session-manager](../../stationd/design/session-manager.md), 4.1.2).
+stationd's router, `telnet` and `ssh` do so, and so does `ubbnode` when a
+session starts and for the node's `PASSWORD` command.  Every other request
+has the 30 seconds.
 
 A login fails if `userd` cannot be asked, and the client library reports
 that separately from a wrong password (`auth::Refused`).  Nothing is
@@ -222,7 +226,10 @@ protocols and FTP send the reply for a service that is not available and
 close the connection
 ([handlers](../../stationd/design/handlers.md)).  Telnet says that the
 station cannot check who the caller is right now and to call again later,
-and hangs up.  The log gives the reason in every case.
+and hangs up.  The node's `PASSWORD` command says the same, whether it was
+the challenge or the check of the proof that did not come, and the session
+goes on with the caller as unproved as before.  The log gives the reason
+in every case.
 
 SSH is the exception: it refuses the password, or the key, as it refuses
 a wrong one.  SSH answers a proof only with success or failure.  A
@@ -236,8 +243,9 @@ word.
 Nobody gets in unproved because `userd` did not say whether they have to
 prove anything.  Telnet asks once whether the callsign has a password or
 is sysop, before it asks for the password, and turns the caller away if
-there is no answer.  Elsewhere a user about whom `userd` does not answer
-is taken not to be sysop.  A program that asked for a user's account, a
+there is no answer.  `ubbnode` asks whether a caller who has proved their
+callsign is sysop, and starts the session without the sysop's rights if
+there is no answer.  A program that asked for a user's account, a
 profile, the flags, the keys or the White Pages gets an error, reported in
 the same way as an error in a store.  The flags say who is barred, so a
 caller who arrives while `userd` cannot answer is turned away.  The caller

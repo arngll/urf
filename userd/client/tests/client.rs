@@ -68,12 +68,12 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
     auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
 
-    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
+    let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, proved) = answer(&challenge, "hunter2");
-    let proven = auth.finish_srp(challenge.token, &a_pub, &m1).await.unwrap();
+    let proven = auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap().unwrap();
     proved.verify_server(&proven.server_proof).unwrap();
     assert!(proven.sysop);
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
+    assert_eq!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap(), None);
 
     let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, proved) = answer(&challenge, "hunter2");
@@ -81,10 +81,10 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     proved.verify_server(&keyed.server_proof).unwrap();
     assert_eq!(keyed.session_key, proved.session_key());
 
-    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
+    let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter3");
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
-    assert_eq!(auth.srp_challenge(&who("W1AW")).await, None);
+    assert_eq!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap(), None);
+    assert_eq!(auth.challenge(&who("W1AW")).await.unwrap(), None);
 }
 
 #[test]
@@ -192,9 +192,9 @@ async fn nobody_gets_in(client: &Client) {
     let asked = Instant::now();
     let auth = &client.auth;
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Unavailable));
-    assert_eq!(auth.srp_challenge(&who("K1ABC")).await, None);
     assert!(!auth.is_sysop(&who("K1ABC")).await);
     let refused = [
+        auth.challenge(&who("K1ABC")).await.map(drop),
         auth.describe(&who("K1ABC")).await.map(drop),
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),
@@ -236,15 +236,16 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
 
     let first = listening(listener.try_clone().unwrap(), dir.path());
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
+    let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
     drop(first);
     let _second = listening(listener, dir.path());
 
-    assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
+    let checked = auth.check_proof(challenge.token, &a_pub, &m1).await;
+    assert!(!matches!(checked, Ok(Some(_))), "{checked:?}");
     let _ = auth.describe(&who("K1ABC")).await;
-    let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
+    let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
-    assert!(auth.finish_srp(challenge.token, &a_pub, &m1).await.is_some());
+    assert!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap().is_some());
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
 }

@@ -68,6 +68,12 @@ pub struct Account {
     pub flags: Flags,
 }
 
+impl Account {
+    pub fn is_sysop(&self) -> bool {
+        self.roles.contains(&Role::Sysop)
+    }
+}
+
 #[derive(Clone)]
 pub struct AuthService {
     calls: Calls,
@@ -150,15 +156,8 @@ impl AuthService {
                 log::warn!("asking whether {operator} is sysop: {e}");
                 false
             },
-            |account| account.roles.contains(&Role::Sysop),
+            |account| account.is_sysop(),
         )
-    }
-
-    pub async fn srp_challenge(&self, operator: &station::Callsign) -> Option<Challenge> {
-        self.challenge(operator).await.unwrap_or_else(|e| {
-            log::warn!("SRP challenge for {operator}: {e}");
-            None
-        })
     }
 
     pub async fn challenge(
@@ -184,13 +183,6 @@ impl AuthService {
     ) -> Result<Option<Proven>, StoreError> {
         let proven = self.prove(wire::proof(token, a_pub, m1)).await?;
         proven.map(wire::read_proven).transpose().map_err(|malformed| wire::unreadable(&malformed))
-    }
-
-    pub async fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        self.check_proof(token, a_pub, m1).await.unwrap_or_else(|e| {
-            log::warn!("checking an SRP proof: {e}");
-            None
-        })
     }
 
     pub async fn finish_srp_keyed(
