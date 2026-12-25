@@ -5,8 +5,8 @@ use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
 use urf::store::StoreError;
-use urf::types::station;
-use urf::types::user::{Change, Known, Profile, Query};
+use urf::types::user::{Change, Known, Profile, Query, Said};
+use urf::types::{message, station};
 use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 
@@ -90,6 +90,13 @@ impl Handle {
             .map(wire::read_known)
             .transpose()
             .map_err(|malformed| wire::unreadable(&malformed))
+    }
+
+    pub fn home_bbs(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Option<Said<message::At>>, StoreError> {
+        Ok(self.known(operator)?.and_then(|known| known.homebbs))
     }
 
     pub fn known_by(&self, query: &Query) -> Result<Vec<Known>, StoreError> {

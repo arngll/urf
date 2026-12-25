@@ -175,7 +175,8 @@ no gateway, with a reason of its own.
 
 `Profiles` gains a request that changes the fields of a profile that are
 given and leaves the rest: the name, the home BBS, the location, the
-postal code and the page length.  `userd` makes
+postal code, the page length and whether the user wants terse prompts
+(the sysop's page sets the last two).  `userd` makes
 the profile if there is none, and offers the same change to the White
 Pages as something the user said, in the same transaction, with its own
 clock.  The two tables are in one database file, so this can be one

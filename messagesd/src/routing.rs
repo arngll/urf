@@ -154,7 +154,7 @@ impl Routes {
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
         let Some(profiles) = profiles else { return Ok(taken) };
-        let home = profiles.known(&to_call)?.and_then(|known| known.homebbs);
+        let home = profiles.home_bbs(&to_call)?;
         let area = home.and_then(|home| Address::of_message(&home.value, self.continents));
         let Some(area) = area else { return Ok(taken) };
         Ok(self.decide(msg.msg_type, to, Some(&area), history))

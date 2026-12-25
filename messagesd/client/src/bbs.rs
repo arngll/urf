@@ -105,9 +105,7 @@ impl Bbs {
         else {
             return Ok((dst, None));
         };
-        let Some(home) = self.known(&call)?.and_then(|known| known.homebbs) else {
-            return Ok((dst, None));
-        };
+        let Some(home) = self.profiles.home_bbs(&call)? else { return Ok((dst, None)) };
         let placed = Placed { at: home.value, from: home.source };
         let to = to.clone();
         Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
