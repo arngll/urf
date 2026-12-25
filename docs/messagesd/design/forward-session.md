@@ -96,6 +96,9 @@ The forward task responds to the commands in
 - `PlaceCalls`: stationd asks for the calls to place, and gets each as
   it is wanted (see below).
 - `TxQueue`: give a session the messages waiting for its partner.
+- `StopForwarding`: call no partner from now on.  stationd sends it as
+  the station shuts down.  Messages are still routed and queued, and a
+  session that has begun goes on.
 - `Reached`, `SessionEnded`: what a session reports back.
 - `Offer`, `Partners`, `Partner`: what the BBS and the
   admin pages ask about partners.
@@ -132,6 +135,12 @@ nothing has asked to place calls, or a reply takes more than ten
 seconds, the call has failed and the messages stay queued.  When
 `messagesd` restarts the stream ends, and stationd asks again after five
 seconds.  If two programs ask, the calls go to the one that asked last.
+
+`StopForwarding` ends that stream and is not undone while `messagesd`
+runs.  After it, a partner's queue is run without a call being asked for,
+`FWD <partner> NOW` is told that the call failed, and a program that asks
+for the calls to place gets a stream that ends at once
+([messages](messages.md)).
 
 ### Session Startup
 
@@ -175,10 +184,10 @@ itself.  Every method reports a failure.
 
 `receive_message(delivery)`, `route_pending()`, `confirm_sent(msg_id,
 remote)`, `run_housekeeping()`, `run_queue(remote)`, `place_calls()`,
-`reached(remote)`, `session_ended(remote, destinations, outcome)` and
-`offer(remote)` each send the command of that name.  A station is a
-partner (`is_partner(remote)`) if it has an offer.  The rest return
-more:
+`stop_forwarding()`, `reached(remote)`, `session_ended(remote,
+destinations, outcome)` and `offer(remote)` each send the command of that
+name.  A station is a partner (`is_partner(remote)`) if it has an offer.
+The rest return more:
 
 - `dispositions(proposals)`: a BID the store knows is declined, and one
   it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
