@@ -314,18 +314,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn leaving_the_bbs_says_73_de_ubb() {
-        let mut mode = make_bbs_mode();
+    async fn leaving_the_bbs_says_73_de_and_the_stations_id() {
+        let mut mode = LineMode::new(TestBbs::new().ui("KZ2X"));
         let mut io = MockIo::with_input(vec!["B"]);
-        let mut state = test_state();
+        let mut state =
+            State::new(id("KZ2X"), Proven::Nothing, id("N7LEM-1"), userd::test_util::sessions());
 
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(
             io.take_output().await,
             [
-                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
-                "N7LEM BBS> ",
-                "73 de ubb\n"
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, KZ2X.\n0 messages, 0 new for you.\n",
+                "KZ2X BBS> ",
+                "73 de N7LEM-1\n"
             ]
         );
     }

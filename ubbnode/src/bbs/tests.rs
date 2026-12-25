@@ -209,6 +209,12 @@ async fn bye_and_quit_disconnect() {
 }
 
 #[tokio::test]
+async fn version_names_the_program() {
+    let mut ui = make_text_ui();
+    assert_eq!(say(&mut ui, "V").await, said(&format!("ubbnode {}\n", env!("CARGO_PKG_VERSION"))));
+}
+
+#[tokio::test]
 async fn slash_b_goes_back() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "/B").await, vec![Response::Back]);
