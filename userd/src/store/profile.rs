@@ -590,6 +590,35 @@ mod tests {
         assert_eq!(store.known_by(&Query::Zip("99999".into())).unwrap(), []);
     }
 
+    fn found(query: &Query) -> Vec<String> {
+        let store = open_memory();
+        profiled(&store, "K1ABC", "Ann", "W1AW.CT.USA");
+        profiled(&store, "N7LEM", "Hiram", "W%.CT.US%");
+        heard(&store, "VK2DOT", "Dot", "W_AW.CT.US_");
+        heard(&store, "W1XYZ", "Xavier", "W\\AW.CT.US\\");
+        let known = store.known_by(query).unwrap();
+        known.into_iter().map(|known| known.call.to_string()).collect()
+    }
+
+    #[test]
+    fn a_percent_sign_an_underscore_or_a_backslash_in_a_home_bbs_matches_itself() {
+        let at = |homebbs: &str| found(&Query::HomeBbs(message::At::new(homebbs).unwrap()));
+        assert_eq!(at("W%"), ["N7LEM"]);
+        assert_eq!(at("W_AW"), ["VK2DOT"]);
+        assert_eq!(at("W\\AW"), ["W1XYZ"]);
+        assert_eq!(at("W1AW"), ["K1ABC"]);
+    }
+
+    #[test]
+    fn a_percent_sign_an_underscore_or_a_backslash_in_an_area_matches_itself() {
+        let area = |area: &str| found(&Query::Area(area.to_owned()));
+        assert_eq!(area("us%"), ["N7LEM"]);
+        assert_eq!(area("US_"), ["VK2DOT"]);
+        assert_eq!(area("US\\"), ["W1XYZ"]);
+        assert_eq!(area("USA"), ["K1ABC"]);
+        assert_eq!(area("%"), [""; 0]);
+    }
+
     #[test]
     fn a_callsign_has_the_answer_that_the_search_for_its_home_bbs_gives_it() {
         let store = directory();
