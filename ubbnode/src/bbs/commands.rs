@@ -29,8 +29,9 @@ use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::message::{
-    Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
+    Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
 };
+use urf::store::StoreError;
 use urf::types::message;
 use urf::types::message::sequence;
 use urf::types::message::{Selection, TypedArea};
@@ -280,7 +281,7 @@ fn current(what: &str, value: &str) -> Evaluated {
     }
 }
 
-pub(super) fn store_error(e: &urf::store::StoreError) -> Diagnostic {
+pub(super) fn store_error(e: &StoreError) -> Diagnostic {
     log::error!("BBS store error: {e}");
     Diagnostic::Malformed {
         verb: "BBS".to_owned(),
@@ -627,18 +628,22 @@ fn download(
     let Some(name) = filed(bbs, current, file) else {
         return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
-    match bbs.read(&name, requester).map_err(|e| store_error(&e))? {
-        Read::Message(content) => {
-            let id = content.header.id;
-            let name = urf::mail::file::name(content.name.number, &content.header);
-            Ok(Evaluated {
-                value: Some(Value::Text(format!("Sending {name} over DIDADIT.\n"))),
-                control: Control::Transition(Next::Didadit(Transfer::Download { id, name })),
-            })
+    let header = match bbs.mail.messages.get_named(&name, requester) {
+        Ok(Some(header)) => header,
+        Ok(None) => return Ok(Evaluated::text("No such message.\n".to_owned())),
+        Err(StoreError::NotYours(_)) => {
+            return Ok(Evaluated::text("That message is not yours.\n".to_owned()));
         }
-        Read::NotFound => Ok(Evaluated::text("No such message.\n".to_owned())),
-        Read::NotYours => Ok(Evaluated::text("That message is not yours.\n".to_owned())),
-    }
+        Err(e) => return Err(store_error(&e)),
+    };
+    let file = urf::mail::file::name(name.number, &header);
+    Ok(Evaluated {
+        value: Some(Value::Text(format!("Sending {file} over DIDADIT.\n"))),
+        control: Control::Transition(Next::Didadit(Box::new(Transfer::Download {
+            message: name,
+            file,
+        }))),
+    })
 }
 
 impl BbsCommands {
@@ -785,7 +790,7 @@ impl BbsCommands {
             Self::Download { file } => download(bbs, here, &file, requester),
             Self::Upload => Ok(Evaluated {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
-                control: Control::Transition(Next::Didadit(Transfer::Upload)),
+                control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),
             }),
         }
     }

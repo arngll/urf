@@ -17,7 +17,7 @@ use urf_term::Tty;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Transfer {
-    Download { id: message::Id, name: String },
+    Download { message: message::Name, file: String },
     Upload,
 }
 
@@ -69,18 +69,22 @@ impl DidaditMode {
 
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
         match self.transfer.clone() {
-            Transfer::Download { id, name } => {
+            Transfer::Download { message, file } => {
                 let operator = state.id.operator();
                 let requester = Requester::logged_in(*operator, state.proven.sysop());
-                let body = self.mail.messages.read_body(id, requester)?.into_bytes();
-                let info = InfoFields::for_body(name.clone(), &body, None)
+                let body = self.mail.messages.read_body(message.clone(), requester)?.into_bytes();
+                let info = InfoFields::for_body(file.clone(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);
                 session.on_connected();
                 let Action::SendComplete = exchange(&mut session, tty, state).await? else {
                     return Err(Failed::Protocol("the receiver sent data".into()));
                 };
-                Ok(format!("sent {name}"))
+                let now = self.mail.clock.now();
+                if let Err(e) = self.mail.messages.mark_shown(&message, now, requester) {
+                    warn!("marking message {message} read by {operator}: {e}");
+                }
+                Ok(format!("sent {file}"))
             }
             Transfer::Upload => {
                 let mut session = DidaditSession::new_receiver();

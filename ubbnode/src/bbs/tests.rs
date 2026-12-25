@@ -800,7 +800,7 @@ async fn dd_and_ddu_hand_the_session_to_didadit() {
         say(&mut ui, "DDU").await,
         vec![
             Response::Output("Send your file over DIDADIT.\n".to_owned()),
-            Response::Transition(Next::Didadit(Transfer::Upload)),
+            Response::Transition(Next::Didadit(Box::new(Transfer::Upload))),
         ]
     );
     assert_eq!(say(&mut ui, "DD").await, said("*** Usage: DD file\n"));

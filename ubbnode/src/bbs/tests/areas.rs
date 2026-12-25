@@ -378,10 +378,10 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
     let sending = |message: &str, file: &str| {
         vec![
             Response::Output(format!("Sending {file} over DIDADIT.\n")),
-            Response::Transition(Next::Didadit(Transfer::Download {
+            Response::Transition(Next::Didadit(Box::new(Transfer::Download {
                 message: urf::types::message::testing::name(message),
                 file: file.to_owned(),
-            })),
+            }))),
         ]
     };
     assert_eq!(say(&mut ui, "DD 1_Hello.txt").await, sending("N7LEM/1", "1_Hello.txt"));

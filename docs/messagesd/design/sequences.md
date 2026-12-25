@@ -39,12 +39,14 @@ that a user's sequence could not.
 `seen` is the sequence the station keeps for a user in each area: the
 messages of that area the user has read.  A message joins it when an
 interface has shown the user its body, and the interface says so, because
-only it knows that it did.  It joins in the area the user read it in and
-in no other.  A message a user sends joins it as well, in every area the
-message is in except the user's own: its author has seen it.  Mail to
-oneself is therefore seen in one's sent area, and is new in one's own area
-like any other mail that arrives there.  A user may also mark `seen` as
-any other sequence.
+only it knows that it did.  `DD`, which sends a message as a file over
+DIDADIT, has shown it when the receiver has acknowledged the whole file,
+and a transfer that fails marks nothing.  A message joins `seen` in the area
+the user read it in and in no other.  A message a user sends joins it as
+well, in every area the message is in except the user's own: its author
+has seen it.  Mail to oneself is therefore seen in one's sent area, and is
+new in one's own area like any other mail that arrives there.  A user may
+also mark `seen` as any other sequence.
 
 What is new to a user is the negation of `seen`: the messages the user
 may read and has not.  Nothing is kept for it.  A message that is held

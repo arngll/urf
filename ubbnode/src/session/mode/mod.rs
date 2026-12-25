@@ -112,7 +112,7 @@ pub(crate) enum Next {
     },
     /// Authenticated Block Transfer Protocol session.
     Abtp,
-    Didadit(didadit::Transfer),
+    Didadit(Box<didadit::Transfer>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -510,7 +510,7 @@ impl Cache {
             }
             Next::Abtp => return self.ephemeral(maker.abtp(state).await),
             Next::Didadit(transfer) => {
-                return self.ephemeral(maker.didadit(transfer.clone(), state));
+                return self.ephemeral(maker.didadit(transfer.as_ref().clone(), state));
             }
         };
         // The factory is async, so this can't use or_insert_with.
@@ -588,7 +588,7 @@ mod tests {
         assert_eq!(said(Next::Bbs), "BBS");
         assert_eq!(said(Next::Chat), "chat");
         assert_eq!(said(Next::Abtp), "ABTP");
-        assert_eq!(said(Next::Didadit(didadit::Transfer::Upload)), "DIDADIT");
+        assert_eq!(said(Next::Didadit(Box::new(didadit::Transfer::Upload))), "DIDADIT");
         assert_eq!(
             said(Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }),
             "FBB"
