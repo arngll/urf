@@ -76,10 +76,9 @@ fn what_is_missing_or_wrong_is_named() {
     );
 }
 
-#[tokio::test]
-async fn a_connect_script_that_calls_no_station_first_fails_the_forward() {
+async fn refused_first_call(line: &str) -> String {
     let mut partner = ForwardRemoteConfig::new(id("W1AW"));
-    partner.connect_script = vec!["C TOOLONGACALL".to_owned()];
+    partner.connect_script = vec![line.to_owned()];
     let (messages, _recorded) = recording_forward(None, |_| panic!("nothing is received"));
     let forward = Forward {
         station: id("N7LEM"),
@@ -89,9 +88,18 @@ async fn a_connect_script_that_calls_no_station_first_fails_the_forward() {
         now: Timestamp::UNIX_EPOCH,
         rng: StdRng::seed_from_u64(0),
     };
-    let failed = forward.run().await;
-    assert!(
-        matches!(&failed, Err(Error::FirstCall { call, .. }) if call == "TOOLONGACALL"),
-        "{failed:?}"
-    );
+    match forward.run().await {
+        Err(Error::FirstCall { call, .. }) => call,
+        other => panic!("the first call was not refused: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_connect_script_that_calls_no_station_first_fails_the_forward() {
+    assert_eq!(refused_first_call("C TOOLONGACALL").await, "TOOLONGACALL");
+}
+
+#[tokio::test]
+async fn a_connect_script_whose_first_call_names_a_port_fails_the_forward() {
+    assert_eq!(refused_first_call("C 2 W1AW").await, "2 W1AW");
 }

@@ -354,6 +354,14 @@ mod tests {
     }
 
     #[test]
+    fn a_later_connect_is_sent_with_the_port_and_digipeaters_it_names() {
+        let (sends, _) = started(&["C RELAY", "C 2 W1AW"]);
+        assert_eq!(sends, [b"C 2 W1AW\r".to_vec()]);
+        let (sends, _) = started(&["C RELAY", "C vhf0 W1AW VIA N0ARY-1"]);
+        assert_eq!(sends, [b"C vhf0 W1AW VIA N0ARY-1\r".to_vec()]);
+    }
+
+    #[test]
     fn an_error_line_retries_after_else_delay_or_fails_without_one() {
         let (_, running) = started(&["C RELAY", "C W1AW", "ELSE DELAY 300"]);
         let (sends, retry) = waiting(running).line("BUSY from W1AW");

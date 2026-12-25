@@ -84,6 +84,37 @@ mod tests {
     }
 
     #[test]
+    fn a_connect_keeps_every_word_after_its_keyword_as_typed() {
+        let cmds = parse_script(&[
+            "C 2 W1AW".into(),
+            "connect  vhf0 W1AW-3 VIA RELAY".into(),
+            "C W1AW".into(),
+        ]);
+        assert_eq!(
+            cmds,
+            vec![
+                ScriptCommand::Connect { call: "2 W1AW".into() },
+                ScriptCommand::Connect { call: "vhf0 W1AW-3 VIA RELAY".into() },
+                ScriptCommand::Connect { call: "W1AW".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_with_more_than_its_keyword_takes_is_raw_text() {
+        let lines = [
+            "TIMES 0800 1000 1400 1600",
+            "ELSE DELAY 300 seconds",
+            "PAUSE 5 10",
+            "INTERLOCK 2 3",
+            "IDLETIME 300s",
+            "SKIPCON 1",
+        ];
+        let raw = lines.map(|line| ScriptCommand::Raw { text: line.into() });
+        assert_eq!(parse_script(&lines.map(String::from)), raw);
+    }
+
+    #[test]
     fn parse_times() {
         let cmds = parse_script(&["TIMES 0800 2300".into()]);
         assert_eq!(cmds, vec![ScriptCommand::Times(TimeBand::parse("0800-2300").unwrap())]);
