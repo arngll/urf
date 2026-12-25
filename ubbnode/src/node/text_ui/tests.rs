@@ -488,7 +488,7 @@ async fn connect_rose_keeps_leading_zeros_through_the_stack() {
 }
 
 #[tokio::test]
-async fn connect_rose_takes_a_callsign_after_the_number_and_nothing_else() {
+async fn connect_rose_takes_an_address_after_the_number_and_nothing_else() {
     let mut ui = make_ui();
     let mut state = test_state();
     assert_eq!(

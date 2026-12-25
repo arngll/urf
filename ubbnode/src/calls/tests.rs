@@ -37,7 +37,7 @@ fn a_caller_calls_from_its_callsign_with_the_ssid_flipped() {
 fn no_call_is_placed_from_the_stations_own_callsigns() {
     let refused = source(id("N7LEM-14"), Transmit::Proved, &own()).unwrap_err();
     assert_eq!(refused, Refused::OwnCallsign(id("N7LEM-1")));
-    assert_eq!(refused.to_string(), "N7LEM-1 is the station's own callsign");
+    assert_eq!(refused.to_string(), "N7LEM-1 is the station's own address");
     assert_eq!(
         source(id("N7LEM-15"), Transmit::Proved, &own()),
         Err(Refused::OwnCallsign(id("N7LEM")))

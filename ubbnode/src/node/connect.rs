@@ -120,17 +120,25 @@ mod tests {
     fn what_the_operator_typed_is_named_whole_when_it_is_not_a_target() {
         assert_eq!(
             Target::parse("2043-651001").unwrap_err().to_string(),
-            "*** CONNECT: bad callsign '2043-651001': invalid SSID format: 651001"
+            "*** CONNECT: bad address '2043-651001': invalid SSID format: 651001"
         );
     }
 
     #[test]
-    fn a_callsign_is_a_netrom_circuit() {
+    fn the_usage_line_says_what_follows_connect() {
+        assert_eq!(
+            Target::parse("").unwrap_err().to_string(),
+            "*** Usage: C[ONNECT] address | port address [VIA digi,...] | x121 [address]"
+        );
+    }
+
+    #[test]
+    fn an_address_is_a_netrom_circuit() {
         assert_eq!(Target::parse("VK2DOT").unwrap(), Target::Netrom { dst: id("VK2DOT") });
         assert_eq!(Target::parse("vk2dot-2").unwrap(), Target::Netrom { dst: id("VK2DOT-2") });
         assert_eq!(
             Target::parse("VK2DOT VIA N1ABC").unwrap_err().to_string(),
-            "*** CONNECT: digipeaters need a port: CONNECT port callsign VIA digi,..."
+            "*** CONNECT: digipeaters need a port: CONNECT port address VIA digi,..."
         );
         assert_eq!(
             Target::parse("VK2DOT extra").unwrap_err().to_string(),
@@ -138,12 +146,12 @@ mod tests {
         );
         assert_eq!(
             Target::parse("V!").unwrap_err().to_string(),
-            format!("*** CONNECT: bad callsign 'V!': {}", station::Id::parse("V!").unwrap_err())
+            format!("*** CONNECT: bad address 'V!': {}", station::Id::parse("V!").unwrap_err())
         );
     }
 
     #[test]
-    fn a_port_and_a_callsign_are_an_ax25_link_with_its_digipeaters() {
+    fn a_port_and_an_address_are_an_ax25_link_with_its_digipeaters() {
         assert_eq!(
             Target::parse("1 VK2DOT").unwrap(),
             Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("VK2DOT"), via: vec![] }
@@ -159,7 +167,7 @@ mod tests {
         assert_eq!(
             Target::parse("1 W1VIA").unwrap(),
             Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("W1VIA"), via: vec![] },
-            "a callsign with VIA in it is a callsign"
+            "an address with VIA in it is an address"
         );
         assert_eq!(Target::parse("1").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
         assert_eq!(
@@ -181,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn ten_digits_are_a_rose_circuit_with_a_callsign_or_not() {
+    fn ten_digits_are_a_rose_circuit_with_an_address_or_not() {
         assert_eq!(
             Target::parse("2043651001").unwrap(),
             Target::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
