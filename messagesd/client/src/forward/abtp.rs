@@ -6,8 +6,8 @@ use tokio_util::codec::Decoder;
 
 use crate::forward::Gone;
 use crate::forward::session::Link;
-use urf::circuit::Delimited;
 use urf::circuit::Received;
+use urf::kiss::Delimited;
 use urf_forward::abtp::framing;
 
 pub fn framed(frame: &[u8]) -> Bytes {

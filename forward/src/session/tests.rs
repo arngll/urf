@@ -1314,7 +1314,7 @@ fn didadit_receive_error() {
         payload: Vec::new(),
     };
     let wire = abort.encode();
-    let framed = urf::circuit::fended(&wire);
+    let framed = urf::kiss::fended(&wire);
     let (fwd, _outcome) = binary_phase.process_data(&mut framed.clone());
     assert!(
         fwd.iter().any(|a| matches!(a, FwdAction::Error(_))),

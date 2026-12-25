@@ -58,7 +58,7 @@ use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::FramedRead;
 use tonic::{Request, Response, Status};
-use urf::circuit::{Delimited, FEND, fended, unescaped};
+use urf::kiss::{Delimited, FEND, fended, unescaped};
 
 pub use modem_api as modem;
 

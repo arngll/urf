@@ -63,7 +63,7 @@ pub fn lzhuf(data: &[u8]) {
 }
 
 pub fn didadit(data: &[u8]) {
-    blocks(&urf::circuit::unescaped(data));
+    blocks(&urf::kiss::unescaped(data));
     blocks(data);
     let mut receiver = DidaditSession::new_receiver();
     receiver.on_connected();
@@ -71,7 +71,7 @@ pub fn didadit(data: &[u8]) {
         receiver.receive_bytes(chunk);
         let _ = receiver.drain_actions();
     }
-    let _ = urf::circuit::fended(data);
+    let _ = urf::kiss::fended(data);
 }
 
 fn blocks(data: &[u8]) {

@@ -8,7 +8,7 @@
 //! [`frames`] extracts complete COBS-decoded frames from a streaming
 //! `BytesMut` buffer.
 
-use urf::circuit::Delimited;
+use urf::kiss::Delimited;
 
 /// COBS-encode a payload and append the `0x00` delimiter.
 ///

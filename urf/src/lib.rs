@@ -8,10 +8,10 @@
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
 //!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
 //!   [`geo`], [`convers`]: the domain's types.
-//! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
-//!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
-//!   dialing a tonic service, the session interface's terms, the
-//!   packet.v1 client, the wait before trying again, tracing, and
+//! - [`kdl`], [`kiss`], [`listen`], [`dial`], [`transport`], [`packet`],
+//!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, KISS framing,
+//!   serving and dialing a tonic service, the session interface's terms,
+//!   the packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
 //! - [`store`]: the SQLite actor and what every store shares.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
@@ -49,6 +49,8 @@ pub mod dial;
 pub mod handover;
 #[cfg(feature = "kdl")]
 pub mod kdl;
+#[cfg(feature = "circuit")]
+pub mod kiss;
 #[cfg(feature = "listen")]
 pub mod listen;
 #[cfg(feature = "packet-api")]

@@ -784,9 +784,9 @@
     "round_trip": "urf-telnet codec::tests::properties::data_with_a_nul_after_each_cr_and_its_iacs_doubled_decodes_to_itself",
     "never_panics": "urf-telnet codec::tests::properties::any_bytes_decode_the_same_however_they_are_split"
   },
-  "urf/src/circuit/transport.rs::Delimited<E>": {
-    "round_trip": "urf circuit::transport::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",
-    "never_panics": "urf circuit::transport::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"
+  "urf/src/kiss.rs::Delimited<E>": {
+    "round_trip": "urf kiss::tests::properties::delimited_frames_come_back_whatever_the_chunks",
+    "never_panics": "urf kiss::tests::properties::any_bytes_are_frames_or_are_passed_over"
   },
   "config/src/listener.rs::Ssh": {
     "round_trip": "urf-config render::tests::an_ssh_listeners_stanza_is_read_back_as_the_settings_it_was_written_from",

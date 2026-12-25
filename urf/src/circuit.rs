@@ -21,8 +21,7 @@ pub use gathering::Gathering;
 pub(crate) use transport::next_sent;
 #[cfg(feature = "circuit")]
 pub use transport::{
-    Circuit, Delimited, Error, FEND, Outbound, Outgoing, Pumped, Reader, Sender, escaped, fended,
-    line, lines, pair, pump, unescaped,
+    Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

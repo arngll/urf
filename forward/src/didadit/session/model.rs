@@ -29,7 +29,7 @@ fn fate() -> impl Strategy<Value = Fate> {
 
 fn block_of(frame: &[u8]) -> Option<block::Block> {
     let inner = frame.strip_prefix(&[0xC0])?.strip_suffix(&[0xC0])?;
-    let wire = urf::circuit::unescaped(inner);
+    let wire = urf::kiss::unescaped(inner);
     block::Block::decode(&wire).ok()
 }
 
@@ -39,9 +39,9 @@ fn kind(frame: &[u8]) -> Option<BlockType> {
 
 fn corrupted(frame: &[u8]) -> Vec<u8> {
     let inner = frame.strip_prefix(&[0xC0]).and_then(|f| f.strip_suffix(&[0xC0])).unwrap();
-    let mut wire = urf::circuit::unescaped(inner);
+    let mut wire = urf::kiss::unescaped(inner);
     wire[3] ^= 0x01;
-    urf::circuit::fended(&wire)
+    urf::kiss::fended(&wire)
 }
 
 fn data_span(frame: &[u8]) -> Option<(u32, u32)> {
@@ -280,12 +280,12 @@ proptest! {
             }
         }
         for (offset, bytes) in &noise {
-            rx.receive_bytes(&urf::circuit::fended(&block::encode_data(*offset, bytes).encode()));
-            tx.receive_bytes(&urf::circuit::fended(&block::encode_req(&[(*offset, 7)]).encode()));
+            rx.receive_bytes(&urf::kiss::fended(&block::encode_data(*offset, bytes).encode()));
+            tx.receive_bytes(&urf::kiss::fended(&block::encode_req(&[(*offset, 7)]).encode()));
             rx.receive_bytes(bytes);
-            rx.receive_bytes(&urf::circuit::fended(bytes));
+            rx.receive_bytes(&urf::kiss::fended(bytes));
             tx.receive_bytes(bytes);
-            tx.receive_bytes(&urf::circuit::fended(bytes));
+            tx.receive_bytes(&urf::kiss::fended(bytes));
         }
         let announced = lead >= 3;
         for action in rx.drain_actions() {
