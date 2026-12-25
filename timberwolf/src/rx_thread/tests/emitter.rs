@@ -61,3 +61,25 @@ fn a_frame_says_how_many_symbols_were_corrected_only_if_its_framing_corrects_err
     assert_eq!(corrections(), Some(0));
     assert_eq!(corrections(), Some(3));
 }
+
+#[test]
+fn frames_that_two_receivers_of_a_channel_report_together_are_a_collision() {
+    let telemetry = Arc::new(Mutex::new(ChannelTelemetry::new()));
+    let (frame_tx, _frame_rx) = broadcast::channel(16);
+    let emitter = || FrameEmitter::new("test".to_owned(), frame_tx.clone(), telemetry.clone());
+    let (mut afsk, mut g3ruh) = (emitter(), emitter());
+    let heard_at = |modulation, timestamp_ns| Heard { modulation, timestamp_ns, ..HEARD };
+    emit_events(
+        vec![decoded(b"first")],
+        heard_at(config::Modulation::Afsk1200, 1_000_000_000),
+        "test",
+        &mut afsk,
+    );
+    emit_events(
+        vec![decoded(b"second")],
+        heard_at(config::Modulation::G3ruh9600, 1_010_000_000),
+        "test",
+        &mut g3ruh,
+    );
+    assert_eq!(telemetry.lock().unwrap().collisions, 1);
+}

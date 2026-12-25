@@ -217,6 +217,36 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_arrives_some_time_after_the_last_one_on_the_channel() {
+        let mut t = ChannelTelemetry::new();
+        let arrival = |collided, since_last| Arrival { collided, since_last };
+        assert_eq!(t.record_arrival(0, b"first"), arrival(false, None));
+        assert_eq!(
+            t.record_arrival(100_000_000, b"second"),
+            arrival(false, Some(Duration::from_millis(100)))
+        );
+        assert_eq!(
+            t.record_arrival(110_000_000, b"third"),
+            arrival(true, Some(Duration::from_millis(10)))
+        );
+        assert_eq!(t.collisions, 1);
+    }
+
+    #[test]
+    fn a_frame_timed_before_one_already_recorded_arrives_with_it() {
+        let mut t = ChannelTelemetry::new();
+        t.record_arrival(100_000_000, b"first");
+        assert_eq!(
+            t.record_arrival(99_000_000, b"second"),
+            Arrival { collided: true, since_last: Some(Duration::ZERO) }
+        );
+        assert_eq!(
+            t.record_arrival(200_000_000, b"third"),
+            Arrival { collided: false, since_last: Some(Duration::from_millis(100)) }
+        );
+    }
+
+    #[test]
     fn percentile_empty() {
         let t = ChannelTelemetry::new();
         assert_eq!(t.inter_frame_p50_ns(), 0);
