@@ -20,7 +20,7 @@ pub(crate) use transport::next_sent;
 #[cfg(feature = "circuit")]
 pub use transport::{
     Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,
-    pump_resized,
+    pump_resized, relay,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,7 +13,7 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
+use urf::circuit::{Circuit, Sender, Size, Terminal, pair, relay};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener::Serves;
@@ -23,6 +23,7 @@ use userd_client::{delay_refusal, unless_answered};
 const CIRCUIT_QUEUE: usize = 32;
 const MOST_ATTEMPTS: usize = 20;
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
+const CARRIED_WITHIN: Duration = Duration::from_secs(60);
 
 pub async fn serve<S>(
     stream: S,
@@ -45,11 +46,13 @@ where
     });
     let running = TaskTracker::new();
     let too_many_failed = CancellationToken::new();
+    let over = CancellationToken::new();
     let caller = Caller {
         given,
         serves,
         answering,
         running: running.clone(),
+        over: over.clone(),
         failed_logins: FailedLogins::default(),
         too_many_failed: too_many_failed.clone(),
         user: None,
@@ -78,6 +81,7 @@ where
             tokio::time::timeout(CLOSES_WITHIN, &mut session).await.unwrap_or(Ok(()))
         }
     };
+    over.cancel();
     running.close();
     running.wait().await;
     ended
@@ -93,6 +97,7 @@ struct Caller {
     serves: Serves,
     answering: Answering,
     running: TaskTracker,
+    over: CancellationToken,
     failed_logins: FailedLogins,
     too_many_failed: CancellationToken,
     user: Option<station::Id>,
@@ -124,6 +129,17 @@ async fn resize(mut size: watch::Receiver<Option<Size>>, circuit: Sender) {
         {
             return;
         }
+    }
+}
+
+async fn carry(circuit: Circuit, channel: Channel<Msg>, over: CancellationToken) {
+    let long_over = async {
+        over.cancelled().await;
+        tokio::time::sleep(CARRIED_WITHIN).await;
+    };
+    tokio::select! {
+        () = relay(circuit, channel.into_stream()) => {}
+        () = long_over => {}
     }
 }
 
@@ -176,14 +192,6 @@ impl Caller {
         if let Some(opened) = self.channels.get(&id) {
             opened.size.send_replace(Some(size));
         }
-    }
-
-    fn carry(&self, circuit: Circuit, channel: Channel<Msg>) {
-        let pumped = pump(circuit, channel.into_stream());
-        self.running.spawn(async move {
-            pumped.hung_up.cancelled().await;
-            let _ = pumped.done.await;
-        });
     }
 }
 
@@ -303,7 +311,7 @@ impl russh::server::Handler for Caller {
             }
         }
         session.channel_success(channel_id)?;
-        self.carry(ours, channel);
+        self.running.spawn(carry(ours, channel, self.over.clone()));
         Ok(())
     }
 
@@ -322,7 +330,7 @@ impl russh::server::Handler for Caller {
         let visitor = visitor(user, Protocol::Sftp, None);
         self.running.spawn(async move { answering.sftp(visitor, theirs).await });
         session.channel_success(channel_id)?;
-        self.carry(ours, channel);
+        self.running.spawn(carry(ours, channel, self.over.clone()));
         Ok(())
     }
 }

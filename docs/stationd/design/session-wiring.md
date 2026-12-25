@@ -100,9 +100,9 @@ reader to answer.
 A relay that can no longer write has not kept the promise for what it could
 not write, and must see that no later flush succeeds.  `telnet` and `webd`
 stop reading the circuit when a write fails, which drops the reader and with
-it every flush still in the queue.  `pump` has to go on reading, because it
-learns from the circuit when to hang up, so it calls
-`Reader::refuse_flushes` before it asks for the next item.  From then on the
+it every flush still in the queue.  `pump` and `relay` have to go on
+reading, because they learn from the circuit when to hang up, so they call
+`Reader::refuse_flushes` before they ask for the next item.  From then on the
 reader drops each flush it comes to, which its asker sees as a failure, and
 still returns everything else.  A flush also fails if either end closes the
 circuit before the reader comes to it.
@@ -133,7 +133,12 @@ on with output, neither would ever go on.  What was sent before the circuit
 closed is still written to the caller, even if the caller goes on typing.
 And when one side ends, so does the other.
 
-`pump` does this for a stream of bytes, with a task for each direction.
+`urf::circuit::relay` does this for a stream of bytes, and returns when both
+directions are over and the circuit has been cleared.  `ssh` uses it for
+each channel.
+`pump` is the same two directions as tasks, for a program that stationd or
+`term` has started: whoever started it has the process to watch as well, and
+may want its output gathered into packets or its terminal resized.
 
 Others need more than bytes carried.  `telnet` answers negotiation on the
 connection it reads from.  It keeps what the circuit had no room for in a
@@ -143,6 +148,17 @@ circuit takes no more, `Queued` drops what is left, and `telnet` goes on
 until the circuit's reader says that it is closed.
 `webd` sends and receives WebSocket messages rather than bytes, and runs its
 two directions side by side.
+
+A caller who stays connected and reads nothing would keep `relay` and
+`pump` waiting to write after the circuit has closed.  Once it has closed
+they give up on a write that is not taken within a minute, drop what is
+left, and end.  Before it closes there is no limit, because the program at
+the other end decides how long it waits for its caller.
+
+`ssh` also has to end when its connection is gone, although the channel does
+not tell a write that waits for window.  A minute after the connection ends
+it drops each channel's relay.  Until then what the client had sent is still
+delivered to the program.
 
 ### Where circuits come from
 
