@@ -95,7 +95,7 @@ impl Outbound for OnePacketEvery {
     async fn outgoing(&self) -> Result<Outgoing, circuit::Error> {
         let gone = self.began.elapsed().as_secs() / self.interval.as_secs();
         let unsent = self.packets.saturating_sub(u32::try_from(gone).unwrap());
-        Ok(Outgoing { sent: 8, accepted: 8, unsent, unacknowledged: 0 })
+        Ok(Outgoing { sent: 8, accepted: 8, unsent, unacknowledged: 0, resets: 0 })
     }
 }
 
@@ -130,6 +130,25 @@ async fn output_that_does_not_move_does_not_keep_a_session_from_going_idle() {
 #[tokio::test(start_paused = true)]
 async fn a_session_with_no_circuit_of_its_own_goes_idle_at_its_limit() {
     assert_eq!(seconds_until_timeout(None).await, 300);
+}
+
+struct ResetAfter {
+    time: Duration,
+    began: Instant,
+}
+
+#[async_trait]
+impl Outbound for ResetAfter {
+    async fn outgoing(&self) -> Result<Outgoing, circuit::Error> {
+        let reset = self.began.elapsed() >= self.time;
+        Ok(Outgoing {
+            sent: 8,
+            accepted: 8,
+            unsent: 0,
+            unacknowledged: u32::from(!reset),
+            resets: u64::from(reset),
+        })
+    }
 }
 
 struct Gone;
@@ -174,6 +193,14 @@ async fn a_message_that_does_not_reach_the_far_end_is_not_shown() {
     let (shown, output) = read_two(Some(Arc::new(stuck))).await;
     assert_eq!(shown, []);
     assert_eq!(output, ["Hello\n", "> ", "message 1\n", "Timeout\n"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_is_not_shown_when_a_reset_discarded_it_and_the_one_after_the_reset_is() {
+    let reset = ResetAfter { time: Duration::from_secs(60), began: Instant::now() };
+    let (shown, output) = read_two(Some(Arc::new(reset))).await;
+    assert_eq!(shown, [("/WX/2".to_owned(), 60)]);
+    assert_eq!(output, ["Hello\n", "> ", "message 1\n", "message 2\n", "> ", "Timeout\n"]);
 }
 
 #[tokio::test(start_paused = true)]

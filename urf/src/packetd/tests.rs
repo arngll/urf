@@ -646,9 +646,9 @@ async fn a_handed_call_says_how_much_of_what_was_sent_packetd_has_and_the_far_en
         Some(Figures { bytes_sent, unsent, unacknowledged, ..Figures::default() })
     };
 
-    packetd.figures_as(after(5, 0, 0));
+    packetd.figures_as(after(5, 0, 0).map(|figures| Figures { resets: 2, ..figures }));
     let some = soon(taken.outbound.outgoing()).await.unwrap();
-    assert_eq!(some, Outgoing { sent: 13, accepted: 5, unsent: 0, unacknowledged: 0 });
+    assert_eq!(some, Outgoing { sent: 13, accepted: 5, unsent: 0, unacknowledged: 0, resets: 2 });
     assert!(!some.is_acknowledged());
 
     packetd.figures_as(after(13, 0, 1));

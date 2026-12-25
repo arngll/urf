@@ -642,6 +642,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         paclen: None,
         call: None,
         through: None,
+        resets: 1,
     });
     up.says(text("73"));
     assert_eq!(client.reads().await, read("73"));
@@ -660,6 +661,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         unacknowledged: 2,
         since_heard: figures.since_heard,
         sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+        resets: 1,
         ..written
     };
     assert_eq!(figures, expected);

@@ -3139,6 +3139,7 @@ fn a_session_is_given_the_figures_of_its_call() {
         paclen: None,
         call: Some(quiet),
         through: None,
+        resets: 0,
         frames: Frames { sent: 4, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending {
             round_trip: None,
@@ -4282,6 +4283,22 @@ fn reset_by_r_after_one_message(options: NeighborOptions) -> Vec<Vec<u8>> {
     );
     assert_eq!(told(&mut reader), vec![reset_told(0, 0x00)]);
     r.heard_octets()
+}
+
+#[test]
+fn the_figures_of_a_call_count_the_reset_that_took_its_unacknowledged_message() {
+    let (mut rose, r, reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    writes(&mut rose, &r, bytes::Bytes::from_static(b"one"));
+    let told = || {
+        let figures = reader.figures();
+        (figures.taken, figures.sending.unacknowledged, figures.resets)
+    };
+    assert_eq!(told(), (1, 1, 0));
+    r.sends(
+        &mut rose,
+        &on(lci(1), PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 }),
+    );
+    assert_eq!(told(), (1, 0, 1));
 }
 
 #[test]

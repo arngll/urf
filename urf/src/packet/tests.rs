@@ -324,6 +324,7 @@ mod calling {
             unacknowledged: 2,
             since_heard: Duration::from_secs(7),
             sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+            resets: 1,
         }
     }
 

@@ -837,12 +837,18 @@ fn figures() -> impl Strategy<Value = Figures> {
     (
         any::<(u64, u64, u64, u64, u64, u64, u64, u64)>(),
         prop::option::of(length()),
-        any::<(u32, u32, u32)>(),
+        any::<(u32, u32, u32, u64)>(),
         length(),
         any::<(u8, u8, u8)>(),
     )
         .prop_map(
-            |(counts, round_trip, (window, unsent, unacknowledged), since_heard, numbers)| {
+            |(
+                counts,
+                round_trip,
+                (window, unsent, unacknowledged, resets),
+                since_heard,
+                numbers,
+            )| {
                 let (send, receive, acknowledged) = numbers;
                 Figures {
                     packets_sent: counts.0,
@@ -859,6 +865,7 @@ fn figures() -> impl Strategy<Value = Figures> {
                     unacknowledged,
                     since_heard,
                     sequence: SequenceNumbers { send, receive, acknowledged },
+                    resets,
                 }
             },
         )

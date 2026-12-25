@@ -4145,6 +4145,7 @@ fn a_session_is_given_the_figures_of_its_link() {
         paclen: Bounded::new(256),
         call: None,
         through: None,
+        resets: 0,
     };
     assert_eq!(session.figures(), both_out);
 
@@ -4185,6 +4186,69 @@ fn a_session_is_given_the_figures_of_its_link() {
     stepped(&mut lt, after(5));
     let waiting = session.figures();
     assert_eq!((waiting.taken, waiting.sending.unsent, waiting.sending.unacknowledged), (3, 1, 0));
+}
+
+#[test]
+fn the_figures_of_a_text_circuit_count_the_reset_that_took_its_unacknowledged_text() {
+    let (mut lt, frame_tx, _port_rx, [text, circuit]) = beside_a_pid_circuit();
+    let now = Instant::now();
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, now);
+    text.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    stepped(&mut lt, now);
+    let before = text.figures();
+    assert_eq!((before.taken, before.sending.unacknowledged, before.resets), (1, 1, 0));
+
+    frame_tx.send(&sabm_frame()).unwrap();
+    stepped(&mut lt, now);
+    let after = text.figures();
+    assert_eq!((after.taken, after.sending.unacknowledged, after.resets), (1, 0, 1));
+    assert_eq!(circuit.figures().resets, 0);
+}
+
+#[test]
+fn text_is_unacknowledged_until_a_link_started_over_after_a_frmr_is_up_again() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_with_session();
+    let now = Instant::now();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    stepped(&mut lt, now);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, now);
+    session.send(Pid::NoLayer3, Bytes::from_static(b"lost")).unwrap();
+    stepped(&mut lt, now);
+    let told = || {
+        let figures = session.figures();
+        (figures.sending.unacknowledged, figures.resets)
+    };
+    assert_eq!(told(), (1, 0));
+
+    let response = |kind| Frame::response_u(id("NJ7P"), id("N7LEM"), kind, Final::Final);
+    frame_tx.send(&response(Unnumbered::Frmr)).unwrap();
+    stepped(&mut lt, now);
+    assert!(!lt.is_up());
+    assert_eq!(told(), (1, 0));
+
+    frame_tx.send(&response(Unnumbered::Ua)).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(told(), (0, 1));
+}
+
+#[test]
+fn a_text_circuit_that_follows_another_on_a_link_has_none_of_its_resets() {
+    let (mut lt, frame_tx, _port_rx, text, _rose) = link_rose_and_text_use();
+    let now = Instant::now();
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, now);
+    frame_tx.send(&sabm_frame()).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(text.figures().resets, 1);
+    drop(text);
+    stepped(&mut lt, now);
+    let (attachment, later) = session::attach();
+    lt.attach(attachment);
+    later.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!((later.figures().taken, later.figures().resets), (1, 0));
 }
 
 #[test]
