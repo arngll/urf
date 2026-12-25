@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
-use russh::{Channel, ChannelId, Disconnect, Pty};
+use russh::{Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -37,6 +37,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let config = Arc::new(russh::server::Config {
+        methods: offered(),
         auth_rejection_time: Duration::from_secs(1),
         auth_rejection_time_initial: Some(Duration::from_secs(0)),
         max_auth_attempts: MOST_ATTEMPTS,
@@ -99,8 +100,12 @@ struct Caller {
     channels: HashMap<ChannelId, Opened>,
 }
 
+fn offered() -> MethodSet {
+    [MethodKind::PublicKey, MethodKind::Password].as_slice().into()
+}
+
 fn rejected() -> Auth {
-    Auth::Reject { partial_success: false, proceed_with_methods: None }
+    Auth::Reject { partial_success: false, proceed_with_methods: Some(offered()) }
 }
 
 fn size(columns: u32, rows: u32) -> Size {

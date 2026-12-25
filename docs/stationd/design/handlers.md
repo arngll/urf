@@ -299,6 +299,13 @@ password the client is refused and then disconnected with the reason `Too
 many failed logins.`  The library's own limit is set to 20 refusals of any
 kind, which leaves room for the ten passwords and still bounds the rest.
 
+Each refusal carries a list of the ways in which the client may still log
+in, and a client such as OpenSSH gives up when the list has nothing left
+that it can do.  Left to itself, russh takes the password off the list as
+soon as one is refused, and the caller would have to connect again after a
+single mistake.  `ssh` therefore sends the same list every time, a key and
+a password, which are the two ways it has.
+
 Once a caller has logged in and is about to be connected, `telnet` and
 `ssh` ask whether the caller is barred, with the same code as stationd's
 router
