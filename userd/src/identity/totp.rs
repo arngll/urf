@@ -2,7 +2,7 @@
 
 use data_encoding::BASE32;
 use hmac::{Hmac, KeyInit, Mac};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rand::CryptoRng;
 use sha1::Sha1;
 use urf::station;
@@ -14,6 +14,8 @@ mod tests;
 pub(crate) const SECRET_BYTES: usize = 20;
 const MAC_BYTES: usize = 20;
 const STEP_SECONDS: i64 = 30;
+const FIRST_REFUSAL_SECONDS: i64 = 30;
+const LONGEST_REFUSAL_SECONDS: i64 = 60 * 60;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret([u8; SECRET_BYTES]);
@@ -69,14 +71,46 @@ pub(crate) enum Outcome {
     Accepted(Step),
     UsedUp,
     Wrong,
+    Refused(Timestamp),
 }
 
-pub(crate) fn check(secret: &Secret, now: Timestamp, code: Code, last: Option<Step>) -> Outcome {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub(super) last: Option<Step>,
+    pub(super) wrong: u32,
+    pub(super) refused_until: Option<Timestamp>,
+}
+
+impl Kept {
+    pub(super) fn after(self, outcome: Outcome, now: Timestamp) -> Self {
+        match outcome {
+            Outcome::Accepted(step) => Self { last: Some(step), ..Self::default() },
+            Outcome::UsedUp | Outcome::Wrong => Self {
+                last: self.last,
+                wrong: self.wrong.saturating_add(1),
+                refused_until: Some(now + refusal(self.wrong)),
+            },
+            Outcome::Refused(_) => self,
+        }
+    }
+}
+
+fn refusal(wrong_before: u32) -> SignedDuration {
+    let doubled = FIRST_REFUSAL_SECONDS.saturating_mul(2i64.saturating_pow(wrong_before));
+    SignedDuration::from_secs(doubled.min(LONGEST_REFUSAL_SECONDS))
+}
+
+pub(crate) fn check(secret: &Secret, now: Timestamp, code: Code, kept: Kept) -> Outcome {
+    if let Some(until) = kept.refused_until
+        && now < until
+    {
+        return Outcome::Refused(until);
+    }
     let Step(current) = Step::at(now);
     let latest_first = [Step(current + 1), Step(current), Step(current - 1)];
     match latest_first.into_iter().find(|&step| secret.code(step) == code) {
         None => Outcome::Wrong,
-        Some(step) if last.is_some_and(|last| step <= last) => Outcome::UsedUp,
+        Some(step) if kept.last.is_some_and(|last| step <= last) => Outcome::UsedUp,
         Some(step) => Outcome::Accepted(step),
     }
 }

@@ -201,6 +201,10 @@ impl Local {
                 log::info!("{operator} gave a one-time password that is used up");
                 Ok(Verified::Failed)
             }
+            Some(Outcome::Refused(until)) => {
+                log::info!("{operator} gave a one-time password but is refused until {until}");
+                Ok(Verified::Failed)
+            }
             Some(Outcome::Wrong) | None => Ok(Verified::Failed),
         }
     }

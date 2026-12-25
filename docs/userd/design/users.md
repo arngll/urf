@@ -43,7 +43,7 @@ that is not set ([config](../../stationd/config.md)).
 ```sql
 users (call PRIMARY KEY, password_hash, srp_salt, srp_verifier, ssh_keys, flags)
 roles (call, role, PRIMARY KEY (call, role))
-totp (call PRIMARY KEY, secret, last_step)
+totp (call PRIMARY KEY, secret, last_step, wrong_codes, refused_until)
 ```
 
 `users` holds a callsign's Argon2id hash, SRP-6a salt and verifier, SSH
@@ -55,7 +55,8 @@ hash has a password, and a row with a salt and verifier can answer SRP.
 `totp` holds the secrets from which users' one-time passwords are
 computed, described in "One-time passwords" below.  A user with a row
 there has a TOTP secret, and `last_step` is absent until a code of the
-user's has been accepted.
+user's has been accepted.  `wrong_codes` and `refused_until` limit how
+fast codes can be guessed.
 
 `profiles_node.db` holds the profiles and the White Pages, and one number
 from which the sessions are numbered ([sessions](sessions.md), "When
@@ -151,12 +152,37 @@ next code to do so in another.  The check and the new last step are one
 transaction, so two sessions that offer the same code at the same moment
 do not both succeed.  A new secret starts with no last step.
 
-The check itself is a function of the secret, the time, the code and the
-last accepted step, and says whether the code is accepted and for which
-step, belongs to a step that is used up, or is wrong.  The store around
-it reads the row and writes the step.  A user who is `DISABLED` is
-refused whatever the code.  `userd` does not limit how often a user may
-try, for a code as for a password.
+Three codes in a million are good at any moment, and over the air anyone
+can call with the sysop's callsign, so `userd` makes guessing slow, as
+RFC 4226 (section 7.3) asks.  It counts the wrong codes a user has given
+since the last one that was accepted.  After the first it refuses every
+code of that user for 30 seconds, after the second for a minute, and
+after each further one for twice as long as before, up to an hour.  A
+code that is used up counts as a wrong one.  A code given while codes are
+refused is not looked at: if it is right it is neither accepted nor used
+up, and if it is wrong it does not count and does not make the wait
+longer.  The caller is answered as for a wrong code, so a guesser does
+not learn whether the code was checked, and `userd` logs the attempt with
+the time until which codes are refused.  An accepted code sets the count
+back to zero, and so does a new secret.  The count and the time are kept
+beside the secret and written in the same transaction as the last step,
+so they hold for every session and are not lost when `userd` restarts.
+
+The price is that somebody who keeps guessing keeps the sysop out as
+well: they can stop the sysop from logging in with a code over the radio
+for up to an hour at a time, for as long as they go on.  SSH, and the
+password over telnet and the web, are not affected.  Nor is the operator
+at the station's machine, who can start the count again with
+`userd set-totp`, or go back to the password at the node with
+`userd remove-totp`.
+
+The check itself is a function of the secret, the time, the code and what
+is kept of the user's codes, which is the last accepted step, the count
+and the time until which codes are refused.  It says whether the code is
+accepted and for which step, belongs to a step that is used up, is wrong,
+or is refused for now.  The store around it reads the row and writes what
+is to be kept after that outcome.  A user who is `DISABLED` is refused
+whatever the code, and that attempt does not count.
 
 ## What a program can ask
 
@@ -181,10 +207,11 @@ wrong.  Between the two, `userd` keeps the exchange under its token.  A
 token is used once, and `userd` forgets it a minute after the challenge.
 
 `CheckCode` takes a callsign and a one-time password.  Its answer is the
-roles the user holds, or nothing if the code was not accepted: because it
-is wrong or used up, because the user has no TOTP secret, or because the
-user is disabled.  No request sets a secret, removes one or reads one
-back.  Only the operator does that, with the commands above.
+roles the user holds, or nothing if the code was not accepted: because
+it is wrong or used up, because codes of the user are refused for now,
+because the user has no TOTP secret, or because the user is disabled.
+The reply does not say which.  No request sets a secret, removes one or
+reads one back.  Only the operator does that, with the commands above.
 
 `Describe` says whether a user has a password, whether they have a TOTP
 secret, which roles the user holds and which flags are set.
@@ -389,12 +416,13 @@ TOTP OK
 Ok
 ```
 
-A line that is not six digits fails like a wrong code, and the caller can
-give `PASSWORD` again.  Once a code or a proof is accepted, it makes no
-difference which of the two it was.  If the callsign holds the role, the
-session becomes the sysop's and the sysop definitions are pushed onto the
-command stack.  If it does not, the session has proved its callsign and
-nothing more.
+A line that is not six digits fails like a wrong code, but the node does
+not send it to `userd`, so it does not count as one.  After either, the
+caller can give `PASSWORD` again.  Once a code or a proof is accepted,
+it makes no difference which of the two it was.  If the callsign holds
+the role, the session becomes the sysop's and the sysop definitions are
+pushed onto the command stack.  If it does not, the session has proved
+its callsign and nothing more.
 
 The BBS makes no exception.  LinBPQ's BBS takes a callsign flagged as
 sysop to be the sysop however it arrived, and over radio a callsign is

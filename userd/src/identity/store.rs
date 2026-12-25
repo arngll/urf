@@ -8,11 +8,11 @@ use urf::store::actor::Reader;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
-use super::totp::{self, Outcome, SECRET_BYTES, Secret, Step};
+use super::totp::{self, Kept, Outcome, SECRET_BYTES, Secret, Step};
 use super::{Argon2Hash, Credentials, Flags, Role};
 use urf::station;
-use urf::store::StoreError;
 use urf::store::actor::DbActor;
+use urf::store::{StoreError, parse_db_timestamp};
 use userd_client::auth::Code;
 use userd_client::srp;
 
@@ -31,9 +31,11 @@ CREATE TABLE IF NOT EXISTS roles (
     PRIMARY KEY (call, role)
 );
 CREATE TABLE IF NOT EXISTS totp (
-    call      TEXT    PRIMARY KEY,
-    secret    BLOB    NOT NULL,
-    last_step INTEGER
+    call          TEXT    PRIMARY KEY,
+    secret        BLOB    NOT NULL,
+    last_step     INTEGER,
+    wrong_codes   INTEGER NOT NULL DEFAULT 0,
+    refused_until TEXT
 );
 ";
 
@@ -144,7 +146,7 @@ impl Handle {
         let secret = secret.clone();
         self.db.write(move |tx| {
             tx.execute(
-                "INSERT OR REPLACE INTO totp (call, secret, last_step) VALUES (?1, ?2, NULL)",
+                "INSERT OR REPLACE INTO totp (call, secret) VALUES (?1, ?2)",
                 params![call, secret.as_bytes()],
             )
             .map(|_| ())
@@ -177,11 +179,9 @@ impl Handle {
     ) -> Result<Option<Outcome>, StoreError> {
         let call = operator.to_string();
         self.db.write(move |tx| {
-            let Some(kept) = read_totp(tx, &call)? else { return Ok(None) };
-            let outcome = totp::check(&kept.secret, now, code, kept.last);
-            if let Outcome::Accepted(Step(step)) = outcome {
-                tx.execute("UPDATE totp SET last_step = ?2 WHERE call = ?1", params![call, step])?;
-            }
+            let Some(Totp { secret, kept }) = read_totp(tx, &call)? else { return Ok(None) };
+            let outcome = totp::check(&secret, now, code, kept);
+            write_kept(tx, &call, kept.after(outcome, now))?;
             Ok::<_, rusqlite::Error>(Some(outcome))
         })
     }
@@ -189,17 +189,35 @@ impl Handle {
 
 struct Totp {
     secret: Secret,
-    last: Option<Step>,
+    kept: Kept,
 }
 
 fn read_totp(tx: &rusqlite::Transaction<'_>, call: &str) -> rusqlite::Result<Option<Totp>> {
-    tx.query_row("SELECT secret, last_step FROM totp WHERE call = ?1", params![call], |row| {
-        Ok(Totp {
-            secret: Secret::from(row.get::<_, [u8; SECRET_BYTES]>(0)?),
-            last: row.get::<_, Option<i64>>(1)?.map(Step),
-        })
-    })
+    tx.query_row(
+        "SELECT secret, last_step, wrong_codes, refused_until FROM totp WHERE call = ?1",
+        params![call],
+        |row| {
+            let refused_until: Option<String> = row.get(3)?;
+            Ok(Totp {
+                secret: Secret::from(row.get::<_, [u8; SECRET_BYTES]>(0)?),
+                kept: Kept {
+                    last: row.get::<_, Option<i64>>(1)?.map(Step),
+                    wrong: row.get(2)?,
+                    refused_until: refused_until.as_deref().map(parse_db_timestamp).transpose()?,
+                },
+            })
+        },
+    )
     .optional()
+}
+
+fn write_kept(tx: &rusqlite::Transaction<'_>, call: &str, kept: Kept) -> rusqlite::Result<()> {
+    let Kept { last, wrong, refused_until } = kept;
+    tx.execute(
+        "UPDATE totp SET last_step = ?2, wrong_codes = ?3, refused_until = ?4 WHERE call = ?1",
+        params![call, last.map(|Step(step)| step), wrong, refused_until.map(|at| at.to_string())],
+    )
+    .map(|_| ())
 }
 
 fn read(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<Record>> {
