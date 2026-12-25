@@ -558,6 +558,61 @@ mod tests {
         );
     }
 
+    async fn failed_logins(name: &str, count: usize, then: &str) -> (String, std::time::Duration) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let operator = urf::station::testing::who("K1ABC");
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let login = format!("AUTH LOGIN {}\r\n{}\r\n", b64(name.as_bytes()), b64(b"wrong"));
+        client.write_all((login.repeat(count) + then).as_bytes()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        serve(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        (said, start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+        let (said, took) = failed_logins("K1ABC", 4, "QUIT\r\n").await;
+        let refused = "334 UGFzc3dvcmQ6\r\n535 Authentication failed\r\n".repeat(4);
+        assert_eq!(
+            said,
+            format!(
+                "220 N7LEM ubb SMTP Service Ready\r\n{refused}221 N7LEM closing connection\r\n"
+            )
+        );
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tenth_wrong_password_is_421_and_the_connection_closes() {
+        let (said, took) = failed_logins("K1ABC", 10, "QUIT\r\n").await;
+        let refused = "334 UGFzc3dvcmQ6\r\n535 Authentication failed\r\n".repeat(9);
+        assert_eq!(
+            said,
+            format!(
+                "220 N7LEM ubb SMTP Service Ready\r\n{refused}334 UGFzc3dvcmQ6\r\n\
+                 421 N7LEM Too many failed logins, closing transmission channel\r\n"
+            )
+        );
+        assert_eq!(took, std::time::Duration::from_secs(105));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_under_a_name_that_is_no_callsign_counts_as_a_failed_one() {
+        let (said, took) = failed_logins("first.last", 4, "QUIT\r\n").await;
+        let refused = "334 UGFzc3dvcmQ6\r\n535 Authentication failed\r\n".repeat(4);
+        assert_eq!(
+            said,
+            format!(
+                "220 N7LEM ubb SMTP Service Ready\r\n{refused}221 N7LEM closing connection\r\n"
+            )
+        );
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -637,6 +692,7 @@ mod tests {
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
+            failed_logins: FailedLogins::default(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -683,6 +739,7 @@ mod tests {
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::time::Clock::system(),
+            failed_logins: FailedLogins::default(),
         };
         let content = ["Message-ID: <one@client.example>", "Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
@@ -730,6 +787,7 @@ mod tests {
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::time::Clock::system(),
+            failed_logins: FailedLogins::default(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -787,6 +845,7 @@ mod tests {
             node_id: &ts.my_id,
             forward: Some(&forward),
             clock: urf::time::Clock::system(),
+            failed_logins: FailedLogins::default(),
         };
         let content = ["Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
@@ -892,7 +951,7 @@ mod tests {
             let mut session = connected();
             assert_eq!(session.process_line("AUTH LOGIN"), reply("334 VXNlcm5hbWU6"));
             assert_eq!(session.process_line(&b64(name.as_bytes())), reply("334 UGFzc3dvcmQ6"));
-            assert_eq!(session.process_line(&b64(b"secret")), reply("535 Authentication failed"));
+            assert_eq!(session.process_line(&b64(b"secret")), vec![Response::RefuseAuth]);
             assert_eq!(*session.state(), State::Ready);
             assert_eq!(session.authenticated_call(), None);
         }
@@ -903,7 +962,7 @@ mod tests {
         let mut session = connected();
         session.process_line("AUTH LOGIN");
         assert_eq!(session.process_line(&b64(b"")), reply("334 UGFzc3dvcmQ6"));
-        assert_eq!(session.process_line(&b64(b"")), reply("535 Authentication failed"));
+        assert_eq!(session.process_line(&b64(b"")), vec![Response::RefuseAuth]);
     }
 
     #[test]

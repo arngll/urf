@@ -210,10 +210,10 @@ impl Model {
             return vec![reply("501 Invalid base64")];
         };
         let Ok(operator) = station::Callsign::new(user) else {
-            return vec![reply("535 Authentication failed")];
+            return vec![Response::RefuseAuth];
         };
         if password.is_empty() {
-            return vec![reply("535 Authentication failed")];
+            return vec![Response::RefuseAuth];
         }
         let mut said = vec![Response::VerifyAuth { operator, password }];
         if proves {

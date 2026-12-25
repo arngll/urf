@@ -425,6 +425,77 @@ async fn a_line_that_is_no_proof_at_all_proves_nothing() {
     assert!(!state.proven.sysop());
 }
 
+async fn fails_after(
+    ui: &mut TextUi,
+    state: &mut State,
+    wrong: &str,
+    seconds: u64,
+) -> Vec<Response> {
+    let typed = Instant::now();
+    ui.process_line("PASSWORD", state).await;
+    let responses = answered(ui, wrong, state).await;
+    assert_eq!(typed.elapsed(), Duration::from_secs(seconds));
+    responses
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fourth_wrong_proof_is_answered_after_five_seconds() {
+    let (mut ui, auth) = make_ui_with_auth();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    let mut state = test_state();
+    for seconds in [0, 0, 0, 5] {
+        let responses = fails_after(&mut ui, &mut state, "00 00", seconds).await;
+        assert_eq!(responses, [Response::Output("SRP FAIL\n".into())]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tenth_wrong_proof_is_answered_and_ends_the_session() {
+    let (mut ui, auth) = make_ui_with_auth();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    let mut state = test_state();
+    for seconds in [0, 0, 0, 5, 10, 15, 20, 25, 30] {
+        let responses = fails_after(&mut ui, &mut state, "00 00", seconds).await;
+        assert_eq!(responses, [Response::Output("SRP FAIL\n".into())]);
+    }
+    assert_eq!(
+        fails_after(&mut ui, &mut state, "00 00", 0).await,
+        [Response::Output("SRP FAIL\n".into()), Response::Disconnect]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tenth_wrong_code_is_answered_and_ends_the_session() {
+    let users = userd::test_util::served();
+    has_secret(&users, "N7LEM");
+    let mut ui = make_ui_asking(users.client.auth);
+    let mut state = test_state();
+    for seconds in [0, 0, 0, 5, 10, 15, 20, 25, 30] {
+        let responses = fails_after(&mut ui, &mut state, "136087", seconds).await;
+        assert_eq!(responses, [Response::Output("TOTP FAIL\n".into())]);
+    }
+    assert_eq!(
+        fails_after(&mut ui, &mut state, "hunter2", 0).await,
+        [Response::Output("TOTP FAIL\n".into()), Response::Disconnect]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrong_proofs_are_counted_across_the_modes_of_a_session_until_one_is_right() {
+    let (mut ui, auth) = make_ui_with_auth();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    let mut state = test_state();
+    for _ in 0..3 {
+        fails_after(&mut ui, &mut state, "00 00", 0).await;
+    }
+    let mut again = make_ui_asking(auth);
+    fails_after(&mut again, &mut state, "00 00", 5).await;
+    let challenge = said(&again.process_line("PASSWORD", &mut state).await);
+    let answer = prove(&challenge, "N7LEM", "hunter2");
+    assert!(said(&answered(&mut again, &answer, &mut state).await).starts_with("SRP OK "));
+    fails_after(&mut again, &mut state, "00 00", 0).await;
+}
+
 fn has_secret(users: &Served, call: &str) {
     let secret = Secret::from(*b"12345678901234567890");
     users.stores.identity.set_totp(&who(call), &secret).unwrap();

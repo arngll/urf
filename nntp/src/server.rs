@@ -413,6 +413,7 @@ mod tests {
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: Some(&forward),
+            failed_logins: FailedLogins::default(),
         };
         conn.post(Posting {
             categories: vec!["WX".into()],
@@ -444,6 +445,7 @@ mod tests {
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: Some(&forward),
+            failed_logins: FailedLogins::default(),
         };
         for second in [1_700_000_000, 1_700_000_060] {
             conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
@@ -514,6 +516,45 @@ mod tests {
             warnings_about("G4KLX"),
             ["G4KLX cannot be checked: userd did not answer within 5s"]
         );
+    }
+
+    async fn wrong_passwords(count: usize, then: &str) -> (String, std::time::Duration) {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let operator = urf::station::testing::who("K1ABC");
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let typed = "AUTHINFO USER K1ABC\r\nAUTHINFO PASS wrong\r\n".repeat(count) + then;
+        client.write_all(typed.as_bytes()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        (said, start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+        let (said, took) = wrong_passwords(4, "QUIT\r\n").await;
+        let refused = "381 Password required\r\n481 Authentication rejected\r\n".repeat(4);
+        assert_eq!(
+            said,
+            format!("200 N7LEM ubb NNTP server ready (posting ok)\r\n{refused}205 Goodbye\r\n")
+        );
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tenth_wrong_password_is_400_and_the_connection_closes() {
+        let (said, took) = wrong_passwords(10, "QUIT\r\n").await;
+        let refused = "381 Password required\r\n481 Authentication rejected\r\n".repeat(9);
+        assert_eq!(
+            said,
+            format!(
+                "200 N7LEM ubb NNTP server ready (posting ok)\r\n{refused}\
+                 381 Password required\r\n400 Too many failed logins\r\n"
+            )
+        );
+        assert_eq!(took, std::time::Duration::from_secs(105));
     }
 
     #[tokio::test]

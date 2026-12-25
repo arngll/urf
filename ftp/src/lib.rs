@@ -552,6 +552,56 @@ mod tests {
         );
     }
 
+    async fn wrong_passwords(count: usize) -> (Vec<String>, std::time::Duration) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let users = userd::test_util::served().client;
+        let operator = urf::station::testing::who("K1ABC");
+        users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let messages = testkit::files::filed().await;
+        let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
+        let served = serve(near, None, ports, users.auth, node_id, messages);
+        let start = tokio::time::Instant::now();
+        let client = async move {
+            let (heard, mut typed) = client.into_split();
+            let mut replies = BufReader::new(heard).lines();
+            replies.next_line().await.unwrap().expect("the greeting");
+            let mut answers = Vec::new();
+            for _ in 0..count {
+                typed.write_all(b"USER K1ABC\r\n").await.unwrap();
+                let asks = replies.next_line().await.unwrap().expect("an answer to USER");
+                assert!(asks.starts_with("331 "), "{asks:?}");
+                typed.write_all(b"PASS wrong\r\n").await.unwrap();
+                answers.push(replies.next_line().await.unwrap().expect("an answer to PASS"));
+            }
+            let took = start.elapsed();
+            drop(typed);
+            assert_eq!(replies.next_line().await.unwrap(), None);
+            (answers, took)
+        };
+        let (served, answered) = tokio::join!(served, client);
+        served.unwrap();
+        answered
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+        let (answers, took) = wrong_passwords(4).await;
+        assert_eq!(answers, ["530 Authentication failed"; 4]);
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tenth_wrong_password_is_421_and_the_connection_closes() {
+        let (answers, took) = wrong_passwords(10).await;
+        assert_eq!(answers[..9], ["530 Authentication failed"; 9]);
+        assert_eq!(answers[9], "421 Too many failed logins, closing control connection.");
+        assert_eq!(took, std::time::Duration::from_secs(105));
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

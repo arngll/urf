@@ -723,6 +723,37 @@ mod tests {
         );
     }
 
+    async fn wrong_passwords(count: usize, then: &str) -> (String, std::time::Duration) {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let typed = "USER K1ABC\r\nPASS wrong\r\n".repeat(count) + then;
+        client.write_all(typed.as_bytes()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
+            .await
+            .unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        (said, start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+        let (said, took) = wrong_passwords(4, "QUIT\r\n").await;
+        let refused = "+OK User K1ABC accepted\r\n-ERR Authentication failed\r\n".repeat(4);
+        assert_eq!(said, format!("+OK N7LEM ubb POP3 server ready\r\n{refused}+OK Goodbye\r\n"));
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tenth_wrong_password_is_answered_and_the_connection_closes() {
+        let (said, took) = wrong_passwords(10, "QUIT\r\n").await;
+        let refused = "+OK User K1ABC accepted\r\n-ERR Authentication failed\r\n".repeat(10);
+        assert_eq!(said, format!("+OK N7LEM ubb POP3 server ready\r\n{refused}"));
+        assert_eq!(took, std::time::Duration::from_secs(105));
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_a_temporary_error_and_the_connection_closes() {
         let (station, _cancel) = testkit::messagesd::spawn_station();
@@ -804,6 +835,7 @@ mod tests {
             node_id: &station.my_id,
             messages: &station.messagesd.messages,
             requester: Requester::User(who("W1AW")),
+            failed_logins: FailedLogins::default(),
         };
         conn.session.confirm_auth(Some((
             who("W1AW"),

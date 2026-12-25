@@ -3,6 +3,7 @@
 use russh::client::{Config, Handle};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::*;
@@ -26,14 +27,56 @@ fn key(seed: u8) -> PrivateKey {
     Ed25519Keypair::from_seed(&[seed; 32]).into()
 }
 
-async fn connected(station: &Station) -> Handle<Trusting> {
+async fn serving(station: &Station) -> (Handle<Trusting>, JoinHandle<Result<(), russh::Error>>) {
     let remote = "192.0.2.7:4711".parse().unwrap();
     let given = station.given(Named::Ssh, "", remote, "127.0.0.1:22".parse().unwrap());
     let answering = station.answering(&given);
     let serves = Serves::Destination(Destination::Node);
     let (client, server) = tokio::io::duplex(64 * 1024);
-    tokio::spawn(serve(server, key(7), given, serves, answering, CancellationToken::new()));
-    russh::client::connect_stream(Arc::new(Config::default()), client, Trusting).await.unwrap()
+    let served =
+        tokio::spawn(serve(server, key(7), given, serves, answering, CancellationToken::new()));
+    let config = Arc::new(Config::default());
+    (russh::client::connect_stream(config, client, Trusting).await.unwrap(), served)
+}
+
+async fn connected(station: &Station) -> Handle<Trusting> {
+    serving(station).await.0
+}
+
+async fn is_refused_after(session: &mut Handle<Trusting>, seconds: u64) {
+    let presented = Instant::now();
+    assert!(!session.authenticate_password("first.last", "wrong").await.unwrap().success());
+    assert_eq!(presented.elapsed(), Duration::from_secs(seconds));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+    let station = Station::running();
+    let mut session = connected(&station).await;
+    for seconds in [1, 1, 1, 5] {
+        is_refused_after(&mut session, seconds).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tenth_wrong_password_is_answered_and_the_connection_closes() {
+    let station = Station::running();
+    let (mut session, served) = serving(&station).await;
+    for seconds in [1, 1, 1, 5, 10, 15, 20, 25, 30, 1] {
+        is_refused_after(&mut session, seconds).await;
+    }
+    let ended = tokio::time::timeout(Duration::from_secs(5), served).await;
+    ended.expect("the server hangs up").unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_asks_for_the_methods_first_still_has_ten_passwords() {
+    let station = Station::running();
+    let mut session = connected(&station).await;
+    assert!(!session.authenticate_none("first.last").await.unwrap().success());
+    for seconds in [1, 1, 1, 5, 10, 15, 20, 25, 30, 1] {
+        is_refused_after(&mut session, seconds).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -1094,6 +1094,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
+            failed_logins: FailedLogins::default(),
         };
         conn.session.authenticate(urf::station::testing::who(call), login);
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite).await;
@@ -1178,6 +1179,49 @@ mod tests {
             warnings_about("G4KLX"),
             ["G4KLX cannot be checked: userd did not answer within 5s"]
         );
+    }
+
+    async fn wrong_passwords(count: usize, then: &str) -> (String, std::time::Duration) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let operator = urf::station::testing::who("K1ABC");
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        let typed = "a LOGIN K1ABC wrong\r\n".repeat(count) + then;
+        client.write_all(typed.as_bytes()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        (said, start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+        let (said, took) = wrong_passwords(4, "b LOGOUT\r\n").await;
+        let refused = "a NO LOGIN failed\r\n".repeat(4);
+        assert_eq!(
+            said,
+            format!(
+                "* OK N7LEM IMAP4rev1 ready\r\n{refused}\
+                 * BYE Server logging out\r\nb OK LOGOUT completed\r\n"
+            )
+        );
+        assert_eq!(took, std::time::Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tenth_wrong_password_is_answered_and_bye_closes_the_connection() {
+        let (said, took) = wrong_passwords(10, "").await;
+        let refused = "a NO LOGIN failed\r\n".repeat(10);
+        assert_eq!(
+            said,
+            format!("* OK N7LEM IMAP4rev1 ready\r\n{refused}* BYE Too many failed logins\r\n")
+        );
+        assert_eq!(took, std::time::Duration::from_secs(105));
     }
 
     #[tokio::test]

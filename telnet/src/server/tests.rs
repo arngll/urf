@@ -11,6 +11,7 @@ use tokio::time::Instant;
 
 use super::{arrives, bridge};
 use crate::codec::{self, TelnetStream};
+use testkit::messagesd::{TestStation, spawn_station};
 use testkit::stationd::Station;
 use urf::circuit::{Circuit, Close, Received, Terminal, pair};
 use urf::station;
@@ -310,4 +311,55 @@ async fn a_caller_is_told_to_call_again_when_userd_does_not_check_the_proof_in_f
     assert_eq!(login.rest().await, format!("\r\n{UNCHECKED}"));
     assert_eq!(typed.elapsed().as_secs(), 5);
     assert_eq!(login.arrived().await, None);
+}
+
+async fn begun_for_kz2x(srp: bool) -> (Login, TestStation) {
+    let (station, _cancel) = spawn_station();
+    station.users.auth.set_password(&who("KZ2X"), "hunter2").await.unwrap();
+    (Login::begun(&station.users.auth, srp).await, station)
+}
+
+const REFUSED: &str = "kz2x\r\npassword: \r\nInvalid password\r\n";
+
+#[tokio::test(start_paused = true)]
+async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
+    let (mut login, _station) = begun_for_kz2x(false).await;
+    let start = Instant::now();
+    for _ in 0..3 {
+        login.is_told("kz2x\rwrong\r").await;
+        assert_eq!(login.says("user: ").await, format!("{REFUSED}user: "));
+    }
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    login.is_told("kz2x\rwrong\r").await;
+    assert_eq!(login.says("user: ").await, format!("{REFUSED}user: "));
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+    login.is_told("kz2x\rhunter2\r").await;
+    assert_eq!(login.arrived().await, Some((id("KZ2X"), true)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tenth_wrong_password_is_answered_and_the_caller_hung_up_on() {
+    let (mut login, _station) = begun_for_kz2x(false).await;
+    let start = Instant::now();
+    for _ in 0..9 {
+        login.is_told("kz2x\rwrong\r").await;
+        assert_eq!(login.says("user: ").await, format!("{REFUSED}user: "));
+    }
+    login.is_told("kz2x\rwrong\r").await;
+    assert_eq!(login.rest().await, REFUSED);
+    assert_eq!(start.elapsed(), Duration::from_secs(105));
+    assert_eq!(login.arrived().await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wrong_proof_counts_as_a_wrong_password_does() {
+    let (mut login, _station) = begun_for_kz2x(true).await;
+    let start = Instant::now();
+    for waited in [0, 5] {
+        login.is_told("kz2x\r00 00\rwrong\r").await;
+        login.says("SRP FAIL\r\n").await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(login.says("user: ").await, "password: \r\nInvalid password\r\nuser: ");
+        assert_eq!(start.elapsed(), Duration::from_secs(waited));
+    }
 }

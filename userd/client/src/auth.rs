@@ -2,6 +2,8 @@
 
 //! Design: [users](/docs/userd/design/users.md)
 
+use std::time::Duration;
+
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
 use urf::station;
@@ -283,6 +285,36 @@ mod tests {
         assert_eq!("sysop".parse::<Role>().ok(), Some(Role::Sysop));
         assert_eq!("SYSOP".parse::<Role>().ok(), None);
         assert_eq!("operator".parse::<Role>().ok(), None);
+    }
+
+    #[test]
+    fn three_failed_logins_are_answered_at_once_and_the_tenth_ends_the_connection() {
+        let mut failed = FailedLogins::default();
+        let answers: Vec<Answer> = (0..10).map(|_| failed.another()).collect();
+        assert_eq!(
+            answers,
+            [
+                Answer::AtOnce,
+                Answer::AtOnce,
+                Answer::AtOnce,
+                Answer::After(Duration::from_secs(5)),
+                Answer::After(Duration::from_secs(10)),
+                Answer::After(Duration::from_secs(15)),
+                Answer::After(Duration::from_secs(20)),
+                Answer::After(Duration::from_secs(25)),
+                Answer::After(Duration::from_secs(30)),
+                Answer::ThenHangUp,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_login_after_the_tenth_ends_the_connection_too() {
+        let mut failed = FailedLogins::default();
+        for _ in 0..10 {
+            failed.another();
+        }
+        assert_eq!(failed.another(), Answer::ThenHangUp);
     }
 
     #[test]
