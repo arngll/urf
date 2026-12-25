@@ -68,21 +68,56 @@ mod tests {
 
     #[test]
     fn a_text_message_with_no_line_end_is_a_line() {
-        assert_eq!(typed("NODES".into()), "NODES\r");
-        assert_eq!(typed("".into()), "\r");
-        assert_eq!(typed("a\nb".into()), "a\nb\r");
+        assert_eq!(Input::default().text("NODES".into()), "NODES\r");
+        assert_eq!(Input::default().text("".into()), "\r");
+        assert_eq!(Input::default().text("a\nb".into()), "a\nb\r");
     }
 
     #[test]
     fn a_text_message_that_ends_in_cr_is_passed_as_it_is() {
-        assert_eq!(typed("a\r".into()), "a\r");
-        assert_eq!(typed("a\r\nb\r".into()), "a\r\nb\r");
+        assert_eq!(Input::default().text("a\r".into()), "a\r");
+        assert_eq!(Input::default().text("a\r\nb\r".into()), "a\r\nb\r");
     }
 
     #[test]
     fn a_text_message_that_ends_in_lf_is_passed_as_it_is() {
-        assert_eq!(typed("a\n".into()), "a\n");
-        assert_eq!(typed("a\r\n".into()), "a\r\n");
-        assert_eq!(typed("a\n\n".into()), "a\n\n");
+        assert_eq!(Input::default().text("a\n".into()), "a\n");
+        assert_eq!(Input::default().text("a\r\n".into()), "a\r\n");
+        assert_eq!(Input::default().text("a\n\n".into()), "a\n\n");
+        assert_eq!(Input::default().text("\n".into()), "\n");
+    }
+
+    #[test]
+    fn each_lf_straight_after_a_cr_the_bridge_added_is_passed_on_as_cr() {
+        let mut input = Input::default();
+        assert_eq!(input.text("a".into()), "a\r");
+        assert_eq!(input.text("\n".into()), "\r");
+        assert_eq!(input.text("\n\n".into()), "\r\r");
+        assert_eq!(input.text("\nb\nc".into()), "\rb\nc\r");
+        assert_eq!(input.text("\n\r\n".into()), "\r\r\n");
+        assert_eq!(input.text("\n".into()), "\n");
+    }
+
+    #[test]
+    fn an_lf_straight_after_a_cr_the_client_sent_is_passed_as_it_is() {
+        let mut input = Input::default();
+        assert_eq!(input.text("a\r".into()), "a\r");
+        assert_eq!(input.text("\nb".into()), "\nb\r");
+    }
+
+    #[test]
+    fn a_binary_message_is_passed_as_it_is_and_an_lf_after_it_is_too() {
+        let mut input = Input::default();
+        assert_eq!(input.text("a".into()), "a\r");
+        assert_eq!(input.binary("\nb".into()), "\nb");
+        assert_eq!(input.text("\n".into()), "\n");
+    }
+
+    #[test]
+    fn an_empty_binary_message_does_not_come_between_an_added_cr_and_an_lf() {
+        let mut input = Input::default();
+        assert_eq!(input.text("a".into()), "a\r");
+        assert_eq!(input.binary("".into()), "");
+        assert_eq!(input.text("\n".into()), "\r");
     }
 }
