@@ -306,10 +306,11 @@ fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, 
             "2026-09-26T21:05:00Z".parse().unwrap(),
         )
         .unwrap();
+    let text = |id| String::from_utf8(store.read_body(id).unwrap().into()).unwrap();
     let notice = store
         .get_header(message::Id(id.0 + 1))
         .unwrap()
-        .map(|notice| (notice.clone(), store.read_body(notice.id).unwrap()));
+        .map(|notice| (notice.clone(), text(notice.id)));
     (store.get_header(id).unwrap().unwrap(), notice)
 }
 

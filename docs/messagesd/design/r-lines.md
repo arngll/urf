@@ -55,8 +55,8 @@ If the body does not start with `R:`, the message began here, and a
 blank line is put after the R: line to separate it from the text.  If
 the body does start with `R:`, the message came from a partner, and the
 new line goes directly above the R: lines already there.  The stored
-body is never changed.  A received message is stored with the lines it
-arrived with, and they are shown when it is read.
+body is never changed, whatever character set its bytes are in.  A
+received message is stored with the lines it arrived with, and they are shown when it is read.
 
 ## Reading
 

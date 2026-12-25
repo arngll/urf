@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
 use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
@@ -113,7 +114,7 @@ impl Bbs {
         };
         self.mark_read(name, requester).await;
         let dst = message::Destination::Station { to: to.into(), at: None };
-        self.store(message::Type::Personal, dst, &original.header.subject, &original.body)
+        self.store(message::Type::Personal, dst, &original.header.subject, original.body)
             .await
             .map(Taken::Got)
     }
@@ -146,7 +147,7 @@ impl Bbs {
         kind: message::Type,
         dst: message::Destination,
         subject: &str,
-        body: &str,
+        body: impl Into<Bytes>,
     ) -> Result<SendResult, Error> {
         let delivery = Delivery {
             msg_type: kind,
@@ -154,7 +155,7 @@ impl Bbs {
             dst,
             bid: None,
             subject: subject.to_owned(),
-            body: body.to_owned().into(),
+            body: body.into(),
             attachments: Vec::new(),
         };
         match self.mail.messages.submit(delivery).await {

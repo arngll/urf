@@ -390,11 +390,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let mut entries = Vec::with_capacity(listed.len());
         for (message::Entry { header, .. }, seq) in listed.iter().zip(1..) {
             let body = self.messages.read_body(header.id, self.requester).await;
-            let body = body.unwrap_or_else(|e| {
-                log::error!("POP3 store error for message #{}: {e}", header.id);
-                String::new()
-            });
-            let size = full_text(header, &body, self.node_id).len();
+            let text = match body {
+                Ok(body) => String::from_utf8_lossy(&body).into_owned(),
+                Err(e) => {
+                    log::error!("POP3 store error for message #{}: {e}", header.id);
+                    String::new()
+                }
+            };
+            let size = full_text(header, &text, self.node_id).len();
             entries.push(MailboxEntry { seq, msg_id: header.id, size });
         }
         Ok(entries)
@@ -408,7 +411,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             return Ok(None);
         };
         let body = self.messages.read_body(id, self.requester).await?;
-        Ok(Some((header, body)))
+        Ok(Some((header, String::from_utf8_lossy(&body).into_owned())))
     }
 
     /// Write a message as RFC 822 text: all of it, or its headers and the

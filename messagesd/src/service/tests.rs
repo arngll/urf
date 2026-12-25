@@ -432,7 +432,7 @@ async fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
 }
 
 fn wire_note() -> v1::CreateRequest {
-    wire::create(note("VK2DOT", "Lunch"), "noon", &[])
+    wire::create(note("VK2DOT", "Lunch"), b"noon", &[])
 }
 
 #[test]

@@ -208,7 +208,7 @@ pub async fn contents(
     };
     let hdr = header_at(messages, &name, requester).await?;
     let body = messages.read_body(hdr.id, requester).await?;
-    Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
+    Ok(crate::rfc822::render(&hdr, &String::from_utf8_lossy(&body), node_id).into_bytes())
 }
 
 #[cfg(test)]

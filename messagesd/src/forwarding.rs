@@ -179,12 +179,7 @@ impl Forwarding {
         for header in Self::sendable(remote, store)? {
             let msg_id = header.id;
             let message::Destination::Station { to, at } = &header.dst else { continue };
-            let body = r_line::stamp(
-                store.read_body(msg_id)?.as_bytes(),
-                header.created,
-                msg_id,
-                &self.bbs,
-            );
+            let body = r_line::stamp(&store.read_body(msg_id)?, header.created, msg_id, &self.bbs);
 
             let proposal = proposal::Message {
                 format: Kind::Binary,

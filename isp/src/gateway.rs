@@ -349,7 +349,7 @@ async fn collect_queued_outbound(
             };
 
             let body = match messages.read_body(header.id, Requester::Station).await {
-                Ok(b) => b,
+                Ok(body) => String::from_utf8_lossy(&body).into_owned(),
                 Err(e) => {
                     log::error!("ISP store error reading body for message #{}: {e}", header.id);
                     continue;

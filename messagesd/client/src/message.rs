@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::borrow::Cow;
+
+use bytes::Bytes;
 use jiff::Timestamp;
 use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
@@ -118,8 +121,13 @@ pub struct Scope {
 pub struct MessageContent {
     pub name: message::Name,
     pub header: message::Header,
-    /// The message body text.
-    pub body: String,
+    pub body: Bytes,
+}
+
+impl MessageContent {
+    pub fn text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.body)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +199,7 @@ impl Handle {
     pub async fn create_message(
         &self,
         new: message::New,
-        body: &str,
+        body: impl AsRef<[u8]>,
     ) -> Result<message::Id, Error> {
         self.create_message_with_attachments(new, body, &[]).await
     }
@@ -199,9 +207,10 @@ impl Handle {
     pub async fn create_message_with_attachments(
         &self,
         new: message::New,
-        body: &str,
+        body: impl AsRef<[u8]>,
         attachment_data: &[Vec<u8>],
     ) -> Result<message::Id, Error> {
+        let body = body.as_ref();
         wire::within_largest(body, attachment_data)?;
         let request = wire::create(new, body, attachment_data);
         let reply =
@@ -414,14 +423,14 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<String, Error> {
+    ) -> Result<Bytes, Error> {
         let request = v1::ReadBodyRequest {
             message: Some(wire::reference(&which.into())),
             requester: Some(wire::requester(requester)),
         };
         let reply =
             self.messages.ask(|mut client| async move { client.read_body(request).await }).await?;
-        Ok(reply.body)
+        Ok(reply.body.into())
     }
 
     pub async fn read_attachment(

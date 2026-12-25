@@ -246,7 +246,7 @@ pub fn read_entry(entry: v1::Entry) -> Result<message::Entry, Malformed> {
     Ok(message::Entry { name: read_place(&place)?, header: read_header(header)? })
 }
 
-pub fn within_largest(body: &str, attachments: &[Vec<u8>]) -> Result<(), Error> {
+pub fn within_largest(body: &[u8], attachments: &[Vec<u8>]) -> Result<(), Error> {
     size_allowed(body.len(), attachments.iter().map(Vec::len))
 }
 
@@ -258,7 +258,7 @@ fn size_allowed(body: usize, attachments: impl Iterator<Item = usize>) -> Result
     Ok(())
 }
 
-pub fn create(new: message::New, body: &str, attachment_data: &[Vec<u8>]) -> v1::CreateRequest {
+pub fn create(new: message::New, body: &[u8], attachment_data: &[Vec<u8>]) -> v1::CreateRequest {
     let mut named = new.attachments.into_iter();
     let attachments = attachment_data
         .iter()
@@ -287,7 +287,7 @@ pub fn create(new: message::New, body: &str, attachment_data: &[Vec<u8>]) -> v1:
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Create {
     pub new: message::New,
-    pub body: String,
+    pub body: Vec<u8>,
     pub attachment_data: Vec<Vec<u8>>,
 }
 

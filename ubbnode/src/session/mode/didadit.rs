@@ -72,8 +72,8 @@ impl DidaditMode {
             Transfer::Download { message, file } => {
                 let operator = state.id.operator();
                 let requester = Requester::logged_in(*operator, state.proven.sysop());
-                let body =
-                    self.mail.messages.read_body(message.clone(), requester).await?.into_bytes();
+                let body: Vec<u8> =
+                    self.mail.messages.read_body(message.clone(), requester).await?.into();
                 let info = InfoFields::for_body(file.clone(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);

@@ -258,6 +258,28 @@ the time a message was read, and these cannot be asked for.  Neither can
 what only the forward task does with the stores, such as finding the
 messages whose lifetime has passed and removing those that were killed.
 
+### The bytes of a body
+
+A body is bytes, from the session that received it to the row it is
+stored in, the `Create` and `ReadBody` calls, and the queue that sends it
+to the next partner.  A message by radio does not say what character set
+it is in, and many are in Latin-1 or a DOS code page.  If a body had to be
+UTF-8 here, every other character in such a message would be replaced
+before it was stored, and the next BBS would receive the damaged copy.  A
+program that sends a message on without showing it, such as a DIDADIT
+download or a copy that a user makes for another station, therefore uses
+the bytes as they are.
+
+The bytes become text only when a program needs text.  The web pages, the
+BBS's `READ`, and the servers for IMAP, POP3, NNTP and files present a body
+as UTF-8 and show U+FFFD for what is not, and `MessageContent::text` does
+this for the programs that read a message whole.  The filters look for
+words in a text made in the same way, which is used for nothing else.
+
+The column is a `BLOB`.  A database made when it was `TEXT` needs no
+change, because SQLite keeps a blob unaltered in a `TEXT` column, and a
+body stored there as text is read as the bytes of that text.
+
 ### The size of a message
 
 A message, its body and attachments together, may be 64 MiB.  gRPC's own

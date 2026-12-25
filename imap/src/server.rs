@@ -422,7 +422,7 @@ impl Connection<'_> {
         self.messages
             .read_body(id, self.session.requester())
             .await
-            .map(|body| internet_utils::wire::crlf(&body))
+            .map(|body| internet_utils::wire::crlf(&String::from_utf8_lossy(&body)))
     }
 
     async fn search(

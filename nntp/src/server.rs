@@ -177,7 +177,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<Option<(message::Header, String, String)>, messagesd_client::Error> {
         let Some((header, group)) = self.header(id).await? else { return Ok(None) };
         let body = self.messages.read_body(id, self.requester).await?;
-        Ok(Some((header, group, body)))
+        Ok(Some((header, group, String::from_utf8_lossy(&body).into_owned())))
     }
 
     async fn fetch_article(

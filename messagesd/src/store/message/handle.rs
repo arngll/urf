@@ -8,9 +8,10 @@
 
 use std::path::Path;
 
+use bytes::Bytes;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::{Null, Value};
-use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params, params_from_iter};
 
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
@@ -219,11 +220,15 @@ impl Handle {
 
     // -- Write ---------------------------------------------------------------
 
-    /// Create a new message with the given message and body text.
+    /// Create a new message with the given message and body.
     ///
     /// The store assigns a [`message::Id`] and returns it.
-    pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, Error> {
-        let body = body.to_string();
+    pub fn create_message(
+        &self,
+        new: message::New,
+        body: impl AsRef<[u8]>,
+    ) -> Result<message::Id, Error> {
+        let body = body.as_ref().to_vec();
         let bbs = self.bbs;
         self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &[]))
     }
@@ -232,10 +237,10 @@ impl Handle {
     pub fn create_message_with_attachments(
         &self,
         new: message::New,
-        body: &str,
+        body: impl AsRef<[u8]>,
         attachment_data: &[Vec<u8>],
     ) -> Result<message::Id, Error> {
-        let body = body.to_string();
+        let body = body.as_ref().to_vec();
         let bbs = self.bbs;
         let attachment_data = attachment_data.to_vec();
         self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &attachment_data))
@@ -331,7 +336,7 @@ impl Handle {
         self.db.write(move |tx| {
             do_kill_by_ids(tx, &ids, &Requester::Station)?;
             for (report, text) in reports {
-                do_create_message(tx, &bbs, &report, &text, &[])?;
+                do_create_message(tx, &bbs, &report, text.as_bytes(), &[])?;
             }
             Ok(())
         })
@@ -360,7 +365,7 @@ impl Handle {
         self.db.read(move |conn| conn.snapshot(|conn| readable(conn, &which, &requester)))
     }
 
-    pub fn body_for(&self, which: &Reference, requester: Requester) -> Result<String, Error> {
+    pub fn body_for(&self, which: &Reference, requester: Requester) -> Result<Bytes, Error> {
         let which = which.clone();
         self.db.read(move |conn| {
             conn.snapshot(|conn| {
@@ -401,8 +406,8 @@ impl Handle {
         self.db.read(move |conn| do_places(conn, id))
     }
 
-    /// Read the body text of a message.
-    pub fn read_body(&self, id: message::Id) -> Result<String, Error> {
+    /// Read the body of a message.
+    pub fn read_body(&self, id: message::Id) -> Result<Bytes, Error> {
         self.db.read(move |conn| do_read_body(conn, id))
     }
 
@@ -827,7 +832,7 @@ fn do_create_message(
     tx: &Transaction<'_>,
     bbs: &station::Id,
     new: &message::New,
-    body: &str,
+    body: &[u8],
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, Error> {
     let id = do_next_id(&Reader::of(tx))?;
@@ -856,7 +861,7 @@ fn insert_message(
     id: message::Id,
     bid: &message::Bid,
     new: &message::New,
-    body: &str,
+    body: &[u8],
     attachment_data: &[Vec<u8>],
 ) -> Result<(), StoreError> {
     let id_val = i64::from(id.0);
@@ -1140,10 +1145,14 @@ fn with_attachments(
     Ok(message::Header { attachments, ..header })
 }
 
-fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<String, Error> {
+fn stored_body(row: &Row<'_>) -> rusqlite::Result<Bytes> {
+    Ok(Bytes::copy_from_slice(row.get_ref(0)?.as_bytes()?))
+}
+
+fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<Bytes, Error> {
     let body = conn
         .prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")
-        .and_then(|mut stmt| stmt.query_row(params![i64::from(id.0)], |row| row.get(0)).optional())
+        .and_then(|mut stmt| stmt.query_row(params![i64::from(id.0)], stored_body).optional())
         .map_err(StoreError::from)?;
     body.ok_or(Error::NotFound(id))
 }

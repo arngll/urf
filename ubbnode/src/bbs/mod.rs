@@ -268,6 +268,7 @@ impl TextUi {
         subject: &str,
         body: &str,
     ) -> Vec<Response> {
+        let body = body.to_owned();
         match self.bbs.store(composition.kind, composition.dst.clone(), subject, body).await {
             Ok(result) => {
                 if let Err(e) = self.bbs.mail.forward.route_pending().await {

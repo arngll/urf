@@ -456,7 +456,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         );
         prop_assert_eq!(
             outcome(store.read_body(message::Id(n))),
-            m.map_or(Outcome::NotFound(n), |m| Outcome::Done(m.body.clone()))
+            m.map_or(Outcome::NotFound(n), |m| Outcome::Done(m.body.clone().into()))
         );
     }
     let live = |t: message::Type, to: &'static str| {

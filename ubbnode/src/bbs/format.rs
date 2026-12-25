@@ -35,7 +35,7 @@ pub(crate) fn format_message(read: &Read) -> String {
         columns.to,
         if columns.at.is_empty() { String::new() } else { format!(" @ {}", columns.at) },
         header.subject,
-        content.body,
+        content.text(),
     );
 
     if !header.attachments.is_empty() {

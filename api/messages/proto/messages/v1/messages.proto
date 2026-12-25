@@ -175,7 +175,7 @@ message CreateRequest {
   string subject = 5;
   google.protobuf.Timestamp created = 6;
   bool held = 7;
-  string body = 8;
+  bytes body = 8;
   repeated NewAttachment attachments = 9;
 }
 
@@ -257,7 +257,7 @@ message ReadBodyRequest {
 }
 
 message ReadBodyReply {
-  string body = 1;
+  bytes body = 1;
 }
 
 message ReadAttachmentRequest {

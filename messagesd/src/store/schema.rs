@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS areas (
 
 CREATE TABLE IF NOT EXISTS message_bodies (
     msg_id  INTEGER PRIMARY KEY REFERENCES message_headers(id),
-    body    TEXT    NOT NULL
+    body    BLOB    NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS attachments (

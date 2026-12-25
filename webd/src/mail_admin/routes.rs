@@ -184,7 +184,12 @@ async fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) ->
     let header = header(state, msg_id, sysop).await?;
     let names = state.messagesd.messages.places(msg_id).await?;
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
-    Ok(pages::page_msg_detail(state.station.bbs_id(), &names, &header, &body))
+    Ok(pages::page_msg_detail(
+        state.station.bbs_id(),
+        &names,
+        &header,
+        &String::from_utf8_lossy(&body),
+    ))
 }
 
 async fn handle_msg_detail(
@@ -241,7 +246,7 @@ async fn handle_msg_download(
         urf::time::shown(header.created),
         header.msg_type,
         header.status(),
-        body,
+        String::from_utf8_lossy(&body),
     );
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")

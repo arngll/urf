@@ -62,7 +62,7 @@ impl Rules {
             held: hold.is_some(),
         };
         let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-        let id = store.create_message_with_attachments(header, &text, &data)?;
+        let id = store.create_message_with_attachments(header, &delivery.body, &data)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
         let held = store.get_header(id)?.ok_or(Error::NotFound(id))?;

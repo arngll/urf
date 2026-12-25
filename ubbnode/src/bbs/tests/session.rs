@@ -167,12 +167,14 @@ async fn a_message_is_seen_in_the_area_it_is_read_in_and_no_other() {
     seed(&t.messages, Personal, "N7LEM", "N7LEM", "Note", "two").await;
 
     let first = read(&bbs, "N7LEM/SENT/1").await;
-    assert_eq!((first.name, first.body.as_str()), (name("N7LEM/SENT/1"), "one"));
+    assert_eq!(first.name, name("N7LEM/SENT/1"));
+    assert_eq!(first.body, "one");
     assert_eq!(new_in(&bbs, "N7LEM").await, ["/N7LEM/1", "/N7LEM/2"]);
     assert_eq!(new_in(&bbs, "N7LEM/SENT").await, ["/N7LEM/SENT/2"]);
 
     let second = read(&bbs, "N7LEM/2").await;
-    assert_eq!((second.name, second.body.as_str()), (name("N7LEM/2"), "two"));
+    assert_eq!(second.name, name("N7LEM/2"));
+    assert_eq!(second.body, "two");
     assert_eq!(new_in(&bbs, "N7LEM").await, ["/N7LEM/1"]);
     assert_eq!(new_in(&bbs, "N7LEM/SENT").await, ["/N7LEM/SENT/2"]);
 }
@@ -226,7 +228,8 @@ async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
     seed(&t.messages, Personal, "W1AW", "N7LEM", "Hello", "body text").await;
     let content = read(&t.bbs("N7LEM"), "N7LEM/1").await;
-    assert_eq!((content.header.subject.as_str(), content.body.as_str()), ("Hello", "body text"));
+    assert_eq!(content.header.subject, "Hello");
+    assert_eq!(content.body, "body text");
 }
 
 #[tokio::test]

@@ -312,11 +312,12 @@ pub(crate) fn list_content(listing: &Listing<'_>) -> Html {
 /// Message reading page with prev/next navigation links.
 pub(crate) fn page_read(
     node_id: &station::Id,
-    MessageContent { name, header, body }: &MessageContent,
+    message: &MessageContent,
     attachments: &[String],
     prev: Option<&message::Name>,
     next: Option<&message::Name>,
 ) -> Html {
+    let MessageContent { name, header, .. } = message;
     let content = html! {
         h2 { "Message " (name) }
         table {
@@ -327,7 +328,7 @@ pub(crate) fn page_read(
             tr { td { strong { "Status" } } td { (header.status()) } }
             tr { td { strong { "Date" } } td { (date(header.created)) } }
         }
-        div.msg-body { (body) }
+        div.msg-body { (message.text()) }
         @if !attachments.is_empty() {
             div.attachments {
                 h3 { "Attachments" }
@@ -436,7 +437,7 @@ mod tests {
     }
 
     fn read(listed_as: &str, header: message::Header, body: &str) -> MessageContent {
-        MessageContent { name: name(listed_as), header, body: body.to_owned() }
+        MessageContent { name: name(listed_as), header, body: body.to_owned().into() }
     }
 
     #[test]

@@ -673,9 +673,9 @@ async fn handle_reply(
             return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
-    let header = content.header;
+    let header = &content.header;
     let quoted: String =
-        content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
+        content.text().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
     let reply_to = if header.from.is(&mailbox.caller) {
         header.dst.to_string()
@@ -710,10 +710,11 @@ async fn handle_forward(
             return Ok(pages::page_error(call, "Not authorized to read this message"));
         }
     };
-    let header = content.header;
+    let header = &content.header;
     let fwd_body = format!(
         "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
-        header.from, content.body,
+        header.from,
+        content.text(),
     );
 
     let subject = prefixed(&header.subject, "FW:");
@@ -731,7 +732,7 @@ async fn handle_display_text(
         Read::NotFound => return Err(Error::NotFound("message")),
         Read::NotYours => return Err(Error::NotYours),
     };
-    let header = content.header;
+    let header = &content.header;
     let text = format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
         header.from,
@@ -739,7 +740,7 @@ async fn handle_display_text(
         header.subject,
         header.msg_type,
         pages::date(header.created),
-        content.body,
+        content.text(),
     );
 
     let mut resp_headers = HeaderMap::new();

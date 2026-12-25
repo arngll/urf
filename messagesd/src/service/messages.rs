@@ -238,7 +238,7 @@ impl v1::messages_server::Messages for Messages {
         let which = well_formed(wire::read_reference(message))?;
         let requester = well_formed(wire::read_requester(requester))?;
         let body = asked(&self.store, move |store| store.body_for(&which, requester)).await?;
-        Ok(Response::new(v1::ReadBodyReply { body }))
+        Ok(Response::new(v1::ReadBodyReply { body: body.into() }))
     }
 
     async fn read_attachment(
