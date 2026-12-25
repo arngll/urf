@@ -441,9 +441,12 @@ mod tests {
         }
     }
 
+    type InputCallback = Box<dyn FnMut(&cpal::Data, &cpal::InputCallbackInfo) + Send>;
+    type OutputCallback = Box<dyn FnMut(&mut cpal::Data, &cpal::OutputCallbackInfo) + Send>;
+
     enum Callback {
-        Input(Box<dyn FnMut(&cpal::Data, &cpal::InputCallbackInfo) + Send>),
-        Output(Box<dyn FnMut(&mut cpal::Data, &cpal::OutputCallbackInfo) + Send>),
+        Input(InputCallback),
+        Output(OutputCallback),
     }
 
     struct FakeStream {

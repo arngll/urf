@@ -125,15 +125,16 @@ impl AudioInput for Hearing {
     }
 }
 
-fn that_hears_but_does_not_play() -> Result<AudioStreams> {
+fn that_hears_but_does_not_play() -> AudioStreams {
     let output = Box::new(Stream::open(&Arc::default()));
-    Ok(AudioStreams { output, input: Box::new(Hearing) })
+    AudioStreams { output, input: Box::new(Hearing) }
 }
 
 #[test]
 fn a_card_whose_output_was_closed_is_opened_again_while_it_still_delivers_samples() {
     let mut clock = Clock(Instant::now());
-    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let mut card =
+        Card::open("vhf", "hw:1,0", clock.0, || Ok(that_hears_but_does_not_play())).unwrap();
     let output = card.output();
     assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Samples(4));
     output.close();
@@ -147,7 +148,8 @@ fn a_card_whose_output_was_closed_is_opened_again_while_it_still_delivers_sample
 #[test]
 fn a_card_whose_output_never_plays_is_given_up_with_an_error_that_names_it() {
     let mut clock = Clock(Instant::now());
-    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let mut card =
+        Card::open("vhf", "hw:1,0", clock.0, || Ok(that_hears_but_does_not_play())).unwrap();
     let output = card.output();
     let mut reopenings = 0;
     let lost = loop {
@@ -166,7 +168,8 @@ fn a_card_whose_output_never_plays_is_given_up_with_an_error_that_names_it() {
 #[test]
 fn a_card_whose_output_is_playing_a_burst_is_read_without_waiting_for_it() {
     let clock = Clock(Instant::now());
-    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let mut card =
+        Card::open("vhf", "hw:1,0", clock.0, || Ok(that_hears_but_does_not_play())).unwrap();
     let output = card.output();
     let _playing = output.lock();
     assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Samples(4));
