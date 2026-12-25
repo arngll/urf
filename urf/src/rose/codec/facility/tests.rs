@@ -223,7 +223,7 @@ fn what_is_not_a_block_is_refused_with_why() {
     let mut bad = linux_plain();
     let at = bad.len() - 7;
     bad[at..].copy_from_slice(b"N7L*M-5");
-    assert_eq!(Facilities::parse(&bad), Err(Error::BadCallsign("N7L*M-5".into())));
+    assert_eq!(Facilities::parse(&bad), Err(Error::BadAx25Address("N7L*M-5".into())));
     // An unknown family and item are stepped over.
     let mut odd = vec![0x00, 0x07, 0x41, 0x01, 0x02];
     odd.extend(&linux_plain()[1..]);
@@ -298,9 +298,17 @@ fn a_parse_error_is_its_own_inner_error() {
 }
 
 #[test]
-fn a_callsign_that_is_not_text_is_refused_as_it_came() {
+fn what_is_not_an_ax25_address_is_quoted_in_the_error() {
+    assert_eq!(
+        Error::BadAx25Address("N7L*M-5".into()).to_string(),
+        "facility address \"N7L*M-5\" is not an AX.25 address"
+    );
+}
+
+#[test]
+fn an_ax25_address_that_is_not_text_is_refused_as_it_came() {
     let mut bad = linux_plain();
     let at = bad.len() - 7;
     bad[at..].copy_from_slice(b"N7L\xFFM-5");
-    assert_eq!(Facilities::parse(&bad), Err(Error::BadCallsign("N7L\u{FFFD}M-5".into())));
+    assert_eq!(Facilities::parse(&bad), Err(Error::BadAx25Address("N7L\u{FFFD}M-5".into())));
 }
