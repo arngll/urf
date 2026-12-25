@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use internet_utils::session::Manager;
+use internet_utils::session::Server;
 use internet_utils::station_socket::Directory;
 
 use crate::terminal::Node;
@@ -30,7 +30,7 @@ pub(crate) fn state_for(ts: &testkit::messagesd::TestStation) -> HttpState {
         chat: None,
         forward: None,
         node: Node {
-            manager: Manager::new(
+            server: Server::new(
                 "/nonexistent/station.kdl".into(),
                 sessions,
                 Directory::default(),

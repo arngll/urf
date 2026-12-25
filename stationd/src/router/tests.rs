@@ -57,7 +57,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         served(&chatd::config::Config::parse(&stanza).unwrap())
     });
     let sessions = userd::test_util::sessions();
-    let manager = Manager::new(
+    let server = Server::new(
         config_path.to_owned(),
         sessions.clone(),
         internet_utils::station_socket::Directory::default(),
@@ -70,7 +70,7 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         max_data_wait: Duration::ZERO,
     };
     let router =
-        Router::new(destinations, users.auth.clone(), mheard.clone(), manager, settings, chatd);
+        Router::new(destinations, users.auth.clone(), mheard.clone(), server, settings, chatd);
     Station { directory, config, router, sessions, mheard, users }
 }
 

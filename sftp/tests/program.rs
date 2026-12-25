@@ -56,9 +56,9 @@ async fn sftp_lists_and_reads_the_callers_messages_and_ends_when_its_channel_clo
     filed(&station, Type::Personal, "K1ABC", "their secret").await;
     filed(&station, Type::Personal, "KZ2X", "hello").await;
     let (ours, theirs) = pair(16);
-    let manager = station.manager();
+    let server = station.server();
     let running =
-        tokio::spawn(async move { manager.run_aside(sftp(), caller("KZ2X"), theirs).await });
+        tokio::spawn(async move { server.run_aside(sftp(), caller("KZ2X"), theirs).await });
     let (channel, carried) = tokio::io::duplex(64 * 1024);
     pump(ours, carried);
     let sftp = tokio::time::timeout(WITHIN, SftpSession::new(channel)).await.unwrap().unwrap();

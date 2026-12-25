@@ -20,7 +20,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{Html, html};
 
-use internet_utils::session::{self, Caller, Manager};
+use internet_utils::session::{self, Caller, Server};
 use urf::circuit::tty::Terminal;
 use urf::station;
 use urf::transport::{Address, Protocol};
@@ -45,7 +45,7 @@ const TERMINAL: Terminal = Terminal {
 
 #[derive(Clone)]
 pub struct Node {
-    pub manager: Manager,
+    pub server: Server,
     pub ubbnode: PathBuf,
 }
 
@@ -100,7 +100,7 @@ async fn run_terminal_session(
     log::info!("WS terminal: session opened by {operator}");
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
     let running =
-        node.manager.run(session::node(&node.ubbnode), sysop(operator, browser), TERMINAL, theirs);
+        node.server.run(session::node(&node.ubbnode), sysop(operator, browser), TERMINAL, theirs);
     tokio::join!(running, super::ws_io::ws_bridge(socket, ours));
     log::info!("WS terminal: session closed");
 }

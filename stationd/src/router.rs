@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use chatd_client::conference::{Conference, Conferences};
-use internet_utils::session::{Caller, Manager, Program, Refusal, Runs};
+use internet_utils::session::{Caller, Program, Refusal, Runs, Server};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
@@ -49,7 +49,7 @@ pub(crate) struct Router {
     chatd: Option<Chatd>,
     auth: AuthService,
     mheard: urf::store::mheard::Handle,
-    manager: Manager,
+    server: Server,
     settings: Settings,
 }
 
@@ -71,11 +71,11 @@ impl Router {
         destinations: Destinations<crate::ttylink::Port>,
         auth: AuthService,
         mheard: urf::store::mheard::Handle,
-        manager: Manager,
+        server: Server,
         settings: Settings,
         chatd: Option<Chatd>,
     ) -> Self {
-        Self { destinations, chatd, auth, mheard, manager, settings }
+        Self { destinations, chatd, auth, mheard, server, settings }
     }
 
     async fn linked(&self, arrival: &Arrival) -> Option<Conference> {
@@ -229,7 +229,7 @@ impl urf::session::Router for Router {
         }
         match self.serving(&arrival) {
             Serving::Program(program) => {
-                self.manager.hand(program, arrival.caller, call).await;
+                self.server.hand(program, arrival.caller, call).await;
             }
             Serving::TtyLink(port) => {
                 if let Ok(established) = call.answer().await {

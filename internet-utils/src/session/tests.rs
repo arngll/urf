@@ -17,8 +17,8 @@ const CHILD: &str = "URF_SESSION_CHILD";
 const GIVEN_TEST: &str =
     "session::tests::a_program_is_given_the_urf_variables_of_its_session_and_no_other";
 
-fn manager(sessions: Sessions) -> Manager {
-    Manager::new(
+fn server(sessions: Sessions) -> Server {
+    Server::new(
         "/nonexistent/station.kdl".into(),
         sessions,
         Directory::default(),
@@ -57,13 +57,13 @@ fn terminal() -> Terminal {
 }
 
 fn calling(sessions: &Sessions, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
-    calling_at(&manager(sessions.clone()), program)
+    calling_at(&server(sessions.clone()), program)
 }
 
-fn calling_at(manager: &Manager, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
+fn calling_at(server: &Server, program: Program) -> (Circuit, tokio::task::JoinHandle<()>) {
     let (near, far) = urf::circuit::pair(16);
-    let manager = manager.clone();
-    let running = tokio::spawn(async move { manager.run(program, w1aw(), terminal(), near).await });
+    let server = server.clone();
+    let running = tokio::spawn(async move { server.run(program, w1aw(), terminal(), near).await });
     (far, running)
 }
 
@@ -125,11 +125,11 @@ fn handing(
     program: Program,
     connection: Option<OwnedFd>,
 ) -> tokio::task::JoinHandle<()> {
-    handing_at(&manager(sessions.clone()), program, connection)
+    handing_at(&server(sessions.clone()), program, connection)
 }
 
 fn handing_at(
-    manager: &Manager,
+    server: &Server,
     program: Program,
     connection: Option<OwnedFd>,
 ) -> tokio::task::JoinHandle<()> {
@@ -146,8 +146,8 @@ fn handing_at(
         connection,
     };
     let caller = Caller { protocol: Protocol::Ax25, may_transmit: true, ..w1aw() };
-    let manager = manager.clone();
-    tokio::spawn(async move { manager.hand(program, caller, Box::new(call)).await })
+    let server = server.clone();
+    tokio::spawn(async move { server.hand(program, caller, Box::new(call)).await })
 }
 
 fn connection() -> (std::os::unix::net::UnixStream, Option<OwnedFd>) {
@@ -223,8 +223,8 @@ async fn a_program_on_a_pseudo_terminal_starts_with_the_size_of_the_callers_wind
     let (near, mut far) = urf::circuit::pair(16);
     let program = Program { attach: Attach::Pty { signals: true }, ..shell("stty size") };
     let terminal = Terminal { size: Some(Size { columns: 132, rows: 43 }), ..terminal() };
-    let manager = manager(userd::test_util::sessions());
-    let running = tokio::spawn(async move { manager.run(program, w1aw(), terminal, near).await });
+    let server = server(userd::test_util::sessions());
+    let running = tokio::spawn(async move { server.run(program, w1aw(), terminal, near).await });
     hears(&mut far, "43 132\r\n").await;
     tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
 }
@@ -232,12 +232,12 @@ async fn a_program_on_a_pseudo_terminal_starts_with_the_size_of_the_callers_wind
 #[tokio::test]
 async fn a_program_run_aside_is_no_session_and_its_errors_do_not_reach_the_caller() {
     let sessions = userd::test_util::sessions();
-    let manager = manager(sessions.clone());
+    let server = server(sessions.clone());
     let (near, mut far) = urf::circuit::pair(16);
     let script = "echo oops >&2; echo \"$URF_REMOTE_USER ${URF_SESSION-none}\"; read line; \
                   echo \"$line\"";
     let program = Program { attach: Attach::Socket, ..shell(script) };
-    let running = tokio::spawn(async move { manager.run_aside(program, w1aw(), near).await });
+    let running = tokio::spawn(async move { server.run_aside(program, w1aw(), near).await });
     hears(&mut far, "W1AW none\n").await;
     assert_eq!(sessions.list().await.unwrap(), []);
     far.send(bytes::Bytes::from_static(b"73\n")).await.unwrap();
@@ -248,17 +248,17 @@ async fn a_program_run_aside_is_no_session_and_its_errors_do_not_reach_the_calle
 
 #[tokio::test]
 async fn ending_the_callers_ends_a_program_run_aside_and_no_other_is_started() {
-    let manager = manager(userd::test_util::sessions());
+    let server = server(userd::test_util::sessions());
     let aside = |script: &str| {
         let (near, far) = urf::circuit::pair(16);
         let program = Program { attach: Attach::Socket, ..shell(script) };
-        let manager = manager.clone();
-        (far, tokio::spawn(async move { manager.run_aside(program, w1aw(), near).await }))
+        let server = server.clone();
+        (far, tokio::spawn(async move { server.run_aside(program, w1aw(), near).await }))
     };
     let waits = "trap 'echo ended; exit 0' TERM; echo up; while :; do sleep 0.1; done";
     let (mut far, running) = aside(waits);
     hears(&mut far, "up\n").await;
-    tokio::time::timeout(WITHIN, manager.end_callers()).await.expect("the program ends");
+    tokio::time::timeout(WITHIN, server.end_callers()).await.expect("the program ends");
     hears(&mut far, "ended\n").await;
     running.await.unwrap();
     let (mut late, refused) = aside("echo up");
@@ -400,16 +400,16 @@ async fn a_call_over_the_air_is_not_taken_from_packetd_once_the_station_is_shutt
 #[tokio::test]
 async fn ending_the_callers_ends_their_programs_and_their_connections() {
     let sessions = userd::test_util::sessions();
-    let manager = manager(sessions.clone());
+    let server = server(sessions.clone());
     let waits = "trap 'exit 0' TERM; echo up; while :; do sleep 0.1; done";
-    let (mut far, relayed) = calling_at(&manager, shell(waits));
+    let (mut far, relayed) = calling_at(&server, shell(waits));
     hears(&mut far, "up\r").await;
     let (mut packetd, handed) = connection();
     let waits = "trap 'exit 0' TERM; echo up >&0; while :; do sleep 0.1; done";
-    let over_the_air = handing_at(&manager, shell(waits), handed);
+    let over_the_air = handing_at(&server, shell(waits), handed);
     assert_eq!(reads(packetd.try_clone().unwrap(), 3).await, "up\n");
 
-    tokio::time::timeout(WITHIN, manager.end_callers()).await.expect("both programs end");
+    tokio::time::timeout(WITHIN, server.end_callers()).await.expect("both programs end");
 
     assert!(relayed.is_finished() && over_the_air.is_finished());
     assert_eq!(packetd.read(&mut [0]).unwrap(), 0);

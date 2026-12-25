@@ -54,7 +54,7 @@ pub struct Caller {
 }
 
 #[derive(Clone)]
-pub struct Manager {
+pub struct Server {
     config: PathBuf,
     sessions: Sessions,
     directory: Directory,
@@ -86,7 +86,7 @@ fn attachment(attach: Attach) -> std::io::Result<Attachment> {
     }
 }
 
-impl Manager {
+impl Server {
     pub fn new(config: PathBuf, sessions: Sessions, directory: Directory, grace: Duration) -> Self {
         let (ending, running) = (CancellationToken::new(), TaskTracker::new());
         Self { config, sessions, directory, grace, ending, running }

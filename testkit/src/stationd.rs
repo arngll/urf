@@ -18,7 +18,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use internet_utils::answering::Answering;
 use internet_utils::handler::{Given, Protocol};
-use internet_utils::session::Manager;
+use internet_utils::session::Server;
 use internet_utils::station_socket;
 use urf::config::MailConfig;
 use urf::dial::Address;
@@ -114,8 +114,8 @@ impl Station {
         Sessions::at(&self.running[&Service::Userd])
     }
 
-    pub fn manager(&self) -> Manager {
-        Manager::new(self.config.clone(), self.sessions(), self.directory(), GRACE)
+    pub fn server(&self) -> Server {
+        Server::new(self.config.clone(), self.sessions(), self.directory(), GRACE)
     }
 
     pub fn given(

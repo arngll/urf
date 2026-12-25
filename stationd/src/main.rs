@@ -18,7 +18,7 @@ use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
 use chatd_client::conference::Conferences;
-use internet_utils::session::Manager;
+use internet_utils::session::Server;
 use internet_utils::station_socket::Directory;
 use stationd::handlers::Handlers;
 use stationd::listening::Listening;
@@ -206,7 +206,7 @@ struct Until {
 }
 
 struct Callers {
-    manager: Manager,
+    server: Server,
     handlers: Handlers,
     running: Vec<tokio::task::JoinHandle<()>>,
     until: Until,
@@ -216,7 +216,7 @@ impl Callers {
     async fn end(self) {
         self.until.cancel.cancel();
         let running = futures_util::future::join_all(self.running);
-        tokio::join!(self.manager.end_callers(), running, self.handlers.stop());
+        tokio::join!(self.server.end_callers(), running, self.handlers.stop());
     }
 }
 
@@ -402,7 +402,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         &sc.telemetry,
         arriving.child_token(),
     );
-    let manager = Manager::new(config_path, sessions.clone(), directory.clone(), GRACE);
+    let server = Server::new(config_path, sessions.clone(), directory.clone(), GRACE);
     let shutdown = Shutdown {
         station: my_id,
         grace: sc.station.shutdown_grace,
@@ -419,7 +419,7 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         destinations,
         users.auth.clone(),
         mheard.clone(),
-        manager.clone(),
+        server.clone(),
         router::Settings {
             ubbnode: beside("ubbnode")?,
             term: beside("term")?,
@@ -446,5 +446,5 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     }
 
     listeners.publish(invocation.port_file.as_deref())?;
-    Ok(Up { shutdown, callers: Callers { manager, handlers, running, until } })
+    Ok(Up { shutdown, callers: Callers { server, handlers, running, until } })
 }

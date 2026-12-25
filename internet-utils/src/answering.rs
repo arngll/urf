@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::handler::Given;
 use crate::programs;
-use crate::session::{Caller, Manager, Program, Refusal, Runs, internet_terminal};
+use crate::session::{Caller, Program, Refusal, Runs, Server, internet_terminal};
 use crate::station_socket::Directory;
 use crate::ttylink::{self, Attached, Party};
 use urf::circuit::Circuit;
@@ -57,7 +57,7 @@ pub struct Answering {
     destinations: Destinations,
     auth: AuthService,
     directory: Directory,
-    manager: Manager,
+    server: Server,
     programs: PathBuf,
     stop: CancellationToken,
 }
@@ -84,13 +84,13 @@ impl Answering {
         let userd = directory.get(lookup::Service::Userd).ok_or(Error::NoUserd)?;
         let auth = userd_client::Client::at(userd).auth;
         let sessions = Sessions::at(userd);
-        let manager = Manager::new(given.config.clone(), sessions, directory.clone(), GRACE);
+        let server = Server::new(given.config.clone(), sessions, directory.clone(), GRACE);
         Ok(Self {
             remote: given.remote,
             destinations: Destinations::from_config(config)?,
             auth,
             directory,
-            manager,
+            server,
             programs,
             stop,
         })
@@ -139,7 +139,7 @@ impl Answering {
     async fn run(&self, program: Program, mode: Mode, visitor: Visitor, circuit: Circuit) {
         let mut terminal = Terminal { size: visitor.size, ..internet_terminal(visitor.local_echo) };
         terminal.config.mode = mode;
-        let running = self.manager.run(program, self.caller(&visitor), terminal, circuit);
+        let running = self.server.run(program, self.caller(&visitor), terminal, circuit);
         self.until_stopped(running).await;
     }
 
@@ -148,7 +148,7 @@ impl Answering {
         tokio::select! {
             () = &mut running => {}
             () = self.stop.cancelled() => {
-                tokio::join!(running, self.manager.end_callers());
+                tokio::join!(running, self.server.end_callers());
             }
         }
     }
@@ -164,7 +164,7 @@ impl Answering {
             attach: Attach::Socket,
             service: "sftp".to_owned(),
         };
-        let running = self.manager.run_aside(program, self.caller(&visitor), circuit);
+        let running = self.server.run_aside(program, self.caller(&visitor), circuit);
         self.until_stopped(running).await;
     }
 

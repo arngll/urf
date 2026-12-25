@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
 use internet_utils::programs;
-use internet_utils::session::Manager;
+use internet_utils::session;
 use internet_utils::station_socket::Directory;
 use urf::config::Config;
 use urf::mail::BbsConfig;
@@ -79,7 +79,7 @@ async fn state(
             .and_then(|_| directory.get(lookup::Service::Chatd))
             .map(chatd_client::conference::Conferences::at),
         node: Node {
-            manager: Manager::new(config_path, sessions, directory, GRACE),
+            server: session::Server::new(config_path, sessions, directory, GRACE),
             ubbnode: beside("ubbnode")?,
         },
         station: Station {
@@ -102,14 +102,14 @@ async fn main() -> anyhow::Result<()> {
     let certificates = Certificates::load(&config)?;
     let stopping = CancellationToken::new();
     let state = state(&service, config_path, config, &stopping).await?;
-    let manager = state.node.manager.clone();
+    let server = state.node.server.clone();
     let connections = Connections::new(service.passed()?, certificates, MOST);
     let mut serving = tokio::spawn(webd::serve(state, connections, stopping.clone()));
     log::info!("webd is up");
     service.serve(Server::builder().add_routes(tonic::service::Routes::default())).await?;
     stopping.cancel();
     let finished = async {
-        manager.end_callers().await;
+        server.end_callers().await;
         (&mut serving).await
     };
     if let Ok(served) = tokio::time::timeout(FINISH, finished).await {
