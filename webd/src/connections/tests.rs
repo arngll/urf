@@ -12,7 +12,8 @@ use axum::http::{Request, StatusCode, Version};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt, stream};
 use http_body_util::BodyExt;
-use hyper::client::conn::http2::SendRequest;
+use hyper::client::conn::http2::{self, SendRequest};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
@@ -247,6 +248,8 @@ async fn stopping_closes_a_connection_kept_for_the_next_request() {
     browser.read_to_end(&mut Vec::new()).await.unwrap();
 }
 
+const LONG: usize = 1 << 20;
+
 fn router() -> Router {
     Router::new()
         .route("/", get(async |ConnectInfo(arrived): ConnectInfo<Arrived>| format!("{arrived:?}")))
@@ -258,6 +261,7 @@ fn router() -> Router {
                 "at last"
             }),
         )
+        .route("/long", get(async || "x".repeat(LONG)))
         .route(
             "/echo",
             get(async |upgrade: WebSocketUpgrade| {
@@ -390,6 +394,80 @@ async fn a_websocket_may_be_silent_for_longer_than_the_limit() {
     tokio::time::sleep(2 * HEAD_TIMEOUT).await;
     socket.send(Message::Text("still here".into())).await.unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap(), Message::Text("still here".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_a_browser_that_asks_for_nothing_is_closed() {
+    let began = Instant::now();
+    let (_browser, served) = browsing_http2().await;
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_a_kept_connection_has_the_whole_limit_again_for_its_next_request() {
+    let began = Instant::now();
+    let (mut browser, served) = browsing_http2().await;
+    tokio::time::sleep(HEAD_TIMEOUT - A_SECOND).await;
+    let answered = answer(&mut browser, get_of("/")).await;
+    assert_eq!(answered, (StatusCode::OK, format!("{:?}", arrived())));
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT - A_SECOND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_an_answer_may_take_longer_than_the_limit() {
+    let began = Instant::now();
+    let (mut browser, served) = browsing_http2().await;
+    let answered = answer(&mut browser, get_of("/slow")).await;
+    assert_eq!(answered, (StatusCode::OK, "at last".to_owned()));
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT);
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), 3 * HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_an_answer_that_the_browser_is_slow_to_read_is_sent_whole() {
+    let began = Instant::now();
+    let (browser, served) = serving_http2(CancellationToken::new());
+    let (mut browser, connection) = http2::Builder::new(TokioExecutor::new())
+        .initial_stream_window_size(65_535)
+        .handshake(TokioIo::new(browser))
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    let response = browser.send_request(get_of("/long")).await.unwrap();
+    tokio::time::sleep(3 * HEAD_TIMEOUT).await;
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.len(), LONG);
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), 4 * HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_does_not_begin_http2_is_closed_after_twice_the_limit() {
+    let began = Instant::now();
+    let (_browser, served) = serving_http2(CancellationToken::new());
+    served.await.unwrap().unwrap();
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_a_client_that_sends_part_of_a_head_is_told_to_go_away_and_closed() {
+    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const EMPTY_SETTINGS: &[u8] = &[0, 0, 0, 4, 0, 0, 0, 0, 0];
+    const HEADERS_WITHOUT_END: &[u8] = &[0, 0, 1, 1, 1, 0, 0, 0, 1, 0x82];
+    const GOAWAY: &[u8] = &[0, 0, 8, 7, 0, 0, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    const PING: &[u8] =
+        &[0, 0, 8, 6, 0, 0, 0, 0, 0, 0x0b, 0x7b, 0xa2, 0xf0, 0x8b, 0x9b, 0xfe, 0x54];
+
+    let began = Instant::now();
+    let (mut browser, _served) = serving_http2(CancellationToken::new());
+    browser.write_all(&[PREFACE, EMPTY_SETTINGS, HEADERS_WITHOUT_END].concat()).await.unwrap();
+    let mut heard = Vec::new();
+    browser.read_to_end(&mut heard).await.unwrap();
+    assert!(heard.ends_with(&[GOAWAY, PING].concat()), "{heard:?}");
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT);
 }
 
 #[tokio::test(start_paused = true)]
