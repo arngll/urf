@@ -3558,12 +3558,13 @@ fn a_listening_digipeater_comes_before_the_rose_switchs_own_user_access() {
     let sabm = user_sabm(&["NJ7P", "3020", "617385"]);
     handle.route_frame(VHF, &sabm.encode());
 
-    let (key, _via, through, _held) = held_through(&calls);
+    let (key, _via, through, held) = held_through(&calls);
     assert_eq!((key, through.behind), (USER_KEY(), test_ids(&["617385", "3020"])));
     assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
     assert!(mgmt_rx.try_recv().is_err(), "no link before the call is answered");
     assert!(port_rx.try_recv().is_err(), "nothing sent");
 
+    drop(held);
     handle.listeners().remove(listener);
     handle.route_frame(VHF, &sabm.encode());
     assert_eq!(born(&mgmt_rx).key, USER_KEY());
@@ -3970,4 +3971,192 @@ fn the_links_are_told_to_quiesce_and_the_last_to_go_is_reported() {
     assert_eq!(down.try_recv(), Ok(()));
     assert_eq!(handle.links_up(), 0);
     assert_eq!(handle.quiesce_links().try_recv(), Ok(()), "with no link there is none to wait for");
+}
+
+fn ringing(calls: &crate::listener::Arrivals) -> crate::served::Held<Setting> {
+    match calls.try_take() {
+        Some(crate::listener::Incoming::Held { held, .. }) => held,
+        _ => panic!("the call rings"),
+    }
+}
+
+fn answered(held: crate::served::Held<Setting>) -> crate::session::Session {
+    held.answer().try_recv().ok().flatten().expect("the call is answered")
+}
+
+fn placed_by_the_router(
+    handle: &Handle,
+    remote: &str,
+) -> Result<crate::session::Session, CallRefused> {
+    let local = handle.identity(id("NJ7P"), None).unwrap();
+    handle.place_trying(id(remote), local, None, Served::Router)
+}
+
+fn n7lem_to_nj7p(kind: Unnumbered) -> Bytes {
+    Frame::command_u(id("NJ7P"), id("N7LEM"), kind, urf_protocol::ax25::Poll::Poll).encode()
+}
+
+fn nj7p_to_n7lem(kind: Unnumbered) -> Frame {
+    Frame::response_u(id("N7LEM"), id("NJ7P"), kind, Final::Final)
+}
+
+#[test]
+fn a_call_that_rang_when_the_router_asked_for_a_link_to_its_caller_comes_up_when_accepted() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let held = ringing(&calls);
+    let placed = placed_by_the_router(&handle, "N7LEM");
+    let mut session = answered(held);
+
+    let now = Instant::now();
+    let mut link = crate::link_thread::LinkThread::build(born(&mgmt_rx), handle.clone(), now);
+    while let Some(woke) = link.poll() {
+        assert!(link.step(woke, now));
+    }
+    let up = session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+        segments: false,
+    };
+    let connected = session::Received::Connected(session::Established::Ax25(up));
+    assert_eq!(session.try_recv(), Some(connected));
+    let ua = Frame::parse(&port_rx.try_recv().expect("a UA")).unwrap();
+    assert_eq!(ua, nj7p_to_n7lem(Unnumbered::Ua));
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert_eq!(placed.err(), Some(CallRefused::AlreadyLinked));
+    assert!(mgmt_rx.try_recv().is_err(), "one link");
+}
+
+#[test]
+fn a_call_that_rang_when_the_router_asked_for_a_link_to_its_caller_is_refused_before_any_link() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let held = ringing(&calls);
+    let placed = placed_by_the_router(&handle, "N7LEM");
+    assert_eq!(placed.err(), Some(CallRefused::AlreadyLinked));
+    assert!(mgmt_rx.try_recv().is_err(), "no link while the call rings");
+
+    drop(held);
+    let dm = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(dm, nj7p_to_n7lem(Unnumbered::Dm));
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+
+    let _placed = placed_by_the_router(&handle, "N7LEM").expect("a link once the call is over");
+    let route = Route::through(vec![]);
+    assert_eq!(born(&mgmt_rx).origin, Origin::Outbound { route });
+}
+
+#[test]
+fn a_link_for_a_rose_user_whose_call_is_ringing_is_already_linked() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let _ringing = ringing(&calls);
+    let placed = handle.place_for_user(VHF, id("N7LEM"), id("NJ7P"), Route::through(vec![]));
+    assert_eq!(placed.err(), Some(CallRefused::AlreadyLinked));
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_call_ringing_after_its_digipeater_endpoint_closed_is_not_also_given_to_rose() {
+    let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
+    let (listener, calls) = digipeater_listening(&handle, "NJ7P");
+    let sabm = user_sabm(&["NJ7P", "3020", "617385"]);
+    handle.route_frame(VHF, &sabm.encode());
+    let _ringing = ringing(&calls);
+    handle.listeners().remove(listener);
+
+    handle.route_frame(VHF, &sabm.encode());
+    assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+    assert!(port_rx.try_recv().is_err(), "nothing sent");
+}
+
+#[test]
+fn a_call_on_a_link_whose_xid_was_answered_rings_once_and_goes_to_that_link_when_accepted() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Xid));
+    let negotiated = born(&mgmt_rx);
+    assert!(calls.try_take().is_none(), "an XID is no call");
+
+    let sabm = n7lem_to_nj7p(Unnumbered::Sabm);
+    handle.route_frame(VHF, &sabm);
+    let held = ringing(&calls);
+    handle.route_frame(VHF, &sabm);
+    assert!(calls.try_take().is_none(), "the call rings once");
+    let placed = placed_by_the_router(&handle, "N7LEM");
+    assert_eq!(placed.err(), Some(CallRefused::AlreadyLinked));
+
+    let _session = answered(held);
+    let Ok(Served::Called(_, called, _)) = negotiated.inbox.attach.try_recv() else {
+        panic!("the link is given the call");
+    };
+    assert_eq!(called.encode(), sabm);
+    assert!(negotiated.inbox.attach.try_recv().is_err(), "and nothing else");
+    assert!(mgmt_rx.try_recv().is_err(), "one link");
+    assert!(port_rx.try_recv().is_err(), "the link answers, not the switch");
+}
+
+#[test]
+fn a_call_refused_on_a_link_whose_xid_was_answered_gets_dm_and_the_link_is_told() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Xid));
+    let negotiated = born(&mgmt_rx);
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+
+    drop(ringing(&calls));
+    let dm = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
+    assert_eq!(dm, nj7p_to_n7lem(Unnumbered::Dm));
+    assert!(port_rx.try_recv().is_err(), "and nothing else");
+    assert_eq!(negotiated.inbox.control.try_recv(), Ok(Control::Uncalled));
+}
+
+#[test]
+fn a_call_abandoned_on_a_link_whose_xid_was_answered_may_be_made_again() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Xid));
+    let negotiated = born(&mgmt_rx);
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let mut held = ringing(&calls);
+
+    let disc = n7lem_to_nj7p(Unnumbered::Disc);
+    handle.route_frame(VHF, &disc);
+    let abandoned = futures_util::FutureExt::now_or_never(held.abandoned());
+    assert_eq!(abandoned, Some(session::Closed::Normal));
+    let heard: Vec<Bytes> = negotiated.inbox.frames.try_iter().map(|f| f.encode()).collect();
+    assert_eq!(heard, [n7lem_to_nj7p(Unnumbered::Xid), disc]);
+    drop(held);
+    assert!(port_rx.try_recv().is_err(), "the link answers the DISC, not the switch");
+
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let _again = ringing(&calls);
+}
+
+#[test]
+fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Xid));
+    let _negotiated = born(&mgmt_rx);
+    let sabm = n7lem_to_nj7p(Unnumbered::Sabm);
+    handle.route_frame(VHF, &sabm);
+    let held = ringing(&calls);
+    drop(handle.registered(key));
+    assert!(matches!(mgmt_rx.try_recv(), Ok(Command::LinkDown { key: gone }) if gone == key));
+    assert_eq!(handle.link_count(), 0);
+
+    let _session = answered(held);
+    let called = born(&mgmt_rx);
+    assert_eq!(called.key, key);
+    assert!(matches!(called.served, Served::Session(_)));
+    assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
 }
