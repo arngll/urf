@@ -182,10 +182,14 @@ fn reason(why: session::Closed) -> Option<String> {
         Closed::NoRoute => Cause::NotObtainable,
         Closed::LinkFailure => Cause::OutOfOrder,
         Closed::Busy => Cause::NetworkCongestion,
-        Closed::Cleared { cause, local: false, .. } => Cause::from(cause),
+        Closed::Cleared { cause, local, .. }
+            if !local || Cause::from(cause) == Cause::OutOfOrder =>
+        {
+            Cause::from(cause)
+        }
         Closed::Normal
         | Closed::DmAllAcknowledged
-        | Closed::Cleared { local: true, .. }
+        | Closed::Cleared { .. }
         | Closed::Reset
         | Closed::FrameReject
         | Closed::Idle

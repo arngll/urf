@@ -213,7 +213,7 @@ impl Carries for Rose {
     }
 
     fn not_connected(why: rose::Cleared) -> NotConnected {
-        NotConnected::Failed(cleared(&why).to_string())
+        NotConnected::Failed(why.to_string())
     }
 
     fn ended(why: rose::Cleared) -> Close {

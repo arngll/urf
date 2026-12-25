@@ -516,7 +516,9 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn not_connected(&mut self, why: &packet::NotConnected<Rose>, asker: Asker) -> ConnectOutcome {
-        if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why {
+        if let packet::NotConnected::Failed(urf::wire::calls::Cause::Protocol(cleared)) = why
+            && !cleared.neighbor_out_of_order()
+        {
             self.cleared(cleared);
         }
         self.failed(rose::connect_failed(why), asker)

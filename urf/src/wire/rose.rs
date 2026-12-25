@@ -11,7 +11,7 @@ use super::{
     Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, moment, octet, optional,
     options, port_name, reasons, required, required_pair, span,
 };
-use crate::codec::rose::packet::Lci;
+use crate::codec::rose::packet::{self, Lci};
 use crate::types::rose::{Address, Digit, Prefix};
 use crate::types::{port, station, time};
 
@@ -929,9 +929,19 @@ pub struct Cleared {
     pub failed_at: Option<Station>,
 }
 
+impl Cleared {
+    pub fn neighbor_out_of_order(&self) -> bool {
+        self.local && packet::Cause::from(self.cause.cause) == packet::Cause::OutOfOrder
+    }
+}
+
 impl std::fmt::Display for Cleared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cleared, {}", self.cause)
+        write!(f, "cleared, {}", self.cause)?;
+        if self.neighbor_out_of_order() {
+            f.write_str(" (the neighbor is out of order)")?;
+        }
+        Ok(())
     }
 }
 

@@ -3175,8 +3175,8 @@ that can take it, the caller's pairing moved to the new channel
 to the caller, and then out of order, as W2VY has it ("If it runs
 out of alternatives the call will be cleared with a cause of 'Out of
 Order'"), with the facility that says where it failed kept; a call
-this node placed ends the same way, its session told of a link
-failure (ukza-831.96.93).  CALL ACCEPTED, or
+this node placed ends the same way, its session told of the clear
+(ukza-831.96.93).  CALL ACCEPTED, or
 any other clear, ends the trying, and so does a clear out on either
 side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
@@ -3227,8 +3227,9 @@ When neighbors could not take the call for different reasons, the clear
 gives the last one's.  A call that comes back on its own paired channel
 is refused there with the loop's pair, and so is its caller once no
 alternative is left.  A client whose call no neighbor could be asked to
-take is told no route for 0x0D, a link failure for 0x09 and busy for
-0x05 (`closed_for`).
+take is told no route for 0x0D and busy for 0x05.  For 0x09 it is told
+that this node cleared the call, with that cause, because the port is up
+and it is the neighbor that is out of order (`closed_for`).
 
 A packet on a paired key is not a call of ours.  The pairing is found
 from the packet's header (`packet::Unread`, above) before the rest is
@@ -3433,9 +3434,9 @@ pairing lasts until the neighbor the clear went to confirms it, T3 runs
 out, the neighbor that sent it places another call on its channel, or the
 link to either goes or is restarted.
 
-What a far end's clear means to the session follows its cause: out of
-order is a link failure, not obtainable is no route, a busy number or a
-congested network is busy, and the rest is the far end hanging up.
+A far end's clear reaches the session with its cause and diagnostic,
+unless it is DTE originated with diagnostic 0, which is the far end
+hanging up.
 
 The pairing is modeled in `docs/packetd/formal/rose_transit.tla`, checked
 with TLC: neighbors that may send anything on any channel, links

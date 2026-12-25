@@ -486,6 +486,11 @@ pub(crate) fn l2call(node: Option<station::Id>) -> [u8; ADDRESS] {
 
 pub(crate) fn connect_failed(why: &packet::NotConnected<Rose>) -> Errno {
     match why {
+        packet::NotConnected::Failed(Failure::Protocol(cleared))
+            if cleared.neighbor_out_of_order() =>
+        {
+            Errno::NETUNREACH
+        }
         packet::NotConnected::Failed(Failure::Protocol(_)) => Errno::CONNREFUSED,
         packet::NotConnected::Failed(Failure::Local(Local::NoRoute | Local::NoRoom)) => {
             Errno::NETUNREACH
