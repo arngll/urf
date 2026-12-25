@@ -18,7 +18,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
-use super::{Arrived, Certificates, Connections, HEAD_TIMEOUT, presented_at, serve_http1};
+use super::{
+    Arrived, BODY_TIMEOUT, Certificates, Connections, HEAD_TIMEOUT, presented_at, serve_http1,
+};
 use crate::HttpState;
 use internet_utils::tls::testing::{generate_self_signed, trust_anything};
 use urf::service::passing::{self, Passed, Passer};
@@ -269,15 +271,34 @@ async fn a_kept_connection_has_the_whole_limit_again_for_its_next_request() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_upload_may_take_longer_than_the_limit() {
+async fn an_upload_that_stops_is_refused_and_its_connection_closed() {
+    let began = Instant::now();
     let mut browser = browsing();
-    let head = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\
+    let head = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n";
+    browser.write_all(head).await.unwrap();
+    tokio::time::sleep(A_SECOND).await;
+    browser.write_all(b"first").await.unwrap();
+    let heard = heard_until_closed(browser).await;
+    assert!(heard.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{heard}");
+    let (_, said) = heard.split_once("\r\n\r\n").unwrap();
+    assert_eq!(
+        said,
+        "Failed to buffer the request body: data was not received within the designated timeout"
+    );
+    assert_eq!(began.elapsed(), A_SECOND + BODY_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upload_that_keeps_moving_may_take_longer_than_the_limit() {
+    let mut browser = browsing();
+    let head = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 13\r\n\
                  Connection: close\r\n\r\n";
     browser.write_all(head).await.unwrap();
-    browser.write_all(b"first").await.unwrap();
-    tokio::time::sleep(2 * HEAD_TIMEOUT).await;
-    browser.write_all(b" last").await.unwrap();
-    assert_answers(&heard_until_closed(browser).await, "first last");
+    for piece in ["one ", "two ", "three"] {
+        tokio::time::sleep(BODY_TIMEOUT - A_SECOND).await;
+        browser.write_all(piece.as_bytes()).await.unwrap();
+    }
+    assert_answers(&heard_until_closed(browser).await, "one two three");
 }
 
 #[tokio::test(start_paused = true)]
