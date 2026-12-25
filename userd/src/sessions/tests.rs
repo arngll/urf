@@ -7,6 +7,7 @@ use tonic::Code;
 use user_api::v1;
 
 use urf::station;
+use urf::station::testing::who;
 use urf::transport::{Address, Protocol};
 use userd_client::sessions::{Error, Number, Opening, Placed, Sessions, Terminal};
 
@@ -203,6 +204,11 @@ async fn a_malformed_request_is_refused_and_the_next_one_is_answered() {
         (refused.code(), refused.message()),
         (Code::InvalidArgument, "the request names no session")
     );
+    let refused = client.tell_user(v1::TellUserRequest::default()).await.unwrap_err();
+    assert_eq!(
+        (refused.code(), refused.message()),
+        (Code::InvalidArgument, "callsign: \"\" is not a callsign")
+    );
     let refused =
         client.call_placed(v1::CallPlacedRequest { number: 1, placed: None }).await.unwrap_err();
     assert_eq!(
@@ -226,6 +232,30 @@ async fn a_line_told_to_all_is_sent_once_for_every_session_and_the_answer_counts
     let line = Some("The station is shutting down.\n");
     assert_eq!(dan.told.next().await.unwrap().as_deref(), line);
     assert_eq!(heard.next().await.unwrap().as_deref(), line);
+}
+
+#[tokio::test]
+async fn a_line_told_to_a_user_reaches_every_session_of_theirs_and_no_other_and_is_counted() {
+    let sessions = crate::test_util::sessions();
+    let mut telnet = sessions.open(&opening("KZ2X-7")).await.unwrap();
+    let radio = Opening { terminal: Terminal::Program, ..opening("KZ2X") };
+    let radio = sessions.open(&radio).await.unwrap();
+    let mute = Opening { terminal: Terminal::Absent, ..opening("KZ2X") };
+    let _mute = sessions.open(&mute).await.unwrap();
+    let mut hiram = sessions.open(&opening("W1AW")).await.unwrap();
+    let mut heard = radio.seat.hear().await.unwrap();
+
+    assert_eq!(sessions.tell_user(&who("KZ2X"), "for KZ2X\n").await.unwrap(), 2);
+    assert_eq!(sessions.tell_user(&who("N7LEM"), "for N7LEM\n").await.unwrap(), 0);
+
+    for seat in [&telnet.seat, &radio.seat, &hiram.seat] {
+        seat.hang_up().await.unwrap();
+    }
+    assert_eq!(telnet.told.next().await.unwrap().as_deref(), Some("for KZ2X\n"));
+    assert_eq!(telnet.told.next().await.unwrap(), None, "one line and no more");
+    assert_eq!(heard.next().await.unwrap().as_deref(), Some("for KZ2X\n"));
+    assert_eq!(heard.next().await.unwrap(), None, "one line and no more");
+    assert_eq!(hiram.told.next().await.unwrap(), None, "the line was not for W1AW");
 }
 
 #[tokio::test]
