@@ -113,13 +113,6 @@ so the answer says that the text is in the stream's buffer.  That is enough
 for TTY-Link, which flushes only its last words to a party before it hangs
 up and decides nothing by the answer.
 
-A relay must go on taking output while the circuit has no room for what the
-caller typed.  A program that waits for its flush reads no input, so if the
-relay waited for room first, neither would ever go on.  `pump` and `webd`
-carry the two directions separately, and `telnet`, which answers
-negotiation on the connection it reads from, keeps what it could not send
-and reads no more from the caller until the circuit has taken it.
-
 The answer means that the relay has written the text, and not that the
 caller has it.  Text may still be in the kernel's buffers for the
 connection, or, for `ssh`, in the queue between a channel and the task that
@@ -128,6 +121,28 @@ encrypts for the whole connection.
 On a circuit from packetd the task that writes to packetd answers the flush
 after it has given packetd the data.  How much of that has gone out over
 the air is what `Outbound` is for.
+
+### Joining a circuit to a connection
+
+A program that has a circuit on one side and a byte stream on the other
+carries each direction to the other side, and three things have to hold.
+
+Neither direction may stop the other.  A program that waits for its flush
+reads no input, so if a relay waited for room in the circuit before it went
+on with output, neither would ever go on.  What was sent before the circuit
+closed is still written to the caller, even if the caller goes on typing.
+And when one side ends, so does the other.
+
+`pump` does this for a stream of bytes, with a task for each direction.
+
+Others need more than bytes carried.  `telnet` answers negotiation on the
+connection it reads from.  It keeps what the circuit had no room for in a
+`Queued`, reads no more from the caller until the circuit has taken it, and
+goes on with output meanwhile, so one read is the most it holds.  If the
+circuit takes no more, `Queued` drops what is left, and `telnet` goes on
+until the circuit's reader says that it is closed.
+`webd` sends and receives WebSocket messages rather than bytes, and runs its
+two directions side by side.
 
 ### Where circuits come from
 

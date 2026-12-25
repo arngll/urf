@@ -13,6 +13,8 @@ mod transport;
 
 #[cfg(feature = "circuit")]
 pub use gathering::Gathering;
+#[cfg(feature = "circuit")]
+pub use queued::Queued;
 #[cfg(feature = "full")]
 pub(crate) use transport::next_sent;
 #[cfg(feature = "circuit")]

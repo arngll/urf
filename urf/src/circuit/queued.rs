@@ -1,5 +1,47 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::VecDeque;
+
+use bytes::Bytes;
+
+use super::{Sender, Terminal};
+
+enum Input {
+    Data(Bytes),
+    Terminal(Terminal),
+}
+
+#[derive(Default)]
+pub struct Queued(VecDeque<Input>);
+
+impl Queued {
+    pub fn push(&mut self, data: Bytes) {
+        self.0.push_back(Input::Data(data));
+    }
+
+    pub fn set_terminal(&mut self, terminal: Terminal) {
+        self.0.push_back(Input::Terminal(terminal));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub async fn send(&mut self, circuit: &Sender) {
+        while let Some(next) = self.0.front() {
+            let sent = match next {
+                Input::Data(data) => circuit.send(data.clone()).await,
+                Input::Terminal(terminal) => circuit.set_terminal(*terminal).await,
+            };
+            if sent.is_err() {
+                self.0.clear();
+                return;
+            }
+            self.0.pop_front();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

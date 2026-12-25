@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::OnceLock;
 use std::task::{Context, Poll};
@@ -16,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Close, Reason, Received, Sender, Size, Terminal, pair};
+use urf::circuit::{Circuit, Close, Queued, Reason, Received, Sender, Size, Terminal, pair};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener;
@@ -250,46 +249,27 @@ where
     }
 }
 
-enum Typed {
-    Data(Bytes),
-    Terminal(Terminal),
-}
-
-async fn send_typed(
-    circuit: &Sender,
-    typed: &mut VecDeque<Typed>,
-) -> Result<(), urf::circuit::Error> {
-    while let Some(next) = typed.front() {
-        match next {
-            Typed::Data(data) => circuit.send(data.clone()).await?,
-            Typed::Terminal(terminal) => circuit.set_terminal(*terminal).await?,
-        }
-        typed.pop_front();
-    }
-    Ok(())
-}
-
 async fn bridge<S>(mut telnet: TelnetStream<S>, circuit: Circuit, broke: &OnceLock<String>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     enum Got {
         Received(Result<Received, urf::circuit::Error>),
-        Sent(Result<(), urf::circuit::Error>),
+        Sent,
         Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
     }
     let (sender, mut reader) = circuit.split();
-    let mut typed = VecDeque::new();
+    let mut typed = Queued::default();
     loop {
         let all_sent = typed.is_empty();
         let got = tokio::select! {
             received = reader.recv() => Got::Received(received),
-            sent = send_typed(&sender, &mut typed), if !all_sent => Got::Sent(sent),
+            () = typed.send(&sender), if !all_sent => Got::Sent,
             event = telnet.reader.next(), if all_sent => Got::Event(event),
         };
         let bridged = match got {
             Got::Received(received) => deliver(&mut telnet, received).await,
-            Got::Sent(sent) => sent.map_err(|_| Ended::Closed),
+            Got::Sent => Ok(()),
             Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
         };
         match bridged {
@@ -331,7 +311,7 @@ where
 
 async fn relay<S>(
     telnet: &mut TelnetStream<S>,
-    typed: &mut VecDeque<Typed>,
+    typed: &mut Queued,
     event: Option<Result<TelnetEvent, nectar::error::TelnetError>>,
 ) -> Result<(), Ended>
 where
@@ -343,14 +323,14 @@ where
     let after = match event {
         TelnetEvent::Character(ch) => {
             let (batch, after) = characters(telnet, ch);
-            typed.push_back(Typed::Data(Bytes::from(batch)));
+            typed.push(Bytes::from(batch));
             after
         }
         other => Some(other),
     };
     match after {
         Some(TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))) => {
-            typed.push_back(Typed::Terminal(Terminal::Size(Size { columns, rows })));
+            typed.set_terminal(Terminal::Size(Size { columns, rows }));
             Ok(())
         }
         Some(other) => answer(telnet, typed, &other).await,
@@ -374,7 +354,7 @@ where
 
 async fn answer<S>(
     telnet: &mut TelnetStream<S>,
-    typed: &mut VecDeque<Typed>,
+    typed: &mut Queued,
     event: &TelnetEvent,
 ) -> Result<(), Ended>
 where
@@ -383,7 +363,7 @@ where
     let echoed = telnet.echo;
     telnet.answer(event).await.map_err(|_| Ended::Broken)?;
     if telnet.echo != echoed {
-        typed.push_back(Typed::Terminal(Terminal::LocalEcho(!telnet.echo)));
+        typed.set_terminal(Terminal::LocalEcho(!telnet.echo));
     }
     Ok(())
 }
