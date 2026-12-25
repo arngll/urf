@@ -299,7 +299,7 @@ lasts exactly as long as the session.  Its operations take `urf-term`'s
 | `SetMode(Cooked \| Raw)` | `ICANON` on or off | cooked: line editing, echo as set, output line-ending conversion; raw: bytes pass both ways untouched, with no echo |
 | `SetEcho(None \| Character \| Line)` | `ECHO` | `None` while a password is typed |
 | `SetCharset(Ascii \| Utf8)` | `IUTF8` | how erase counts a character |
-| `Drain` | `tcdrain` | returns when every byte the child has written has been handed to the session's transport |
+| `Drain` | `tcdrain` | returns when every byte the child has written has been handed to the session's transport, and fails when the caller's connection has ended |
 
 The line ending is fixed by the origin, and `Get` reports it.
 

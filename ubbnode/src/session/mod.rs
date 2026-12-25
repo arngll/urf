@@ -363,7 +363,9 @@ pub(crate) mod mock_io {
         async fn write(&mut self, data: &[u8]) {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
-        async fn flush(&mut self) {}
+        async fn flush(&mut self) -> Result<(), urf_term::Error> {
+            Ok(())
+        }
         async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }
 

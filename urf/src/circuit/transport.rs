@@ -90,6 +90,11 @@ impl Sender {
         self.sent.clone()
     }
 
+    #[cfg(feature = "full")]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.is_cancelled() || self.tx.is_closed()
+    }
+
     /// Tear down the connection.
     pub fn disconnect(&self) {
         self.closed.cancel();

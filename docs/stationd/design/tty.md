@@ -373,7 +373,7 @@ pub trait NetworkHandle: Send + 'static {
     async fn write(&mut self, data: &[u8]);
 
     /// Flush buffered output.
-    async fn flush(&mut self);
+    async fn flush(&mut self) -> Result<(), Error>;
 
     /// Notify the transport of a raw/cooked mode change.
     async fn set_mode(&mut self, mode: Mode);
@@ -459,7 +459,8 @@ time-sensitive:
   iteration.  If switching modes, the read loop breaks and
   re-dispatches to the appropriate read function.
 - **`set_echo`**: takes effect immediately.
-- **`flush`**: forwarded to `NetworkHandle::flush()`.
+- **`flush`**: forwarded to `NetworkHandle::flush()`, and fails when
+  that does.
 
 ## Output Buffering
 
@@ -470,7 +471,8 @@ packets:
 - `write()` adds to what is held.
 - `flush()` sends all of it on the circuit at once.  The circuit's
   writer cuts it into packets of the circuit's paclen, which only it
-  knows.
+  knows.  If the circuit has ended, the flush fails, whether the circuit
+  refused what was held just now or something written before it.
 - If no flush comes, a timer sends what is held.  The delay is
   `station.max_data_wait`, 20 ms by default, counted from the first byte
   held.  Once 4096 bytes are held they are sent without waiting for it.
@@ -494,7 +496,8 @@ A typical BBS interaction therefore produces minimal packets:
    packets.
 
 Output to telnet, SSH and web sessions is not held: each `write()` is
-sent at once, and `flush()` has nothing left to send.
+sent at once, and `flush()` has nothing left to send, but it still says
+whether the circuit is up.
 
 ## Line Ending Configuration
 

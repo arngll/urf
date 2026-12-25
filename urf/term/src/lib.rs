@@ -287,7 +287,7 @@ pub trait NetworkHandle: Send + 'static {
     fn write(&mut self, data: &[u8]) -> impl std::future::Future<Output = ()> + Send;
 
     /// Flush buffered output.
-    fn flush(&mut self) -> impl std::future::Future<Output = ()> + Send;
+    fn flush(&mut self) -> impl std::future::Future<Output = Result<(), Error>> + Send;
 
     /// Notify the transport of a raw/cooked mode change.
     fn set_mode(&mut self, mode: Mode) -> impl std::future::Future<Output = ()> + Send;
@@ -797,8 +797,9 @@ async fn handle_inline_cmd(
             InlineResult::Continue
         }
         Cmd::Flush(done) => {
-            network.flush().await;
-            let _ = done.send(());
+            if network.flush().await.is_ok() {
+                let _ = done.send(());
+            }
             InlineResult::Continue
         }
         Cmd::Apply(change, done) => {

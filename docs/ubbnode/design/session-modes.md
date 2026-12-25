@@ -299,7 +299,9 @@ terminal can still gather small pieces into one packet.
 
 A session relayed by `telnet`, `ssh` or `webd` knows less.  Its flush
 returns when that program has handed the text to the caller's connection, and
-that is the moment the idle time starts from.
+that is the moment the idle time starts from.  If the connection has ended
+the flush fails instead, so the session does not take the text for
+delivered.
 
 ### Initial mode selection
 

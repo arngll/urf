@@ -188,7 +188,9 @@ mod tests {
         async fn write(&mut self, data: &[u8]) {
             let _ = self.0.send(data.to_vec());
         }
-        async fn flush(&mut self) {}
+        async fn flush(&mut self) -> Result<(), urf_term::Error> {
+            Ok(())
+        }
         async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }
 
