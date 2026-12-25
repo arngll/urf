@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +7,7 @@ use urf::circuit::{Outbound, Outgoing};
 use urf_term::{Error, Tty};
 
 use super::State;
+use crate::command::eval::BoxFuture;
 
 const POLL: Duration = Duration::from_millis(500);
 pub(super) const QUIET: Duration = Duration::from_millis(500);
@@ -27,7 +26,7 @@ pub(crate) enum Delivered {
 }
 
 pub(crate) struct Output {
-    flushing: Option<Pin<Box<dyn Future<Output = Result<(), Error>> + Send>>>,
+    flushing: Option<BoxFuture<'static, Result<(), Error>>>,
     outbound: Option<Arc<dyn Outbound>>,
     last: Option<Outgoing>,
     settled: bool,
