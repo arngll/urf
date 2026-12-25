@@ -211,7 +211,12 @@ fn port_spec_fields() {
     assert_eq!(spec.channel, "2m");
 }
 
-struct Listing(tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>);
+type CarrierReport = Option<Result<bool, tonic::Status>>;
+
+struct Listing {
+    channels: tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>,
+    carrier: tokio::sync::watch::Receiver<CarrierReport>,
+}
 
 type Streaming<T> =
     std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<T, tonic::Status>> + Send>>;
@@ -225,23 +230,30 @@ impl modem_api::modem_server::Modem for Listing {
         &self,
         _: tonic::Request<modem_api::ReceiveRequest>,
     ) -> Result<tonic::Response<Self::ReceiveFramesStream>, tonic::Status> {
-        let mut listing = self.0.clone();
+        let mut listing = self.channels.clone();
         listing.mark_unchanged();
         Ok(tonic::Response::new(until_changed(listing)))
     }
 
     async fn watch_dcd(
         &self,
-        _: tonic::Request<modem_api::DcdRequest>,
+        request: tonic::Request<modem_api::DcdRequest>,
     ) -> Result<tonic::Response<Self::WatchDcdStream>, tonic::Status> {
-        Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+        use tokio_stream::StreamExt;
+        let channel = request.into_inner().channel;
+        let reports = tokio_stream::wrappers::WatchStream::new(self.carrier.clone());
+        let events = reports.map_while(move |report| {
+            let event = |up| packetd::modems::carrier_event(&channel, up);
+            report.map(|carrier| carrier.map(event))
+        });
+        Ok(tonic::Response::new(Box::pin(events)))
     }
 
     async fn list_channels(
         &self,
         _: tonic::Request<modem_api::ListChannelsRequest>,
     ) -> Result<tonic::Response<modem_api::ListChannelsResponse>, tonic::Status> {
-        let channels = self.0.borrow().clone();
+        let channels = self.channels.borrow().clone();
         Ok(tonic::Response::new(modem_api::ListChannelsResponse { channels }))
     }
 
@@ -278,6 +290,23 @@ fn until_changed(
     Box::pin(changed.filter_map(|end| async move { end }))
 }
 
+async fn connected_to(listing: Listing) -> ModemHandle {
+    let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = bound.local_addr().unwrap();
+    let modem = modem_api::modem_server::ModemServer::new(listing);
+    let incoming = tokio_stream::wrappers::TcpListenerStream::new(bound);
+    tokio::spawn(
+        tonic::transport::Server::builder().add_service(modem).serve_with_incoming(incoming),
+    );
+
+    let spec = ModemSpec {
+        name: "tw".into(),
+        address: format!("http://{address}").parse().unwrap(),
+        ports: vec![PortSpec { name: crate::port::name("vhf"), channel: "2m".into() }],
+    };
+    start(&tokio::runtime::Handle::current(), &[spec])
+}
+
 #[tokio::test]
 async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     let channel = |name: &str, framing: modem_api::Framing| modem_api::ChannelInfo {
@@ -289,20 +318,8 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     let first =
         vec![channel("other", modem_api::Framing::Hdlc), channel("2m", modem_api::Framing::Il2p)];
     let (list, listing) = tokio::sync::watch::channel(first);
-    let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = bound.local_addr().unwrap();
-    let modem = modem_api::modem_server::ModemServer::new(Listing(listing));
-    let incoming = tokio_stream::wrappers::TcpListenerStream::new(bound);
-    tokio::spawn(
-        tonic::transport::Server::builder().add_service(modem).serve_with_incoming(incoming),
-    );
-
-    let spec = ModemSpec {
-        name: "tw".into(),
-        address: format!("http://{address}").parse().unwrap(),
-        ports: vec![PortSpec { name: crate::port::name("vhf"), channel: "2m".into() }],
-    };
-    let handle = start(&tokio::runtime::Handle::current(), &[spec]);
+    let (_carrier, reports) = tokio::sync::watch::channel(Some(Ok(false)));
+    let handle = connected_to(Listing { channels: listing, carrier: reports }).await;
     let vhf = &handle.ports[&crate::port::name("vhf")];
     let told = async || {
         let asked = tokio::time::timeout(Duration::from_secs(10), async {
@@ -319,4 +336,36 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
     assert_eq!(told().await, ["AFSK1200 IL2P"]);
     list.send(vec![channel("2m", modem_api::Framing::Fx25)]).unwrap();
     assert_eq!(told().await, ["AFSK1200 FX25"]);
+}
+
+async fn hears_carrier(port: &PortHandle, detected: bool) {
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        while port.dcd_rx.try_recv() != Ok(detected) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    heard.await.unwrap_or_else(|_| panic!("the port was not told detected = {detected}"));
+}
+
+async fn carrier_is_clear_until_the_modem_is_back(gone: CarrierReport) {
+    let (_list, channels) = tokio::sync::watch::channel(vec![]);
+    let (carrier, reports) = tokio::sync::watch::channel(Some(Ok(true)));
+    let handle = connected_to(Listing { channels, carrier: reports }).await;
+    let vhf = &handle.ports[&crate::port::name("vhf")];
+    hears_carrier(vhf, true).await;
+    carrier.send(gone).unwrap();
+    hears_carrier(vhf, false).await;
+    carrier.send(Some(Ok(true))).unwrap();
+    hears_carrier(vhf, true).await;
+}
+
+#[tokio::test]
+async fn a_busy_channel_is_clear_once_the_carrier_stream_ends_and_busy_again_when_it_is_back() {
+    carrier_is_clear_until_the_modem_is_back(None).await;
+}
+
+#[tokio::test]
+async fn a_busy_channel_is_clear_once_the_carrier_stream_fails_and_busy_again_when_it_is_back() {
+    let failed = tonic::Status::unavailable("the sound card is gone");
+    carrier_is_clear_until_the_modem_is_back(Some(Err(failed))).await;
 }
