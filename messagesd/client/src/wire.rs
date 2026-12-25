@@ -161,7 +161,6 @@ fn read_destination(dst: Option<v1::Destination>) -> Result<message::Destination
 pub fn header(header: &message::Header) -> v1::Header {
     v1::Header {
         id: header.id.0,
-        number: header.number.get(),
         r#type: kind(header.msg_type).into(),
         from: header.from.to_string(),
         dst: Some(destination(&header.dst)),
@@ -197,7 +196,6 @@ fn read_descriptor(attachment: v1::AttachmentDescriptor) -> Result<message::Atta
 pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
     Ok(message::Header {
         id: message::Id(header.id),
-        number: read_number("number", header.number)?,
         msg_type: read_kind(header.r#type())?,
         from: header.from.into(),
         dst: read_destination(header.dst)?,
@@ -216,6 +214,27 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
         held: header.held,
         delivered: header.delivered,
     })
+}
+
+pub fn place(name: &message::Name) -> v1::Place {
+    v1::Place { area: name.area.to_string(), number: name.number.get() }
+}
+
+pub fn read_place(place: &v1::Place) -> Result<message::Name, Malformed> {
+    Ok(message::Name {
+        area: place.area.as_str().into(),
+        number: read_number("place.number", place.number)?,
+    })
+}
+
+pub fn entry(entry: &message::Entry) -> v1::Entry {
+    v1::Entry { place: Some(place(&entry.name)), header: Some(header(&entry.header)) }
+}
+
+pub fn read_entry(entry: v1::Entry) -> Result<message::Entry, Malformed> {
+    let place = entry.place.ok_or_else(|| Malformed::absent("place"))?;
+    let header = entry.header.ok_or_else(|| Malformed::absent("header"))?;
+    Ok(message::Entry { name: read_place(&place)?, header: read_header(header)? })
 }
 
 pub fn within_largest(body: &str, attachments: &[Vec<u8>]) -> Result<(), StoreError> {
@@ -334,7 +353,7 @@ pub fn selection(which: &Selection) -> v1::Selection {
         Selection::Mine => Wire::Mine(v1::Mine {}),
         Selection::Numbered(areas) => Wire::Numbered(numbered(areas)),
         Selection::Area(area) => Wire::Area(area.to_string()),
-        Selection::Listed(headers) => Wire::Numbered(numbered(&message::numbers_of(headers))),
+        Selection::Listed(entries) => Wire::Numbered(numbered(&message::numbers_of(entries))),
         Selection::From(call) => Wire::From(call.to_string()),
         Selection::To(call) => Wire::To(call.to_string()),
         Selection::At(bbs) => Wire::At(bbs.to_string()),

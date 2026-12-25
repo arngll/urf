@@ -53,11 +53,11 @@ pub fn from_system(
 impl Address {
     pub fn held(
         &self,
+        name: &message::Name,
         held: &message::Header,
         why: Hold,
         now: Timestamp,
     ) -> (message::New, String) {
-        let name = held.name();
         let body = format!(
             "Held message {name}: {why}\nFrom {} to {}: {}\n",
             held.from, held.dst, held.subject

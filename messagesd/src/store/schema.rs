@@ -18,10 +18,14 @@ CREATE TABLE IF NOT EXISTS message_headers (
     killed          INTEGER NOT NULL DEFAULT 0,
     held            INTEGER NOT NULL DEFAULT 0,
     delivered       INTEGER NOT NULL DEFAULT 0,
-    routed_at       TEXT,
-    area            TEXT    NOT NULL COLLATE NOCASE,
-    number          INTEGER NOT NULL,
-    UNIQUE (area, number)
+    routed_at       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS places (
+    area    TEXT    NOT NULL COLLATE NOCASE,
+    number  INTEGER NOT NULL,
+    msg_id  INTEGER NOT NULL REFERENCES message_headers(id),
+    PRIMARY KEY (area, number)
 );
 
 CREATE TABLE IF NOT EXISTS areas (
@@ -81,6 +85,7 @@ CREATE INDEX IF NOT EXISTS idx_headers_from   ON message_headers(from_call);
 CREATE INDEX IF NOT EXISTS idx_headers_killed ON message_headers(killed);
 CREATE INDEX IF NOT EXISTS idx_headers_bid    ON message_headers(bid);
 CREATE INDEX IF NOT EXISTS idx_headers_type   ON message_headers(msg_type);
+CREATE INDEX IF NOT EXISTS idx_places_msg     ON places(msg_id);
 CREATE INDEX IF NOT EXISTS idx_send_queue_msg ON send_queue(msg_id);
 CREATE INDEX IF NOT EXISTS idx_sequences_msg  ON sequences(msg_id);
 CREATE INDEX IF NOT EXISTS idx_headers_to_nocase   ON message_headers(to_call COLLATE NOCASE);

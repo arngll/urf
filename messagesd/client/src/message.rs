@@ -4,13 +4,14 @@ use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
+use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
 use messages_api::v1::messages_client::MessagesClient;
 use messages_api::v1::queue_client::QueueClient;
 use messages_api::v1::queue_list_request::Which as Waiting;
-use tonic::Status;
 use tonic::transport::Channel;
+use tonic::{Status, Streaming};
 use urf::calls::Calls;
 use urf::mail::Delivery;
 use urf::store::StoreError;
@@ -48,7 +49,7 @@ pub struct Sequence {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub total: usize,
-    pub headers: Vec<message::Header>,
+    pub entries: Vec<message::Entry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +212,12 @@ impl Handle {
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
+    pub fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
+        let request = v1::ListPlacesRequest { id: id.0 };
+        let reply = self.messages(|mut client| async move { client.list_places(request).await })?;
+        wire::replied(reply.places.iter().map(wire::read_place).collect())
+    }
+
     pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         let request = v1::ReadBodyRequest { id: id.0 };
         let reply = self.messages(|mut client| async move { client.read_body(request).await })?;
@@ -225,18 +232,35 @@ impl Handle {
         Ok(reply.data)
     }
 
-    fn list(&self, which: Which) -> Result<Vec<message::Header>, StoreError> {
-        let request = v1::ListRequest { which: Some(which) };
-        let mut client = MessagesClient::new(self.calls.channel());
+    fn listed<T, F>(
+        &self,
+        call: impl FnOnce(MessagesClient<Channel>) -> F,
+    ) -> Result<Vec<T>, StoreError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<tonic::Response<Streaming<T>>, Status>> + Send + 'static,
+    {
+        let asked = call(MessagesClient::new(self.calls.channel()));
         let listed = self.calls.run(async move {
-            let mut listing = client.list(request).await?.into_inner();
+            let mut listing = asked.await?.into_inner();
             let mut listed = Vec::new();
-            while let Some(header) = listing.message().await? {
-                listed.push(header);
+            while let Some(message) = listing.message().await? {
+                listed.push(message);
             }
             Ok(listed)
         });
-        let listed = listed.map_err(|error| wire::failed(&error))?;
+        listed.map_err(|error| wire::failed(&error))
+    }
+
+    fn list(&self, which: Which) -> Result<Vec<message::Entry>, StoreError> {
+        let request = v1::ListRequest { which: Some(which) };
+        let listed = self.listed(|mut client| async move { client.list(request).await })?;
+        wire::replied(listed.into_iter().map(wire::read_entry).collect())
+    }
+
+    fn headers(&self, which: Headers) -> Result<Vec<message::Header>, StoreError> {
+        let request = v1::ListHeadersRequest { which: Some(which) };
+        let listed = self.listed(|mut client| async move { client.list_headers(request).await })?;
         wire::replied(listed.into_iter().map(wire::read_header).collect())
     }
 
@@ -245,7 +269,7 @@ impl Handle {
         operator: &station::Callsign,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         self.list(Which::PersonalTo(v1::PersonalTo {
             callsign: operator.to_string(),
             after: since_id.0,
@@ -258,7 +282,7 @@ impl Handle {
         category: &str,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         self.list(Which::BulletinsTo(v1::BulletinsTo {
             category: category.to_owned(),
             after: since_id.0,
@@ -266,8 +290,21 @@ impl Handle {
         }))
     }
 
+    pub fn list_sent(
+        &self,
+        sender: &station::Callsign,
+        since_id: message::Id,
+        limit: usize,
+    ) -> Result<Vec<message::Entry>, StoreError> {
+        self.list(Which::SentBy(v1::SentBy {
+            callsign: sender.to_string(),
+            after: since_id.0,
+            limit: wire::count(limit),
+        }))
+    }
+
     pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
-        self.list(Which::BulletinsAfter(v1::BulletinsAfter { id: id.0 }))
+        self.headers(Headers::BulletinsAfter(v1::BulletinsAfter { id: id.0 }))
     }
 
     pub fn bulletins_created_since(
@@ -275,10 +312,10 @@ impl Handle {
         since: Timestamp,
     ) -> Result<Vec<message::Header>, StoreError> {
         let created = Some(wire::timestamp(since));
-        self.list(Which::BulletinsSince(v1::BulletinsSince { created }))
+        self.headers(Headers::BulletinsSince(v1::BulletinsSince { created }))
     }
 
-    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Header>, StoreError> {
+    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Entry>, StoreError> {
         self.list(Which::Expired(wire::lifetimes(lifetimes)))
     }
 
@@ -286,7 +323,7 @@ impl Handle {
         &self,
         which: &message::Selection,
         scope: &Scope,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         self.list(Which::Selected(wire::selected(which, scope)))
     }
 
@@ -315,7 +352,7 @@ impl Handle {
     }
 
     pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
-        self.list(Which::Everything(v1::Everything {}))
+        self.headers(Headers::Everything(v1::Everything {}))
     }
 
     pub fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
@@ -325,10 +362,10 @@ impl Handle {
             take: wire::count(take),
         };
         let reply = self.messages(|mut client| async move { client.search(request).await })?;
-        let headers = reply.headers.into_iter().map(wire::read_header).collect();
+        let entries = reply.entries.into_iter().map(wire::read_entry).collect();
         Ok(Found {
             total: wire::replied(wire::read_count("total", reply.total))?,
-            headers: wire::replied(headers)?,
+            entries: wire::replied(entries)?,
         })
     }
 

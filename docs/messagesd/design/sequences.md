@@ -12,12 +12,13 @@ kept for one user.  It does not take MH's commands or its reserved names.
 
 ## Areas
 
-The station's folders are its areas.  The area of a message is whom it is
-addressed to: the category of a bulletin (`WX`, `ALL`), or the station
-that a personal or traffic message is for.  A user's own mail is the area
-named by their callsign.  A message to an Internet address is in its
-sender's sent area, `N7LEM.SENT`.  A message is in one area for as long as
-it exists, and has a number there ([message
+The station's folders are its areas.  A message addressed to a station or
+a category is in the area of that name: the category of a bulletin (`WX`,
+`ALL`), or the station that a personal or traffic message is for.  A
+user's own mail is the area named by their callsign.  Every message is
+also in its sender's sent area, `N7LEM.SENT`, and a message to an Internet
+address is in no other.  A message is in the same areas for as long as it
+exists, and has a number in each of them ([message
 areas](../../design/message-areas.md)).
 
 ## A user's sequences in an area
@@ -38,10 +39,12 @@ that a user's sequence could not.
 `seen` is the sequence the station keeps for a user in each area: the
 messages of that area the user has read.  A message joins it when an
 interface has shown the user its body, and the interface says so, because
-only it knows that it did.  A message a user sends joins it as well: its
-author has seen it.  Mail to oneself is the exception, and is new in
-one's own area like any other mail that arrives there.  A user may also
-mark `seen` as any other sequence.
+only it knows that it did.  It joins in the area the user read it in and
+in no other.  A message a user sends joins it as well, in every area the
+message is in except the user's own: its author has seen it.  Mail to
+oneself is therefore seen in one's sent area, and is new in one's own area
+like any other mail that arrives there.  A user may also mark `seen` as
+any other sequence.
 
 What is new to a user is the negation of `seen`: the messages the user
 may read and has not.  Nothing is kept for it.  A message that is held
@@ -64,9 +67,16 @@ and go wherever a message list does: `L [and [new] [bulletins WX]]`,
 covers every area; narrowing it to one area is `[and [sequence todo]
 [bulletins WX]]`.
 
+A message in two areas is judged in one of them, the one it is listed
+under.  That is the area the selection names, and otherwise its
+addressee's area, or its sender's sent area if it has no other.  So a mark
+made in the sent area on a message to a station is seen by a selection
+that names the sent area, as `L [and SENT/1-99 [sequence todo]]` does, and
+not by `L [sequence todo]` alone.
+
 `MARK NAME which` adds messages to the user's sequences of that name,
-each to the sequence of its own area, and makes a sequence where there
-was none.  `MARK NAME which /DELETE` takes them out, and a sequence with
+each to the sequence of the area it is listed under, and makes a sequence
+where there was none.  `MARK NAME which /DELETE` takes them out, and a sequence with
 no members is gone.  `MARK` alone lists the user's sequences, one line
 for each area and name, with the number of members; `L [sequence NAME]`
 shows the messages.
@@ -81,8 +91,9 @@ are new to the user.
 ## What is kept
 
 One table holds a row for each member of a sequence: the user, the area,
-the name and the message.  The area is the message's own, taken from the
-message in the statement that adds the row.  Marking by a selection is one
+the name and the message.  The area is one of those the message is in,
+the one it is listed under, and is found in the statement that adds the
+row.  Marking by a selection is one
 statement, in which `messagesd` applies the selection and the rule for
 what the user may read, so that a user cannot mark a message they could
 not list.  When housekeeping removes a message for good, its rows go with

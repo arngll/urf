@@ -132,26 +132,29 @@ pub(crate) struct Expiry {
 }
 
 pub(crate) fn expire(
-    expired: &[message::Header],
+    expired: &[message::Entry],
     queued: &HashSet<message::Id>,
     now: Timestamp,
 ) -> Expiry {
     let mut expiry = Expiry { ids: Vec::new(), non_delivery_reports: Vec::new() };
-    for header in expired {
+    for message::Entry { name, header } in expired {
         expiry.ids.push(header.id);
         if header.msg_type == message::Type::Personal
             && matches!(stage(header, queued), Stage::Waiting | Stage::Queued)
             && !header.delivered
             && !header.from.is(sysop::SYSTEM)
         {
-            expiry.non_delivery_reports.push(non_delivery_report(header, now));
+            expiry.non_delivery_reports.push(non_delivery_report(name, header, now));
         }
     }
     expiry
 }
 
-fn non_delivery_report(h: &message::Header, now: Timestamp) -> (message::New, String) {
-    let name = h.name();
+fn non_delivery_report(
+    name: &message::Name,
+    h: &message::Header,
+    now: Timestamp,
+) -> (message::New, String) {
     let body = format!(
         "Non-delivery report:\n\
          Your message {name} to {} was not delivered.\n\

@@ -51,18 +51,46 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
 
-const READABLE: &str = concat!("(msg_type = 'B' OR ", from_station!(), " OR ", to_station!(), ")");
+const READABLE: &str = concat!(
+    "((msg_type = 'B' AND NOT ",
+    email_dst!(),
+    ") OR ",
+    from_station!(),
+    " OR ",
+    to_station!(),
+    ")"
+);
 
-const MEMBER: &str = "id IN (SELECT msg_id FROM sequences WHERE operator = ? AND name = ?)";
+macro_rules! entries {
+    ($first:expr) => {
+        concat!(
+            "SELECT message_headers.*, places.area, places.number FROM message_headers \
+             JOIN places ON places.rowid = (SELECT place.rowid FROM places AS place \
+             WHERE place.msg_id = message_headers.id ORDER BY ",
+            $first,
+            "place.area = message_headers.to_call DESC LIMIT 1)"
+        )
+    };
+}
+
+pub(super) const ENTRIES: &str = entries!("");
+
+const ENTRIES_NAMED_FIRST: &str = entries!(
+    "EXISTS (SELECT 1 FROM json_each(?) AS span \
+     WHERE place.area = json_extract(span.value, '$[0]') \
+     AND place.number BETWEEN json_extract(span.value, '$[1]') \
+     AND json_extract(span.value, '$[2]')) DESC, "
+);
+
+const MEMBER: &str =
+    "(area, id) IN (SELECT area, msg_id FROM sequences WHERE operator = ? AND name = ?)";
 
 const NOT_A_MEMBER: &str =
-    "id NOT IN (SELECT msg_id FROM sequences WHERE operator = ? AND name = ?)";
+    "(area, id) NOT IN (SELECT area, msg_id FROM sequences WHERE operator = ? AND name = ?)";
 
-const IN_AREA: &str = "area = ?";
-
-const NUMBERED: &str = "id IN (SELECT named.id FROM json_each(?) AS span \
-     JOIN message_headers AS named ON named.area = json_extract(span.value, '$[0]') \
-     AND named.number BETWEEN json_extract(span.value, '$[1]') \
+const NAMED: &str = "id IN (SELECT places.msg_id FROM json_each(?) AS span \
+     JOIN places ON places.area = json_extract(span.value, '$[0]') \
+     AND places.number BETWEEN json_extract(span.value, '$[1]') \
      AND json_extract(span.value, '$[2]'))";
 
 #[derive(Debug, Clone)]
@@ -98,35 +126,83 @@ impl Clause {
 }
 
 pub(super) fn select(which: &Selection, scope: &Scope) -> Filter {
-    let Clause { filter, descending } = admitted(which, scope);
+    let listed = listed(which, scope);
+    let Clause { filter, descending } = clause(which, scope);
     let order = if descending { "DESC" } else { "ASC" };
-    let sql = format!("SELECT * FROM message_headers WHERE {} ORDER BY id {order}", filter.sql);
-    Filter { sql, params: filter.params }
+    let sql =
+        format!("{} SELECT * FROM listed WHERE {} ORDER BY id {order}", listed.sql, filter.sql);
+    Filter { sql, params: [listed.params, filter.params].concat() }
 }
 
 pub(super) fn mark(name: &Name, which: &Selection, mark: SequenceMark, scope: &Scope) -> Filter {
-    let Filter { sql, params } = admitted(which, scope).filter;
-    let sql = match mark {
+    let listed = listed(which, scope);
+    let Filter { sql, params } = clause(which, scope).filter;
+    let mark = match mark {
         SequenceMark::Add => format!(
             "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
-             SELECT ?, ?, area, id FROM message_headers WHERE {sql}"
+             SELECT ?, ?, area, id FROM listed WHERE {sql}"
         ),
         SequenceMark::Delete => format!(
             "DELETE FROM sequences WHERE operator = ? AND name = ? \
-             AND msg_id IN (SELECT id FROM message_headers WHERE {sql})"
+             AND (area, msg_id) IN (SELECT area, id FROM listed WHERE {sql})"
         ),
     };
-    Filter { sql, params: [owned(name, scope), params].concat() }
+    let sql = format!("{} {mark}", listed.sql);
+    Filter { sql, params: [listed.params, owned(name, scope), params].concat() }
 }
 
 fn owned(name: &Name, scope: &Scope) -> Vec<Value> {
     vec![text(scope.operator.as_str()), text(name.as_str())]
 }
 
-fn admitted(which: &Selection, scope: &Scope) -> Clause {
+fn listed(which: &Selection, scope: &Scope) -> Filter {
     let base = base(scope);
-    let Clause { filter, descending } = clause(which, scope, &base);
-    Clause { filter: Filter::joined(base, "AND", filter), descending }
+    let sql = format!("WITH listed AS NOT MATERIALIZED ({ENTRIES_NAMED_FIRST} WHERE {})", base.sql);
+    Filter { sql, params: [vec![json(named(which, scope))], base.params].concat() }
+}
+
+fn named(which: &Selection, scope: &Scope) -> Vec<serde_json::Value> {
+    match which {
+        Selection::Area(area) => span(area, message::Number::FIRST.get(), u32::MAX, scope),
+        Selection::Numbered(areas) => numbered(areas, scope),
+        Selection::Listed(entries) => numbered(&message::numbers_of(entries), scope),
+        Selection::And(a, b) | Selection::Or(a, b) => [named(a, scope), named(b, scope)].concat(),
+        Selection::Last(_, of) | Selection::Reversed(of) => named(of, scope),
+        Selection::All
+        | Selection::New
+        | Selection::Sequence(_)
+        | Selection::Mine
+        | Selection::From(_)
+        | Selection::To(_)
+        | Selection::At(_)
+        | Selection::Kind(_)
+        | Selection::Status(_)
+        | Selection::Bulletins(_)
+        | Selection::OlderThan(_)
+        | Selection::Since(_)
+        | Selection::Not(_) => Vec::new(),
+    }
+}
+
+fn numbered(areas: &[message::Numbered], scope: &Scope) -> Vec<serde_json::Value> {
+    areas
+        .iter()
+        .flat_map(|message::Numbered { area, spans }| {
+            spans.iter().flat_map(|run| span(area, run.first().get(), run.last().get(), scope))
+        })
+        .collect()
+}
+
+fn span(area: &message::Area, first: u32, last: u32, scope: &Scope) -> Vec<serde_json::Value> {
+    if scope.sysop || area.open_to(&scope.operator) {
+        vec![serde_json::json!([area.to_string(), first, last])]
+    } else {
+        Vec::new()
+    }
+}
+
+fn json(spans: Vec<serde_json::Value>) -> Value {
+    Value::Text(serde_json::Value::from(spans).to_string())
 }
 
 fn base(scope: &Scope) -> Filter {
@@ -138,50 +214,47 @@ fn base(scope: &Scope) -> Filter {
     Filter::joined(killed, "AND", Filter::new(READABLE, vec![operator.clone(), operator]))
 }
 
-fn clause(which: &Selection, scope: &Scope, base: &Filter) -> Clause {
+fn clause(which: &Selection, scope: &Scope) -> Clause {
     match which {
         Selection::And(a, b) => {
-            let a = clause(a, scope, base);
-            let b = clause(b, scope, base);
+            let a = clause(a, scope);
+            let b = clause(b, scope);
             Clause { filter: Filter::joined(a.filter, "AND", b.filter), descending: a.descending }
         }
         Selection::Or(a, b) => Clause::ascending(Filter::joined(
-            clause(a, scope, base).filter,
+            clause(a, scope).filter,
             "OR",
-            clause(b, scope, base).filter,
+            clause(b, scope).filter,
         )),
         Selection::Not(a) => {
-            let a = clause(a, scope, base).filter;
+            let a = clause(a, scope).filter;
             Clause::ascending(Filter { sql: format!("NOT ({})", a.sql), params: a.params })
         }
         Selection::Reversed(a) => {
-            let a = clause(a, scope, base);
+            let a = clause(a, scope);
             Clause { filter: a.filter, descending: !a.descending }
         }
-        Selection::Last(n, a) => last(*n, &clause(a, scope, base), base),
-        leaf => Clause::ascending(filter(leaf, scope, base)),
+        Selection::Last(n, a) => last(*n, clause(a, scope)),
+        leaf => Clause::ascending(filter(leaf, scope)),
     }
 }
 
-fn last(n: usize, of: &Clause, base: &Filter) -> Clause {
-    let order = if of.descending { "ASC" } else { "DESC" };
-    let sql = format!(
-        "id IN (SELECT id FROM message_headers WHERE {} AND ({}) ORDER BY id {order} LIMIT ?)",
-        base.sql, of.filter.sql
-    );
-    let limit = Value::from(urf::store::param_usize(n));
-    let params = [base.params.clone(), of.filter.params.clone(), vec![limit]].concat();
-    Clause { filter: Filter { sql, params }, descending: of.descending }
+fn last(n: usize, of: Clause) -> Clause {
+    let Clause { filter: Filter { sql, mut params }, descending } = of;
+    let order = if descending { "ASC" } else { "DESC" };
+    let sql = format!("id IN (SELECT id FROM listed WHERE {sql} ORDER BY id {order} LIMIT ?)");
+    params.push(Value::from(urf::store::param_usize(n)));
+    Clause { filter: Filter { sql, params }, descending }
 }
 
-fn filter(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
+fn filter(which: &Selection, scope: &Scope) -> Filter {
     match which {
         Selection::All => Filter::new("1", Vec::new()),
         Selection::New => Filter::new(NOT_A_MEMBER, owned(&Name::seen(), scope)),
         Selection::Sequence(name) => Filter::new(MEMBER, owned(name, scope)),
-        Selection::Numbered(areas) => numbered(areas),
-        Selection::Area(area) => Filter::new(IN_AREA, vec![text(&area.to_string())]),
-        Selection::Listed(headers) => numbered(&message::numbers_of(headers)),
+        Selection::Numbered(_) | Selection::Area(_) | Selection::Listed(_) => {
+            Filter::new(NAMED, vec![json(named(which, scope))])
+        }
         Selection::OlderThan(days) => older_than(*days, scope.now),
         Selection::Since(date) => since(*date),
         Selection::Mine
@@ -190,16 +263,16 @@ fn filter(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
         | Selection::At(_)
         | Selection::Bulletins(_)
         | Selection::Kind(_)
-        | Selection::Status(_) => by_header(which, scope, base),
+        | Selection::Status(_) => by_header(which, scope),
         Selection::And(..)
         | Selection::Or(..)
         | Selection::Not(_)
         | Selection::Reversed(_)
-        | Selection::Last(..) => clause(which, scope, base).filter,
+        | Selection::Last(..) => clause(which, scope).filter,
     }
 }
 
-fn by_header(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
+fn by_header(which: &Selection, scope: &Scope) -> Filter {
     match which {
         Selection::Mine => Filter::new(TO_STATION, vec![text(scope.operator.as_str())]),
         Selection::To(call) => Filter::new(TO_STATION, vec![text(call)]),
@@ -213,7 +286,7 @@ fn by_header(which: &Selection, scope: &Scope, base: &Filter) -> Filter {
         ),
         Selection::Kind(kind) => Filter::new("msg_type = ?", vec![text(&kind.to_string())]),
         Selection::Status(status) => Filter::new(status_sql(*status), Vec::new()),
-        other => filter(other, scope, base),
+        other => filter(other, scope),
     }
 }
 
@@ -233,19 +306,6 @@ fn status_sql(status: message::Status) -> &'static str {
             "killed = 0 AND held = 0 AND delivered = 0 AND forwarded_at IS NULL AND read_at IS NULL"
         }
     }
-}
-
-fn numbered(areas: &[message::Numbered]) -> Filter {
-    let spans: serde_json::Value = areas
-        .iter()
-        .flat_map(|message::Numbered { area, spans }| {
-            let area = area.to_string();
-            spans
-                .iter()
-                .map(move |span| serde_json::json!([area, span.first().get(), span.last().get()]))
-        })
-        .collect();
-    Filter::new(NUMBERED, vec![text(&spans.to_string())])
 }
 
 fn older_than(days: u32, now: Timestamp) -> Filter {

@@ -61,7 +61,9 @@ impl Rules {
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
         let held = store.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        let (notice, said) = self.sysop.held(&held, why, now);
+        let places = store.places(id)?;
+        let name = places.first().ok_or(StoreError::NotFound(id))?;
+        let (notice, said) = self.sysop.held(name, &held, why, now);
         store.create_message(notice, &said)?;
         Ok(Accepted::Held(id))
     }

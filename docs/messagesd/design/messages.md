@@ -100,11 +100,13 @@ The interface is `messages.v1`, in `api/messages`.  It has five
 services, one for each subject.
 
 A message has a serial number, which counts every message of the station,
-and a number in its area ([message areas](../../design/message-areas.md)).
-The store gives both when it stores the message, and gives neither a second
-time.  A request that acts on one message names it by its serial number.  A
-person sees the area and the number in it, which every header carries, and
-a selection and `FindHeader` find messages by them.
+and a number in each area it is in ([message
+areas](../../design/message-areas.md)).  The store gives them when it
+stores the message, and gives none of them a second time.  A request that
+acts on one message names it by its serial number.  A person sees an area
+and the number in it.  A listing gives them with each message, `ListPlaces`
+gives all that one message has, and a selection and `FindHeader` find
+messages by them.
 
 **`Messages`** is about messages themselves.  `Create` stores one, with
 its body and attachments, and answers with its serial number.  It gives the
@@ -112,21 +114,25 @@ message a BID if it came without one, and it refuses a BID the station
 has seen.  `Submit` puts a message a user has written through the rules
 first, and answers that it was stored, stored and held, refused by a
 filter, or known by its BID.  A message addressed to a sent area is refused
-as a filter would refuse it, since only what a user sends to the Internet
-goes there.  It does not route the message; the caller
-asks for that with `RoutePending`.  `GetHeader`, `ReadBody` and
-`ReadAttachment` read a message by its serial; the header lists the
-attachments but does not hold them.  `FindHeader` answers with the header
-of the message that has a number in an area, for a program such as the FTP
-server that was given a name rather than a serial.  It finds a killed
-message too, and the caller decides who may see it.
+as a filter would refuse it, since a sent area holds what its user sent.
+It does not route the message; the caller asks for that with
+`RoutePending`.  `GetHeader`, `ReadBody` and `ReadAttachment` read a
+message by its serial; the header lists the attachments but does not hold
+them.  `FindHeader` answers with the header of the message that has a
+number in an area, for a program such as the FTP server that was given a
+name rather than a serial.  It finds a killed message too, and the caller
+decides who may see it.
 
-`List` answers with a stream of headers, and the request says which:
-those to a user, those of a bulletin category, bulletins stored since a
-time or after a serial, those whose lifetime has passed, those that a
-BBS user's selection picks out, or all of them.  It is one request
-because the answer is always the same thing, a list of headers in order.
-It is a stream because the list has no fixed bound.  `Search` is for the
+`List` answers with a stream of messages, each with its header and the
+area and number it is listed under, and the request says which: those to a
+user, those of a bulletin category, those a user sent, those whose
+lifetime has passed, or those that a BBS user's selection picks out.  It
+is one request because the answer is always the same thing, a list of
+messages in order.  It is a stream because the list has no fixed bound.
+`ListHeaders` answers in the same way for a program that has no use for
+the area, such as one that goes through the bulletins to publish them:
+with the bulletins stored since a time or after a serial, or with every
+message.  `Search` is for the
 sysop's web page, which shows one page of the matches and needs to know
 how many there are in all.
 

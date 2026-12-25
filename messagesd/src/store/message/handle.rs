@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
-use crate::store::message::selection::{self, EMAIL_DST};
+use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::schema::MESSAGE_SCHEMA;
 use messagesd_client::message::{
     Category, Found, Lifetimes, Scope, Sequence, SequenceMark, Traffic,
@@ -313,6 +313,10 @@ impl Handle {
         self.db.read(move |conn| do_get_named(conn, &area, number))
     }
 
+    pub fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
+        self.db.read(move |conn| do_places(conn, id))
+    }
+
     /// Read the body text of a message.
     pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         self.db.read(move |conn| do_read_body(conn, id))
@@ -333,9 +337,10 @@ impl Handle {
         operator: &station::Callsign,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         let call = operator.to_string();
-        self.db.read(move |conn| do_list_for_user(conn, &call, since_id, limit))
+        let personal = message::Type::Personal;
+        self.db.read(move |conn| do_list_addressed(conn, &call, personal, since_id, limit))
     }
 
     /// List bulletins in a category, starting after `since_id`, up to `limit`.
@@ -344,9 +349,20 @@ impl Handle {
         category: &str,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         let category = category.to_string();
-        self.db.read(move |conn| do_list_bulletins(conn, &category, since_id, limit))
+        let bulletin = message::Type::Bulletin;
+        self.db.read(move |conn| do_list_addressed(conn, &category, bulletin, since_id, limit))
+    }
+
+    pub fn list_sent(
+        &self,
+        sender: &station::Callsign,
+        since_id: message::Id,
+        limit: usize,
+    ) -> Result<Vec<message::Entry>, StoreError> {
+        let area = message::Area::Sent(sender.as_str().into()).to_string();
+        self.db.read(move |conn| do_list_sent(conn, &area, since_id, limit))
     }
 
     /// List all messages starting after `since_id`, up to `limit`.
@@ -423,9 +439,9 @@ impl Handle {
         &self,
         which: &message::Selection,
         scope: &Scope,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Entry>, StoreError> {
         let query = selection::select(which, scope);
-        self.db.read(move |conn| headers(conn, &query.sql, query.params))
+        self.db.read(move |conn| entries(conn, &query.sql, query.params))
     }
 
     pub fn mark_sequence(
@@ -457,9 +473,9 @@ impl Handle {
         self.db.read(do_traffic)
     }
 
-    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Header>, StoreError> {
+    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Entry>, StoreError> {
         let (sql, params) = expired_query(lifetimes);
-        self.db.read(move |conn| headers(conn, &sql, params))
+        self.db.read(move |conn| entries(conn, &sql, params))
     }
 
     pub fn bulletins_created_since(
@@ -561,7 +577,6 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
 
     Ok(message::Header {
         id: message::Id(id),
-        number: number(row.get("number")?)?,
         msg_type,
         from: row.get::<_, String>("from_call")?.into(),
         dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
@@ -576,6 +591,15 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         held,
         delivered,
     })
+}
+
+fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Entry> {
+    Ok(message::Entry { name: row_to_name(row)?, header: row_to_header(row)? })
+}
+
+fn row_to_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Name> {
+    let area: String = row.get("area")?;
+    Ok(message::Name { area: area.as_str().into(), number: number(row.get("number")?)? })
 }
 
 fn number(number: u32) -> rusqlite::Result<message::Number> {
@@ -682,14 +706,12 @@ fn do_create_message(
     let msg_type = new.msg_type.as_char().to_string();
     let from = new.from.to_string();
     let dst = new.dst.columns();
-    let area = message::Area::holding(&from.as_str().into(), &dst.clone().into()).to_string();
-    let number = next_number(tx, &area)?;
 
     tx.prepare_cached(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
-          body_length, created, held, area, number) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+          body_length, created, held) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
         id_val,
@@ -702,9 +724,13 @@ fn do_create_message(
         param_usize(body.len()),
         urf::store::db_timestamp(new.created),
         new.held,
-        area,
-        number.get(),
     ])?;
+    for area in message::areas_of(&from.as_str().into(), &dst.clone().into()) {
+        let area = area.to_string();
+        let number = next_number(tx, &area)?;
+        tx.prepare_cached("INSERT INTO places (area, number, msg_id) VALUES (?1, ?2, ?3)")?
+            .execute(params![area, number.get(), id_val])?;
+    }
 
     tx.prepare_cached("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)")?
         .execute(params![id_val, body])?;
@@ -786,6 +812,7 @@ fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreEr
         let id_val = i64::from(id.0);
         tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?.execute(params![id_val])?;
         tx.prepare_cached("DELETE FROM sequences WHERE msg_id = ?1")?.execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM places WHERE msg_id = ?1")?.execute(params![id_val])?;
         tx.prepare_cached("DELETE FROM attachment_data WHERE msg_id = ?1")?
             .execute(params![id_val])?;
         tx.prepare_cached("DELETE FROM attachments WHERE msg_id = ?1")?.execute(params![id_val])?;
@@ -875,10 +902,22 @@ fn do_get_named(
     number: u32,
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
-        .prepare_cached("SELECT * FROM message_headers WHERE area = ?1 AND number = ?2")?
+        .prepare_cached(
+            "SELECT message_headers.* FROM places JOIN message_headers ON id = msg_id \
+             WHERE area = ?1 AND number = ?2",
+        )?
         .query_row(params![area, number], row_to_header)
         .optional()?;
     row.map(|header| with_attachments(conn, header)).transpose()
+}
+
+fn do_places(conn: &Reader<'_>, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT area, number FROM places JOIN message_headers ON id = msg_id \
+         WHERE msg_id = ?1 ORDER BY area = to_call DESC",
+    )?;
+    let rows = stmt.query_map(params![i64::from(id.0)], row_to_name)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn with_attachments(
@@ -907,38 +946,44 @@ fn do_read_attachment(
         .ok_or(StoreError::NoAttachment { id: msg_id, index })
 }
 
-fn do_list_for_user(
+fn do_list_addressed(
     conn: &Reader<'_>,
-    call: &str,
+    to: &str,
+    msg_type: message::Type,
     since_id: message::Id,
     limit: usize,
-) -> Result<Vec<message::Header>, StoreError> {
+) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT * FROM message_headers \
-             WHERE to_call = ?1 AND msg_type = 'P' AND killed = 0 AND id > ?2 \
-             ORDER BY id ASC LIMIT ?3",
+        "SELECT message_headers.*, area, number FROM message_headers \
+             JOIN places ON msg_id = id AND area = to_call \
+             WHERE to_call = ?1 AND msg_type = ?2 AND killed = 0 AND id > ?3 \
+             ORDER BY id ASC LIMIT ?4",
     )?;
 
-    let rows =
-        stmt.query_map(params![call, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
+    let msg_type = msg_type.to_string();
+    let rows = stmt.query_map(
+        params![to, msg_type, i64::from(since_id.0), param_usize(limit)],
+        row_to_entry,
+    )?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_list_bulletins(
+fn do_list_sent(
     conn: &Reader<'_>,
-    category: &str,
+    area: &str,
     since_id: message::Id,
     limit: usize,
-) -> Result<Vec<message::Header>, StoreError> {
+) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT * FROM message_headers \
-             WHERE to_call = ?1 AND msg_type = 'B' AND killed = 0 AND id > ?2 \
+        "SELECT message_headers.*, area, number FROM places \
+             JOIN message_headers ON id = msg_id \
+             WHERE area = ?1 AND killed = 0 AND id > ?2 \
              ORDER BY id ASC LIMIT ?3",
     )?;
 
-    let rows = stmt
-        .query_map(params![category, i64::from(since_id.0), param_usize(limit)], row_to_header)?;
+    let rows =
+        stmt.query_map(params![area, i64::from(since_id.0), param_usize(limit)], row_to_entry)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -1050,6 +1095,16 @@ fn do_all_headers(conn: &Reader<'_>) -> Result<Vec<message::Header>, StoreError>
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+fn entries(
+    conn: &Reader<'_>,
+    sql: &str,
+    params: Vec<Value>,
+) -> Result<Vec<message::Entry>, StoreError> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_entry)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 fn headers(
     conn: &Reader<'_>,
     sql: &str,
@@ -1079,7 +1134,7 @@ fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
     let bulletin =
         if cases.is_empty() { "?".to_owned() } else { format!("CASE{cases} ELSE ? END") };
     let sql = format!(
-        "SELECT * FROM message_headers WHERE killed = 0 AND (created > ? \
+        "{ENTRIES} WHERE killed = 0 AND (created > ? \
          OR (msg_type = 'P' AND COALESCE(read_at, forwarded_at, created) < ?) \
          OR (msg_type = 'T' AND COALESCE(forwarded_at, read_at, created) < ?) \
          OR (msg_type = 'B' AND created < {bulletin})) ORDER BY id"
@@ -1131,10 +1186,11 @@ fn do_categories(
     operator: Option<&station::Callsign>,
 ) -> Result<Vec<Category>, StoreError> {
     let sql = format!(
-        "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(msg_id) \
+        "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(sequences.msg_id) \
          FROM message_headers \
-         LEFT JOIN sequences \
-         ON operator = ?1 AND sequences.area = message_headers.area AND name = ?2 AND msg_id = id \
+         JOIN places ON places.msg_id = id AND places.area = to_call \
+         LEFT JOIN sequences ON operator = ?1 AND sequences.area = places.area \
+         AND name = ?2 AND sequences.msg_id = id \
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
          GROUP BY to_call ORDER BY to_call"
     );
@@ -1155,18 +1211,18 @@ fn do_categories(
 
 fn do_search(conn: &Reader<'_>, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
     let matching = format!(
-        "FROM message_headers WHERE ?1 = '' \
+        "WHERE ?1 = '' \
          OR instr(upper(from_call), ?1) > 0 \
          OR instr(upper(CASE WHEN {EMAIL_DST} THEN 'SMTP:' || at_bbs ELSE to_call END), ?1) > 0 \
          OR instr(upper(bid), ?1) > 0 \
          OR instr(upper(subject), ?1) > 0"
     );
-    let page = format!("SELECT * {matching} ORDER BY id DESC LIMIT ?2 OFFSET ?3");
+    let page = format!("{ENTRIES} {matching} ORDER BY id DESC LIMIT ?2 OFFSET ?3");
     conn.snapshot(|tx| {
         let total = tx
-            .prepare_cached(&format!("SELECT COUNT(*) {matching}"))?
+            .prepare_cached(&format!("SELECT COUNT(*) FROM message_headers {matching}"))?
             .query_row(params![text], |row| row.get::<_, i64>(0).and_then(column_usize))?;
-        let headers = headers(
+        let entries = entries(
             tx,
             &page,
             vec![
@@ -1175,7 +1231,7 @@ fn do_search(conn: &Reader<'_>, text: &str, skip: usize, take: usize) -> Result<
                 Value::from(param_usize(skip)),
             ],
         )?;
-        Ok(Found { total, headers })
+        Ok(Found { total, entries })
     })
 }
 

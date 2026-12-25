@@ -13,9 +13,11 @@ service Messages {
   rpc Submit(SubmitRequest) returns (SubmitReply);
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
   rpc FindHeader(FindHeaderRequest) returns (FindHeaderReply);
+  rpc ListPlaces(ListPlacesRequest) returns (ListPlacesReply);
   rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
   rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
-  rpc List(ListRequest) returns (stream Header);
+  rpc List(ListRequest) returns (stream Entry);
+  rpc ListHeaders(ListHeadersRequest) returns (stream Header);
   rpc Search(SearchRequest) returns (SearchReply);
   rpc Mark(MarkRequest) returns (MarkReply);
   rpc MarkSequence(MarkSequenceRequest) returns (MarkSequenceReply);
@@ -134,7 +136,16 @@ message Header {
   bool killed = 12;
   bool held = 13;
   bool delivered = 14;
-  uint32 number = 15;
+}
+
+message Place {
+  string area = 1;
+  uint32 number = 2;
+}
+
+message Entry {
+  Place place = 1;
+  Header header = 2;
 }
 
 message CreateRequest {
@@ -199,6 +210,14 @@ message FindHeaderReply {
   optional Header header = 1;
 }
 
+message ListPlacesRequest {
+  uint32 id = 1;
+}
+
+message ListPlacesReply {
+  repeated Place places = 1;
+}
+
 message ReadBodyRequest {
   uint32 id = 1;
 }
@@ -220,11 +239,9 @@ message ListRequest {
   oneof which {
     PersonalTo personal_to = 1;
     BulletinsTo bulletins_to = 2;
-    BulletinsAfter bulletins_after = 3;
-    BulletinsSince bulletins_since = 4;
-    Lifetimes expired = 5;
-    Selected selected = 6;
-    Everything everything = 7;
+    SentBy sent_by = 3;
+    Lifetimes expired = 4;
+    Selected selected = 5;
   }
 }
 
@@ -238,6 +255,20 @@ message BulletinsTo {
   string category = 1;
   uint32 after = 2;
   uint64 limit = 3;
+}
+
+message SentBy {
+  string callsign = 1;
+  uint32 after = 2;
+  uint64 limit = 3;
+}
+
+message ListHeadersRequest {
+  oneof which {
+    BulletinsAfter bulletins_after = 1;
+    BulletinsSince bulletins_since = 2;
+    Everything everything = 3;
+  }
 }
 
 message BulletinsAfter {
@@ -349,7 +380,7 @@ message SearchRequest {
 
 message SearchReply {
   uint64 total = 1;
-  repeated Header headers = 2;
+  repeated Entry entries = 2;
 }
 
 message MarkRequest {

@@ -87,13 +87,13 @@ impl Bbs {
         &mut self,
         id: message::Id,
     ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
-        let content = match self.fetch(id)? {
-            Read::Message(content) => content,
-            Read::NotFound => return Ok(Taken::NotFound),
-            Read::NotYours => return Ok(Taken::NotYours),
+        let header = match self.fetch(id)? {
+            Taken::Got((header, _)) => header,
+            Taken::NotFound => return Ok(Taken::NotFound),
+            Taken::NotYours => return Ok(Taken::NotYours),
         };
-        let subject = prefixed(&content.header.subject, "Re:");
-        let (dst, placed) = self.placed(message::Type::Personal, (&content.header.from).into())?;
+        let subject = prefixed(&header.subject, "Re:");
+        let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into())?;
         let composition =
             Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
         self.composing = Some(composition.clone());
@@ -126,16 +126,16 @@ impl Bbs {
         id: message::Id,
         to: &station::Id,
     ) -> Result<Taken<SendResult>, StoreError> {
-        let content = match self.fetch(id)? {
-            Read::Message(content) => content,
-            Read::NotFound => return Ok(Taken::NotFound),
-            Read::NotYours => return Ok(Taken::NotYours),
+        let (header, body) = match self.fetch(id)? {
+            Taken::Got(original) => original,
+            Taken::NotFound => return Ok(Taken::NotFound),
+            Taken::NotYours => return Ok(Taken::NotYours),
         };
         let sent = self.store(Outgoing::text(
             message::Type::Personal,
             message::Destination::Station { to: to.into(), at: None },
-            &content.header.subject,
-            &content.body,
+            &header.subject,
+            &body,
         ))?;
         Ok(Taken::Got(sent))
     }
@@ -176,18 +176,25 @@ impl Bbs {
     /// The messages that `which` selects from those the user may see, in
     /// id order.  Each call queries the store, so the result includes
     /// changes made since the last command.
-    pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
+    pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Entry>, StoreError> {
         self.messages.select(which, &self.scope(which))
     }
 
-    pub fn under(&self, numbered: &message::Numbered) -> Result<Vec<message::Header>, StoreError> {
+    pub fn under(&self, numbered: &message::Numbered) -> Result<Vec<message::Entry>, StoreError> {
+        if !self.may_go_to(&numbered.area) {
+            return Ok(Vec::new());
+        }
         let which = message::Selection::Numbered(vec![numbered.clone()]);
         let mut scope = Scope { sysop: true, killed: false, ..self.scope(&which) };
         let mut found = self.messages.select(&which, &scope)?;
         scope.killed = true;
         found.extend(self.messages.select(&which, &scope)?);
-        found.sort_by_key(|header| header.number);
+        found.sort_by_key(|entry| entry.name.number);
         Ok(found)
+    }
+
+    fn may_go_to(&self, area: &message::Area) -> bool {
+        self.is_sysop || area.open_to(&self.operator)
     }
 
     pub fn mark(
@@ -212,38 +219,45 @@ impl Bbs {
         }
     }
 
-    /// Read a message by ID.
-    pub fn read(&self, id: message::Id) -> Result<Read, StoreError> {
-        let read = self.fetch(id)?;
-        if let Read::Message(content) = &read {
-            self.mark_seen(&content.header);
+    /// Read a message by its name.
+    pub fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
+        if !self.may_go_to(&name.area) {
+            return Ok(Read::NotFound);
         }
-        Ok(read)
+        let Some(header) = self.messages.get_named(name)? else { return Ok(Read::NotFound) };
+        let Some((header, body)) = self.opened(header)? else { return Ok(Read::NotYours) };
+        self.mark_seen(name);
+        Ok(Read::Message(Box::new(MessageContent { name: name.clone(), header, body })))
     }
 
-    fn mark_seen(&self, header: &message::Header) {
+    fn mark_seen(&self, name: &message::Name) {
         let seen = message::sequence::Name::seen();
-        let name = header.name();
         let which = message::Selection::Numbered(vec![name.clone().into()]);
         if let Err(e) = self.mark(&seen, &which, SequenceMark::Add) {
             log::warn!("marking message {name} seen by {}: {e}", self.operator);
         }
     }
 
-    fn fetch(&self, id: message::Id) -> Result<Read, StoreError> {
-        let header = self.messages.get_header(id)?;
-        let Some(header) = header else { return Ok(Read::NotFound) };
+    fn fetch(&self, id: message::Id) -> Result<Taken<(message::Header, String)>, StoreError> {
+        let Some(header) = self.messages.get_header(id)? else { return Ok(Taken::NotFound) };
+        Ok(self.opened(header)?.map_or(Taken::NotYours, Taken::Got))
+    }
+
+    fn opened(
+        &self,
+        header: message::Header,
+    ) -> Result<Option<(message::Header, String)>, StoreError> {
         if !header.readable_by(&self.operator, self.is_sysop) {
-            return Ok(Read::NotYours);
+            return Ok(None);
         }
-        let body = self.messages.read_body(id)?;
+        let body = self.messages.read_body(header.id)?;
 
         // Mark personal messages as read.
         if header.msg_type == message::Type::Personal && header.dst.names(self.operator.as_str()) {
-            let _ = self.messages.mark_read(id, self.clock.now());
+            let _ = self.messages.mark_read(header.id, self.clock.now());
         }
 
-        Ok(Read::Message(Box::new(MessageContent { header, body })))
+        Ok(Some((header, body)))
     }
 
     pub fn attachment(&self, id: message::Id, index: usize) -> Result<Attached, StoreError> {
@@ -365,22 +379,24 @@ impl Bbs {
             attachments,
         };
         match self.messages.submit(delivery) {
-            Ok(Accepted::Stored(id)) => {
-                let header = self.stored(id)?;
-                if header.area() != message::Area::of_user(&self.operator) {
-                    self.mark_seen(&header);
-                }
-                Ok(SendResult::Saved(header))
-            }
-            Ok(Accepted::Held(id)) => Ok(SendResult::Held(self.stored(id)?)),
+            Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(Box::new(self.sent(id)?))),
+            Ok(Accepted::Held(id)) => Ok(SendResult::Held(Box::new(self.sent(id)?))),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
             Err(Rejection::Store(e)) => Err(e),
         }
     }
 
-    fn stored(&self, id: message::Id) -> Result<Box<message::Header>, StoreError> {
-        self.messages.get_header(id)?.map(Box::new).ok_or(StoreError::NotFound(id))
+    fn sent(&self, id: message::Id) -> Result<message::Entry, StoreError> {
+        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        let places = self.messages.places(id)?;
+        let own = message::Area::of_user(&self.operator);
+        for place in places.iter().filter(|place| place.area != own) {
+            self.mark_seen(place);
+        }
+        let sent = message::Area::Sent(self.operator.as_str().into());
+        let name = places.into_iter().find(|place| place.area == sent);
+        Ok(message::Entry { name: name.ok_or(StoreError::NotFound(id))?, header })
     }
 
     /// A handle to the forward task, to tell it that a message was stored.
@@ -488,6 +504,7 @@ pub enum Taken<T> {
 /// Content of a read message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageContent {
+    pub name: message::Name,
     pub header: message::Header,
     /// The message body text.
     pub body: String,
@@ -564,9 +581,9 @@ pub enum DeliverResult {
 #[derive(Debug, Clone)]
 pub enum SendResult {
     /// Message was accepted and saved.
-    Saved(Box<message::Header>),
+    Saved(Box<message::Entry>),
     /// Message was held for review (filter matched).
-    Held(Box<message::Header>),
+    Held(Box<message::Entry>),
     /// Message was rejected by a filter.
     Rejected,
 }

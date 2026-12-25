@@ -4,6 +4,7 @@ use std::pin::Pin;
 
 use jiff::Timestamp;
 use messages_api::v1;
+use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
 use messagesd_client::message::{Lifetimes, Scope};
@@ -11,7 +12,7 @@ use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
 use urf::store::StoreError;
-use urf::types::message::{self, Header, Selection};
+use urf::types::message::{self, Entry, Header, Selection};
 use urf::types::station;
 use urf::wire::{Malformed, moment};
 
@@ -26,11 +27,9 @@ pub(super) struct Messages {
 enum Listing {
     PersonalTo { callsign: station::Callsign, after: message::Id, limit: usize },
     BulletinsTo { category: String, after: message::Id, limit: usize },
-    BulletinsAfter(message::Id),
-    BulletinsSince(Timestamp),
+    SentBy { callsign: station::Callsign, after: message::Id, limit: usize },
     Expired(Lifetimes),
     Selected(Selection, Scope),
-    Everything,
 }
 
 impl Listing {
@@ -46,12 +45,11 @@ impl Listing {
                 after: message::Id(after),
                 limit: wire::read_count("bulletins_to.limit", limit)?,
             },
-            Which::BulletinsAfter(v1::BulletinsAfter { id }) => {
-                Self::BulletinsAfter(message::Id(id))
-            }
-            Which::BulletinsSince(v1::BulletinsSince { created }) => {
-                Self::BulletinsSince(moment("bulletins_since.created", created)?)
-            }
+            Which::SentBy(v1::SentBy { callsign, after, limit }) => Self::SentBy {
+                callsign: wire::read_callsign("sent_by.callsign", &callsign)?,
+                after: message::Id(after),
+                limit: wire::read_count("sent_by.limit", limit)?,
+            },
             Which::Expired(lifetimes) => {
                 Self::Expired(wire::read_lifetimes(lifetimes).map_err(|e| e.within("expired"))?)
             }
@@ -60,11 +58,10 @@ impl Listing {
                     wire::read_selected(selected).map_err(|e| e.within("selected"))?;
                 Self::Selected(which, scope)
             }
-            Which::Everything(v1::Everything {}) => Self::Everything,
         })
     }
 
-    fn list(&self, store: &Handle) -> Result<Vec<Header>, StoreError> {
+    fn list(&self, store: &Handle) -> Result<Vec<Entry>, StoreError> {
         match self {
             Self::PersonalTo { callsign, after, limit } => {
                 store.list_for_user(callsign, *after, *limit)
@@ -72,10 +69,36 @@ impl Listing {
             Self::BulletinsTo { category, after, limit } => {
                 store.list_bulletins(category, *after, *limit)
             }
-            Self::BulletinsAfter(id) => store.bulletins_since(*id),
-            Self::BulletinsSince(created) => store.bulletins_created_since(*created),
+            Self::SentBy { callsign, after, limit } => store.list_sent(callsign, *after, *limit),
             Self::Expired(lifetimes) => store.expired(lifetimes),
             Self::Selected(which, scope) => store.select(which, scope),
+        }
+    }
+}
+
+enum HeaderListing {
+    BulletinsAfter(message::Id),
+    BulletinsSince(Timestamp),
+    Everything,
+}
+
+impl HeaderListing {
+    fn read(which: Option<Headers>) -> Result<Self, Malformed> {
+        Ok(match which.ok_or_else(|| Malformed::absent("which"))? {
+            Headers::BulletinsAfter(v1::BulletinsAfter { id }) => {
+                Self::BulletinsAfter(message::Id(id))
+            }
+            Headers::BulletinsSince(v1::BulletinsSince { created }) => {
+                Self::BulletinsSince(moment("bulletins_since.created", created)?)
+            }
+            Headers::Everything(v1::Everything {}) => Self::Everything,
+        })
+    }
+
+    fn list(&self, store: &Handle) -> Result<Vec<Header>, StoreError> {
+        match self {
+            Self::BulletinsAfter(id) => store.bulletins_since(*id),
+            Self::BulletinsSince(created) => store.bulletins_created_since(*created),
             Self::Everything => store.all_headers(),
         }
     }
@@ -119,7 +142,8 @@ impl Marking {
 
 #[tonic::async_trait]
 impl v1::messages_server::Messages for Messages {
-    type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
+    type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Entry, Status>> + Send>>;
+    type ListHeadersStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
 
     async fn create(
         &self,
@@ -169,6 +193,15 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::FindHeaderReply { header: header.as_ref().map(wire::header) }))
     }
 
+    async fn list_places(
+        &self,
+        request: Request<v1::ListPlacesRequest>,
+    ) -> Result<Response<v1::ListPlacesReply>, Status> {
+        let id = message::Id(request.into_inner().id);
+        let places = asked(&self.store, move |store| store.places(id)).await?;
+        Ok(Response::new(v1::ListPlacesReply { places: places.iter().map(wire::place).collect() }))
+    }
+
     async fn read_body(
         &self,
         request: Request<v1::ReadBodyRequest>,
@@ -194,6 +227,16 @@ impl v1::messages_server::Messages for Messages {
         request: Request<v1::ListRequest>,
     ) -> Result<Response<Self::ListStream>, Status> {
         let listing = well_formed(Listing::read(request.into_inner().which))?;
+        let entries = asked(&self.store, move |store| listing.list(store)).await?;
+        let entries = entries.into_iter().map(|entry| Ok(wire::entry(&entry)));
+        Ok(Response::new(Box::pin(tokio_stream::iter(entries))))
+    }
+
+    async fn list_headers(
+        &self,
+        request: Request<v1::ListHeadersRequest>,
+    ) -> Result<Response<Self::ListHeadersStream>, Status> {
+        let listing = well_formed(HeaderListing::read(request.into_inner().which))?;
         let headers = asked(&self.store, move |store| listing.list(store)).await?;
         let headers = headers.into_iter().map(|header| Ok(wire::header(&header)));
         Ok(Response::new(Box::pin(tokio_stream::iter(headers))))
@@ -209,7 +252,7 @@ impl v1::messages_server::Messages for Messages {
         let found = asked(&self.store, move |store| store.search(&text, skip, take)).await?;
         Ok(Response::new(v1::SearchReply {
             total: wire::count(found.total),
-            headers: found.headers.iter().map(wire::header).collect(),
+            entries: found.entries.iter().map(wire::entry).collect(),
         }))
     }
 
