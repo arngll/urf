@@ -23,7 +23,7 @@ call through packetd, runs the partner's connect script, and carries the
 session.  The protocols are in `urf-forward`, which does no I/O, and the
 code that drives them over a circuit is in `messagesd-client`, because the
 programs that answer a partner use it too.  The session itself is
-described in [forward-session](../../ubbnode/design/forward-session.md),
+described in [forward-session](../../messagesd/design/forward-session.md),
 and ABTP's in [abtp-wiring](../../ubbnode/design/abtp-wiring.md).
 
 ## What the program is given

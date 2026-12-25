@@ -5,7 +5,7 @@
 A forward session exchanges messages with a remote BBS, a *partner*, in
 the FBB forwarding protocol.  `messagesd` decides what each partner is
 sent and keeps the queue
-([messages](../../messagesd/design/messages.md)), and other programs
+([messages](messages.md)), and other programs
 carry the sessions.  stationd starts `rfmsgsfwd` to call each partner on a
 configurable schedule
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).  When a partner calls
@@ -152,7 +152,7 @@ for the partner from the message store and makes a `TxEntry` of each:
 - **proposal**: the FBB metadata (type, addresses, size, BID)
 - **msg_id**: the local database ID, for confirmation
 - **body**: the stored body, headed by this BBS's R: line
-  ([r-lines](../../messagesd/design/r-lines.md))
+  ([r-lines](r-lines.md))
 - **created**: the timestamp
 - **subject**: for the B2 EM container
 
@@ -183,7 +183,7 @@ more:
 - `dispositions(proposals)`: a BID the store knows is declined, and one
   it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
   `FB` proposal that the mail filters would reject is declined too
-  ([mail-filters](../../messagesd/design/mail-filters.md)).
+  ([mail-filters](mail-filters.md)).
 - `forward_now(remote)`: started, already forwarding, not a partner, or
   failed.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is
@@ -197,7 +197,7 @@ more:
 ## State Machine
 
 `urf_forward::session` models the FBB forwarding protocol as typestate
-phases.  [fbb-forward-model.md](fbb-forward-model.md) specifies the
+phases.  [fbb-forward-model.md](../../ubbnode/design/fbb-forward-model.md) specifies the
 exchange between two BBSes in TLA+.
 
 ### Phases
@@ -475,7 +475,7 @@ with the same TX queue.  It dials and hangs up through the same
 `dial` and `disconnect` as the FBB runner (`rfmsgsfwd/src/lib.rs`), which open
 and close the session's `Ledger`.  The protocol is
 `urf_forward::abtp::Outbound` over `urf_forward::abtp::AbtpSession`.  See
-[abtp-wiring.md](abtp-wiring.md).
+[abtp-wiring.md](../../ubbnode/design/abtp-wiring.md).
 
 ## FBB transfer headers
 

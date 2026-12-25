@@ -30,7 +30,7 @@ line, and this document explains them.
   partner "already told us no" (1076-1098); a deferred one is kept
   (1100-1140); the line after the bodies is the receipt (1149-1190);
   answering `FQ` with `FQ` was removed as incorrect (2517-2537).
-- ubbnode, as [forward-session.md](forward-session.md) describes: the
+- ubbnode, as [forward-session.md](../../messagesd/design/forward-session.md) describes: the
   partner's turn is the receipt; the side that reads `FQ` hangs up, and
   the side that sent it waits (`HANGUP_WAIT`); what a session writes
   reaches the partner before its disconnect.

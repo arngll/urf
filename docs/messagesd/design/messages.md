@@ -101,7 +101,7 @@ user proved their callsign.
 that carry forwarding are in `rfmsgsfwd`, which stationd starts to call a
 partner, and in `ubbnode` and `relay`, which answer them.  They ask
 `messagesd` what to offer and tell it what was accepted and what was sent
-([forward-session](../../ubbnode/design/forward-session.md)).
+([forward-session](forward-session.md)).
 
 ## What it asks userd
 

@@ -66,10 +66,11 @@ before changing what they govern.
   `docs/ubbnode/design/command-definitions.md` and
   `composable-commands.md`: what a session is, its terminal, and
   its command language.
-* `docs/ubbnode/design/bbs-mvc.md`, `forward-session.md` and
-  `abtp-wiring.md`: the BBS and its mail.
+* `docs/ubbnode/design/bbs-mvc.md` and `abtp-wiring.md`: the BBS, and
+  the forwarding of its mail by ABTP.
 * `docs/messagesd/design/messages.md`, `mail-routing.md`,
-  `mail-filters.md` and `r-lines.md`: the messages and the rules about
+  `mail-filters.md`, `r-lines.md` and `forward-session.md`: the
+  messages, the rules about them, and the forwarding sessions that carry
   them.
 * `docs/userd/design/users.md` and `white-pages.md`: identities, roles
   and the ways to log in, and the White Pages.
