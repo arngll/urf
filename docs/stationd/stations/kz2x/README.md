@@ -77,5 +77,6 @@ it started in the reverse of the order it started them in
 kills whatever is left before it starts stationd again, so that there are
 never two packetds.  A station that is stopped waits a minute for its
 callers to finish, packetd may take half a minute to disconnect its
-links, and stopping a program can take five seconds before stationd
-kills it.  The limit of three minutes leaves time for all of it.
+links, and stopping a program can take five seconds, or 25 for the
+modem, before stationd kills it.  The limit of three minutes leaves time
+for all of it.
