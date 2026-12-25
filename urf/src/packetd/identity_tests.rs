@@ -221,8 +221,44 @@ lsockemud {
     assert_eq!(netrom.addresses, [id("N7LEM-2"), id("N7LEM-5"), id("N7LEM-9")].into());
     let node = station.rose.unwrap();
     assert_eq!(node.coverage, [x121("3100555125"), x121("3100555126")]);
-    let at = |digits| rose::Name::new(rose::Station { address: x121(digits), ax25: id("N7LEM") });
-    assert_eq!(listeners.rose(&node), [at("3100555123")]);
+    let at = |call| rose::Name::new(rose::Station { address: x121("3100555123"), ax25: id(call) });
+    assert_eq!(listeners.rose(&node), [at("N7LEM"), at("N7LEM-2")]);
+}
+
+#[test]
+fn a_service_that_answers_ax25_on_every_port_answers_a_rose_call_to_its_callsign() {
+    let config = config(
+        r#"
+rose {
+    ax25 "N7LEM-10"
+    address "3100555123"
+    address "3100555124"
+}
+tnc { address unix "/run/packetd/sessions.sock" }
+services {
+    node { address ax25 "N7LEM-2" }
+    chat { address ax25 "N7LEM-4"; address ax25 "LEMCHT" ports="vhf" }
+}
+"#,
+    );
+    let listeners = listeners(&config);
+    let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
+    let at = |digits, call| {
+        rose::Name::new(rose::Station { address: Address::parse(digits).unwrap(), ax25: id(call) })
+    };
+    assert_eq!(
+        listeners.rose(&node),
+        [
+            at("3100555123", "N7LEM"),
+            at("3100555123", "N7LEM-2"),
+            at("3100555123", "N7LEM-4"),
+            at("3100555123", "N7LEM-10"),
+            at("3100555124", "N7LEM"),
+            at("3100555124", "N7LEM-2"),
+            at("3100555124", "N7LEM-4"),
+            at("3100555124", "N7LEM-10"),
+        ]
+    );
 }
 
 #[test]
