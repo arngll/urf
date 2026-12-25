@@ -5179,6 +5179,7 @@ fn each_circuit_on_a_link_has_the_links_figures_and_counts_its_own_writes() {
     assert_eq!(circuit.figures().sending.window, NonZeroU8::new(4));
 
     frame_tx.send(&peer_says(SupervisoryKind::Rnr, 3)).unwrap();
+    stepped(&mut lt, Instant::now());
     circuit.send(Pid::from(0xCC), Bytes::from_static(b"held")).unwrap();
     stepped(&mut lt, Instant::now());
     let waiting = [&text, &circuit].map(|end| end.figures()).map(|f| (f.taken, f.sending.unsent));
