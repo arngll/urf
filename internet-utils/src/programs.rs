@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::PathBuf;
+
+pub fn directory() -> std::io::Result<PathBuf> {
+    let me = std::env::current_exe()?;
+    me.parent().map(ToOwned::to_owned).ok_or_else(|| std::io::ErrorKind::NotFound.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

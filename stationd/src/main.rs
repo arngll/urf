@@ -56,9 +56,7 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
 }
 
 fn programs() -> anyhow::Result<PathBuf> {
-    let me = std::env::current_exe().context("cannot find stationd's own program")?;
-    let directory = me.parent().context("stationd's own program is in no directory")?;
-    Ok(directory.to_owned())
+    internet_utils::programs::directory().context("cannot find stationd's own program")
 }
 
 fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {

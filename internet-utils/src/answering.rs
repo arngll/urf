@@ -8,6 +8,7 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use crate::handler::Given;
+use crate::programs;
 use crate::session::{Caller, Manager, Program, Refusal, Runs, internet_terminal};
 use crate::station_socket::Directory;
 use crate::ttylink::{self, Attached, Party};
@@ -64,11 +65,6 @@ pub struct Answering {
     stop: CancellationToken,
 }
 
-fn programs() -> std::io::Result<PathBuf> {
-    let me = std::env::current_exe()?;
-    me.parent().map(ToOwned::to_owned).ok_or_else(|| std::io::ErrorKind::NotFound.into())
-}
-
 impl Answering {
     pub async fn found(
         given: &Given,
@@ -78,7 +74,7 @@ impl Answering {
         let config =
             urf::config::load(&given.config).map_err(|e| Error::Config(format!("{e:#}")))?;
         let directory = Directory::found_by(lookup).await?;
-        Self::new(&config, given, directory, programs()?, stop)
+        Self::new(&config, given, directory, programs::directory()?, stop)
     }
 
     pub(crate) fn new(

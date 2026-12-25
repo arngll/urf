@@ -9,6 +9,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
+use internet_utils::programs;
 use internet_utils::session::Manager;
 use internet_utils::station_socket::Directory;
 use urf::config::Config;
@@ -28,8 +29,8 @@ const GRACE: Duration = Duration::from_secs(5);
 const FINISH: Duration = Duration::from_secs(1);
 
 fn beside(program: &str) -> anyhow::Result<PathBuf> {
-    let me = std::env::current_exe().context("cannot find webd's own program")?;
-    Ok(me.parent().context("webd's own program is in no directory")?.join(program))
+    let programs = programs::directory().context("cannot find webd's own program")?;
+    Ok(programs.join(program))
 }
 
 fn packetd(directory: &Directory, log: &MonitorLog, stopping: &CancellationToken) -> Protocol {
