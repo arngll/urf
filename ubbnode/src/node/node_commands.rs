@@ -220,30 +220,40 @@ impl NodeCommands {
                 Ok(listed) => Ok(shown(&commands::users(&listed, handles.clock.now()))),
                 Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
             },
-            Self::Info => Ok(shown(&commands::cmd_info(
-                &handles.my_id,
-                handles.my_alias.as_ref(),
-                &handles.config.station.info,
-                &handles.sessions.list().await.unwrap_or_default(),
-            ))),
+            Self::Info => match handles.sessions.list().await {
+                Ok(listed) => Ok(shown(&commands::cmd_info(
+                    &handles.my_id,
+                    handles.my_alias.as_ref(),
+                    &handles.config.station.info,
+                    &listed,
+                ))),
+                Err(e) => Ok(Evaluated::text(format!("*** INFO: {e}\n"))),
+            },
             Self::Stats => {
+                let listed = match handles.sessions.list().await {
+                    Ok(listed) => listed,
+                    Err(e) => return Ok(Evaluated::text(format!("*** STATS: {e}\n"))),
+                };
                 let up = handles.clock.now().duration_since(handles.started_at);
                 let packetd =
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 Ok(shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
-                    &handles.sessions.list().await.unwrap_or_default(),
+                    &listed,
                     packetd,
                 )))
             }
-            Self::Dump => Ok(shown(&commands::cmd_dump(
-                &handles.my_id,
-                handles.my_alias.as_ref(),
-                &handles.monitor_log,
-                &handles.sessions.list().await.unwrap_or_default(),
-                &handles.mheard,
-                urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
-            ))),
+            Self::Dump => match handles.sessions.list().await {
+                Ok(listed) => Ok(shown(&commands::cmd_dump(
+                    &handles.my_id,
+                    handles.my_alias.as_ref(),
+                    &handles.monitor_log,
+                    &listed,
+                    &handles.mheard,
+                    urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
+                ))),
+                Err(e) => Ok(Evaluated::text(format!("*** DUMP: {e}\n"))),
+            },
             Self::Linked => match handles.sessions.list().await {
                 Ok(listed) => Ok(shown(&commands::cmd_linked(&listed))),
                 Err(e) => Ok(Evaluated::text(format!("*** LINKED: {e}\n"))),

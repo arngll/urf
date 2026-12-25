@@ -142,7 +142,10 @@ impl Commands for SysopCommands {
                 format!("{}\n", crate::command::error::MailDisabled)
             })),
             Self::Say { which, text: said } => {
-                let listed = context.sessions.list().await.unwrap_or_default();
+                let listed = match context.sessions.list().await {
+                    Ok(listed) => listed,
+                    Err(e) => return Ok(Evaluated::text(format!("*** SEND: {e}\n"))),
+                };
                 let Some(session) = which.checked_sub(1).and_then(|at| listed.get(at)) else {
                     return Ok(Evaluated::text(format!("*** SEND: there is no session {which}\n")));
                 };
