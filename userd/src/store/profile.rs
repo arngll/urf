@@ -373,6 +373,7 @@ mod tests {
             qth: Some("CT".to_string()),
             zip: Some("06117".to_string()),
             page_len: Some(24),
+            expert: Some(true),
         };
         store.change(&who("N7LEM"), change, now()).unwrap();
 
@@ -382,6 +383,7 @@ mod tests {
         assert_eq!(loaded.qth, "CT");
         assert_eq!(loaded.zip, "06117");
         assert_eq!(loaded.page_len, 24);
+        assert!(loaded.expert);
     }
 
     #[test]

@@ -62,13 +62,15 @@ fn changes() -> impl Strategy<Value = Change> {
         prop::option::of(".{0,12}"),
         prop::option::of(".{0,8}"),
         prop::option::of(any::<u16>()),
+        prop::option::of(any::<bool>()),
     )
-        .prop_map(|(name, homebbs, qth, zip, page_len)| Change {
+        .prop_map(|(name, homebbs, qth, zip, page_len, expert)| Change {
             name,
             homebbs,
             qth,
             zip,
             page_len,
+            expert,
         })
 }
 

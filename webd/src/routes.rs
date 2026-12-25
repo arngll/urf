@@ -723,6 +723,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
+        const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
+        const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let operator = urf::types::station::testing::who("W1AW");
+        for (form, expert) in [(TICKED, true), (CLEARED, false)] {
+            let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", form).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().expert, expert, "{form}");
+        }
+    }
+
+    #[tokio::test]
     async fn every_part_of_the_site_that_changes_something_refuses_another_sites_form() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;

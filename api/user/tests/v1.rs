@@ -151,6 +151,7 @@ fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() 
         qth: Some("Seattle".into()),
         zip: Some("98101".into()),
         page_length: Some(24),
+        expert: Some(true),
     });
     let alone = v1::ChangeProfileRequest { callsign: "KZ2X".into(), ..Default::default() };
     assert_eq!(alone.encode_to_vec(), [0x0a, 4, b'K', b'Z', b'2', b'X']);
@@ -162,10 +163,11 @@ fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() 
         qth: Some(String::new()),
         zip: Some(String::new()),
         page_length: Some(0),
+        expert: Some(false),
     };
     assert_eq!(
         emptied.encode_to_vec(),
-        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 0, 0x1a, 0, 0x22, 0, 0x2a, 0, 0x30, 0]
+        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 0, 0x1a, 0, 0x22, 0, 0x2a, 0, 0x30, 0, 0x38, 0]
     );
     round_trip(&emptied);
 }

@@ -264,6 +264,7 @@ fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
+        expert: Some(true),
     };
     profiles.change(&who("KZ2X"), &everything).unwrap();
     let moved = Change { homebbs: Some(Some(at("N7LEM.WA.USA.NOAM"))), ..Change::default() };
@@ -274,6 +275,7 @@ fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
         qth: "Newington".into(),
         zip: "06111".into(),
         page_len: 24,
+        expert: true,
         ..Profile::new(&who("KZ2X"), NOW)
     };
     assert_eq!(profiles.get(&who("KZ2X")).unwrap(), Some(expected));
@@ -288,6 +290,7 @@ fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages(
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
+        expert: Some(true),
     };
     profiles.change(&who("KZ2X"), &given).unwrap();
     let emptied = Change {
@@ -296,6 +299,7 @@ fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages(
         qth: Some(String::new()),
         zip: Some(String::new()),
         page_len: Some(0),
+        expert: Some(false),
     };
     profiles.change(&who("KZ2X"), &emptied).unwrap();
     assert_eq!(
@@ -328,13 +332,13 @@ fn a_change_for_a_callsign_with_no_profile_makes_one_at_userds_time() {
 }
 
 #[test]
-fn a_change_to_the_page_length_alone_is_no_news_to_the_white_pages() {
+fn a_change_to_how_the_user_sees_the_bbs_is_no_news_to_the_white_pages() {
     let Client { profiles, wp, .. } = users();
-    let longer = Change { page_len: Some(48), ..Change::default() };
+    let longer = Change { page_len: Some(48), expert: Some(true), ..Change::default() };
     profiles.change(&who("KZ2X"), &longer).unwrap();
     assert_eq!(
         profiles.get(&who("KZ2X")).unwrap(),
-        Some(Profile { page_len: 48, ..Profile::new(&who("KZ2X"), NOW) })
+        Some(Profile { page_len: 48, expert: true, ..Profile::new(&who("KZ2X"), NOW) })
     );
     assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), None);
 }

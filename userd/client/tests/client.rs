@@ -100,6 +100,7 @@ fn a_profile_changed_is_the_profile_read_back() {
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
+        expert: Some(true),
     };
     profiles.change(&who("W1AW"), &change).unwrap();
     let changed = user::Profile {
@@ -108,6 +109,7 @@ fn a_profile_changed_is_the_profile_read_back() {
         qth: "Newington".into(),
         zip: "06111".into(),
         page_len: 24,
+        expert: true,
         ..user::Profile::new(&who("W1AW"), NOW)
     };
     assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(changed.clone()));
