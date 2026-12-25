@@ -8,7 +8,6 @@ use std::net::SocketAddr;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time::Duration;
 
 use kdl::KdlDocument;
 use tokio::net::TcpStream;
@@ -32,8 +31,6 @@ const STANZA: &str = "URF_STANZA";
 const TLS: &str = "URF_TLS";
 const TLS_CERT: &str = "URF_TLS_CERT";
 const TLS_KEY: &str = "URF_TLS_KEY";
-
-const PROBED_AFTER: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString)]
 #[strum(serialize_all = "lowercase")]
@@ -315,9 +312,7 @@ fn inherited_connection() -> std::io::Result<TcpStream> {
     rustix::stdio::dup2_stdout(&nowhere)?;
     let stream = std::net::TcpStream::from(connection);
     stream.local_addr()?;
-    rustix::net::sockopt::set_socket_keepalive(&stream, true)?;
-    rustix::net::sockopt::set_tcp_keepidle(&stream, PROBED_AFTER)?;
-    serve::end_if_unread(&stream)?;
+    serve::end_if_gone_or_unread(&stream)?;
     stream.set_nonblocking(true)?;
     TcpStream::from_std(stream)
 }

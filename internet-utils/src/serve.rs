@@ -121,7 +121,14 @@ where
     running
 }
 
+const PROBED_AFTER: Duration = Duration::from_secs(300);
 const MOST_UNREAD_MILLIS: u32 = 15 * 60 * 1000;
+
+pub fn end_if_gone_or_unread(connection: impl AsFd) -> std::io::Result<()> {
+    rustix::net::sockopt::set_socket_keepalive(&connection, true)?;
+    rustix::net::sockopt::set_tcp_keepidle(&connection, PROBED_AFTER)?;
+    end_if_unread(connection)
+}
 
 pub fn end_if_unread(socket: impl AsFd) -> std::io::Result<()> {
     Ok(rustix::net::sockopt::set_tcp_user_timeout(socket, MOST_UNREAD_MILLIS)?)

@@ -61,6 +61,20 @@ that arrives over that number is closed and logged.  A connection counts
 from the moment `webd` takes it until it closes, so handshakes in
 progress and open terminals are included.
 
+A browser can vanish without closing its connection, or stop reading what
+it is sent, and its connection must not keep a place for good.  `webd`
+therefore has TCP watch each connection as a handler does
+([handlers](../../stationd/design/handlers.md), "When a client falls
+silent" and "When a client does not read").  The kernel ends the
+connection about fifteen minutes after it last heard from the browser's
+host, or when the browser has accepted nothing for fifteen minutes
+although there is something to send.  `webd` sets this when it takes the
+connection, before the TLS handshake, and stationd does not set it when it
+accepts the connection.  A handler does it at the same point, so the
+program that serves a connection decides how long to keep it.  A browser
+whose host still answers and that reads what it is sent keeps its
+connection, even if it asks for nothing more.
+
 ## TLS
 
 The certificate for a connection is the one that the configuration names

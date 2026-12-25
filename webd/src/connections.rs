@@ -187,6 +187,7 @@ async fn opened(
     stream.set_nonblocking(true)?;
     let stream = TcpStream::from_std(stream)?;
     let (local, remote) = (stream.local_addr()?, stream.peer_addr()?);
+    serve::end_if_gone_or_unread(&stream)?;
     match scheme {
         Scheme::Http => Ok((Either::Left(stream), Arrived { local, remote, secure: false })),
         Scheme::Https => {

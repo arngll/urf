@@ -353,7 +353,10 @@ keepalive for the connection of every handler.  After five minutes without
 traffic the kernel asks the client's host whether the connection still
 exists.  A host that is there answers by itself, however long its user is
 silent.  If none answers, the kernel ends the connection about fifteen
-minutes after it last heard from that host.
+minutes after it last heard from that host.  `webd`
+([webd](../../webd/design/webd.md)) is not a handler, but it treats the
+connections that stationd passes it in the same way.  Both call
+`internet_utils::serve::end_if_gone_or_unread`.
 
 The wait is `urf::silence::unless_silent`, which `Lines` applies to each
 line it reads.  `telnet` limits the time a caller has to log in, and after
@@ -374,15 +377,17 @@ fails.  A client that reads slowly is kept, because the time starts again
 whenever it makes room for more.  The client is told nothing, because it
 would not read that either.
 
-`Handler::started` sets the limit on the connection of every handler.  The
-limit is a property of the connection and not of a stream wrapped around
-it, because the IMAP and FTP libraries take the connection itself and do
-their own writing.  `ftp` sets it on its passive ports as well, and the
-connections that carry files and listings inherit it from them.  Fifteen
-minutes is about as long as Linux goes on sending to a host that has
-vanished.  It is also longer than the five minutes after which the node,
-unless its user sets another time, ends an idle session, so a user who
-stops the output of a terminal for a while is seldom cut off by it.
+`Handler::started` sets the limit on the connection of every handler, and
+`webd` on each connection it is passed, in the same call that turns on
+keepalive.  The limit is a property of the connection and not of a stream
+wrapped around it, because the IMAP and FTP libraries take the connection
+itself and do their own writing.  `ftp` sets it on its passive ports as
+well, and the connections that carry files and listings inherit it from
+them.  Fifteen minutes is about as long as Linux goes on sending to a host
+that has vanished.  It is also longer than the five minutes after which
+the node, unless its user sets another time, ends an idle session, so a
+user who stops the output of a terminal for a while is seldom cut off by
+it.
 
 ### FTP's passive ports
 
