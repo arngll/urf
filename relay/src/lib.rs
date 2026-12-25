@@ -486,6 +486,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_caller_whose_address_does_not_parse_is_refused_before_the_password() {
+        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        client.write_all(b"N7LEM-16\r\n").await.unwrap();
+        assert_eq!(
+            serving.await.unwrap().unwrap_err().to_string(),
+            "invalid address: SSID out of range (0-15): 16"
+        );
+        let mut heard = Vec::new();
+        client.read_to_end(&mut heard).await.unwrap();
+        assert_eq!(heard, b"");
+    }
+
+    #[tokio::test]
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let auth = userd::test_util::served().client.auth;
