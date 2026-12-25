@@ -22,6 +22,7 @@ use winnow::token::{one_of, take_while};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod addresses;
 pub mod codec;
 #[cfg(feature = "packet-api")]
 pub mod wire;

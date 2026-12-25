@@ -8,6 +8,7 @@ use proptest::prelude::*;
 use protocol::rose::state::Workarounds;
 use strum::IntoEnumIterator;
 use urf::ax25;
+use urf::rose::Addresses;
 use urf::rose::codec::facility::{Facilities, Failed, Party};
 use urf::rose::codec::packet::{ResetCause, RestartCause};
 use urf::rose::wire::Workaround;
@@ -2284,7 +2285,7 @@ fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
 #[test]
 fn a_call_for_an_address_this_switch_covers_is_its_own() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
-    rose.coverage = vec![address("2043651009")];
+    rose.addresses = Addresses::new(address(HERE), vec![address("2043651009")]);
     rose.routes.add(address("2043000000").prefix(4), r.via);
     r.sends(&mut rose, &call_for_a_user(THERE, "2043651009"));
     settle(&mut rose);
@@ -2315,7 +2316,7 @@ fn a_call_from_this_node_to_its_own_address_is_put_through_to_the_user_on_the_us
     let covered = "2043651009";
     for to in [HERE, covered] {
         let (mut rose, r, mgmt_rx) = user_port_switch();
-        rose.coverage = vec![address(covered)];
+        rose.addresses = Addresses::new(address(HERE), vec![address(covered)]);
         rose.routes.add(address("2043000000").prefix(4), r.via);
         let mut caller = connected_here(&mut rose, to);
         let (key, origin, link) = link_to_the_user(&mgmt_rx);
@@ -2504,7 +2505,7 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
 #[test]
 fn a_name_bound_at_a_covered_address_is_called_there() {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
-    rose.coverage = vec![address(ELSEWHERE)];
+    rose.addresses = Addresses::new(address(HERE), vec![address(ELSEWHERE)]);
     let bound =
         crate::listener::Address::Rose { address: address(ELSEWHERE), ax25: Some(id("NJ7P-5")) };
     let (_listener, calls) = rose.switch.listeners().open(
@@ -2614,7 +2615,7 @@ fn a_call_that_gives_only_one_callsign_is_not_put_through_to_a_user() {
 #[test]
 fn an_endpoint_naming_a_covered_address_alone_takes_its_calls_and_leaves_this_nodes_unanswered() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
-    rose.coverage = vec![address(ELSEWHERE)];
+    rose.addresses = Addresses::new(address(HERE), vec![address(ELSEWHERE)]);
     rose.user_port = None;
     let every = crate::listener::Ports::Every;
     let (_elsewhere, elsewhere) =

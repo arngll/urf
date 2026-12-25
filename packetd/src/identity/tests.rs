@@ -54,9 +54,11 @@ fn a_rose_nodes_addresses_are_its_own_and_those_it_covers() {
         coverage: vec![address("3100123457")],
         far_ends: FarEnds::new(),
     };
-    assert!(node.is_at(address("3100123456")));
-    assert!(node.is_at(address("3100123457")));
-    assert!(!node.is_at(address("3100123458")));
+    let addresses = node.all_addresses();
+    assert_eq!(addresses.node(), address("3100123456"));
+    assert!(addresses.contains(address("3100123456")));
+    assert!(addresses.contains(address("3100123457")));
+    assert!(!addresses.contains(address("3100123458")));
 }
 
 #[test]
