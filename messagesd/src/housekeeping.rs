@@ -309,27 +309,15 @@ mod tests {
     }
 
     #[test]
-    fn future_date_killed() {
+    fn a_message_created_after_the_present_time_is_kept() {
         let now = ts(100_000);
         let config = HousekeepingConfig::default();
-        // Created 30 days in the future (well beyond 7-day tolerance)
-        let headers = vec![make_header(message::Id(1), message::Type::Personal, now + days(30))];
-        let expired = expire_in_store(&headers, &queued(&[]), &config, now).ids;
-        assert_eq!(expired, vec![message::Id(1)]);
-    }
-
-    #[test]
-    fn near_future_not_killed() {
-        let now = ts(100_000);
-        let config = HousekeepingConfig {
-            personal: days(30),
-            bulletin: days(30),
-            traffic: days(30),
-            bid: days(60),
-            ..Default::default()
-        };
-        // Created 1 day in the future (within 7-day tolerance)
-        let headers = vec![make_header(message::Id(1), message::Type::Personal, now + days(1))];
+        let headers = vec![
+            make_header(message::Id(1), message::Type::Personal, now + days(1)),
+            make_header(message::Id(2), message::Type::Personal, now + days(30)),
+            make_header(message::Id(3), message::Type::Bulletin, now + days(30)),
+            make_header(message::Id(4), message::Type::Traffic, now + days(30)),
+        ];
         let expired = expire_in_store(&headers, &queued(&[]), &config, now).ids;
         assert!(expired.is_empty());
     }

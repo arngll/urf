@@ -775,6 +775,21 @@ fn run_housekeeping_keeps_young() {
 }
 
 #[test]
+fn housekeeping_with_the_clock_a_month_behind_deletes_no_message() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let store = stores_at(&id("KZ2X")).messages;
+    let now = ts(200 * 86_400);
+    let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
+    hdr.created = now + SignedDuration::from_hours(24 * 30);
+    let msg_id = store.create_message(hdr, "are you there").unwrap();
+
+    let result = forwarding.run_housekeeping(&store, &HousekeepingConfig::default(), now);
+
+    assert_eq!(result, HousekeepingResult::default());
+    assert_eq!(store.read_body(msg_id).unwrap(), "are you there");
+}
+
+#[test]
 fn run_housekeeping_expires_bids() {
     let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
