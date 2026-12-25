@@ -225,11 +225,9 @@ Stall(s) ==
                    unplayed, tailLeft, tailPlayed, waited, sawClear,
                    foreignLeft>>
 
-\* The transmission limit expires: the station abandons what the output
-\* holds and relinquishes the channel (AX.25 2.2 sections 6.7.1.10 and
-\* 6.7.1.11, C2a.1).
-LimitReached(s) ==
-    /\ LimitDue(s)
+\* The station abandons what the output holds and relinquishes the
+\* channel.
+Abandon(s) ==
     /\ phase' = [phase EXCEPT ![s] = "rxstart"]
     /\ ptt' = [ptt EXCEPT ![s] = FALSE]
     /\ unplayed' = [unplayed EXCEPT ![s] = 0]
@@ -237,6 +235,19 @@ LimitReached(s) ==
     /\ stalled' = [stalled EXCEPT ![s] = FALSE]
     /\ UNCHANGED <<queue, sent, dcd, hold, keyedFor, burst, tailPlayed,
                    waited, sawClear, foreignLeft>>
+
+\* The station finds that its output has stopped playing.  How long that
+\* takes is not modeled: it may be found in the slot in which it stops,
+\* or not until the transmission limit is due.
+StallFound(s) ==
+    /\ stalled[s]
+    /\ Abandon(s)
+
+\* The transmission limit expires (AX.25 2.2 sections 6.7.1.10 and
+\* 6.7.1.11, C2a.1).
+LimitReached(s) ==
+    /\ LimitDue(s)
+    /\ Abandon(s)
 
 ForeignKey(x) ==
     /\ ~ptt[x]
@@ -300,6 +311,7 @@ StationNext(s) ==
     \/ EnterTail(s)
     \/ Unkey(s)
     \/ Stall(s)
+    \/ StallFound(s)
     \/ LimitReached(s)
 
 Next ==
@@ -315,6 +327,7 @@ Fairness ==
           /\ WF_vars(StartFrame(s))
           /\ WF_vars(EnterTail(s))
           /\ WF_vars(Unkey(s))
+          /\ WF_vars(StallFound(s))
           /\ WF_vars(LimitReached(s))
     /\ \A x \in Foreign : WF_vars(ForeignUnkey(x))
 
@@ -347,10 +360,11 @@ KeyedUntilDrained ==
           (phase[s] = "sending" /\ phase'[s] = "tail") => Drained(s)]_vars
 
 \* PTT goes off only after the whole TXTAIL has played, unless the
-\* transmission limit ends the keying.
+\* transmission limit or an output that has stopped ends the keying.
 UnkeysOnlyAfterTheTail ==
     [][\A s \in Stations :
-          (ptt[s] /\ ~ptt'[s]) => (LimitDue(s) \/ tailPlayed[s] = TxTail)]_vars
+          (ptt[s] /\ ~ptt'[s]) =>
+              (LimitDue(s) \/ stalled[s] \/ tailPlayed[s] = TxTail)]_vars
 
 \* Nothing the station handed to the output plays with PTT off.
 NothingPlaysUnkeyed ==
