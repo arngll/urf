@@ -250,6 +250,46 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_sid_in_the_same_data_as_the_scripts_last_line_is_answered() {
+        let (calls_tx, mut calls) = mpsc::channel(1);
+        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
+        let (fwd, _recorded) = messagesd_client::test_util::recording_forward(None, |_| {
+            panic!("the partner has no messages")
+        });
+        let remote = station::Id::parse("W1AW").unwrap();
+        let mut config = ForwardRemoteConfig::new(remote);
+        config.connect_script = vec!["C RELAY".to_owned(), "C W1AW".to_owned()];
+        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, src: remote };
+        let session = tokio::spawn(run_forward_session(
+            packet,
+            fwd,
+            endpoint,
+            Arc::new(config),
+            Timestamp::UNIX_EPOCH,
+        ));
+        let (_, mut partner) = calls.recv().await.unwrap();
+        assert_eq!(partner.recv().await, Ok(Received::Data(Bytes::from_static(b"C W1AW\r"))));
+        partner
+            .send(Bytes::from_static(b"*** CONNECTED to W1AW\r[FBB-7.0.10-FHB$]\rW1AW BBS>\r"))
+            .await
+            .unwrap();
+
+        let mut heard = Vec::new();
+        while !heard.ends_with(b"FF\r") {
+            match partner.recv().await {
+                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                other => panic!("unexpected {other:?} after {heard:?}"),
+            }
+        }
+        assert_eq!(
+            String::from_utf8(heard).unwrap(),
+            format!("[ubb-{}-FHBD$]\rFF\r", env!("CARGO_PKG_VERSION"))
+        );
+        partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
+        session.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_hang_up_during_a_pause_ends_the_script_at_once() {
         let (mut ours, partner) = pair(4);
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
