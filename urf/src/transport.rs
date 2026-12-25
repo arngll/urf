@@ -9,7 +9,7 @@
 //! the far side of this interface.  The bytes of each connection flow
 //! through [`crate::circuit::Circuit`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::port;
 use crate::rose;
@@ -125,6 +125,15 @@ pub enum Address {
     Socket(std::net::SocketAddr),
 }
 
+impl Address {
+    pub(crate) fn station(&self) -> Option<station::Id> {
+        match self {
+            Self::Station(id) => Some(*id),
+            Self::X121(_) | Self::Socket(_) => None,
+        }
+    }
+}
+
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -169,6 +178,20 @@ pub struct CircuitStatus {
 pub struct Status {
     pub listeners: usize,
     pub circuits: Vec<CircuitStatus>,
+    pub held: BTreeSet<station::Id>,
+}
+
+impl CircuitStatus {
+    fn stations(&self) -> impl Iterator<Item = station::Id> {
+        [self.local.station(), self.remote.station(), self.user].into_iter().flatten()
+    }
+}
+
+impl Status {
+    pub fn in_use(&self) -> BTreeSet<station::Id> {
+        let at_circuits = self.circuits.iter().flat_map(CircuitStatus::stations);
+        at_circuits.chain(self.held.iter().copied()).collect()
+    }
 }
 
 impl Called {

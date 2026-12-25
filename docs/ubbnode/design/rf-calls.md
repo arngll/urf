@@ -111,24 +111,27 @@ at KZ2X-3, a caller KZ2X-12 therefore calls from KZ2X-15.  If no SSID is
 free, no call is placed, and the caller is told "every SSID of KZ2X is
 in use".
 
-An address is in use if it is at either end of a circuit that packetd
-has, whichever client has the circuit, or if it is the address being
-called.  packetd itself would allow more, since AX.25 forbids only a
+An address is in use if packetd has a circuit with that address at
+either end, a call with it at either end that is still being set up, or
+an endpoint that names it, whichever client they belong to.  The user
+that a NET/ROM circuit or call was placed for is in use too, and so is
+the address being called.  An endpoint that leaves its SSID open names
+no address, so the callsign's SSIDs stay free unless something else uses
+them.  packetd itself would allow more, since AX.25 forbids only a
 second link between the same two addresses on a port.  But two sessions
 of one operator, such as two SSH logins, have the same SSID flipped, and
 giving the second an address of its own keeps the far ends from taking
-the two for one station.  `ubbnode` asks packetd for its circuits as it
-places each call, because they change while the session lasts.
+the two for one station.  `transport::Status` gives the addresses in
+use, and `ubbnode` asks packetd for it as it places each call, because
+they change while the session lasts.
 
-Two kinds of use are not seen.  A call that is still being set up is not
-yet a circuit, so a second session may choose the address the first is
-calling from.  If both calls are over AX.25, or both over ROSE, packetd
-refuses the second, because another client holds the address until the
-first call is answered or fails.  The other is the user that an
-outgoing NET/ROM circuit was placed for, which `transport::Status` does
-not give.  packetd does not count that user as an address in use
-([packet-api](../../packetd/design/packet-api.md)), so two sessions may
-call over NET/ROM from one address.
+Two sessions that ask at the same moment can still choose one address,
+because neither call has reached packetd when the other session asks.
+If both calls are over AX.25, or both over ROSE, packetd refuses the
+second, because another client holds the address until the first call is
+answered or fails.  Over NET/ROM both calls are placed, because packetd
+does not count the user a call is placed for as an address in use
+([packet-api](../../packetd/design/packet-api.md)).
 
 The choice is made by two functions without I/O.  `calls::sources`
 applies the rules that hold for the whole session.  It is a function of

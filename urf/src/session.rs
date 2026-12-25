@@ -41,13 +41,11 @@ pub struct Info {
 
 impl Info {
     pub fn caller(&self) -> Option<station::Id> {
-        if let Some(user) = &self.user {
-            return Some(*user);
-        }
-        match &self.remote {
-            Address::Station(id) => Some(*id),
-            Address::X121(_) | Address::Socket(_) => None,
-        }
+        self.user.or_else(|| self.remote.station())
+    }
+
+    pub(crate) fn stations(&self) -> impl Iterator<Item = station::Id> + use<> {
+        [self.local.station(), self.remote.station(), self.user].into_iter().flatten()
     }
 }
 

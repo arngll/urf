@@ -316,6 +316,10 @@ impl Pattern {
     pub fn matches(&self, id: &Id) -> bool {
         self.callsign == id.call && self.ssid.is_none_or(|ssid| ssid == id.ssid)
     }
+
+    pub fn id(&self) -> Option<Id> {
+        self.ssid.map(|ssid| Id::new(self.callsign, ssid))
+    }
 }
 
 impl From<Id> for Pattern {

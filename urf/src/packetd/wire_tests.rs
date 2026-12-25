@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::*;
-use crate::packet::calls::{DialedStatus, EndpointStatus, Figures, Protocol, RingingStatus, State};
+use crate::packet::calls::{DialedStatus, EndpointStatus, Figures, Protocol, RingingStatus};
 use crate::packet::double::example::{
     ax25_caller, ax25_established, netrom_established, rose_established,
 };
-use crate::packet::wire::Settings;
+use crate::packet::wire::{Settings, State};
 use crate::station::testing::id;
 use crate::station::wire::ProtocolObjects;
 use crate::station::{self, Pattern};
@@ -37,7 +37,7 @@ fn established<P: Protocol>(inbound: bool, established: P::Established) -> Circu
         circuit: None,
         inbound,
         attached: true,
-        state: State::Up,
+        state: State::Connected,
         since: SINCE,
         established,
         figures: Figures::default(),

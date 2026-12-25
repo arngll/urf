@@ -7,7 +7,8 @@ use crate::netrom::routing;
 use crate::packet::calls::CircuitStatus;
 use crate::packet::link::Port;
 use crate::port;
-use crate::station::wire::{NeighborStatus, Objects, Routes};
+use crate::station;
+use crate::station::wire::{NeighborStatus, Objects, ProtocolObjects, Routes};
 use crate::transport::{self, CircuitId};
 
 pub(super) fn offered(ports: Vec<Port>) -> BTreeMap<port::Num, transport::Port> {
@@ -44,11 +45,18 @@ fn circuit<P: Carries>(status: &CircuitStatus<P>) -> transport::CircuitStatus {
         protocol: info.protocol,
         remote: info.remote,
         local: info.local,
-        user: info.user,
+        user: P::user(&status.established, status.inbound),
         port: info.port,
         opened: status.since,
         inbound: status.inbound,
     }
+}
+
+fn held<P: Carries>(objects: &ProtocolObjects<P>) -> impl Iterator<Item = station::Id> {
+    let named = objects.endpoints.iter().filter_map(|endpoint| P::named(&endpoint.name));
+    let dialed = objects.dialed.iter().flat_map(|call| P::dialed(&call.source, &call.dial));
+    let rings = objects.ringing.iter().flat_map(|call| P::calling(&call.caller).stations());
+    named.chain(dialed).chain(rings)
 }
 
 pub(super) fn status(objects: &Objects) -> transport::Status {
@@ -64,6 +72,7 @@ pub(super) fn status(objects: &Objects) -> transport::Status {
             .chain(netrom.circuits.iter().map(circuit))
             .chain(rose.circuits.iter().map(circuit))
             .collect(),
+        held: held(ax25).chain(held(netrom)).chain(held(rose)).collect(),
     }
 }
 

@@ -16,6 +16,9 @@ use crate::{ax25, netrom, port, rose};
 pub(super) trait Carries: Calls {
     fn calling(caller: &Self::Caller) -> session::Info;
     fn info(established: &Self::Established) -> session::Info;
+    fn user(established: &Self::Established, inbound: bool) -> Option<station::Id>;
+    fn named(name: &Self::Name) -> Option<station::Id>;
+    fn dialed(source: &Self::Source, dial: &Self::Dial) -> Vec<station::Id>;
     fn paclen(setting: &Self::Setting) -> Option<u32>;
     fn not_connected(why: Self::NotConnected) -> NotConnected;
     fn ended(why: Self::Ended) -> Close;
@@ -103,6 +106,21 @@ impl Carries for Ax25 {
         over_ax25(established.remote, established.local, &established.link)
     }
 
+    fn user(_: &ax25::wire::Established, _: bool) -> Option<station::Id> {
+        None
+    }
+
+    fn named(name: &ax25::wire::Name) -> Option<station::Id> {
+        match &name.role {
+            ax25::wire::Role::Station { station, .. } => station.id(),
+            ax25::wire::Role::Digipeater(id) => Some(*id),
+        }
+    }
+
+    fn dialed(source: &station::Id, dial: &ax25::wire::Dial) -> Vec<station::Id> {
+        vec![*source, dial.destination]
+    }
+
     fn paclen(setting: &ax25::wire::Setting) -> Option<u32> {
         match setting {
             ax25::wire::Setting::Paclen(paclen) => Some(paclen.get()),
@@ -159,6 +177,27 @@ impl Carries for Netrom {
         over_netrom(&established.remote, established.local.node)
     }
 
+    fn user(established: &netrom::wire::Established, inbound: bool) -> Option<station::Id> {
+        let caller = if inbound { &established.remote } else { &established.local };
+        Some(caller.user)
+    }
+
+    fn named(name: &netrom::wire::Name) -> Option<station::Id> {
+        match name {
+            netrom::wire::Name::Station { id, .. } => Some(*id),
+            netrom::wire::Name::Datagrams { node, .. } => Some(*node),
+            netrom::wire::Name::CallsOnly | netrom::wire::Name::AnySsid(_) => None,
+        }
+    }
+
+    fn dialed(source: &station::Id, dial: &netrom::wire::Dial) -> Vec<station::Id> {
+        let called = match &dial.destination {
+            netrom::wire::Called::Node(id) => Some(*id),
+            netrom::wire::Called::Alias(_) => None,
+        };
+        [Some(*source), Some(dial.user), called].into_iter().flatten().collect()
+    }
+
     fn paclen(setting: &netrom::wire::Setting) -> Option<u32> {
         match setting {
             netrom::wire::Setting::Paclen(paclen) => Some(paclen.get()),
@@ -204,6 +243,18 @@ impl Carries for Rose {
 
     fn info(established: &rose::wire::Established) -> session::Info {
         over_rose(&established.remote, &established.local)
+    }
+
+    fn user(established: &rose::wire::Established, _: bool) -> Option<station::Id> {
+        established.remote.ax25
+    }
+
+    fn named(name: &rose::wire::Name) -> Option<station::Id> {
+        name.ax25
+    }
+
+    fn dialed(source: &rose::wire::Station, dial: &rose::wire::Dial) -> Vec<station::Id> {
+        std::iter::once(source.ax25).chain(dial.called).collect()
     }
 
     fn paclen(setting: &rose::wire::Setting) -> Option<u32> {

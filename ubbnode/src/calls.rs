@@ -7,7 +7,7 @@ use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::Established;
 use urf::station::{self, Callsign, Ssid};
-use urf::transport::{Address, Called, CircuitStatus, Endpoint};
+use urf::transport::{Address, Called, Endpoint};
 use urf_config::destinations::Destinations;
 use userd_client::sessions::{self, PlacedCall, Seat};
 
@@ -64,24 +64,11 @@ impl Sources {
     }
 }
 
-fn station_at(address: &Address) -> Option<station::Id> {
-    match address {
-        Address::Station(id) => Some(*id),
-        Address::X121(_) | Address::Socket(_) => None,
-    }
-}
-
-fn in_use(circuits: &[CircuitStatus], to: &Called) -> BTreeSet<station::Id> {
-    let called = match to {
+fn station_called(to: &Called) -> Option<station::Id> {
+    match to {
         Called::Ax25 { dst, .. } | Called::Netrom { dst } => Some(*dst),
         Called::Rose { called, .. } => *called,
-    };
-    circuits
-        .iter()
-        .flat_map(|circuit| [station_at(&circuit.local), station_at(&circuit.remote), circuit.user])
-        .chain([called])
-        .flatten()
-        .collect()
+    }
 }
 
 pub(crate) fn own_addresses(
@@ -116,8 +103,9 @@ impl Calls {
     pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
         let sources = self.sources.as_ref().map_err(Clone::clone)?;
         self.packet.until_attached().await;
-        let circuits = self.packet.status().await?.circuits;
-        let src = sources.free(&in_use(&circuits, &to))?;
+        let mut in_use = self.packet.status().await?.in_use();
+        in_use.extend(station_called(&to));
+        let src = sources.free(&in_use)?;
         log::info!("{} calls {to} as {src}", self.caller);
         let protocol = to.protocol();
         let called = match &to {
