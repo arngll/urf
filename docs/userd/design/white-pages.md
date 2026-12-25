@@ -70,9 +70,10 @@ On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle
 
 The date is when the record last changed, the letter after the callsign
 says how reliable the information is, and `?` stands for a field we do
-not have.  A broadcast stops at a hundred thousand octets.  The format
-of the line is fixed, because other BBSs read it.  Everything described
-in the sections above is our own choice.
+not have.  A broadcast stops at a hundred thousand octets, and the
+records it did not reach are left for the next one.  The format of the
+line is fixed, because other BBSs read it.  Everything described in the
+sections above is our own choice.
 
 ## Taking part
 
@@ -118,9 +119,15 @@ database:
   address in `services.bbs.wp_broadcast_to` gets a bulletin titled
   `WP Update` from this station saying what changed in the last five
   days.  The bulletins are stored together, all of them or none, and the
-  changed flags are cleared only once they are stored.  A broadcast that
-  could not be stored is thus made again at the next housekeeping, and no
-  address gets the same one twice because another's failed.
+  changed flags of the records they say are cleared only once they are
+  stored.  A broadcast that could not be stored is thus made again at the
+  next housekeeping, and no address gets the same one twice because
+  another's failed.
+- `messagesd` gives `userd` the records of the broadcast as it read them,
+  and `userd` clears a record's flag only if nothing but its sightings
+  differs from what was read.  The time of the last change could not
+  serve for this, because it is kept to the second and an update from
+  another BBS gives only the day, so two changes may have the same time.
 
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.

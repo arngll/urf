@@ -300,8 +300,9 @@ both requests select from the same query over the two tables.
 something learned about a callsign, with the authority it was learned
 on and the time, and the answer says whether it was accepted.  `List`
 and `Count` cover every record.  `Promote` makes what has been heard
-for a month the record's first answer.  `ClearChanged` marks every
-record as broadcast.
+for a month the record's first answer.  `ClearChanged` takes the records
+that a broadcast said, as `List` gave them, and marks each one as
+broadcast unless it has changed since it was read.
 
 `userd` does not read or write White Pages messages.  A White Pages
 message is mail, so the code that parses one and the code that composes

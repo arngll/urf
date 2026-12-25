@@ -15,12 +15,18 @@ const BROADCAST_LIMIT: usize = 100_000;
 /// The maximum age of a change that a broadcast includes.
 pub const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Broadcast {
+    pub body: String,
+    pub records: Vec<wp::Record>,
+}
+
 pub async fn composed(
     wp: &Handle,
     max_age: SignedDuration,
     now: Timestamp,
-) -> Result<Option<String>, StoreError> {
-    Ok(create_broadcast(wp.all_records().await?.iter(), max_age, now))
+) -> Result<Option<Broadcast>, StoreError> {
+    Ok(create_broadcast(wp.all_records().await?, max_age, now))
 }
 
 fn said_or_unknown(text: &str) -> &str {
@@ -40,25 +46,26 @@ fn broadcast_line(record: &wp::Record) -> String {
     )
 }
 
-pub fn create_broadcast<'a>(
-    records: impl Iterator<Item = &'a wp::Record>,
+pub fn create_broadcast(
+    records: impl IntoIterator<Item = wp::Record>,
     max_age: SignedDuration,
     now: Timestamp,
-) -> Option<String> {
+) -> Option<Broadcast> {
     let oldest = now.checked_sub(max_age).unwrap_or(Timestamp::MIN);
-    let mut body = String::new();
-    let worth_saying = |record: &&wp::Record| {
+    let mut said = Broadcast { body: String::new(), records: Vec::new() };
+    let worth_saying = |record: &wp::Record| {
         record.changed
             && record.last_modified.is_some_and(|modified| modified >= oldest)
             && record.first_homebbs.is_some()
     };
-    for record in records.filter(worth_saying) {
-        body.push_str(&broadcast_line(record));
-        if body.len() > BROADCAST_LIMIT {
+    for record in records.into_iter().filter(worth_saying) {
+        said.body.push_str(&broadcast_line(&record));
+        said.records.push(record);
+        if said.body.len() > BROADCAST_LIMIT {
             break;
         }
     }
-    (!body.is_empty()).then_some(body)
+    (!said.records.is_empty()).then_some(said)
 }
 
 /// Build the bulletin that carries a broadcast to one address.

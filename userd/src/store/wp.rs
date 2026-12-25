@@ -58,12 +58,9 @@ impl Handle {
         self.db.write(move |conn| do_update(conn, call, wp_type, &info, at))
     }
 
-    /// Reset the changed flag on all records.
-    pub fn clear_changed(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| {
-            conn.prepare_cached("UPDATE wp_records SET changed = 0")?.execute([])?;
-            Ok(())
-        })
+    pub fn clear_changed(&self, said: &[wp::Record]) -> Result<(), StoreError> {
+        let said = said.to_vec();
+        self.db.write(move |conn| do_clear_changed(conn, &said))
     }
 
     /// Promote secondary records to primary after stability threshold.
@@ -190,6 +187,18 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
         record.first_qth,
         record.second_qth,
     ])?;
+    Ok(())
+}
+
+fn do_clear_changed(conn: &Transaction<'_>, said: &[wp::Record]) -> Result<(), StoreError> {
+    for read in said {
+        let Some(record) = do_lookup(&Reader::of(conn), &read.callsign)? else {
+            continue;
+        };
+        if !logic::changed_since(&record, read) {
+            do_write(conn, &wp::Record { changed: false, ..record })?;
+        }
+    }
     Ok(())
 }
 

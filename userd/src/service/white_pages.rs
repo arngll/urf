@@ -66,9 +66,11 @@ impl v1::white_pages_server::WhitePages for WhitePages {
 
     async fn clear_changed(
         &self,
-        _: Request<v1::ClearChangedRequest>,
+        request: Request<v1::ClearChangedRequest>,
     ) -> Result<Response<v1::ClearChangedReply>, Status> {
-        asked(&self.store, Handle::clear_changed).await?;
+        let said = request.into_inner().said.into_iter().map(wire::read_record);
+        let said: Vec<_> = well_formed(said.collect())?;
+        asked(&self.store, move |store| store.clear_changed(&said)).await?;
         Ok(Response::new(v1::ClearChangedReply {}))
     }
 }

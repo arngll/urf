@@ -323,7 +323,7 @@ pub fn record(record: &Record) -> v1::Record {
     }
 }
 
-pub(crate) fn read_record(record: v1::Record) -> Result<Record, Malformed> {
+pub fn read_record(record: v1::Record) -> Result<Record, Malformed> {
     let wp_type = read_authority(record.authority())?;
     let stated = record.stated.unwrap_or_default();
     let heard = record.heard.unwrap_or_default();

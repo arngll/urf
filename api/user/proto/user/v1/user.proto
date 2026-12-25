@@ -482,6 +482,8 @@ message PromoteRequest {
 
 message PromoteReply {}
 
-message ClearChangedRequest {}
+message ClearChangedRequest {
+  repeated Record said = 1;
+}
 
 message ClearChangedReply {}

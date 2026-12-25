@@ -180,8 +180,8 @@ impl ForwardTask {
         if wp_config.broadcast_to.is_empty() {
             return;
         }
-        let body = match broadcast::composed(&self.wp, broadcast::BROADCAST_AGE, now).await {
-            Ok(Some(body)) => body,
+        let said = match broadcast::composed(&self.wp, broadcast::BROADCAST_AGE, now).await {
+            Ok(Some(said)) => said,
             Ok(None) => return,
             Err(e) => {
                 log::error!("Housekeeping: composing the White Pages broadcast: {e}");
@@ -191,7 +191,7 @@ impl ForwardTask {
         let bulletins = wp_config
             .broadcast_to
             .iter()
-            .map(|to| broadcast::broadcast_message(&self.my_id, to, &body, now))
+            .map(|to| broadcast::broadcast_message(&self.my_id, to, &said.body, now))
             .collect();
         let created = match self.messages.create_messages(bulletins) {
             Ok(created) => created,
@@ -204,7 +204,7 @@ impl ForwardTask {
             log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
             self.route_or_leave(id).await;
         }
-        if let Err(e) = self.wp.clear_changed().await {
+        if let Err(e) = self.wp.clear_changed(&said.records).await {
             log::error!("Housekeeping: clearing the White Pages changed flags: {e}");
         }
     }

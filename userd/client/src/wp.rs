@@ -40,8 +40,8 @@ impl Handle {
         Ok(reply.accepted)
     }
 
-    pub async fn clear_changed(&self) -> Result<(), StoreError> {
-        let request = v1::ClearChangedRequest {};
+    pub async fn clear_changed(&self, said: &[Record]) -> Result<(), StoreError> {
+        let request = v1::ClearChangedRequest { said: said.iter().map(wire::record).collect() };
         self.white_pages
             .ask(|mut client| async move { client.clear_changed(request).await })
             .await

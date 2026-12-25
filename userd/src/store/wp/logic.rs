@@ -93,6 +93,12 @@ pub(crate) fn apply_update(
     true
 }
 
+pub(crate) fn changed_since(record: &wp::Record, read: &wp::Record) -> bool {
+    let seen_since =
+        wp::Record { seen_count: record.seen_count, last_seen: record.last_seen, ..read.clone() };
+    *record != seen_since
+}
+
 pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool {
     let waited = record
         .last_modified
