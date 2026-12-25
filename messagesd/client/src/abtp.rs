@@ -101,7 +101,7 @@ async fn identify_caller(
     }
     let challenge = unless_answered(*remote, answering.auth.challenge(remote.operator()))
         .await?
-        .ok_or_else(|| Refusal::NoPassword(*remote))?;
+        .ok_or(Refusal::NoPassword(*remote))?;
     let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
     link.send(framed(&frame)).await?;
     let frame =
