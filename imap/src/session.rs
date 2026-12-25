@@ -9,8 +9,8 @@
 //! ## Mailbox model
 //!
 //! - `INBOX` — personal messages for the authenticated user
-//! - `Sent` — messages the authenticated user sent
-//! - `Bulletins/<CATEGORY>` — bulletin messages by category
+//! - `INBOX/SENT` — messages the authenticated user sent
+//! - `<CATEGORY>` — bulletin messages by category
 //!
 //! ## UID mapping
 //!
@@ -55,7 +55,7 @@ pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
 }
 
 /// The mailbox that a message is filed in: the caller's inbox, the
-/// caller's sent mail, or one bulletin category under Bulletins.
+/// caller's sent mail, or one bulletin category.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mailbox {
     Inbox,
@@ -63,35 +63,15 @@ pub(crate) enum Mailbox {
     Bulletins(String),
 }
 
-impl std::str::FromStr for Mailbox {
-    type Err = NoSuchMailbox;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        if name.eq_ignore_ascii_case("INBOX") {
-            Ok(Self::Inbox)
-        } else if name == "Sent" {
-            Ok(Self::Sent)
-        } else if let Some(category) = name.strip_prefix("Bulletins/") {
-            Ok(Self::Bulletins(category.to_owned()))
-        } else {
-            Err(NoSuchMailbox)
-        }
-    }
-}
-
 impl std::fmt::Display for Mailbox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Inbox => f.write_str("INBOX"),
-            Self::Sent => f.write_str("Sent"),
-            Self::Bulletins(category) => write!(f, "Bulletins/{category}"),
+            Self::Sent => f.write_str("INBOX/SENT"),
+            Self::Bulletins(category) => f.write_str(category),
         }
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("no such mailbox")]
-pub(crate) struct NoSuchMailbox;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -306,7 +286,7 @@ pub(crate) fn load_mailbox(
         .collect())
 }
 
-/// List available mailboxes (INBOX, Sent and bulletin categories).
+/// List available mailboxes (INBOX, INBOX/SENT and bulletin categories).
 pub(crate) fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
@@ -316,10 +296,18 @@ pub(crate) fn list_mailboxes(
         .chain(
             categories
                 .into_iter()
-                .filter(|category| !category.name.is_empty())
+                .filter(|category| !category.name.is_empty() && !category.name.is("INBOX"))
                 .map(|category| Mailbox::Bulletins(category.name.to_string())),
         )
         .collect())
+}
+
+pub(crate) fn find_mailbox(
+    messages: &messagesd_client::message::Handle,
+    name: &str,
+) -> Result<Option<Mailbox>, StoreError> {
+    let mailboxes = list_mailboxes(messages)?;
+    Ok(mailboxes.into_iter().find(|mailbox| mailbox.to_string().eq_ignore_ascii_case(name)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -332,25 +320,15 @@ pub(crate) fn matching(mailboxes: &[Mailbox], pattern: &str) -> Vec<Name> {
     if pattern.is_empty() {
         return vec![Name { text: String::new(), selectable: false }];
     }
-    let mut names: Vec<Name> = mailboxes
+    mailboxes
         .iter()
-        .map(|mailbox| Name { text: mailbox.to_string(), selectable: true })
-        .collect();
-    if mailboxes.iter().any(|mailbox| matches!(mailbox, Mailbox::Bulletins(_))) {
-        names.push(Name { text: "Bulletins".into(), selectable: false });
-    }
-    names.retain(|name| matches(pattern, &name.text));
-    names
+        .map(ToString::to_string)
+        .filter(|text| matches(pattern, text))
+        .map(|text| Name { text, selectable: true })
+        .collect()
 }
 
 fn matches(pattern: &str, name: &str) -> bool {
-    if name == "INBOX" {
-        return matches_exactly(&pattern.to_ascii_uppercase(), name);
-    }
-    matches_exactly(pattern, name)
-}
-
-fn matches_exactly(pattern: &str, name: &str) -> bool {
     let name = name.as_bytes();
     let mut reached = vec![false; name.len() + 1];
     reached[0] = true;
@@ -361,7 +339,7 @@ fn matches_exactly(pattern: &str, name: &str) -> bool {
             next[at + 1] |= match wanted {
                 b'*' => next[at],
                 b'%' => next[at] && octet != b'/',
-                _ => reached[at] && octet == wanted,
+                _ => reached[at] && octet.eq_ignore_ascii_case(&wanted),
             };
         }
         reached = next;

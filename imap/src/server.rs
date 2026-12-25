@@ -194,12 +194,22 @@ impl Connection<'_> {
         if self.authenticated(&tag).is_none() {
             return;
         }
-        match mailbox_name(mailbox).parse::<session::Mailbox>() {
-            Ok(_) => enqueue_ok(&mut self.server, tag, "SUBSCRIBE completed"),
-            Err(session::NoSuchMailbox) => {
-                enqueue_no(&mut self.server, tag, "No such mailbox");
-            }
+        if self.find_mailbox(&tag, mailbox).is_some() {
+            enqueue_ok(&mut self.server, tag, "SUBSCRIBE completed");
         }
+    }
+
+    fn find_mailbox(&mut self, tag: &Tag, mailbox: &Mailbox<'_>) -> Option<session::Mailbox> {
+        let refusal = match session::find_mailbox(self.messages, &mailbox_name(mailbox)) {
+            Ok(Some(found)) => return Some(found),
+            Ok(None) => "No such mailbox",
+            Err(e) => {
+                log::error!("IMAP could not list the mailboxes: {e}");
+                "The mailboxes could not be read"
+            }
+        };
+        enqueue_no(&mut self.server, tag.clone(), refusal);
+        None
     }
 
     fn authenticated(&mut self, tag: &Tag) -> Option<station::Callsign> {
@@ -314,10 +324,7 @@ impl Connection<'_> {
     fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
         let Some(operator) = self.authenticated(&tag) else { return };
         self.session.deselect();
-        let Ok(name) = mailbox_name(mailbox).parse::<session::Mailbox>() else {
-            enqueue_no(&mut self.server, tag, "No such mailbox");
-            return;
-        };
+        let Some(name) = self.find_mailbox(&tag, mailbox) else { return };
         let msgs = match session::load_mailbox(self.messages, &operator, &name) {
             Ok(msgs) => msgs,
             Err(e) => {
@@ -581,10 +588,7 @@ impl Connection<'_> {
 
     fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let Ok(name) = mailbox_name(&mailbox).parse::<session::Mailbox>() else {
-            enqueue_no(&mut self.server, tag, "No such mailbox");
-            return;
-        };
+        let Some(name) = self.find_mailbox(&tag, &mailbox) else { return };
         let msgs = match session::load_mailbox(self.messages, &operator, &name) {
             Ok(msgs) => msgs,
             Err(e) => {
