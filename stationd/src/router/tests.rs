@@ -495,6 +495,23 @@ async fn a_caller_is_told_to_call_again_when_userd_is_not_there() {
     assert_eq!(told(&mut circuit).await, UNCHECKED);
 }
 
+#[tokio::test]
+async fn a_rose_caller_that_gives_no_ax25_address_gets_no_session() {
+    use urf::session::Router as _;
+
+    keep_warnings();
+    let station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    let (mut circuit, mut call) = ringing("W1AW", "KZ2X-7");
+    call.info.protocol = Protocol::Rose;
+    call.info.remote = Address::X121(urf::rose::Address::parse("2403110200").unwrap());
+    station.router.route(call).await;
+    assert_eq!(told(&mut circuit).await, "");
+    assert_eq!(
+        warnings_about("2403110200"),
+        ["2403110200 called KZ2X-7: no AX.25 address to run a session for"]
+    );
+}
+
 const LINKED: &str = r#"
 station { id "KZ2X" }
 services {
