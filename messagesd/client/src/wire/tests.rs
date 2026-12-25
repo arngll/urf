@@ -288,12 +288,12 @@ fn a_number_that_is_nought_and_a_range_that_runs_backwards_are_refused() {
 fn a_sequence_reads_back_as_it_was_and_one_without_a_name_is_refused() {
     for area in ["WX", "N7LEM.SENT"] {
         let sent = Sequence { area: area.into(), name: "todo".parse().unwrap(), members: 2 };
-        assert_eq!(read_sequence(over_the_wire(&sequence(&sent))), Ok(sent));
+        assert_eq!(read_sequence(&over_the_wire(&sequence(&sent))), Ok(sent));
     }
     let sent = Sequence { area: "WX".into(), name: "todo".parse().unwrap(), members: 2 };
     let unnamed = v1::Sequence { name: String::new(), ..sequence(&sent) };
     assert_eq!(
-        read_sequence(unnamed).unwrap_err().to_string(),
+        read_sequence(&unnamed).unwrap_err().to_string(),
         "sequences.name: a sequence's name is a letter followed by letters and digits, not \"\""
     );
 }

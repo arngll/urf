@@ -459,14 +459,14 @@ fn placed_note(placed: &Placed) -> String {
 }
 
 pub(super) enum Chosen {
-    Found(message::Header),
+    Found(Box<message::Header>),
     Absent(message::Name),
 }
 
 pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<Chosen>, Diagnostic> {
     let Selection::Numbered(areas) = which else {
         let found = bbs.select(which).map_err(|e| store_error(&e))?;
-        return Ok(found.into_iter().map(Chosen::Found).collect());
+        return Ok(found.into_iter().map(Box::new).map(Chosen::Found).collect());
     };
     let mut chosen = Vec::new();
     for message::Numbered { area, spans } in areas {
@@ -477,7 +477,7 @@ pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<Chosen>, Diagno
                 let name = message::Name { area: area.clone(), number: span.first() };
                 chosen.push(Chosen::Absent(name));
             }
-            chosen.extend(found.into_iter().map(Chosen::Found));
+            chosen.extend(found.into_iter().map(Box::new).map(Chosen::Found));
         }
     }
     Ok(chosen)

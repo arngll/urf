@@ -481,7 +481,7 @@ pub fn sequence(sequence: &Sequence) -> v1::Sequence {
     }
 }
 
-pub(crate) fn read_sequence(sequence: v1::Sequence) -> Result<Sequence, Malformed> {
+pub(crate) fn read_sequence(sequence: &v1::Sequence) -> Result<Sequence, Malformed> {
     Ok(Sequence {
         area: sequence.area.as_str().into(),
         name: read_name("sequences.name", &sequence.name)?,

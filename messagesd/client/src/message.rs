@@ -311,7 +311,7 @@ impl Handle {
         let request = v1::ListSequencesRequest { operator: operator.to_string() };
         let reply =
             self.messages(|mut client| async move { client.list_sequences(request).await })?;
-        wire::replied(reply.sequences.into_iter().map(wire::read_sequence).collect())
+        wire::replied(reply.sequences.iter().map(wire::read_sequence).collect())
     }
 
     pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
