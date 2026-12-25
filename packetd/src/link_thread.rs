@@ -1914,10 +1914,13 @@ impl LinkThread {
         if !self.pending.up_for_rose {
             return;
         }
+        let Some(rose) = &self.taps.rose else {
+            self.pending.up_for_rose = false;
+            return;
+        };
         let up = switch::FromLink::Up(self.key.far_end());
-        let said = self.taps.rose.as_ref().map(|rose| rose.try_send(up));
         self.pending.up_for_rose =
-            matches!(said, Some(Err(crossbeam_channel::TrySendError::Full(_))));
+            matches!(rose.try_send(up), Err(crossbeam_channel::TrySendError::Full(_)));
     }
 
     /// Offer the connection to whoever listens for the address the
