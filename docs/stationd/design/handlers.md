@@ -146,12 +146,14 @@ block, and it is attached and told about its caller as
 [session-manager](session-manager.md) 4.1.1 and 4.6 say.
 
 One protocol serves several ports.  Telnet is spoken at the addresses of
-the `telnet` block, at the TCP address of a `spawn` service and at that of
-TTY-Link, and SSH at the addresses of the `ssh` block and at TTY-Link's
-operator port.  The block of the protocol does not say which of these a
-connection reached, and the socket address cannot say it either, because
-the configuration may ask for port 0.  stationd knows, because it has a
-listener for each, and it writes the answer into the stanza:
+the `telnet` block and at every TCP address in the block of a service
+(the node, the BBS, chat, the CONVERS conference, a `spawn` or `gateway`
+block, or TTY-Link).  SSH is spoken at the addresses of the `ssh` block
+and at TTY-Link's operator port.  The block of the protocol does not say
+which of these a connection reached, and the socket address cannot say it
+either, because the configuration may ask for port 0.  stationd knows,
+because it has a listener for each, and it writes the answer into the
+stanza:
 
 ```
 telnet {
@@ -161,12 +163,15 @@ telnet {
 }
 ```
 
-`service` is the name of a `spawn` block, or `ttylink`.  At the station's
-own telnet and SSH ports, which lead to the node, the stanza has `node`
-in place of `service`.  The node is not given as a service with a name of
-its own, because a `spawn` block could have the same name and would then
-get the node's callers.  `srp` is the setting of the BBS.  `unproved_may_transmit` is what the `transmit` setting comes to at
-this listener's address ([users](../../userd/design/users.md)).
+`service` is the name that `urf::session::Destinations` has for the
+service: that of a `spawn` or `gateway` block, or one built in, such as
+`ttylink` or `chat`.  At the station's own telnet and SSH ports, and at
+the TCP addresses of the `node` block, the stanza has `node` in place of
+`service`.  The node is not given as a service with a name of its own,
+because a `spawn` block could have the same name and would then get the
+node's callers.  `srp` is the setting of the BBS.
+`unproved_may_transmit` is what the `transmit` setting comes to at this
+listener's address ([users](../../userd/design/users.md)).
 
 ```
 ssh {
@@ -308,10 +313,13 @@ stationd looks for a handler's program beside its own, under the name of
 the protocol.  `stationd::handlers::listeners` makes the list of
 listeners from the configuration: for each, its name, address, program,
 stanza and certificate.  The name is the one under which stationd
-publishes the port ([config](../config.md)): the protocol's, `ttylink`,
-`ttylink.operator`, or `spawn.` followed by the name of a `spawn` block.
-With the prefix, a block may be named `telnet` and still be told from the
-station's own telnet port.  Making the list is a pure function, and so is
+publishes the port ([config](../config.md)): the protocol's, the
+service's, `ttylink.operator`, or `spawn.` or `gateway.` followed by the
+name of the block.  With the prefix, a block may be named `telnet` and
+still be told from the station's own telnet port.  The listeners of
+services are the TCP addresses in `Destinations`, the table by which
+`telnet` finds the service again, so no address in the table is left
+without a listener.  Making the list is a pure function, and so is
 the step from a listener and the two addresses of a connection to the
 environment.
 

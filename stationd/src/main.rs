@@ -416,6 +416,8 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
         packetd: stops(sc, packetd.as_ref()),
         arriving: arriving.clone(),
     };
+    let handled =
+        stationd::handlers::listeners(sc, &destinations, &programs()?, certificate.as_ref())?;
     let router = Arc::new(router::Router::new(
         destinations,
         users.auth.clone(),
@@ -440,7 +442,6 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
-    let handled = stationd::handlers::listeners(sc, &programs()?, certificate.as_ref())?;
     handlers.start(handled, &mut listeners).await?;
     let http = sc.services.as_ref().and_then(|services| services.http.as_ref());
     if let Some((http, webd)) = http.zip(webd) {

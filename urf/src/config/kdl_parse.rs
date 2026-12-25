@@ -425,7 +425,10 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     set_bool!(doc, cfg, forward_personal_to_many);
     set_bool!(doc, cfg, sys_messages_to_sysop);
     if let Some(d) = kdl_children(doc, "abtp") {
-        cfg.abtp = Some(config::services::AbtpService { address: parse_address_block(d)? });
+        cfg.abtp = Some(
+            config::services::AbtpService::new(parse_address_block(d)?)
+                .map_err(|e| invalid("services.bbs.abtp.address", e.0, e.to_string()))?,
+        );
     }
     Ok(cfg)
 }

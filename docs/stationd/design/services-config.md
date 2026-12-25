@@ -118,9 +118,15 @@ services {
   - **Radio-reachable services** (spawn, gateway) hold
     `address: Vec<Address>`, a list that mixes `tcp`, `ax25` and
     `netrom` entries.  A spawn service may be reachable by both radio
-    and TCP.
-  - **Built-in services** (bbs, chat) have `address` lines too, because
-    a service declares where it answers, whoever implements it.
+    and TCP.  At a `tcp` address, stationd answers telnet for the
+    service.
+  - **Built-in services** (node, bbs, chat, convers) have `address` lines
+    too, because a service declares where it answers, whoever implements
+    it.  Two of them do not take every kind.  The node's alias is
+    `netrom.alias`, so its block takes no `netrom` address.  ABTP takes
+    no `tcp` address, because `telnet` prompts a caller to log in before
+    it runs the service, and a forwarding partner's program sends binary
+    frames from the start.
 
 - **An address names its kind first.**  `address tcp "host" port`,
   `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
@@ -224,7 +230,8 @@ program that serves a connection, `telnet` or `ssh`, what the listener is
 for: the node, or a service by its name
 (`urf::config::services::Destination`).  The program passes that to
 `service_for`, and `Destinations` holds the services that have TCP
-addresses by name.  The station's own telnet and SSH ports are for the
+addresses by name.  It also lists those addresses, and stationd listens
+at each one it lists.  The station's own telnet and SSH ports are for the
 node.  Because the node is not one of the names, a `spawn` block may have
 any name, `telnet` and `ssh` included, without taking the node's callers.
 

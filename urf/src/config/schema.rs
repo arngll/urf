@@ -63,8 +63,11 @@ static LISTENER_ADDRESS: [Kind; 1] = [TCP];
 static GATEWAY_CALL: [Kind; 2] =
     [Kind { properties: &["port", "via"], ..kind("ax25", 1) }, kind("netrom", 1)];
 
-static RADIO_ADDRESS: [Kind; 3] =
-    [AX25, Kind { properties: &["quality"], ..kind("netrom", 1) }, TCP];
+const NETROM: Kind = Kind { properties: &["quality"], ..kind("netrom", 1) };
+
+static RADIO_ADDRESS: [Kind; 3] = [AX25, NETROM, TCP];
+
+static ABTP_ADDRESS: [Kind; 2] = [AX25, NETROM];
 
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
@@ -275,7 +278,7 @@ static FORWARD_REMOTE: Section = Section {
     ],
 };
 
-static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
+static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&ABTP_ADDRESS))] };
 
 /// `services { bbs { … } }` — the BBS: its settings, its forwarding
 /// partners, where it answers, and its listeners.

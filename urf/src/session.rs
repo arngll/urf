@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::circuit::Circuit;
 use crate::config;
-use crate::config::services::Destination;
+use crate::config::services::{Destination, ServicesConfig, TcpBinding};
 use crate::packetd::NotConnected;
 use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::{netrom, port, station};
@@ -60,7 +60,7 @@ impl<T> Service<T> {
         }
     }
 
-    fn destination(&self) -> Destination {
+    pub fn destination(&self) -> Destination {
         match self {
             Self::Node => Destination::Node,
             service => Destination::Service(service.name()),
@@ -96,6 +96,12 @@ struct Advertised<T> {
     service: Service<T>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listening<T = ()> {
+    pub service: Service<T>,
+    pub binding: TcpBinding,
+}
+
 /// Which service answers at each station ID the station listens on.
 ///
 /// Built from configuration: every service declares the addresses it
@@ -107,6 +113,7 @@ pub struct Destinations<T = ()> {
     by_id: HashMap<station::Id, Service<T>>,
     ports: HashMap<station::Id, config::services::Ports>,
     by_name: HashMap<config::services::Name, Service<T>>,
+    listening: Vec<Listening<T>>,
     advertised: Vec<Advertised<T>>,
     ttylink: Option<T>,
 }
@@ -153,6 +160,7 @@ impl<T: Clone> Destinations<T> {
             by_id: HashMap::new(),
             ports: HashMap::new(),
             by_name: HashMap::new(),
+            listening: Vec::new(),
             advertised: Vec::new(),
             ttylink: None,
         };
@@ -160,32 +168,53 @@ impl<T: Clone> Destinations<T> {
             table.add(&config.addresses, &Service::TtyLink(port.clone()))?;
             table.ttylink = Some(port);
         }
-        let Some(services) = &config.services else { return Ok(table) };
-
-        if let Some(mail) = &services.bbs {
-            table.add(&mail.address, &Service::Bbs)?;
-            if let Some(abtp) = &mail.abtp {
-                table.add(&abtp.address, &Service::Abtp)?;
-            }
-        }
-        if let Some(chat) = &services.chat {
-            table.add(&chat.address, &Service::Chat)?;
-        }
-        if let Some(convers) = &services.convers {
-            table.add(&convers.address, &Service::Convers)?;
-        }
-        for spawn in &services.spawn {
-            let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(&spawn.address, &service)?;
-        }
-        for gateway in &services.gateway {
-            let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(&gateway.address, &service)?;
-        }
-        if let Some(node) = &services.node {
-            table.add(node.address(), &Service::Node)?;
+        if let Some(services) = &config.services {
+            table.add_services(services)?;
         }
         Ok(table)
+    }
+
+    fn add_services(&mut self, services: &ServicesConfig) -> Result<(), Error> {
+        let ServicesConfig {
+            node,
+            bbs,
+            chat,
+            convers,
+            spawn,
+            gateway,
+            beacons: _,
+            heard: _,
+            aprs: _,
+            telnet: _,
+            ssh: _,
+            http: _,
+            finger: _,
+            relay: _,
+        } = services;
+        if let Some(mail) = bbs {
+            self.add(&mail.address, &Service::Bbs)?;
+            if let Some(abtp) = &mail.abtp {
+                self.add(abtp.address(), &Service::Abtp)?;
+            }
+        }
+        if let Some(chat) = chat {
+            self.add(&chat.address, &Service::Chat)?;
+        }
+        if let Some(convers) = convers {
+            self.add(&convers.address, &Service::Convers)?;
+        }
+        for spawn in spawn {
+            let service = Service::Spawn(Arc::new(spawn.clone()));
+            self.add(&spawn.address, &service)?;
+        }
+        for gateway in gateway {
+            let service = Service::Gateway(Arc::new(gateway.clone()));
+            self.add(&gateway.address, &service)?;
+        }
+        if let Some(node) = node {
+            self.add(node.address(), &Service::Node)?;
+        }
+        Ok(())
     }
 
     /// Add a service at its addresses.  A NET/ROM alias reaches the first
@@ -217,7 +246,10 @@ impl<T: Clone> Destinations<T> {
                     reaching.get_or_insert(*id);
                 }
                 // A TCP address is a listening socket, not a station ID.
-                config::services::Address::Netrom { .. } | config::services::Address::Tcp(_) => {}
+                config::services::Address::Tcp(binding) => self
+                    .listening
+                    .push(Listening { service: service.clone(), binding: binding.clone() }),
+                config::services::Address::Netrom { .. } => {}
             }
         }
         for address in addresses {
@@ -311,6 +343,10 @@ impl<T: Clone> Destinations<T> {
     /// unclaimed.
     pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
+    }
+
+    pub fn listening(&self) -> impl Iterator<Item = &Listening<T>> {
+        self.listening.iter()
     }
 
     pub fn ttylink(&self) -> Option<&T> {

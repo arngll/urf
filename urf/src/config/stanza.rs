@@ -421,7 +421,7 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     c.extend(listeners(&mail.listeners));
     c.extend(mail.maint.as_ref().map(maint));
     c.extend(mail.beacon.as_ref().map(mail_beacon));
-    c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(&abtp.address))));
+    c.extend(mail.abtp.as_ref().map(|abtp| block("abtp", addresses(abtp.address()))));
     block("bbs", c)
 }
 

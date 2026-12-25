@@ -238,7 +238,10 @@ station { id "N7LEM" }
 ```
 
 `urf::session::Destinations` gives `Service::Abtp` for those addresses,
-and the router starts the session described above.
+and the router starts the session described above.  A `tcp` address in the
+block is refused when the configuration is read.  It would be answered by
+`telnet`, which prompts the caller to log in, and a partner's first bytes
+are a COBS frame.
 
 The caller's block names the password it proves to that partner.  It
 also names the callsign to dial, if that is not the partner's own:

@@ -249,7 +249,7 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
         ));
     }
     if let Some(abtp) = &mail.abtp {
-        out.push(format!("abtp: answers at {}", addresses(&abtp.address)));
+        out.push(format!("abtp: answers at {}", addresses(abtp.address())));
     }
     out
 }

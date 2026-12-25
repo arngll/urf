@@ -36,9 +36,12 @@ addresses they bound to `PATH` once everything is listening, as a JSON
 list of `service` and `address`.  This is how to find the port that was
 chosen when the configuration says port 0.  `PATH` must not exist
 beforehand.  stationd's services are `telnet`, `ssh`, `http`, `smtp`,
-`pop3`, `imap`, `nntp`, `ftp`, `finger`, `relay`, `ttylink`,
-`ttylink.operator`, and `spawn.` followed by the block's name for each
-`spawn` block, such as `spawn.WX`.  A listener that failed to start is
+`pop3`, `imap`, `nntp`, `ftp`, `finger`, `relay`, `ttylink` and
+`ttylink.operator`.  The `tcp` addresses of the node, the BBS, chat and
+the CONVERS conference are listed as `node`, `bbs`, `chat` and `convers`,
+and those of a `spawn` or `gateway` block as `spawn.` or `gateway.`
+followed by the block's name, such as `spawn.WX`.  A service with several
+addresses is listed once for each.  A listener that failed to start is
 logged and left out.  aprsd's one service is `aprs`.  A Unix socket is
 not in the list, because its path is the one that the configuration
 gives.
@@ -671,7 +674,7 @@ may repeat.
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID, and ROSE calls to it at the station's X.121 addresses if the station has a `rose` block. |
 | `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all, and neither is a ROSE call, which arrives on no port of the service's choosing.  LinBPQ's PERMITTEDAPPLS does the same. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
-| `address tcp "host" port` | Answer telnet here, through the program `telnet`; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
+| `address tcp "host" port` | Answer telnet here, through the program `telnet`; a `tls` block as under `services.telnet.address`.  The caller logs in and is then connected to this service.  A caller who proved no callsign may connect out over the air only if this is a loopback address, as with `transmit "local"`.  Not ABTP's.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`
 
@@ -722,7 +725,7 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`.  With a `tls` block the client connects in the clear and asks for TLS with `AUTH TLS` (explicit FTPS).  Until it has, no user name or password is taken.  A file or listing is sent only over TLS, by a data connection that resumes the control connection's TLS session.  Implicit FTPS (`ftps://`, port 990) is not served. |
 | `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The lowest and the highest port for passive data connections, each from 1 to 65535, shared by all FTP clients.  A range whose first port is above its last is refused.  Each transfer in progress takes one port, so the range limits how many can run at once. |
 | `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
-| `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
+| `services.bbs.abtp.address` | `ax25` or `netrom` address, repeats | none | Where ABTP answers; the address kinds, but not `tcp`.  Telnet asks a caller to log in, which the program of an ABTP partner cannot do, so a `tcp` address here is refused. |
 
 ### `services.bbs.forward_remote`
 

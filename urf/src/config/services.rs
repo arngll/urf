@@ -317,7 +317,26 @@ pub enum GatewayCall {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpService {
-    pub address: Vec<Address>,
+    address: Vec<Address>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "telnet asks a caller to log in, which an ABTP partner cannot do: abtp answers at an ax25 or a netrom address"
+)]
+pub struct AbtpOverTelnet(pub SocketAddr);
+
+impl AbtpService {
+    pub fn new(address: Vec<Address>) -> Result<Self, AbtpOverTelnet> {
+        match address.iter().find_map(Address::tcp) {
+            Some(binding) => Err(AbtpOverTelnet(binding.addr)),
+            None => Ok(Self { address }),
+        }
+    }
+
+    pub fn address(&self) -> &[Address] {
+        &self.address
+    }
 }
 
 /// All services offered by this station.
