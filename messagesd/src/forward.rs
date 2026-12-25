@@ -188,18 +188,20 @@ impl ForwardTask {
                 return;
             }
         };
-        let mut created = Vec::new();
-        for to in &wp_config.broadcast_to {
-            let (header, text) = broadcast::broadcast_message(&self.my_id, to, &body, now);
-            match self.messages.create_message(header, &text) {
-                Ok(id) => {
-                    log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
-                    created.push(id);
-                }
-                Err(e) => log::error!("Housekeeping: White Pages broadcast to {to}: {e}"),
+        let bulletins = wp_config
+            .broadcast_to
+            .iter()
+            .map(|to| broadcast::broadcast_message(&self.my_id, to, &body, now))
+            .collect();
+        let created = match self.messages.create_messages(bulletins) {
+            Ok(created) => created,
+            Err(e) => {
+                log::error!("Housekeeping: storing the White Pages broadcast: {e}");
+                return;
             }
-        }
-        for id in created {
+        };
+        for (to, id) in wp_config.broadcast_to.iter().zip(created) {
+            log::info!("Housekeeping: White Pages broadcast to {to} is message {id}");
             self.route_or_leave(id).await;
         }
         if let Err(e) = self.wp.clear_changed().await {

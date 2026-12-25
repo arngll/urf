@@ -117,7 +117,10 @@ database:
   `messagesd` sends it when housekeeping runs, as BPQ does: each
   address in `services.bbs.wp_broadcast_to` gets a bulletin titled
   `WP Update` from this station saying what changed in the last five
-  days.  The changed flags are cleared once it is written.
+  days.  The bulletins are stored together, all of them or none, and the
+  changed flags are cleared only once they are stored.  A broadcast that
+  could not be stored is thus made again at the next housekeeping, and no
+  address gets the same one twice because another's failed.
 
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.

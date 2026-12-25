@@ -233,6 +233,14 @@ impl Handle {
         self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &[]))
     }
 
+    pub fn create_messages(
+        &self,
+        messages: Vec<(message::New, String)>,
+    ) -> Result<Vec<message::Id>, Error> {
+        let bbs = self.bbs;
+        self.db.write(move |tx| do_create_messages(tx, &bbs, &messages))
+    }
+
     /// Create a new message with attachments.
     pub fn create_message_with_attachments(
         &self,
@@ -335,9 +343,7 @@ impl Handle {
         let bbs = self.bbs;
         self.db.write(move |tx| {
             do_kill_by_ids(tx, &ids, &Requester::Station)?;
-            for (report, text) in reports {
-                do_create_message(tx, &bbs, &report, text.as_bytes(), &[])?;
-            }
+            do_create_messages(tx, &bbs, &reports)?;
             Ok(())
         })
     }
@@ -843,6 +849,17 @@ fn do_create_message(
     record_bid(tx, &bid, new.created)?;
     insert_message(tx, id, &bid, new, body, attachment_data)?;
     Ok(id)
+}
+
+fn do_create_messages(
+    tx: &Transaction<'_>,
+    bbs: &station::Id,
+    messages: &[(message::New, String)],
+) -> Result<Vec<message::Id>, Error> {
+    messages
+        .iter()
+        .map(|(new, text)| do_create_message(tx, bbs, new, text.as_bytes(), &[]))
+        .collect()
 }
 
 fn first_unused_bid(
