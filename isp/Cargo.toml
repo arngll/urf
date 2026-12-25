@@ -38,5 +38,6 @@ messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-mail = { workspace = true, features = ["test-util"] }

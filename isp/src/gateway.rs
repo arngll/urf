@@ -851,11 +851,111 @@ mod tests {
     async fn a_command_is_flushed_to_the_server() {
         let (near, mut far) = tokio::io::duplex(64);
         let mut framed = lines(Box::new(tokio::io::BufStream::new(near)));
-        send(&mut framed, "POP3", "STAT\r\n").await.unwrap();
+        send(&mut framed, "POP3", "client", "STAT\r\n").await.unwrap();
         drop(framed);
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "STAT\r\n");
+    }
+
+    async fn within_an_hour<T>(waiting: impl Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(3600), waiting)
+            .await
+            .expect("the gateway gives the server up")
+    }
+
+    async fn accepted_and_never_answered(listener: &TcpListener) -> TcpStream {
+        let (server, _) = listener.accept().await.unwrap();
+        tokio::time::pause();
+        server
+    }
+
+    async fn polling_a_silent_server(security: Security) -> (String, std::time::Duration) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let account = pop3(listener.local_addr().unwrap().port(), security);
+        let (forward, _recorder) =
+            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let tls = internet_utils::tls::testing::trust_anything();
+        let start = tokio::time::Instant::now();
+        let (polled, _server) = within_an_hour(async {
+            tokio::join!(
+                poll_pop3(&account, &tls, &forward, false),
+                accepted_and_never_answered(&listener)
+            )
+        })
+        .await;
+        (polled.unwrap_err().to_string(), start.elapsed())
+    }
+
+    #[tokio::test]
+    async fn a_pop3_server_that_does_not_greet_us_within_ten_minutes_is_given_up() {
+        let (why, took) = polling_a_silent_server(Security::None).await;
+        assert_eq!(why, "POP3 127.0.0.1: no answer within 10m");
+        assert_eq!(took.as_secs(), 600);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_answer_the_tls_handshake_within_ten_minutes_is_given_up() {
+        let (why, took) = polling_a_silent_server(Security::Tls).await;
+        assert_eq!(why, "POP3 127.0.0.1: no answer within 10m");
+        assert_eq!(took.as_secs(), 600);
+    }
+
+    #[tokio::test]
+    async fn the_gateway_logs_that_a_server_is_silent_and_connects_again_at_the_next_poll() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = IspConfig {
+            smtp: None,
+            pop3: Some(pop3(listener.local_addr().unwrap().port(), Security::None)),
+            gmail_mode: false,
+            my_domain: "example.org".into(),
+            poll_interval: std::time::Duration::from_secs(60),
+            remote_email: None,
+        };
+        let messages = messagesd::test_util::served().client.messages;
+        let (forward, _recorder) =
+            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let start = tokio::time::Instant::now();
+        let gateway = start_isp_gateway(config, messages, forward, CancellationToken::new());
+        let _silent = accepted_and_never_answered(&listener).await;
+        let _again = within_an_hour(listener.accept()).await.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 660);
+        assert_eq!(
+            warnings_about("ISP POP3 poll error"),
+            ["ISP POP3 poll error: POP3 127.0.0.1: no answer within 10m"]
+        );
+        gateway.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_takes_none_of_a_message_within_ten_minutes_is_given_up() {
+        let (near, _far) = tokio::io::duplex(64);
+        let mut framed = lines(Box::new(near));
+        let start = tokio::time::Instant::now();
+        let sent = within_an_hour(send(&mut framed, "SMTP", "mail", &"a".repeat(65))).await;
+        assert_eq!(sent.unwrap_err().to_string(), "SMTP mail: no answer within 10m");
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(600));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_the_server_takes_slowly_is_sent_to_the_end() {
+        const EACH: usize = 65_536;
+        let (near, mut far) = tokio::io::duplex(EACH);
+        let mut framed = lines(Box::new(near));
+        let message = "a".repeat(4 * EACH);
+        let start = tokio::time::Instant::now();
+        let server = async {
+            let mut taken = vec![0; EACH];
+            for _ in 0..4 {
+                tokio::time::sleep(std::time::Duration::from_secs(540)).await;
+                tokio::io::AsyncReadExt::read_exact(&mut far, &mut taken).await.unwrap();
+            }
+        };
+        let (sent, ()) = tokio::join!(send(&mut framed, "SMTP", "mail", &message), server);
+        sent.unwrap();
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(2160));
     }
 
     #[tokio::test]
