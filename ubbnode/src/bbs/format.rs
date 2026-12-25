@@ -139,7 +139,7 @@ pub(crate) fn format_known(found: &[user::Known]) -> String {
 mod tests {
     use super::*;
     use urf::types::message;
-    use urf::types::message::testing::{NOW, entry, header, name};
+    use urf::types::message::testing::{NOW, header, name};
     use urf::types::station::testing::who;
 
     #[test]
@@ -162,7 +162,7 @@ mod tests {
                     jiff::Timestamp::UNIX_EPOCH,
                 )
             };
-            let content = messagesd_client::bbs::MessageContent {
+            let content = messagesd_client::message::MessageContent {
                 name: name("KD8QQQ/1"),
                 header,
                 body: "Hello".into(),
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn a_message_is_named_as_it_was_asked_for() {
         let read = |asked: &str| {
-            let content = messagesd_client::bbs::MessageContent {
+            let content = messagesd_client::message::MessageContent {
                 name: name(asked),
                 header: header(1, message::Type::Personal, "N7LEM", "K1ABC", "Hi", NOW),
                 body: "Hello".into(),
@@ -194,20 +194,15 @@ mod tests {
         assert_eq!(read("N7LEM.SENT/12"), format!("Message SENT/12 {rest}"));
     }
 
-    fn sent() -> Box<message::Entry> {
-        let letter = header(42, message::Type::Personal, "N7LEM", "KZ2X", "Hi", NOW);
-        Box::new(entry("N7LEM.SENT/7", letter))
-    }
-
     #[test]
     fn send_saved() {
-        let result = SendResult::Saved(sent());
+        let result = SendResult::Saved(name("N7LEM.SENT/7"));
         assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 saved.\n");
     }
 
     #[test]
     fn send_held() {
-        let result = SendResult::Held(sent());
+        let result = SendResult::Held(name("N7LEM.SENT/7"));
         assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 held for review.\n");
     }
 
@@ -223,5 +218,21 @@ mod tests {
     fn kill_result() {
         let result = KillResult::Killed;
         assert_eq!(format_kill_result(&result, "N7LEM/99"), "Message N7LEM/99 killed.\n");
+    }
+
+    #[test]
+    fn send_to_the_internet_without_a_gateway() {
+        assert_eq!(
+            format_send_result(&SendResult::NoGateway, &who("N7LEM")),
+            "*** Internet mail is not configured on this BBS\n"
+        );
+    }
+
+    #[test]
+    fn a_hold_or_a_release_refused() {
+        assert_eq!(
+            format_holding(Holding::NotYours, "N7LEM/9"),
+            "Not authorized to hold or release this message.\n"
+        );
     }
 }

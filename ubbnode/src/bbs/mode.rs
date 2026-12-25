@@ -63,6 +63,7 @@ pub(crate) fn factory(
 mod tests {
 
     use super::*;
+    use crate::bbs::tests::TestBbs;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
@@ -76,13 +77,8 @@ mod tests {
         BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
     }
 
-    fn make_text_ui() -> TextUi {
-        let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
-        TextUi::new(t.bbs, t.auth, Caller::User)
-    }
-
     fn make_bbs_mode() -> LineMode<TextUi> {
-        LineMode::new(make_text_ui())
+        LineMode::new(TestBbs::new().ui("N7LEM"))
     }
 
     #[tokio::test]

@@ -6,8 +6,11 @@ use urf::types::message;
 use urf::types::station;
 
 use super::*;
+use crate::session::Proven;
 
 mod areas;
+mod refusals;
+mod session;
 
 fn make_bbs_config() -> BbsConfig {
     BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
@@ -17,18 +20,50 @@ fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
 
-fn make_auth() -> userd_client::auth::AuthService {
-    userd::test_util::served().client.auth
+pub(super) struct TestBbs {
+    messages: messagesd_client::message::Handle,
+    users: userd_client::Client,
+    config: BbsConfig,
+}
+
+impl TestBbs {
+    pub(super) fn new() -> Self {
+        Self::over(messagesd::test_util::served().client.messages)
+    }
+
+    fn over(messages: messagesd_client::message::Handle) -> Self {
+        Self { messages, users: userd::test_util::served().client, config: make_bbs_config() }
+    }
+
+    fn configured(config: BbsConfig) -> Self {
+        Self { config, ..Self::new() }
+    }
+
+    fn mail(&self) -> Mail {
+        Mail {
+            messages: self.messages.clone(),
+            profiles: self.users.profiles.clone(),
+            forward: messagesd::test_util::bbs::forward_for(&self.messages),
+            config: self.config.clone(),
+            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
+        }
+    }
+
+    fn bbs(&self, call: &str) -> Bbs {
+        Bbs::new(who(call), self.mail())
+    }
+
+    pub(super) fn ui(&self, call: &str) -> TextUi {
+        self.ui_for(call, Caller::User)
+    }
+
+    fn ui_for(&self, call: &str, caller: Caller) -> TextUi {
+        TextUi::new(self.bbs(call), self.users.auth.clone(), caller)
+    }
 }
 
 fn make_text_ui() -> TextUi {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
-    TextUi::new(t.bbs, t.auth, Caller::User)
-}
-
-fn make_sysop_ui() -> TextUi {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", true, make_bbs_config());
-    TextUi::new(t.bbs, t.auth, Caller::User)
+    TestBbs::new().ui("N7LEM")
 }
 
 async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
@@ -36,14 +71,16 @@ async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
 }
 
 async fn say_as(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+    ui.process_line(line, &mut session_of(caller, Proven::Nothing)).await
+}
+
+async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+    ui.process_line(line, &mut session_of(caller, Proven::Sysop)).await
+}
+
+fn session_of(caller: &str, proven: Proven) -> State {
     let id = urf::types::station::Id::parse(caller).unwrap();
-    let mut session = crate::session::State::new(
-        id,
-        crate::session::Proven::Nothing,
-        id,
-        userd::test_util::sessions(),
-    );
-    ui.process_line(line, &mut session).await.into_iter().collect()
+    State::new(id, proven, id, userd::test_util::sessions())
 }
 
 fn said(text: &str) -> Vec<Response> {
@@ -236,8 +273,8 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
 }
 
-fn placed_by_the_white_pages(t: &messagesd::test_util::bbs::TestBbs, call: &str, homebbs: &str) {
-    t.wp.update(
+fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
+    t.users.wp.update(
         &who(call),
         urf::types::wp::Type::User,
         &urf::types::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
@@ -248,9 +285,9 @@ fn placed_by_the_white_pages(t: &messagesd::test_util::bbs::TestBbs, call: &str,
 
 #[tokio::test]
 async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    let t = TestBbs::new();
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let mut ui = t.ui("N7LEM");
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
     assert_eq!(
         left_to_compose(&mut ui).dst,
@@ -277,7 +314,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 
 #[tokio::test]
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    let t = TestBbs::new();
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     t.messages
         .create_message(
@@ -291,7 +328,7 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
             "Hi",
         )
         .unwrap();
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let mut ui = t.ui("N7LEM");
     assert_eq!(
         say(&mut ui, "SR 1").await,
         said("Address @VK2AAA added from WP\nReply to VK2DOT -- Subject: Re: Hello\n")
@@ -654,9 +691,9 @@ async fn the_home_bbs_a_station_gave_answers_info_at() {
 
 #[tokio::test]
 async fn info_and_send_agree_on_a_home_bbs_that_only_the_white_pages_have() {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    let t = TestBbs::new();
     placed_by_the_white_pages(&t, "N7LEM", "W1AW");
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let mut ui = t.ui("N7LEM");
     assert_eq!(say(&mut ui, "NAME Dan").await, said("Name updated.\n"));
     assert_eq!(
         say(&mut ui, "INFO N7LEM").await,
@@ -676,9 +713,9 @@ async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
 
 #[tokio::test]
 async fn a_password_is_the_rest_of_the_line_as_typed() {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
-    let auth = t.auth;
-    let mut ui = TextUi::new(t.bbs, auth.clone(), Caller::User);
+    let t = TestBbs::new();
+    let auth = t.users.auth.clone();
+    let mut ui = t.ui("N7LEM");
 
     assert_eq!(say(&mut ui, "PASSWORD The quick fox, 2 hops!").await, said("Password updated.\n"));
     use userd_client::auth::{Login, Refused};
@@ -698,8 +735,7 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
 
 #[tokio::test]
 async fn reading_someone_elses_message_is_refused_in_words() {
-    let messages = messagesd::test_util::served().client.messages;
-    let profiles = userd::test_util::served().client.profiles;
+    let t = TestBbs::new();
     let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
@@ -708,19 +744,8 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    messages.create_message(hdr, "secret").unwrap();
-    let bbs = Bbs::new(
-        who("N7LEM"),
-        false,
-        messagesd_client::bbs::Mail {
-            messages: messages.clone(),
-            profiles: profiles.clone(),
-            forward: messagesd::test_util::bbs::forward_for(&messages),
-            config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
-        },
-    );
-    let mut ui = TextUi::new(bbs, make_auth(), Caller::User);
+    t.messages.create_message(hdr, "secret").unwrap();
+    let mut ui = t.ui("N7LEM");
 
     assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
     assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message not found.\n"));
@@ -775,26 +800,26 @@ async fn the_welcome_counts_one_message_in_the_singular() {
     let mut ui = make_text_ui();
     let sid = format!("[ubb-{}-FHB$]", env!("CARGO_PKG_VERSION"));
     assert_eq!(
-        ui.welcome(),
+        ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
     );
     compose(&mut ui, "SENT/1", "N7LEM", "One", "the first").await;
     assert_eq!(
-        ui.welcome(),
+        ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n1 message, 1 new for you.\n")
     );
     compose(&mut ui, "SENT/2", "N7LEM", "Two", "the second").await;
     assert_eq!(
-        ui.welcome(),
+        ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n2 messages, 2 new for you.\n")
     );
 }
 
 #[tokio::test]
 async fn sysop_welcome() {
-    let ui = make_sysop_ui();
+    let ui = make_text_ui();
     assert_eq!(
-        ui.welcome(),
+        ui.welcome(Proven::Sysop),
         format!(
             "[ubb-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
             env!("CARGO_PKG_VERSION")
@@ -804,52 +829,20 @@ async fn sysop_welcome() {
 
 #[tokio::test]
 async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a_partner() {
-    let ui = make_text_ui();
-    assert_eq!(ui.prompt(), "N7LEM BBS> ");
-    let messages = messagesd::test_util::served().client.messages;
-    let profiles = userd::test_util::served().client.profiles;
-    let bbs = Bbs::new(
-        who("N7LEM"),
-        false,
-        messagesd_client::bbs::Mail {
-            messages: messages.clone(),
-            profiles: profiles.clone(),
-            forward: messagesd::test_util::bbs::forward_for(&messages),
-            config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
-        },
-    );
-    assert_eq!(
-        TextUi::new(bbs, make_auth(), Caller::ForwardingPartner(Offer::to(None))).prompt(),
-        "N7LEM BBS>\n"
-    );
+    let t = TestBbs::new();
+    assert_eq!(t.ui("N7LEM").prompt(), "N7LEM BBS> ");
+    let partner = Caller::ForwardingPartner(Offer::to(None));
+    assert_eq!(t.ui_for("N7LEM", partner).prompt(), "N7LEM BBS>\n");
 }
 
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
-    let messages = messagesd::test_util::served().client.messages;
-    let profiles = userd::test_util::served().client.profiles;
-    let bbs = Bbs::new(
-        who("N7LEM"),
-        false,
-        messagesd_client::bbs::Mail {
-            messages: messages.clone(),
-            profiles: profiles.clone(),
-            forward: messagesd::test_util::bbs::forward_for(&messages),
-            config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
-        },
-    );
     let offer = urf_forward::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
-    let welcome = TextUi::new(
-        bbs,
-        make_auth(),
-        Caller::ForwardingPartner(Offer {
-            sid: offer,
-            open_for: std::time::Duration::from_secs(120),
-        }),
-    )
-    .welcome();
+    let partner = Caller::ForwardingPartner(Offer {
+        sid: offer,
+        open_for: std::time::Duration::from_secs(120),
+    });
+    let welcome = TestBbs::new().ui_for("N7LEM", partner).welcome(Proven::Nothing);
     let sid = format!("[ubb-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
     assert!(welcome.starts_with(&sid), "got: {welcome}");
 }
@@ -881,8 +874,8 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 async fn operator_calls_the_talk_service_and_names_no_port() {
     let talk = urf::types::station::testing::id("N7LEM-6");
     let config = BbsConfig { operator: Some(talk), ..make_bbs_config() };
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, config);
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let t = TestBbs::configured(config);
+    let mut ui = t.ui("N7LEM");
     assert_eq!(
         say(&mut ui, "OPERATOR").await,
         [
@@ -918,12 +911,8 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
 
 #[tokio::test]
 async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
-    let t = messagesd::test_util::bbs::bbs(
-        "N7LEM",
-        false,
-        BbsConfig { isp_gateway: true, ..make_bbs_config() },
-    );
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let t = TestBbs::configured(BbsConfig { isp_gateway: true, ..make_bbs_config() });
+    let mut ui = t.ui("N7LEM");
     assert!(say(&mut ui, "SP SMTP:John.Doe@Example.com").await.is_empty());
     assert_eq!(
         left_to_compose(&mut ui).dst,
@@ -933,27 +922,27 @@ async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
 
 #[tokio::test]
 async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
-    let mut ui = make_sysop_ui();
+    let mut ui = make_text_ui();
     compose(&mut ui, "SENT/1", "VK2DOT", "One", "body").await;
     compose(&mut ui, "SENT/2", "VK2DOT", "Two", "body").await;
-    assert_eq!(say(&mut ui, "HOLD VK2DOT/1").await, said("Message VK2DOT/1 held\n"));
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1").await, said("Message VK2DOT/1 held\n"));
     assert_eq!(
-        say(&mut ui, "HOLD VK2DOT/1,9").await,
+        say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1,9").await,
         said("Message VK2DOT/1 was already held\nMessage VK2DOT/9 not found\n")
     );
     assert_eq!(
-        say(&mut ui, "UH VK2DOT/1 VK2DOT/2").await,
+        say_as_sysop(&mut ui, "N7LEM", "UH VK2DOT/1 VK2DOT/2").await,
         said("Message VK2DOT/1 Unheld\nMessage VK2DOT/2 was not held\n")
     );
     assert_eq!(
-        say(&mut ui, "HOLD VK2DOT/1-2").await,
+        say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1-2").await,
         said("Message VK2DOT/1 held\nMessage VK2DOT/2 held\n")
     );
     assert_eq!(
-        say(&mut ui, "UH ALL").await,
+        say_as_sysop(&mut ui, "N7LEM", "UH ALL").await,
         said("Message VK2DOT/1 Unheld\nMessage VK2DOT/2 Unheld\n")
     );
-    assert_eq!(say(&mut ui, "UH ALL").await, said("No messages.\n"));
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "UH ALL").await, said("No messages.\n"));
 }
 
 #[tokio::test]
@@ -965,35 +954,35 @@ async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
 
 #[tokio::test]
 async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
-    let mut ui = make_sysop_ui();
-    assert_eq!(say(&mut ui, "FWD W1AW NOW").await, said("Forwarding Started\n"));
-    assert_eq!(say(&mut ui, "fwd k1abc now").await, said("BBS K1ABC not found\n"));
+    let mut ui = make_text_ui();
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Forwarding Started\n"));
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await, said("BBS K1ABC not found\n"));
 }
 
 #[tokio::test]
 async fn a_sysop_queues_messages_for_a_partner_by_hand() {
-    let mut ui = make_sysop_ui();
+    let mut ui = make_text_ui();
     compose(&mut ui, "SENT/1", "VK2DOT", "One", "body").await;
     assert_eq!(
-        say(&mut ui, "FWD W1AW SEND VK2DOT/1 VK2DOT/9").await,
+        say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND VK2DOT/1 VK2DOT/9").await,
         said("Message VK2DOT/1 queued for W1AW\nMessage VK2DOT/9 not found\n")
     );
-    assert_eq!(say(&mut ui, "FWD K1ABC SEND 1").await, said("BBS K1ABC not found\n"));
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD K1ABC SEND 1").await, said("BBS K1ABC not found\n"));
     assert_eq!(
-        say(&mut ui, "FWD W1AW SEND").await,
+        say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND").await,
         said("*** Usage: FWD partner action [which...]\n")
     );
     assert_eq!(
-        say(&mut ui, "FWD W1AW NOW 1").await,
+        say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW 1").await,
         said("*** Usage: FWD partner action [which...]\n")
     );
 }
 
 #[tokio::test]
 async fn a_sysop_reroutes_the_messages_not_yet_sent_as_linbpq_answers() {
-    let mut ui = make_sysop_ui();
-    assert_eq!(say(&mut ui, "REROUTEMSGS").await, said("Ok\n"));
-    assert_eq!(say(&mut ui, "reroute").await, said("Ok\n"));
+    let mut ui = make_text_ui();
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "REROUTEMSGS").await, said("Ok\n"));
+    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "reroute").await, said("Ok\n"));
     let mut user = make_text_ui();
     assert_eq!(say(&mut user, "REROUTEMSGS").await, said("*** Unknown command: REROUTEMSGS\n"));
 }
@@ -1008,9 +997,9 @@ async fn help_with_a_command_says_its_usage_and_help() {
 
 #[tokio::test]
 async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_killed_there() {
-    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    let t = TestBbs::new();
     let messages = t.messages.clone();
-    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    let mut ui = t.ui("N7LEM");
     compose(&mut ui, "SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
     let sent = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
@@ -1038,18 +1027,7 @@ async fn a_command_says_so_when_messagesd_cannot_be_reached() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
     let messages = messagesd_client::Client::at(&nowhere).unwrap().messages;
-    let bbs = Bbs::new(
-        who("N7LEM"),
-        false,
-        messagesd_client::bbs::Mail {
-            forward: messagesd::test_util::bbs::forward_for(&messages),
-            messages,
-            profiles: userd::test_util::served().client.profiles,
-            config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
-        },
-    );
-    let mut ui = TextUi::new(bbs, make_auth(), Caller::User);
+    let mut ui = TestBbs::over(messages).ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
 }

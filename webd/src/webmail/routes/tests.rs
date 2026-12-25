@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use messagesd_client::message::Requester;
+use messagesd_client::message::{Requester, Scope};
 use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::types::station::testing::who;
@@ -63,10 +63,7 @@ fn webmail_station(
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
-        bbs: Some((
-            messagesd::test_util::bbs::forward_for(&ts.messagesd.messages),
-            messagesd::test_util::bbs::bbs_config(),
-        )),
+        forward: Some(messagesd::test_util::bbs::forward_for(&ts.messagesd.messages)),
         sessions,
     });
     (ts, router, format!("webmail_session={key}"))
@@ -97,7 +94,7 @@ async fn login(
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
-        bbs: None,
+        forward: None,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     });
     let request = axum::http::Request::builder()
@@ -391,6 +388,80 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
             .read_at,
         None
     );
+}
+
+fn new_to(ts: &messagesd::test_util::TestStation, call: &str) -> Vec<u32> {
+    let scope = Scope { requester: Requester::User(who(call)), killed: false };
+    let new = ts.messagesd.messages.select(&message::Selection::New, &scope).unwrap();
+    new.iter().map(|entry| entry.header.id.0).collect()
+}
+
+#[tokio::test]
+async fn a_personal_message_shown_to_its_addressee_is_marked_read_and_seen() {
+    let (ts, webmail, cookie) = webmail_station("W1AW", false);
+    assert_eq!(new_to(&ts, "W1AW"), [1, 2]);
+    let (status, _) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    let header = ts.messagesd.messages.get_header(message::Id(1), Requester::Station).unwrap();
+    assert_eq!(header.unwrap().read_at, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
+    assert_eq!(new_to(&ts, "W1AW"), [2]);
+}
+
+#[tokio::test]
+async fn a_personal_message_shown_to_the_sysop_is_not_marked_read() {
+    let (ts, webmail, cookie) = webmail_station("KZ2X", true);
+    let (_, body) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
+    assert!(body.contains("the private body"), "{body}");
+    let header = ts.messagesd.messages.get_header(message::Id(1), Requester::Station).unwrap();
+    assert_eq!(header.unwrap().read_at, None);
+}
+
+#[tokio::test]
+async fn a_user_may_not_delete_a_personal_message_of_anothers() {
+    let (ts, webmail, cookie) = webmail_station("VK2DOT", false);
+    let (status, body) = request(&webmail, "POST", "/delete/W1AW/1", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Not authorized to delete this message"), "{body}");
+    let header = ts.messagesd.messages.get_header(message::Id(1), Requester::Station).unwrap();
+    assert!(!header.unwrap().killed);
+}
+
+#[tokio::test]
+async fn a_number_that_the_area_does_not_have_is_not_deleted() {
+    let (webmail, cookie) = webmail_as("KZ2X", true);
+    for uri in ["/delete/ALL/2", "/delete/WX/1"] {
+        let (status, body) = request(&webmail, "POST", uri, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(body.contains("Message not found"), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
+    let (ts, router, cookie) = webmail_station("KZ2X", false);
+    let (content_type, body) = build_multipart_body(&[
+        ("to", None, b"W1AW"),
+        ("subject", None, b"Lunch"),
+        ("body", None, b"At noon"),
+        ("msg_type", None, b"P"),
+    ]);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).unwrap();
+    let sent = sent.unwrap();
+    assert_eq!(
+        (sent.from.to_string().as_str(), sent.subject.as_str()),
+        ("KZ2X", "Lunch")
+    );
+    assert_eq!(new_to(&ts, "KZ2X"), [2]);
+    assert_eq!(new_to(&ts, "W1AW"), [1, 2, 3]);
 }
 
 /// Build a raw multipart/form-data body from a list of parts.

@@ -47,24 +47,14 @@ fn station_with_mail() -> messagesd_client::message::Handle {
     messages
 }
 
-fn ui_of(messages: &messagesd_client::message::Handle, call: &str, sysop: bool) -> TextUi {
-    let bbs = Bbs::new(
-        who(call),
-        sysop,
-        messagesd_client::bbs::Mail {
-            messages: messages.clone(),
-            profiles: userd::test_util::served().client.profiles,
-            forward: messagesd::test_util::bbs::forward_for(messages),
-            config: BbsConfig { isp_gateway: true, ..make_bbs_config() },
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
-        },
-    );
-    TextUi::new(bbs, make_auth(), Caller::User)
+fn ui_of(messages: &messagesd_client::message::Handle, call: &str) -> TextUi {
+    let config = BbsConfig { isp_gateway: true, ..make_bbs_config() };
+    TestBbs { config, ..TestBbs::over(messages.clone()) }.ui(call)
 }
 
 #[tokio::test]
 async fn area_says_which_area_is_current_and_goes_to_another() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 2 messages, 2 new.\n"));
     assert_eq!(say(&mut ui, "ar wx").await, said("Area WX: 2 messages, 2 new.\n"));
     say(&mut ui, "R 1").await;
@@ -76,7 +66,7 @@ async fn area_says_which_area_is_current_and_goes_to_another() {
 
 #[tokio::test]
 async fn an_area_with_nothing_the_user_may_read_is_no_area() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     say(&mut ui, "AREA DX").await;
     assert_eq!(say(&mut ui, "AREA k1abc").await, said("No area K1ABC.\n"));
     assert_eq!(say(&mut ui, "AREA NOWHERE").await, said("No area NOWHERE.\n"));
@@ -94,7 +84,7 @@ async fn ones_own_area_may_be_empty() {
 #[tokio::test]
 async fn an_area_counts_the_messages_it_has_and_not_its_highest_number() {
     let messages = station_with_mail();
-    let mut ui = ui_of(&messages, "N7LEM", false);
+    let mut ui = ui_of(&messages, "N7LEM");
     assert_eq!(
         say(&mut ui, "K 1-2").await,
         said("Message N7LEM/1 killed.\nMessage N7LEM/2 killed.\n")
@@ -106,7 +96,7 @@ async fn an_area_counts_the_messages_it_has_and_not_its_highest_number() {
 
 #[tokio::test]
 async fn a_list_that_names_no_place_is_of_the_current_area() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     assert_eq!(say(&mut ui, "L").await, listing(&[HELLO, LUNCH]));
     say(&mut ui, "AREA WX").await;
     for (line, shown) in [
@@ -124,7 +114,7 @@ async fn a_list_that_names_no_place_is_of_the_current_area() {
 
 #[tokio::test]
 async fn a_list_of_a_selection_or_a_kind_is_of_every_area() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     for area in ["N7LEM", "DX"] {
         say(&mut ui, &format!("AREA {area}")).await;
         for (line, shown) in [
@@ -142,7 +132,7 @@ async fn a_list_of_a_selection_or_a_kind_is_of_every_area() {
 
 #[tokio::test]
 async fn a_bare_number_is_a_message_of_the_current_area() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     let hello = "Message N7LEM/1 P N\nFrom: W1AW\nTo: N7LEM\nSubject: Hello\n\ntext\n";
     let rain = "Message WX/1 B N\nFrom: W1AW\nTo: WX\nSubject: Rain\n\ntext\n";
     let snow = "Message WX/2 B N\nFrom: KZ2X\nTo: WX\nSubject: Snow\n\ntext\n";
@@ -161,7 +151,7 @@ async fn a_bare_number_is_a_message_of_the_current_area() {
 
 #[tokio::test]
 async fn a_sender_may_name_the_message_in_the_area_of_whom_it_is_to() {
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     compose(&mut ui, "SENT/1", "KZ2X", "Yes", "At noon").await;
     assert_eq!(say(&mut ui, "AREA KZ2X").await, said("Area KZ2X: 1 message, 0 new.\n"));
     assert_eq!(say(&mut ui, "K KZ2X/1").await, said("Message KZ2X/1 killed.\n"));
@@ -171,22 +161,22 @@ async fn a_sender_may_name_the_message_in_the_area_of_whom_it_is_to() {
 #[tokio::test]
 async fn mail_to_the_internet_is_in_its_senders_sent_area() {
     let messages = station_with_mail();
-    let mut ui = ui_of(&messages, "N7LEM", false);
+    let mut ui = ui_of(&messages, "N7LEM");
     assert_eq!(say(&mut ui, "AREA SENT").await, said("Area SENT: 0 messages, 0 new.\n"));
     compose(&mut ui, "SENT/1", "SMTP:a@b.example", "Hi", "body").await;
     assert_eq!(say(&mut ui, "AREA sent").await, said("Area SENT: 1 message, 0 new.\n"));
     assert_eq!(say(&mut ui, "LR").await, listing(&["    1 P   N    N7LEM      a@b.exampl Hi\n"]));
-    let mut other = ui_of(&messages, "VK2DOT", false);
+    let mut other = ui_of(&messages, "VK2DOT");
     assert_eq!(
         say_as(&mut other, "VK2DOT", "AREA N7LEM.SENT").await,
         said("No area N7LEM.SENT.\n")
     );
-    let mut sysop = ui_of(&messages, "KZ2X", true);
+    let mut sysop = ui_of(&messages, "KZ2X");
     assert_eq!(
-        say_as(&mut sysop, "KZ2X", "AREA N7LEM.SENT").await,
+        say_as_sysop(&mut sysop, "KZ2X", "AREA N7LEM.SENT").await,
         said("Area N7LEM.SENT: 1 message, 1 new.\n")
     );
-    assert_eq!(say_as(&mut sysop, "KZ2X", "K 1").await, said("Message N7LEM.SENT/1 killed.\n"));
+    assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "K 1").await, said("Message N7LEM.SENT/1 killed.\n"));
     assert_eq!(say(&mut ui, "R SENT/1").await, said("Message SENT/1 has been killed.\n"));
 }
 
@@ -196,7 +186,7 @@ const NOTE: &str = "    3 P   N    N7LEM      N7LEM      Note\n";
 const HI: &str = "    4 P   N    N7LEM      a@b.exampl Hi\n";
 
 async fn n7lem_who_has_sent_four(messages: &messagesd_client::message::Handle) -> TextUi {
-    let mut ui = ui_of(messages, "N7LEM", false);
+    let mut ui = ui_of(messages, "N7LEM");
     compose(&mut ui, "SENT/1", "K1ABC", "Yes", "At noon").await;
     compose(&mut ui, "SENT/2", "/bulletin WX", "Fog", "Thick").await;
     compose(&mut ui, "SENT/3", "N7LEM", "Note", "Buy solder").await;
@@ -300,7 +290,7 @@ async fn a_mark_in_the_sent_area_is_listed_as_sent() {
 async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     let messages = station_with_mail();
     n7lem_who_has_sent_four(&messages).await;
-    let mut other = ui_of(&messages, "K1ABC", false);
+    let mut other = ui_of(&messages, "K1ABC");
     for (line, answer) in [
         ("AREA N7LEM.SENT", "No area N7LEM.SENT.\n"),
         ("R N7LEM.SENT/1", "Message not found.\n"),
@@ -312,8 +302,8 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     ] {
         assert_eq!(say_as(&mut other, "K1ABC", line).await, said(answer), "{line}");
     }
-    let mut sysop = ui_of(&messages, "KZ2X", true);
-    assert_eq!(say_as(&mut sysop, "KZ2X", "L N7LEM.SENT/1").await, listing(&[YES]));
+    let mut sysop = ui_of(&messages, "KZ2X");
+    assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "L N7LEM.SENT/1").await, listing(&[YES]));
 }
 
 #[tokio::test]
@@ -330,7 +320,7 @@ async fn a_bulletin_to_sent_is_refused() {
 #[tokio::test]
 async fn a_download_is_named_by_its_file_in_the_current_area() {
     use crate::session::mode::didadit::Transfer;
-    let mut ui = ui_of(&station_with_mail(), "N7LEM", false);
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     let sending = |id: u32, name: &str| {
         vec![
             Response::Output(format!("Sending {name} over DIDADIT.\n")),

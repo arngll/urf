@@ -500,3 +500,66 @@ fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_white_pa
     assert_eq!(profiles.known(&who("K1ABC")).unwrap(), None);
     assert_eq!(profiles.known_by(&Query::HomeBbs(at("VK2DOT"))).unwrap(), [kz2x, w1aw]);
 }
+
+#[test]
+fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
+    let Client { profiles, wp, .. } = users();
+    let entered = |call: &str, homebbs: &str, zip: &str| {
+        let info = UpdateInfo {
+            homebbs: message::At::new(homebbs),
+            zip: Some(zip.into()),
+            ..Default::default()
+        };
+        wp.update(&who(call), Type::User, &info, NOW).unwrap();
+    };
+    entered("K1ABC", "W1AW.CT.USA.NOAM", "06111");
+    entered("N7LEM", "W1AW.CT.USA.NOAM", "98101");
+    entered("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
+    let calls = |query: Query| -> Vec<String> {
+        let found = profiles.known_by(&query).unwrap();
+        found.into_iter().map(|known| known.call.to_string()).collect()
+    };
+
+    assert_eq!(wp.lookup(&who("K1ABC")).unwrap().unwrap().first_zip, "06111");
+    assert_eq!(wp.lookup(&who("K9ZZZ")).unwrap(), None);
+    assert_eq!(
+        calls(Query::HomeBbs(at("W1AW.CT.USA.NOAM"))),
+        ["K1ABC", "N7LEM"],
+        "the whole home BBS names the stations at it"
+    );
+    assert_eq!(
+        calls(Query::HomeBbs(at("W1AW"))),
+        ["K1ABC", "N7LEM"],
+        "and so does the BBS callsign alone"
+    );
+    assert_eq!(
+        calls(Query::HomeBbs(at("USA.NOAM"))),
+        [] as [String; 0],
+        "an area is not a home BBS: /AT asks for one BBS"
+    );
+    assert_eq!(
+        calls(Query::Area("USA.NOAM".into())),
+        ["K1ABC", "N7LEM"],
+        "/HOME asks for an area"
+    );
+    assert_eq!(
+        calls(Query::Area("OC".into())),
+        ["VK2DOT"],
+        "a continent is an area like any other"
+    );
+    assert_eq!(calls(Query::Zip("2000".into())), ["VK2DOT"]);
+    assert_eq!(calls(Query::Zip("99999".into())), [] as [String; 0]);
+}
+
+#[test]
+fn the_directory_answers_from_profiles_before_the_white_pages() {
+    let Client { profiles, .. } = users();
+    profiles.change(&who("K1ABC"), &homed("KZ2X")).unwrap();
+    profiles.change(&who("K1ABC"), &named("Dan")).unwrap();
+
+    let found = profiles.known_by(&Query::HomeBbs(at("KZ2X"))).unwrap();
+    assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
+    assert_eq!(found[0].call, who("K1ABC"));
+    assert_eq!(found[0].name, Some(Said { value: "Dan".into(), source: Source::Profile }));
+    assert_eq!(profiles.known(&who("K1ABC")).unwrap().as_ref(), Some(&found[0]));
+}
