@@ -556,6 +556,34 @@ mod tests {
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
     }
 
+    async fn said_before_falling_silent(commands: &str) -> (String, std::time::Duration) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(commands.as_bytes()).await.unwrap();
+        let start = tokio::time::Instant::now();
+        let served = serve(near, &ts.users.auth, &ts.my_id, None, false);
+        tokio::time::timeout(std::time::Duration::from_secs(3600), served)
+            .await
+            .expect("the server gives the client up")
+            .unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        (said, start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_silent_for_five_minutes_is_421_and_the_connection_closes() {
+        let (said, took) = said_before_falling_silent("NOOP\r\n").await;
+        assert_eq!(
+            said,
+            "220 N7LEM ubb SMTP Service Ready\r\n\
+             250 OK\r\n\
+             421 N7LEM Nothing received for 5m, closing transmission channel\r\n"
+        );
+        assert_eq!(took, std::time::Duration::from_secs(300));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_login_that_userd_does_not_answer_within_five_seconds_is_421() {
         use tokio::io::AsyncWriteExt;
@@ -710,7 +738,7 @@ mod tests {
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id, false),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
@@ -757,7 +785,7 @@ mod tests {
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
@@ -805,7 +833,7 @@ mod tests {
             });
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
@@ -863,7 +891,7 @@ mod tests {
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _client) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,

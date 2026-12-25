@@ -185,6 +185,8 @@ mod tests {
 
     use super::*;
 
+    const A_MINUTE: Duration = Duration::from_secs(60);
+
     fn pause_after_errno(errno: Errno) -> Option<Duration> {
         pause_after(&std::io::Error::from_raw_os_error(errno.raw_os_error()))
     }
@@ -207,7 +209,7 @@ mod tests {
     #[tokio::test]
     async fn lines_are_read_without_their_ending_and_written_with_it() {
         let (near, mut far) = tokio::io::duplex(64);
-        let mut lines = Lines::new(near);
+        let mut lines = Lines::new(near, A_MINUTE);
         far.write_all(b"HELO x\r\nQUIT\r\n").await.unwrap();
         assert_eq!(lines.next().await.unwrap().unwrap(), "HELO x");
         lines.line("250 ok").await.unwrap();
@@ -223,7 +225,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_longer_than_the_limit_is_refused() {
         let (near, mut far) = tokio::io::duplex(2 << 20);
-        let mut lines = Lines::new(near);
+        let mut lines = Lines::new(near, A_MINUTE);
         far.write_all(&vec![b'a'; (1 << 20) + 2]).await.unwrap();
         far.write_all(b"\r\n").await.unwrap();
         assert!(matches!(lines.next().await, Some(Err(Error::Line(_)))));
@@ -232,7 +234,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_is_its_octets_whatever_their_encoding_and_may_be_a_mebibyte_long() {
         let (near, mut far) = tokio::io::duplex(2 << 20);
-        let mut lines = Lines::new(near);
+        let mut lines = Lines::new(near, A_MINUTE);
         far.write_all(b"caf\xe9\r\n").await.unwrap();
         let line = lines.next().await.unwrap().unwrap();
         assert_eq!(AsRef::<[u8]>::as_ref(&line), b"caf\xe9");
@@ -242,9 +244,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_client_that_sends_no_line_within_the_limit_is_silent() {
+        let (near, mut far) = tokio::io::duplex(64);
+        let mut lines = Lines::new(near, A_MINUTE);
+        let start = tokio::time::Instant::now();
+        let client = async {
+            tokio::time::sleep(Duration::from_secs(59)).await;
+            far.write_all(b"NOOP\r\n").await.unwrap();
+        };
+        let (line, ()) = tokio::join!(lines.next(), client);
+        assert_eq!(line.unwrap().unwrap(), "NOOP");
+        let silent = lines.next().await.unwrap().unwrap_err();
+        assert_eq!(silent.to_string(), "the client has sent nothing for 1m");
+        assert_eq!(start.elapsed(), Duration::from_secs(119));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn what_was_written_is_flushed_before_the_next_line_is_awaited() {
         let (near, mut far) = tokio::io::duplex(64);
-        let mut lines = Lines::new(tokio::io::BufWriter::new(near));
+        let mut lines = Lines::new(tokio::io::BufWriter::new(near), A_MINUTE);
         lines.line("220 ready").await.unwrap();
         let client = async {
             let mut heard = [0u8; 11];

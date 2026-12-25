@@ -415,7 +415,7 @@ mod tests {
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
             auth: &ts.users.auth,
@@ -447,7 +447,7 @@ mod tests {
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::system(),
-            lines: Lines::new(stream),
+            lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
             auth: &ts.users.auth,
@@ -497,6 +497,22 @@ mod tests {
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_silent_for_three_minutes_is_hung_up_on_without_a_word() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let start = tokio::time::Instant::now();
+        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
+            .await
+            .expect("the server gives the client up");
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 3m");
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(180));
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n");
     }
 
     #[tokio::test(start_paused = true)]

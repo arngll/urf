@@ -849,7 +849,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc().await;
         let (near, mut far) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(near),
+            lines: Lines::new(near, SILENCE),
             session: Session::new(station.my_id),
             auth: &station.users.auth,
             node_id: &station.my_id,
@@ -894,7 +894,7 @@ mod tests {
         let away = messagesd_client::Client::at(&nowhere).messages;
         let (near, mut far) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            lines: Lines::new(near),
+            lines: Lines::new(near, SILENCE),
             session: auth_session(),
             auth: &station.users.auth,
             node_id: &station.my_id,
@@ -909,6 +909,46 @@ mod tests {
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "+OK Message 2 deleted\r\n-ERR Some deleted messages not removed\r\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_silent_for_ten_minutes_is_hung_up_on_without_a_word() {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
+        let (near, mut client) = tokio::io::duplex(4096);
+        let start = tokio::time::Instant::now();
+        let served = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
+            .await
+            .expect("the server gives the client up");
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 10m");
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(600));
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(said, "+OK N7LEM ubb POP3 server ready\r\n");
+    }
+
+    #[tokio::test]
+    async fn a_deletion_is_forgotten_when_the_client_falls_silent_before_a_quit() {
+        let (station, id) = a_station_with_one_message_for_k1abc().await;
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let client = async {
+            far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
+            let mut heard = Vec::new();
+            while !heard.ends_with(b"+OK Message 1 deleted\r\n") {
+                tokio::io::AsyncReadExt::read_buf(&mut far, &mut heard).await.unwrap();
+            }
+            tokio::time::pause();
+        };
+        let conversation = async { tokio::join!(server, client) };
+        let (served, ()) = tokio::time::timeout(std::time::Duration::from_secs(3600), conversation)
+            .await
+            .expect("the server gives the client up");
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 10m");
+        tokio::time::resume();
+        let header = station.messagesd.messages.get_header(id, Requester::Station).await;
+        assert!(!header.unwrap().unwrap().killed);
     }
 
     #[tokio::test]

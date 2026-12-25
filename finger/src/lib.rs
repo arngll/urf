@@ -229,6 +229,27 @@ mod tests {
         assert_eq!(asked(Sessions::at(&nowhere), "\r\n").await, "Server error.\r\n");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_asks_nothing_for_a_minute_is_hung_up_on() {
+        let served = userd::test_util::served();
+        let state = State {
+            node_id: station::Id::parse("W1AW").unwrap(),
+            sessions: userd::test_util::sessions(),
+            profiles: served.client.profiles,
+        };
+        let (mut client, server) = tokio::io::duplex(1024);
+        let start = tokio::time::Instant::now();
+        let served = serve(server, SocketAddr::from(([127, 0, 0, 1], 79)), &state);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
+            .await
+            .expect("the server gives the client up");
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 1m");
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(60));
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer, "");
+    }
+
     #[test]
     fn parse_empty_query() {
         assert_eq!(parse_query(""), Ok(Query::ListUsers));

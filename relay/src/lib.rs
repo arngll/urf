@@ -686,6 +686,40 @@ mod tests {
         caller.await.unwrap();
     }
 
+    async fn heard_before_falling_silent(said: &str) -> (io::Result<()>, String) {
+        let (near, mut client) = tokio::io::duplex(1024);
+        client.write_all(said.as_bytes()).await.unwrap();
+        let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
+        let (packet, forward) = (Protocol::none(), answering_forward(None));
+        let start = tokio::time::Instant::now();
+        let served = serve(near, addr, false, &Login::Open, &packet, Some(&forward));
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
+            .await
+            .expect("the relay gives the caller up");
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(900));
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        (served, heard)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_that_does_not_log_in_for_fifteen_minutes_is_let_go() {
+        let (served, heard) = heard_before_falling_silent("").await;
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 15m");
+        assert_eq!(heard, "");
+        let (served, heard) = heard_before_falling_silent("K1ABC\r\n").await;
+        assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 15m");
+        assert_eq!(heard, "Password :\r\n");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_falls_silent_for_fifteen_minutes_while_forwarding_is_let_go() {
+        let said = "K1ABC\r\nsecret\r\n[FBB-7.00-FHB$]\r\n";
+        let (served, heard) = heard_before_falling_silent(said).await;
+        served.unwrap();
+        assert_eq!(heard, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
+    }
+
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
         let forward = answering_forward(Some("[BPQ-6.0.24.1-FHB2$]"));

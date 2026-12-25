@@ -1191,6 +1191,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_client_silent_for_thirty_minutes_is_told_bye_and_the_connection_closes() {
+        use tokio::io::AsyncReadExt;
+        const READY: &str = "* OK N7LEM IMAP4rev1 ready\r\n";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        let start = tokio::time::Instant::now();
+        let served = serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let falls_silent = async {
+            let mut greeting = [0u8; READY.len()];
+            client.read_exact(&mut greeting).await.unwrap();
+            assert_eq!(&greeting, READY.as_bytes());
+            tokio::time::pause();
+        };
+        let conversation = async { tokio::join!(served, falls_silent) };
+        let (served, ()) = tokio::time::timeout(std::time::Duration::from_secs(3600), conversation)
+            .await
+            .expect("the server gives the client up");
+        served.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 1800);
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "* BYE Nothing received for 30m\r\n");
+    }
+
     async fn wrong_passwords(count: usize, then: &str) -> (String, std::time::Duration) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = testkit::messagesd::spawn_station();
