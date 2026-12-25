@@ -459,20 +459,6 @@ mod tests {
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
 
-    #[test]
-    fn only_the_sender_the_recipient_and_the_sysop_may_delete_a_message() {
-        let may_delete = |call, sysop| {
-            let mut s = Session::new();
-            s.authenticate(who(call), Login { sysop });
-            s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10)]);
-            s.may_delete(0)
-        };
-        assert!(may_delete("N7LEM", false));
-        assert!(may_delete("W1AW", false));
-        assert!(may_delete("VK2DOT", true));
-        assert!(!may_delete("VK2DOT", false));
-    }
-
     // ── resolve_set ──────────────────────────────────────────
 
     #[test]

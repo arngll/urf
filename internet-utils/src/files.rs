@@ -254,12 +254,10 @@ mod tests {
         store
     }
 
-    fn w1aw() -> station::Callsign {
-        station::Callsign::new("W1AW").unwrap()
-    }
+    const ANYONE: Requester = Requester::Anonymous;
 
-    fn n7lem() -> station::Callsign {
-        station::Callsign::new("N7LEM").unwrap()
+    fn user(call: &str) -> Requester {
+        Requester::User(station::Callsign::new(call).unwrap())
     }
 
     fn dir(name: &str) -> Entry {
@@ -276,9 +274,9 @@ mod tests {
     #[test]
     fn the_root_lists_personal_and_sent_only_to_an_operator() {
         let store = seeded();
-        assert_eq!(list(&store, Path::new("/"), None).unwrap(), [dir("bulletins")]);
+        assert_eq!(list(&store, Path::new("/"), ANYONE).unwrap(), [dir("bulletins")]);
         assert_eq!(
-            list(&store, Path::new("/"), Some(&n7lem())).unwrap(),
+            list(&store, Path::new("/"), user("N7LEM")).unwrap(),
             [dir("bulletins"), dir("personal"), dir("sent")]
         );
     }
@@ -286,40 +284,39 @@ mod tests {
     #[test]
     fn bulletins_list_their_categories_and_a_category_its_bulletins() {
         let store = seeded();
-        assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), [dir("WX")]);
-        assert_eq!(list(&store, Path::new("/bulletins/WX"), None).unwrap(), [file("1_x.txt", 7)]);
+        assert_eq!(list(&store, Path::new("/bulletins/"), ANYONE).unwrap(), [dir("WX")]);
+        assert_eq!(list(&store, Path::new("/bulletins/WX"), ANYONE).unwrap(), [file("1_x.txt", 7)]);
     }
 
     #[test]
     fn a_category_whose_bulletins_are_all_killed_is_not_listed() {
         let store = seeded();
         store.kill_by_ids(&[Id(2)], Requester::Station).unwrap();
-        assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), []);
+        assert_eq!(list(&store, Path::new("/bulletins/"), ANYONE).unwrap(), []);
     }
 
     #[test]
     fn personal_lists_the_operators_own_messages_and_nothing_without_one() {
         let store = seeded();
         assert_eq!(
-            list(&store, Path::new("/personal"), Some(&n7lem())).unwrap(),
+            list(&store, Path::new("/personal"), user("N7LEM")).unwrap(),
             [file("1_x.txt", 5)]
         );
-        assert!(matches!(list(&store, Path::new("/personal"), None), Err(NotServed::NotYours)));
+        assert!(matches!(list(&store, Path::new("/personal"), ANYONE), Err(NotServed::NotYours)));
     }
 
     #[test]
     fn sent_lists_all_the_operator_sent_by_its_number_there_and_nothing_without_one() {
         let store = seeded();
-        let sent =
-            |operator: Option<&station::Callsign>| list(&store, Path::new("/sent"), operator);
+        let sent = |requester: Requester| list(&store, Path::new("/sent"), requester);
         assert_eq!(
-            sent(Some(&w1aw())).unwrap(),
+            sent(user("W1AW")).unwrap(),
             [file("1_x.txt", 12), file("2_x.txt", 7), file("3_x.txt", 5)]
         );
-        assert_eq!(sent(Some(&n7lem())).unwrap(), []);
-        assert!(matches!(sent(None), Err(NotServed::NotYours)));
+        assert_eq!(sent(user("N7LEM")).unwrap(), []);
+        assert!(matches!(sent(ANYONE), Err(NotServed::NotYours)));
         store.kill_by_ids(&[Id(2)], Requester::Station).unwrap();
-        assert_eq!(sent(Some(&w1aw())).unwrap(), [file("1_x.txt", 12), file("3_x.txt", 5)]);
+        assert_eq!(sent(user("W1AW")).unwrap(), [file("1_x.txt", 12), file("3_x.txt", 5)]);
     }
 
     #[test]
@@ -328,7 +325,7 @@ mod tests {
         let node = station::Id::parse("N7LEM").unwrap();
         let path = Path::new("/sent/3_x.txt");
         assert_eq!(
-            String::from_utf8(contents(&store, path, Some(&w1aw()), &node).unwrap()).unwrap(),
+            String::from_utf8(contents(&store, path, user("W1AW"), &node).unwrap()).unwrap(),
             "From: <w1aw@n7lem>\r\n\
              To: <n7lem@n7lem>\r\n\
              Subject: x\r\n\
@@ -338,22 +335,21 @@ mod tests {
              hello"
         );
         assert_eq!(
-            stat(&store, path, Some(&w1aw())).unwrap(),
+            stat(&store, path, user("W1AW")).unwrap(),
             Kind::File { size: 5, created: jiff::Timestamp::UNIX_EPOCH }
         );
-        assert!(matches!(stat(&store, path, Some(&n7lem())), Err(NotServed::NoSuchFile)));
-        assert!(matches!(stat(&store, path, None), Err(NotServed::NotYours)));
+        assert!(matches!(stat(&store, path, user("N7LEM")), Err(NotServed::NoSuchFile)));
+        assert!(matches!(stat(&store, path, ANYONE), Err(NotServed::NotYours)));
     }
 
     #[test]
     fn a_sent_area_is_not_a_bulletin_category() {
         let store = seeded();
-        for operator in [None, Some(n7lem()), Some(w1aw())] {
-            let operator = operator.as_ref();
-            assert_eq!(list(&store, Path::new("/bulletins/W1AW.SENT"), operator).unwrap(), []);
+        for requester in [ANYONE, user("N7LEM"), user("W1AW")] {
+            assert_eq!(list(&store, Path::new("/bulletins/W1AW.SENT"), requester).unwrap(), []);
             for path in ["/bulletins/W1AW.SENT/1_x.txt", "/bulletins/W1AW.SENT/2_x.txt"] {
                 assert!(
-                    matches!(stat(&store, Path::new(path), operator), Err(NotServed::NotYours)),
+                    matches!(stat(&store, Path::new(path), requester), Err(NotServed::NotYours)),
                     "{path}"
                 );
             }
@@ -365,7 +361,7 @@ mod tests {
         let store = seeded();
         for path in ["/bulletins/WX/1_x.txt", "/nonexistent"] {
             assert!(
-                matches!(list(&store, Path::new(path), None), Err(NotServed::NotADirectory)),
+                matches!(list(&store, Path::new(path), ANYONE), Err(NotServed::NotADirectory)),
                 "{path}"
             );
         }
@@ -374,13 +370,13 @@ mod tests {
     #[test]
     fn stat_says_a_directory_a_message_file_or_no_such_file() {
         let store = seeded();
-        assert_eq!(stat(&store, Path::new("/bulletins/WX"), None).unwrap(), Kind::Dir);
+        assert_eq!(stat(&store, Path::new("/bulletins/WX"), ANYONE).unwrap(), Kind::Dir);
         assert_eq!(
-            stat(&store, Path::new("/bulletins/WX/1_x.txt"), None).unwrap(),
+            stat(&store, Path::new("/bulletins/WX/1_x.txt"), ANYONE).unwrap(),
             Kind::File { size: 7, created: jiff::Timestamp::UNIX_EPOCH }
         );
         assert!(matches!(
-            stat(&store, Path::new("/nonexistent"), None),
+            stat(&store, Path::new("/nonexistent"), ANYONE),
             Err(NotServed::NoSuchFile)
         ));
     }
@@ -397,7 +393,7 @@ mod tests {
                     VPath::Message(filed) => filed,
                     other => panic!("{path}: {other:?}"),
                 },
-                Some(&n7lem()),
+                user("N7LEM"),
             )
             .map(|header| header.id)
             .map_err(|e| e.to_string())
@@ -417,13 +413,35 @@ mod tests {
         assert_eq!(found("/bulletins/WX/1_x.txt"), Ok(Id(2)));
     }
 
+    fn refusal_of(path: &str, requester: Requester) -> String {
+        let node = station::Id::parse("N7LEM").unwrap();
+        contents(&seeded(), Path::new(path), requester, &node).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_personal_message_is_not_served_to_a_reader_who_has_not_logged_in() {
+        assert_eq!(refusal_of("/bulletins/K1ABC/1_x.txt", ANYONE), "not yours to read");
+        assert_eq!(refusal_of("/personal/1_x.txt", ANYONE), "not yours to read");
+    }
+
+    #[test]
+    fn a_personal_message_is_not_served_to_another_user() {
+        assert_eq!(refusal_of("/bulletins/K1ABC/1_x.txt", user("N7LEM")), "not yours to read");
+    }
+
+    #[test]
+    fn a_personal_message_is_not_served_as_a_bulletin_even_to_the_sysop() {
+        let sysop = Requester::Sysop(station::Callsign::new("N7LEM").unwrap());
+        assert_eq!(refusal_of("/bulletins/K1ABC/1_x.txt", sysop), "not yours to read");
+    }
+
     #[test]
     fn contents_are_the_message_rendered_for_the_station() {
         let store = seeded();
         let node = station::Id::parse("N7LEM").unwrap();
         let bulletin = Path::new("/bulletins/WX/1_x.txt");
         assert_eq!(
-            String::from_utf8(contents(&store, bulletin, None, &node).unwrap()).unwrap(),
+            String::from_utf8(contents(&store, bulletin, ANYONE, &node).unwrap()).unwrap(),
             "From: <w1aw@n7lem>\r\n\
              To: <wx@n7lem>\r\n\
              Subject: x\r\n\
@@ -433,7 +451,7 @@ mod tests {
              weather"
         );
         assert!(matches!(
-            contents(&store, Path::new("/bulletins"), None, &node),
+            contents(&store, Path::new("/bulletins"), ANYONE, &node),
             Err(NotServed::NoSuchFile)
         ));
     }

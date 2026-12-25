@@ -748,6 +748,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_of_anothers_is_neither_sent_nor_deleted() {
+        let (station, id) = a_station_with_one_message_for_k1abc();
+        let (near, mut far) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(near),
+            session: Session::new(station.my_id),
+            auth: &station.users.auth,
+            node_id: &station.my_id,
+            messages: &station.messagesd.messages,
+            requester: Requester::User(who("W1AW")),
+        };
+        conn.session.confirm_auth(Some((
+            who("W1AW"),
+            vec![MailboxEntry { seq: 1, msg_id: id, size: 126 }],
+        )));
+
+        conn.retrieve(id, None).await.unwrap();
+        conn.retrieve(id, Some(1)).await.unwrap();
+        assert_eq!(conn.session.process_line("DELE 1"), reply("+OK Message 1 deleted"));
+        conn.update();
+
+        drop(conn);
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+        assert_eq!(heard, "-ERR Message not found\r\n-ERR Message not found\r\n");
+        assert!(
+            !station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+        );
+    }
+
+    #[tokio::test]
     async fn a_deletion_is_forgotten_when_the_client_hangs_up_without_a_quit() {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();

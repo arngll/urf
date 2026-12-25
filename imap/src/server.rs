@@ -1447,11 +1447,80 @@ mod tests {
         answer(&mut conn, "A2 SELECT Bulletins/WX");
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)"),
-            "* 1 FETCH (FLAGS ())\r\n\
-             A3 NO Only its sender, its recipient or the sysop may delete a message\r\n"
+            "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
         );
-        assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 OK EXPUNGE completed\r\n");
-        assert!(!ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed);
+        assert_eq!(
+            answer(&mut conn, "A4 EXPUNGE"),
+            "* 1 FETCH (FLAGS ())\r\n\
+             A4 NO Only its sender, its recipient or the sysop may delete a message\r\n"
+        );
+        assert_eq!(answer(&mut conn, "A5 EXPUNGE"), "A5 OK EXPUNGE completed\r\n");
+        assert!(!killed(&ts, id));
+    }
+
+    fn killed(ts: &messagesd::test_util::TestStation, id: message::Id) -> bool {
+        ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+    }
+
+    fn a_bulletin_of_anothers_and_one_of_w1aws(
+        ts: &messagesd::test_util::TestStation,
+    ) -> (message::Id, message::Id) {
+        let theirs = create_bulletin(ts);
+        let own = urf::types::message::testing::new_message(
+            message::Type::Bulletin,
+            "W1AW",
+            "WX",
+            "Rain",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        (theirs, ts.messagesd.messages.create_message(own, "Wet").unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_expunge_deletes_the_users_own_bulletin_and_keeps_anothers() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)");
+        assert_eq!(
+            answer(&mut conn, "A4 EXPUNGE"),
+            "* 1 FETCH (FLAGS ())\r\n\
+             * 2 EXPUNGE\r\n\
+             A4 NO Only its sender, its recipient or the sysop may delete a message\r\n"
+        );
+        assert!(!killed(&ts, theirs));
+        assert!(killed(&ts, own));
+    }
+
+    #[tokio::test]
+    async fn a_close_deletes_the_users_own_bulletin_and_keeps_anothers() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
+        let mut conn = connection(&ts);
+        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)");
+        assert_eq!(answer(&mut conn, "A4 CLOSE"), "A4 OK CLOSE completed\r\n");
+        assert!(!killed(&ts, theirs));
+        assert!(killed(&ts, own));
+    }
+
+    #[tokio::test]
+    async fn a_message_of_anothers_is_not_fetched_by_number() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let id = create(&ts, ("N7LEM", "K1ABC"), "Theirs", 1_700_000_000, "secret");
+        let mut conn = connection(&ts);
+        let theirs = session::MailboxMessage {
+            uid: NonZeroU32::MIN,
+            header: ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap(),
+            deleted: false,
+        };
+        conn.session.select(session::Mailbox::Inbox, Access::ReadWrite, vec![theirs]);
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 BODY[TEXT]"),
+            "A2 NO Some messages could not be read\r\n"
+        );
+        assert_eq!(read_at(&ts, id), None);
     }
 
     #[tokio::test]

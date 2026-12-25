@@ -876,6 +876,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn personal_mail_is_no_article_to_a_user_logged_in_who_may_read_it_elsewhere() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        ts.users
+            .auth
+            .set_password(&urf::types::station::testing::who("W1AW"), "hunter2")
+            .await
+            .unwrap();
+        for to in ["W1AW", "K1ABC"] {
+            let personal = urf::types::message::testing::new_message(
+                message::Type::Personal,
+                "N7LEM",
+                to,
+                "For your eyes",
+                jiff::Timestamp::constant(1_700_000_000, 0),
+            );
+            ts.messagesd.messages.create_message(personal, "Secret").unwrap();
+        }
+        assert_eq!(
+            converse(
+                &ts,
+                "AUTHINFO USER W1AW\r\nAUTHINFO PASS hunter2\r\n\
+                 ARTICLE <1@n7lem>\r\nARTICLE <2@n7lem>\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             281 Authentication accepted\r\n\
+             430 No such article\r\n\
+             430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let personal = urf::types::message::testing::new_message(
