@@ -683,9 +683,9 @@ program that has the code it governs.  Today:
 | `docs/webd/design` (2) | **webd:** `webd.md`, `http-terminal.md` |
 | `docs/ubbnode/design` (7) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
 | `docs/ubbnode/formal` (14) | **`urf-forward` and messagesd:** the `fbb_forward` models |
-| `docs/stationd/design` (14) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
+| `docs/stationd/design` (12) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
 | `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-check.md`, `decode-check.md`, `coverage-check.md`, `fuzz-check.md`) |
-| `docs/design` (6) | `layering.md`, `code-organization.md`, `bbs-controller.md`, `message-areas.md`, `tools.md`, `linux-ax25-errata.md` |
+| `docs/design` (8) | `layering.md`, `code-organization.md`, `bbs-controller.md`, `message-areas.md`, `tools.md`, `quality-gates.md`, `quality-sweeps.md`, `linux-ax25-errata.md` |
 | `docs/lsockemud/design` (2) | lsockemud and librax25 together |
 | `docs/aprsd/design`, `docs/ipgated/design`, `docs/rfmsgsfwd/design`, `docs/term/design` (1 each) | The program each is named for |
 | none | kissemud and testkit have no design directory |

@@ -130,6 +130,6 @@ stopping says nothing about the partner.
 `rfmsgsfwd/tests/program.rs` runs the program as a child, with a stand-in
 for packetd and a served `messagesd`.  `stationd/src/forwards/tests.rs`
 runs stationd's side with shell scripts in the program's place.  The mail
-simulation ([quality-gates](../../stationd/design/quality-gates.md))
+simulation ([quality-gates](../../design/quality-gates.md))
 runs the program's library in one process, and the live tests of
 stationd in `interop/tests` run everything together.

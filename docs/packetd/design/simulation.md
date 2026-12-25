@@ -138,7 +138,7 @@ once, as on one channel.
 `tools/sim.sh` runs two simulations, this one and stationd's, in which
 two stations forward mail to each other.  stationd's is described under
 "Mail simulation" in
-[quality-gates.md](../../stationd/design/quality-gates.md).
+[quality-gates.md](../../design/quality-gates.md).
 `tools/sim.sh -p packetd` runs this one alone, for `SIM_SEEDS` seeds
 (500 by default) starting with `SIM_FIRST` (0 by default).  Each seed
 runs four times:

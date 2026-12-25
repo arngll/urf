@@ -116,7 +116,7 @@ The liveness properties hold under weak fairness of every action except
 the faults.  TLC names a violated liveness property only as "Temporal
 properties were violated", so each configuration with a seeded liveness
 bug checks only the property it is meant to break (see
-[quality-gates.md](../../stationd/design/quality-gates.md)).
+[quality-gates.md](../../design/quality-gates.md)).
 
 `fbb_forward.cfg` checks all the properties with three messages one way
 and two the other, batches of two, a refusing filter, and up to two lost
