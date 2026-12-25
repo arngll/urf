@@ -19,15 +19,12 @@ use crate::serve::{self, Connection};
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
 use urf::shutdown::Signals;
 use urf::station;
+use urf::stationd::variables::{CONFIG, PROTOCOL, STANZA, STATION};
 use urf::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 use urf_config::services::TlsConfig;
 
-const PROTOCOL: &str = "URF_PROTOCOL";
-const STATION: &str = "URF_STATION";
 const REMOTE_ADDRESS: &str = "URF_REMOTE_ADDRESS";
 const LOCAL_ADDRESS: &str = "URF_LOCAL_ADDRESS";
-const CONFIG: &str = "URF_CONFIG";
-const STANZA: &str = "URF_STANZA";
 const TLS: &str = "URF_TLS";
 const TLS_CERT: &str = "URF_TLS_CERT";
 const TLS_KEY: &str = "URF_TLS_KEY";
