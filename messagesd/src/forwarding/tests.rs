@@ -187,6 +187,29 @@ async fn build_tx_queue_reads_bodies() {
 }
 
 #[test]
+fn a_body_that_is_not_utf_8_is_forwarded_as_it_arrived() {
+    let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
+    let store = stores_at(&id("KZ2X")).messages;
+    let arrived = delivery(
+        message::Type::Personal,
+        "KD8XYZ",
+        "VK2DOT",
+        "W1AW",
+        "1_AB8PA",
+        "Hi",
+        b"caf\xe9\r\n",
+    );
+    forwarding.receive_message(&arrived, &store, ts(0)).unwrap();
+    store.enqueue_for_remotes(message::Id(1), vec![id("W1AW")], ts(0)).unwrap();
+
+    let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
+    let mut expected = r_lined("caf").into_bytes();
+    expected.extend(b"\xe9\r\n");
+    assert_eq!(queue[0].body, expected);
+    assert_eq!(queue[0].proposal.size, expected.len());
+}
+
+#[test]
 fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     let forwarding = Forwarding::with_routing(
         vec![make_partner("W1AW", 60)],

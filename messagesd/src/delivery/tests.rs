@@ -33,14 +33,27 @@ fn a_message_the_filters_refuse_is_not_stored() {
 }
 
 #[test]
-fn a_message_is_stored_as_text_however_its_bytes_read() {
+fn a_message_is_stored_as_the_bytes_that_arrived() {
     let store = store();
     let rules = Rules { filters: MailFilterConfig::default(), sysop: sysop::Address::Mailbox };
     assert_eq!(
         rules.accept(&store, &note(b"caf\xe9"), None, NOW).unwrap(),
         Accepted::Stored(message::Id(1))
     );
-    assert_eq!(store.read_body(message::Id(1)).unwrap(), "caf\u{fffd}");
+    assert_eq!(Vec::<u8>::from(store.read_body(message::Id(1)).unwrap()), b"caf\xe9");
+    assert_eq!(store.get_header(message::Id(1)).unwrap().unwrap().body_length, 4);
+}
+
+#[test]
+fn a_bad_word_is_found_in_a_body_that_is_not_utf_8() {
+    let store = store();
+    let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+    let rules = Rules { filters, sysop: sysop::Address::Mailbox };
+    assert_eq!(
+        rules.accept(&store, &note(b"caf\xe9 spam"), None, NOW).unwrap(),
+        Accepted::Held(message::Id(1))
+    );
+    assert_eq!(Vec::<u8>::from(store.read_body(message::Id(1)).unwrap()), b"caf\xe9 spam");
 }
 
 #[test]

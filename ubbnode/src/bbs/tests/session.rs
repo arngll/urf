@@ -201,6 +201,27 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
 }
 
 #[tokio::test]
+async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
+    let t = TestBbs::new();
+    let original = urf_mail::Delivery {
+        msg_type: Bulletin,
+        from: "W1AW".into(),
+        dst: to("WX", ""),
+        bid: None,
+        subject: "Weather".into(),
+        body: bytes::Bytes::from_static(b"caf\xe9"),
+        attachments: Vec::new(),
+    };
+    t.messages.submit(original).await.unwrap();
+
+    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    let copied = t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
+    assert!(matches!(copied, Taken::Got(_)));
+    let copy = t.messages.read_body(message::Id(2), Requester::Station).await.unwrap();
+    assert_eq!(Vec::<u8>::from(copy), b"caf\xe9");
+}
+
+#[tokio::test]
 async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
     seed(&t.messages, Personal, "W1AW", "N7LEM", "Hello", "body text").await;

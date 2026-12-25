@@ -231,6 +231,24 @@ fn corrupt_msg_type_returns_error() {
 }
 
 #[test]
+fn a_body_that_a_store_holds_as_text_is_read_as_the_bytes_of_that_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("test.db");
+    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
+    let id =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
+
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute(
+        "UPDATE message_bodies SET body = 'Gr\u{fc}\u{df}e' WHERE msg_id = ?1",
+        params![i64::from(id.0)],
+    )
+    .unwrap();
+
+    assert_eq!(store.read_body(id).unwrap(), "Gr\u{fc}\u{df}e");
+}
+
+#[test]
 fn purge_killed_removes_messages() {
     let store = test_store();
     let id =
