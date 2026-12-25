@@ -411,7 +411,9 @@ same as BPQ32's:
   runs.
 - If the password contains `$` it is parsed as `password$port$call`, and
   the relay connects out to that call through packetd and copies bytes
-  in both directions.
+  in both directions with `urf::circuit::relay`
+  ([session-wiring](../../stationd/design/session-wiring.md), "Joining a
+  circuit to a connection").
 
 ## Cooked and raw mode
 
@@ -424,7 +426,9 @@ themselves.
 
 The gateway reads its user's lines with `read_line` too, because it has
 to see `/B`, and sends each one on with a CR.  Data from the far end is
-written to the terminal as it arrives.
+written to the terminal as it arrives, also while the circuit has no room
+for the user's last line.  The next line, and so a `/B`, is read once the
+circuit has taken that one.
 
 Non-interactive modes (FBB, ABTP, DIDADIT) need **raw mode**, in which
 bytes pass through without interpretation.

@@ -9,7 +9,7 @@
 //! remote station with a trailing CR.
 
 use urf::circuit;
-use urf::circuit::{Close, Loss, Reason, Received, Reset};
+use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
 
 use crate::calls::Placed;
 use crate::session::State;
@@ -46,10 +46,15 @@ impl GatewayMode {
     /// make.
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let mut output = state.output_once_quiet(tty);
+        let circuit = self.placed.circuit.sender();
+        let mut typed = Queued::default();
         loop {
             let idle_deadline = state.idle_deadline();
+            let all_sent = typed.is_empty();
             tokio::select! {
-                line = tty.read_line() => {
+                () = typed.send(&circuit), if !all_sent => {}
+
+                line = tty.read_line(), if all_sent => {
                     match line {
                         Ok(line) => {
                             state.touch();
@@ -62,17 +67,8 @@ impl GatewayMode {
                             }
                             let mut data = line.to_vec();
                             data.push(b'\r');
-                            let mut gone = false;
                             for piece in state.paclen.pieces(&data) {
-                                if self.placed.circuit.send(piece).await.is_err() {
-                                    gone = true;
-                                    break;
-                                }
-                            }
-                            if gone {
-                                let _ = tty.send("Station gone\n").await;
-                                log::debug!("gateway relay: the circuit is gone → back");
-                                return Some(Leave::Back);
+                                typed.push(piece);
                             }
                         }
                         Err(e) => {

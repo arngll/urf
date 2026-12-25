@@ -20,10 +20,12 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
 
 use bytes::{Buf, BytesMut};
 use futures_util::StreamExt;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio_util::codec::{Decoder, Framed};
 
 use urf::port;
@@ -155,23 +157,60 @@ impl<S> Wire<S> {
     }
 }
 
+impl<S: AsyncRead + Unpin> AsyncRead for Wire<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let Self { io, held, lines } = self.get_mut();
+        loop {
+            lines.drop_lf_of_pair(held);
+            if !held.is_empty() {
+                let length = held.len().min(buf.remaining());
+                buf.put_slice(&held.split_to(length));
+                return Poll::Ready(Ok(()));
+            }
+            let mut chunk = [0; CHUNK];
+            let mut read = ReadBuf::new(&mut chunk);
+            ready!(Pin::new(&mut *io).poll_read(cx, &mut read))?;
+            if read.filled().is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            held.extend_from_slice(read.filled());
+        }
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Wire<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, data)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
     async fn recv(&mut self) -> Result<Received, circuit::Error> {
-        loop {
-            self.lines.drop_lf_of_pair(&mut self.held);
-            if !self.held.is_empty() {
-                return Ok(Received::Data(self.held.split().freeze()));
+        let mut data = BytesMut::with_capacity(CHUNK);
+        Ok(match self.read_buf(&mut data).await {
+            Ok(0) => Received::Closed(Close::normal()),
+            Ok(_) => Received::Data(data.freeze()),
+            Err(e) => {
+                let detail = e.to_string();
+                Received::Closed(Close { reason: Reason::LinkFailure, detail })
             }
-            self.held.reserve(CHUNK);
-            match self.io.read_buf(&mut self.held).await {
-                Ok(0) => return Ok(Received::Closed(Close::normal())),
-                Ok(_) => {}
-                Err(e) => {
-                    let detail = e.to_string();
-                    return Ok(Received::Closed(Close { reason: Reason::LinkFailure, detail }));
-                }
-            }
-        }
+        })
     }
 
     async fn send(&mut self, data: bytes::Bytes) -> Result<(), circuit::Error> {
@@ -290,36 +329,8 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
         }
     };
     framed.get_mut().write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
-    let mut circuit = established.circuit;
-    let joined = join(Wire::after_login(framed), &mut circuit).await;
-    circuit.hang_up().await;
-    joined
-}
-
-async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    mut client: Wire<S>,
-    circuit: &mut urf::circuit::Circuit,
-) -> io::Result<()> {
-    loop {
-        tokio::select! {
-            typed = client.recv() => {
-                let Ok(Received::Data(data)) = typed else {
-                    return Ok(());
-                };
-                if circuit.send(data).await.is_err() {
-                    return Ok(());
-                }
-            }
-            received = circuit.recv() => match received {
-                Ok(Received::Data(data)) => client.io.write_all(&data).await?,
-                Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
-                Ok(Received::Closed(_)) | Err(_) => {
-                    client.io.shutdown().await?;
-                    return Ok(());
-                }
-            },
-        }
-    }
+    circuit::relay(established.circuit, Wire::after_login(framed)).await;
+    Ok(())
 }
 
 /// Run an incoming FBB forwarding session over a framed TCP connection.
@@ -652,9 +663,10 @@ mod tests {
         let packet = urf::packetd::testing::Double::answering(calls_tx).protocol();
         let (near, mut client) = tokio::io::duplex(room);
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
-        let serving = tokio::spawn(async move {
-            serve(near, addr, false, &Login::Open, &packet, None).await
-        });
+        let serving =
+            tokio::spawn(
+                async move { serve(near, addr, false, &Login::Open, &packet, None).await },
+            );
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let mut greeting = [0; 31];
         client.read_exact(&mut greeting).await.unwrap();

@@ -135,17 +135,18 @@ And when one side ends, so does the other.
 
 `urf::circuit::relay` does this for a stream of bytes, and returns when both
 directions are over and the circuit has been cleared.  `ssh` uses it for
-each channel.
+each channel, and the relay port for a caller who has asked for a station.
 `pump` is the same two directions as tasks, for a program that stationd or
 `term` has started: whoever started it has the process to watch as well, and
 may want its output gathered into packets or its terminal resized.
 
 Others need more than bytes carried.  `telnet` answers negotiation on the
-connection it reads from.  It keeps what the circuit had no room for in a
-`Queued`, reads no more from the caller until the circuit has taken it, and
-goes on with output meanwhile, so one read is the most it holds.  If the
-circuit takes no more, `Queued` drops what is left, and `telnet` goes on
-until the circuit's reader says that it is closed.
+connection it reads from, and the gateway of the node reads lines, looks for
+`/B` and tells the user of resets and losses.  Both keep what the circuit
+had no room for in a `Queued`, read no more from the caller until the
+circuit has taken it, and go on with output meanwhile, so one read is the
+most they hold.  If the circuit takes no more, `Queued` drops what is left,
+and the relay goes on until the circuit's reader says that it is closed.
 `webd` sends and receives WebSocket messages rather than bytes, and runs its
 two directions side by side.
 
