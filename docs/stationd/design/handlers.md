@@ -252,6 +252,14 @@ writes the `421` to the connection itself and ends the library's session.
 It cannot do that when the client has started TLS, because the library
 holds the keys, and closes the connection without a reply.
 
+`messagesd` may stop answering as well.  A POP3 client marks messages for
+deletion during its session, and the server deletes them when the client
+says `QUIT`.  `pop3` therefore has `messagesd` make the deletions before
+it answers `QUIT`.  It answers `+OK` if they were made, and also if there
+were none to make.  Otherwise it answers `-ERR Some deleted messages not
+removed`, as RFC 1939 section 6 says, and logs the reason, so that the
+client does not take messages for deleted that are still there.
+
 `telnet` and `ssh` have nothing to ask before they greet a caller, since
 logging in asks `userd` itself.  `telnet` waits up to five seconds each
 time it asks, and if there is no answer it tells the caller that the

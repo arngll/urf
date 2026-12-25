@@ -41,12 +41,19 @@ pub(crate) enum Response {
     /// Send multiple lines (multi-line response ending with ".").
     MultiLine(Vec<String>),
     /// Request the caller to verify credentials and populate the mailbox.
-    FetchMailbox { call: station::Callsign, password: String },
+    FetchMailbox {
+        call: station::Callsign,
+        password: String,
+    },
     /// Request the caller to retrieve a message body.
     RetrieveMessage(message::Id),
     /// Request the caller to retrieve a message's headers and the
     /// first `lines` lines of its body (RFC 1939 section 7, TOP).
-    RetrieveTop { id: message::Id, lines: usize },
+    RetrieveTop {
+        id: message::Id,
+        lines: usize,
+    },
+    Update,
     /// Close the connection.
     Close,
 }
@@ -271,7 +278,7 @@ impl Session {
 
     fn handle_quit() -> Vec<Response> {
         // On QUIT, deletions are committed by the caller
-        vec![Response::Reply("+OK Goodbye".into()), Response::Close]
+        vec![Response::Update, Response::Close]
     }
 }
 
@@ -312,31 +319,7 @@ where
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
 
-    while let Some(result) = conn.lines.next().await {
-        let line = result?;
-        for action in conn.session.process_line(&String::from_utf8_lossy(&line)) {
-            match action {
-                Response::Reply(text) => conn.line(&text).await?,
-                Response::MultiLine(lines) => {
-                    for ml in &lines {
-                        conn.line(ml).await?;
-                    }
-                }
-                Response::FetchMailbox { call, password } => {
-                    if conn.login(call, &password).await?.is_break() {
-                        return Ok(conn.lines.flush().await?);
-                    }
-                }
-                Response::RetrieveMessage(id) => conn.retrieve(id, None).await?,
-                Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
-                Response::Close => {
-                    conn.update().await;
-                    return Ok(conn.lines.flush().await?);
-                }
-            }
-        }
-    }
-    Ok(())
+    conn.converse().await
 }
 
 struct Connection<'a, S> {
@@ -352,6 +335,38 @@ struct Connection<'a, S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
         self.lines.line(text).await
+    }
+
+    async fn converse(&mut self) -> Result<(), Error> {
+        while let Some(result) = self.lines.next().await {
+            let line = result?;
+            for action in self.session.process_line(&String::from_utf8_lossy(&line)) {
+                if self.respond(action).await?.is_break() {
+                    return Ok(self.lines.flush().await?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
+        match response {
+            Response::Reply(text) => self.line(&text).await?,
+            Response::MultiLine(lines) => {
+                for line in &lines {
+                    self.line(line).await?;
+                }
+            }
+            Response::FetchMailbox { call, password } => return self.login(call, &password).await,
+            Response::RetrieveMessage(id) => self.retrieve(id, None).await?,
+            Response::RetrieveTop { id, lines } => self.retrieve(id, Some(lines)).await?,
+            Response::Update => {
+                let answer = self.update().await;
+                self.line(answer).await?;
+            }
+            Response::Close => return Ok(ControlFlow::Break(())),
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     async fn login(
@@ -452,11 +467,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         internet_utils::wire::write_dot_stuffed(stream, &text).await
     }
 
-    async fn update(&self) {
-        if !self.session.deleted().is_empty()
-            && let Err(e) = self.messages.kill_by_ids(self.session.deleted(), self.requester).await
-        {
-            log::error!("POP3 kill_by_ids: {e}");
+    async fn update(&self) -> &'static str {
+        if self.session.deleted().is_empty() {
+            return "+OK Goodbye";
+        }
+        match self.messages.kill_by_ids(self.session.deleted(), self.requester).await {
+            Ok(()) => "+OK Goodbye",
+            Err(e) => {
+                log::error!("POP3 kill_by_ids: {e}");
+                "-ERR Some deleted messages not removed"
+            }
         }
     }
 }
