@@ -390,7 +390,8 @@ struct Pending {
     /// A NET/ROM or ROSE frame its tap had no room for, with the
     /// tap's name; what is behind it fills the receive window as
     /// text does.
-    tap: Option<(Owner, switch::Tapped)>,
+    tap: Option<(Owner, switch::FromLink)>,
+    up_for_rose: bool,
 }
 
 fn rejects(control: ControlField) -> bool {
@@ -860,6 +861,7 @@ impl LinkThread {
     /// receive window holds for them.
     fn waiting_for_room(&self) -> bool {
         self.pending.tap.is_some()
+            || self.pending.up_for_rose
             || !self.pending.text.is_empty()
             || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
@@ -1525,8 +1527,9 @@ impl LinkThread {
     /// refused, and text, a loss or a reset the session had no room
     /// for.  False when something still has to wait.
     fn flush_pending(&mut self) -> bool {
-        if let Some((owner, tapped)) = self.pending.tap.take()
-            && !self.offer_tap(owner, tapped)
+        self.tell_rose_up();
+        if let Some((owner, from_link)) = self.pending.tap.take()
+            && !self.offer_tap(owner, from_link)
         {
             return false;
         }
@@ -1903,6 +1906,18 @@ impl LinkThread {
         self.report_figures();
         self.cut_short();
         self.queued.for_a_new_link();
+        self.pending.up_for_rose = self.switch.is_rose_neighbor(&self.key.far_end());
+        self.tell_rose_up();
+    }
+
+    fn tell_rose_up(&mut self) {
+        if !self.pending.up_for_rose {
+            return;
+        }
+        let up = switch::FromLink::Up(self.key.far_end());
+        let said = self.taps.rose.as_ref().map(|rose| rose.try_send(up));
+        self.pending.up_for_rose =
+            matches!(said, Some(Err(crossbeam_channel::TrySendError::Full(_))));
     }
 
     /// Offer the connection to whoever listens for the address the
@@ -2080,7 +2095,7 @@ impl LinkThread {
             None
         };
         let tapped = switch::Tapped { key: self.key, data, session };
-        self.offer_tap(owner, tapped);
+        self.offer_tap(owner, switch::FromLink::Frame(tapped));
     }
 
     fn no_tap(&self, owner: Owner, len: usize) {
@@ -2093,15 +2108,14 @@ impl LinkThread {
 
     /// A frame to its tap: taken, or kept for the next try while the
     /// tap has no room.  Whether the drain may go on.
-    fn offer_tap(&mut self, owner: Owner, tapped: switch::Tapped) -> bool {
-        let Some(tap) = self.taps.get(owner).cloned() else {
-            self.no_tap(owner, tapped.data.len());
+    fn offer_tap(&mut self, owner: Owner, from_link: switch::FromLink) -> bool {
+        let Some(tap) = self.taps.get(owner) else {
             return true;
         };
-        match tap.try_send(tapped) {
+        match tap.try_send(from_link) {
             Ok(()) => true,
-            Err(crossbeam_channel::TrySendError::Full(tapped)) => {
-                self.pending.tap = Some((owner, tapped));
+            Err(crossbeam_channel::TrySendError::Full(from_link)) => {
+                self.pending.tap = Some((owner, from_link));
                 false
             }
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {

@@ -307,8 +307,8 @@ fn switch_over(
     config: &config::Config,
     ports: &[PortSetup],
     mgmt_tx: crossbeam_channel::Sender<switch::Command>,
-    netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
-    rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
+    netrom_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
+    rose_tap_tx: crossbeam_channel::Sender<switch::FromLink>,
     rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
 ) -> switch::Handle {
     let switch_ports: BTreeMap<port::Num, Arc<port::Mac>> =
@@ -324,8 +324,8 @@ fn switch_over(
 fn stack_of(
     config: &config::Config,
     switch: &switch::Handle,
-    netrom_tap: crossbeam_channel::Receiver<switch::Tapped>,
-    rose_tap: crossbeam_channel::Receiver<switch::Tapped>,
+    netrom_tap: crossbeam_channel::Receiver<switch::FromLink>,
+    rose_tap: crossbeam_channel::Receiver<switch::FromLink>,
     rose_users: crossbeam_channel::Receiver<switch::UserLink>,
 ) -> stack::Stack {
     let netrom = config.netrom.clone().map(|netrom| stack::Netrom {

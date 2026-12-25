@@ -23,12 +23,12 @@ use crate::sync::Mutex;
 pub(crate) struct Netrom {
     pub(crate) config: NetromConfig,
     pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
-    pub(crate) tap: crossbeam_channel::Receiver<switch::Tapped>,
+    pub(crate) tap: crossbeam_channel::Receiver<switch::FromLink>,
 }
 
 pub(crate) struct Rose {
     pub(crate) config: RoseConfig,
-    pub(crate) tap: crossbeam_channel::Receiver<switch::Tapped>,
+    pub(crate) tap: crossbeam_channel::Receiver<switch::FromLink>,
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
     pub(crate) random: fn() -> u8,
 }

@@ -68,7 +68,7 @@ use crate::neighbor::{Linked, Links, NeighborLink};
 use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
-use crate::switch::{self, LinkKey, Owner, Tapped};
+use crate::switch::{self, FromLink, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
 mod splice;
@@ -289,7 +289,7 @@ pub(crate) struct Setup {
     /// address through this node.
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Where links send ROSE.
-    pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
+    pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
 }
 
 /// A byte from the operating system's generator, which failing is
@@ -514,7 +514,7 @@ pub(crate) struct Rose {
     /// call out of order.  Routing passes over them until then or
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Num>, Instant>,
-    tap: crossbeam_channel::Receiver<Tapped>,
+    tap: crossbeam_channel::Receiver<FromLink>,
     coverage: Vec<Address>,
     user_port: Option<port::Num>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
@@ -681,14 +681,14 @@ impl Rose {
 }
 
 impl served::Thread for Rose {
-    type Tap = Tapped;
+    type Tap = FromLink;
     type Command = Command;
     type Key = CallKey;
 
     /// What is waited on: the tap, the commands, and every served
     /// call's requests while its queue has room and its link is not
     /// pressed.
-    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, Self::Key> {
+    fn pick(&self, timeout: Duration) -> Picked<FromLink, Command, Self::Key> {
         let requests = self.requests(|key| {
             self.calls.get(&key).is_some_and(|s| s.call.queued() < CALL_QUEUE)
                 && !self.pressed(key.0)
@@ -703,10 +703,11 @@ impl served::Thread for Rose {
 
     /// What one wake does at `now`: what woke the thread, the timers
     /// due, and what it polls.  False once the thread has stopped.
-    fn step(&mut self, picked: Picked<Tapped, Command, Self::Key>, now: Instant) -> bool {
+    fn step(&mut self, picked: Picked<FromLink, Command, Self::Key>, now: Instant) -> bool {
         self.now = now;
         match picked {
-            Picked::Tap(tapped) => self.on_tapped(tapped),
+            Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
+            Picked::Tap(FromLink::Up(via)) => self.neighbor_reached(via),
             Picked::TapGone => {
                 info!("the switch is gone; rose stopping");
                 return false;
@@ -802,6 +803,12 @@ impl Rose {
             debug!(from = %tapped.key.remote, port = %tapped.key.port, local = %tapped.key.local,
                 "ROSE frame on a link that is not at the node's address; dropped");
         }
+    }
+
+    fn neighbor_reached(&mut self, via: Via<port::Num>) {
+        self.poll_links();
+        self.out_of_order.remove(&via);
+        debug!(neighbor = %via.id, port = %via.port, "ROSE: a link to the neighbor is up");
     }
 
     /// A ROSE packet off a link: for channel zero, for a call switched

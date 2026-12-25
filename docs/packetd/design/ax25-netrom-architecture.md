@@ -3204,7 +3204,20 @@ alternatives ran out says out of order of a call that never reached
 it (ukza-831.96.93); routing passes over it, for a switched call as for one this
 node places (Linux passes over a failed neighbor only for a call it
 places, `rose_get_neigh`), until the `out-of-order` period has passed
-or its link comes up.  A call this node places has a call id, the calls
+or its link comes up.  It does not matter who asked for that link.  Two
+stations have one AX.25 link between a pair of addresses, and NET/ROM may
+have placed it, or the neighbor, or a client, while ROSE has no end of
+it; that the neighbor answers is what the mark denies.  So the thread of
+a link to a station the ROSE routes name says on ROSE's tap that the
+link is up (`switch::FromLink::Up`), waiting for room if the tap is full.
+The ROSE thread first reads what its own links have said, so that the end
+of an attempt that failed before does not mark the neighbor again, and
+then ends the mark (`Rose::neighbor_reached`, urf-knn.68.106).  The next call to the
+neighbor joins the link that is up.  The link counts whichever of this
+station's addresses it is at, since the neighbor is known by its own
+address and the port; one at another address than the ROSE node's shows
+that the neighbor can be reached, and the next call places ROSE's own.
+A call this node places has a call id, the calls
 placed so far (modulo 256) over a random byte, as W2VY's switch
 numbers them (`docs/packetd/specs/rose-cnc1989-w2vy.pdf`), so that two calls
 between the same two stations are not taken for one looping back.

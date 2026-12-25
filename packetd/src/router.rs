@@ -73,7 +73,7 @@ use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::subscribers::{Subscription, Told};
-use crate::switch::{self, LinkKey, Owner, Tapped};
+use crate::switch::{self, FromLink, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
 /// The most frames held for a neighbor whose link is not ready.
@@ -338,7 +338,7 @@ pub(crate) struct Setup {
     /// Each port's NET/ROM policy.
     pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
     /// Where links send NET/ROM.
-    pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
+    pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
 }
 
 /// Start the router on a thread of its own.
@@ -481,7 +481,7 @@ pub(crate) struct Router {
     first_hops: BTreeMap<CircuitId, Via<port::Num>>,
     holding: served::Holding<CircuitId, (), Setting>,
     timers: Timers<Timer>,
-    tap: crossbeam_channel::Receiver<Tapped>,
+    tap: crossbeam_channel::Receiver<FromLink>,
     commands: crossbeam_channel::Receiver<Command>,
     nodes_heard: Subscription<Datagram>,
     nodes_call: station::Id,
@@ -643,13 +643,13 @@ impl Router {
 }
 
 impl served::Thread for Router {
-    type Tap = Tapped;
+    type Tap = FromLink;
     type Command = Command;
     type Key = CircuitId;
 
     /// What is waited on: the tap, the commands, and every served
     /// circuit's requests while its window has room for them.
-    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, Self::Key> {
+    fn pick(&self, timeout: Duration) -> Picked<FromLink, Command, Self::Key> {
         let requests =
             self.requests(|id| self.circuits.get(id).is_some_and(|c| c.queued() < CIRCUIT_QUEUE));
         served::pick(&self.tap, &self.commands, &requests, timeout)
@@ -668,10 +668,10 @@ impl served::Thread for Router {
 
     /// What one wake does at `now`: what woke the router, the timers
     /// due, and what it polls.  False once the router has stopped.
-    fn step(&mut self, picked: Picked<Tapped, Command, Self::Key>, now: Instant) -> bool {
+    fn step(&mut self, picked: Picked<FromLink, Command, Self::Key>, now: Instant) -> bool {
         self.now = now;
         match picked {
-            Picked::Tap(tapped) => self.on_tapped(tapped),
+            Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
             Picked::TapGone => {
                 info!("the switch is gone; router stopping");
                 return false;
@@ -701,7 +701,7 @@ impl served::Thread for Router {
                 self.drive(id, Circuit::disconnect);
             }
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
-            Picked::Nothing => {}
+            Picked::Tap(FromLink::Up(_)) | Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();

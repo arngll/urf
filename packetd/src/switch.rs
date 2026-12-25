@@ -130,6 +130,12 @@ impl std::fmt::Debug for Tapped {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum FromLink {
+    Frame(Tapped),
+    Up(Via<port::Num>),
+}
+
 /// Who besides its text session may own a link: the NET/ROM router,
 /// or ROSE.  Each has a PID whose frames are its, and a tap they go
 /// to.
@@ -180,13 +186,13 @@ impl Owner {
 /// A PID with no tap is dropped and counted.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Taps {
-    pub(crate) netrom: Option<Sender<Tapped>>,
-    pub(crate) rose: Option<Sender<Tapped>>,
+    pub(crate) netrom: Option<Sender<FromLink>>,
+    pub(crate) rose: Option<Sender<FromLink>>,
 }
 
 impl Taps {
     /// The tap `owner`'s frames go to, once it has one.
-    pub(crate) fn get(&self, owner: Owner) -> Option<&Sender<Tapped>> {
+    pub(crate) fn get(&self, owner: Owner) -> Option<&Sender<FromLink>> {
         match owner {
             Owner::Netrom => self.netrom.as_ref(),
             Owner::Rose => self.rose.as_ref(),
@@ -954,6 +960,11 @@ impl Handle {
     fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
         let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         known.netrom.contains(via) || known.rose.contains(via)
+    }
+
+    pub(crate) fn is_rose_neighbor(&self, via: &Via<port::Num>) -> bool {
+        let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        known.rose.contains(via)
     }
 
     /// The listener table this switch consults before answering a call.
