@@ -152,7 +152,7 @@ is and may depend on.
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
-| `stationd` | The station daemon: calls over the air, talk, the Internet listeners and the forwarding partners' timers.  It links `internet-utils` and `isp` below, and starts the programs `telnet`, `ssh`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger`, `term` and `rfmsgsfwd` |
+| `stationd` (+ `session`) | The station daemon: calls over the air, talk, the heard list, the Internet listeners and the forwarding partners' timers.  It links `internet-utils` and `isp` below, and starts the programs `telnet`, `ssh`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger`, `term` and `rfmsgsfwd`; `stationd-session` is the library that runs the program of a session, which `telnet`, `ssh`, `webd`, `term` and `ubbnode` use too |
 | `internet-utils` | What the Internet's servers share: serving, TLS, what stationd gives a program it starts for a connection, RFC 822 messages, the message store as files |
 | `telnet`, `ssh` | The program that serves one connection of each protocol, which stationd starts: it logs the caller in and runs the service's program.  The packages are `urf-telnet` and `urf-ssh` |
 | `sftp` | The program that serves one SFTP channel, which `ssh` starts; the package is `urf-sftp` |
