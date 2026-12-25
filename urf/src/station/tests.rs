@@ -31,7 +31,8 @@ impl v1::tty_server::Tty for Discipline {
         &self,
         request: tonic::Request<v1::SetModeRequest>,
     ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
-        Ok(tonic::Response::new(v1::Applied { input: request.into_inner().output + 100 }))
+        let input = request.into_inner().output + 100;
+        Ok(tonic::Response::new(v1::Applied { input, partial_line: 4 }))
     }
 
     async fn set_echo(
@@ -96,7 +97,7 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         [
             "Terminal { mode: Cooked, echo: Some(Character), line_ending: CrLf, charset: Ascii, \
              delivered: Delivered(3), written: Written(11) }",
-            "Delivered(120)",
+            "Applied { read: 120, partial_line: 4 }",
             "FailedPrecondition",
         ]
     );

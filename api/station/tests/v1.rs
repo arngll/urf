@@ -9,10 +9,12 @@ fn round_trip<M: Message + Default + PartialEq + std::fmt::Debug>(message: &M) {
 }
 
 #[test]
-fn a_set_names_the_output_offset_and_is_answered_with_the_input_offset() {
+fn a_set_names_the_output_offset_and_is_answered_with_the_input_offset_and_the_partial_line() {
     let set = v1::SetModeRequest { mode: v1::Mode::Raw.into(), output: 300 };
     assert_eq!(set.encode_to_vec(), [0x08, 2, 0x10, 0xac, 0x02]);
-    assert_eq!(v1::Applied { input: 5 }.encode_to_vec(), [0x08, 5]);
+    let applied = v1::Applied { input: 5, partial_line: 3 };
+    assert_eq!(applied.encode_to_vec(), [0x08, 5, 0x10, 3]);
+    round_trip(&applied);
     round_trip(&set);
     round_trip(&v1::SetEchoRequest { echo: v1::Echo::None.into(), output: 1 });
     round_trip(&v1::SetCharsetRequest { charset: v1::Charset::Utf8.into(), output: 2 });

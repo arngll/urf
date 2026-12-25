@@ -37,21 +37,21 @@ impl v1::tty_server::Tty for Discipline {
         &self,
         _: tonic::Request<v1::SetModeRequest>,
     ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
-        Ok(tonic::Response::new(v1::Applied { input: 0 }))
+        Ok(tonic::Response::new(v1::Applied::default()))
     }
 
     async fn set_echo(
         &self,
         _: tonic::Request<v1::SetEchoRequest>,
     ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
-        Ok(tonic::Response::new(v1::Applied { input: 0 }))
+        Ok(tonic::Response::new(v1::Applied::default()))
     }
 
     async fn set_charset(
         &self,
         _: tonic::Request<v1::SetCharsetRequest>,
     ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
-        Ok(tonic::Response::new(v1::Applied { input: 0 }))
+        Ok(tonic::Response::new(v1::Applied::default()))
     }
 
     async fn drain(

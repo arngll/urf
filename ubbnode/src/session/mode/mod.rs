@@ -679,11 +679,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn typing_before_the_interrupt_is_kept() {
-        let mut io = MockIo::with_bytes(vec![b"typed", b"\x03"]);
+    async fn typing_before_the_interrupt_is_dropped_whether_or_not_it_came_in_the_same_chunk() {
+        let mut io = MockIo::with_bytes(vec![b"typed", b"more\x03rest"]);
         let mut kept = Vec::new();
         wait_for_interrupt(io.tty(), &mut kept).await;
-        assert_eq!(kept, b"typed".to_vec());
+        assert_eq!(kept, b"rest".to_vec());
     }
 
     #[tokio::test]

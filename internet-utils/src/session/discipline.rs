@@ -188,14 +188,18 @@ mod tests {
 
     use super::*;
     use urf::types::circuit::Received;
-    use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+    use urf_term::{Applied, Charset, EchoPolicy, LineEnding, Mode};
 
     struct Parent(Discipline);
 
     impl urf_term::remote::Control for Parent {
-        async fn apply(&mut self, change: Change, written: u64) -> Result<u64, urf_term::Error> {
+        async fn apply(
+            &mut self,
+            change: Change,
+            written: u64,
+        ) -> Result<Applied, urf_term::Error> {
             let applied = self.0.apply(change, Written(written)).await;
-            applied.map(|read| read.0).map_err(|_| urf_term::Error::Disconnected)
+            applied.map_err(|_| urf_term::Error::Disconnected)
         }
 
         async fn drain(&mut self, written: u64) -> Result<(), urf_term::Error> {
@@ -235,7 +239,10 @@ mod tests {
         assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"bye")));
         tty.send("73\n").await.unwrap();
 
-        let expected = "hello\r\nbye\r\n73\r\n";
+        hears(&mut far, "hello\r\nbye\r\n73\r\n").await;
+    }
+
+    async fn hears(far: &mut Circuit, expected: &str) {
         let mut heard = Vec::new();
         while heard.len() < expected.len() {
             let received = tokio::time::timeout(Duration::from_secs(5), far.recv()).await;
@@ -246,6 +253,35 @@ mod tests {
             }
         }
         assert_eq!(String::from_utf8(heard).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_line_partly_typed_when_the_session_goes_raw_is_echoed_once_if_it_is_put_back() {
+        let (near, mut far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let config = urf_term::Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        far.send(Bytes::from_static(b"hel")).await.unwrap();
+        hears(&mut far, "hel").await;
+        let mut typed = [0; 6];
+        assert_eq!(tty.read_raw_bytes(&mut typed[..3]).await, Ok(3));
+        far.send(Bytes::from_static(b"lo\r")).await.unwrap();
+        assert_eq!(tty.read_raw_bytes(&mut typed[3..]).await, Ok(3));
+        assert_eq!(&typed, b"hello\r");
+
+        tty.unread(&typed);
+        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
+        tty.send("73\n").await.unwrap();
+        hears(&mut far, "lo\r\n73\r\n").await;
     }
 
     #[tokio::test]

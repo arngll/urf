@@ -280,12 +280,17 @@ mod tests {
     struct Parent {
         asked: Arc<Mutex<Vec<String>>>,
         delivered: Arc<AtomicU64>,
+        partial_line: Arc<AtomicU64>,
         echo: Arc<Mutex<Option<EchoPolicy>>>,
     }
 
     impl Parent {
         fn has_delivered(&self, bytes: u64) {
             self.delivered.store(bytes, Ordering::Relaxed);
+        }
+
+        fn is_editing(&self, bytes: u64) {
+            self.partial_line.store(bytes, Ordering::Relaxed);
         }
 
         fn echoes(&self, echo: EchoPolicy) {
@@ -298,12 +303,15 @@ mod tests {
     }
 
     impl Control for Parent {
-        async fn apply(&mut self, change: Change, written: u64) -> Result<u64, Error> {
+        async fn apply(&mut self, change: Change, written: u64) -> Result<Applied, Error> {
             self.asked.lock().unwrap().push(format!("{change:?} after {written}"));
             if let Change::Echo(echo) = change {
                 *self.echo.lock().unwrap() = echo;
             }
-            Ok(self.delivered.load(Ordering::Relaxed))
+            Ok(Applied {
+                read: self.delivered.load(Ordering::Relaxed),
+                partial_line: self.partial_line.load(Ordering::Relaxed),
+            })
         }
 
         async fn drain(&mut self, written: u64) -> Result<(), Error> {
@@ -586,6 +594,25 @@ mod tests {
         caller.write_all(b"lo\n").await.unwrap();
         assert_eq!(line(&mut tty).await, "hello");
         assert_eq!(heard(caller, tty).await, "hel");
+    }
+
+    #[tokio::test]
+    async fn the_part_of_a_line_the_parent_had_edited_when_the_session_went_raw_is_not_echoed() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"one\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "one");
+        parent.has_delivered(4);
+        parent.is_editing(3);
+        caller.write_all(b"hello\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"hello\r");
+
+        parent.has_delivered(10);
+        parent.is_editing(0);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(heard(caller, tty).await, "lo\n");
     }
 
     #[tokio::test]

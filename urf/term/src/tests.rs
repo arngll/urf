@@ -1459,11 +1459,13 @@ async fn a_change_answers_what_was_read_before_it_and_a_held_line_goes_raw() {
     );
     feed_tx.send(Bytes::from_static(b"hi\rab")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hi"))));
-    assert_eq!(writer.apply(Change::Mode(Mode::Raw)).await, Ok(3));
+    let applied = writer.apply(Change::Mode(Mode::Raw)).await;
+    assert_eq!(applied, Ok(Applied { read: 3, partial_line: 0 }));
     assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"ab"))));
     feed_tx.send(Bytes::from_static(b"x\x15y\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"x\x15y\r"))));
-    assert_eq!(writer.apply(Change::Echo(None)).await, Ok(9));
+    let applied = writer.apply(Change::Echo(None)).await;
+    assert_eq!(applied, Ok(Applied { read: 9, partial_line: 0 }));
     assert_eq!(
         writer.settings().await,
         Ok(Settings {
@@ -1563,4 +1565,20 @@ async fn a_line_put_back_comes_before_the_line_of_a_read_that_was_given_up() {
     tty.unread(b"first\r");
     assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
     assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"second")));
+}
+
+#[tokio::test]
+async fn a_change_answers_how_much_of_the_line_being_edited_goes_raw() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    feed(&feed_tx, b"hi\r").await;
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"hi")));
+    give_up_a_line(&mut tty).await;
+    feed(&feed_tx, b"helx\x08").await;
+
+    let applied = tty.writer().apply(Change::Mode(Mode::Raw)).await;
+    assert_eq!(applied, Ok(Applied { read: 3, partial_line: 3 }));
+    let mut buf = [0; 64];
+    assert_eq!(within(tty.read_raw_bytes(&mut buf)).await, Ok(3));
+    assert_eq!(&buf[..3], b"hel");
+    assert_eq!(all_writes(&writes), b"hi\r\nhelx\x08 \x08");
 }

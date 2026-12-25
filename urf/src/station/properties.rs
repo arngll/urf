@@ -6,8 +6,8 @@ use station_api::v1;
 
 use super::lookup::Service;
 use super::started;
-use super::tty::{Delivered, Terminal, Written};
-use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+use super::tty::{self, Delivered, Terminal, Written};
+use urf_term::{Applied, Charset, EchoPolicy, LineEnding, Mode};
 
 fn terminal() -> impl Strategy<Value = Terminal> {
     (
@@ -43,6 +43,12 @@ proptest! {
         ]),
     ) {
         prop_assert_eq!(Service::try_from(v1::Service::from(service)).ok(), Some(service));
+    }
+
+    #[test]
+    fn the_answer_to_a_change_comes_back(read in any::<u64>(), partial_line in any::<u64>()) {
+        let applied = Applied { read, partial_line };
+        prop_assert_eq!(tty::read_applied(tty::applied(applied)), applied);
     }
 
     #[test]
