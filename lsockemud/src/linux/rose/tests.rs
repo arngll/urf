@@ -447,6 +447,8 @@ fn failed_here(reason: Local) -> packet::NotConnected<Rose> {
 fn a_call_that_fails_is_the_errno_the_kernels_rose_gave() {
     assert_eq!(connect_failed(&cleared(0x0d, false)), Errno::CONNREFUSED);
     assert_eq!(connect_failed(&cleared(0x05, true)), Errno::CONNREFUSED);
+    assert_eq!(connect_failed(&cleared(0x09, false)), Errno::CONNREFUSED);
+    assert_eq!(connect_failed(&cleared(0x09, true)), Errno::NETUNREACH);
     assert_eq!(connect_failed(&failed_here(Local::NoRoute)), Errno::NETUNREACH);
     assert_eq!(connect_failed(&failed_here(Local::NoRoom)), Errno::NETUNREACH);
     assert_eq!(connect_failed(&failed_here(Local::PortDown)), Errno::NETUNREACH);

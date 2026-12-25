@@ -1595,8 +1595,18 @@ fn a_reason_of_another_domain_is_not_read_as_ours() {
 #[test]
 fn a_rose_clear_is_written_with_its_cause_and_diagnostic() {
     let cause = rose::Cause { cause: 9, diagnostic: 0 };
-    let cleared = rose::Cleared { cause, local: true, failed_at: None };
+    let cleared = rose::Cleared { cause, local: false, failed_at: None };
     assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0");
+}
+
+#[test]
+fn a_rose_call_cleared_here_as_out_of_order_says_that_the_neighbor_is() {
+    let cause = rose::Cause { cause: 9, diagnostic: 0 };
+    let cleared = rose::Cleared { cause, local: true, failed_at: None };
+    assert_eq!(
+        cleared.to_string(),
+        "cleared, cause 9 diagnostic 0 (the neighbor is out of order)"
+    );
 }
 
 #[test]

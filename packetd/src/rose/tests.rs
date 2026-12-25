@@ -4801,9 +4801,24 @@ fn a_call_placed_here_that_no_route_reaches_tells_its_session_there_is_no_route(
 }
 
 #[test]
-fn a_call_placed_here_whose_neighbors_have_their_links_down_tells_its_session_of_a_link_failure() {
+fn a_call_placed_here_is_cleared_out_of_order_when_its_neighbor_is_marked_and_while_it_stays_so() {
     let (mut rose, _l, _r) = switching_through(&[unlinked()]);
-    placing_ends(&mut rose, crate::session::Closed::LinkFailure);
+    let out_of_order = crate::session::Closed::Cleared {
+        cause: 0x09,
+        diagnostic: 0,
+        failed_at: None,
+        local: true,
+    };
+    placing_ends(&mut rose, out_of_order);
+    assert!(rose.is_out_of_order(unlinked()));
+    placing_ends(&mut rose, out_of_order);
+}
+
+#[test]
+fn a_user_whose_calls_neighbor_is_out_of_order_is_told_so() {
+    let (mut rose, _l, _r) = switching_through(&[unlinked()]);
+    let link = user_calls(&mut rose, &["651002"]);
+    told_before_let_go(&mut rose, &link, "out of order");
 }
 
 #[test]

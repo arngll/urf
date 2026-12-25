@@ -78,6 +78,11 @@ fn a_call_that_did_not_connect_says_why() {
     assert_eq!(not_connected::<Netrom>(timed_out), NotConnected::TimedOut);
     let cleared = packet::NotConnected::Failed(Cause::Protocol(clear(13, 0, false)));
     assert_eq!(not_connected::<Rose>(cleared).to_string(), "cleared, cause 13 diagnostic 0");
+    let out_of_order = packet::NotConnected::Failed(Cause::Protocol(clear(9, 0, true)));
+    assert_eq!(
+        not_connected::<Rose>(out_of_order).to_string(),
+        "cleared, cause 9 diagnostic 0 (the neighbor is out of order)"
+    );
 }
 
 #[test]

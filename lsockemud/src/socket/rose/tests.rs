@@ -588,6 +588,24 @@ fn a_call_that_fails_here_leaves_the_cause_as_it_was() {
 }
 
 #[test]
+fn a_call_whose_neighbor_is_out_of_order_is_enetunreach_and_leaves_the_cause_as_it_was() {
+    let mut socket = bound();
+    decide(&mut socket, ioctl(SIOCRSSCAUSE, &[0x01, 0x02]));
+    decide(&mut socket, connect(short(FAR, G4KLX)));
+    let out_of_order = packet::NotConnected::Failed(Failure::Protocol(Cleared {
+        cause: wire::Cause { cause: 0x09, diagnostic: 0 },
+        local: true,
+        failed_at: None,
+    }));
+    let enetunreach = Reply::Failed { errno: Errno::NETUNREACH.raw_os_error() };
+    assert_eq!(
+        socket.not_connected(&out_of_order, Asker::Waiting),
+        ConnectOutcome::Reply(enetunreach)
+    );
+    assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x01, 0x02)));
+}
+
+#[test]
 fn a_nonblocking_connect_asks_for_the_filler_and_a_refusal_is_so_error_then_econnrefused_once() {
     let mut socket = bound();
     let decided = decide(&mut socket, connect_nonblocking(short(FAR, G4KLX)));
