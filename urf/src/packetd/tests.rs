@@ -10,14 +10,14 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tonic::{Request, Response, Status};
 
 use super::*;
-use crate::circuit::{Close, Outgoing, Received};
-use crate::packet::calls::Figures;
+use crate::circuit::{Circuit, Close, Outgoing, Reason, Received};
+use crate::packet::calls::{Cause, Figures};
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use crate::packet::double::{
-    Double, Recorder, connection, serve_at, serve_control, serve_descriptors, serve_on,
+    Double, Recorder, channel, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
 use crate::packet::identity::File;
 use crate::packet::{Handed, Rung};
@@ -671,6 +671,64 @@ async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_ci
     taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
     soon(taken.circuit.hang_up()).await;
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
+}
+
+async fn called_in_memory() -> (Recorder, Circuit, Protocol) {
+    let (double, packetd) = Double::recording();
+    packetd.identity_as(node_identity());
+    packetd.netrom_circuits_as(Some(netrom_established()));
+    let client = Handle::register(channel(double)).await.unwrap();
+    let protocol = Protocol::over(client, broadcast::channel(4).0).await;
+    let called = transport::Called::Netrom { dst: id("N0CALL") };
+    let placed = protocol.connect(Endpoint { called, src: id("W1AW-10") }).await.unwrap();
+    (packetd, placed.circuit, protocol)
+}
+
+const TIMED_OUT: Cause<netrom::wire::Ended> = Cause::Protocol(netrom::wire::Ended::TimedOut);
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_ends_a_minute_after_the_called_station_goes_while_its_caller_takes_nothing() {
+    let (packetd, circuit, _protocol) = called_in_memory().await;
+    let (near, _far) = tokio::io::duplex(1);
+    packetd.send_on(0, Bytes::from_static(b"73"));
+    let relaying = tokio::spawn(crate::circuit::relay(circuit, near));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(!relaying.is_finished());
+
+    let gone = tokio::time::Instant::now();
+    packetd.netrom_ends(0, TIMED_OUT);
+    let relayed = tokio::time::timeout(Duration::from_secs(600), relaying).await;
+    relayed.expect("the relay ends").unwrap();
+    assert_eq!(gone.elapsed().as_secs(), 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_came_before_a_circuit_closed_is_read_after_it_and_then_why_it_closed() {
+    let (packetd, mut circuit, _protocol) = called_in_memory().await;
+    let sent = ["one", "two", "three", "four"];
+    for data in sent {
+        packetd.send_on(0, data.into());
+    }
+    packetd.netrom_ends(0, TIMED_OUT);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let late = circuit.send(Bytes::from_static(b"late")).await;
+    assert_eq!(late, Err(crate::circuit::Error::Disconnected));
+    for data in sent {
+        assert_eq!(circuit.recv().await, Ok(Received::Data(data.into())));
+    }
+    let timed_out = Close { reason: Reason::Timeout, detail: String::new() };
+    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out.clone())));
+    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_came_before_this_side_hung_up_is_read_and_then_that_the_circuit_closed() {
+    let (packetd, mut circuit, _protocol) = called_in_memory().await;
+    packetd.send_on(0, Bytes::from_static(b"one"));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    circuit.disconnect();
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+    assert_eq!(circuit.recv().await, Ok(Received::Closed(Close::normal())));
 }
 
 #[tokio::test]

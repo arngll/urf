@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
 
@@ -153,9 +154,9 @@ fn packet(
     })
 }
 
-pub(crate) fn once(
-    stream: UnixStream,
-) -> impl tower::Service<Uri, Response = TokioIo<UnixStream>, Error = std::io::Error, Future: Send>
+pub(crate) fn once<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
+    stream: S,
+) -> impl tower::Service<Uri, Response = TokioIo<S>, Error = std::io::Error, Future: Send>
 + Clone
 + Send
 + 'static {
@@ -170,7 +171,7 @@ pub(crate) fn once(
     })
 }
 
-pub fn over(stream: UnixStream) -> Channel {
+pub fn over(stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Channel {
     Endpoint::from_static(UNIX_URI).connect_with_connector_lazy(once(stream))
 }
 

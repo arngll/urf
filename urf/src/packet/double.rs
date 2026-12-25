@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::TcpListenerStream;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::{Stream, StreamExt};
+use tonic::transport::Channel;
 use tonic::transport::server::Router;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -2013,6 +2014,13 @@ fn clients(double: Double) -> Router {
         .add_service(v1::rose::rose_server::RoseServer::from_arc(double.clone()))
         .add_service(v1::arngll::arngll_server::ArngllServer::from_arc(double.clone()))
         .add_service(StationServer::from_arc(double))
+}
+
+pub fn channel(double: Double) -> Channel {
+    let (served, dialed) = tokio::io::duplex(64 * 1024);
+    let incoming = tokio_stream::once(Ok::<_, io::Error>(served));
+    tokio::spawn(clients(double).serve_with_incoming(incoming));
+    crate::dial::over(dialed)
 }
 
 pub fn connection(double: Double, handed: Option<HandedCall>) -> OwnedFd {
